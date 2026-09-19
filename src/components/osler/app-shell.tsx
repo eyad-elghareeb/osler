@@ -249,7 +249,6 @@ export function AppShell({ children }: AppShellProps) {
   const handleViewChange = React.useCallback(
     (next: OslerView) => {
       if (next === view) return;
-      void refreshContentVersion();
       // Tab-bar / top-nav hub switches are lateral moves, not stack pushes —
       // run the subtle tab crossfade instead of the directional slide.
       navigate(next, undefined, { viaTab: true });

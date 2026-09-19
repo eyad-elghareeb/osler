@@ -99,31 +99,31 @@ export function routeFor(
     case "dashboard":
       return "/";
     case "learn":
-      return "/learn";
+      return "/learn/";
     case "library":
-      return params?.article ? `/library?article=${encodeURIComponent(params.article)}` : "/library";
+      return params?.article ? `/library/?article=${encodeURIComponent(params.article)}` : "/library/";
     case "qbank": {
       const q = new URLSearchParams();
       if (params?.uid) q.set("uid", params.uid);
       if (params?.folder) q.set("folder", params.folder);
       if (params?.resume) q.set("resume", "1");
-      return q.size > 0 ? `/qbank?${q.toString()}` : "/qbank";
+      return q.size > 0 ? `/qbank/?${q.toString()}` : "/qbank/";
     }
     case "flashcards":
-      return params?.uid ? `/flashcards?uid=${encodeURIComponent(params.uid)}` : "/flashcards";
+      return params?.uid ? `/flashcards/?uid=${encodeURIComponent(params.uid)}` : "/flashcards/";
     case "osce":
-      return params?.uid ? `/osce?uid=${encodeURIComponent(params.uid)}` : "/osce";
+      return params?.uid ? `/osce/?uid=${encodeURIComponent(params.uid)}` : "/osce/";
     case "videos":
-      return params?.video ? `/videos?video=${encodeURIComponent(params.video)}` : "/videos";
+      return params?.video ? `/videos/?video=${encodeURIComponent(params.video)}` : "/videos/";
     case "profile":
-      return "/profile";
+      return "/profile/";
     case "settings": {
       const sp = new URLSearchParams();
       if (params?.section) sp.set("section", params.section);
       if (params?.thread) sp.set("thread", params.thread);
       else if (params?.ticket) sp.set("ticket", params.ticket);
       const qs = sp.toString();
-      return qs ? `/settings?${qs}` : "/settings";
+      return qs ? `/settings/?${qs}` : "/settings/";
     }
     default:
       return "/";
@@ -203,7 +203,7 @@ export function useOslerRouter() {
       // Cross-view: transition old→new (not old→old). pushWithViewTransition
       // awaits the actual route commit + paint before letting the browser
       // capture the "new" snapshot, so the crossfade never blanks the page.
-      pushWithViewTransition((p) => router.push(p), targetPath, direction, opts?.viaTab ? 80 : undefined);
+      pushWithViewTransition((p) => router.push(p), targetPath, direction);
     },
     [currentView, router]
   );

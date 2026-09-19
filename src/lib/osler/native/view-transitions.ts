@@ -201,25 +201,46 @@ export function withViewTransition<T>(
 }
 
 /**
- * Resolve after the SPA route has actually changed AND the new page has
- * committed + painted (two extra frames). Used to keep a view transition's
- * "new" snapshot honest for async client-side routers like Next.js App
- * Router, whose push() mutates the DOM some time after being called.
+ * Resolve after the SPA route has actually changed. Uses popstate for
+ * instant detection (Next.js App Router dispatches popstate on push()),
+ * with rAF polling as a fallback for routers that don't fire popstate.
  *
- * Caps at ~maxFrames (~500ms) so a stalled navigation can't freeze the
- * page behind the transition overlay forever.
+ * Caps at commitBudgetMs via an external timeout race so a stalled
+ * navigation can never freeze the page behind the transition overlay.
  */
-export function waitForRouteChange(beforeUrl: string, targetUrl?: string, maxFrames = 30): Promise<void> {
+export function waitForRouteChange(beforeUrl: string, targetUrl?: string, maxFrames = 12): Promise<void> {
   return new Promise((resolve) => {
+    let resolved = false;
+    const done = () => { if (!resolved) { resolved = true; resolve(); } };
+
+    const matchesTarget = (url: string) =>
+      url !== beforeUrl ||
+      (!!targetUrl && (url === targetUrl || url === `${targetUrl}/` || `${url}/` === targetUrl));
+
+    // Instant path: Next.js fires popstate synchronously before the new
+    // route renders. Resolve one rAF later so the new DOM is painted.
+    const onPopState = () => {
+      const now = window.location.pathname + window.location.search;
+      if (matchesTarget(now)) {
+        window.removeEventListener("popstate", onPopState);
+        requestAnimationFrame(done);
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+
+    // rAF fallback for routers that don't fire popstate on push.
     let frames = 0;
     const tick = () => {
+      if (resolved) return;
       const now = window.location.pathname + window.location.search;
-      if (now !== beforeUrl || (targetUrl && (now === targetUrl || now === `${targetUrl}/` || `${now}/` === targetUrl))) {
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+      if (matchesTarget(now)) {
+        window.removeEventListener("popstate", onPopState);
+        done();
         return;
       }
       if (++frames >= maxFrames) {
-        resolve();
+        window.removeEventListener("popstate", onPopState);
+        done();
         return;
       }
       requestAnimationFrame(tick);
@@ -230,33 +251,21 @@ export function waitForRouteChange(beforeUrl: string, targetUrl?: string, maxFra
 
 /**
  * How long a view transition may hold the frozen pre-navigation snapshot
- * while waiting for the router to commit the new route. Warm (prefetched)
- * commits land in 1–3 frames, so the wait is invisible; beyond this budget
- * we start the animation anyway and let the new page paint when it's ready —
- * holding the page inert any longer reads as a hang. Kept tight (160ms) so
- * rapid tab taps never feel stuck on the old page.
+ * while waiting for the router to commit the new route.
+ * Reduced to 80ms: the SW serves cached pages instantly so commits are fast.
  */
-const COMMIT_BUDGET_MS = 160;
+const COMMIT_BUDGET_MS = 80;
 
 /**
  * Push a new SPA route inside a view transition, waiting for the router to
  * actually render it so the browser crossfades old→new (not old→old).
  * Falls back to a plain push when VT is unsupported or reduced motion is on.
- *
- * The commit wait races `commitBudgetMs` (default COMMIT_BUDGET_MS): if the
- * route is slow (cold cache, dev compile), the transition starts without it
- * instead of freezing the page until the cap. Tab switches pass a tighter
- * budget — their crossfade is only 170ms and warm commits land in 1–3
- * frames, so holding the old page any longer just reads as stuck.
- *
- * `push` is typically Next.js's router.push — any synchronous kick-off of an
- * async client-side navigation works.
  */
 export function pushWithViewTransition(
   push: (path: string) => void,
   path: string,
   direction: ViewTransitionDirection = "none",
-  commitBudgetMs: number = COMMIT_BUDGET_MS,
+  commitBudgetMs: number = direction === "tab" ? 40 : COMMIT_BUDGET_MS,
 ): void {
   withViewTransition(async () => {
     const before = window.location.pathname + window.location.search;
