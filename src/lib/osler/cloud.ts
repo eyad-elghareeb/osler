@@ -1046,7 +1046,27 @@ export function startCloudSync(session: CloudSession): () => void {
   stopSync?.();
   let stopped = false;
   let currentSession = session;
-  const dirtyKinds = new Set<SyncKind>();
+
+  const DIRTY_KINDS_STORAGE_KEY = "osler-dirty-sync-kinds";
+  const loadPersistedDirtyKinds = (): Set<SyncKind> => {
+    try {
+      const raw = localStorage.getItem(DIRTY_KINDS_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return new Set(parsed.filter((k) => (SYNC_KINDS as readonly string[]).includes(k)));
+      }
+    } catch {}
+    return new Set<SyncKind>();
+  };
+
+  const persistDirtyKinds = (set: Set<SyncKind>) => {
+    try {
+      if (set.size === 0) localStorage.removeItem(DIRTY_KINDS_STORAGE_KEY);
+      else localStorage.setItem(DIRTY_KINDS_STORAGE_KEY, JSON.stringify(Array.from(set)));
+    } catch {}
+  };
+
+  const dirtyKinds = loadPersistedDirtyKinds();
   const dirtyKindsDuringSync = new Set<SyncKind>();
   let syncing = false;
   let pokePending = false;
@@ -1061,7 +1081,7 @@ export function startCloudSync(session: CloudSession): () => void {
   // Set when a cycle must reconcile against the server's full kind-timestamp
   // list first (startup, Sync Now, offline→online, 401/409 recovery): run the
   // HEAD → pull → push sequence instead of the cheaper targeted pull / direct push.
-  let forceReconcile = false;
+  let forceReconcile = dirtyKinds.size > 0;
 
   const ingestQuota = (quota?: { usedBytes?: number; limitBytes?: number }) => {
     if (typeof quota?.usedBytes === "number" && typeof quota.limitBytes === "number") {
@@ -1093,6 +1113,7 @@ export function startCloudSync(session: CloudSession): () => void {
     if (stopped || syncing) return;
     if (!pullOnly && dirtyKinds.size === 0) return;
     if (!navigator.onLine) {
+      notifySyncStatus("offline");
       timer = setTimeout(() => void runSync(pullOnly, pokeKinds), SYNC_DEBOUNCE_MS);
       return;
     }
@@ -1272,6 +1293,7 @@ export function startCloudSync(session: CloudSession): () => void {
       }
     } finally {
       syncing = false;
+      persistDirtyKinds(dirtyKinds);
       // A poke arrived while this cycle was running — one deferred cycle
       // covers it (and any kinds it announced).
       const pendingPokeKinds = Array.from(pokeKindsBuffer);
@@ -1301,6 +1323,7 @@ export function startCloudSync(session: CloudSession): () => void {
         dirtyKindsDuringSync.add(kind as SyncKind);
       }
     }
+    persistDirtyKinds(dirtyKinds);
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => void runSync(), SYNC_DEBOUNCE_MS);
   };
@@ -1367,6 +1390,7 @@ export function startCloudSync(session: CloudSession): () => void {
 
   forceSync = () => {
     for (const kind of SYNC_KINDS) dirtyKinds.add(kind as SyncKind);
+    persistDirtyKinds(dirtyKinds);
     lastSyncAt = 0;
     retryCount = 0;
     forceReconcile = true;
