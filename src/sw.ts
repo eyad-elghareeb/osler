@@ -67,6 +67,7 @@ const APP_SHELL_ROUTES = [
   "/learn/",
   "/library/",
   "/qbank/",
+  "/qbank/history/",
   "/flashcards/",
   "/osce/",
   "/videos/",
@@ -135,7 +136,9 @@ const runtimeCaching: RuntimeCaching[] = [
         p.endsWith(".txt") ||
         url.searchParams.has("_rsc") ||
         request.headers.get("rsc") === "1" ||
-        request.headers.get("next-router-state-tree") !== null
+        request.headers.get("next-router-state-tree") !== null ||
+        request.headers.get("next-url") !== null ||
+        request.headers.get("next-router-prefetch") !== null
       ) {
         return true;
       }

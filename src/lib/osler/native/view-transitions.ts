@@ -208,10 +208,25 @@ export function withViewTransition<T>(
  * Caps at commitBudgetMs via an external timeout race so a stalled
  * navigation can never freeze the page behind the transition overlay.
  */
-export function waitForRouteChange(beforeUrl: string, targetUrl?: string, maxFrames = 12): Promise<void> {
+export function waitForRouteChange(
+  beforeUrl: string,
+  targetUrl?: string,
+  commitBudgetMs = COMMIT_BUDGET_MS,
+  maxFrames = 12
+): Promise<void> {
   return new Promise((resolve) => {
     let resolved = false;
-    const done = () => { if (!resolved) { resolved = true; resolve(); } };
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let rafId: number | null = null;
+
+    const done = () => {
+      if (resolved) return;
+      resolved = true;
+      if (timer) clearTimeout(timer);
+      if (rafId) cancelAnimationFrame(rafId);
+      window.removeEventListener("popstate", onPopState);
+      resolve();
+    };
 
     const matchesTarget = (url: string) =>
       url !== beforeUrl ||
@@ -228,24 +243,21 @@ export function waitForRouteChange(beforeUrl: string, targetUrl?: string, maxFra
     };
     window.addEventListener("popstate", onPopState);
 
-    // rAF fallback for routers that don't fire popstate on push.
+    // Timeout budget races route detection to guarantee no freeze
+    timer = setTimeout(done, commitBudgetMs);
+
+    // rAF fallback for routers that don't fire popstate on push
     let frames = 0;
     const tick = () => {
       if (resolved) return;
       const now = window.location.pathname + window.location.search;
-      if (matchesTarget(now)) {
-        window.removeEventListener("popstate", onPopState);
+      if (matchesTarget(now) || ++frames >= maxFrames) {
         done();
         return;
       }
-      if (++frames >= maxFrames) {
-        window.removeEventListener("popstate", onPopState);
-        done();
-        return;
-      }
-      requestAnimationFrame(tick);
+      rafId = requestAnimationFrame(tick);
     };
-    requestAnimationFrame(tick);
+    rafId = requestAnimationFrame(tick);
   });
 }
 
@@ -270,10 +282,7 @@ export function pushWithViewTransition(
   withViewTransition(async () => {
     const before = window.location.pathname + window.location.search;
     push(path);
-    await Promise.race([
-      waitForRouteChange(before, path),
-      new Promise<void>((resolve) => setTimeout(resolve, commitBudgetMs)),
-    ]);
+    await waitForRouteChange(before, path, commitBudgetMs);
   }, direction);
 }
 

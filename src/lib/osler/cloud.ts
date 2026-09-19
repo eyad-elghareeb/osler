@@ -19,6 +19,7 @@ const SESSION_STORAGE_KEY = "osler-cloud-session-v1";
  *  (revoked / expired beyond the refresh grace). The login screen reads and
  *  clears it to explain why the user was signed out. */
 export const SESSION_EXPIRED_FLAG = "osler-cloud-session-expired";
+const DIRTY_KINDS_STORAGE_KEY = "osler-dirty-sync-kinds";
 const SYNC_DEBOUNCE_MS = 4_000;
 const MIN_SYNC_INTERVAL_MS = 20_000;
 // Foreground (visibility) pulls are a backstop for pokes missed while the
@@ -258,6 +259,7 @@ export function clearCloudSession(opts?: { notify?: "logout" | "expired" | "none
   try { sessionStorage.removeItem(SESSION_STORAGE_KEY); } catch {}
   try { localStorage.removeItem(SESSION_STORAGE_KEY); } catch {}
   try { localStorage.removeItem(REFRESH_TOKEN_KEY); } catch {}
+  try { localStorage.removeItem(DIRTY_KINDS_STORAGE_KEY); } catch {}
   const kind = opts?.notify ?? "logout";
   if (kind === "none") return;
   try {
@@ -1047,7 +1049,6 @@ export function startCloudSync(session: CloudSession): () => void {
   let stopped = false;
   let currentSession = session;
 
-  const DIRTY_KINDS_STORAGE_KEY = "osler-dirty-sync-kinds";
   const loadPersistedDirtyKinds = (): Set<SyncKind> => {
     try {
       const raw = localStorage.getItem(DIRTY_KINDS_STORAGE_KEY);
@@ -1400,6 +1401,7 @@ export function startCloudSync(session: CloudSession): () => void {
 
   stopSync = () => {
     stopped = true;
+    persistDirtyKinds(dirtyKinds);
     if (timer) clearTimeout(timer);
     if (pokeTimer) {
       clearTimeout(pokeTimer);

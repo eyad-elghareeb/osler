@@ -38,16 +38,6 @@ import {
   cacheBust,
 } from "./content-url";
 
-let hasWarnedAboutRemoteFallback = false;
-let remoteContentUnavailable = false;
-
-if (typeof window !== "undefined") {
-  window.addEventListener("online", () => {
-    remoteContentUnavailable = false;
-    hasWarnedAboutRemoteFallback = false;
-  });
-}
-
 export { fetchWithLocalFallback as fetchWithLocalFallback };
 
 async function fetchWithLocalFallback(primaryUrl: string, fallbackUrl: string): Promise<Response> {
@@ -531,8 +521,6 @@ function nodeCacheSet(uid: string, node: ContentTreeNode): void {
 
 /** Clear the content cache (call after admin content changes). */
 export function clearContentCache(): void {
-  remoteContentUnavailable = false;
-  hasWarnedAboutRemoteFallback = false;
   contentCacheMemo.clear();
   nodeCacheMemo.clear();
   manifestTreeMemo.clear();

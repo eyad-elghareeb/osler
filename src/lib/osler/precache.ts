@@ -36,6 +36,7 @@ const APP_ROUTES = [
   "/learn/",
   "/library/",
   "/qbank/",
+  "/qbank/history/",
   "/flashcards/",
   "/osce/",
   "/videos/",
