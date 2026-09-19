@@ -123,21 +123,97 @@ const runtimeCaching: RuntimeCaching[] = [
       ],
     }),
   },
-  // HTML page navigations — serve a previously visited shell immediately and
-  // refresh it in the background. This avoids a 1.5s network-first wait on
-  // unreliable mobile networks while matchOptions.ignoreSearch still lets
-  // deep links (e.g. /qbank?uid=...) reuse the cached /qbank/ shell.
-  // Sized for every route shell plus a few deep links.
+  // HTML page navigations and Next.js client-side route transitions (RSC data & page shells).
+  // Matches both browser full-page navigations (request.mode === 'navigate') and Next.js App Router
+  // client-side navigations (which fetch .txt payloads, use RSC headers, or hit route URLs).
   {
-    matcher: ({ request }) => request.mode === "navigate",
-    handler: new StaleWhileRevalidate({
-      cacheName: PAGE_CACHE,
-      matchOptions: { ignoreSearch: true },
-      plugins: [
-        cacheableResponse,
-        new ExpirationPlugin({ maxEntries: 20, maxAgeSeconds: 7 * DAY_SECONDS }),
-      ],
-    }),
+    matcher: ({ request, url }) => {
+      if (request.mode === "navigate") return true;
+      if (url.origin !== self.location.origin) return false;
+      const p = url.pathname;
+      if (
+        p.endsWith(".txt") ||
+        url.searchParams.has("_rsc") ||
+        request.headers.get("rsc") === "1" ||
+        request.headers.get("next-router-state-tree") !== null
+      ) {
+        return true;
+      }
+      return APP_SHELL_ROUTES.some((route) => p === route || p === route.replace(/\/$/, ""));
+    },
+    handler: async ({ request, url }: { request: Request; url: URL }) => {
+      const pageCache = await caches.open(PAGE_CACHE);
+
+      // Helper to match cached route shells, trailing/non-trailing variants, and RSC data payloads
+      const matchCached = async (): Promise<Response | undefined> => {
+        const exact = await pageCache.match(request);
+        if (exact) return exact;
+
+        const sansSearch = await pageCache.match(request, { ignoreSearch: true, ignoreVary: true });
+        if (sansSearch) return sansSearch;
+
+        const p = url.pathname;
+        const altPath = p.endsWith("/") ? p.slice(0, -1) : `${p}/`;
+        const altReq = new Request(new URL(altPath + url.search, url.origin).href);
+        const altHit = await pageCache.match(altReq, { ignoreSearch: true, ignoreVary: true });
+        if (altHit) return altHit;
+
+        if (p.endsWith(".txt")) {
+          if (!p.endsWith("/index.txt")) {
+            const dir = p.slice(0, -4);
+            const indexTxt = dir.endsWith("/") ? `${dir}index.txt` : `${dir}/index.txt`;
+            const hit = await pageCache.match(new URL(indexTxt, url.origin).href, { ignoreSearch: true, ignoreVary: true });
+            if (hit) return hit;
+          }
+          if (p.includes("__next.")) {
+            const dir = p.replace(/__next\.[^/]+$/, "");
+            const indexTxt = `${dir}index.txt`;
+            const hit = await pageCache.match(new URL(indexTxt, url.origin).href, { ignoreSearch: true, ignoreVary: true });
+            if (hit) return hit;
+          }
+        }
+
+        // Only fall back to root HTML shell for full-page browser navigations (never for RSC .txt)
+        if (request.mode === "navigate") {
+          const rootShell = await pageCache.match("/");
+          if (rootShell) return rootShell;
+        }
+
+        return undefined;
+      };
+
+      // Fast path when completely offline: serve from cache immediately without network wait
+      if (!self.navigator.onLine) {
+        const hit = await matchCached();
+        if (hit) return hit;
+      }
+
+      // Online or network attempt: Stale-While-Revalidate with instant cached response
+      try {
+        const cachedRes = await matchCached();
+        const fetchPromise = fetch(request).then(async (networkRes) => {
+          if (networkRes.ok) {
+            await pageCache.put(request, networkRes.clone());
+            const p = url.pathname;
+            if (!p.includes(".")) {
+              const altPath = p.endsWith("/") ? p.slice(0, -1) : `${p}/`;
+              const altUrl = new URL(altPath + url.search, url.origin).href;
+              await pageCache.put(altUrl, networkRes.clone());
+            }
+          }
+          return networkRes;
+        }).catch(async (fetchErr) => {
+          if (cachedRes) return cachedRes;
+          throw fetchErr;
+        });
+
+        return cachedRes || (await fetchPromise);
+      } catch (err) {
+        const fallback = await matchCached();
+        if (fallback) return fallback;
+        throw err;
+      }
+    },
   },
   // Core static assets and config — StaleWhileRevalidate so updates are picked
   // up silently in the background while loads are instant.
@@ -171,32 +247,39 @@ const runtimeCaching: RuntimeCaching[] = [
   },
   // Content packs — explicit downloads first, then the freshness-appropriate
   // runtime strategy. CONTENT_CACHE holds ONLY packs the user explicitly
-  // downloaded (populated by PRECACHE_CONTENT, never evicted automatically),
-  // so it is the offline source of truth: the bounded runtime cache below it
-  // may evict entries under storage pressure on low-end devices, which must
-  // never silently un-download a pack. Versioned (?v=…) URLs are immutable
-  // cache keys — a publish bumps ?v and the downloader evicts the superseded
-  // key, so CacheFirst is safe; unversioned URLs stay NetworkFirst so
-  // already-visited packs refresh while offline keeps serving the stale copy.
-  // One shared expiration registry: both fallbacks feed the same cache.
+  // downloaded (populated by PRECACHE_CONTENT, never evicted automatically).
+  // Instant offline path: if offline, bypass NetworkFirst timeout and serve
+  // from CONTENT_CACHE or CONTENT_RUNTIME_CACHE directly.
   {
     matcher: ({ url }) => {
       const p = url.pathname;
       return p.startsWith("/osler-content/") || p.startsWith("/v1/content/") || p.startsWith("/v1/content-manifests/");
     },
     handler: async ({ request, url, event }: { request: Request; url: URL; event: ExtendableEvent }) => {
-      const explicit = await (await caches.open(CONTENT_CACHE)).match(request);
+      const contentCache = await caches.open(CONTENT_CACHE);
+      const runtimeCache = await caches.open(CONTENT_RUNTIME_CACHE);
+
+      let explicit = await contentCache.match(request);
+      if (!explicit) {
+        explicit = await contentCache.match(request, { ignoreSearch: true, ignoreVary: true });
+      }
       if (explicit) return explicit;
+
+      // Fast path when offline: immediately return best cached copy without network delay
+      if (!self.navigator.onLine) {
+        for (const cache of [contentCache, runtimeCache]) {
+          const hit = await cache.match(request, { ignoreSearch: true, ignoreVary: true });
+          if (hit) return hit;
+        }
+      }
+
       const fallback = url.searchParams.has("v") ? contentVersionedFallback : contentUnversionedFallback;
       try {
         return await fallback.handle({ request, event });
       } catch (err) {
-        // Offline with a moved ?v= stamp (a publish landed between download
-        // and open): the exact-key strategies miss even explicitly downloaded
-        // packs. Serve the best cached variant of the same file — stale but
-        // usable — until the next online session revalidates.
-        for (const cacheName of [CONTENT_CACHE, CONTENT_RUNTIME_CACHE]) {
-          const hit = await (await caches.open(cacheName)).match(request, { ignoreSearch: true, ignoreVary: true });
+        // Offline with a moved ?v= stamp or network error: serve cached copy
+        for (const cache of [contentCache, runtimeCache]) {
+          const hit = await cache.match(request, { ignoreSearch: true, ignoreVary: true });
           if (hit) return hit;
         }
         throw err;
@@ -351,7 +434,7 @@ async function precacheAppShell(client: Client | null, urls: string[]) {
         p.startsWith("/v1/content-manifests/")
       ) {
         targetCache = contentCache;
-      } else if (!p.includes(".") || p.endsWith(".html") || p === "/") {
+      } else if (!p.includes(".") || p.endsWith(".html") || p.endsWith(".txt") || p === "/") {
         targetCache = pageCache;
       }
 
@@ -367,6 +450,12 @@ async function precacheAppShell(client: Client | null, urls: string[]) {
       const res = await fetch(u.href, { cache: "default" });
       if (res.ok) {
         await targetCache.put(u.href, res.clone());
+        // For page routes, store both trailing-slash and non-trailing-slash keys
+        if (targetCache === pageCache && !p.includes(".")) {
+          const altPath = p.endsWith("/") ? p.slice(0, -1) : `${p}/`;
+          const altUrl = new URL(altPath + u.search, u.origin);
+          await targetCache.put(altUrl.href, res.clone());
+        }
       }
     } catch {
       // Ignore individual resource errors

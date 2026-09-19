@@ -245,6 +245,26 @@ export async function startBackgroundPrecaching(options?: { force?: boolean }): 
           const currentRoute = window.location.pathname || "/";
           const routes = constrained ? [currentRoute] : APP_ROUTES;
           const urls = new Set<string>([...routes, ...CORE_STATIC_ASSETS, ...activeRouteAssets()]);
+
+          // Add Next.js static RSC payloads and normalized route variants
+          for (const route of routes) {
+            const trimmed = route.replace(/\/$/, "");
+            if (trimmed) {
+              urls.add(trimmed);
+              urls.add(`${trimmed}.txt`);
+            }
+            if (route === "/") {
+              urls.add("/index.txt");
+              urls.add("/__next._tree.txt");
+              urls.add("/__next._full.txt");
+            } else {
+              urls.add(`${route}index.txt`);
+              urls.add(`${route}__next._tree.txt`);
+              urls.add(`${route}__next._full.txt`);
+            }
+          }
+          urls.add("/osler-content/content-version.json");
+
           if (!saveData && !constrained) {
             let budget = MAX_WARM_URLS;
             for (const route of APP_ROUTES) {
@@ -255,12 +275,13 @@ export async function startBackgroundPrecaching(options?: { force?: boolean }): 
               }
             }
             if (budget > 0) {
-              const { manifestUrl } = await import("./content-url");
+              const { manifestUrl, localManifestUrl } = await import("./content-url");
               for (const folder of MANIFEST_FOLDERS) {
                 if (budget <= 0) break;
                 try {
                   urls.add(manifestUrl(folder));
-                  budget--;
+                  urls.add(localManifestUrl(folder));
+                  budget -= 2;
                 } catch {
                   // Config not ready — manifests warm on next navigation.
                 }

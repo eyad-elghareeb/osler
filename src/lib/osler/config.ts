@@ -877,7 +877,7 @@ export async function loadConfig(): Promise<OslerConfig> {
 
   loadingPromise = (async () => {
     try {
-      const res = await fetch(CONFIG_URL, { cache: "no-store" });
+      const res = await fetch(CONFIG_URL);
       if (!res.ok) {
         cached = structuredClone(DEFAULT_CONFIG);
         return cached;

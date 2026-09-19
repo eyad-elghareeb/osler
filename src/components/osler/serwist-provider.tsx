@@ -39,9 +39,11 @@ export function SerwistProvider({ children }: { children: React.ReactNode }) {
     initBackgroundSyncListeners();
 
     if (!("serviceWorker" in navigator)) return;
-    // Only register in production — dev builds have a non-minified SW
-    // that adds noise to the console and competes with HMR.
-    if (process.env.NODE_ENV !== "production") return;
+    // Register in production by default, or in development if enabled via flag/param/storage
+    const enableInDev =
+      process.env.NEXT_PUBLIC_ENABLE_SW === "true" ||
+      (typeof window !== "undefined" && (window.location.search.includes("sw=1") || localStorage.getItem("osler-dev-sw") === "true"));
+    if (process.env.NODE_ENV !== "production" && !enableInDev) return;
 
     let registration: ServiceWorkerRegistration | null = null;
     let updateTimer: number | null = null;

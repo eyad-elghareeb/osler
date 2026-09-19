@@ -41,41 +41,39 @@ import {
 let hasWarnedAboutRemoteFallback = false;
 let remoteContentUnavailable = false;
 
+if (typeof window !== "undefined") {
+  window.addEventListener("online", () => {
+    remoteContentUnavailable = false;
+    hasWarnedAboutRemoteFallback = false;
+  });
+}
+
 export { fetchWithLocalFallback as fetchWithLocalFallback };
 
 async function fetchWithLocalFallback(primaryUrl: string, fallbackUrl: string): Promise<Response> {
-  // Respect HTTP cache headers so revisiting a hub does not re-download its
-  // manifest or pack files. clearContentCache() remains the explicit refresh.
-  if (primaryUrl !== fallbackUrl && remoteContentUnavailable) {
-    return fetch(fallbackUrl);
-  }
-
-  let response: Response;
+  // First attempt primaryUrl. When offline or online, the Service Worker intercepts
+  // and checks CONTENT_CACHE (explicit downloads) and CONTENT_RUNTIME_CACHE.
   try {
-    response = await fetch(primaryUrl);
-  } catch (error) {
-    // Only a network-level failure (offline, DNS, CORS, worker down) makes the
-    // remote source unavailable. Latch so the rest of the session stops
-    // hammering a dead remote and reads bundled content instead.
-    if (primaryUrl === fallbackUrl) throw error;
-    remoteContentUnavailable = true;
-    if (!hasWarnedAboutRemoteFallback) {
-      hasWarnedAboutRemoteFallback = true;
-      console.warn("Remote content is unavailable; using bundled content.", error);
+    const response = await fetch(primaryUrl);
+    if (response.ok) return response;
+    // If primary returned a non-ok status (e.g. 404) and fallback is distinct, try fallback
+    if (primaryUrl !== fallbackUrl) {
+      const fallbackRes = await fetch(fallbackUrl);
+      if (fallbackRes.ok) return fallbackRes;
     }
-    return fetch(fallbackUrl);
+    return response;
+  } catch (error) {
+    // Network failure (offline, DNS, timeout). If fallbackUrl is different, try it.
+    if (primaryUrl !== fallbackUrl) {
+      try {
+        const fallbackRes = await fetch(fallbackUrl);
+        if (fallbackRes.ok) return fallbackRes;
+      } catch {
+        // Both failed
+      }
+    }
+    throw error;
   }
-
-  if (response.ok || primaryUrl === fallbackUrl) return response;
-
-  // A non-ok HTTP status (e.g. 404 for one missing file) means the remote is
-  // reachable but the specific resource is absent — fall back to bundled for
-  // THIS request only. Do NOT latch: other remote resources may still exist.
-  const fallbackResponse = await fetch(fallbackUrl);
-  if (!fallbackResponse.ok) {
-    throw new Error(`Fallback request failed with status ${fallbackResponse.status}`);
-  }
-  return fallbackResponse;
 }
 
 /* ── Category helpers ─────────────────────────────────────────────── */
