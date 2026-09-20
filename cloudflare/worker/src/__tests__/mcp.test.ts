@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { handleRpc } from "../mcp/rpc";
 import { findTool, type McpCtx } from "../mcp/tools";
+import { PROMPTS, SERVER_INSTRUCTIONS } from "../mcp/instructions";
 
 // Pure tests — dispatch and tool logic against a stub context. No Cloudflare
 // runtime needed: handlers only touch env.DB / CONTENT on success paths that
@@ -630,5 +631,38 @@ describe("MCP batch handling", () => {  it("rejects a batch over the size cap wi
     const entries = Array.from({ length: 25 }, (_, i) => ({ jsonrpc: "2.0", id: i, method: "tools/list" }));
     const payload = await handleRpc(ctx, entries);
     expect(payload).toHaveLength(25);
+  });
+});
+
+describe("MCP authoring standards", () => {
+  it("serves the Block-20 house standard as a default instruction", () => {
+    expect(SERVER_INSTRUCTIONS).toContain("## 5. House Standard: 20-Question Blocks");
+    expect(SERVER_INSTRUCTIONS).toContain('"id": "block-N", "title": "Block N"');
+    expect(SERVER_INSTRUCTIONS).toContain("the LAST block takes the remainder");
+    expect(SERVER_INSTRUCTIONS).toContain("chapter-free");
+  });
+
+  it("serves verbatim-first parsing as the default", () => {
+    expect(SERVER_INSTRUCTIONS).toContain("verbatim-first");
+    expect(SERVER_INSTRUCTIONS).toContain("never from inference");
+  });
+
+  it("parse tools advertise verbatim transcription and Block chapters", () => {
+    const qbank = findTool("parse_qbank_pdf")!;
+    expect(qbank).toBeDefined();
+    expect(qbank.description).toMatch(/VERBATIM/);
+    expect(qbank.description).toContain("Block");
+    const written = findTool("parse_written_pdf")!;
+    expect(written).toBeDefined();
+    expect(written.description).toMatch(/VERBATIM/);
+    expect(written.description).toContain("Block");
+  });
+
+  it("qbank_from_pdf prompt teaches verbatim transcription and blocks", () => {
+    const prompt = PROMPTS.find((pr) => pr.name === "qbank_from_pdf")!;
+    expect(prompt).toBeDefined();
+    const text = prompt.build({ sourceDescription: "x" });
+    expect(text).toMatch(/VERBATIM/);
+    expect(text).toContain("Block");
   });
 });

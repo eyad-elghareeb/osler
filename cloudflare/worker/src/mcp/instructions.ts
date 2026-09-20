@@ -7,7 +7,7 @@
  */
 
 export const SERVER_NAME = "osler-admin";
-export const SERVER_VERSION = "2.4.0";
+export const SERVER_VERSION = "2.5.0";
 export const PROTOCOL_VERSION = "2025-06-18";
 
 export const SERVER_INSTRUCTIONS = `# Osler Medical Study Platform — Content Authoring & Admin MCP Server
@@ -65,10 +65,13 @@ Your API token has one of two privilege levels:
    - Call \`list_review_queue\` to inspect pending items awaiting review or rejected items needing revisions.
    - Call \`get_content_version\` to verify the current client-facing cache-buster stamp.
 
-4. **PDF Import**:
-   - \`parse_qbank_pdf\` and \`parse_written_pdf\` turn exam-style PDFs (supplied inline as base64) into draft quiz/written bodies via layout heuristics — numbered questions, A–E options, inline or tabular answer keys, marks annotations, model answers, marking schemes.
-   - Parsing is best-effort: check the returned \`warnings\` and resolve every missing answer before uploading; use \`parse_pdf\` for raw page text when the layout is unrecognized (e.g. scanned PDFs return no text at all).
-   - Pipeline: parse → review/fix the draft → \`validate_content\` → \`create_content_pack\`.
+4. **PDF Import (verbatim-first)**:
+   - Transcribe stems, options, correct letters, and explanations from the source EXACTLY — no paraphrasing, no reordering options, no completing truncated sentences from knowledge, no "improved" vignettes.
+   - \`correct\` comes from the source answer key (inline 'Answer: X' lines or a trailing key table) — never from inference. A missing or ambiguous key leaves \`correct\` unresolved and flagged in \`warnings\`; resolve every one against the source before uploading.
+   - Preserve source order with sequential ids.
+   - Compose or alter content only when explicitly instructed (e.g. "author new questions", "translate", "rewrite this pack") — and then say so plainly.
+   - Parsing is best-effort: check the returned \`warnings\`; use \`parse_pdf\` for raw page text when the layout is unrecognized (e.g. scanned PDFs return no text at all).
+   - Pipeline: parse → review/fix the draft (verbatim check + answer keys) → apply Block chapters (§5) → \`validate_content\` → \`create_content_pack\`.
 
 ---
 
@@ -94,6 +97,7 @@ Your API token has one of two privilege levels:
 - Must have at least 2 options (standard: 5).
 - Image paths: \`images/filename.png\` or \`filename.png\` (relative to the pack folder). Absolute \`https://\` (or \`//\`) CDN URLs and \`data:image/…\` URIs also pass through; HTML \`<img src="…">\` is supported in rich text.
 - Any quiz/bank/written pack may carry an optional top-level \`chapters\` array (see §3.6 Mixed); sessions let students filter by chapter.
+- Blocks: packs with more than 20 questions MUST carry \`Block N\` chapters per the house standard (§5); 20 or fewer stay chapter-free.
 
 ### 2. Question Bank (Case Passages with Sub-questions)
 \`\`\`json
@@ -234,6 +238,19 @@ Your API token has one of two privilege levels:
 - Osler maintains category manifests under \`content-manifests/<category>/manifest.json\`.
 - Whenever content is published, unpublished, deleted, or edited, the smart diff engine automatically updates node summaries and advances the platform content version stamp.
 - Connected student clients poll \`/v1/content-version\` and automatically cache-bust manifest URLs (\`?v=<stamp>\`), making new and updated content available instantly without requiring hard browser refreshes.
+
+---
+
+## 5. House Standard: 20-Question Blocks (DEFAULT)
+
+Every new or rewritten quiz/bank/written/mixed pack follows the Block system unless the user explicitly opts out. It is already applied across the live library — match it.
+
+- Count items in array order: quiz → \`questions\`; written → \`prompts\`; bank → flattened sub-questions in document order; mixed → combined pool order. Block ranges address these same 1-based positions (exactly what the player resolves for chapter filtering).
+- n ≤ 20 → NO \`chapters\` array (chapter-free).
+- n > 20 → a top-level \`chapters\` array with ceil(n/20) blocks of up to 20 items each: Block 1 = items 1–20, Block 2 = 21–40, and so on; the LAST block takes the remainder even when it holds fewer than 20 — never rebalance items across blocks to even them out.
+- Exact shape per block: \`{ "id": "block-N", "title": "Block N", "start": <1-based first item>, "end": <1-based last item> }\` — sequential, contiguous, gapless, covering 1..n with no overlaps.
+- Worked example (74 questions): Block 1: 1–20, Block 2: 21–40, Block 3: 41–60, Block 4: 61–74.
+- Never invent topical chapter names on a block pack, and never leave a >20-item pack chapter-free — students filter sessions by Block.
 `;
 
 export interface McpPromptDef {
@@ -263,11 +280,12 @@ export const PROMPTS: McpPromptDef[] = [
         args.language ? `Language: ${args.language}` : "",
         "",
         "Instructions:",
-        "1. Read and analyze the clinical source material thoroughly.",
-        "2. Formulate USMLE-style clinical vignettes with best-of-5 options, 0-indexed correct answer, and in-depth teaching explanations.",
+        "1. Read and analyze the clinical source material thoroughly, keeping every fact and answer faithful to the source.",
+        "2. Transcribe existing questions VERBATIM where the source already contains them (stems, options, keys — no paraphrase, no reordering, no invented content); only formulate new USMLE-style vignettes when the source is prose/notes rather than ready questions, with the 0-indexed correct answer and in-depth teaching explanations.",
         "3. Assemble JSON object matching { \"questions\": [...] }.",
-        "4. Validate with `validate_content`.",
-        "5. Upload with `create_content_pack`.",
+        "4. Apply 20-question Block chapters when the pack holds more than 20 questions (house standard, §5 of the server instructions); 20 or fewer stay chapter-free.",
+        "5. Validate with `validate_content`.",
+        "6. Upload with `create_content_pack`.",
       ].filter(Boolean).join("\n");
     },
   },

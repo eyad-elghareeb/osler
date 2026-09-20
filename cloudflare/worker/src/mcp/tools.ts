@@ -788,7 +788,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "parse_qbank_pdf",
     description:
-      "Parse an exam-style PDF (base64/data URI) into a draft Osler QBank pack. Detects numbered questions, A–E options, answer keys (inline 'Answer: B' lines or a trailing key table) and explanations. Returns a draft { questions: [...] } plus warnings — review flagged items, then validate with contentType 'quiz' and upload via create_content_pack.",
+      "Parse an exam-style PDF (base64/data URI) into a draft Osler QBank pack. Detects numbered questions, A–E options, answer keys (inline 'Answer: B' lines or a trailing key table) and explanations. Transcription is VERBATIM — stems, options, and keys are copied exactly as printed, never paraphrased or reordered; 'correct' comes from the source key only, never inference. Returns a draft { questions: [...] } plus warnings — resolve every flagged/missing answer against the source, apply 20-question Block chapters when the pack holds more than 20 questions (house standard §5), then validate with contentType 'quiz' and upload via create_content_pack.",
     inputSchema: {
       type: "object",
       properties: {
@@ -809,14 +809,14 @@ export const TOOLS: ToolDef[] = [
         warnings: parsed.warnings,
         draft: { questions: parsed.questions },
         nextSteps:
-          "Questions missing 'correct' (see warnings) must be resolved before upload. Verify stems/options against the source, add difficulty and tags, then call validate_content (contentType 'quiz') and upload with create_content_pack.",
+          "Questions missing 'correct' (see warnings) must be resolved against the source before upload — never guess. Verify stems/options VERBATIM against the source (no paraphrase, no reordering), add difficulty and tags, apply 20-question Block chapters when the pack holds more than 20 questions (house standard §5; 20 or fewer stay chapter-free), then call validate_content (contentType 'quiz') and upload with create_content_pack.",
       };
     },
   },
   {
     name: "parse_written_pdf",
     description:
-      "Parse a written-exam PDF (base64/data URI) into a draft Osler Written pack. Detects numbered prompts, marks annotations like '(10 marks)', model-answer sections and marking schemes. Returns a draft { prompts: [...] } plus warnings — review flagged items, then validate with contentType 'written' and upload via create_content_pack.",
+      "Parse a written-exam PDF (base64/data URI) into a draft Osler Written pack. Detects numbered prompts, marks annotations like '(10 marks)', model-answer sections and marking schemes. Transcription is VERBATIM — prompts and model answers are copied exactly as printed, never paraphrased. Returns a draft { prompts: [...] } plus warnings — review flagged items, apply 20-question Block chapters when the pack holds more than 20 prompts (house standard §5), then validate with contentType 'written' and upload via create_content_pack.",
     inputSchema: {
       type: "object",
       properties: {
@@ -837,7 +837,7 @@ export const TOOLS: ToolDef[] = [
         warnings: parsed.warnings,
         draft: { prompts: parsed.prompts },
         nextSteps:
-          "Default rubrics (single criterion) should be replaced with graded marking schemes where possible. Verify prompts against the source, then call validate_content (contentType 'written') and upload with create_content_pack.",
+          "Default rubrics (single criterion) should be replaced with graded marking schemes where possible. Verify prompts VERBATIM against the source (no paraphrase), apply 20-question Block chapters when the pack holds more than 20 prompts (house standard §5; 20 or fewer stay chapter-free), then call validate_content (contentType 'written') and upload with create_content_pack.",
       };
     },
   },
