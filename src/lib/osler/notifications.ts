@@ -7,8 +7,11 @@
  * are deterministic per event so a last-writer-wins merge never duplicates).
  *
  * Sources (no worker changes required):
- * - New content: the content-version stamp (see content-version.ts) moves on
- *   every publish — the first observed move after seeding raises one alert.
+ * - New content: the content-version stamp moves on every publish — but it
+ *   also moves on typo fixes and hotfixes, so a stamp move alone is NOT an
+ *   alert. The pack roster (manifest leaf uids) is diffed against the last
+ *   snapshot instead: only genuinely new packs raise one alert, fixes to
+ *   known packs stay silent. Snapshots are monotonic (union) and per-device.
  * - Ticket updates: `listMyTickets()` receipts are diffed against a snapshot;
  *   a status change or a fresh admin reply raises one alert per ticket.
  * - Announcements: admins publish `content-files/notifications/
@@ -16,10 +19,13 @@
  *   fetch it through the existing public `/v1/content/` endpoint.
  */
 
-import { getConfig } from "@/lib/osler/config";
+import { getConfig, enabledEngines } from "@/lib/osler/config";
 import { currentContentVersion, onContentVersionChange } from "@/lib/osler/content-version";
+import { flattenTree, loadCategoryTree } from "@/lib/osler/content";
+import { loadArticleTree } from "@/lib/osler/articles";
 import { settings } from "@/lib/osler/storage";
 import { listMyTickets, type TicketStatus } from "@/lib/osler/support";
+import type { ContentTreeNode } from "@/lib/osler/types";
 
 export type NotificationKind = "content" | "ticket" | "announcement";
 
@@ -200,9 +206,76 @@ function resolvedApiUrl(): string | null {
   return null;
 }
 
+/** Per-device roster of known pack uids (localStorage, NOT synced — avoids
+ *  bloating the settings sync payload; cross-device dedupe still holds
+ *  because alert ids are deterministic and shared). */
+const PACK_UIDS_KEY = "osler-notif-pack-uids-v1";
+
+function readKnownUids(): Set<string> | null {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return null;
+    const raw = window.localStorage.getItem(PACK_UIDS_KEY);
+    if (!raw) return null;
+    const arr: unknown = JSON.parse(raw);
+    if (!Array.isArray(arr)) return null;
+    return new Set(arr.filter((u): u is string => typeof u === "string"));
+  } catch {
+    return null;
+  }
+}
+
+function writeKnownUids(uids: Set<string>): void {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return;
+    window.localStorage.setItem(PACK_UIDS_KEY, JSON.stringify([...uids].slice(0, 10000)));
+  } catch {}
+}
+
+/**
+ * Snapshot the current pack roster across every enabled engine (uids are
+ * namespaced per engine/library so identically-named packs never collide).
+ * Manifest-only fetches — no leaf content — and they warm the caches the
+ * hubs read anyway. Returns null when nothing at all could be loaded
+ * (offline): the caller must stamp nothing and retry later. A single
+ * missing category is treated as genuinely empty, not a failure.
+ */
+async function snapshotPackUids(): Promise<Set<string> | null> {
+  try {
+    const engines = enabledEngines().filter((t) => t !== "library");
+    const results = await Promise.all(
+      engines.map(async (t) => {
+        try {
+          return { t, nodes: await loadCategoryTree(t) };
+        } catch {
+          return { t, nodes: null as ContentTreeNode[] | null };
+        }
+      }),
+    );
+    let libraryNodes: ContentTreeNode[] | null = null;
+    if (enabledEngines().includes("library")) {
+      try {
+        libraryNodes = await loadArticleTree();
+      } catch {
+        libraryNodes = null;
+      }
+    }
+    if (results.every((r) => r.nodes === null) && libraryNodes === null) return null;
+    const uids = new Set<string>();
+    for (const { t, nodes } of results) {
+      if (!nodes) continue;
+      for (const leaf of flattenTree(nodes)) uids.add(`${t}:${leaf.uid}`);
+    }
+    if (libraryNodes) {
+      for (const leaf of flattenTree(libraryNodes)) uids.add(`library:${leaf.uid}`);
+    }
+    return uids;
+  } catch {
+    return null;
+  }
+}
+
 /** Fetch the admin-published announcements file. 404 / offline → []. */
-export async function fetchAnnouncements(): Promise<Announcement[]> {
-  const apiUrl = resolvedApiUrl();
+export async function fetchAnnouncements(): Promise<Announcement[]> {  const apiUrl = resolvedApiUrl();
   if (!apiUrl || typeof fetch === "undefined") return [];
   try {
     const rel = ANNOUNCEMENTS_R2_KEY.replace(/^content-files\//, "");
@@ -227,18 +300,37 @@ export async function refreshNotifications(): Promise<OslerNotification[]> {
   const meta = await readMeta();
   let changed = false;
 
-  // 1. New content — the version stamp moved since we last saw it.
+  // 1. New content — the version stamp moves on EVERY publish, including
+  //    typo fixes and hotfixes, so a move alone is not an alert. Diff the
+  //    pack roster against the last snapshot: only genuinely new packs
+  //    raise an alert, fixes to known packs stay silent.
   try {
     const version = currentContentVersion();
     const contentNotifId = `content-${version}`;
-    if (version && meta.lastContentVersion && version !== meta.lastContentVersion) {
-      if (!meta.dismissedIds.includes(contentNotifId)) {
-        if (await pushNotification({ id: contentNotifId, kind: "content", createdAt: Date.now() })) changed = true;
-      }
-    }
     if (version && version !== meta.lastContentVersion) {
-      meta.lastContentVersion = version;
-      changed = true;
+      const current = await snapshotPackUids();
+      if (current) {
+        const known = readKnownUids();
+        if (known) {
+          const added = [...current].filter((u) => !known.has(u));
+          if (added.length > 0 && !meta.dismissedIds.includes(contentNotifId)) {
+            if (await pushNotification({ id: contentNotifId, kind: "content", createdAt: Date.now() })) changed = true;
+          }
+          // Monotonic union: unpublishes are forgotten never, so a republish
+          // re-alerts (it IS new to the student again) while a blipped
+          // category can never manufacture a false "new" later.
+          for (const u of current) known.add(u);
+          writeKnownUids(known);
+        } else {
+          // Never snapshotted (fresh install, cleared storage, or an upgrade
+          // from before roster diffs): seed silently instead of flooding.
+          writeKnownUids(current);
+        }
+        meta.lastContentVersion = version;
+        changed = true;
+      }
+      // Roster unloadable (offline): stamp nothing — the check retries on the
+      // next poll and still catches anything published in the meantime.
     }
   } catch {}
 
