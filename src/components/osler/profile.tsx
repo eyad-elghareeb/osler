@@ -39,6 +39,7 @@ import {
 import {
   storage,
   notes as notesStore,
+  noteFolders,
   achievements as achievementsStore,
   sessions,
   flashcardReview,
@@ -1281,6 +1282,7 @@ function ProfileNotesSection({
 }) {
   const { t } = useI18n();
   const [allNotes, setAllNotes] = React.useState<NoteRecord[]>([]);
+  const [folderNames, setFolderNames] = React.useState<Map<string, string>>(new Map());
   // Tracks the initial load separately from the list itself: while false
   // the section shows a shimmer instead of the empty state, so users with
   // notes never see "no notes" flash before their list lands.
@@ -1289,15 +1291,20 @@ function ProfileNotesSection({
   const [editingId, setEditingId] = React.useState<string | null>(null);
 
   const refresh = React.useCallback(async () => {
-    const list = await notesStore.list();
+    const [list, folderList] = await Promise.all([notesStore.list(), noteFolders.list()]);
     setAllNotes(list);
+    setFolderNames(new Map(folderList.map((f) => [f.id, f.name])));
     setNotesLoaded(true);
   }, []);
 
   React.useEffect(() => {
     refresh();
     const unsub = notesStore.subscribe(() => refresh());
-    return unsub;
+    const unsubFolders = noteFolders.subscribe(() => refresh());
+    return () => {
+      unsub();
+      unsubFolders();
+    };
   }, [refresh]);
 
   const visibleNotes = React.useMemo(() => allNotes, [allNotes]);
@@ -1364,6 +1371,7 @@ function ProfileNotesSection({
               <ProfileNoteCard
                 key={note.id}
                 note={note}
+                folderName={note.folderId != null ? folderNames.get(note.folderId) : undefined}
                 onOpen={() => handleOpen(note)}
                 onDelete={async () => {
                   await notesStore.delete(note.id);
@@ -1411,11 +1419,13 @@ function ProfileNotesSection({
 
 function ProfileNoteCard({
   note,
+  folderName,
   onOpen,
   onDelete,
   onOpenInQBank,
 }: {
   note: NoteRecord;
+  folderName?: string;
   onOpen: () => void;
   onDelete: () => void;
   onOpenInQBank?: () => void;
@@ -1469,6 +1479,12 @@ function ProfileNoteCard({
                 +{note.tags.length - 5}
               </span>
             )}
+          </div>
+        )}
+        {folderName && (
+          <div className="flex items-center gap-1 text-[11px] text-muted-foreground pt-0.5">
+            <Folder className="size-3" />
+            <span className="truncate">{folderName}</span>
           </div>
         )}
         {note.packTitle && (

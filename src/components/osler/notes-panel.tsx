@@ -14,8 +14,14 @@ import {
   Clock,
   Check,
   CheckCheck,
+  CheckSquare,
+  Square,
   Download,
   Folder,
+  FolderPlus,
+  ChevronRight,
+  MoreHorizontal,
+  Pencil,
   ExternalLink,
   Maximize2,
   Minimize2,
@@ -29,13 +35,23 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubTrigger,
+  DropdownMenuSubContent,
+} from "@/components/ui/dropdown-menu";
 import { usePlatform } from "@/hooks/use-platform";
 import {
   useResizableSidebar,
   SidebarResizeHandle,
 } from "@/hooks/use-resizable-sidebar";
 import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
-import { notes as notesStore, type NoteRecord } from "@/lib/osler/storage";
+import { notes as notesStore, noteFolders, type NoteRecord, type NoteFolderRecord } from "@/lib/osler/storage";
 import { isTextInput } from "@/lib/osler/shortcuts";
 import { haptic } from "@/lib/osler/native";
 import { useI18n } from "./i18n-provider";
@@ -89,6 +105,81 @@ function downloadNoteMarkdown(note: NoteRecord): void {
   URL.revokeObjectURL(url);
 }
 
+/* ── Folder helpers ───────────────────────────────────────────── */
+
+/** Breadcrumb chain for a folder (root-first). Unknown ids stop the walk. */
+function folderChain(folders: NoteFolderRecord[], id: string | null): NoteFolderRecord[] {
+  const byId = new Map(folders.map((f) => [f.id, f]));
+  const chain: NoteFolderRecord[] = [];
+  let cur = id == null ? null : byId.get(id) ?? null;
+  while (cur) {
+    chain.unshift(cur);
+    cur = cur.parentId == null ? null : byId.get(cur.parentId) ?? null;
+  }
+  return chain;
+}
+
+/** Display path for a folder ("Parent / Child"). */
+function folderPathLabel(folders: NoteFolderRecord[], id: string | null): string {
+  if (id == null) return "";
+  return folderChain(folders, id).map((f) => f.name).join(" / ");
+}
+
+/** All descendant folder ids of `id` (excluding `id` itself). */
+function descendantFolderIds(folders: NoteFolderRecord[], id: string): Set<string> {
+  const kids = new Map<string, string[]>();
+  for (const f of folders) {
+    if (f.parentId == null) continue;
+    const arr = kids.get(f.parentId) ?? [];
+    arr.push(f.id);
+    kids.set(f.parentId, arr);
+  }
+  const out = new Set<string>();
+  const stack = [...(kids.get(id) ?? [])];
+  while (stack.length > 0) {
+    const cur = stack.pop() as string;
+    if (out.has(cur)) continue;
+    out.add(cur);
+    stack.push(...(kids.get(cur) ?? []));
+  }
+  return out;
+}
+
+/** Sanitize one zip path segment (folder or file base name). */
+function zipSegment(name: string, fallback: string): string {
+  const base = name.trim().replace(/[\\/:*?"<>|]+/g, "").replace(/\s+/g, "-").slice(0, 80).replace(/^-+|-+$/g, "");
+  return base || fallback;
+}
+
+/** Export notes as a `.zip` of markdown files, mirroring the folder tree
+ *  (jszip lazy-loads so non-exporters never pay for it). */
+async function exportNotesZip(notes: NoteRecord[], folders: NoteFolderRecord[]): Promise<void> {
+  const mod = await import("jszip");
+  const JSZip = (mod as { default?: unknown }).default ?? mod;
+  const zip = new (JSZip as any)();
+  const usedPaths = new Set<string>();
+  for (const note of notes) {
+    const dir = note.folderId ? folderChain(folders, note.folderId).map((f) => zipSegment(f.name, "folder")).join("/") : "";
+    let base = noteFileName(note).replace(/\.md$/, "");
+    base = zipSegment(base, `note-${note.id.slice(0, 8)}`);
+    let rel = dir ? `${dir}/${base}.md` : `${base}.md`;
+    let n = 1;
+    while (usedPaths.has(rel)) {
+      n += 1;
+      rel = dir ? `${dir}/${base}-${n}.md` : `${base}-${n}.md`;
+    }
+    usedPaths.add(rel);
+    zip.file(rel, noteToMarkdown(note));
+  }
+  const blob = await zip.generateAsync({ type: "blob" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `osler-notes-${new Date().toISOString().slice(0, 10)}.zip`;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
 /* ── Main panel component ───────────────────────────────────────────── */
 
 interface NotesPanelProps {
@@ -130,11 +221,23 @@ export function NotesPanel({
   const isPhone = platform.isPhone;
 
   const [allNotes, setAllNotes] = React.useState<NoteRecord[]>([]);
+  const [folders, setFolders] = React.useState<NoteFolderRecord[]>([]);
   const [view, setView] = React.useState<View>("list");
   const [activeNote, setActiveNote] = React.useState<NoteRecord | null>(null);
   const [tagInput, setTagInput] = React.useState("");
   const [saving, setSaving] = React.useState(false);
   const [showAllPacks, setShowAllPacks] = React.useState(!packUid);
+  // Folder drill-down (null = all notes) + inline folder editing state.
+  const [selectedFolderId, setSelectedFolderId] = React.useState<string | null>(null);
+  const [creatingFolderIn, setCreatingFolderIn] = React.useState<string | null | undefined>(undefined);
+  const [creatingFolderName, setCreatingFolderName] = React.useState("");
+  const [renamingFolderId, setRenamingFolderId] = React.useState<string | null>(null);
+  const [renamingFolderName, setRenamingFolderName] = React.useState("");
+  const [confirmDeleteFolderId, setConfirmDeleteFolderId] = React.useState<string | null>(null);
+  // Bulk selection mode (checkboxes + move / export / delete bar).
+  const [selectMode, setSelectMode] = React.useState(false);
+  const [selectedIds, setSelectedIds] = React.useState<string[]>([]);
+  const [confirmBulkDelete, setConfirmBulkDelete] = React.useState(false);
   // Maximize toggle — only meaningful on desktop (sidebar variant). When true,
   // the panel takes the full viewport (like the mobile fullscreen experience)
   // to give a larger writing area.
@@ -182,30 +285,78 @@ export function NotesPanel({
   // Inner editor → list transition (Done button, Escape, Ctrl/⌘+Enter) is
   // handled separately; the outer dismiss here only closes the whole panel.
 
-  // Load notes from store + subscribe
+  // Load notes + folders from the stores + subscribe
   const refresh = React.useCallback(async () => {
-    const list = await notesStore.list();
+    const [list, folderList] = await Promise.all([notesStore.list(), noteFolders.list()]);
     setAllNotes(list);
+    setFolders(folderList);
+    // Drop the drill-down level when its folder vanished (deleted elsewhere).
+    setSelectedFolderId((cur) => (cur != null && !folderList.some((f) => f.id === cur) ? null : cur));
   }, []);
 
   React.useEffect(() => {
     refresh();
-    const unsub = notesStore.subscribe(() => refresh());
-    return unsub;
+    const unsubNotes = notesStore.subscribe(() => refresh());
+    const unsubFolders = noteFolders.subscribe(() => refresh());
+    return () => {
+      unsubNotes();
+      unsubFolders();
+    };
   }, [refresh]);
 
-  // Filtered notes — the tag filter applies within the pack scope.
+  // Folder lookup + tree maps (breadcrumb, children, recursive counts).
+  const folderById = React.useMemo(() => new Map(folders.map((f) => [f.id, f])), [folders]);
+  const childFolders = React.useMemo(() => {
+    const map = new Map<string | null, NoteFolderRecord[]>();
+    for (const f of folders) {
+      const arr = map.get(f.parentId) ?? [];
+      arr.push(f);
+      map.set(f.parentId, arr);
+    }
+    for (const arr of map.values()) arr.sort((a, b) => a.name.localeCompare(b.name));
+    return map;
+  }, [folders]);
+  const folderNoteCounts = React.useMemo(() => {
+    // Recursive note counts per folder (descendants included).
+    const counts = new Map<string, number>();
+    const kids = new Map<string | null, string[]>();
+    for (const f of folders) {
+      const arr = kids.get(f.parentId) ?? [];
+      arr.push(f.id);
+      kids.set(f.parentId, arr);
+    }
+    const subtree = (id: string): Set<string> => {
+      const out = new Set<string>([id]);
+      const stack = [...(kids.get(id) ?? [])];
+      while (stack.length > 0) {
+        const cur = stack.pop() as string;
+        if (out.has(cur)) continue;
+        out.add(cur);
+        stack.push(...(kids.get(cur) ?? []));
+      }
+      return out;
+    };
+    for (const f of folders) {
+      const scope = subtree(f.id);
+      counts.set(f.id, allNotes.filter((n) => n.folderId != null && scope.has(n.folderId)).length);
+    }
+    return counts;
+  }, [folders, allNotes]);
+  const breadcrumb = React.useMemo(() => folderChain(folders, selectedFolderId), [folders, selectedFolderId]);
+
+  // Filtered notes — the tag filter applies within the pack + folder scope.
   const visibleNotes = React.useMemo(() => {
     let list = showAllPacks || !packUid
       ? allNotes
       : allNotes.filter((n) => n.packUid === packUid);
+    if (selectedFolderId != null) list = list.filter((n) => n.folderId === selectedFolderId);
     if (tagFilter) list = list.filter((n) => n.tags.includes(tagFilter));
     const sorted = [...list];
     if (sortMode === "recent") sorted.sort((a, b) => b.updatedAt - a.updatedAt);
     else if (sortMode === "oldest") sorted.sort((a, b) => a.updatedAt - b.updatedAt);
     else sorted.sort((a, b) => (a.title || "").localeCompare(b.title || ""));
     return sorted;
-  }, [allNotes, packUid, showAllPacks, tagFilter, sortMode]);
+  }, [allNotes, packUid, showAllPacks, selectedFolderId, tagFilter, sortMode]);
 
   // Tag chips — the most-used tags within the current scope (pre-search).
   const scopeTags = React.useMemo(() => {
@@ -222,6 +373,9 @@ export function NotesPanel({
 
   const handleCreate = async () => {
     haptic("light");
+    setSelectMode(false);
+    setSelectedIds([]);
+    setConfirmBulkDelete(false);
     const note = await notesStore.create({
       title: "",
       body: "",
@@ -229,6 +383,8 @@ export function NotesPanel({
       packUid,
       packTitle,
       questionIdx: currentQuestionIdx,
+      // New notes land in the drilled-in folder so filing is automatic.
+      folderId: selectedFolderId,
     });
     setActiveNote(note);
     setView("editor");
@@ -320,10 +476,14 @@ export function NotesPanel({
   // ── Keyboard shortcuts (panel-scoped; only while the panel is open) ──
   //   Escape  → editor: back to list (flushing the save) · list: close panel
   //   Ctrl/⌘+Enter → done editing (flush + back to list)
+  // Folder rename/create inputs swallow Escape themselves (commit on Enter,
+  // cancel on Escape) — the panel must not close underneath them.
   React.useEffect(() => {
     if (!open) return;
     const handler = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        const el = e.target as HTMLElement | null;
+        if (el?.closest?.("[data-folder-input]")) return;
         e.preventDefault();
         if (view === "editor") backToList();
         else onClose?.();
@@ -349,6 +509,106 @@ export function NotesPanel({
     }
     updateActive({ tags: [...activeNote.tags, tag] });
     setTagInput("");
+  };
+
+  // ── Folder CRUD ────────────────────────────────────────────
+  const commitCreateFolder = async () => {
+    const name = creatingFolderName.trim();
+    if (creatingFolderIn === undefined || !name) {
+      setCreatingFolderIn(undefined);
+      setCreatingFolderName("");
+      return;
+    }
+    haptic("light");
+    const folder = await noteFolders.create({ name, parentId: creatingFolderIn });
+    setCreatingFolderIn(undefined);
+    setCreatingFolderName("");
+    setSelectedFolderId(folder.id);
+  };
+
+  const commitRenameFolder = async () => {
+    const name = renamingFolderName.trim();
+    if (renamingFolderId == null) return;
+    const folder = folderById.get(renamingFolderId);
+    setRenamingFolderId(null);
+    setRenamingFolderName("");
+    if (!folder || !name || name === folder.name) return;
+    haptic("light");
+    await noteFolders.save({ ...folder, name });
+  };
+
+  const commitDeleteFolder = async () => {
+    if (confirmDeleteFolderId == null) return;
+    const folder = folderById.get(confirmDeleteFolderId);
+    const parent = folder?.parentId ?? null;
+    // Everything under the deleted folder moves up with the cascade.
+    const rehomed = folder ? new Set([folder.id, ...descendantFolderIds(folders, folder.id)]) : new Set<string>();
+    setConfirmDeleteFolderId(null);
+    if (!folder) return;
+    haptic("warning");
+    await noteFolders.delete(folder.id);
+    // Follow the cascade: land on the parent the contents moved to.
+    setSelectedFolderId((cur) => (cur != null && rehomed.has(cur) ? parent : cur));
+  };
+
+  // ── Bulk selection ─────────────────────────────────────────
+  const toggleSelectMode = () => {
+    haptic("selection");
+    setSelectMode((m) => !m);
+    setSelectedIds([]);
+    setConfirmBulkDelete(false);
+  };
+
+  const toggleSelectNote = (id: string) => {
+    haptic("selection");
+    setConfirmBulkDelete(false);
+    setSelectedIds((cur) => (cur.includes(id) ? cur.filter((s) => s !== id) : [...cur, id]));
+  };
+
+  const moveSelectedNotes = async (destFolderId: string | null) => {
+    if (selectedIds.length === 0) return;
+    haptic("light");
+    const byId = new Map(allNotes.map((n) => [n.id, n]));
+    for (const id of selectedIds) {
+      const note = byId.get(id);
+      if (!note) continue;
+      if ((note.folderId ?? null) === destFolderId) continue;
+      await notesStore.save({ ...note, folderId: destFolderId });
+    }
+    setSelectedIds([]);
+    setSelectMode(false);
+  };
+
+  const commitBulkDelete = async () => {
+    if (selectedIds.length === 0) return;
+    haptic("warning");
+    await Promise.all(selectedIds.map((id) => notesStore.delete(id)));
+    haptic("success");
+    setSelectedIds([]);
+    setSelectMode(false);
+    setConfirmBulkDelete(false);
+  };
+
+  /** Export-all scope: every note in the current pack scope (folder drill
+   *  and tag filter don't narrow it — the button means *all*). */
+  const scopeNotes = React.useMemo(() => (
+    showAllPacks || !packUid ? allNotes : allNotes.filter((n) => n.packUid === packUid)
+  ), [allNotes, packUid, showAllPacks]);
+
+  const exportAll = async () => {
+    if (scopeNotes.length === 0) return;
+    haptic("light");
+    await exportNotesZip(scopeNotes, folders);
+    haptic("success");
+  };
+
+  const exportSelected = async () => {
+    const byId = new Map(allNotes.map((n) => [n.id, n]));
+    const picked = selectedIds.map((id) => byId.get(id)).filter((n): n is NoteRecord => !!n);
+    if (picked.length === 0) return;
+    haptic("light");
+    await exportNotesZip(picked, folders);
+    haptic("success");
   };
 
   const handleRemoveTag = (tag: string) => {
@@ -459,6 +719,75 @@ export function NotesPanel({
             onSortChange: setSortMode,
             scopeTags,
           }}
+          folders={folders}
+          folderById={folderById}
+          childFolders={childFolders}
+          folderNoteCounts={folderNoteCounts}
+          breadcrumb={breadcrumb}
+          selectedFolderId={selectedFolderId}
+          onSelectFolder={(id) => {
+            haptic("selection");
+            setSelectedFolderId(id);
+          }}
+          creatingFolderIn={creatingFolderIn}
+          creatingFolderName={creatingFolderName}
+          onCreatingFolderNameChange={setCreatingFolderName}
+          onStartCreateFolder={(parentId) => {
+            haptic("light");
+            setCreatingFolderName("");
+            setCreatingFolderIn(parentId);
+          }}
+          onCancelCreateFolder={() => {
+            setCreatingFolderIn(undefined);
+            setCreatingFolderName("");
+          }}
+          onCommitCreateFolder={() => void commitCreateFolder()}
+          renamingFolderId={renamingFolderId}
+          renamingFolderName={renamingFolderName}
+          onRenamingFolderNameChange={setRenamingFolderName}
+          onStartRenameFolder={(f) => {
+            haptic("light");
+            setRenamingFolderId(f.id);
+            setRenamingFolderName(f.name);
+          }}
+          onCancelRenameFolder={() => {
+            setRenamingFolderId(null);
+            setRenamingFolderName("");
+          }}
+          onCommitRenameFolder={() => void commitRenameFolder()}
+          confirmDeleteFolderId={confirmDeleteFolderId}
+          onRequestDeleteFolder={(id) => {
+            haptic("light");
+            setConfirmDeleteFolderId(id);
+          }}
+          onCancelDeleteFolder={() => setConfirmDeleteFolderId(null)}
+          onCommitDeleteFolder={() => void commitDeleteFolder()}
+          onMoveFolder={(id, dest) => void noteFolders.move(id, dest)}
+          selectMode={selectMode}
+          selectedIds={selectedIds}
+          onToggleSelectMode={toggleSelectMode}
+          onToggleSelectNote={toggleSelectNote}
+          onSelectAllVisible={() => {
+            haptic("selection");
+            setConfirmBulkDelete(false);
+            setSelectedIds(visibleNotes.map((n) => n.id));
+          }}
+          onClearSelection={() => {
+            setSelectedIds([]);
+            setConfirmBulkDelete(false);
+          }}
+          confirmBulkDelete={confirmBulkDelete}
+          onRequestBulkDelete={() => {
+            if (confirmBulkDelete) void commitBulkDelete();
+            else {
+              haptic("warning");
+              setConfirmBulkDelete(true);
+            }
+          }}
+          onMoveSelected={(dest) => void moveSelectedNotes(dest)}
+          onExportSelected={() => void exportSelected()}
+          onExportAll={() => void exportAll()}
+          exportableCount={scopeNotes.length}
         />
       ) : (
         <EditorView
@@ -468,6 +797,7 @@ export function NotesPanel({
           onRemoveTag={handleRemoveTag}
           tagInput={tagInput}
           onTagInputChange={setTagInput}
+          folders={folders}
           // `wide` = the panel takes the full viewport (maximized / phone / embedded).
           // `maximized` = specifically the desktop "maximize" toggle — used to give
           // the editor a wider max-width on PC where the viewport is large.
@@ -551,6 +881,48 @@ interface ListControls {
   scopeTags: string[];
 }
 
+interface FolderProps {
+  folders: NoteFolderRecord[];
+  folderById: Map<string, NoteFolderRecord>;
+  childFolders: Map<string | null, NoteFolderRecord[]>;
+  folderNoteCounts: Map<string, number>;
+  breadcrumb: NoteFolderRecord[];
+  selectedFolderId: string | null;
+  onSelectFolder: (id: string | null) => void;
+  creatingFolderIn: string | null | undefined;
+  creatingFolderName: string;
+  onCreatingFolderNameChange: (s: string) => void;
+  onStartCreateFolder: (parentId: string | null) => void;
+  onCancelCreateFolder: () => void;
+  onCommitCreateFolder: () => void;
+  renamingFolderId: string | null;
+  renamingFolderName: string;
+  onRenamingFolderNameChange: (s: string) => void;
+  onStartRenameFolder: (f: NoteFolderRecord) => void;
+  onCancelRenameFolder: () => void;
+  onCommitRenameFolder: () => void;
+  confirmDeleteFolderId: string | null;
+  onRequestDeleteFolder: (id: string) => void;
+  onCancelDeleteFolder: () => void;
+  onCommitDeleteFolder: () => void;
+  onMoveFolder: (id: string, dest: string | null) => void;
+}
+
+interface SelectionProps {
+  selectMode: boolean;
+  selectedIds: string[];
+  onToggleSelectMode: () => void;
+  onToggleSelectNote: (id: string) => void;
+  onSelectAllVisible: () => void;
+  onClearSelection: () => void;
+  confirmBulkDelete: boolean;
+  onRequestBulkDelete: () => void;
+  onMoveSelected: (dest: string | null) => void;
+  onExportSelected: () => void;
+  onExportAll: () => void;
+  exportableCount: number;
+}
+
 function ListView({
   notes,
   onCreate,
@@ -563,6 +935,42 @@ function ListView({
   onOpenInProfile,
   onOpenInQBank,
   controls,
+  folders,
+  folderById,
+  childFolders,
+  folderNoteCounts,
+  breadcrumb,
+  selectedFolderId,
+  onSelectFolder,
+  creatingFolderIn,
+  creatingFolderName,
+  onCreatingFolderNameChange,
+  onStartCreateFolder,
+  onCancelCreateFolder,
+  onCommitCreateFolder,
+  renamingFolderId,
+  renamingFolderName,
+  onRenamingFolderNameChange,
+  onStartRenameFolder,
+  onCancelRenameFolder,
+  onCommitRenameFolder,
+  confirmDeleteFolderId,
+  onRequestDeleteFolder,
+  onCancelDeleteFolder,
+  onCommitDeleteFolder,
+  onMoveFolder,
+  selectMode,
+  selectedIds,
+  onToggleSelectMode,
+  onToggleSelectNote,
+  onSelectAllVisible,
+  onClearSelection,
+  confirmBulkDelete,
+  onRequestBulkDelete,
+  onMoveSelected,
+  onExportSelected,
+  onExportAll,
+  exportableCount,
 }: {
   notes: NoteRecord[];
   onCreate: () => void;
@@ -575,16 +983,18 @@ function ListView({
   onOpenInProfile?: () => void;
   onOpenInQBank?: (n: NoteRecord) => void;
   controls: ListControls;
-}) {
+} & FolderProps & SelectionProps) {
   const { t } = useI18n();
   const { tagFilter, onTagFilterChange, sortMode, onSortChange, scopeTags } = controls;
   const filtering = !!tagFilter;
+  const subfolders = childFolders.get(selectedFolderId) ?? [];
+  const selectedSet = React.useMemo(() => new Set(selectedIds), [selectedIds]);
 
   return (
     <div className="flex flex-col flex-1 min-h-0">
       {/* Toolbar */}
       <div className="px-4 py-3 border-b border-border space-y-2.5 shrink-0">
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
           <Button
             size="sm"
             onClick={onCreate}
@@ -597,7 +1007,30 @@ function ListView({
           <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">
             {t("qbank.notes.count", { n: notes.length })}
           </span>
-          <div className="ms-auto flex items-center gap-2 shrink-0">
+          <div className="ms-auto flex items-center gap-1 shrink-0">
+            <button
+              onClick={onToggleSelectMode}
+              aria-pressed={selectMode}
+              className={cn(
+                "size-8 rounded-lg flex items-center justify-center transition-colors",
+                selectMode
+                  ? "bg-primary/15 text-primary"
+                  : "text-muted-foreground hover:text-foreground hover:bg-muted/60",
+              )}
+              title={t("qbank.notes.select")}
+              aria-label={t("qbank.notes.select")}
+            >
+              {selectMode ? <CheckSquare className="size-4" /> : <Square className="size-4" />}
+            </button>
+            <button
+              onClick={onExportAll}
+              disabled={exportableCount === 0}
+              className="size-8 rounded-lg flex items-center justify-center transition-colors text-muted-foreground hover:text-foreground hover:bg-muted/60 disabled:pointer-events-none disabled:opacity-50"
+              title={t("qbank.notes.exportAll")}
+              aria-label={t("qbank.notes.exportAll")}
+            >
+              <Download className="size-4" />
+            </button>
             {onOpenInProfile && (
               <button
                 onClick={onOpenInProfile}
@@ -622,6 +1055,57 @@ function ListView({
               </SelectContent>
             </Select>
           </div>
+        </div>
+
+        {/* Bulk selection bar */}
+        {selectMode && (
+          <SelectionBar
+            selectedCount={selectedIds.length}
+            totalVisible={notes.length}
+            folders={folders}
+            confirmBulkDelete={confirmBulkDelete}
+            onSelectAllVisible={onSelectAllVisible}
+            onClearSelection={onClearSelection}
+            onRequestBulkDelete={onRequestBulkDelete}
+            onMoveSelected={onMoveSelected}
+            onExportSelected={onExportSelected}
+          />
+        )}
+
+        {/* Folder breadcrumb + new folder */}
+        <div className="flex items-center gap-1 text-[11px] flex-wrap">
+          <button
+            onClick={() => onSelectFolder(null)}
+            className={cn(
+              "px-2 py-1 rounded-md font-medium transition-colors flex items-center gap-1",
+              selectedFolderId == null ? "bg-primary/15 text-primary" : "text-muted-foreground hover:bg-muted",
+            )}
+          >
+            <Folder className="size-3" />
+            {t("qbank.notes.folders.all")}
+          </button>
+          {breadcrumb.map((f) => (
+            <React.Fragment key={f.id}>
+              <ChevronRight className="size-3 text-muted-foreground/60 shrink-0 rtl-flip-x" />
+              <button
+                onClick={() => onSelectFolder(f.id)}
+                className={cn(
+                  "px-2 py-1 rounded-md font-medium transition-colors max-w-32 truncate",
+                  f.id === selectedFolderId ? "bg-primary/15 text-primary" : "text-muted-foreground hover:bg-muted",
+                )}
+              >
+                {f.name}
+              </button>
+            </React.Fragment>
+          ))}
+          <button
+            onClick={() => onStartCreateFolder(selectedFolderId)}
+            className="ms-auto px-2 py-1 rounded-md font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors flex items-center gap-1 shrink-0"
+            title={t("qbank.notes.folders.new")}
+          >
+            <FolderPlus className="size-3.5" />
+            {t("qbank.notes.folders.new")}
+          </button>
         </div>
 
         {/* Tag filter chips */}
@@ -674,7 +1158,70 @@ function ListView({
 
       {/* List */}
       <div className="flex-1 overflow-y-auto osler-scroll p-3 space-y-2">
-        {notes.length === 0 ? (
+        {/* Subfolders of the current level */}
+        {subfolders.map((folder) => (
+          <FolderRow
+            key={folder.id}
+            folder={folder}
+            noteCount={folderNoteCounts.get(folder.id) ?? 0}
+            folders={folders}
+            renaming={renamingFolderId === folder.id}
+            renamingName={renamingFolderName}
+            onRenamingNameChange={onRenamingFolderNameChange}
+            onStartRename={() => onStartRenameFolder(folder)}
+            onCancelRename={onCancelRenameFolder}
+            onCommitRename={onCommitRenameFolder}
+            confirmingDelete={confirmDeleteFolderId === folder.id}
+            onRequestDelete={() => onRequestDeleteFolder(folder.id)}
+            onCancelDelete={onCancelDeleteFolder}
+            onCommitDelete={onCommitDeleteFolder}
+            onOpen={() => onSelectFolder(folder.id)}
+            onStartSubfolder={() => onStartCreateFolder(folder.id)}
+            onMove={(dest) => onMoveFolder(folder.id, dest)}
+          />
+        ))}
+        {/* Inline new-folder input */}
+        {creatingFolderIn !== undefined && (
+          <div data-folder-input className="rounded-xl border border-primary/40 bg-primary/5 p-2 flex items-center gap-2">
+            <FolderPlus className="size-4 text-primary shrink-0" />
+            <input
+              autoFocus
+              value={creatingFolderName}
+              onChange={(e) => onCreatingFolderNameChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  onCommitCreateFolder();
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onCancelCreateFolder();
+                }
+              }}
+              placeholder={t("qbank.notes.folders.newPlaceholder")}
+              enterKeyHint="done"
+              autoCorrect="off"
+              autoCapitalize="off"
+              spellCheck={false}
+              className="flex-1 min-w-0 bg-transparent outline-none text-sm placeholder:text-muted-foreground"
+            />
+            <button
+              onClick={onCommitCreateFolder}
+              className="size-7 rounded-md bg-primary/15 text-primary hover:bg-primary/25 flex items-center justify-center transition-colors shrink-0"
+              aria-label={t("qbank.notes.folders.new")}
+            >
+              <Check className="size-3.5" />
+            </button>
+            <button
+              onClick={onCancelCreateFolder}
+              className="size-7 rounded-md hover:bg-muted text-muted-foreground flex items-center justify-center transition-colors shrink-0"
+              aria-label={t("qbank.notes.cancel")}
+            >
+              <X className="size-3.5" />
+            </button>
+          </div>
+        )}
+        {notes.length === 0 && subfolders.length === 0 && creatingFolderIn === undefined ? (
           <EmptyNotesState onCreate={onCreate} searching={filtering} />
         ) : (
           notes.map((note) => (
@@ -684,6 +1231,12 @@ function ListView({
               onOpen={() => onOpen(note)}
               onRequestDelete={() => onRequestDelete(note.id)}
               confirming={confirmDeleteId === note.id}
+              folderName={note.folderId != null && selectedFolderId == null
+                ? folderById.get(note.folderId)?.name
+                : undefined}
+              selectMode={selectMode}
+              selected={selectedSet.has(note.id)}
+              onToggleSelect={() => onToggleSelectNote(note.id)}
               onOpenInQBank={
                 onOpenInQBank && note.packUid
                   ? () => onOpenInQBank(note)
@@ -697,14 +1250,314 @@ function ListView({
   );
 }
 
+/* ── Folder row / selection bar / move picker ─────────────────────── */
+
+function MoveDestinationMenu({
+  folders,
+  excludeIds,
+  onPick,
+  trigger,
+}: {
+  folders: NoteFolderRecord[];
+  /** Folder ids that must not be offered (self + descendants on folder move). */
+  excludeIds?: Set<string>;
+  onPick: (dest: string | null) => void;
+  trigger: React.ReactNode;
+}) {
+  const { t } = useI18n();
+  const depth = React.useMemo(() => {
+    const byId = new Map(folders.map((f) => [f.id, f]));
+    const d = new Map<string, number>();
+    for (const f of folders) {
+      let n = 0;
+      let cur = f.parentId == null ? null : byId.get(f.parentId) ?? null;
+      while (cur) {
+        n += 1;
+        cur = cur.parentId == null ? null : byId.get(cur.parentId) ?? null;
+      }
+      d.set(f.id, n);
+    }
+    return d;
+  }, [folders]);
+  const options = folders
+    .filter((f) => !excludeIds?.has(f.id))
+    .sort((a, b) => folderPathLabel(folders, a.id).localeCompare(folderPathLabel(folders, b.id)));
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="max-h-64 overflow-y-auto">
+        <DropdownMenuItem onClick={() => onPick(null)}>
+          <Folder className="size-3.5 me-1 text-muted-foreground" />
+          {t("qbank.notes.folders.unfiled")}
+        </DropdownMenuItem>
+        {options.length > 0 && <DropdownMenuSeparator />}
+        {options.map((f) => (
+          <DropdownMenuItem key={f.id} onClick={() => onPick(f.id)}>
+            <span className="flex items-center gap-1 min-w-0" style={{ paddingInlineStart: (depth.get(f.id) ?? 0) * 12 }}>
+              <Folder className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="truncate">{f.name}</span>
+            </span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+function FolderRow({
+  folder,
+  noteCount,
+  folders,
+  renaming,
+  renamingName,
+  onRenamingNameChange,
+  onStartRename,
+  onCancelRename,
+  onCommitRename,
+  confirmingDelete,
+  onRequestDelete,
+  onCancelDelete,
+  onCommitDelete,
+  onOpen,
+  onStartSubfolder,
+  onMove,
+}: {
+  folder: NoteFolderRecord;
+  noteCount: number;
+  folders: NoteFolderRecord[];
+  renaming: boolean;
+  renamingName: string;
+  onRenamingNameChange: (s: string) => void;
+  onStartRename: () => void;
+  onCancelRename: () => void;
+  onCommitRename: () => void;
+  confirmingDelete: boolean;
+  onRequestDelete: () => void;
+  onCancelDelete: () => void;
+  onCommitDelete: () => void;
+  onOpen: () => void;
+  onStartSubfolder: () => void;
+  onMove: (dest: string | null) => void;
+}) {
+  const { t } = useI18n();
+  // Self + descendants are not valid move destinations (would cycle).
+  const excludeIds = React.useMemo(() => new Set([folder.id, ...descendantFolderIds(folders, folder.id)]), [folders, folder.id]);
+  const moveOptions = React.useMemo(() => folders
+    .filter((f) => !excludeIds.has(f.id))
+    .sort((a, b) => folderPathLabel(folders, a.id).localeCompare(folderPathLabel(folders, b.id))),
+  [folders, excludeIds]);
+
+  if (confirmingDelete) {
+    return (
+      <div className="rounded-xl border border-destructive/40 bg-destructive/5 p-2.5 flex items-center gap-2">
+        <Trash2 className="size-4 text-destructive shrink-0" />
+        <p className="flex-1 min-w-0 text-xs">
+          {t("qbank.notes.folders.confirmDelete", { name: folder.name })}
+        </p>
+        <button
+          onClick={onCommitDelete}
+          className="px-2 py-1 rounded-md text-[11px] font-medium bg-destructive/10 text-destructive hover:bg-destructive/20 transition-colors shrink-0"
+        >
+          {t("qbank.notes.folders.confirmYes")}
+        </button>
+        <button
+          onClick={onCancelDelete}
+          className="px-2 py-1 rounded-md text-[11px] text-muted-foreground hover:bg-muted transition-colors shrink-0"
+        >
+          {t("qbank.notes.folders.keep")}
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="group rounded-xl border border-border bg-card hover:border-primary/40 hover:bg-primary/5 transition-colors p-2.5 flex items-center gap-2">
+      <button
+        onClick={onOpen}
+        className="flex-1 min-w-0 flex items-center gap-2 text-start rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+        title={folder.name}
+      >
+        <span className="size-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
+          <Folder className="size-4" />
+        </span>
+        {renaming ? (
+          <span data-folder-input className="flex-1 min-w-0 flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
+            <input
+              autoFocus
+              value={renamingName}
+              onChange={(e) => onRenamingNameChange(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  onCommitRename();
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  onCancelRename();
+                }
+              }}
+              enterKeyHint="done"
+              autoCorrect="off"
+              autoCapitalize="off"
+              spellCheck={false}
+              className="flex-1 min-w-0 bg-transparent outline-none text-sm font-semibold border-b border-primary/40"
+            />
+            <span
+              role="button"
+              tabIndex={0}
+              onClick={(e) => { e.stopPropagation(); onCommitRename(); }}
+              onKeyDown={(e) => { if (e.key === "Enter") onCommitRename(); }}
+              className="size-6 rounded-md bg-primary/15 text-primary hover:bg-primary/25 flex items-center justify-center shrink-0"
+              aria-label={t("qbank.notes.folders.rename")}
+            >
+              <Check className="size-3.5" />
+            </span>
+          </span>
+        ) : (
+          <span className="flex-1 min-w-0">
+            <span className="block text-sm font-semibold truncate">{folder.name}</span>
+            <span className="block text-[11px] text-muted-foreground tabular-nums">
+              {t("qbank.notes.count", { n: noteCount })}
+            </span>
+          </span>
+        )}
+        <ChevronRight className="size-4 text-muted-foreground shrink-0 rtl-flip-x" />
+      </button>
+      {!renaming && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              className="size-7 rounded-md hover:bg-muted text-muted-foreground hover:text-foreground flex items-center justify-center transition-colors shrink-0 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+              aria-label={t("qbank.notes.folders.menu")}
+            >
+              <MoreHorizontal className="size-4" />
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem onClick={onStartRename}>
+              <Pencil className="size-3.5 me-1" />
+              {t("qbank.notes.folders.rename")}
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={onStartSubfolder}>
+              <FolderPlus className="size-3.5 me-1" />
+              {t("qbank.notes.folders.newSubfolder")}
+            </DropdownMenuItem>
+            <DropdownMenuSub>
+              <DropdownMenuSubTrigger>
+                <Folder className="size-3.5 me-1" />
+                {t("qbank.notes.folders.moveTo")}
+              </DropdownMenuSubTrigger>
+              <DropdownMenuSubContent className="max-h-64 overflow-y-auto">
+                <DropdownMenuItem onClick={() => onMove(null)}>
+                  {t("qbank.notes.folders.unfiled")}
+                </DropdownMenuItem>
+                {moveOptions.length > 0 && <DropdownMenuSeparator />}
+                {moveOptions.map((f) => (
+                  <DropdownMenuItem key={f.id} onClick={() => onMove(f.id)}>
+                    <span className="truncate">{folderPathLabel(folders, f.id)}</span>
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuSubContent>
+            </DropdownMenuSub>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onClick={onRequestDelete} className="text-destructive">
+              <Trash2 className="size-3.5 me-1" />
+              {t("qbank.notes.folders.delete")}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+    </div>
+  );
+}
+
+function SelectionBar({
+  selectedCount,
+  totalVisible,
+  folders,
+  confirmBulkDelete,
+  onSelectAllVisible,
+  onClearSelection,
+  onRequestBulkDelete,
+  onMoveSelected,
+  onExportSelected,
+}: {
+  selectedCount: number;
+  totalVisible: number;
+  folders: NoteFolderRecord[];
+  confirmBulkDelete: boolean;
+  onSelectAllVisible: () => void;
+  onClearSelection: () => void;
+  onRequestBulkDelete: () => void;
+  onMoveSelected: (dest: string | null) => void;
+  onExportSelected: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="rounded-xl border border-primary/30 bg-primary/5 p-2 flex items-center gap-1.5 flex-wrap">
+      <span className="text-[11px] font-semibold text-primary tabular-nums px-1">
+        {t("qbank.notes.selectedN", { n: selectedCount })}
+      </span>
+      <button
+        onClick={onSelectAllVisible}
+        className="px-2 py-1 rounded-md text-[11px] font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+      >
+        {t("qbank.notes.selectAll", { n: totalVisible })}
+      </button>
+      <div className="ms-auto flex items-center gap-1">
+        <MoveDestinationMenu
+          folders={folders}
+          onPick={onMoveSelected}
+          trigger={
+            <button
+              disabled={selectedCount === 0}
+              className="px-2 py-1 rounded-md text-[11px] font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors disabled:pointer-events-none disabled:opacity-50"
+              title={t("qbank.notes.folders.moveTo")}
+            >
+              {t("qbank.notes.move")}
+            </button>
+          }
+        />
+        <button
+          onClick={onExportSelected}
+          disabled={selectedCount === 0}
+          className="px-2 py-1 rounded-md text-[11px] font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors disabled:pointer-events-none disabled:opacity-50 flex items-center gap-1"
+        >
+          <Download className="size-3" />
+          {t("qbank.notes.exportShort")}
+        </button>
+        <button
+          onClick={onRequestBulkDelete}
+          disabled={selectedCount === 0}
+          className={cn(
+            "px-2 py-1 rounded-md text-[11px] font-medium transition-colors flex items-center gap-1 disabled:pointer-events-none disabled:opacity-50",
+            confirmBulkDelete
+              ? "bg-destructive/10 text-destructive hover:bg-destructive/20"
+              : "text-muted-foreground hover:text-destructive hover:bg-destructive/10",
+          )}
+        >
+          <Trash2 className="size-3" />
+          {confirmBulkDelete ? t("qbank.notes.confirmDeleteN", { n: selectedCount }) : t("qbank.notes.card.delete")}
+        </button>
+        <button
+          onClick={onClearSelection}
+          className="size-7 rounded-md hover:bg-muted text-muted-foreground hover:text-foreground flex items-center justify-center transition-colors"
+          aria-label={t("qbank.notes.cancel")}
+        >
+          <X className="size-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function EmptyNotesState({
   onCreate,
   searching,
 }: {
   onCreate: () => void;
   searching: boolean;
-}) {
-  const { t } = useI18n();
+}) {  const { t } = useI18n();
   return (
     <div className="flex flex-col items-center justify-center h-full text-center py-16">
       <div className="size-14 rounded-full bg-primary/10 text-primary flex items-center justify-center mb-3">
@@ -733,12 +1586,20 @@ function NoteCard({
   onOpen,
   onRequestDelete,
   confirming,
+  folderName,
+  selectMode,
+  selected,
+  onToggleSelect,
   onOpenInQBank,
 }: {
   note: NoteRecord;
   onOpen: () => void;
   onRequestDelete: () => void;
   confirming: boolean;
+  folderName?: string;
+  selectMode?: boolean;
+  selected?: boolean;
+  onToggleSelect?: () => void;
   onOpenInQBank?: () => void;
 }) {
   const { t } = useI18n();
@@ -762,13 +1623,20 @@ function NoteCard({
   return (
     <div className={cn(
       "group rounded-xl border bg-card hover:border-primary/40 hover:bg-primary/5 transition-colors p-3 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
-      confirming ? "border-destructive/40" : "border-border",
+      confirming ? "border-destructive/40" : selected ? "border-primary/50 bg-primary/5" : "border-border",
     )}>
-      <div onClick={onOpen} className="space-y-1">
+      <div onClick={selectMode ? onToggleSelect : onOpen} className="space-y-1">
         <div className="flex items-start justify-between gap-2">
-          <h4 className="text-sm font-semibold truncate flex-1">
-            {note.title || <span className="italic text-muted-foreground">{t("qbank.notes.card.untitled")}</span>}
-          </h4>
+          <div className="flex items-start gap-2 flex-1 min-w-0">
+            {selectMode && (
+              <span className={cn("shrink-0 mt-0.5", selected ? "text-primary" : "text-muted-foreground")}>
+                {selected ? <CheckSquare className="size-4" /> : <Square className="size-4" />}
+              </span>
+            )}
+            <h4 className="text-sm font-semibold truncate flex-1">
+              {note.title || <span className="italic text-muted-foreground">{t("qbank.notes.card.untitled")}</span>}
+            </h4>
+          </div>
           <div className="flex items-center gap-0.5 text-[11px] text-muted-foreground shrink-0">
             <Clock className="size-3" />
             <span>{timeAgo(note.updatedAt, t)}</span>
@@ -796,6 +1664,12 @@ function NoteCard({
             )}
           </div>
         )}
+        {folderName && (
+          <div className="flex items-center gap-1 text-[11px] text-muted-foreground pt-1">
+            <Folder className="size-3" />
+            <span className="truncate">{folderName}</span>
+          </div>
+        )}
         {note.packTitle && (
           <div className="flex items-center gap-1 text-[11px] text-muted-foreground pt-1">
             <Folder className="size-3" />
@@ -809,6 +1683,7 @@ function NoteCard({
           </div>
         )}
       </div>
+      {!selectMode && (
       <div className={cn(
         "flex items-center justify-end gap-1 mt-2 pt-2 border-t border-border transition-opacity",
         confirming ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100",
@@ -852,6 +1727,7 @@ function NoteCard({
           {confirming ? t("qbank.notes.card.confirmDelete") : t("qbank.notes.card.delete")}
         </button>
       </div>
+      )}
     </div>
   );
 }
@@ -865,6 +1741,7 @@ function EditorView({
   onRemoveTag,
   tagInput,
   onTagInputChange,
+  folders,
   wide,
   maximized,
 }: {
@@ -874,6 +1751,7 @@ function EditorView({
   onRemoveTag: (tag: string) => void;
   tagInput: string;
   onTagInputChange: (s: string) => void;
+  folders: NoteFolderRecord[];
   wide?: boolean;
   maximized?: boolean;
 }) {
@@ -882,7 +1760,7 @@ function EditorView({
 
   return (
     <div className="flex flex-col flex-1 min-h-0">
-      {/* Title input + tags */}
+      {/* Title input + folder + tags */}
       <div className="px-4 py-3 border-b border-border space-y-2.5 shrink-0">
         <input
           value={note.title}
@@ -890,6 +1768,29 @@ function EditorView({
           placeholder={t("qbank.notes.editor.titlePlaceholder")}
           className="w-full bg-transparent outline-none text-base font-semibold placeholder:text-muted-foreground/60"
         />
+        {/* Folder picker */}
+        <div className="flex items-center gap-1.5">
+          <Folder className="size-3 text-muted-foreground shrink-0" />
+          <Select
+            value={note.folderId ?? "unfiled"}
+            onValueChange={(v) => onUpdate({ folderId: v === "unfiled" ? null : v })}
+          >
+            <SelectTrigger
+              className="h-7 flex-1 min-w-0 text-[11px] rounded-lg border-border"
+              aria-label={t("qbank.notes.editor.folder")}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className="max-h-64">
+              <SelectItem value="unfiled">{t("qbank.notes.folders.unfiled")}</SelectItem>
+              {folders.map((f) => (
+                <SelectItem key={f.id} value={f.id}>
+                  {folderPathLabel(folders, f.id)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
         {/* Tags */}
         <div className="flex flex-wrap items-center gap-1.5">
           <Tag className="size-3 text-muted-foreground" />
