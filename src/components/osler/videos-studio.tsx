@@ -79,7 +79,7 @@ const PLAYBACK_RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 3.5, 4];
 const SPEED_MIN = 0.25;
 const SPEED_MAX = 4;
 /** Fresh installs (and any undecodable stored value) start here. */
-const DEFAULT_SPEED = 2;
+const DEFAULT_SPEED = 1;
 const YT_MAX_RATE = 2;
 const YT_PLAYBACK_RATES = PLAYBACK_RATES.filter((r) => r <= YT_MAX_RATE);
 const SPEED_STEP = 0.1;
@@ -872,7 +872,7 @@ function VideoPlayerView({
   const [invidiousStart, setInvidiousStart] = React.useState<number | undefined>(undefined);
   const [showFullDescription, setShowFullDescription] = React.useState(false);
   const [autoplay, setAutoplay] = React.useState<boolean>(() => cachedAutoplay ?? true);
-  // Persisted playback speed (default 2×) — applied to whichever backend
+  // Persisted playback speed (default 1×) — applied to whichever backend
   // boots (YouTube IFrame or Plyr) and adjustable live via the quick
   // control, presets, or the ] / [ / \ shortcuts.
   const [playbackRate, setPlaybackRateState] = React.useState<number>(() => cachedSpeed ?? DEFAULT_SPEED);
@@ -1937,7 +1937,7 @@ function PlayerAutoplayToggle({
  * ceiling via `presets`: Plyr offers the full 0.25–4× range, YouTube only
  * up to 2× (with a footnote saying so — the menu never implies a rate the
  * player can't honor). The center badge shows the current rate and resets
- * to the default (2×) on tap. Disabled (with an explanatory tooltip) in alt-host mode,
+ * to the default (1×) on tap. Disabled (with an explanatory tooltip) in alt-host mode,
  * whose iframe exposes no live speed API — the saved rate is still passed
  * to its embed as `&speed=` on (re)load.
  */

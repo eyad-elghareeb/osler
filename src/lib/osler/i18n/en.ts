@@ -938,7 +938,7 @@ export const en = {
     "videos.speed": "Speed",
     "videos.speedUp": "Speed up by 0.1×",
     "videos.speedDown": "Slow down by 0.1×",
-    "videos.speedReset": "Reset speed to 2×",
+    "videos.speedReset": "Reset speed to 1×",
     "videos.speedPresets": "Playback speed",
     "videos.youtubeSpeedCap": "YouTube caps speed at 2× — direct files play up to 4×",
     "videos.speedStandardOnly": "Live speed control needs the Standard player — switch back to apply it instantly. The saved speed still applies when the video opens.",
@@ -1267,7 +1267,7 @@ export const en = {
     "settings.shortcuts.action.videos.speedDown": "Slow down",
     "settings.shortcuts.action.videos.speedDown.desc": "Decrease playback speed by 0.1× (down to 0.25×).",
     "settings.shortcuts.action.videos.speedReset": "Reset speed",
-    "settings.shortcuts.action.videos.speedReset.desc": "Reset playback speed to 2×.",
+    "settings.shortcuts.action.videos.speedReset.desc": "Reset playback speed to 1×.",
 
     "settings.theme.title": "Theme",
     "settings.theme.dark": "Dark",

@@ -939,7 +939,7 @@ export const ar = {
     "videos.speed": "السرعة",
     "videos.speedUp": "زيادة السرعة بمقدار 0.1×",
     "videos.speedDown": "تقليل السرعة بمقدار 0.1×",
-    "videos.speedReset": "إعادة السرعة إلى 2×",
+    "videos.speedReset": "إعادة السرعة إلى 1×",
     "videos.speedPresets": "سرعة التشغيل",
     "videos.youtubeSpeedCap": "يوتيوب يحدّ السرعة عند 2× — الملفات المباشرة تعمل حتى 4×",
     "videos.speedStandardOnly": "التحكم المباشر في السرعة يتطلب المشغّل القياسي — عُد إليه لتطبيقها فوراً. تُطبَّق السرعة المحفوظة عند فتح الفيديو.",
@@ -1263,7 +1263,7 @@ export const ar = {
     "settings.shortcuts.action.videos.speedDown": "تقليل السرعة",
     "settings.shortcuts.action.videos.speedDown.desc": "تقليل سرعة التشغيل بمقدار 0.1× (حتى 0.25×).",
     "settings.shortcuts.action.videos.speedReset": "إعادة السرعة",
-    "settings.shortcuts.action.videos.speedReset.desc": "إعادة سرعة التشغيل إلى 2×.",
+    "settings.shortcuts.action.videos.speedReset.desc": "إعادة سرعة التشغيل إلى 1×.",
 
     "settings.theme.title": "السمة",
     "settings.theme.dark": "داكن",
