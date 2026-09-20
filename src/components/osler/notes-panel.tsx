@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "framer-motion";
 import { springSoft } from "@/lib/osler/motion";
 import {
@@ -138,6 +139,13 @@ export function NotesPanel({
   // the panel takes the full viewport (like the mobile fullscreen experience)
   // to give a larger writing area.
   const [maximized, setMaximized] = React.useState(false);
+  // Portal gate — document.body is unavailable during prerender, so the
+  // sidebar overlay (portaled below) waits one frame before mounting.
+  const [mounted, setMounted] = React.useState(false);
+  React.useEffect(() => {
+    setMounted(true);
+    return () => setMounted(false);
+  }, []);
 
   // ── List controls: tag filter / sort ─────────────────────────
   const [tagFilter, setTagFilter] = React.useState<string | null>(null);
@@ -480,8 +488,16 @@ export function NotesPanel({
   // - Desktop maximized: full-viewport overlay (same as mobile)
   // - Mobile: always full-viewport overlay
   // (useFullscreen was computed above alongside the swipe-back-dismiss hook.)
-
-  return (
+  // The overlay portals to <body>: inside quiz sessions / readers an
+  // ancestor transform, filter, or stacking context can trap `fixed`
+  // positioning and squash the overlay's z-index — the maximized topbar
+  // then painted behind the shell chrome instead of over it. The portal
+  // escapes every ancestor, so the overlay always covers the viewport and
+  // its z-50/z-[60] wins over the header (z-40) and tab bar (z-50).
+  // Gated on mount (no document during prerender); the one-frame delay is
+  // invisible behind the enter animation.
+  if (!mounted) return null;
+  return createPortal(
     <AnimatePresence>
       {open && (
         <motion.div
@@ -520,7 +536,8 @@ export function NotesPanel({
           {inner}
         </motion.div>
       )}
-    </AnimatePresence>
+    </AnimatePresence>,
+    document.body,
   );
 }
 
