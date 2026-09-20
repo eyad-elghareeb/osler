@@ -195,12 +195,45 @@ The server also exposes **prompts** — these surface in the client's slash
 The `instructions` field on `initialize` describes every engine's JSON shape
 (`quiz`, `bank`, `written`, `mixed`, `flashcard`, `osce`, `video`, `library`).
 
+## Content standards (defaults the server instructs every agent to follow)
+
+### Verbatim-first parsing
+
+Transcription from source PDFs is verbatim: stems, options, correct letters,
+and explanations are copied exactly as printed — no paraphrasing, no
+reordering options, no completing truncated sentences from knowledge, no
+"improved" vignettes. `correct` comes from the source answer key (inline or
+trailing table), never from inference; a missing or ambiguous key stays
+unresolved and flagged until a human resolves it against the source. Content
+may only be composed or altered when explicitly instructed (e.g. "author new
+questions", "translate", "rewrite").
+
+### 20-question blocks
+
+Every new or rewritten `quiz` / `bank` / `written` / `mixed` pack follows the
+Block system unless explicitly told otherwise (it is already applied across
+the live library):
+
+- Count items in array order (`questions`, `prompts`, flattened bank
+  sub-questions, or combined mixed order) — block ranges address these same
+  1-based positions the player uses for chapter filtering.
+- **≤ 20 items → no `chapters` array** (chapter-free).
+- **> 20 items → `chapters` with `ceil(n/20)` blocks of up to 20**: Block 1 =
+  items 1–20, Block 2 = 21–40, …, last block takes the remainder (even if < 20
+  — never rebalance).
+- Exact shape: `{ "id": "block-N", "title": "Block N", "start": <first>, "end": <last> }`
+  — sequential, contiguous, gapless, covering 1..n. Example (74 questions):
+  1–20, 21–40, 41–60, 61–74.
+- No topical chapter names on block packs; no chapter-free packs over 20 items.
+
 ## Example: PDF → QBank pipeline
 
 1. Give the agent the PDF path/URL (or its extracted text).
 2. Ask it to use the `qbank_from_pdf` prompt (or just describe the goal).
 3. The agent studies an existing pack via `read_content_file`, transforms the
-   material offline, calls `validate_content`, then uploads once with
+   material offline (verbatim — see standards above), applies Block
+   chapters when the pack holds more than 20 questions, calls
+   `validate_content`, then uploads once with
    `create_content_pack(..., submit: true)`.
 4. An admin approves the object in **Admin → Review**; only then does it go
    live and appear in manifests.

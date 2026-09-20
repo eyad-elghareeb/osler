@@ -45,6 +45,7 @@ This skill provides complete schemas, authoring patterns, MCP tool workflows, sa
 - `correct` is zero-based index (0 to 4).
 - Standard question format has 5 options.
 - **Chapters (optional)**: any quiz pack may carry a top-level `chapters` array — see §Mixed Packs for the chapter schema. Sessions let students filter by chapter.
+- **House standard — 20-question blocks (DEFAULT)**: every new or rewritten quiz pack follows the Block system unless explicitly told otherwise (already applied across the live library). ≤ 20 questions → NO `chapters` array. > 20 → `ceil(n/20)` blocks of up to 20 in array order: `{ "id": "block-N", "title": "Block N", "start": <1-based first>, "end": <1-based last> }`, sequential/contiguous/gapless covering 1..n, last block taking the remainder (e.g. 74 questions → 1–20, 21–40, 41–60, 61–74). Never topical chapter names on a block pack; never a chapter-free pack over 20.
 - **Images**: `images` / `explanationImages` accept a `ContentImage`, an array, or bare strings. Bare filenames resolve against the pack's `images/` subfolder; absolute `https://` (or protocol-relative `//`) CDN URLs and `data:image/…` URIs pass through. HTML `<img src="…">` in rich text works too.
 - A quiz pack may also carry a top-level `prompts` array (written cross-questions). A pack with both MCQ and written content is typed `mixed` (auto-detected).
 
@@ -170,6 +171,7 @@ This skill provides complete schemas, authoring patterns, MCP tool workflows, sa
 }
 ```
 - Written packs may also carry an optional top-level `chapters` array and/or MCQ `questions` — see §Mixed Packs.
+- **House standard — 20-question blocks (DEFAULT)**: same rule as quiz packs. ≤ 20 prompts → chapter-free; > 20 → `Block N` chapters over the prompts in array order (`{ "id": "block-N", "title": "Block N", "start", "end" }`, 1-based, contiguous, last block takes the remainder).
 
 ---
 
@@ -328,3 +330,8 @@ This skill provides complete schemas, authoring patterns, MCP tool workflows, sa
 3. **Instant Manifest Freshness & Cache-Busting**:
    - Whenever content is published, unpublished, deleted, or edited, the smart diff engine updates category manifests and advances `/v1/content-version`.
    - Student web clients poll `/v1/content-version` and automatically cache-bust manifest URLs with `?v=<stamp>`, so students see new content immediately without requiring a hard refresh.
+
+4. **Verbatim-First Parsing (default unless told otherwise)**:
+   - Transcribe stems, options, correct letters, and explanations EXACTLY as printed — no paraphrasing, no reordering options, no completing truncated sentences from knowledge.
+   - `correct` comes from the source answer key only, never inference; missing/ambiguous keys stay unresolved and flagged until resolved against the source.
+   - Preserve source order with sequential ids. Compose or alter content only on explicit instruction ("author", "translate", "rewrite").
