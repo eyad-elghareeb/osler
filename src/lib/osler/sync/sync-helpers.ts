@@ -29,6 +29,14 @@ export async function buildExportPayload(): Promise<SyncPayload> {
     data["osler_notes"] = notes;
   }
 
+  // Note folders (local-only store — file/QR/P2P transports carry them so a
+  // device move never strands notes in unknown folders; cloud sync skips
+  // them, see the v9 store comment in storage.ts).
+  const noteFolders = (await import("@/lib/osler/storage")).noteFolders.listSync();
+  if (noteFolders.length > 0) {
+    data["osler_note_folders"] = noteFolders;
+  }
+
   // Achievements (id → { id, unlockedAt })
   const achievements = (await import("@/lib/osler/storage")).achievements.getAll();
   if (Object.keys(achievements).length > 0) {

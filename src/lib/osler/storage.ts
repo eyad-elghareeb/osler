@@ -7,7 +7,7 @@ import type { EngineType } from "./types";
 import type { AchievementRecord } from "./achievements";
 
 const DB_NAME = "osler-db-v1";
-const DB_VERSION = 8;
+const DB_VERSION = 9;
 
 /** Hard limits on imported sync/backup payloads. A single oversized record
  *  can OOM the tab or freeze the main thread during JSON.parse + IndexedDB
@@ -423,6 +423,15 @@ function openDB(): Promise<IDBDatabase> {
       // device that recorded them.
       if (!db.objectStoreNames.contains("videoProgress")) {
         db.createObjectStore("videoProgress", { keyPath: "key" });
+      }
+      // v9: note folders — user-created nested folders organizing notes.
+      // Deliberately LOCAL-ONLY (same precedent as videoProgress): the
+      // worker's SYNC_KINDS mirror lives outside this repo, so a new cloud
+      // kind can't be added safely from here. Notes themselves still sync
+      // (folderId rides inside each note record); file/QR/P2P backups carry
+      // folders via `osler_note_folders` in importData/buildExportPayload.
+      if (!db.objectStoreNames.contains("noteFolders")) {
+        db.createObjectStore("noteFolders", { keyPath: "id" });
       }
       // v6: retire session-bound stores — written drafts and qbank highlights
       // live inside the session record (active + saved), never per-pack stores.
@@ -1536,6 +1545,28 @@ export const storage = {
       notifyNotesChanged();
     }
 
+    // 4b. Note folders (local-only store, carried by file/QR/P2P backups —
+    // never cloud sync). Newest-wins per folder so neither side loses work.
+    const foldersArr = data["osler_note_folders"] as NoteFolderRecord[] | undefined;
+    if (Array.isArray(foldersArr) && foldersArr.length > 0) {
+      const current = await ensureFoldersCache();
+      const byId = new Map(current.map((f) => [f.id, f]));
+      let changed = false;
+      for (const incoming of foldersArr) {
+        if (!incoming || typeof incoming !== "object" || typeof incoming.id !== "string") continue;
+        if (!isSafeImportKey(incoming.id)) continue;
+        const local = byId.get(incoming.id);
+        if (!local || (incoming.updatedAt ?? 0) > (local.updatedAt ?? 0)) {
+          await idbPutFolder(incoming);
+          changed = true;
+        }
+      }
+      if (changed) {
+        foldersCache = await idbGetAllFolders();
+        notifyFoldersChanged();
+      }
+    }
+
     // 5. Achievements (id → { id, unlockedAt })
     const achArr = data["osler_achievements"] as Record<string, AchievementRecord> | AchievementRecord[] | undefined;
     if (achArr) {
@@ -2157,11 +2188,200 @@ export interface NoteRecord {
   packUid?: string;     // optional: which content pack this note belongs to
   packTitle?: string;
   questionIdx?: number; // optional: which question in the pack
+  /** Optional user folder (noteFolders store, local-only). Rides inside the
+   *  synced note record opaquely; unknown ids read as unfiled elsewhere. */
+  folderId?: string | null;
   createdAt: number;
   updatedAt: number;
   /** Tombstone from notes.delete — content dropped; ranked by `updatedAt`. */
   deletedAt?: number;
 }
+
+/* ── Note folders (nested, IndexedDB-backed, local-only) ──────────── */
+
+export interface NoteFolderRecord {
+  id: string;
+  name: string;
+  /** Parent folder id, or null for a root folder. */
+  parentId: string | null;
+  createdAt: number;
+  updatedAt: number;
+  /** Tombstone from noteFolders.delete — ranked by `updatedAt`. */
+  deletedAt?: number;
+}
+
+async function idbGetAllFolders(): Promise<NoteFolderRecord[]> {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    // Fresh v9 upgrades on old tabs may race the versionchange handshake —
+    // fall back to an empty list instead of failing the panel load.
+    if (!db.objectStoreNames.contains("noteFolders")) {
+      resolve([]);
+      return;
+    }
+    const tx = db.transaction("noteFolders", "readonly");
+    const store = tx.objectStore("noteFolders");
+    const req = store.getAll();
+    req.onsuccess = () => resolve((req.result ?? []) as NoteFolderRecord[]);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+async function idbPutFolder(folder: NoteFolderRecord): Promise<void> {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction("noteFolders", "readwrite");
+    const store = tx.objectStore("noteFolders");
+    store.put(folder);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+// In-memory cache for synchronous reads
+let foldersCache: NoteFolderRecord[] | null = null;
+const folderSubscribers = new Set<() => void>();
+
+function notifyFoldersChanged() {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent("osler-note-folders-changed"));
+  folderSubscribers.forEach((cb) => {
+    try { cb(); } catch (e) { console.warn(e); }
+  });
+}
+
+async function ensureFoldersCache(): Promise<NoteFolderRecord[]> {
+  if (foldersCache) return foldersCache;
+  foldersCache = await idbGetAllFolders();
+  return foldersCache;
+}
+
+// Start hydrating immediately
+if (typeof window !== "undefined") {
+  ensureFoldersCache().catch(console.warn);
+}
+
+/** True when `ancestorId` is an ancestor of (or equal to) `id` — guards the
+ *  folder tree against move cycles. */
+function folderContains(folders: NoteFolderRecord[], id: string, ancestorId: string): boolean {
+  let cur: string | null = id;
+  while (cur) {
+    if (cur === ancestorId) return true;
+    cur = folders.find((f) => f.id === cur)?.parentId ?? null;
+  }
+  return false;
+}
+
+export const noteFolders = {
+  async list(): Promise<NoteFolderRecord[]> {
+    const cached = await ensureFoldersCache();
+    return [...cached]
+      .filter((f) => !f.deletedAt)
+      .sort((a, b) => a.name.localeCompare(b.name));
+  },
+
+  /** Raw view (tombstones included) — backup exports only. */
+  listSync(): NoteFolderRecord[] {
+    return foldersCache ? [...foldersCache].sort((a, b) => a.updatedAt - b.updatedAt) : [];
+  },
+
+  async get(id: string): Promise<NoteFolderRecord | null> {
+    const cached = await ensureFoldersCache();
+    return cached.find((f) => f.id === id && !f.deletedAt) ?? null;
+  },
+
+  async children(parentId: string | null): Promise<NoteFolderRecord[]> {
+    const cached = await ensureFoldersCache();
+    return cached
+      .filter((f) => !f.deletedAt && f.parentId === parentId)
+      .sort((a, b) => a.name.localeCompare(b.name));
+  },
+
+  async save(folder: NoteFolderRecord): Promise<NoteFolderRecord> {
+    const existing = foldersCache?.find((f) => f.id === folder.id);
+    const next: NoteFolderRecord = {
+      ...folder,
+      createdAt: existing?.createdAt ?? folder.createdAt ?? Date.now(),
+      updatedAt: Date.now(),
+    };
+    await idbPutFolder(next);
+    if (foldersCache) {
+      const idx = foldersCache.findIndex((f) => f.id === next.id);
+      if (idx >= 0) foldersCache[idx] = next;
+      else foldersCache.push(next);
+    } else {
+      foldersCache = [next];
+    }
+    notifyFoldersChanged();
+    return next;
+  },
+
+  async create(partial: Partial<NoteFolderRecord> = {}): Promise<NoteFolderRecord> {
+    const now = Date.now();
+    const folder: NoteFolderRecord = {
+      id: partial.id ?? crypto.randomUUID(),
+      name: (partial.name ?? "").trim() || "Untitled folder",
+      parentId: partial.parentId ?? null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    return noteFolders.save(folder);
+  },
+
+  /** Move a folder under a new parent (null = root). Refuses moves that
+   *  would cycle the tree (onto itself or one of its descendants). */
+  async move(id: string, parentId: string | null): Promise<boolean> {
+    const cached = await ensureFoldersCache();
+    const folder = cached.find((f) => f.id === id && !f.deletedAt);
+    if (!folder) return false;
+    if (parentId === id) return false;
+    if (parentId !== null) {
+      const parent = cached.find((f) => f.id === parentId && !f.deletedAt);
+      if (!parent) return false;
+      if (folderContains(cached, parentId, id)) return false;
+    }
+    if ((folder.parentId ?? null) === parentId) return true;
+    await noteFolders.save({ ...folder, parentId });
+    return true;
+  },
+
+  /** Delete a folder: children and member notes move up to the deleted
+   *  folder's parent (or unfiled at the root), so nothing is ever lost. */
+  async delete(id: string): Promise<void> {
+    const cached = await ensureFoldersCache();
+    const folder = cached.find((f) => f.id === id && !f.deletedAt);
+    if (!folder) return;
+    const upTo = folder.parentId ?? null;
+    const tombstone: NoteFolderRecord = { ...folder, updatedAt: Date.now(), deletedAt: Date.now() };
+    await idbPutFolder(tombstone);
+    if (foldersCache) {
+      const idx = foldersCache.findIndex((f) => f.id === id);
+      if (idx >= 0) foldersCache[idx] = tombstone;
+    }
+    // Re-home children + member notes before notifying, so subscribers
+    // never observe orphaned folderIds.
+    const kids = (foldersCache ?? []).filter((f) => !f.deletedAt && f.parentId === id);
+    for (const kid of kids) {
+      await noteFolders.save({ ...kid, parentId: upTo });
+    }
+    const members = (notesCache ?? []).filter((n) => !n.deletedAt && n.folderId === id);
+    for (const note of members) {
+      await notes.save({ ...note, folderId: upTo });
+    }
+    notifyFoldersChanged();
+  },
+
+  subscribe(cb: () => void): () => void {
+    if (typeof window === "undefined") return () => {};
+    folderSubscribers.add(cb);
+    const handler = () => cb();
+    window.addEventListener("osler-note-folders-changed", handler);
+    return () => {
+      folderSubscribers.delete(cb);
+      window.removeEventListener("osler-note-folders-changed", handler);
+    };
+  },
+};
 
 async function idbGetAllNotes(): Promise<NoteRecord[]> {
   const db = await openDB();
@@ -2305,6 +2525,7 @@ export const notes = {
       packUid: partial.packUid,
       packTitle: partial.packTitle,
       questionIdx: partial.questionIdx,
+      folderId: partial.folderId ?? null,
       createdAt: now,
       updatedAt: now,
     };
