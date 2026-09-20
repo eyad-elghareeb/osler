@@ -3,13 +3,20 @@
 /**
  * ContentContextMenu — app-wide custom right-click / long-press menu for
  * the content area, giving users faster access to the actions that matter
- * while studying: Share, Copy link, and Export PDF (when an article reader
- * that supports it is open) — plus Copy for the current text selection.
+ * while studying: Share, Copy link, Export PDF (when an article reader
+ * that supports it is open), and offline Download — plus Copy for the
+ * current text selection.
  *
  * Deep links: when the event originates inside an element carrying
  * `data-ctx-link` (see `@/lib/osler/deep-link`), "Share" / "Copy link"
  * target that specific content (e.g. `/qbank?uid=…`) instead of the
  * current page, so links open the content directly.
+ *
+ * Pack/folder actions: elements carrying `data-ctx-export="<uid>"` (pack
+ * and folder cards) resolve the uid against the cached category trees.
+ * "Export as PDF" opens the QBank pack export dialog for it; "Download"
+ * precaches the pack — or every leaf pack under a folder — through the
+ * service worker so the whole folder works offline.
  *
  * Implementation notes:
  *   • Listens for `contextmenu` on document (and synthesizes one from a
@@ -26,14 +33,18 @@
 
 import * as React from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Copy, Link2, Share2, FileDown } from "lucide-react";
+import { Copy, Link2, Share2, FileDown, Download } from "lucide-react";
 import { useI18n } from "./i18n-provider";
 import { useToast } from "@/hooks/use-toast";
+import { useContentCache } from "@/hooks/use-content-cache";
 import { cn } from "@/lib/utils";
 import type { StringKey } from "@/lib/osler/i18n";
 import { haptic } from "@/lib/osler/native";
 import { getArticleViewContext } from "@/lib/osler/article-view-registry";
 import { resolveContentLink, absoluteDeepLink, type ResolvedContentLink } from "@/lib/osler/deep-link";
+import { enabledEngines } from "@/lib/osler/config";
+import { findNodeByUid, flattenTree, getCachedCategoryTree, loadCategoryTree, nodeUrls } from "@/lib/osler/content";
+import type { ContentTreeNode } from "@/lib/osler/types";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
 
 /** Keeps the native menu alive for editing surfaces and explicit opt-outs. */
@@ -48,6 +59,35 @@ function shouldKeepNativeMenu(target: EventTarget | null): boolean {
 const LONG_PRESS_MS = 500;
 const LONG_PRESS_SLOP_PX = 10;
 
+/**
+ * Resolve a pack/folder uid against every enabled engine's category tree —
+ * synchronous cached trees first, then one live manifest load per engine.
+ * Null when the uid isn't found anywhere (stale card, unloaded hub).
+ */
+async function resolveExportNode(uid: string): Promise<ContentTreeNode | null> {
+  const engines = enabledEngines();
+  for (const type of engines) {
+    try {
+      const cached = getCachedCategoryTree(type);
+      if (cached) {
+        const node = findNodeByUid(cached, uid);
+        if (node) return node;
+      }
+    } catch {
+      /* fall through to live loads */
+    }
+  }
+  for (const type of engines) {
+    try {
+      const node = findNodeByUid(await loadCategoryTree(type), uid);
+      if (node) return node;
+    } catch {
+      /* missing manifest — not this engine */
+    }
+  }
+  return null;
+}
+
 export function ContentContextMenu() {
   const { t } = useI18n();
   const { toast } = useToast();
@@ -58,6 +98,11 @@ export function ContentContextMenu() {
   /** Pack/folder uid under the cursor (`data-ctx-export`) — "Export as PDF"
    *  opens the QBank pack export dialog for it via `osler-pack-export-request`. */
   const [exportUid, setExportUid] = React.useState<string | null>(null);
+  /** Resolved pack/folder node for the offline "Download" item (branch nodes
+   *  download every leaf pack underneath). Resolved async on open. */
+  const [downloadNode, setDownloadNode] = React.useState<ContentTreeNode | null>(null);
+  const resolveRef = React.useRef(0);
+  const { precache, swReady } = useContentCache();
   const menuRef = React.useRef<HTMLDivElement | null>(null);
 
   const close = React.useCallback(() => setOpen(false), []);
@@ -69,7 +114,20 @@ export function ContentContextMenu() {
     haptic("selection");
     setHasSelection(!!selectionText);
     setContentLink(resolveContentLink(target));
-    setExportUid((target as HTMLElement | null)?.closest?.("[data-ctx-export]")?.getAttribute("data-ctx-export") ?? null);
+    const uid = (target as HTMLElement | null)?.closest?.("[data-ctx-export]")?.getAttribute("data-ctx-export") ?? null;
+    setExportUid(uid);
+    // Resolve the pack/folder node for the offline Download item — cached
+    // trees first (the hub under the cursor already loaded its own), then a
+    // live manifest load per engine. Stale resolutions are dropped so a fast
+    // reopen can't arm the item for the wrong card.
+    setDownloadNode(null);
+    if (uid) {
+      const req = (resolveRef.current += 1);
+      void (async () => {
+        const node = await resolveExportNode(uid);
+        if (resolveRef.current === req) setDownloadNode(node);
+      })();
+    }
     // Clamp with an estimated menu size; the frame below refines it.
     const x = Math.min(clientX, window.innerWidth - 230);
     const y = Math.min(clientY, window.innerHeight - 210);
@@ -240,9 +298,30 @@ export function ContentContextMenu() {
       getArticleViewContext()?.requestExportPdf?.();
     });
 
+  // Offline download — precaches the resolved pack, or every leaf pack under
+  // a folder, through the service worker. Fire-and-forget per pack (the SW
+  // reports progress/completion to the mounted cache buttons); the menu only
+  // confirms the kickoff with a count. Toasts are manual here because the
+  // message carries the pack count.
+  const downloadOffline = () =>
+    runAction(async () => {
+      if (!downloadNode) throw new Error("unresolved node");
+      const leaves = downloadNode.items.length > 0 ? flattenTree([downloadNode]) : [downloadNode];
+      const jobs = leaves
+        .map((leaf) => ({ packId: leaf.uid, urls: nodeUrls(leaf) }))
+        .filter((job) => job.urls.length > 0);
+      if (jobs.length === 0) {
+        toast({ title: t("contextMenu.downloadEmpty") });
+        return;
+      }
+      for (const job of jobs) precache(job.packId, job.urls);
+      toast({ title: t("contextMenu.downloadStarted", { n: jobs.length }) });
+    });
+
   const article = open ? getArticleViewContext() : null;
   const canShare = typeof navigator !== "undefined" && "share" in navigator;
   const canExportPdf = !!article?.requestExportPdf || !!exportUid;
+  const isFolderDownload = !!downloadNode && downloadNode.items.length > 0;
 
   const items: Array<{
     key: string;
@@ -256,6 +335,14 @@ export function ContentContextMenu() {
     { key: "copyLink", label: t("contextMenu.copyLink"), icon: Link2, onSelect: copyLink, show: true },
     { key: "share", label: t("contextMenu.share"), icon: Share2, onSelect: share, show: canShare },
     { key: "exportPdf", label: t("contextMenu.exportPdf"), icon: FileDown, onSelect: exportPdf, show: canExportPdf },
+    {
+      key: "download",
+      label: isFolderDownload ? t("contextMenu.downloadFolder") : t("cache.download"),
+      icon: Download,
+      onSelect: downloadOffline,
+      // Service-worker caching only — no SW (dev/unsupported), no item.
+      show: !!downloadNode && swReady,
+    },
   ];
   const visibleItems = items.filter((item) => item.show);
 
