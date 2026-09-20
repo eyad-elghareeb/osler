@@ -24,7 +24,6 @@ import { haptic } from "@/lib/osler/native";
 import { gradeWithAI, createManualEvaluation } from "@/lib/osler/grading";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { ToolButton, SwipeableSheetContent } from "@/components/osler/ui-primitives";
-import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import type { StringKey } from "@/lib/osler/i18n";
 import { choiceLetter, matchSingleChordBinding, questionAssetBase, renderQuestionText, imageListOf, ContentImageFigure, TestMode, SessionData, SessionQuestion, SessionToolRow, formatTime, formatMs } from "./shared";
 import { QuestionNavigatorSheet } from "./navigator-sheet";
@@ -700,13 +699,17 @@ export function QuizView({
                 letterBg = "bg-primary text-primary-foreground border-primary";
               }
 
+              // No entrance animation: choices render already settled so a
+              // swiped-in question arrives complete (Instagram-style — the
+              // page slide IS the transition). The old per-choice stagger
+              // replayed on every navigation (up to ~0.44s for the last
+              // choice) and read as sluggish. Selection, reveal, and
+              // strikethrough feedback is state-driven and unaffected.
               return (
                 <motion.button
                   key={idx}
                   data-choice-idx={idx}
-                  initial={{ opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ ...MOTION_TRANSITION.quick, delay: Math.min(idx * 0.04, 0.24) }}
+                  initial={false}
                   whileTap={qSubmitted || !interactive ? undefined : { scale: 0.99 }}
                   disabled={qSubmitted || !interactive}
                   onClick={() => {

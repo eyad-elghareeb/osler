@@ -125,8 +125,12 @@ export interface VerticalSnapGalleryProps<T> {
    */
   threshold?: number;
   /**
-   * Snap commit velocity in px/ms — if the gesture ends with velocity
-   * above this, snap even if the threshold wasn't met. Default 0.5.
+   * Flick commit velocity in px/ms, measured over the trailing ~120ms of
+   * the gesture — a fast flick advances even if it travels less than
+   * `threshold` (Instagram/Reels feel). Default 1.0: deliberately above
+   * the 0.6 a short accidental nudge (60px in 100ms) produces, and always
+   * gated on ≥24px of travel in the flick direction so scroll-edge nudges
+   * never false-snap.
    */
   velocityThreshold?: number;
   /** Max gesture duration in ms. Default 800. */
@@ -259,7 +263,7 @@ interface UseVerticalSnapState {
 function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState {
   const {
     currentIndex, itemCount, onNavigateNext, onNavigatePrev,
-    disabled = false, threshold = 80, velocityThreshold = 0.5,
+    disabled = false, threshold = 80, velocityThreshold = 1.0,
     maxDuration = 800, maxDriftRatio = 0.6, scrollMode: scrollModeProp = true,
   } = options;
 
@@ -307,6 +311,12 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
     // swipeY is measured from this point so the snap animation starts
     // smoothly from where scrolling left off.
     let snapStartY = 0;
+    // Trailing pointer samples for flick-velocity measurement: (y, t)
+    // pairs appended on every snap-mode move, trimmed to the last few.
+    // Release velocity is computed over the trailing ~120ms window (not
+    // the whole gesture average), so a slow read ending in a fast flick
+    // advances, while a fast fling braked to a stop does not.
+    let samples: { y: number; t: number }[] = [];
 
     const onDown = (e: PointerEvent) => {
       if (e.pointerType === "mouse" && e.button !== 0) return;
@@ -328,6 +338,7 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       startT = Date.now();
       lastT = startT;
       startPointerId = e.pointerId;
+      samples = [{ y: e.clientY, t: startT }];
       movedRef.current = false;
     };
 
@@ -416,6 +427,10 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
         if (ci === 0 && clamped > 0) clamped *= 0.3;
         if (ci === ic - 1 && clamped < 0) clamped *= 0.3;
         swipeY.set(clamped);
+        // Feed the flick-velocity sampler (trailing window only).
+        const nowT = Date.now();
+        samples.push({ y: e.clientY, t: nowT });
+        if (samples.length > 10) samples.splice(0, samples.length - 10);
       }
     };
 
@@ -444,14 +459,31 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       }
 
       // ── Ended in snap mode ─────────────────────────────────────
-      // Distance-based snap only. No velocity-based snapping — on touch,
-      // pointer event timing makes velocity unreliable (a 60px nudge in
-      // 100ms reads as 0.6 px/ms, easily exceeding a velocity threshold).
-      // This caused false snaps on qbank questions where the page is
-      // scrollable and the user is at the top edge. Distance-only is
-      // predictable: drag ≥ threshold → snap, otherwise spring back.
+      // Distance commit, plus a flick fast-path: release velocity measured
+      // over the trailing ~120ms advances the page even below the distance
+      // threshold (Reels/TikTok feel). The flick bar (default 1.0 px/ms)
+      // sits well above the 0.6 a short accidental nudge produces, and it
+      // needs ≥24px of travel in the flick direction — so scroll-edge
+      // nudges on qbank questions still spring back instead of false-
+      // snapping. Direction comes from the velocity sign (a drag braked
+      // past the turn counts as its release flick, not its peak travel).
       const snapDy = endY - snapStartY;
       const passedThreshold = Math.abs(snapDy) >= o.threshold;
+
+      // Trailing-window release velocity: oldest sample still inside the
+      // last 120ms. Single-sample gestures (tap) yield 0 and take the
+      // distance path only.
+      let releaseV = 0;
+      const cutoff = endT - 120;
+      for (let i = 0; i < samples.length; i++) {
+        if (samples[i].t >= cutoff) {
+          const sdt = Math.max(1, endT - samples[i].t);
+          releaseV = (endY - samples[i].y) / sdt;
+          break;
+        }
+      }
+      const flickNext = releaseV < -o.velocityThreshold && snapDy <= -24;
+      const flickPrev = releaseV > o.velocityThreshold && snapDy >= 24;
 
       if (dt > o.maxDuration) {
         movedRef.current = false;
@@ -459,18 +491,18 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
         return;
       }
 
-      const wantsNext = snapDy < 0 && passedThreshold;
-      const wantsPrev = snapDy > 0 && passedThreshold;
+      const wantsNext = (snapDy < 0 && passedThreshold) || flickNext;
+      const wantsPrev = (snapDy > 0 && passedThreshold) || flickPrev;
 
       if (wantsNext && ci < ic - 1) {
         haptic("selection");
         const h = o.stageHeight || window.innerHeight;
-        animate(swipeY, -h, { type: "spring", stiffness: 380, damping: 34, mass: 0.8 })
+        animate(swipeY, -h, { type: "spring", stiffness: 460, damping: 38, mass: 0.8 })
           .then(() => { o.onNavigateNext(); swipeY.set(0); movedRef.current = false; });
       } else if (wantsPrev && ci > 0) {
         haptic("selection");
         const h = o.stageHeight || window.innerHeight;
-        animate(swipeY, h, { type: "spring", stiffness: 380, damping: 34, mass: 0.8 })
+        animate(swipeY, h, { type: "spring", stiffness: 460, damping: 38, mass: 0.8 })
           .then(() => { o.onNavigatePrev(); swipeY.set(0); movedRef.current = false; });
       } else {
         movedRef.current = false;
@@ -556,7 +588,7 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       const { currentIndex: ci, itemCount: ic } = stateRef.current;
       // Wheel nav runs the same slide commit as a drag (animate out, swap,
       // settle) instead of a hard cut, so fast scrolls read as continuous
-      // motion. Shorter cooldown + longer accumulation window keep up with
+      // motion. Short cooldown + longer accumulation window keep up with
       // high-frequency trackpad/mouse-wheel bursts instead of swallowing
       // every other tick.
       const commitWheel = (dir: 1 | -1) => {
@@ -564,14 +596,14 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
         const h = o.stageHeight || (typeof window !== "undefined" ? window.innerHeight : 600);
         cooldown = true;
         haptic("selection");
-        animate(swipeY, dir > 0 ? -h : h, { type: "spring", stiffness: 380, damping: 34, mass: 0.8 })
+        animate(swipeY, dir > 0 ? -h : h, { type: "spring", stiffness: 460, damping: 38, mass: 0.8 })
           .then(() => {
             if (dir > 0) o.onNavigateNext();
             else o.onNavigatePrev();
             swipeY.set(0);
             movedRef.current = false;
           });
-        setTimeout(() => { cooldown = false; }, 320);
+        setTimeout(() => { cooldown = false; }, 280);
         acc = 0;
       };
       if (acc > 30 && ci < ic - 1) {
