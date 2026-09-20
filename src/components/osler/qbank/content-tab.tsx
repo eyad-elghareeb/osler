@@ -321,8 +321,6 @@ export function ContentTab({
     );
   }
 
-  const selectedFolder = selectedFolders.at(-1) ?? null;
-
   // ── DECKS VIEW (root-level pack/folder grid) ──────────────────────────
   const decksView = (
     <div className="max-w-5xl mx-auto px-4 md:px-6 lg:px-8 py-6 md:py-8">
@@ -414,39 +412,45 @@ export function ContentTab({
     </div>
   );
 
-  // ── SUBFOLDER VIEW (folder selected) — subpage of the NavigationStack ──
-  let subfolderView: React.ReactNode = null;
-  if (selectedFolder) {
-    const nodeType = selectedFolder.type as EngineType;
+  // ── SUBFOLDER PAGES (one NavigationStack layer per folder depth) ──
+  // Each selected folder renders its own keyed layer (key = folder uid), so
+  // drilling deeper pushes a new slide-in layer and swiping back pops exactly
+  // one level, revealing the parent folder underneath — iOS Settings style.
+  // (A single re-rendered slot would hot-swap content with no push animation
+  // and reveal the home grid mid-drag instead of the parent.)
+  const renderFolderPage = (folder: ContentTreeNode, depth: number) => {
+    const nodeType = folder.type as EngineType;
     const meta = ENGINE_META[nodeType];
-    const fs = folderStats(selectedFolder);
+    const fs = folderStats(folder);
     const acc = fs.attempted > 0 ? Math.round((fs.correct / fs.attempted) * 100) : 0;
 
     // Local search removed — the unified global search bar at the top
     // handles all content discovery. Just render the folder's children
     // directly; the grid below handles empty state.
-    const childTree = selectedFolder.items.filter((child) => {
+    const childTree = folder.items.filter((child) => {
       const qbankTypes = new Set(["quiz", "bank", "written"]);
       return qbankTypes.has(child.type);
     });
+    const backLabel =
+      depth > 0 ? selectedFolders[depth - 1]?.title ?? t("qbank.home.allPacks") : t("qbank.home.allPacks");
 
-    subfolderView = (
-      <div className="max-w-5xl mx-auto px-4 md:px-6 lg:px-8 py-6 md:py-8">
+    return (
+      <div key={folder.uid} className="max-w-5xl mx-auto px-4 md:px-6 lg:px-8 py-6 md:py-8">
         {/* Header with back button */}
         <div className="mb-6">
           <button
-            onClick={() => setSelectedFolders((folders) => folders.slice(0, -1))}
+            onClick={() => setSelectedFolders((folders) => folders.slice(0, depth))}
             className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors mb-3"
           >
             <ArrowLeft className={cn("size-3.5", rtl && "rtl-flip-x")} />
-            {t("qbank.home.allPacks")}
+            {backLabel}
           </button>
           <div className="flex items-center gap-2 text-xs text-muted-foreground mb-1">
             <Folder className="size-3.5" style={{ color: meta.color }} />
             <span style={{ color: meta.color }}>{t(`engine.${nodeType}` as any)}</span>
           </div>
           <h1 className="text-2xl md:text-3xl font-bold tracking-tight mb-1">
-            {selectedFolder.title}
+            {folder.title}
           </h1>
           <p className="text-sm text-muted-foreground">
             {fs.packs} {t("dash.packsStarted").toLowerCase()} · {t("qbank.home.questions", { n: fs.questions })}
@@ -533,10 +537,11 @@ export function ContentTab({
         )}
       </div>
     );
-  }
+  };
 
   // NavigationStack: home (decks grid) is always rendered underneath.
-  // When a folder is selected, the subfolder view slides in on top.
+  // One pushed layer per folder depth — drilling slides a new layer in,
+  // swiping back pops exactly one level.
   return (
     <NavigationStack
       className="h-full"
@@ -544,7 +549,7 @@ export function ContentTab({
       subpageClassName="osler-page"
       rtl={rtl}
       home={decksView}
-      subpage={subfolderView}
+      subpage={selectedFolders.map((folder, depth) => renderFolderPage(folder, depth))}
       onBack={() => setSelectedFolders((folders) => folders.slice(0, -1))}
     />
   );

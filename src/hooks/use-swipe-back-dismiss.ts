@@ -15,10 +15,17 @@
  *   • Vertical mode: drag down to dismiss (for bottom sheets).
  *   • Velocity-aware commit: a fast flick triggers dismiss even below the
  *     distance threshold — matches the NavigationStack feel exactly.
+ *   • False-trigger guards: a commit always requires a minimum horizontal
+ *     travel (`MIN_OFFSET_PX`) AND a horizontal-dominant gesture
+ *     (|offset.x| must clearly exceed |offset.y|). A quick vertical scroll
+ *     — especially the fast flings iOS Safari emits, whose touch jitter
+ *     spikes velocity.x — can never dismiss, because its vertical travel
+ *     dwarfs the horizontal component.
  *   • Rubber-band resistance via `dragElastic` so the overlay follows the
  *     finger with a slight pull-back, just like iOS.
  *   • `dragSnapToOrigin` returns the overlay to its resting position if the
- *     threshold wasn't met — no half-dismissed states.
+ *     threshold wasn't met — no half-dismissed states. `dragMomentum` is
+ *     off so the snap-back is a clean spring with no fling overshoot.
  *   • Haptic tick on drag start and on successful dismiss (mirrors
  *     NavigationStack's `haptic("selection")` calls).
  *
@@ -73,6 +80,7 @@ export interface SwipeBackDismissOptions {
 export type SwipeBackDismissProps = {
   drag?: "x" | "y";
   dragDirectionLock?: boolean;
+  dragMomentum?: boolean;
   dragConstraints?:
     | { left: number; right: number }
     | { top: number; bottom: number };
@@ -90,6 +98,20 @@ export type SwipeBackDismissProps = {
 };
 
 /**
+ * Minimum travel along the dismiss axis before ANY commit (distance or
+ * velocity) can fire. Kills jitter dismissals: a fast vertical fling whose
+ * touch samples spike velocity.x still has ~0 horizontal travel, so the
+ * velocity fast-path can't trigger without real horizontal intent.
+ */
+const MIN_OFFSET_PX = 24;
+/**
+ * Axis-dominance factor: |primary| must exceed |secondary| × this ratio.
+ * 0.6 tolerates intentional diagonal drags while blocking vertical scrolls
+ * (whose secondary travel dwarfs the primary by 5–10×).
+ */
+const AXIS_DOMINANCE = 0.6;
+
+/**
  * Returns motion.div props that add drag-to-dismiss behavior matching the
  * NavigationStack pattern. Spread the result onto any motion.div overlay.
  *
@@ -105,8 +127,8 @@ export function useSwipeBackDismiss(
     direction,
     rtl = false,
     disabled = false,
-    threshold = 90,
-    velocityThreshold = 350,
+    threshold = 80,
+    velocityThreshold = 550,
     hapticFeedback = true,
     elasticity = 0.7,
   } = options;
@@ -125,6 +147,9 @@ export function useSwipeBackDismiss(
     const common = {
       dragDirectionLock: true as const,
       dragSnapToOrigin: true as const,
+      // No fling momentum — the release either commits (exit animation) or
+      // springs cleanly back to rest with no overshoot wobble.
+      dragMomentum: false as const,
       onDragStart: () => {
         if (hapticFeedback) haptic("selection");
       },
@@ -139,8 +164,14 @@ export function useSwipeBackDismiss(
         dragElastic: { top: 0, bottom: elasticity },
         style: { touchAction: "pan-y" } as React.CSSProperties,
         onDragEnd: (_e, info) => {
+          const oy = info.offset.y;
+          const vy = info.velocity.y;
+          // Downward-dominant with real downward travel: a fast horizontal
+          // flick inside the sheet can't dismiss it.
+          const dominant =
+            oy > MIN_OFFSET_PX && oy > Math.abs(info.offset.x) * AXIS_DOMINANCE;
           const isBack =
-            info.offset.y > threshold || info.velocity.y > velocityThreshold;
+            dominant && (oy > threshold || vy > velocityThreshold);
           if (isBack) {
             if (hapticFeedback) haptic("selection");
             onDismissRef.current();
@@ -158,9 +189,17 @@ export function useSwipeBackDismiss(
       dragElastic: { left: rtl ? elasticity : 0, right: rtl ? 0 : elasticity },
       style: { touchAction: "pan-y" } as React.CSSProperties,
       onDragEnd: (_e, info) => {
-        const isBack = rtl
-          ? info.offset.x < -threshold || info.velocity.x < -velocityThreshold
-          : info.offset.x > threshold || info.velocity.x > velocityThreshold;
+        const ox = info.offset.x;
+        const vx = info.velocity.x;
+        // Horizontal-dominant with real horizontal travel: a quick vertical
+        // scroll (huge |offset.y|, tiny |offset.x|, spiky velocity.x from
+        // touch jitter — the iOS false-trigger) can never commit.
+        const dominant =
+          Math.abs(ox) > MIN_OFFSET_PX &&
+          Math.abs(ox) > Math.abs(info.offset.y) * AXIS_DOMINANCE;
+        const isBack = dominant && (rtl
+          ? ox < -threshold || vx < -velocityThreshold
+          : ox > threshold || vx > velocityThreshold);
         if (isBack) {
           if (hapticFeedback) haptic("selection");
           onDismissRef.current();

@@ -147,13 +147,20 @@ export function NavigationStack({
       {/* Stacked subpage overlays — each slides in from the inline-end
           side. Only the topmost is draggable (gets `dismissProps`); the
           ones underneath are static layers revealed as the topmost is
-          dragged away. AnimatePresence handles enter/exit for each. */}
+          dragged away. AnimatePresence handles enter/exit for each.
+          Layers key off the caller's element key when present (e.g. a
+          folder uid), so pushing/popping/sibling-switching animates per
+          layer instead of hot-swapping one index-keyed slot. */}
       <AnimatePresence initial={false}>
         {pages.map((page, idx) => {
           const isTop = idx === pages.length - 1;
+          const layerKey =
+            React.isValidElement(page) && page.key != null
+              ? `navstack-page-${String(page.key)}`
+              : `navstack-page-${idx}`;
           return (
             <motion.div
-              key={`navstack-page-${idx}`}
+              key={layerKey}
               initial={{ x: enterX }}
               animate={{ x: 0 }}
               exit={{ x: enterX }}

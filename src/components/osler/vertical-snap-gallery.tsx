@@ -550,22 +550,34 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       e.preventDefault();
       acc += e.deltaY;
       if (resetTimer) clearTimeout(resetTimer);
-      resetTimer = setTimeout(() => { acc = 0; }, 200);
+      resetTimer = setTimeout(() => { acc = 0; }, 300);
 
       if (cooldown) return;
       const { currentIndex: ci, itemCount: ic } = stateRef.current;
+      // Wheel nav runs the same slide commit as a drag (animate out, swap,
+      // settle) instead of a hard cut, so fast scrolls read as continuous
+      // motion. Shorter cooldown + longer accumulation window keep up with
+      // high-frequency trackpad/mouse-wheel bursts instead of swallowing
+      // every other tick.
+      const commitWheel = (dir: 1 | -1) => {
+        const o = stateRef.current;
+        const h = o.stageHeight || (typeof window !== "undefined" ? window.innerHeight : 600);
+        cooldown = true;
+        haptic("selection");
+        animate(swipeY, dir > 0 ? -h : h, { type: "spring", stiffness: 380, damping: 34, mass: 0.8 })
+          .then(() => {
+            if (dir > 0) o.onNavigateNext();
+            else o.onNavigatePrev();
+            swipeY.set(0);
+            movedRef.current = false;
+          });
+        setTimeout(() => { cooldown = false; }, 320);
+        acc = 0;
+      };
       if (acc > 30 && ci < ic - 1) {
-        cooldown = true;
-        haptic("selection");
-        stateRef.current.onNavigateNext();
-        setTimeout(() => { cooldown = false; }, 450);
-        acc = 0;
+        commitWheel(1);
       } else if (acc < -30 && ci > 0) {
-        cooldown = true;
-        haptic("selection");
-        stateRef.current.onNavigatePrev();
-        setTimeout(() => { cooldown = false; }, 450);
-        acc = 0;
+        commitWheel(-1);
       }
     };
 
@@ -642,6 +654,7 @@ export function VerticalSnapGallery<T>({
       <div ref={stageRef} className="relative w-full h-full">
         {hasPrev && (
           <motion.div
+            key={`vsg-prev-${currentIndex - 1}`}
             style={{ y: prevCardY, visibility: prevVisible, pointerEvents: "none" as const }}
             className={cn("absolute inset-0", cardClassName)}
             aria-hidden
@@ -650,7 +663,11 @@ export function VerticalSnapGallery<T>({
           </motion.div>
         )}
 
+        {/* Keyed by index so each page mounts fresh: the incoming question
+            never inherits the previous page's scrollTop or reconciled
+            choice-button DOM (the split-second stale-status flash). */}
         <motion.div
+          key={`vsg-current-${currentIndex}`}
           style={{ y: swipeY }}
           onClick={() => {
             if (movedRef.current) return;
@@ -663,6 +680,7 @@ export function VerticalSnapGallery<T>({
 
         {hasNext && (
           <motion.div
+            key={`vsg-next-${currentIndex + 1}`}
             style={{ y: nextCardY, visibility: nextVisible, pointerEvents: "none" as const }}
             className={cn("absolute inset-0", cardClassName)}
             aria-hidden

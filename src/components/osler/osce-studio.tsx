@@ -1371,13 +1371,10 @@ function OsceStudioInner({
   }
 
   if (phase === "select") {
-    // Topmost breadcrumb entry — null means "root grid is showing".
-    const selectedFolder = selectedFolders.at(-1) ?? null;
-
     // ── ROOT VIEW (folder cards + leaf pack cards) ─────────────────────
-    // Always rendered as the NavigationStack home layer. When a folder is
-    // open, this layer dims to 65% opacity and the subfolder view slides in
-    // on top (see `subfolderView` below). Mirrors qbank's ContentTab.
+    // Always rendered as the NavigationStack home layer. When folders are
+    // open, one keyed layer per depth slides in on top (see
+    // `renderFolderPage` below). Mirrors qbank's ContentTab.
     const decksView = (
       <div className="osler-page__inner">
         <motion.div
@@ -1452,18 +1449,22 @@ function OsceStudioInner({
       </div>
     );
 
-    // ── SUBFOLDER VIEW (drill-down) ────────────────────────────────────
-    // Slides in on top of the root view when a folder is clicked. Has its
-    // own header (back button + folder title + stats) and a search box that
-    let subfolderView: React.ReactNode = null;
-    if (selectedFolder) {
-      const fs = folderStats(selectedFolder);
+    // ── SUBFOLDER PAGES (one NavigationStack layer per folder depth) ──
+    // Each selected folder renders its own keyed layer (key = folder uid),
+    // so drilling deeper pushes a new slide-in layer and swiping back pops
+    // exactly one level, revealing the parent underneath. Mirrors qbank's
+    // ContentTab — a single re-rendered slot would hot-swap with no push
+    // animation and reveal the home grid mid-drag instead of the parent.
+    const renderFolderPage = (folder: ContentTreeNode, depth: number) => {
+      const fs = folderStats(folder);
       // Local search removed — the unified global search bar handles content
       // discovery. Just render the folder's children directly.
-      const childTree = selectedFolder.items;
+      const childTree = folder.items;
+      const backLabel =
+        depth > 0 ? selectedFolders[depth - 1]?.title ?? t("osce.home.title") : t("osce.home.title");
 
-      subfolderView = (
-        <div className="osler-page__inner">
+      return (
+        <div key={folder.uid} className="osler-page__inner">
           <motion.div
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
@@ -1474,12 +1475,12 @@ function OsceStudioInner({
             <div className="mb-6">
               <button
                 onClick={() => {
-                  setSelectedFolders((folders) => folders.slice(0, -1));
+                  setSelectedFolders((folders) => folders.slice(0, depth));
                 }}
                 className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors mb-3"
               >
                 <ArrowLeft className={cn("size-3.5", rtl && "rtl-flip-x")} />
-                {t("osce.home.title")}
+                {backLabel}
               </button>
 
               <div className="flex items-center gap-2 text-xs text-muted-foreground mb-1">
@@ -1487,7 +1488,7 @@ function OsceStudioInner({
                 <span className="text-primary">{t("osce.home.title")}</span>
               </div>
               <h1 className="text-2xl md:text-3xl font-bold tracking-tight mb-1">
-                {selectedFolder.title}
+                {folder.title}
               </h1>
               <p className="text-sm text-muted-foreground">
                 {fs.packs} {fs.packs === 1 ? "pack" : "packs"} · {fs.stations} {fs.stations === 1 ? "station" : "stations"}
@@ -1516,7 +1517,7 @@ function OsceStudioInner({
           </motion.div>
         </div>
       );
-    }
+    };
 
     return (
       <motion.div {...learnHubDismiss} className="osler-page">
@@ -1537,7 +1538,7 @@ function OsceStudioInner({
           subpageClassName="osler-page"
           rtl={rtl}
           home={decksView}
-          subpage={subfolderView}
+          subpage={selectedFolders.map((folder, depth) => renderFolderPage(folder, depth))}
           onBack={() => {
             setSelectedFolders((folders) => folders.slice(0, -1));
           }}
