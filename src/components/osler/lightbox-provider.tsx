@@ -3,11 +3,13 @@
 import * as React from "react";
 import { AnimatePresence } from "framer-motion";
 import dynamic from "next/dynamic";
+import { resilientImport } from "@/lib/osler/dynamic-import";
+import { withChunkBoundary } from "@/components/osler/lazy-tools";
 
-const ImageLightbox = dynamic(
-  () => import("@/components/ui/image-lightbox").then((module) => ({ default: module.ImageLightbox })),
+const ImageLightbox = withChunkBoundary(dynamic(
+  () => resilientImport(() => import("@/components/ui/image-lightbox").then((module) => ({ default: module.ImageLightbox }))),
   { ssr: false, loading: () => null },
-);
+));
 
 interface LightboxState {
   src: string;

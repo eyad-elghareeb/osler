@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useHideOnScroll } from "@/hooks/use-hide-on-scroll";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { useToast } from "@/hooks/use-toast";
 import { PageHeader } from "@/components/osler/ui-primitives";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/walkthrough";
@@ -89,6 +90,7 @@ export function HomeView({
   });
   const [, force] = React.useReducer((x) => x + 1, 0);
   const { t } = useI18n();
+  const { toast } = useToast();
   const [savedSessions, setSavedSessions] = React.useState<SavedSession[]>([]);
   const [exportDialogOpen, setExportDialogOpen] = React.useState(false);
   const [contextMenuNode, setContextMenuNode] = React.useState<ContentTreeNode | null>(null);
@@ -164,9 +166,14 @@ export function HomeView({
       return content;
     } catch (error) {
       console.error(`Failed to load ${node.path}:`, error);
+      // Offline tap on an un-downloaded pack otherwise dies silently — tell
+      // the user the pack needs downloading instead of ignoring the tap.
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        toast({ title: t("qbank.home.offlinePackTitle"), description: t("qbank.home.offlinePackBody") });
+      }
       return null;
     }
-  }, [data]);
+  }, [data, t, toast]);
 
   React.useEffect(() => {
     const update = () => setSavedSessions(sessions.list());

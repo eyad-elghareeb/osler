@@ -2,14 +2,16 @@
 
 import * as React from "react";
 import dynamic from "next/dynamic";
+import { resilientImport } from "@/lib/osler/dynamic-import";
+import { withChunkBoundary } from "@/components/osler/lazy-tools";
 import { motion, AnimatePresence } from "framer-motion";
 import { BookOpen, X, Clock, ChevronRight, Bookmark, BookmarkCheck } from "lucide-react";
 import { loadArticleContent, listAllArticles, articleDirOf, type Article, type ArticleMeta } from "@/lib/osler/articles";
 import { cn } from "@/lib/utils";
 import { useArticleHighlighter } from "@/hooks/use-article-highlighter";
 // Split with the library reader (see library.tsx) — shares the same chunk.
-const MilkdownArticleView = dynamic(
-  () => import("./milkdown-article-view").then((m) => ({ default: m.MilkdownArticleView })),
+const MilkdownArticleView = withChunkBoundary(dynamic(
+  () => resilientImport(() => import("./milkdown-article-view").then((m) => ({ default: m.MilkdownArticleView }))),
   {
     ssr: false,
     loading: () => (
@@ -22,13 +24,13 @@ const MilkdownArticleView = dynamic(
       </div>
     ),
   },
-);
+));
 import { PdfViewer } from "./pdf-viewer";
 // Split like the library reader — the epubjs chunk loads only when a book opens.
-const EpubReader = dynamic(
-  () => import("./epub-reader").then((m) => ({ default: m.EpubReader })),
+const EpubReader = withChunkBoundary(dynamic(
+  () => resilientImport(() => import("./epub-reader").then((m) => ({ default: m.EpubReader }))),
   { ssr: false, loading: () => null },
-);
+));
 import { setArticleViewContext, clearArticleViewContext } from "@/lib/osler/article-view-registry";
 import { routeFor } from "@/lib/osler/navigation";
 import { articleBookmarks } from "@/lib/osler/storage";

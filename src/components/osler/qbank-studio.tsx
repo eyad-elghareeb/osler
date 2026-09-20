@@ -1376,12 +1376,14 @@ export function QBankStudio({
         {!timedExamActive && (
           <FloatingArticleModal
             articleId={articleModalId}
+            boundaryOpen={articleModalId != null}
             onClose={() => setArticleModalId(null)}
           />
         )}
         {!timedExamActive && (
           <AiAssistant
             open={aiAssistantOpen}
+            boundaryOpen={aiAssistantOpen}
           onClose={() => setAiAssistantOpen(false)}
           questionContext={
             session.questions[session.current]
@@ -1398,11 +1400,13 @@ export function QBankStudio({
         )}
         <QuizSettingsPanel
           open={quizSettingsOpen}
+          boundaryOpen={quizSettingsOpen}
           onClose={() => setQuizSettingsOpen(false)}
           tone="header"
         />
         <NotesPanel
           open={notesOpen}
+          boundaryOpen={notesOpen}
           onClose={() => setNotesOpen(false)}
           createSignal={notesCreateSeq}
           packUid={activeItem?.uid}

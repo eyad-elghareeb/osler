@@ -335,6 +335,8 @@ export const ar = {
     "qbank.home.tabTracker": "التتبّع",
     "qbank.home.empty": "لا توجد حزم محتوى بعد.",
     "qbank.home.start": "ابدأ",
+    "qbank.home.offlinePackTitle": "غير منزّلة بعد",
+    "qbank.home.offlinePackBody": "نزّل هذه الحزمة أثناء الاتصال لتتمكن من مذاكرتها دون اتصال.",
     "qbank.home.continue": "متابعة",
     "qbank.home.questions": "{n} سؤال",
     "qbank.home.cards": "{n} بطاقة",

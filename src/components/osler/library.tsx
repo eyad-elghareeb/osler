@@ -29,6 +29,8 @@ import {
   List,
 } from "lucide-react";
 import dynamic from "next/dynamic";
+import { resilientImport } from "@/lib/osler/dynamic-import";
+import { withChunkBoundary } from "@/components/osler/lazy-tools";
 import {
   loadArticleTree,
   loadArticleContent,
@@ -70,8 +72,8 @@ import { setArticleViewContext, clearArticleViewContext } from "@/lib/osler/arti
  * mirrors the article loading skeleton; the chunk stays cached after the
  * first article open.
  */
-const MilkdownArticleView = dynamic(
-  () => import("./milkdown-article-view").then((m) => ({ default: m.MilkdownArticleView })),
+const MilkdownArticleView = withChunkBoundary(dynamic(
+  () => resilientImport(() => import("./milkdown-article-view").then((m) => ({ default: m.MilkdownArticleView }))),
   {
     ssr: false,
     loading: () => (
@@ -82,14 +84,14 @@ const MilkdownArticleView = dynamic(
       </div>
     ),
   },
-);
+));
 /**
  * The EPUB book engine (epubjs + its rendition) is the heaviest reader
  * dependency — split it like the markdown renderer so the hub never pays
  * for it until a book actually opens.
  */
-const EpubReader = dynamic(
-  () => import("./epub-reader").then((m) => ({ default: m.EpubReader })),
+const EpubReader = withChunkBoundary(dynamic(
+  () => resilientImport(() => import("./epub-reader").then((m) => ({ default: m.EpubReader }))),
   {
     ssr: false,
     loading: () => (
@@ -100,7 +102,7 @@ const EpubReader = dynamic(
       </div>
     ),
   },
-);
+));
 import { setImmersiveMode } from "./immersive-mode";
 import { haptic } from "@/lib/osler/native";
 import { useToast } from "@/hooks/use-toast";
@@ -570,7 +572,7 @@ export function Library({ initialArticleId, onNavigateBack: propOnNavigateBack }
   );
 
   const notesPanel = (
-    <NotesPanel open={notesOpen} onClose={() => setNotesOpen(false)} variant="sidebar" />
+    <NotesPanel open={notesOpen} boundaryOpen={notesOpen} onClose={() => setNotesOpen(false)} variant="sidebar" />
   );
 
   // Mobile: NavigationStack with MobileHub underneath and MobileReader

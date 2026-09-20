@@ -62,14 +62,15 @@ import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Button } from "@/components/ui/button";
-import { NotesPanel } from "./lazy-tools";
+import { NotesPanel, withChunkBoundary } from "./lazy-tools";
+import { resilientImport } from "@/lib/osler/dynamic-import";
 // Split: the sync modal pulls PeerJS + MQTT (+QR) — ~160KB that has no
 // business parsing on profile open. Loads on first open instead; the open
 // animation covers the fetch, and the chunk stays cached afterwards.
-const SyncModal = dynamic(
-  () => import("./sync/sync-modal").then((m) => ({ default: m.SyncModal })),
+const SyncModal = withChunkBoundary(dynamic(
+  () => resilientImport(() => import("./sync/sync-modal").then((m) => ({ default: m.SyncModal }))),
   { ssr: false, loading: () => null },
-);
+));
 import { haptic } from "@/lib/osler/native";
 import {
   PageHeader,
@@ -1404,6 +1405,7 @@ function ProfileNotesSection({
         {panelOpen && (
           <NotesPanel
             open={panelOpen}
+            boundaryOpen={panelOpen}
             onClose={() => {
               setPanelOpen(false);
               setEditingId(null);

@@ -23,14 +23,33 @@ const nullFallback = () => null;
  * throw happens at render time and, with no error boundary above it, used to
  * unmount the whole tree (the white-screen "crash"). Render a short
  * explanation instead; resilientImport has already retried once by then.
+ *
+ * `open` awareness: always-mounted overlays (notes, assistant, settings
+ * panels) must stay invisible while closed — a missing chunk for a surface
+ * the user never opened is not an error worth painting. Pass
+ * `boundaryOpen={false}` and the failure renders null; flipping it to true
+ * remounts the loader for a fresh attempt (back online since, deploy
+ * settled) and shows the explanation only if that also fails. Inline views
+ * (readers, settings sections) omit it and always explain.
  */
-class ChunkBoundary extends React.Component<{ children: React.ReactNode }, { failed: boolean }> {
-  state = { failed: false };
+class ChunkBoundary extends React.Component<{ children: React.ReactNode; open?: boolean }, { failed: boolean; nonce: number }> {
+  state = { failed: false, nonce: 0 };
   static getDerivedStateFromError() {
     return { failed: true };
   }
+  componentDidUpdate(prevProps: { open?: boolean }) {
+    if (this.state.failed && prevProps.open === false && this.props.open !== false) {
+      this.setState((s) => ({ failed: false, nonce: s.nonce + 1 }));
+    }
+  }
   render() {
-    return this.state.failed ? <LazySurfaceFallback /> : this.props.children;
+    // The nonce keys the loader subtree so an open-transition retry actually
+    // re-runs the dynamic import instead of replaying the rejected promise.
+    if (!this.state.failed) {
+      return <React.Fragment key={this.state.nonce}>{this.props.children}</React.Fragment>;
+    }
+    if (this.props.open === false) return null;
+    return <LazySurfaceFallback />;
   }
 }
 
@@ -45,15 +64,24 @@ function LazySurfaceFallback() {
   );
 }
 
-function withChunkBoundary<P extends object>(Comp: React.ComponentType<P>): React.ComponentType<P> {
-  return function LazySurface(props: P) {
+function withChunkBoundary(Comp: React.ComponentType<any>): React.ComponentType<any> {
+  return function LazySurface(props: any) {
+    const { boundaryOpen, ...rest } = props;
     return (
-      <ChunkBoundary>
-        <Comp {...props} />
+      <ChunkBoundary open={boundaryOpen}>
+        <Comp {...rest} />
       </ChunkBoundary>
     );
   };
 }
+
+// Exported for route/page-level dynamics (videos hub, settings sections,
+// article readers) and shell surfaces (search, notifications, lightbox) so
+// every code-split surface shares the same offline failure semantics —
+// explanatory fallback for explicitly-opened views, never a route crash.
+// `boundaryOpen` is stripped before reaching the wrapped component, so it
+// never collides with a wrapped `open` prop (NotesPanel has its own).
+export { ChunkBoundary, withChunkBoundary };
 
 const spinnerFallback = () => (
   <div className="flex items-center justify-center py-8">
@@ -127,6 +155,12 @@ export const MarkdownPreview = withChunkBoundary(dynamic(
  * later offline open instant. Admin-only editors (Milkdown, MarkdownPreview)
  * are deliberately left out to keep the warm payload small. Fire-and-forget:
  * failures (offline gap, deploy race) just mean the next open retries.
+ *
+ * Runtime vendor libs follow the same rule: plyr (direct-file video
+ * playback) and epubjs (book reading) are imported dynamically at open time,
+ * so without warming the first offline play/open finds no chunk and the
+ * player/reader never boots. Both are student offline-critical, unlike the
+ * admin-only editors above.
  */
 export function warmLazySurfaces(): void {
   void Promise.allSettled([
@@ -138,5 +172,7 @@ export function warmLazySurfaces(): void {
     import("@/components/osler/article-modal"),
     import("@/components/osler/pdf-export-dialog"),
     import("@/components/osler/ai-assistant"),
+    import("plyr"),
+    import("epubjs"),
   ]);
 }

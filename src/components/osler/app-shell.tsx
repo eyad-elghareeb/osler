@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import dynamic from "next/dynamic";
+import { resilientImport } from "@/lib/osler/dynamic-import";
 import { motion } from "framer-motion";
 import {
   LayoutDashboard,
@@ -136,18 +137,18 @@ import { useOslerSession } from "@/lib/osler/session-context";
 import { useNotifications } from "@/hooks/use-notifications";
 import { useCurrentView, useOslerRouter } from "@/lib/osler/navigation";
 import { startContentVersionSync, refreshContentVersion } from "@/lib/osler/content-version";
-import { AutoResumeSessionDialog, warmLazySurfaces } from "./lazy-tools";
+import { AutoResumeSessionDialog, warmLazySurfaces, withChunkBoundary } from "./lazy-tools";
 import { isConstrainedDevice } from "@/lib/osler/performance";
 
-const GlobalSearchPanel = dynamic(
-  () => import("./global-search-panel").then((module) => ({ default: module.GlobalSearchPanel })),
+const GlobalSearchPanel = withChunkBoundary(dynamic(
+  () => resilientImport(() => import("./global-search-panel").then((module) => ({ default: module.GlobalSearchPanel }))),
   { ssr: false, loading: () => null },
-);
+));
 
-const NotificationsPanel = dynamic(
-  () => import("./notifications-panel").then((module) => ({ default: module.NotificationsPanel })),
+const NotificationsPanel = withChunkBoundary(dynamic(
+  () => resilientImport(() => import("./notifications-panel").then((module) => ({ default: module.NotificationsPanel }))),
   { ssr: false, loading: () => null },
-);
+));
 
 interface AppShellProps {
   children: React.ReactNode;

@@ -12,6 +12,7 @@ import { NavigationStack } from "@/components/osler/navigation-stack";
 import { haptic } from "@/lib/osler/native";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { resilientImport } from "@/lib/osler/dynamic-import";
+import { withChunkBoundary } from "@/components/osler/lazy-tools";
 import dynamic from "next/dynamic";
 
 
@@ -56,7 +57,7 @@ const SectionFallback = (
 const mkSection = (
   loader: () => Promise<{ default: React.ComponentType<Record<string, unknown>> }>,
 ) => {
-  const Component = dynamic(() => resilientImport(loader), { ssr: false, loading: () => SectionFallback });
+  const Component = withChunkBoundary(dynamic(() => resilientImport(loader), { ssr: false, loading: () => SectionFallback }));
   // Expose the chunk loader so hover/focus can warm it before the section
   // opens — opening a warmed section never flashes the loading fallback.
   return Object.assign(Component, {

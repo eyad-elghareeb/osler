@@ -16,6 +16,10 @@ export async function resilientImport<T>(loader: () => Promise<T>): Promise<T> {
   try {
     return await loader();
   } catch (firstError) {
+    // Offline: the retry below (SW update + 1.5 s wait) can never succeed —
+    // fail fast so offline surfaces degrade instantly instead of hanging
+    // their spinner for a round trip that isn't coming.
+    if (typeof navigator !== "undefined" && !navigator.onLine) throw firstError;
     try {
       if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
         const reg = await navigator.serviceWorker.getRegistration();

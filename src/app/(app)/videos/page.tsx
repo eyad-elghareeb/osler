@@ -5,6 +5,8 @@ import { Suspense } from "react";
 import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
 import { HubSkeleton } from "@/components/osler/ui-primitives";
+import { resilientImport } from "@/lib/osler/dynamic-import";
+import { withChunkBoundary } from "@/components/osler/lazy-tools";
 
 /**
  * Videos hub + player, driven by `?video=<id>`.
@@ -19,10 +21,10 @@ export default function VideosPage() {
   );
 }
 
-const VideosStudio = dynamic(
-  () => import("@/components/osler/videos-studio").then((m) => ({ default: m.VideosStudio })),
+const VideosStudio = withChunkBoundary(dynamic(
+  () => resilientImport(() => import("@/components/osler/videos-studio").then((m) => ({ default: m.VideosStudio }))),
   { ssr: false, loading: () => <HubSkeleton statCount={0} cardCount={6} /> }
-);
+));
 
 function VideosView() {
   const params = useSearchParams();
