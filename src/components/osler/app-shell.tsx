@@ -22,7 +22,7 @@ import {
 import Link from "next/link";
 import { OslerMark } from "@/components/osler/osler-mark";
 
-import { readCloudSession, syncGeminiKeyFromCloud, type CloudSession } from "@/lib/osler/cloud";
+import { readCloudSession, syncGeminiKeyFromCloud, getSyncStatus, type CloudSession } from "@/lib/osler/cloud";
 
 import {
   DropdownMenu,
@@ -193,7 +193,12 @@ export function AppShell({ children }: AppShellProps) {
 
   const [searchOpen, setSearchOpen] = React.useState(false);
   const [cloudSession, setCloudSession] = React.useState<CloudSession | null>(() => sessionContextCloudSession || readCloudSession());
-  const [syncStatus, setSyncStatus] = React.useState<"off" | "synced" | "syncing" | "offline">("off");
+  // Initialize from the module status cache — the sync loop lives in the
+  // root session provider and keeps running across AppShell remounts (e.g.
+  // an admin-route round trip), but it only emits on transitions, so a
+  // hardcoded "off" here would lie until the next sync activity. The card
+  // in settings already initializes this way.
+  const [syncStatus, setSyncStatus] = React.useState<"off" | "synced" | "syncing" | "offline">(() => getSyncStatus());
 
   React.useEffect(() => {
     // Always sync from the session context — including when it becomes
