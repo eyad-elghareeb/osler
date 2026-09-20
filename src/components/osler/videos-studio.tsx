@@ -568,7 +568,7 @@ export function VideosStudio({
               dir={lang === "ar" ? "rtl" : undefined}
               lang={lang}
               className={cn(
-                "text-start group bg-card border border-border rounded-xl overflow-hidden hover:border-primary/40 hover:shadow-e2 transition-all duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+                "text-start group bg-card border border-border rounded-xl overflow-hidden hover:border-primary/40 hover:shadow-e2 osler-motion-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
                 lang === "ar" && "osler-content-ar"
               )}
             >

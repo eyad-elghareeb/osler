@@ -616,6 +616,22 @@
   transition-duration: 100ms;
 }
 
+/* Motion-driven card — use INSTEAD of `transition-all` on any `motion.*`
+ * element whose opacity/transform framer-motion owns (entrance variants,
+ * whileHover lift, whileTap scale). A CSS `transition: all` retargets every
+ * JS-driven frame through a 150–200ms transition; the rendered value
+ * perpetually chases and WebKit/Gecko visibly stick near-hidden through the
+ * whole entrance, then pop in at the end (fine on Blink, broken elsewhere).
+ * Paint-only properties keep hover border/shadow/color feedback working.
+ * Unlayered author CSS beats both the layered `transition-all` utility and
+ * the `transition-all` baked into `.osler-card--*`, so this wins on those
+ * elements without touching the plain-div card recipe. */
+.osler-motion-card {
+  transition-property: color, background-color, border-color, box-shadow;
+  transition-duration: 0.2s;
+  transition-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
 /* Stat tile — label + big value, used in Dashboard, Profile, QBank/Flashcard hubs.
  * Premium recipe: subtle elevation + a hair stronger border on the top edge
  * so the value reads as the focal point. The value row has a min-height so

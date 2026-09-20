@@ -457,7 +457,7 @@ export function StatTile({
       className={cn(
         "text-left",
         compact ? "osler-stat-tile--compact" : "osler-stat-tile",
-        onClick && "cursor-pointer transition-all",
+        onClick && "cursor-pointer osler-motion-card",
         className,
       )}
     >
