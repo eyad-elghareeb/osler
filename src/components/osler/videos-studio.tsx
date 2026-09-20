@@ -78,6 +78,8 @@ const VIDEO_COLOR = ENGINE_META.video.color;
 const PLAYBACK_RATES = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3, 3.5, 4];
 const SPEED_MIN = 0.25;
 const SPEED_MAX = 4;
+/** Fresh installs (and any undecodable stored value) start here. */
+const DEFAULT_SPEED = 2;
 const YT_MAX_RATE = 2;
 const YT_PLAYBACK_RATES = PLAYBACK_RATES.filter((r) => r <= YT_MAX_RATE);
 const SPEED_STEP = 0.1;
@@ -95,9 +97,9 @@ function clampRate(next: number): number {
 }
 
 function parseStoredRate(val: string | null | undefined): number {
-  if (val == null) return 1;
+  if (val == null) return DEFAULT_SPEED;
   const n = Number.parseFloat(val);
-  if (!Number.isFinite(n)) return 1;
+  if (!Number.isFinite(n)) return DEFAULT_SPEED;
   return clampRate(n);
 }
 
@@ -870,10 +872,10 @@ function VideoPlayerView({
   const [invidiousStart, setInvidiousStart] = React.useState<number | undefined>(undefined);
   const [showFullDescription, setShowFullDescription] = React.useState(false);
   const [autoplay, setAutoplay] = React.useState<boolean>(() => cachedAutoplay ?? true);
-  // Persisted playback speed (default 1×) — applied to whichever backend
+  // Persisted playback speed (default 2×) — applied to whichever backend
   // boots (YouTube IFrame or Plyr) and adjustable live via the quick
   // control, presets, or the ] / [ / \ shortcuts.
-  const [playbackRate, setPlaybackRateState] = React.useState<number>(() => cachedSpeed ?? 1);
+  const [playbackRate, setPlaybackRateState] = React.useState<number>(() => cachedSpeed ?? DEFAULT_SPEED);
   // Gates player boot until the stored prefs resolve, so the first (and
   // only) boot uses the right player. Seeded from the module cache above,
   // so only the first open per page load waits (a microtask or two — the
@@ -919,7 +921,7 @@ function VideoPlayerView({
       if (!cancelled) {
         cachedAltHost ??= false;
         cachedAutoplay ??= true;
-        cachedSpeed ??= 1;
+        cachedSpeed ??= DEFAULT_SPEED;
         setPrefsReady(true);
       }
     }, 800);
@@ -946,7 +948,7 @@ function VideoPlayerView({
         if (!cancelled) {
           cachedAltHost ??= false;
           cachedAutoplay ??= true;
-          cachedSpeed ??= 1;
+          cachedSpeed ??= DEFAULT_SPEED;
           setPrefsReady(true);
         }
       });
@@ -1097,7 +1099,7 @@ function VideoPlayerView({
 
   const resetRate = React.useCallback(() => {
     if (invidiousMode) return;
-    applyRate(1);
+    applyRate(DEFAULT_SPEED);
   }, [applyRate, invidiousMode]);
 
   // A chapter jump stamps invidiousStart — on video change re-seed it from
@@ -1166,6 +1168,16 @@ function VideoPlayerView({
         markFinished();
         autoAdvanceRef.current();
       });
+      // Re-assert on ready: Blink/Gecko can reset the media element's
+      // rate while metadata loads between construction and this point
+      // (WebKit preserves it — hence iOS working while desktop didn't).
+      p.on("ready", () => {
+        try {
+          p.speed = effRateRef.current;
+        } catch {
+          /* pre-ready player */
+        }
+      });
       try {
         p.speed = effRateRef.current;
       } catch {
@@ -1199,7 +1211,15 @@ function VideoPlayerView({
       // through onPinnedRef so the badge tells the user the truth.
       // Fresh closure per effect run, so every open / next-video hop
       // starts unverified and re-pins.
+      // Verification only counts AFTER first PLAYING: Chrome/Firefox block
+      // autoplay, so the embed sits cued at 1× and a cued-state read-back
+      // of 2× is false confidence — the embed resets to 1× when playback
+      // actually starts. WebKit autoplays inline, which is why the speed
+      // stuck there but not on desktop. Gating on hasPlayed keeps the
+      // latch honest without stomping later manual menu changes.
       let rateVerified = false;
+      let hasPlayed = false;
+      let playCount = 0;
       let pinTimer = 0;
       const PIN_ATTEMPTS = 10;
       function pinRate(attempt = 0) {
@@ -1215,6 +1235,21 @@ function VideoPlayerView({
           have = undefined;
         }
         if (typeof have === "number" && Math.abs(have - want) < 0.01) {
+          // A cued-state match proves nothing (the embed reverts to 1× on
+          // first PLAYING in Chrome/Firefox) — keep re-asserting until the
+          // match is observed mid-playback, then latch for good.
+          if (!hasPlayed) {
+            try {
+              if (player && typeof player.setPlaybackRate === "function") {
+                player.setPlaybackRate(want);
+              }
+            } catch {
+              /* pre-ready player */
+            }
+            window.clearTimeout(pinTimer);
+            pinTimer = window.setTimeout(() => pinRate(attempt + 1), 600);
+            return;
+          }
           rateVerified = true;
           try {
             onPinnedRef.current(want);
@@ -1318,7 +1353,14 @@ function VideoPlayerView({
               } else if (event.data === 1) {
                 // 1 === PLAYING — (re)pin the persisted speed. Covers the
                 // onReady race and any silent drop on fresh opens and
-                // next-video hops; pinRate stops once verified.
+                // next-video hops. Only the FIRST play per boot un-latches
+                // (the cued-state loop may have exhausted itself or verified
+                // falsely while autoplay-blocked) — later plays keep the
+                // latch so a manual change via YouTube's own menu is never
+                // stomped on pause/resume.
+                hasPlayed = true;
+                playCount += 1;
+                if (playCount === 1) rateVerified = false;
                 pinRate();
               } else if (event.data === 2) {
                 // 2 === PAUSED — flush so closing a paused video keeps it.
@@ -1356,6 +1398,36 @@ function VideoPlayerView({
       const videoEl = document.createElement("video");
       videoEl.src = streamUrl;
       videoEl.playsInline = true;
+      // Stamp the persisted speed upfront AND re-apply when the media
+      // metadata loads: Chrome/Firefox reset playbackRate to 1× on
+      // loadedmetadata when it was set earlier, while WebKit preserves it
+      // — the saved speed stuck on iOS but silently dropped on desktop.
+      // defaultPlaybackRate covers the pre-metadata window; the listeners
+      // cover the reset. Both are idempotent once the rate already holds.
+      videoEl.defaultPlaybackRate = effRateRef.current;
+      try {
+        videoEl.playbackRate = effRateRef.current;
+      } catch {
+        /* metadata not ready */
+      }
+      const reapplySpeed = () => {
+        const want = effRateRef.current;
+        try {
+          videoEl.playbackRate = want;
+        } catch {
+          /* tearing down */
+        }
+        const p = plyrRef.current;
+        if (p) {
+          try {
+            p.speed = want;
+          } catch {
+            /* noop */
+          }
+        }
+      };
+      videoEl.addEventListener("loadedmetadata", reapplySpeed);
+      videoEl.addEventListener("canplay", reapplySpeed);
       // Resume + tracking on the underlying media element (Plyr wraps it,
       // so native timeupdate/pause still fire). Listeners attach before
       // init so no early seconds are missed.
@@ -1388,6 +1460,8 @@ function VideoPlayerView({
         cancelled = true;
         videoEl.removeEventListener("timeupdate", onTimeUpdate);
         videoEl.removeEventListener("pause", onPauseFlush);
+        videoEl.removeEventListener("loadedmetadata", reapplySpeed);
+        videoEl.removeEventListener("canplay", reapplySpeed);
         if (plyrInstance) {
           try { plyrInstance.destroy(); } catch {}
         }
@@ -1548,7 +1622,7 @@ function VideoPlayerView({
           <div className="relative aspect-video w-full rounded-xl overflow-hidden bg-black shadow-e3 border border-border shrink-0">
             {!prefsReady ? null : invidiousMode && videoId ? (
               <iframe
-                src={`https://${INVIDIOUS_HOST}/embed/${videoId}?autoplay=1${invidiousStart != null ? `&start=${invidiousStart}` : ""}${effectiveRate !== 1 ? `&speed=${effectiveRate}` : ""}`}
+                src={`https://${INVIDIOUS_HOST}/embed/${videoId}?autoplay=1${invidiousStart != null ? `&start=${invidiousStart}` : ""}${effectiveRate !== DEFAULT_SPEED ? `&speed=${effectiveRate}` : ""}`}
                 className="absolute inset-0 w-full h-full"
                 style={{ border: "none" }}
                 allow="autoplay; encrypted-media; fullscreen"
@@ -1863,7 +1937,7 @@ function PlayerAutoplayToggle({
  * ceiling via `presets`: Plyr offers the full 0.25–4× range, YouTube only
  * up to 2× (with a footnote saying so — the menu never implies a rate the
  * player can't honor). The center badge shows the current rate and resets
- * to 1× on tap. Disabled (with an explanatory tooltip) in alt-host mode,
+ * to the default (2×) on tap. Disabled (with an explanatory tooltip) in alt-host mode,
  * whose iframe exposes no live speed API — the saved rate is still passed
  * to its embed as `&speed=` on (re)load.
  */
