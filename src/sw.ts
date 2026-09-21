@@ -40,6 +40,16 @@ const CONTENT_CACHE = "osler-content-v1";
 const CONTENT_RUNTIME_CACHE = "osler-content-runtime-v2";
 const STATIC_CACHE = "osler-static-v3";
 const IMAGE_CACHE = "osler-images-v3";
+// Route shells + RSC payloads keyed by UNVERSIONED urls (no content hash —
+// /learn/ and /learn/index.txt keep the same key while their bytes change on
+// every deploy). They must never survive a deploy: a stale shell references
+// deleted /_next/static/* chunk hashes and feeds new payloads to an old
+// runtime, so post-release route switches boot a version-soup app that stays
+// broken until a hard refresh bypasses the worker (plain reloads re-serve
+// the same stale shell via the SWR instant-hit). Wiped on every activate
+// below; the page-side rewarm (controllerchange → triggerSilentRecache)
+// repopulates within seconds, and hashed chunks in STATIC_CACHE plus
+// explicit content downloads are untouched.
 const PAGE_CACHE = "osler-pages-v3";
 // Registry of explicitly-downloaded packs. Kept in its own tiny cache so
 // generation rotations never orphan it and so the UI can report "N packs
@@ -333,6 +343,15 @@ self.addEventListener("activate", (event: ExtendableEvent) => {
         await Promise.all(LEGACY_CACHES.map((name) => caches.delete(name)));
       } catch {
         // ignore — leftovers simply age out via their own expiration
+      }
+      try {
+        // Per-deploy shells (see PAGE_CACHE note above): a new worker means
+        // new HTML bytes, so drop every shell and let the rewarm + on-demand
+        // network fetches repopulate. Without this, post-release navigations
+        // keep serving the previous deploy's shells indefinitely.
+        await caches.delete(PAGE_CACHE);
+      } catch {
+        // ignore — a surviving shell self-corrects on next revalidation
       }
     })()
   );
