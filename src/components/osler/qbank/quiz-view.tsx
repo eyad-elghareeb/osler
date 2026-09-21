@@ -35,6 +35,8 @@ import type { QuestionChoiceStats } from "@/lib/osler/question-stats";
 import { WrittenEngineView, WrittenEvaluationPanel } from "./written-engine";
 import { OsceEngineView } from "./osce-engine-view";
 import { ReportTicketDialog } from "@/components/osler/report-ticket-dialog";
+import { GalleryDebugOverlay } from "@/components/osler/gallery-debug-overlay";
+import { isGalleryDebugEnabled } from "@/lib/osler/gallery-debug";
 import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/walkthrough";
 import { FolderTreeNav } from "@/components/osler/folder-tree-nav";
 
@@ -292,6 +294,8 @@ export function QuizView({
   const [articleSearchOpen, setArticleSearchOpen] = React.useState(false);
   const [toolsOpen, setToolsOpen] = React.useState(false);
   const [reportOpen, setReportOpen] = React.useState(false);
+  // Swipe-trace overlay (?qbdebug=1) — read once, dev tooling only.
+  const [galleryDebug] = React.useState(() => isGalleryDebugEnabled());
   const [walkthroughOpen, setWalkthroughOpen] = React.useState(false);
   // Tracks settings panels the SESSION TOUR auto-opened, so the panel is
   // put away when the tour ends (panels the user opened themselves stay).
@@ -1640,7 +1644,7 @@ export function QuizView({
                       "flex flex-col min-h-0"
                     )}
                   >
-                    <div className={cn("flex-1 min-h-0 flex flex-col px-4 sm:px-6", isSplitMode ? "py-4" : "lg:px-8 py-6", contentAlignClass)}>
+                      <div className={cn("flex-1 min-h-0 flex flex-col px-4 sm:px-6", isSplitMode ? "py-4" : "lg:px-8 py-6", contentAlignClass)}>
                       <VerticalSnapGallery
                         items={session.questions}
                         currentIndex={session.current}
@@ -1648,6 +1652,7 @@ export function QuizView({
                         onNavigatePrev={goPrev}
                         disabled={!canSwipeQuestion}
                         rtl={rtl}
+                        inst="qq"
                         threshold={90}
                         className="flex-1 min-h-0 w-full"
                         cardClassName="w-full h-full"
@@ -1683,6 +1688,7 @@ export function QuizView({
                             onNavigatePrev={goPrev}
                             disabled={!canSwipeQuestion}
                             rtl={rtl}
+                            inst="qe"
                             threshold={90}
                             className="flex-1 min-h-0 w-full"
                             cardClassName="w-full h-full"
@@ -2132,6 +2138,7 @@ export function QuizView({
       </AnimatePresence>
 
       <ReportTicketDialog open={reportOpen} onOpenChange={setReportOpen} source="qbank" context={reportContext} />
+      {galleryDebug && <GalleryDebugOverlay />}
       <WalkthroughDialog
         tour="qbank-session"
         open={walkthroughOpen}
