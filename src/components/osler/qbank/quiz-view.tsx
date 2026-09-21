@@ -1031,15 +1031,18 @@ export function QuizView({
   };
 
 
-  // Reset mobile tutor tab when changing questions — synchronously, so the
-  // carousel never animates horizontally during a vertical navigation.
-  // swipeX.stop() kills any in-flight tab glide; .set(0) re-seats the
-  // carousel on the question panel in the same frame the tab resets.
+  // Return to the question tab only when landing on an unsubmitted question
+  // (its answer panel is locked). Otherwise stay where the user is: paging
+  // vertically through explanations must flow explanation→explanation with
+  // no horizontal yank back — one axis animates at a time (Apple §3, §7).
+  // The re-seat is synchronous so the carousel never glides mid-navigation.
   React.useEffect(() => {
+    if (submitted) return;
+    if (mobileTutorTab === "question") return;
     setMobileTutorTab("question");
     swipeX.stop();
     swipeX.set(0);
-  }, [activeItem.uid, session.current, swipeX]);
+  }, [activeItem.uid, session.current, submitted, mobileTutorTab, swipeX]);
 
   // Highlight mode: auto-apply on stable text selection (mouse + touch).
   //
@@ -1686,7 +1689,7 @@ export function QuizView({
                             threshold={90}
                             className="flex-1 min-h-0 w-full"
                             cardClassName="w-full h-full"
-                            renderItem={(_item, idx, interactive) => {
+                            renderItem={(_item, idx) => {
                               const eq = session.questions[idx];
                               if (!eq) return null;
                               const eqSubmitted = readonly || (!isExamMode && session.revealed[idx]) || false;
@@ -1704,6 +1707,10 @@ export function QuizView({
                               };
                               const eqVerdict = eqDraft.evaluation?.manualVerdict;
                               const eqPassed = eqVerdict === "pass" || (eqVerdict == null && eqDraft.evaluation?.passed === true);
+                              // Explanation cards stay settled here: the vertical page
+                              // slide carries this column's transition, so a per-card
+                              // entrance fade would stack a second motion on top of
+                              // it (Apple §11: one transition, not two).
                               return (
                                 <div className="h-full overflow-y-auto osler-scroll p-2 pb-6" style={{ touchAction: "none" }}>
                                    {eqIsWritten ? (
@@ -1718,7 +1725,7 @@ export function QuizView({
                                         onChildPassFail={() => {}}
                                       />
                                     ) : eqSubmitted ? (
-                                      <ExplanationCard q={eq} selected={eqSelected} nonMcq={!eqIsMCQ} highlights={eqHighlights} packUid={activeItem.uid} questionIdx={idx} lang={activeItem.lang ?? "en"} item={activeItem} instant={!interactive} />
+                                      <ExplanationCard q={eq} selected={eqSelected} nonMcq={!eqIsMCQ} highlights={eqHighlights} packUid={activeItem.uid} questionIdx={idx} lang={activeItem.lang ?? "en"} item={activeItem} instant />
                                     ) : (
                                       <div className="flex items-center justify-center h-full text-sm text-muted-foreground">
                                         {t("qbank.session.selectOne")}

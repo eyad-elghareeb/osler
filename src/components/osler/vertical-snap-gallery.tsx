@@ -1087,7 +1087,10 @@ export function VerticalSnapGallery<T>({
           <motion.div
             key={`vsg-prev-${shown - 1}`}
             style={{ y: prevCardY, visibility: prevVisible, pointerEvents: "none" as const }}
-            className={cn("absolute inset-0", cardClassName)}
+            // Off-screen neighbours skip rendering until a drag brings them
+            // near (absolute inset-0 gives them size, so nothing collapses).
+            // Keeps full-page slides at 60fps on phones (Apple §11).
+            className={cn("absolute inset-0 [content-visibility:auto]", cardClassName)}
             aria-hidden
           >
             {renderItem(items[shown - 1], shown - 1, false)}
@@ -1113,7 +1116,8 @@ export function VerticalSnapGallery<T>({
           <motion.div
             key={`vsg-next-${shown + 1}`}
             style={{ y: nextCardY, visibility: nextVisible, pointerEvents: "none" as const }}
-            className={cn("absolute inset-0", cardClassName)}
+            // See prev card above: skip off-screen render work.
+            className={cn("absolute inset-0 [content-visibility:auto]", cardClassName)}
             aria-hidden
           >
             {renderItem(items[shown + 1], shown + 1, false)}
