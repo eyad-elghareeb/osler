@@ -33,6 +33,9 @@ import {
   resolveVideoUrl,
   videoStreamKind,
   formatDuration,
+  withVideoNode,
+  isVideoWatched,
+  type VideoListItem,
 } from "@/lib/osler/videos";
 import { ENGINE_META, collectPackUrls, findNodeByUid, getCachedCategoryTree } from "@/lib/osler/content";
 import { settings, videoWatch, videoProgress } from "@/lib/osler/storage";
@@ -176,7 +179,7 @@ export function VideosStudio({
   // reload re-resolves fresh node objects. [] = root folder grid. Supports
   // arbitrary nesting depth, like the QBank Content tab.
   const [folderUidPath, setFolderUidPath] = React.useState<string[]>([]);
-  const [folderVideos, setFolderVideos] = React.useState<VideoResource[]>([]);
+  const [folderVideos, setFolderVideos] = React.useState<VideoListItem[]>([]);
   const [folderLoading, setFolderLoading] = React.useState(false);
   // Sort ("more options" layer). Content search lives in the global
   // search bar (AppShell → GlobalSearchPanel), not per-view.
@@ -187,9 +190,9 @@ export function VideosStudio({
   const watchedIds = useVideoWatch();
 
   // The active video being played (or null = hub view).
-  const [activeVideo, setActiveVideo] = React.useState<(VideoResource & { nodeUid: string; nodePath: string }) | null>(null);
+  const [activeVideo, setActiveVideo] = React.useState<VideoListItem | null>(null);
   // Playlist: list of other videos in the same folder (for "up next").
-  const [playlist, setPlaylist] = React.useState<VideoResource[]>([]);
+  const [playlist, setPlaylist] = React.useState<VideoListItem[]>([]);
 
   // Swipe-back gesture to navigate to Learn hub — disabled while watching
   // a video or while a folder subpage is open (the NavigationStack owns the
@@ -271,14 +274,9 @@ export function VideosStudio({
     Promise.all(leaves.map(loadNodeVideos))
       .then((arrays) => {
         if (folderReqRef.current !== req) return;
-        const all = arrays.flatMap((vids, i) =>
-          vids.map((v) => ({
-            ...v,
-            nodeUid: leaves[i].uid,
-            nodePath: leaves[i].path,
-            lang: v.lang ?? leaves[i].lang ?? "en",
-          })),
-        );
+        // Stamp each video with its own leaf's manifest uid — the stable id
+        // is derived per leaf, so same-slug videos in sibling packs stay distinct.
+        const all = arrays.flatMap((vids, i) => vids.map((v) => withVideoNode(v, leaves[i])));
         if (contentFilter !== "all") {
           setFolderVideos(all.filter((v) => v.lang === contentFilter));
         } else {
@@ -297,14 +295,18 @@ export function VideosStudio({
   }, [currentUid, tree, contentFilter]);
 
   // Open initial video if provided — resolve it from the folder lists on
-  // demand (the hub itself never fetches every video up front).
+  // demand (the hub itself never fetches every video up front). Matches the
+  // stable id first, then the pre-fix authored id / YouTube id so old shared
+  // links keep resolving.
   React.useEffect(() => {
     if (!initialVideoId) return;
     let cancelled = false;
     listAllVideos()
       .then((all) => {
         if (cancelled) return;
-        const found = all.find((v) => v.id === initialVideoId);
+        const found = all.find(
+          (v) => v.id === initialVideoId || v.rawId === initialVideoId || v.source?.id === initialVideoId,
+        );
         if (found) openVideo(found);
       })
       .catch(() => {});
@@ -320,16 +322,31 @@ export function VideosStudio({
   }, [activeVideo]);
 
   /* ── Actions ── */
-  function openVideo(video: VideoResource & { nodeUid?: string; nodePath?: string }) {
-    setActiveVideo({ ...video, nodeUid: video.nodeUid ?? "", nodePath: video.nodePath ?? "" });
-    // Build playlist: videos in the same folder as `video`.
-    if (video.nodeUid) {
-      const node = findNodeByUid(tree, video.nodeUid);
+  function openVideo(video: VideoListItem | (VideoResource & { nodeUid?: string; nodePath?: string; rawId?: string })) {
+    const item: VideoListItem = {
+      ...video,
+      rawId: video.rawId ?? video.id,
+      nodeUid: video.nodeUid ?? "",
+      nodePath: video.nodePath ?? "",
+    };
+    setActiveVideo(item);
+    // Build playlist: videos in the same folder as `video`. Each entry is
+    // stamped with its own leaf (a branch folder aggregates several leaves —
+    // flattening raw videos would attach the wrong pack to r2 sources and
+    // collapse same-slug ids again).
+    if (item.nodeUid) {
+      const nodeUid = item.nodeUid;
+      const node = findNodeByUid(tree, nodeUid);
       if (node) {
         const leaves = collectLeaves(node);
         Promise.all(leaves.map(loadNodeVideos)).then((arrays) => {
-          const flat = arrays.flat();
-          setPlaylist(flat);
+          setPlaylist(arrays.flatMap((vids, i) => vids.map((v) => withVideoNode(v, leaves[i]))));
+        });
+      } else {
+        // Deep link opened before the hub tree resolved — same folder via the
+        // cached video list instead of an empty playlist.
+        void listAllVideos().then((all) => {
+          setPlaylist(all.filter((v) => v.nodeUid === nodeUid));
         });
       }
     }
@@ -344,14 +361,14 @@ export function VideosStudio({
     if (!activeVideo || playlist.length === 0) return;
     const idx = playlist.findIndex((v) => v.id === activeVideo.id);
     if (idx < 0 || idx >= playlist.length - 1) return;
-    openVideo({ ...playlist[idx + 1], nodeUid: activeVideo.nodeUid, nodePath: activeVideo.nodePath });
+    openVideo(playlist[idx + 1]);
   }
 
   function playPrev() {
     if (!activeVideo || playlist.length === 0) return;
     const idx = playlist.findIndex((v) => v.id === activeVideo.id);
     if (idx <= 0) return;
-    openVideo({ ...playlist[idx - 1], nodeUid: activeVideo.nodeUid, nodePath: activeVideo.nodePath });
+    openVideo(playlist[idx - 1]);
   }
 
   // Sorted + watch-filtered view of the current folder's videos (hooks stay
@@ -359,7 +376,7 @@ export function VideosStudio({
   const displayVideos = React.useMemo(() => {
     const filtered = watchFilter === "all"
       ? [...folderVideos]
-      : folderVideos.filter((v) => (watchFilter === "watched") === watchedIds.has(v.id));
+      : folderVideos.filter((v) => (watchFilter === "watched") === isVideoWatched(watchedIds, v));
     if (sortMode === "longest") filtered.sort((a, b) => (b.duration ?? 0) - (a.duration ?? 0));
     else if (sortMode === "shortest") filtered.sort((a, b) => (a.duration ?? Infinity) - (b.duration ?? Infinity));
     else if (sortMode === "title") filtered.sort((a, b) => a.title.localeCompare(b.title));
@@ -367,7 +384,7 @@ export function VideosStudio({
   }, [folderVideos, sortMode, watchFilter, watchedIds]);
 
   const watchedInFolder = React.useMemo(
-    () => folderVideos.filter((v) => watchedIds.has(v.id)).length,
+    () => folderVideos.filter((v) => isVideoWatched(watchedIds, v)).length,
     [folderVideos, watchedIds],
   );
 
@@ -597,7 +614,7 @@ export function VideosStudio({
                 )}
                 {/* Watched badge — state-only (the card root is already a
                     button, so this must not be interactive). */}
-                {watchedIds.has(video.id) && (
+                {isVideoWatched(watchedIds, video) && (
                   <div className="absolute top-2 end-2 flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-medium bg-black/60 text-white backdrop-blur-sm">
                     <CheckCircle2 className="size-3" />
                     {t("videos.watched")}
@@ -808,7 +825,7 @@ export function VideosStudio({
           onExit={closeVideo}
           onNext={playNext}
           onPrev={playPrev}
-          onSelectFromPlaylist={(v) => openVideo({ ...v, nodeUid: activeVideo.nodeUid, nodePath: activeVideo.nodePath })}
+          onSelectFromPlaylist={(v) => openVideo(v)}
           onOpenArticle={onOpenArticle}
         />
       )}
@@ -864,12 +881,12 @@ function VideoThumb({ video, eager, alt, iconClass }: {
 /* ── Video Player View ─────────────────────────────────────────────── */
 
 interface PlayerViewProps {
-  video: VideoResource & { nodeUid?: string; nodePath?: string };
-  playlist: VideoResource[];
+  video: VideoListItem;
+  playlist: VideoListItem[];
   onExit: () => void;
   onNext: () => void;
   onPrev: () => void;
-  onSelectFromPlaylist: (v: VideoResource) => void;
+  onSelectFromPlaylist: (v: VideoListItem) => void;
   onOpenArticle?: (id: string) => void;
 }
 
@@ -1005,28 +1022,38 @@ function VideoPlayerView({
   // endpoint, local → bundled files). YouTube plays via the IFrame API.
   const streamUrl = isYouTube ? null : resolveVideoUrl(video, video.nodePath);
   // Watch history for this video (synced store — marks from any device).
+  // Keyed by the stable id; the pre-fix authored id is honored as a read
+  // fallback so existing marks survive the migration, and cleared on write.
   const watchedIds = useVideoWatch();
-  const isWatched = watchedIds.has(video.id);
+  const isWatched = isVideoWatched(watchedIds, video);
+  const legacyId = video.rawId !== video.id ? video.rawId : null;
 
   const toggleWatched = React.useCallback(() => {
     haptic("selection");
-    void videoWatch.toggle(video.id);
-  }, [video.id]);
+    void videoWatch.toggle(video.id).then(() => {
+      if (legacyId) void videoWatch.unmark(legacyId);
+    });
+  }, [video.id, legacyId]);
 
   // Mark-on-finish shared by both player backends. The effect closures below
   // bind per video (streamUrl/videoId change per video), so the captured id
   // is always the video that just ended.
   const markFinished = React.useCallback(() => {
     void videoProgress.clear(video.id);
+    if (legacyId) void videoProgress.clear(legacyId);
     void videoWatch.mark(video.id).then((changed) => {
       if (changed) haptic("success");
     });
-  }, [video.id]);
+    if (legacyId) void videoWatch.unmark(legacyId);
+  }, [video.id, legacyId]);
 
   // ── Resume position (local-only videoProgress store) ──
   // Offset to seek to on boot, or undefined for a fresh/finished video.
   // Memoized per video so mid-playback saves never re-trigger a seek.
-  const resumeAt = React.useMemo(() => resumeFromEntry(videoProgress.get(video.id)), [video.id]);
+  const resumeAt = React.useMemo(
+    () => resumeFromEntry(videoProgress.get(video.id) ?? (legacyId ? videoProgress.get(legacyId) : null)),
+    [video.id, legacyId],
+  );
   // Latest known position (both backends keep it fresh); flushed on
   // unmount / playlist hop so quitting mid-video resumes where the user
   // left off. Reset per video (declared after the flush effect so the old
@@ -1129,9 +1156,9 @@ function VideoPlayerView({
   // the saved resume position (Invidious has no JS seek API, so the offset
   // rides the embed's `&start=` param) instead of inheriting the old stamp.
   React.useEffect(() => {
-    const saved = resumeFromEntry(videoProgress.get(video.id));
+    const saved = resumeFromEntry(videoProgress.get(video.id) ?? (legacyId ? videoProgress.get(legacyId) : null));
     setInvidiousStart(saved != null ? Math.floor(saved) : undefined);
-  }, [video.id, videoId]);
+  }, [video.id, legacyId, videoId]);
 
   // ── Jump to section helper ──
   const handleJumpToSection = (time: number) => {
@@ -1872,7 +1899,7 @@ function VideoPlayerView({
                   </div>
                   {/* Watched state — hidden on the active row (the player
                       header toggle already shows it there). */}
-                  {!isActive && watchedIds.has(v.id) && (
+                  {!isActive && isVideoWatched(watchedIds, v) && (
                     <span title={t("videos.watched")} className="shrink-0 mt-1 text-success">
                       <CheckCircle2 className="size-4" />
                     </span>

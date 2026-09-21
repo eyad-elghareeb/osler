@@ -76,22 +76,79 @@ export async function loadNodeVideos(node: ContentTreeNode): Promise<VideoResour
   return merged;
 }
 
-let cachedAllVideosList: Array<VideoResource & { nodeUid: string; nodePath: string }> | null = null;
+/* ── Stable video ids ────────────────────────────────────────────────
+ *
+ * Authored video ids are only unique within their own file — packs reuse
+ * `v1`, `video-…`, and similar slugs freely. Keying watched state, resume
+ * positions, React keys, deep links, and search rows off the raw id makes
+ * videos in different packs share state and routes. The canonical id is
+ * derived from the leaf node's manifest uid plus the authored id plus a
+ * source fingerprint (YouTube id / r2 key / stream url), so every video is
+ * globally unique. The authored id is kept as `rawId` so pre-fix deep links
+ * (`?video=<raw>`, `?video=<youtubeId>`) and stored watch marks still resolve.
+ */
 
-/** Return all videos across all leaf nodes (flattened). */
-export async function listAllVideos(): Promise<Array<VideoResource & { nodeUid: string; nodePath: string }>> {
+/** A video stamped with its leaf node plus its canonical + authored ids. */
+export interface VideoListItem extends VideoResource {
+  nodeUid: string;
+  nodePath: string;
+  /** Authored `id` from the pack file, before stable-id derivation. */
+  rawId: string;
+}
+
+/** Source fingerprint: the upstream identity of a video, or its raw id. */
+export function videoSourcePart(v: Pick<VideoResource, "id" | "source">): string {
+  const src = v.source;
+  if (src?.type === "youtube" && src.id) return `yt-${src.id}`;
+  if (src?.type === "r2" && src.key) return `r2-${src.key}`;
+  if ((src?.type === "mp4" || src?.type === "hls") && src.url) return `url-${src.url}`;
+  return `id-${v.id || "untitled"}`;
+}
+
+/**
+ * Canonical id for a video: `<leafUid>::<rawId>[::<sourcePart>]`.
+ * The source part is omitted when it carries no more identity than the raw
+ * id itself. Pass the leaf's manifest uid whenever it is known.
+ */
+export function videoStableId(v: Pick<VideoResource, "id" | "source">, nodeUid?: string): string {
+  const raw = (v.id || "untitled").trim() || "untitled";
+  const part = videoSourcePart(v);
+  const leaf = (nodeUid || "").trim();
+  if (!leaf) return part === `id-${raw}` ? raw : `${raw}::${part}`;
+  return part === `id-${raw}` ? `${leaf}::${raw}` : `${leaf}::${raw}::${part}`;
+}
+
+/** Stamp a raw pack video with its leaf node and canonical id. */
+export function withVideoNode(v: VideoResource, leaf: ContentTreeNode): VideoListItem {
+  return {
+    ...v,
+    id: videoStableId(v, leaf.uid),
+    rawId: v.id,
+    nodeUid: leaf.uid,
+    nodePath: leaf.path,
+    lang: v.lang ?? leaf.lang ?? "en",
+  };
+}
+
+/** Watched-set lookup honoring the pre-fix raw id (migration fallback). */
+export function isVideoWatched(
+  watched: Set<string>,
+  v: Pick<VideoResource, "id"> & { rawId?: string },
+): boolean {
+  return watched.has(v.id) || (typeof v.rawId === "string" && v.rawId !== v.id && watched.has(v.rawId));
+}
+
+let cachedAllVideosList: VideoListItem[] | null = null;
+
+/** Return all videos across all leaf nodes (flattened, stable ids). */
+export async function listAllVideos(): Promise<VideoListItem[]> {
   if (cachedAllVideosList) return cachedAllVideosList;
   const leaves = await listVideoLeafNodes();
-  const all: Array<VideoResource & { nodeUid: string; nodePath: string }> = [];
+  const all: VideoListItem[] = [];
   for (const leaf of leaves) {
     const videos = await loadNodeVideos(leaf);
     for (const v of videos) {
-      all.push({
-        ...v,
-        nodeUid: leaf.uid,
-        nodePath: leaf.path,
-        lang: v.lang ?? leaf.lang ?? "en",
-      });
+      all.push(withVideoNode(v, leaf));
     }
   }
   cachedAllVideosList = all;
@@ -105,17 +162,17 @@ export function getCachedVideoCount(): number | null {
 
 /**
  * Find a single video by id across every leaf folder.
- * Useful for "open this video" deep links.
+ * Useful for "open this video" deep links. Matches the stable id first,
+ * then the pre-fix authored id and the raw YouTube id so old shared links
+ * keep resolving.
  */
-export async function findVideoById(
-  id: string,
-): Promise<(VideoResource & { nodeUid: string; nodePath: string }) | null> {
+export async function findVideoById(id: string): Promise<VideoListItem | null> {
   const all = await listAllVideos();
-  return all.find((v) => v.id === id) ?? null;
+  return all.find((v) => v.id === id || v.rawId === id || v.source?.id === id) ?? null;
 }
 
 /** Search videos by title, specialty, instructor, or tags. */
-export async function searchVideos(query: string): Promise<Array<VideoResource & { nodeUid: string; nodePath: string }>> {
+export async function searchVideos(query: string): Promise<VideoListItem[]> {
   const q = query.trim().toLowerCase();
   const all = await listAllVideos();
   if (!q) return all;
