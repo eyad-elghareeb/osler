@@ -16,7 +16,8 @@
  * Features:
  *   • Home layer is fixed at x:0 — no horizontal movement, no parallax.
  *   • Home layer dims to 65% opacity when any subpage is open.
- *   • Subpages slide in from the right (LTR) or left (RTL) with a spring.
+ *   • Subpages slide in from the right (LTR) or left (RTL) on a
+ *     critically-damped push spring — no overshoot, enter/exit mirrored.
  *   • Supports NESTED subpages — pass an array to `subpage` to stack
  *     multiple levels (e.g. home → section → sub-section → detail).
  *     Each level slides in on top of the previous. Drag-back pops the
@@ -55,7 +56,7 @@ import * as React from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
-import { MOTION_SPRING } from "@/lib/osler/motion";
+import { MOTION_SPRING, MOTION_TRANSITION } from "@/lib/osler/motion";
 
 export interface NavigationStackProps {
   /** The home layer — always rendered underneath. */
@@ -131,14 +132,16 @@ export function NavigationStack({
 
   return (
     <div className={cn("relative overflow-hidden", className)}>
-      {/* Home layer — FIXED at x:0. Only opacity changes (dims when any
-          subpage is open, brightens when all are dismissed). No parallax,
+      {/* Home layer — FIXED at x:0. Only opacity changes (dims softly when
+          any subpage is open, brightens when all are dismissed). No parallax,
           no horizontal movement, no scaling. This gives the "fixed and
-          fading in from behind" effect. */}
+          fading in from behind" effect. The dim is a calm tween (springs can
+          overshoot opacity past 1 and flash) and stays shallow (0.85) so
+          rapid folder drilling doesn't strobe the home layer. */}
       <motion.div
         initial={false}
-        animate={{ opacity: hasPages ? 0.65 : 1 }}
-        transition={MOTION_SPRING.snappy}
+        animate={{ opacity: hasPages ? 0.85 : 1 }}
+        transition={MOTION_TRANSITION.normal}
         className={cn("absolute inset-0", homeClassName)}
       >
         {home}
@@ -164,7 +167,10 @@ export function NavigationStack({
               initial={{ x: enterX }}
               animate={{ x: 0 }}
               exit={{ x: enterX }}
-              transition={MOTION_SPRING.snappy}
+              // Critically-damped push spring (no overshoot): enter and exit
+              // share the same curve so the path is symmetric (Apple §7).
+              // The swipe-back snap-back matches via the hook's dragTransition.
+              transition={MOTION_SPRING.push}
               {...(isTop ? dismissProps : {})}
               className={cn(
                 "absolute inset-0 bg-background shadow-e4",

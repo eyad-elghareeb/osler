@@ -51,7 +51,9 @@
  */
 
 import * as React from "react";
+import type { Transition } from "framer-motion";
 import { haptic } from "@/lib/osler/native";
+import { MOTION_SPRING } from "@/lib/osler/motion";
 
 export type SwipeBackDirection = "horizontal" | "vertical";
 
@@ -89,6 +91,8 @@ export type SwipeBackDismissProps = {
     | { left: number; right: number }
     | { top: number; bottom: number };
   dragSnapToOrigin?: boolean;
+  /** Spring for the snap-back when a drag is released below threshold. */
+  dragTransition?: Transition;
   onDragStart?: () => void;
   onDragEnd?: (
     e: unknown,
@@ -148,8 +152,11 @@ export function useSwipeBackDismiss(
       dragDirectionLock: true as const,
       dragSnapToOrigin: true as const,
       // No fling momentum — the release either commits (exit animation) or
-      // springs cleanly back to rest with no overshoot wobble.
+      // springs cleanly back to rest with no overshoot wobble. The snap-back
+      // rides the shared critically-damped push spring so the return path
+      // mirrors the push-in curve (Apple §7 symmetric paths).
       dragMomentum: false as const,
+      dragTransition: { ...MOTION_SPRING.push } as Transition,
       onDragStart: () => {
         if (hapticFeedback) haptic("selection");
       },

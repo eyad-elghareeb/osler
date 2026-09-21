@@ -100,6 +100,15 @@ export const MOTION_SPRING = {
   soft: { type: "spring" as const, stiffness: 280, damping: 26 },
   /** Bouncy entrances — stat tiles, disclosure icons. */
   pop: { type: "spring" as const, stiffness: 450, damping: 24 },
+  /**
+   * Push / pop navigation (NavigationStack layers + swipe-back snap-back).
+   * Critically damped (zeta ~1.0: 35 / 2*sqrt(300)), so the layer glides to
+   * rest with zero overshoot instead of slingshotting past x:0. Per Apple
+   * §4 this is the default for UI the user didn't flick — bounce is
+   * reserved for momentum-driven gestures, and a programmatic push has none.
+   * Deliberately calmer than `snappy` so rapid folder drilling stays quiet.
+   */
+  push: { type: "spring" as const, stiffness: 300, damping: 35 },
 } as const;
 
 export const MOTION_TRANSITION = {
