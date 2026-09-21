@@ -245,8 +245,7 @@ export function VideosStudio({
         .filter((n): n is ContentTreeNode => n !== null),
     [folderUidPath, tree],
   );
-  const currentFolder = pathNodes.at(-1) ?? null;
-  const currentUid = currentFolder?.uid ?? null;
+  const currentUid = pathNodes.at(-1)?.uid ?? null;
 
   // Load videos in the current folder. Branch nodes aggregate every
   // descendant leaf (nested folders act as playlists). Each video is
@@ -411,9 +410,9 @@ export function VideosStudio({
     setFolderUidPath((p) => (p[p.length - 1] === node.uid ? p : [...p, node.uid]));
   }, []);
 
-  const popFolder = React.useCallback(() => {
+  const popFolder = React.useCallback((depth?: number) => {
     haptic("selection");
-    setFolderUidPath((p) => p.slice(0, -1));
+    setFolderUidPath((p) => p.slice(0, depth ?? -1));
   }, []);
 
   const totalVideos = React.useCallback(
@@ -662,103 +661,127 @@ export function VideosStudio({
     </div>
   );
 
-  // Current drill-down level — branch folders show child folders only;
-  // videos live at their leaf pack (no aggregated video dump at branch
-  // levels, so a folder reads as an organizer, not a mixed listing).
-  const levelChildren = currentFolder ? visibleChildren(currentFolder) : [];
-  const parentLabel = pathNodes.length > 1 ? (pathNodes.at(-2)?.title ?? t("videos.allFolders")) : t("videos.allFolders");
-  const subpageView = currentFolder ? (
-    <div className="osler-page__inner--wide">
-      <button
-        type="button"
-        onClick={popFolder}
-        className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors mb-3"
-      >
-        <ArrowLeft className={cn("size-3.5", rtl && "rtl-flip-x")} />
-        {parentLabel}
-      </button>
-      <div className="flex items-start justify-between gap-3 mb-1">
-        <div className="flex items-center gap-3 min-w-0">
-          <div
-            className="size-12 rounded-xl flex items-center justify-center shrink-0"
-            style={{ backgroundColor: `color-mix(in oklch, ${VIDEO_COLOR} 12%, transparent)`, color: VIDEO_COLOR }}
-          >
-            {currentFolder.items.length > 0 ? <Folder className="size-6" /> : <VideoIcon className="size-6" />}
-          </div>
-          <div className="min-w-0">
-            <h1 className="text-2xl md:text-3xl font-bold tracking-tight truncate">{currentFolder.title}</h1>
-            <p className="text-sm text-muted-foreground">
-              {currentFolder.items.length > 0 ? (
-                <>
-                  {t("videos.subfolders", { n: levelChildren.length })}
-                  {" · "}
-                  {t("videos.videosCount", { n: totalVideos(currentFolder) })}
-                </>
-              ) : (
-                t("videos.videosCount", { n: totalVideos(currentFolder) })
-              )}
-            </p>
-          </div>
-        </div>
-        {renderLevelActions(currentFolder)}
-      </div>
-      {levelChildren.length > 0 && (
-        <div className="mt-6">
-          <SectionHeading icon={Folder}>{t("videos.folders")}</SectionHeading>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {levelChildren.map((node, idx) => renderFolderCard(node, idx))}
-          </div>
-        </div>
-      )}
-      {levelChildren.length === 0 && (
-        <div className="mt-6">
-          <SectionHeading icon={VideoIcon}>{t("videos.allVideos")}</SectionHeading>
-          {folderVideos.length > 0 && (
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5 mb-3">
-              {/* Folder watch progress */}
-              <div className="flex items-center gap-2 flex-1 min-w-44">
-                <MetricBar
-                  value={watchedInFolder}
-                  max={folderVideos.length}
-                  color="success"
-                  label={t("videos.watchedCount", { watched: watchedInFolder, total: folderVideos.length })}
-                  className="flex-1"
-                />
-                <span className="text-xs text-muted-foreground tabular-nums whitespace-nowrap">
-                  {t("videos.watchedCount", { watched: watchedInFolder, total: folderVideos.length })}
-                </span>
-              </div>
-              {/* Watch-history filter pills */}
-              <div className="flex items-center gap-1.5" role="tablist" aria-label={t("videos.allVideos")}>
-                {([
-                  ["all", t("videos.all")],
-                  ["unwatched", t("videos.unwatched")],
-                  ["watched", t("videos.watched")],
-                ] as const).map(([mode, label]) => (
-                  <button
-                    key={mode}
-                    type="button"
-                    role="tab"
-                    aria-selected={watchFilter === mode}
-                    onClick={() => selectWatchFilter(mode)}
-                    className={cn(
-                      "px-3 py-1 rounded-full text-xs font-medium transition-colors",
-                      watchFilter === mode
-                        ? "bg-primary text-primary-foreground"
-                        : "bg-muted/60 text-muted-foreground hover:text-foreground",
-                    )}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
+  // ── FOLDER PAGES (one NavigationStack layer per folder depth) ──
+  // Mirrors the QBank Content tab: each drilled folder renders its own keyed
+  // layer (key = folder uid), so drilling deeper pushes a new slide-in layer
+  // and swiping back pops exactly one level, revealing the parent folder
+  // underneath. (A single slot tracking only the current folder would
+  // hot-swap content with no push animation and reveal the root grid
+  // mid-drag instead of the parent.)
+  // Videos load for the current (deepest) folder only; ancestor layers show
+  // their child-folder grid, which needs no per-folder state. An ancestor
+  // with no visible children is reachable only via a mid-drill content-filter
+  // change — it shows a shimmer until it becomes current and loads.
+  const renderFolderPage = (folder: ContentTreeNode, depth: number) => {
+    const isCurrent = depth === pathNodes.length - 1;
+    const children = visibleChildren(folder);
+    const isBranch = folder.items.length > 0;
+    const backLabel =
+      depth > 0 ? (pathNodes[depth - 1]?.title ?? t("videos.allFolders")) : t("videos.allFolders");
+    return (
+      <div key={folder.uid} className="osler-page__inner--wide">
+        <button
+          type="button"
+          onClick={() => popFolder(depth)}
+          className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors mb-3"
+        >
+          <ArrowLeft className={cn("size-3.5", rtl && "rtl-flip-x")} />
+          {backLabel}
+        </button>
+        <div className="flex items-start justify-between gap-3 mb-1">
+          <div className="flex items-center gap-3 min-w-0">
+            <div
+              className="size-12 rounded-xl flex items-center justify-center shrink-0"
+              style={{ backgroundColor: `color-mix(in oklch, ${VIDEO_COLOR} 12%, transparent)`, color: VIDEO_COLOR }}
+            >
+              {isBranch ? <Folder className="size-6" /> : <VideoIcon className="size-6" />}
             </div>
-          )}
-          {renderVideoGrid()}
+            <div className="min-w-0">
+              <h1 className="text-2xl md:text-3xl font-bold tracking-tight truncate">{folder.title}</h1>
+              <p className="text-sm text-muted-foreground">
+                {isBranch ? (
+                  <>
+                    {t("videos.subfolders", { n: children.length })}
+                    {" · "}
+                    {t("videos.videosCount", { n: totalVideos(folder) })}
+                  </>
+                ) : (
+                  t("videos.videosCount", { n: totalVideos(folder) })
+                )}
+              </p>
+            </div>
+          </div>
+          {renderLevelActions(folder)}
         </div>
-      )}
-    </div>
-  ) : null;
+        {children.length > 0 && (
+          <div className="mt-6">
+            <SectionHeading icon={Folder}>{t("videos.folders")}</SectionHeading>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {children.map((node, idx) => renderFolderCard(node, idx))}
+            </div>
+          </div>
+        )}
+        {children.length === 0 && isCurrent && (
+          <div className="mt-6">
+            <SectionHeading icon={VideoIcon}>{t("videos.allVideos")}</SectionHeading>
+            {folderVideos.length > 0 && (
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2.5 mb-3">
+                {/* Folder watch progress */}
+                <div className="flex items-center gap-2 flex-1 min-w-44">
+                  <MetricBar
+                    value={watchedInFolder}
+                    max={folderVideos.length}
+                    color="success"
+                    label={t("videos.watchedCount", { watched: watchedInFolder, total: folderVideos.length })}
+                    className="flex-1"
+                  />
+                  <span className="text-xs text-muted-foreground tabular-nums whitespace-nowrap">
+                    {t("videos.watchedCount", { watched: watchedInFolder, total: folderVideos.length })}
+                  </span>
+                </div>
+                {/* Watch-history filter pills */}
+                <div className="flex items-center gap-1.5" role="tablist" aria-label={t("videos.allVideos")}>
+                  {([
+                    ["all", t("videos.all")],
+                    ["unwatched", t("videos.unwatched")],
+                    ["watched", t("videos.watched")],
+                  ] as const).map(([mode, label]) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      role="tab"
+                      aria-selected={watchFilter === mode}
+                      onClick={() => selectWatchFilter(mode)}
+                      className={cn(
+                        "px-3 py-1 rounded-full text-xs font-medium transition-colors",
+                        watchFilter === mode
+                          ? "bg-primary text-primary-foreground"
+                          : "bg-muted/60 text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {renderVideoGrid()}
+          </div>
+        )}
+        {children.length === 0 && !isCurrent && (
+          <div className="mt-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <div key={i} className="osler-card--default">
+                <Skeleton className="aspect-video w-full rounded-lg mb-3" />
+                <Skeleton className="h-4 w-3/4 mb-2" />
+                <Skeleton className="h-3 w-1/2" />
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
 
   // The player renders as an overlay above the hub (its root is
   // `fixed inset-0 z-50`) so the hub stays mounted while watching —
@@ -773,7 +796,7 @@ export function VideosStudio({
           subpageClassName="osler-page"
           rtl={rtl}
           home={homeView}
-          subpage={subpageView}
+          subpage={pathNodes.map((folder, depth) => renderFolderPage(folder, depth))}
           onBack={() => setFolderUidPath((p) => p.slice(0, -1))}
         />
       </motion.div>
