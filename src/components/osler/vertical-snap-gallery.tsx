@@ -952,6 +952,14 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
   // ONLY while a finger is still down (aborts that gesture's closures);
   // otherwise it would wedge wheel input after any button tap until the
   // next gallery press.
+  //
+  // Depends on the PROP ONLY — never on displayIndex. Depending on display
+  // re-ran this effect on the gallery's own landings/crossings, where
+  // prop≠display is the healthy mid-journey state (parent is told at
+  // settle, not per step); the effect then mistook its own progress for an
+  // outside jump and rolled the traverse back. That self-murder cancelled
+  // every multi-step journey ~4ms after each landing (proven by the
+  // ?qbdebug=1 trace: `land … D=3` followed by `adopt prop=2 D=3`).
   React.useEffect(() => {
     if (currentIndex === displayIndex) return;
     traceGallery(instProp, `adopt prop=${currentIndex} D=${displayIndex} C=${committedRef.current}`);
@@ -966,7 +974,7 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
     committedRef.current = currentIndex;
     setDisplayIndex(currentIndex);
     movedRef.current = false;
-  }, [currentIndex, displayIndex, swipeY, clearWheelSettle]);
+  }, [currentIndex]);
 
   // ── Wheel support (desktop): discrete stepper, like keyboard ────
   // Walks ancestors up to <body>. If ANY scrollable ancestor can still
