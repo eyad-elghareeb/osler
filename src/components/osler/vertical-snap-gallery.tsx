@@ -25,12 +25,13 @@
  *
  *  • **Scroll-then-snap (dual-mode).** Because `touch-action: none`
  *    prevents the browser from scrolling at all, the hook owns ALL
- *    pointer movement. When the user drags inside a scrollable
- *    child (e.g. a long question stem), the hook manually scrolls that
- *    child via `scrollTop -= delta`. When the child reaches its edge
- *    mid-drag, the hook seamlessly transitions to snap mode — driving
- *    `swipeY` to animate the page transition. This gives a continuous,
- *    fluid gesture: scroll → hit edge → snap to next page, all in one drag.
+ *    pointer movement. A SLOW drag inside a scrollable child (e.g. a long
+ *    question stem) manually scrolls that child via `scrollTop -= delta`;
+ *    a fast FLICK bypasses scrolling and pages immediately. When a slow
+ *    scroll reaches its edge mid-drag, the hook seamlessly transitions to
+ *    snap mode — driving `swipeY` to animate the page transition. This
+ *    gives a continuous, fluid gesture: scroll → hit edge → snap to next
+ *    page, all in one drag.
  *
  *  • **Axis-lock.** A swipe only commits when the dominant axis is Y. A
  *    horizontal drag inside a scrollable choice row, or a diagonal tap-
@@ -107,13 +108,12 @@ import { haptic } from "@/lib/osler/native";
 import { MOTION_SPRING, MOTION_TRANSITION } from "@/lib/osler/motion";
 
 /* ───────── Apple-fluid snap physics (see @/lib/osler/motion.ts) ────
- * Commits carry the gesture's momentum (slightly under-damped `snappy`
- * + release-velocity handoff + momentum projection), so a flick throws
- * the page. Cancels have no momentum and settle critically damped
- * (`push`) with zero overshoot — the page glides home instead of
- * slingshotting past rest. No durations/springs are hardcoded here;
- * both read from the shared MOTION_SPRING tokens. */
-const COMMIT_SPRING = { ...MOTION_SPRING.snappy };
+ * Full-page steps settle critically damped (`push`) with zero overshoot:
+ * only ±1 neighbours are rendered, so ANY overshoot past a full page
+ * flashes blank space — the life comes from the release-velocity handoff
+ * (Apple §5) and the rapid follow-up glides, not from bounce. Cancels use
+ * the same spring. No durations/springs are hardcoded here; everything
+ * reads from the shared MOTION_SPRING tokens. */
 const SETTLE_SPRING = { ...MOTION_SPRING.push };
 
 /** Apple's momentum-projection function (Designing Fluid Interfaces):
@@ -409,12 +409,14 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
           flushParent();
           return;
         }
-        const target = dir > 0 ? -h : h;
-        const ride =
-          landed === 0
-            // First step keeps the release velocity — no seam between the
-            // end of input and the animation (Apple §5).
-            ? flyTo(target, COMMIT_SPRING, velocityPxPerSec)
+          const target = dir > 0 ? -h : h;
+          const ride =
+            landed === 0
+              // First step keeps the release velocity — no seam between the
+              // end of input and the animation (Apple §5) — but stays
+              // critically damped: overshoot past a full page would show
+              // unrendered space, since only ±1 neighbours exist.
+              ? flyTo(target, SETTLE_SPRING, velocityPxPerSec)
             // Follow-ups are rapid deterministic glides (no dwell, no
             // overshoot): pages whip past instead of stopping one by one.
             : (() => {
@@ -611,10 +613,14 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
         return;
       }
 
-      // First time crossing 8px: decide scroll vs snap
+      // First time crossing 8px: decide scroll vs snap. A genuine FLICK
+      // (fast entry velocity) always pages — it must never get trapped
+      // scrolling a long question stem first. Only deliberate slow drags
+      // scroll content, and only while it has room in that direction.
       if (!movedRef.current && Math.abs(dy) > 8) {
         movedRef.current = true;
-        if (scrollModeProp) {
+        const entryV = Math.abs(dy) / Math.max(1, Date.now() - startT);
+        if (scrollModeProp && entryV <= 1.2) {
           const scrollable = findScrollableAncestor(downTarget, container);
           if (scrollable) {
             const dir: 1 | -1 = dy > 0 ? 1 : -1;
@@ -869,12 +875,15 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       }
       const o = stateRef.current;
       const step = o.stageHeight || (typeof window !== "undefined" ? window.innerHeight : 600);
-      let off = swipeY.get() + e.deltaY;
+      // Direction matches touch: scrolling DOWN (deltaY > 0) must drive the
+      // page UP (negative offset, next page) — exactly like dragging up.
+      // Adding deltaY straight (as first written) inverted the wheel.
+      let off = swipeY.get() - e.deltaY;
       // Resistance past the ends (no pages left that way).
       const edgeTop = displayMirrorRef.current <= 0 && off > 0;
       const edgeBottom =
         displayMirrorRef.current >= o.itemCount - 1 && off < 0;
-      if (edgeTop || edgeBottom) off = swipeY.get() + e.deltaY * 0.25;
+      if (edgeTop || edgeBottom) off = swipeY.get() - e.deltaY * 0.25;
       // Cap runaway build-up well past one page of overshoot.
       const cap = step * 1.5;
       off = Math.max(-cap, Math.min(cap, off));
