@@ -104,7 +104,7 @@ import {
 } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
-import { MOTION_SPRING } from "@/lib/osler/motion";
+import { MOTION_SPRING, MOTION_TRANSITION } from "@/lib/osler/motion";
 
 /* ───────── Apple-fluid snap physics (see @/lib/osler/motion.ts) ────
  * Commits carry the gesture's momentum (slightly under-damped `snappy`
@@ -338,10 +338,11 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
   // so the gallery itself must never over-fire past the first/last page.
   const pendingRef = React.useRef(0);
   const lastSeenRef = React.useRef(currentIndex);
-  // Unflushed RELEASE commit (fired from .then after the slide-out, not
-  // yet). A grab that kills the flight rolls this delta back in onDown;
-  // live crossings and wheel skips fire immediately and need no rollback.
-  const commitDeltaRef = React.useRef<1 | -1 | 0>(0);
+  // Unflushed RELEASE commit pages (fired per step as each slide lands,
+  // not yet). A grab that kills the chain rolls the unfired remainder back
+  // in onDown; live crossings and wheel skips fire immediately and need no
+  // rollback. Signed count (positive = pending next-pages).
+  const commitDeltaRef = React.useRef(0);
   // Generation counter: invalidated on every new grab so a killed commit's
   // .then can never fire its navigation late (double-advance).
   const commitGenRef = React.useRef(0);
@@ -621,35 +622,64 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       const wantsNext = (snapDy < 0 && passedThreshold) || flickNext || projectedNext;
       const wantsPrev = (snapDy > 0 && passedThreshold) || flickPrev || projectedPrev;
 
-      // The page is counted NOW (not in .then): a grab that kills this
-      // flight rolls the delta back in onDown, so the index can never
-      // overshoot even if the parent hasn't re-rendered between gestures.
-      if (wantsNext && ci < ic - 1) {
-        haptic("selection");
+      // Fling page count: a hard flick's projected resting point can lie
+      // several pages away — convert the distance into pages (capped)
+      // instead of stopping at one. Slow drags project ~their remainder,
+      // so they still earn at most the single threshold page.
+      const flingPages =
+        Math.abs(snapDy) >= 24 ? Math.min(4, Math.round(Math.abs(projected) / step)) : 0;
+      const pagesNext =
+        wantsNext && ci < ic - 1 ? Math.max(1, Math.min(flingPages, ic - 1 - ci)) : 0;
+      const pagesPrev =
+        wantsPrev && ci > 0 ? Math.max(1, Math.min(flingPages, ci)) : 0;
+
+      // Pages are counted NOW (not per landing): a grab that kills the
+      // chain rolls the unfired remainder back in onDown, so the index can
+      // never overshoot even if the parent hasn't re-rendered mid-chain.
+      const runPages = (dir: 1 | -1, total: number) => {
         const h = o.stageHeight || window.innerHeight;
-        pendingRef.current += 1;
-        commitDeltaRef.current = 1;
-        const myGen = ++commitGenRef.current;
-        // Velocity handoff (Apple §5): the spring starts at the finger's
-        // exact release velocity — no seam between drag and animation.
-        flyTo(-h, COMMIT_SPRING, releaseVPxPerSec)
-          .then(() => {
-            if (commitGenRef.current !== myGen) return;
-            commitDeltaRef.current = 0;
-            o.onNavigateNext(); swipeY.set(0); movedRef.current = false;
-          });
-      } else if (wantsPrev && ci > 0) {
         haptic("selection");
-        const h = o.stageHeight || window.innerHeight;
-        pendingRef.current -= 1;
-        commitDeltaRef.current = -1;
+        pendingRef.current += dir * total;
+        commitDeltaRef.current += dir * total;
         const myGen = ++commitGenRef.current;
-        flyTo(h, COMMIT_SPRING, releaseVPxPerSec)
-          .then(() => {
+        let landed = 0;
+        const doStep = () => {
+          if (commitGenRef.current !== myGen) return;
+          if (landed >= total) {
+            movedRef.current = false;
+            return;
+          }
+          const target = dir > 0 ? -h : h;
+          const ride =
+            landed === 0
+              // First step keeps the finger's release velocity — no seam
+              // between drag and animation (Apple §5).
+              ? flyTo(target, COMMIT_SPRING, releaseVPxPerSec)
+              // Follow-ups are rapid deterministic glides (no dwell, no
+              // overshoot): pages whip past instead of stopping one by one.
+              : (() => {
+                  flightRef.current?.stop();
+                  const controls = animate(swipeY, target, { ...MOTION_TRANSITION.fast });
+                  flightRef.current = controls;
+                  return controls;
+                })();
+          ride.then(() => {
             if (commitGenRef.current !== myGen) return;
-            commitDeltaRef.current = 0;
-            o.onNavigatePrev(); swipeY.set(0); movedRef.current = false;
+            landed += 1;
+            commitDeltaRef.current -= dir;
+            if (dir > 0) o.onNavigateNext();
+            else o.onNavigatePrev();
+            swipeY.set(0);
+            doStep();
           });
+        };
+        doStep();
+      };
+
+      if (pagesNext > 0) {
+        runPages(1, pagesNext);
+      } else if (pagesPrev > 0) {
+        runPages(-1, pagesPrev);
       } else {
         movedRef.current = false;
         flyTo(0, SETTLE_SPRING, releaseVPxPerSec);
@@ -759,11 +789,14 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
         pendingRef.current += dir * n;
         // Slide-in from the edge — but only from rest. Mid-slide (|swipeY|
         // already travelling), the presentation value IS the start point.
+        // A deterministic ease (not a spring): wheel input carries no
+        // finger momentum, so there is nothing to hand off — the glide
+        // lands exactly with zero overshoot instead of wobbling past rest.
         if (Math.abs(swipeY.get()) < 8) {
           swipeY.set(dir > 0 ? h : -h);
         }
         flightRef.current?.stop();
-        flightRef.current = animate(swipeY, 0, COMMIT_SPRING);
+        flightRef.current = animate(swipeY, 0, { ...MOTION_TRANSITION.base });
         movedRef.current = false;
         setTimeout(() => { cooldown = false; }, 200);
         acc = 0;
