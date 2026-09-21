@@ -372,6 +372,127 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
     }
   }, []);
 
+  // Wheel-owned offset (proportional model): accumulated unconsumed wheel
+  // pixels driving swipeY 1:1. Consumed (zeroed) whenever an animation
+  // takes over or another driver grabs the page.
+  const wheelDyRef = React.useRef(0);
+  const wheelSamplesRef = React.useRef<{ y: number; t: number }[]>([]);
+  const wheelSettleRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearWheelSettle = React.useCallback(() => {
+    if (wheelSettleRef.current) {
+      clearTimeout(wheelSettleRef.current);
+      wheelSettleRef.current = null;
+    }
+    wheelDyRef.current = 0;
+    wheelSamplesRef.current = [];
+  }, []);
+
+  // Local stepping + ONE parent burst at settle: each landing advances the
+  // display index (gallery-subtree re-render only) while the parent hears
+  // nothing until the chain completes — a single batched update instead of
+  // a full QuizView re-render per page inside the glide. A grab that kills
+  // the chain flushes the landed steps in onDown, so no navigation is ever
+  // lost or double-fired.
+  const runPagesTo = React.useCallback(
+    (dir: 1 | -1, total: number, velocityPxPerSec = 0) => {
+      const o = stateRef.current;
+      const h = o.stageHeight || (typeof window !== "undefined" ? window.innerHeight : 600);
+      haptic("selection");
+      pendingRef.current += dir * total;
+      wheelDyRef.current = 0;
+      const myGen = ++commitGenRef.current;
+      let landed = 0;
+      const doStep = () => {
+        if (deadRef.current || commitGenRef.current !== myGen) return;
+        if (landed >= total) {
+          movedRef.current = false;
+          flushParent();
+          return;
+        }
+        const target = dir > 0 ? -h : h;
+        const ride =
+          landed === 0
+            // First step keeps the release velocity — no seam between the
+            // end of input and the animation (Apple §5).
+            ? flyTo(target, COMMIT_SPRING, velocityPxPerSec)
+            // Follow-ups are rapid deterministic glides (no dwell, no
+            // overshoot): pages whip past instead of stopping one by one.
+            : (() => {
+                flightRef.current?.stop();
+                const controls = animate(swipeY, target, { ...MOTION_TRANSITION.fast });
+                flightRef.current = controls;
+                return controls;
+              })();
+        ride.then(() => {
+          if (deadRef.current || commitGenRef.current !== myGen) return;
+          landed += 1;
+          displayMirrorRef.current += dir;
+          setDisplayIndex(displayMirrorRef.current);
+          swipeY.set(0);
+          doStep();
+        });
+      };
+      doStep();
+    },
+    [flyTo, flushParent, swipeY],
+  );
+
+  // Shared settle decision for both drivers (touch release, wheel pause):
+  // distance → flick → momentum projection, converted to a page count.
+  // Runs on a static frame (input already ended) so the parent catch-up
+  // burst never overlaps motion.
+  const settleOffset = React.useCallback(
+    (snapDy: number, releaseV: number, dt: number) => {
+      // Catch the parent up to the on-screen page FIRST — one render on a
+      // static frame — so the chain below starts from a clean ledger.
+      flushParent();
+      const o = stateRef.current;
+      const ic = o.itemCount;
+      // Bounds against the display mirror: everything outstanding is now
+      // acknowledged, so this is the truth regardless of render timing.
+      const ci = displayMirrorRef.current;
+      const releaseVPxPerSec = releaseV * 1000;
+      const step = o.stageHeight || (typeof window !== "undefined" ? window.innerHeight : 600);
+      const projected = snapDy + projectMomentum(releaseVPxPerSec);
+      const passedThreshold = Math.abs(snapDy) >= o.threshold;
+      const flickNext = releaseV < -o.velocityThreshold && snapDy <= -24;
+      const flickPrev = releaseV > o.velocityThreshold && snapDy >= 24;
+      const projectedNext = projected <= -step / 2 && snapDy <= -24;
+      const projectedPrev = projected >= step / 2 && snapDy >= 24;
+
+      if (dt > o.maxDuration) {
+        movedRef.current = false;
+        wheelDyRef.current = 0;
+        flyTo(0, SETTLE_SPRING, releaseVPxPerSec);
+        return;
+      }
+
+      const wantsNext = (snapDy < 0 && passedThreshold) || flickNext || projectedNext;
+      const wantsPrev = (snapDy > 0 && passedThreshold) || flickPrev || projectedPrev;
+
+      // A hard flick's projected resting point can lie several pages away —
+      // convert the distance into pages (capped). Slow drags project
+      // ~their remainder, so they still earn at most the threshold page.
+      const flingPages =
+        Math.abs(snapDy) >= 24 ? Math.min(4, Math.round(Math.abs(projected) / step)) : 0;
+      const pagesNext =
+        wantsNext && ci < ic - 1 ? Math.max(1, Math.min(flingPages, ic - 1 - ci)) : 0;
+      const pagesPrev =
+        wantsPrev && ci > 0 ? Math.max(1, Math.min(flingPages, ci)) : 0;
+
+      if (pagesNext > 0) {
+        runPagesTo(1, pagesNext, releaseVPxPerSec);
+      } else if (pagesPrev > 0) {
+        runPagesTo(-1, pagesPrev, releaseVPxPerSec);
+      } else {
+        movedRef.current = false;
+        wheelDyRef.current = 0;
+        flyTo(0, SETTLE_SPRING, releaseVPxPerSec);
+      }
+    },
+    [flyTo, flushParent, runPagesTo],
+  );
+
   // ── Pointer-driven gesture handling ────────────────────────────
   // Dual-mode: scroll mode (manually scroll a child) → snap mode (drive swipeY).
   // The transition happens mid-gesture when the child hits its edge.
@@ -424,6 +545,10 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       commitGenRef.current += 1;
       flushParent();
       flightRef.current?.stop();
+      // A wheel settle glide may be running — take over from its live
+      // presentation value instead of snapping back to the grab point
+      // (Apple §3: animate from the on-screen value, never the target).
+      clearWheelSettle();
       gestureActiveRef.current = true;
       deadRef.current = false;
       tracking = true;
@@ -431,7 +556,7 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       scrollMode = false;
       scrollTarget = null;
       downTarget = e.target;
-      snapStartY = e.clientY;
+      snapStartY = e.clientY - swipeY.get();
       startX = e.clientX;
       startY = e.clientY;
       lastY = e.clientY;
@@ -575,14 +700,7 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       }
       tracking = false;
       gestureActiveRef.current = false;
-      const dy = endY - startY;
       const dt = endT - startT;
-      const o = stateRef.current;
-      const ic = o.itemCount;
-      // Bounds against the DISPLAY mirror: live crossings already consumed
-      // full pages locally, so the release chain only adds what remains —
-      // never past the ends, regardless of parent render timing.
-      const ci = displayMirrorRef.current;
 
       // ── Ended in scroll mode ───────────────────────────────────
       // If we're still in scroll mode at gesture end, it means the user
@@ -601,24 +719,11 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       }
 
       // ── Ended in snap mode ─────────────────────────────────────
-      // Three commit paths, in order of intent strength:
-      //   1. Distance — dragged past `threshold` (≈ a full Reels swipe).
-      //   2. Flick — release velocity over the trailing ~120ms clears the
-      //      flick bar even below the distance threshold. The bar sits well
-      //      above the 0.6 a short accidental nudge produces, and it needs
-      //      ≥24px of travel in the flick direction — so scroll-edge nudges
-      //      on qbank questions still spring back instead of false-snapping.
-      //      Direction comes from the velocity sign (a drag braked past the
-      //      turn counts as its release flick, not its peak travel).
-      //   3. Momentum projection (Apple §6) — the gesture's projected
-      //      resting point clears half a page, so a medium flick that
-      //      travelled 24–90px still throws the page instead of dying.
-      const snapDy = endY - snapStartY;
-      const passedThreshold = Math.abs(snapDy) >= o.threshold;
-
+      // Shared settle decision (distance → flick → momentum projection).
       // Trailing-window release velocity: oldest sample still inside the
       // last 120ms. Single-sample gestures (tap) yield 0 and take the
-      // distance path only. px/ms here, ×1000 for the spring handoff.
+      // distance path only. px/ms here (×1000 happens inside).
+      const snapDy = endY - snapStartY;
       let releaseV = 0;
       const cutoff = endT - 120;
       for (let i = 0; i < samples.length; i++) {
@@ -628,87 +733,7 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
           break;
         }
       }
-      const releaseVPxPerSec = releaseV * 1000;
-      const step = o.stageHeight || (typeof window !== "undefined" ? window.innerHeight : 600);
-      const projected = snapDy + projectMomentum(releaseVPxPerSec);
-      const flickNext = releaseV < -o.velocityThreshold && snapDy <= -24;
-      const flickPrev = releaseV > o.velocityThreshold && snapDy >= 24;
-      const projectedNext = projected <= -step / 2 && snapDy <= -24;
-      const projectedPrev = projected >= step / 2 && snapDy >= 24;
-
-      if (dt > o.maxDuration) {
-        movedRef.current = false;
-        flyTo(0, SETTLE_SPRING, releaseVPxPerSec);
-        return;
-      }
-
-      const wantsNext = (snapDy < 0 && passedThreshold) || flickNext || projectedNext;
-      const wantsPrev = (snapDy > 0 && passedThreshold) || flickPrev || projectedPrev;
-
-      // Fling page count: a hard flick's projected resting point can lie
-      // several pages away — convert the distance into pages (capped)
-      // instead of stopping at one. Slow drags project ~their remainder,
-      // so they still earn at most the single threshold page.
-      const flingPages =
-        Math.abs(snapDy) >= 24 ? Math.min(4, Math.round(Math.abs(projected) / step)) : 0;
-      const pagesNext =
-        wantsNext && ci < ic - 1 ? Math.max(1, Math.min(flingPages, ic - 1 - ci)) : 0;
-      const pagesPrev =
-        wantsPrev && ci > 0 ? Math.max(1, Math.min(flingPages, ci)) : 0;
-
-      // Local stepping + ONE parent burst at settle: each landing advances
-      // the display index (gallery-subtree re-render only) while the parent
-      // hears nothing until the chain completes — a single batched update
-      // instead of a full QuizView re-render per page inside the glide.
-      // A grab that kills the chain flushes the landed steps in onDown, so
-      // no navigation is ever lost or double-fired.
-      const runPages = (dir: 1 | -1, total: number) => {
-        const h = o.stageHeight || window.innerHeight;
-        haptic("selection");
-        pendingRef.current += dir * total;
-        const myGen = ++commitGenRef.current;
-        let landed = 0;
-        const doStep = () => {
-          if (deadRef.current || commitGenRef.current !== myGen) return;
-          if (landed >= total) {
-            movedRef.current = false;
-            flushParent();
-            return;
-          }
-          const target = dir > 0 ? -h : h;
-          const ride =
-            landed === 0
-              // First step keeps the finger's release velocity — no seam
-              // between drag and animation (Apple §5).
-              ? flyTo(target, COMMIT_SPRING, releaseVPxPerSec)
-              // Follow-ups are rapid deterministic glides (no dwell, no
-              // overshoot): pages whip past instead of stopping one by one.
-              : (() => {
-                  flightRef.current?.stop();
-                  const controls = animate(swipeY, target, { ...MOTION_TRANSITION.fast });
-                  flightRef.current = controls;
-                  return controls;
-                })();
-          ride.then(() => {
-            if (deadRef.current || commitGenRef.current !== myGen) return;
-            landed += 1;
-            displayMirrorRef.current += dir;
-            setDisplayIndex(displayMirrorRef.current);
-            swipeY.set(0);
-            doStep();
-          });
-        };
-        doStep();
-      };
-
-      if (pagesNext > 0) {
-        runPages(1, pagesNext);
-      } else if (pagesPrev > 0) {
-        runPages(-1, pagesPrev);
-      } else {
-        movedRef.current = false;
-        flyTo(0, SETTLE_SPRING, releaseVPxPerSec);
-      }
+      settleOffset(snapDy, releaseV, dt);
     };
 
     const onUp = (e: PointerEvent) => {
@@ -751,7 +776,7 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       container.removeEventListener("pointerup", onUp);
       container.removeEventListener("pointercancel", onCancel);
     };
-  }, [disabled, swipeY, maxDriftRatio, scrollModeProp, flyTo, flushParent]);
+  }, [disabled, swipeY, maxDriftRatio, scrollModeProp, flyTo, flushParent, settleOffset, clearWheelSettle]);
 
   // ── External navigation adopt ──────────────────────────────────
   // Buttons, keyboard, and navigator jumps drive `currentIndex` from the
@@ -766,29 +791,55 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
     commitGenRef.current += 1;
     if (gestureActiveRef.current) deadRef.current = true;
     flightRef.current?.stop();
+    clearWheelSettle();
     gestureActiveRef.current = false;
     pendingRef.current = 0;
     swipeY.set(0);
     displayMirrorRef.current = currentIndex;
     setDisplayIndex(currentIndex);
     movedRef.current = false;
-  }, [currentIndex, displayIndex, swipeY]);
+  }, [currentIndex, displayIndex, swipeY, clearWheelSettle]);
 
-  // ── Wheel support (desktop) ────────────────────────────────────
+  // ── Wheel support (desktop): proportional model, same as touch ──
   // Walks ancestors up to <body>. If ANY scrollable ancestor can still
-  // scroll in the wheel direction, lets native scroll happen. Only snaps
-  // when nothing else can scroll.
+  // scroll in the wheel direction, lets native scroll happen. Otherwise
+  // each tick accumulates into the SAME offset touch drags use: swipeY
+  // follows 1:1, full pages cross live, and a debounced settle (shared
+  // with touch release) coasts or glides home after ticks pause. There is
+  // no cooldown gate to halt against — sustained spins flow continuously
+  // (Apple §2/§3: one mechanism, always interruptible, always from the
+  // presentation value).
   React.useEffect(() => {
     const container = containerRef.current;
     if (!container || disabled) return;
 
-    let cooldown = false;
-    let acc = 0;
-    let resetTimer: ReturnType<typeof setTimeout> | null = null;
+    const armSettle = () => {
+      if (wheelSettleRef.current) clearTimeout(wheelSettleRef.current);
+      wheelSettleRef.current = setTimeout(() => {
+        wheelSettleRef.current = null;
+        // Tick velocity over the trailing 120ms, px/ms — the coast input.
+        const s = wheelSamplesRef.current;
+        const nowT = Date.now();
+        const cutoff = nowT - 120;
+        let v = 0;
+        for (let i = 0; i < s.length; i++) {
+          if (s[i].t >= cutoff) {
+            v = (wheelDyRef.current - s[i].y) / Math.max(1, nowT - s[i].t);
+            break;
+          }
+        }
+        settleOffset(wheelDyRef.current, v, 0);
+      }, 90);
+    };
 
     const onWheel = (e: WheelEvent) => {
+      if (gestureActiveRef.current || deadRef.current) return;
+      // Pinch-zoom (ctrl/meta + wheel) belongs to the browser — never hijack.
+      if (e.ctrlKey || e.metaKey) return;
       if (isInteractiveTarget(e.target, container)) return;
-      if (Math.abs(e.deltaY) < 12) return;
+      // High-resolution wheels send 1–2px deltas at high frequency: the
+      // proportional model tracks them 1:1 instead of dropping them.
+      if (Math.abs(e.deltaY) < 1) return;
       if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
 
       const target = e.target as HTMLElement | null;
@@ -806,62 +857,61 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       }
 
       e.preventDefault();
-      acc += e.deltaY;
-      if (resetTimer) clearTimeout(resetTimer);
-      resetTimer = setTimeout(() => { acc = 0; }, 300);
-
-      if (cooldown) return;
-      // Chainable multi-page wheel skip: the DISPLAY index advances
-      // immediately (gallery-subtree re-render only) and the incoming page
-      // slides in from the edge to rest — the parent gets one burst at the
-      // same time (single batched update, no per-page heavy renders). A
-      // follow-up tick mid-slide keeps the live presentation value — no
-      // jump — and glides home again. Step count scales with spin speed
-      // (capped), clamped to the remaining pages via the display mirror so
-      // the ends can never overshoot.
-      const commitWheel = (dir: 1 | -1) => {
-        if (gestureActiveRef.current || deadRef.current) return;
-        const o = stateRef.current;
-        const h = o.stageHeight || (typeof window !== "undefined" ? window.innerHeight : 600);
-        const shown = displayMirrorRef.current;
-        const remaining = dir > 0 ? o.itemCount - 1 - shown : shown;
-        const n = Math.max(1, Math.min(3, Math.round(Math.abs(acc) / 180), remaining));
-        if (n <= 0 || remaining <= 0) {
-          acc = 0;
-          return;
-        }
-        cooldown = true;
-        haptic("selection");
-        displayMirrorRef.current += dir * n;
-        setDisplayIndex(displayMirrorRef.current);
-        pendingRef.current += dir * n;
-        flushParent();
-        // Slide-in from the edge — but only from rest. Mid-slide (|swipeY|
-        // already travelling), the presentation value IS the start point.
-        // A deterministic ease (not a spring): wheel input carries no
-        // finger momentum, so there is nothing to hand off — the glide
-        // lands exactly with zero overshoot instead of wobbling past rest.
-        if (Math.abs(swipeY.get()) < 8) {
-          swipeY.set(dir > 0 ? h : -h);
-        }
-        flightRef.current?.stop();
-        flightRef.current = animate(swipeY, 0, { ...MOTION_TRANSITION.base });
-        movedRef.current = false;
-        setTimeout(() => { cooldown = false; }, 200);
-        acc = 0;
-      };
-      const shownNow = displayMirrorRef.current;
-      const ic = stateRef.current.itemCount;
-      if (acc > 50 && shownNow < ic - 1) {
-        commitWheel(1);
-      } else if (acc < -50 && shownNow > 0) {
-        commitWheel(-1);
+      // Take over from whatever owns swipeY (a settle glide or a killed
+      // chain — landed steps are flushed first so none are lost), adopt
+      // the live presentation offset, then accumulate this tick.
+      commitGenRef.current += 1;
+      flushParent();
+      flightRef.current?.stop();
+      if (wheelSettleRef.current) {
+        clearTimeout(wheelSettleRef.current);
+        wheelSettleRef.current = null;
       }
+      const o = stateRef.current;
+      const step = o.stageHeight || (typeof window !== "undefined" ? window.innerHeight : 600);
+      let off = swipeY.get() + e.deltaY;
+      // Resistance past the ends (no pages left that way).
+      const edgeTop = displayMirrorRef.current <= 0 && off > 0;
+      const edgeBottom =
+        displayMirrorRef.current >= o.itemCount - 1 && off < 0;
+      if (edgeTop || edgeBottom) off = swipeY.get() + e.deltaY * 0.25;
+      // Cap runaway build-up well past one page of overshoot.
+      const cap = step * 1.5;
+      off = Math.max(-cap, Math.min(cap, off));
+      // Cross full pages live, carrying the remainder forward.
+      let crossed = 0;
+      while (off <= -step && displayMirrorRef.current < o.itemCount - 1) {
+        off += step;
+        displayMirrorRef.current += 1;
+        crossed += 1;
+      }
+      while (off >= step && displayMirrorRef.current > 0) {
+        off -= step;
+        displayMirrorRef.current -= 1;
+        crossed -= 1;
+      }
+      if (crossed !== 0) {
+        pendingRef.current += crossed;
+        setDisplayIndex(displayMirrorRef.current);
+        haptic("selection");
+      }
+      wheelDyRef.current = off;
+      swipeY.set(off);
+      const nowT = Date.now();
+      wheelSamplesRef.current.push({ y: off, t: nowT });
+      if (wheelSamplesRef.current.length > 10) {
+        wheelSamplesRef.current.splice(0, wheelSamplesRef.current.length - 10);
+      }
+      movedRef.current = true;
+      armSettle();
     };
 
     container.addEventListener("wheel", onWheel, { passive: false });
-    return () => container.removeEventListener("wheel", onWheel);
-  }, [disabled]);
+    return () => {
+      container.removeEventListener("wheel", onWheel);
+      if (wheelSettleRef.current) clearTimeout(wheelSettleRef.current);
+    };
+  }, [disabled, settleOffset, flushParent, swipeY]);
 
   // ── Measure stage height ───────────────────────────────────────
   React.useEffect(() => {

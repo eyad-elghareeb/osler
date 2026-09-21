@@ -549,12 +549,14 @@ export function QuizView({
   }, [mobileTabsActive]);
 
   // Glide to the active tab position when tab changes (button tap or swipe
-  // commit). Programmatic switches carry no flick momentum, so they settle
-  // critically damped (MOTION_SPRING.push) with zero overshoot (Apple §4).
+  // commit). A full-width trip on the calm `push` spring settles in ~450ms
+  // and reads as sluggish — `snappy` lands in ~300ms with a whisper of
+  // overshoot, which is honest here because swipe commits arrive with
+  // finger momentum (Apple §4). Same spring as the tabIndicator token.
   React.useEffect(() => {
     if (!mobileTabsActive || carouselWidth === 0) return;
     const target = mobileTutorTab === "question" ? 0 : answerX;
-    animate(swipeX, target, { ...MOTION_SPRING.push });
+    animate(swipeX, target, { ...MOTION_SPRING.snappy });
   }, [mobileTutorTab, mobileTabsActive, carouselWidth, swipeX, answerX]);
 
   // Live drag-follow during horizontal swipe gesture (Apple §2: content
@@ -582,7 +584,7 @@ export function QuizView({
   const handleSwipeEnd = React.useCallback(() => {
     if (!mobileTabsActive || carouselWidth === 0) return;
     const base = mobileTutorTab === "question" ? 0 : answerX;
-    animate(swipeX, base, { ...MOTION_SPRING.push });
+    animate(swipeX, base, { ...MOTION_SPRING.snappy });
   }, [mobileTabsActive, mobileTutorTab, carouselWidth, swipeX, answerX]);
 
   const { tabSwipeRef } = useSwipeTabs<"question" | "answer">({
@@ -1599,10 +1601,15 @@ export function QuizView({
             </div>
           )}
 
+          {/* touch-action:pan-y — the browser must never own horizontal
+              pans here, or native handling fights the JS-driven swipeX and
+              the drag feels sluggish and rubbery (Apple §2: one owner per
+              gesture). Vertical stays with the inner snap galleries
+              (touch-action:none wins for touches starting inside them). */}
           <div
             ref={tabSwipeRef}
             className={cn(
-              "flex-1 min-h-0 osler-qbank-split",
+              "flex-1 min-h-0 osler-qbank-split [touch-action:pan-y]",
               isSplitMode ? (isMobile ? "overflow-hidden" : "flex flex-row") : "flex flex-col"
             )}
             dir={rtl ? "rtl" : "ltr"}
