@@ -39,9 +39,21 @@
  *  • **Rubber-band edges.** At the first/last page, dragging past the
  *    edge applies a 0.3× resistance — feels native, prevents over-scroll.
  *
+ *  • **Continuous paging.** Dragging a full page past the edge advances
+ *    LIVE and carries the remainder into the next page — one drag can
+ *    traverse many pages without lifting the finger (feed-scroll feel).
+ *    Bounds come from an effective index (prop + unacknowledged crossings)
+ *    so rapid traversal can never overshoot the ends, even when the parent
+ *    hasn't re-rendered between crossings.
+ *
  *  • **Momentum + snap.** On release, if the gesture passed the threshold
- *    (or had enough velocity), the gallery springs to the next/prev page.
- *    Otherwise it springs back to rest.
+ *    (or had enough velocity), the gallery springs one more page forward.
+ *    Otherwise it settles back onto the nearest page.
+ *
+ *  • **Chainable wheel skip.** A fast wheel/trackpad spin advances up to
+ *    3 pages at once (scaled by spin speed): the index moves immediately
+ *    and the incoming page slides in from the edge. Follow-up ticks reuse
+ *    the live presentation value, so rapid spins glide continuously.
  *
  *  • **Tap detection.** A `movedRef` flag tracks whether the gesture
  *    moved >8px. If not, `onTap` is called — preserving tap-to-flip on
@@ -318,6 +330,33 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
     threshold, velocityThreshold, maxDuration, maxDriftRatio, stageHeight, scrollModeProp,
   };
 
+  // Net pages navigated but not yet reflected in the `currentIndex` prop
+  // (parent re-render still in flight). Added to the prop to form the
+  // EFFECTIVE index — the only index bounds are checked against. This is
+  // what makes rapid multi-page traversal safe: consumers guard on stale
+  // render-scope values (e.g. flashcard `cardIndex`, qbank `session`),
+  // so the gallery itself must never over-fire past the first/last page.
+  const pendingRef = React.useRef(0);
+  const lastSeenRef = React.useRef(currentIndex);
+  // Unflushed RELEASE commit (fired from .then after the slide-out, not
+  // yet). A grab that kills the flight rolls this delta back in onDown;
+  // live crossings and wheel skips fire immediately and need no rollback.
+  const commitDeltaRef = React.useRef<1 | -1 | 0>(0);
+  // Generation counter: invalidated on every new grab so a killed commit's
+  // .then can never fire its navigation late (double-advance).
+  const commitGenRef = React.useRef(0);
+  // True while a pointer gesture owns the page — wheel commits stand down
+  // during it so the two drivers never fight over swipeY.
+  const gestureActiveRef = React.useRef(false);
+  const syncEffectiveIndex = React.useCallback(() => {
+    const ci = stateRef.current.currentIndex;
+    if (ci !== lastSeenRef.current) {
+      lastSeenRef.current = ci;
+      pendingRef.current = 0;
+    }
+    return ci + pendingRef.current;
+  }, []);
+
   // ── Pointer-driven gesture handling ────────────────────────────
   // Dual-mode: scroll mode (manually scroll a child) → snap mode (drive swipeY).
   // The transition happens mid-gesture when the child hits its edge.
@@ -364,7 +403,18 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       // plain tap keeps its native click target intact.
       // Grab the page mid-flight: stop any in-flight settle/commit so the
       // new gesture starts from the live presentation value (Apple §3).
+      // A killed release commit never fired its navigation — roll back its
+      // pending delta so the effective index stays truthful (its .then is
+      // invalidated below and can never double-fire late). Live crossings
+      // already fired theirs and stay counted until the prop catches up.
+      commitGenRef.current += 1;
+      if (commitDeltaRef.current !== 0) {
+        pendingRef.current -= commitDeltaRef.current;
+        commitDeltaRef.current = 0;
+      }
       flightRef.current?.stop();
+      gestureActiveRef.current = true;
+      syncEffectiveIndex();
       tracking = true;
       axisLocked = null;
       scrollMode = false;
@@ -439,7 +489,6 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       const delta = e.clientY - lastY;
       lastY = e.clientY;
       lastT = Date.now();
-      const { currentIndex: ci, itemCount: ic } = stateRef.current;
 
       if (scrollMode && scrollTarget) {
         // ── Scroll mode: manually scroll the child ──────────────
@@ -461,10 +510,35 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
         // ── Snap mode: drive swipeY ─────────────────────────────
         // snapStartY is either startY (pure snap mode from the start)
         // or (transitionY - remainder) (came from scroll mode).
-        const snapDy = e.clientY - snapStartY;
+        const o = stateRef.current;
+        const step = o.stageHeight || (typeof window !== "undefined" ? window.innerHeight : 600);
+        let snapDy = e.clientY - snapStartY;
+        // ── Continuous paging ────────────────────────────────────
+        // Dragging a full page past the edge advances LIVE and carries
+        // the remainder into the next page — one drag can traverse many
+        // pages without lifting the finger (feed-scroll feel). The page
+        // card remounts around the new index while swipeY stays
+        // continuous, so there is no visual jump. Bounds come from the
+        // effective index (prop + unacknowledged crossings), never from
+        // a possibly-stale render-scope value.
+        const eff = syncEffectiveIndex();
+        if (snapDy <= -step && eff < o.itemCount - 1) {
+          snapStartY -= step;
+          snapDy += step;
+          pendingRef.current += 1;
+          haptic("selection");
+          o.onNavigateNext();
+        } else if (snapDy >= step && eff > 0) {
+          snapStartY += step;
+          snapDy -= step;
+          pendingRef.current -= 1;
+          haptic("selection");
+          o.onNavigatePrev();
+        }
+        const effAfter = stateRef.current.currentIndex + pendingRef.current;
         let clamped = snapDy;
-        if (ci === 0 && clamped > 0) clamped *= 0.3;
-        if (ci === ic - 1 && clamped < 0) clamped *= 0.3;
+        if (effAfter <= 0 && clamped > 0) clamped *= 0.3;
+        if (effAfter >= o.itemCount - 1 && clamped < 0) clamped *= 0.3;
         swipeY.set(clamped);
         // Feed the flick-velocity sampler (trailing window only).
         const nowT = Date.now();
@@ -476,10 +550,15 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
     const finishGesture = (endY: number, endT: number) => {
       if (!tracking) return;
       tracking = false;
+      gestureActiveRef.current = false;
       const dy = endY - startY;
       const dt = endT - startT;
       const o = stateRef.current;
-      const { currentIndex: ci, itemCount: ic } = o;
+      const ic = o.itemCount;
+      // Effective index: live crossings this gesture already consumed full
+      // pages, so the release commit may add at most ONE more page — and
+      // never past the ends, even if the parent hasn't re-rendered yet.
+      const ci = syncEffectiveIndex();
 
       // ── Ended in scroll mode ───────────────────────────────────
       // If we're still in scroll mode at gesture end, it means the user
@@ -542,18 +621,35 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       const wantsNext = (snapDy < 0 && passedThreshold) || flickNext || projectedNext;
       const wantsPrev = (snapDy > 0 && passedThreshold) || flickPrev || projectedPrev;
 
+      // The page is counted NOW (not in .then): a grab that kills this
+      // flight rolls the delta back in onDown, so the index can never
+      // overshoot even if the parent hasn't re-rendered between gestures.
       if (wantsNext && ci < ic - 1) {
         haptic("selection");
         const h = o.stageHeight || window.innerHeight;
+        pendingRef.current += 1;
+        commitDeltaRef.current = 1;
+        const myGen = ++commitGenRef.current;
         // Velocity handoff (Apple §5): the spring starts at the finger's
         // exact release velocity — no seam between drag and animation.
         flyTo(-h, COMMIT_SPRING, releaseVPxPerSec)
-          .then(() => { o.onNavigateNext(); swipeY.set(0); movedRef.current = false; });
+          .then(() => {
+            if (commitGenRef.current !== myGen) return;
+            commitDeltaRef.current = 0;
+            o.onNavigateNext(); swipeY.set(0); movedRef.current = false;
+          });
       } else if (wantsPrev && ci > 0) {
         haptic("selection");
         const h = o.stageHeight || window.innerHeight;
+        pendingRef.current -= 1;
+        commitDeltaRef.current = -1;
+        const myGen = ++commitGenRef.current;
         flyTo(h, COMMIT_SPRING, releaseVPxPerSec)
-          .then(() => { o.onNavigatePrev(); swipeY.set(0); movedRef.current = false; });
+          .then(() => {
+            if (commitGenRef.current !== myGen) return;
+            commitDeltaRef.current = 0;
+            o.onNavigatePrev(); swipeY.set(0); movedRef.current = false;
+          });
       } else {
         movedRef.current = false;
         flyTo(0, SETTLE_SPRING, releaseVPxPerSec);
@@ -579,6 +675,7 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
         captured = false;
       }
       tracking = false;
+      gestureActiveRef.current = false;
       scrollMode = false;
       scrollTarget = null;
       movedRef.current = false;
@@ -635,32 +732,47 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       resetTimer = setTimeout(() => { acc = 0; }, 300);
 
       if (cooldown) return;
-      const { currentIndex: ci, itemCount: ic } = stateRef.current;
-      // Wheel nav runs the same slide commit as a drag (animate out, swap,
-      // settle) instead of a hard cut, so fast scrolls read as continuous
-      // motion. Short cooldown + longer accumulation window keep up with
-      // high-frequency trackpad/mouse-wheel bursts instead of swallowing
-      // every other tick.
+      // Chainable multi-page wheel skip: the index advances IMMEDIATELY
+      // (never deferred past an animation, so fast spins can't lose
+      // inputs) and the incoming page slides in from the edge to rest.
+      // A follow-up tick mid-slide keeps the live presentation value —
+      // no jump — and glides home again. Step count scales with spin
+      // speed (capped), clamped to the remaining pages via the effective
+      // index so the ends can never overshoot.
       const commitWheel = (dir: 1 | -1) => {
+        if (gestureActiveRef.current) return;
         const o = stateRef.current;
         const h = o.stageHeight || (typeof window !== "undefined" ? window.innerHeight : 600);
+        const eff = syncEffectiveIndex();
+        const remaining = dir > 0 ? o.itemCount - 1 - eff : eff;
+        const n = Math.max(1, Math.min(3, Math.round(Math.abs(acc) / 180), remaining));
+        if (n <= 0 || remaining <= 0) {
+          acc = 0;
+          return;
+        }
         cooldown = true;
         haptic("selection");
-        flightRef.current?.stop();
-        const controls = animate(swipeY, dir > 0 ? -h : h, COMMIT_SPRING);
-        flightRef.current = controls;
-        controls.then(() => {
+        for (let i = 0; i < n; i++) {
           if (dir > 0) o.onNavigateNext();
           else o.onNavigatePrev();
-          swipeY.set(0);
-          movedRef.current = false;
-        });
-        setTimeout(() => { cooldown = false; }, 280);
+        }
+        pendingRef.current += dir * n;
+        // Slide-in from the edge — but only from rest. Mid-slide (|swipeY|
+        // already travelling), the presentation value IS the start point.
+        if (Math.abs(swipeY.get()) < 8) {
+          swipeY.set(dir > 0 ? h : -h);
+        }
+        flightRef.current?.stop();
+        flightRef.current = animate(swipeY, 0, COMMIT_SPRING);
+        movedRef.current = false;
+        setTimeout(() => { cooldown = false; }, 200);
         acc = 0;
       };
-      if (acc > 30 && ci < ic - 1) {
+      const effNow = syncEffectiveIndex();
+      const ic = stateRef.current.itemCount;
+      if (acc > 50 && effNow < ic - 1) {
         commitWheel(1);
-      } else if (acc < -30 && ci > 0) {
+      } else if (acc < -50 && effNow > 0) {
         commitWheel(-1);
       }
     };
