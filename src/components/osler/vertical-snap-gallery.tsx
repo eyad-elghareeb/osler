@@ -40,21 +40,30 @@
  *  • **Rubber-band edges.** At the first/last page, dragging past the
  *    edge applies a 0.3× resistance — feels native, prevents over-scroll.
  *
+ *  • **True pager (Reels/TikTok).** One flick = exactly one page — speed
+ *    comes from re-flicking or one sustained drag, never from the system
+ *    travelling on its own. Re-grabbing mid-snap is instant: pointer-down
+ *    does zero parent/render work, just stops the flight and re-anchors.
+ *
  *  • **Continuous paging.** Dragging a full page past the edge advances
- *    LIVE and carries the remainder into the next page — one drag can
- *    traverse many pages without lifting the finger (feed-scroll feel).
- *    Bounds come from an effective index (prop + unacknowledged crossings)
- *    so rapid traversal can never overshoot the ends, even when the parent
- *    hasn't re-rendered between crossings.
+ *    the display index LIVE and carries the remainder into the next page —
+ *    one drag can traverse many pages without lifting the finger. Bounds
+ *    come from the display index itself so rapid traversal can never
+ *    overshoot the ends, even when the parent hasn't re-rendered yet.
  *
- *  • **Momentum + snap.** On release, if the gesture passed the threshold
- *    (or had enough velocity), the gallery springs one more page forward.
- *    Otherwise it settles back onto the nearest page.
+ *  • **Local display, one parent burst.** Crossings/landings advance a
+ *    gallery-local display index (cheap subtree re-renders); the parent is
+ *    told once at settle in a single batched burst — never a heavy render
+ *    inside the glide window, never on grab.
  *
- *  • **Chainable wheel skip.** A fast wheel/trackpad spin advances up to
- *    3 pages at once (scaled by spin speed): the index moves immediately
- *    and the incoming page slides in from the edge. Follow-up ticks reuse
- *    the live presentation value, so rapid spins glide continuously.
+ *  • **Momentum + snap.** On release, threshold / flick-velocity /
+ *    momentum-projection resolve to AT MOST one more page, snapped on the
+ *    pager spring (~200ms, critically damped, velocity handoff). Otherwise
+ *    it settles back onto the nearest page.
+ *
+ *  • **Proportional wheel.** Ticks accumulate into the same 1:1 offset
+ *    touch uses (live crossing included); a debounced settle after ticks
+ *    pause coasts at most one page or glides home. No cooldown gates.
  *
  *  • **Tap detection.** A `movedRef` flag tracks whether the gesture
  *    moved >8px. If not, `onTap` is called — preserving tap-to-flip on
@@ -105,16 +114,18 @@ import {
 } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
-import { MOTION_SPRING, MOTION_TRANSITION } from "@/lib/osler/motion";
+import { MOTION_SPRING } from "@/lib/osler/motion";
 
 /* ───────── Apple-fluid snap physics (see @/lib/osler/motion.ts) ────
- * Full-page steps settle critically damped (`push`) with zero overshoot:
- * only ±1 neighbours are rendered, so ANY overshoot past a full page
- * flashes blank space — the life comes from the release-velocity handoff
- * (Apple §5) and the rapid follow-up glides, not from bounce. Cancels use
- * the same spring. No durations/springs are hardcoded here; everything
- * reads from the shared MOTION_SPRING tokens. */
-const SETTLE_SPRING = { ...MOTION_SPRING.push };
+ * True pager: one flick = exactly one page, snapped on MOTION_SPRING.pager
+ * (~200ms, critically damped, zero overshoot — only ±1 neighbours are
+ * rendered, so ANY overshoot past the target flashes blank space). The
+ * life comes from the 1:1 drag follow and the release-velocity handoff
+ * (Apple §5), not from bounce and not from automated multi-page chains.
+ * Speed comes from re-flicking (or one sustained drag through many pages),
+ * never from the system travelling on its own. Cancels ride the same
+ * spring. Nothing here is hardcoded; everything reads the shared tokens. */
+const PAGER_SPRING = { ...MOTION_SPRING.pager };
 
 /** Apple's momentum-projection function (Designing Fluid Interfaces):
  *  where a gesture travelling at v px/s is *going*, under exponential
@@ -387,69 +398,44 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
     wheelSamplesRef.current = [];
   }, []);
 
-  // Local stepping + ONE parent burst at settle: each landing advances the
-  // display index (gallery-subtree re-render only) while the parent hears
-  // nothing until the chain completes — a single batched update instead of
-  // a full QuizView re-render per page inside the glide. A grab that kills
-  // the chain flushes the landed steps in onDown, so no navigation is ever
-  // lost or double-fired.
-  const runPagesTo = React.useCallback(
-    (dir: 1 | -1, total: number, velocityPxPerSec = 0) => {
+  // Single-page snap + ONE parent update at landing: the landing advances
+  // the display index (gallery-subtree re-render only) and the parent hears
+  // about it in the same task — a single batched update instead of a full
+  // QuizView re-render per page inside the glide. There are deliberately NO
+  // automated multi-page chains: like Reels/TikTok, one flick = exactly one
+  // page, and speed comes from re-flicking (or one sustained drag through
+  // many pages), never from the system travelling on its own. A grab that
+  // kills the snap simply never lands it, so no navigation is ever lost or
+  // double-fired.
+  const snapToPage = React.useCallback(
+    (dir: 1 | -1, velocityPxPerSec = 0) => {
       const o = stateRef.current;
       const h = o.stageHeight || (typeof window !== "undefined" ? window.innerHeight : 600);
       haptic("selection");
-      // NOTE: pending is counted PER LANDING below, not bulk-added here —
-      // a grab that kills the chain flushes only what actually landed, so
-      // the parent can never overshoot the on-screen page (that overshoot
-      // + adopt snap-back was the mid-animation glitch).
       const myGen = ++commitGenRef.current;
-      let landed = 0;
-      const doStep = () => {
+      // Velocity handoff (Apple §5) on the critically-damped pager spring:
+      // no seam at release, and zero overshoot past the target page.
+      flyTo(dir > 0 ? -h : h, PAGER_SPRING, velocityPxPerSec).then(() => {
         if (deadRef.current || commitGenRef.current !== myGen) return;
-        if (landed >= total) {
-          movedRef.current = false;
-          flushParent();
-          return;
-        }
-          const target = dir > 0 ? -h : h;
-          const ride =
-            landed === 0
-              // First step keeps the release velocity — no seam between the
-              // end of input and the animation (Apple §5) — but stays
-              // critically damped: overshoot past a full page would show
-              // unrendered space, since only ±1 neighbours exist.
-              ? flyTo(target, SETTLE_SPRING, velocityPxPerSec)
-            // Follow-ups are rapid deterministic glides (no dwell, no
-            // overshoot): pages whip past instead of stopping one by one.
-            : (() => {
-                flightRef.current?.stop();
-                const controls = animate(swipeY, target, { ...MOTION_TRANSITION.fast });
-                flightRef.current = controls;
-                return controls;
-              })();
-          ride.then(() => {
-            if (deadRef.current || commitGenRef.current !== myGen) return;
-            landed += 1;
-            displayMirrorRef.current += dir;
-            pendingRef.current += dir;
-            setDisplayIndex(displayMirrorRef.current);
-            swipeY.set(0);
-            doStep();
-          });
-      };
-      doStep();
+        displayMirrorRef.current += dir;
+        pendingRef.current += dir;
+        setDisplayIndex(displayMirrorRef.current);
+        swipeY.set(0);
+        movedRef.current = false;
+        flushParent();
+      });
     },
     [flyTo, flushParent, swipeY],
   );
 
   // Shared settle decision for both drivers (touch release, wheel pause):
-  // distance → flick → momentum projection, converted to a page count.
+  // distance → flick → momentum projection, resolving to AT MOST one page.
   // Runs on a static frame (input already ended) so the parent catch-up
   // burst never overlaps motion.
   const settleOffset = React.useCallback(
     (snapDy: number, releaseV: number, dt: number) => {
       // Catch the parent up to the on-screen page FIRST — one render on a
-      // static frame — so the chain below starts from a clean ledger.
+      // static frame — so the snap below starts from a clean ledger.
       flushParent();
       const o = stateRef.current;
       const ic = o.itemCount;
@@ -468,34 +454,24 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       if (dt > o.maxDuration) {
         movedRef.current = false;
         wheelDyRef.current = 0;
-        flyTo(0, SETTLE_SPRING, releaseVPxPerSec);
+        flyTo(0, PAGER_SPRING, releaseVPxPerSec);
         return;
       }
 
       const wantsNext = (snapDy < 0 && passedThreshold) || flickNext || projectedNext;
       const wantsPrev = (snapDy > 0 && passedThreshold) || flickPrev || projectedPrev;
 
-      // A hard flick's projected resting point can lie several pages away —
-      // convert the distance into pages (capped). Slow drags project
-      // ~their remainder, so they still earn at most the threshold page.
-      const flingPages =
-        Math.abs(snapDy) >= 24 ? Math.min(4, Math.round(Math.abs(projected) / step)) : 0;
-      const pagesNext =
-        wantsNext && ci < ic - 1 ? Math.max(1, Math.min(flingPages, ic - 1 - ci)) : 0;
-      const pagesPrev =
-        wantsPrev && ci > 0 ? Math.max(1, Math.min(flingPages, ci)) : 0;
-
-      if (pagesNext > 0) {
-        runPagesTo(1, pagesNext, releaseVPxPerSec);
-      } else if (pagesPrev > 0) {
-        runPagesTo(-1, pagesPrev, releaseVPxPerSec);
+      if (wantsNext && ci < ic - 1) {
+        snapToPage(1, releaseVPxPerSec);
+      } else if (wantsPrev && ci > 0) {
+        snapToPage(-1, releaseVPxPerSec);
       } else {
         movedRef.current = false;
         wheelDyRef.current = 0;
-        flyTo(0, SETTLE_SPRING, releaseVPxPerSec);
+        flyTo(0, PAGER_SPRING, releaseVPxPerSec);
       }
     },
-    [flyTo, flushParent, runPagesTo],
+    [flyTo, flushParent, snapToPage],
   );
 
   // ── Pointer-driven gesture handling ────────────────────────────
@@ -545,13 +521,14 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       // other click handlers inside the card on both mouse and touch.
       // Instead we capture only once a real drag begins (see onMove), so a
       // plain tap keeps its native click target intact.
-      // Grab the page mid-flight: stop any in-flight settle/commit so the
+      // Grab the page mid-flight: stop any in-flight snap/settle so the
       // new gesture starts from the live presentation value (Apple §3).
-      // A killed chain never settles its burst — flush the locally-run
-      // steps to the parent NOW so no navigation is lost (its .then is
-      // invalidated below and can never double-fire late).
+      // Deliberately ZERO other work here — no parent updates, no ledger
+      // churn — so re-grabbing mid-snap is instant, like Reels. A killed
+      // snap never landed (display unmoved), so there is nothing to catch
+      // up; its .then is invalidated below and can never fire late.
+      // Landed live-crossings flush at the next settle instead.
       commitGenRef.current += 1;
-      flushParent();
       flightRef.current?.stop();
       // A wheel settle glide may be running — take over from its live
       // presentation value instead of snapping back to the grab point
@@ -606,7 +583,7 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
             tracking = false;
             movedRef.current = false;
             try { container.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
-            flyTo(0, SETTLE_SPRING);
+            flyTo(0, PAGER_SPRING);
             return;
           }
         }
@@ -725,8 +702,11 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
         movedRef.current = false;
         // swipeY should be 0 (we never drove it in scroll mode).
         if (swipeY.get() !== 0) {
-          flyTo(0, SETTLE_SPRING);
+          flyTo(0, PAGER_SPRING);
         }
+        // Live crossings can't happen in scroll mode, but flush anyway —
+        // every gesture exit converges the parent (cheap no-op otherwise).
+        flushParent();
         return;
       }
 
@@ -774,7 +754,7 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       // Crossings already ran locally — catch the parent up before
       // settling so it is never left behind the on-screen page.
       flushParent();
-      flyTo(0, SETTLE_SPRING);
+      flyTo(0, PAGER_SPRING);
     };
 
     container.addEventListener("pointerdown", onDown, { passive: true });
@@ -869,11 +849,11 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       }
 
       e.preventDefault();
-      // Take over from whatever owns swipeY (a settle glide or a killed
-      // chain — landed steps are flushed first so none are lost), adopt
-      // the live presentation offset, then accumulate this tick.
+      // Take over from whatever owns swipeY (a snap or settle glide) —
+      // invalidate it and adopt the live presentation offset, with zero
+      // other work so spins never hitch. Landed crossings flush at the
+      // debounced settle, exactly like a touch release.
       commitGenRef.current += 1;
-      flushParent();
       flightRef.current?.stop();
       if (wheelSettleRef.current) {
         clearTimeout(wheelSettleRef.current);
@@ -926,7 +906,7 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       container.removeEventListener("wheel", onWheel);
       if (wheelSettleRef.current) clearTimeout(wheelSettleRef.current);
     };
-  }, [disabled, settleOffset, flushParent, swipeY]);
+  }, [disabled, settleOffset, swipeY]);
 
   // ── Measure stage height ───────────────────────────────────────
   React.useEffect(() => {

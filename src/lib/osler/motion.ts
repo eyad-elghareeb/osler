@@ -109,6 +109,16 @@ export const MOTION_SPRING = {
    * Deliberately calmer than `snappy` so rapid folder drilling stays quiet.
    */
   push: { type: "spring" as const, stiffness: 300, damping: 35 },
+  /**
+   * Full-page pager snaps (VerticalSnapGallery — Reels/TikTok-style quiz
+   * + flashcard paging). Critically damped (zeta ~0.9: 40 / 2*sqrt(500))
+   * so a full-stage trip lands in ~200ms with ZERO overshoot: only ±1
+   * neighbours are rendered, so any overshoot past the target page flashes
+   * blank space. The energy comes from the release-velocity handoff, not
+   * from bounce. Faster than `push` (which reads as sluggish across a full
+   * page) but equally overshoot-free.
+   */
+  pager: { type: "spring" as const, stiffness: 500, damping: 40 },
 } as const;
 
 export const MOTION_TRANSITION = {
