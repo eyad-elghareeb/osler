@@ -345,10 +345,26 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
   // crossings). Every mutation updates both together.
   const displayMirrorRef = React.useRef(currentIndex);
   // Steps the display ran ahead of the parent (signed). Bounds are checked
-  // against the display index itself, so rapid traversal can never
-  // overshoot the ends even though consumers guard on stale render-scope
-  // values (flashcard `cardIndex`, qbank `session`).
+  // against the display/committed indices themselves, so rapid traversal
+  // can never overshoot the ends even though consumers guard on stale
+  // render-scope values (flashcard `cardIndex`, qbank `session`).
   const pendingRef = React.useRef(0);
+  // Committed index: the furthest page any started snap promised, including
+  // one killed mid-flight. The RENDERED display stays continuous under the
+  // finger, but bounds and follow-up intent use committed — so a second
+  // flick right before the first finishes CONTINUES the journey (net +2)
+  // instead of restarting it (+1, first flick swallowed). A committed snap
+  // the finger then reverses away from is simply overwritten.
+  const committedRef = React.useRef(currentIndex);
+  // Record one live crossing in all three places at once.
+  const noteCrossed = React.useCallback((dir: 1 | -1) => {
+    displayMirrorRef.current += dir;
+    if (dir > 0) committedRef.current = Math.max(committedRef.current, displayMirrorRef.current);
+    else committedRef.current = Math.min(committedRef.current, displayMirrorRef.current);
+    pendingRef.current += dir;
+    setDisplayIndex(displayMirrorRef.current);
+    haptic("selection");
+  }, []);
 
   const stateRef = React.useRef({
     currentIndex, itemCount, onNavigateNext, onNavigatePrev,
@@ -412,6 +428,10 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       const o = stateRef.current;
       const h = o.stageHeight || (typeof window !== "undefined" ? window.innerHeight : 600);
       haptic("selection");
+      // Commit UP FRONT: a grab that kills this snap keeps its intent in
+      // committedRef, so the next flick continues the journey. (The display
+      // itself only moves at landing, keeping the visuals continuous.)
+      committedRef.current = displayMirrorRef.current + dir;
       const myGen = ++commitGenRef.current;
       // Velocity handoff (Apple §5) on the critically-damped pager spring:
       // no seam at release, and zero overshoot past the target page.
@@ -439,9 +459,11 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       flushParent();
       const o = stateRef.current;
       const ic = o.itemCount;
-      // Bounds against the display mirror: everything outstanding is now
-      // acknowledged, so this is the truth regardless of render timing.
-      const ci = displayMirrorRef.current;
+      // Bounds against COMMITTED, not display: a snap killed just before
+      // this gesture already promised its page, and this settle may promise
+      // the next one. Display only ever chases committed, so the parent
+      // can never be asked past the ends.
+      const ci = committedRef.current;
       const releaseVPxPerSec = releaseV * 1000;
       const step = o.stageHeight || (typeof window !== "undefined" ? window.innerHeight : 600);
       const projected = snapDy + projectMomentum(releaseVPxPerSec);
@@ -653,25 +675,22 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
         // come from the display mirror itself, never from a possibly-stale
         // render-scope value. A single move crosses at most one page
         // (moves stream at pointer frequency, far below a stage per event).
-        if (snapDy <= -step && displayMirrorRef.current < o.itemCount - 1) {
+        if (snapDy <= -step && committedRef.current < o.itemCount - 1) {
           snapStartY -= step;
           snapDy += step;
-          displayMirrorRef.current += 1;
-          pendingRef.current += 1;
-          setDisplayIndex(displayMirrorRef.current);
-          haptic("selection");
-        } else if (snapDy >= step && displayMirrorRef.current > 0) {
+          noteCrossed(1);
+        } else if (snapDy >= step && committedRef.current > 0) {
           snapStartY += step;
           snapDy -= step;
-          displayMirrorRef.current -= 1;
-          pendingRef.current -= 1;
-          setDisplayIndex(displayMirrorRef.current);
-          haptic("selection");
+          noteCrossed(-1);
         }
-        const shown = displayMirrorRef.current;
+        // Rubber-band against COMMITTED: a killed snap already claimed its
+        // page, so pushing further must resist even while the display
+        // hasn't caught up yet.
+        const edge = committedRef.current;
         let clamped = snapDy;
-        if (shown <= 0 && clamped > 0) clamped *= 0.3;
-        if (shown >= o.itemCount - 1 && clamped < 0) clamped *= 0.3;
+        if (edge <= 0 && clamped > 0) clamped *= 0.3;
+        if (edge >= o.itemCount - 1 && clamped < 0) clamped *= 0.3;
         swipeY.set(clamped);
         // Feed the flick-velocity sampler (trailing window only).
         const nowT = Date.now();
@@ -689,6 +708,17 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       }
       tracking = false;
       gestureActiveRef.current = false;
+      // Tap (never moved): don't judge position — complete a killed snap if
+      // one is outstanding (tap = stay + interact), else glide home silently.
+      // Without this, the rebased offset of a tap mid-snap reads as a drag
+      // past threshold and phantom-advances a page on every tap.
+      if (!movedRef.current) {
+        flushParent();
+        const diff = committedRef.current - displayMirrorRef.current;
+        if (diff !== 0) snapToPage(diff > 0 ? 1 : -1, 0);
+        else if (swipeY.get() !== 0) flyTo(0, PAGER_SPRING);
+        return;
+      }
       const dt = endT - startT;
 
       // ── Ended in scroll mode ───────────────────────────────────
@@ -768,7 +798,7 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       container.removeEventListener("pointerup", onUp);
       container.removeEventListener("pointercancel", onCancel);
     };
-  }, [disabled, swipeY, maxDriftRatio, scrollModeProp, flyTo, flushParent, settleOffset, clearWheelSettle]);
+  }, [disabled, swipeY, maxDriftRatio, scrollModeProp, flyTo, flushParent, settleOffset, clearWheelSettle, noteCrossed, snapToPage]);
 
   // ── External navigation adopt ──────────────────────────────────
   // Buttons, keyboard, and navigator jumps drive `currentIndex` from the
@@ -788,6 +818,7 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
     pendingRef.current = 0;
     swipeY.set(0);
     displayMirrorRef.current = currentIndex;
+    committedRef.current = currentIndex;
     setDisplayIndex(currentIndex);
     movedRef.current = false;
   }, [currentIndex, displayIndex, swipeY, clearWheelSettle]);
@@ -865,30 +896,23 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       // page UP (negative offset, next page) — exactly like dragging up.
       // Adding deltaY straight (as first written) inverted the wheel.
       let off = swipeY.get() - e.deltaY;
-      // Resistance past the ends (no pages left that way).
-      const edgeTop = displayMirrorRef.current <= 0 && off > 0;
+      // Resistance past the ends (no pages left that way — judged on
+      // committed, which includes any in-flight snap's claim).
+      const edgeTop = committedRef.current <= 0 && off > 0;
       const edgeBottom =
-        displayMirrorRef.current >= o.itemCount - 1 && off < 0;
+        committedRef.current >= o.itemCount - 1 && off < 0;
       if (edgeTop || edgeBottom) off = swipeY.get() - e.deltaY * 0.25;
       // Cap runaway build-up well past one page of overshoot.
       const cap = step * 1.5;
       off = Math.max(-cap, Math.min(cap, off));
       // Cross full pages live, carrying the remainder forward.
-      let crossed = 0;
-      while (off <= -step && displayMirrorRef.current < o.itemCount - 1) {
+      while (off <= -step && committedRef.current < o.itemCount - 1) {
         off += step;
-        displayMirrorRef.current += 1;
-        crossed += 1;
+        noteCrossed(1);
       }
-      while (off >= step && displayMirrorRef.current > 0) {
+      while (off >= step && committedRef.current > 0) {
         off -= step;
-        displayMirrorRef.current -= 1;
-        crossed -= 1;
-      }
-      if (crossed !== 0) {
-        pendingRef.current += crossed;
-        setDisplayIndex(displayMirrorRef.current);
-        haptic("selection");
+        noteCrossed(-1);
       }
       wheelDyRef.current = off;
       swipeY.set(off);
