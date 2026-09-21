@@ -1679,7 +1679,7 @@ export function QuizView({
                             threshold={90}
                             className="flex-1 min-h-0 w-full"
                             cardClassName="w-full h-full"
-                            renderItem={(_item, idx) => {
+                            renderItem={(_item, idx, interactive) => {
                               const eq = session.questions[idx];
                               if (!eq) return null;
                               const eqSubmitted = readonly || (!isExamMode && session.revealed[idx]) || false;
@@ -1711,7 +1711,7 @@ export function QuizView({
                                         onChildPassFail={() => {}}
                                       />
                                     ) : eqSubmitted ? (
-                                      <ExplanationCard q={eq} selected={eqSelected} nonMcq={!eqIsMCQ} highlights={eqHighlights} packUid={activeItem.uid} questionIdx={idx} lang={activeItem.lang ?? "en"} item={activeItem} />
+                                      <ExplanationCard q={eq} selected={eqSelected} nonMcq={!eqIsMCQ} highlights={eqHighlights} packUid={activeItem.uid} questionIdx={idx} lang={activeItem.lang ?? "en"} item={activeItem} instant={!interactive} />
                                     ) : (
                                       <div className="flex items-center justify-center h-full text-sm text-muted-foreground">
                                         {t("qbank.session.selectOne")}

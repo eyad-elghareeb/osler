@@ -89,6 +89,7 @@ export function ExplanationCard({
   lang,
   item,
   onRemoveHighlight,
+  instant,
 }: {
   q: SessionQuestion;
   selected: number | undefined;
@@ -99,6 +100,10 @@ export function ExplanationCard({
   lang?: string;
   item?: ContentTreeNode;
   onRemoveHighlight?: (id: string) => void;
+  /** Render already settled (no enter animation) — for snap-gallery
+   *  preview cards, so fast multi-page traverses don't replay a fade per
+   *  landing. The committed (interactive) card keeps the entrance. */
+  instant?: boolean;
 }) {
   const hl = questionHighlights ?? [];
 
@@ -107,7 +112,7 @@ export function ExplanationCard({
   if (nonMcq) {
     return (
       <motion.div
-        initial={{ opacity: 0, y: 6 }}
+        initial={instant ? false : { opacity: 0, y: 6 }}
         animate={{ opacity: 1, y: 0 }}
         transition={MOTION_TRANSITION.normal}
         className="rounded-xl border-2 border-success overflow-hidden"
@@ -168,7 +173,7 @@ export function ExplanationCard({
 
   return (
     <motion.div
-      initial={{ opacity: 0, y: 6 }}
+      initial={instant ? false : { opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={MOTION_TRANSITION.normal}
       className={`rounded-xl border-2 overflow-hidden ${isCorrect ? "border-success" : "border-destructive"}`}

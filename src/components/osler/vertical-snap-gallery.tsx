@@ -289,6 +289,7 @@ interface UseVerticalSnapState {
   nextVisible: MotionValue<"visible" | "hidden">;
   movedRef: React.MutableRefObject<boolean>;
   stageHeight: number;
+  displayIndex: number;
 }
 
 function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState {
@@ -321,41 +322,54 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
     [swipeY],
   );
 
+  // Display index: the page actually on screen. Advanced locally the
+  // instant a page is crossed or a chain step lands — a gallery-subtree
+  // re-render only — while the parent is told in ONE burst at settle.
+  // Without this, every landing pays a full parent re-render (the whole
+  // QuizView tree) inside the glide window, which reads as catch-up
+  // stutter after a multi-page traverse.
+  const [displayIndex, setDisplayIndex] = React.useState(currentIndex);
+  // Synchronous mirror of the display index for gesture closures (React
+  // state updates async; consecutive moves must see each other's
+  // crossings). Every mutation updates both together.
+  const displayMirrorRef = React.useRef(currentIndex);
+  // Steps the display ran ahead of the parent (signed). Bounds are checked
+  // against the display index itself, so rapid traversal can never
+  // overshoot the ends even though consumers guard on stale render-scope
+  // values (flashcard `cardIndex`, qbank `session`).
+  const pendingRef = React.useRef(0);
+
   const stateRef = React.useRef({
     currentIndex, itemCount, onNavigateNext, onNavigatePrev,
-    threshold, velocityThreshold, maxDuration, maxDriftRatio, stageHeight, scrollModeProp,
+    threshold, velocityThreshold, maxDuration, maxDriftRatio, stageHeight,
+    scrollModeProp, displayIndex,
   });
   stateRef.current = {
     currentIndex, itemCount, onNavigateNext, onNavigatePrev,
-    threshold, velocityThreshold, maxDuration, maxDriftRatio, stageHeight, scrollModeProp,
+    threshold, velocityThreshold, maxDuration, maxDriftRatio, stageHeight,
+    scrollModeProp, displayIndex,
   };
-
-  // Net pages navigated but not yet reflected in the `currentIndex` prop
-  // (parent re-render still in flight). Added to the prop to form the
-  // EFFECTIVE index — the only index bounds are checked against. This is
-  // what makes rapid multi-page traversal safe: consumers guard on stale
-  // render-scope values (e.g. flashcard `cardIndex`, qbank `session`),
-  // so the gallery itself must never over-fire past the first/last page.
-  const pendingRef = React.useRef(0);
-  const lastSeenRef = React.useRef(currentIndex);
-  // Unflushed RELEASE commit pages (fired per step as each slide lands,
-  // not yet). A grab that kills the chain rolls the unfired remainder back
-  // in onDown; live crossings and wheel skips fire immediately and need no
-  // rollback. Signed count (positive = pending next-pages).
-  const commitDeltaRef = React.useRef(0);
-  // Generation counter: invalidated on every new grab so a killed commit's
-  // .then can never fire its navigation late (double-advance).
+  // Generation counter: invalidated on every new grab / external jump so
+  // a killed chain's .then can never fire its navigation late.
   const commitGenRef = React.useRef(0);
+  // Set when the parent navigated externally mid-gesture: the gesture
+  // closures abort on sight and the next press starts fresh.
+  const deadRef = React.useRef(false);
   // True while a pointer gesture owns the page — wheel commits stand down
   // during it so the two drivers never fight over swipeY.
   const gestureActiveRef = React.useRef(false);
-  const syncEffectiveIndex = React.useCallback(() => {
-    const ci = stateRef.current.currentIndex;
-    if (ci !== lastSeenRef.current) {
-      lastSeenRef.current = ci;
-      pendingRef.current = 0;
+  // Tell the parent about every locally-advanced step in a single
+  // synchronous burst (one batched re-render, not one per page).
+  const flushParent = React.useCallback(() => {
+    const n = pendingRef.current;
+    if (n === 0) return;
+    pendingRef.current = 0;
+    const o = stateRef.current;
+    if (n > 0) {
+      for (let i = 0; i < n; i++) o.onNavigateNext();
+    } else {
+      for (let i = 0; i < -n; i++) o.onNavigatePrev();
     }
-    return ci + pendingRef.current;
   }, []);
 
   // ── Pointer-driven gesture handling ────────────────────────────
@@ -404,18 +418,14 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       // plain tap keeps its native click target intact.
       // Grab the page mid-flight: stop any in-flight settle/commit so the
       // new gesture starts from the live presentation value (Apple §3).
-      // A killed release commit never fired its navigation — roll back its
-      // pending delta so the effective index stays truthful (its .then is
-      // invalidated below and can never double-fire late). Live crossings
-      // already fired theirs and stay counted until the prop catches up.
+      // A killed chain never settles its burst — flush the locally-run
+      // steps to the parent NOW so no navigation is lost (its .then is
+      // invalidated below and can never double-fire late).
       commitGenRef.current += 1;
-      if (commitDeltaRef.current !== 0) {
-        pendingRef.current -= commitDeltaRef.current;
-        commitDeltaRef.current = 0;
-      }
+      flushParent();
       flightRef.current?.stop();
       gestureActiveRef.current = true;
-      syncEffectiveIndex();
+      deadRef.current = false;
       tracking = true;
       axisLocked = null;
       scrollMode = false;
@@ -434,6 +444,11 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
 
     const onMove = (e: PointerEvent) => {
       if (!tracking || e.pointerId !== startPointerId) return;
+      if (deadRef.current) {
+        tracking = false;
+        gestureActiveRef.current = false;
+        return;
+      }
       const dx = e.clientX - startX;
       const dy = e.clientY - startY;
 
@@ -515,31 +530,34 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
         const step = o.stageHeight || (typeof window !== "undefined" ? window.innerHeight : 600);
         let snapDy = e.clientY - snapStartY;
         // ── Continuous paging ────────────────────────────────────
-        // Dragging a full page past the edge advances LIVE and carries
-        // the remainder into the next page — one drag can traverse many
-        // pages without lifting the finger (feed-scroll feel). The page
-        // card remounts around the new index while swipeY stays
-        // continuous, so there is no visual jump. Bounds come from the
-        // effective index (prop + unacknowledged crossings), never from
-        // a possibly-stale render-scope value.
-        const eff = syncEffectiveIndex();
-        if (snapDy <= -step && eff < o.itemCount - 1) {
+        // Dragging a full page past the edge advances the DISPLAY index
+        // live and carries the remainder into the next page — one drag can
+        // traverse many pages without lifting the finger (feed-scroll
+        // feel). The card remounts around the new display index while
+        // swipeY stays continuous, so there is no visual jump; the parent
+        // is told once at settle (flushParent), not per crossing. Bounds
+        // come from the display mirror itself, never from a possibly-stale
+        // render-scope value. A single move crosses at most one page
+        // (moves stream at pointer frequency, far below a stage per event).
+        if (snapDy <= -step && displayMirrorRef.current < o.itemCount - 1) {
           snapStartY -= step;
           snapDy += step;
+          displayMirrorRef.current += 1;
           pendingRef.current += 1;
+          setDisplayIndex(displayMirrorRef.current);
           haptic("selection");
-          o.onNavigateNext();
-        } else if (snapDy >= step && eff > 0) {
+        } else if (snapDy >= step && displayMirrorRef.current > 0) {
           snapStartY += step;
           snapDy -= step;
+          displayMirrorRef.current -= 1;
           pendingRef.current -= 1;
+          setDisplayIndex(displayMirrorRef.current);
           haptic("selection");
-          o.onNavigatePrev();
         }
-        const effAfter = stateRef.current.currentIndex + pendingRef.current;
+        const shown = displayMirrorRef.current;
         let clamped = snapDy;
-        if (effAfter <= 0 && clamped > 0) clamped *= 0.3;
-        if (effAfter >= o.itemCount - 1 && clamped < 0) clamped *= 0.3;
+        if (shown <= 0 && clamped > 0) clamped *= 0.3;
+        if (shown >= o.itemCount - 1 && clamped < 0) clamped *= 0.3;
         swipeY.set(clamped);
         // Feed the flick-velocity sampler (trailing window only).
         const nowT = Date.now();
@@ -550,16 +568,21 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
 
     const finishGesture = (endY: number, endT: number) => {
       if (!tracking) return;
+      if (deadRef.current) {
+        tracking = false;
+        gestureActiveRef.current = false;
+        return;
+      }
       tracking = false;
       gestureActiveRef.current = false;
       const dy = endY - startY;
       const dt = endT - startT;
       const o = stateRef.current;
       const ic = o.itemCount;
-      // Effective index: live crossings this gesture already consumed full
-      // pages, so the release commit may add at most ONE more page — and
-      // never past the ends, even if the parent hasn't re-rendered yet.
-      const ci = syncEffectiveIndex();
+      // Bounds against the DISPLAY mirror: live crossings already consumed
+      // full pages locally, so the release chain only adds what remains —
+      // never past the ends, regardless of parent render timing.
+      const ci = displayMirrorRef.current;
 
       // ── Ended in scroll mode ───────────────────────────────────
       // If we're still in scroll mode at gesture end, it means the user
@@ -633,20 +656,23 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       const pagesPrev =
         wantsPrev && ci > 0 ? Math.max(1, Math.min(flingPages, ci)) : 0;
 
-      // Pages are counted NOW (not per landing): a grab that kills the
-      // chain rolls the unfired remainder back in onDown, so the index can
-      // never overshoot even if the parent hasn't re-rendered mid-chain.
+      // Local stepping + ONE parent burst at settle: each landing advances
+      // the display index (gallery-subtree re-render only) while the parent
+      // hears nothing until the chain completes — a single batched update
+      // instead of a full QuizView re-render per page inside the glide.
+      // A grab that kills the chain flushes the landed steps in onDown, so
+      // no navigation is ever lost or double-fired.
       const runPages = (dir: 1 | -1, total: number) => {
         const h = o.stageHeight || window.innerHeight;
         haptic("selection");
         pendingRef.current += dir * total;
-        commitDeltaRef.current += dir * total;
         const myGen = ++commitGenRef.current;
         let landed = 0;
         const doStep = () => {
-          if (commitGenRef.current !== myGen) return;
+          if (deadRef.current || commitGenRef.current !== myGen) return;
           if (landed >= total) {
             movedRef.current = false;
+            flushParent();
             return;
           }
           const target = dir > 0 ? -h : h;
@@ -664,11 +690,10 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
                   return controls;
                 })();
           ride.then(() => {
-            if (commitGenRef.current !== myGen) return;
+            if (deadRef.current || commitGenRef.current !== myGen) return;
             landed += 1;
-            commitDeltaRef.current -= dir;
-            if (dir > 0) o.onNavigateNext();
-            else o.onNavigatePrev();
+            displayMirrorRef.current += dir;
+            setDisplayIndex(displayMirrorRef.current);
             swipeY.set(0);
             doStep();
           });
@@ -709,6 +734,9 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       scrollMode = false;
       scrollTarget = null;
       movedRef.current = false;
+      // Crossings already ran locally — catch the parent up before
+      // settling so it is never left behind the on-screen page.
+      flushParent();
       flyTo(0, SETTLE_SPRING);
     };
 
@@ -723,7 +751,28 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       container.removeEventListener("pointerup", onUp);
       container.removeEventListener("pointercancel", onCancel);
     };
-  }, [disabled, swipeY, maxDriftRatio, scrollModeProp, flyTo]);
+  }, [disabled, swipeY, maxDriftRatio, scrollModeProp, flyTo, flushParent]);
+
+  // ── External navigation adopt ──────────────────────────────────
+  // Buttons, keyboard, and navigator jumps drive `currentIndex` from the
+  // parent. Our own bursts echo back exactly onto the display index and
+  // are ignored; anything else wins immediately — in-flight chains are
+  // invalidated (gen) and their flights stopped. The dead latch applies
+  // ONLY while a finger is still down (aborts that gesture's closures);
+  // otherwise it would wedge wheel input after any button tap until the
+  // next gallery press.
+  React.useEffect(() => {
+    if (currentIndex === displayIndex) return;
+    commitGenRef.current += 1;
+    if (gestureActiveRef.current) deadRef.current = true;
+    flightRef.current?.stop();
+    gestureActiveRef.current = false;
+    pendingRef.current = 0;
+    swipeY.set(0);
+    displayMirrorRef.current = currentIndex;
+    setDisplayIndex(currentIndex);
+    movedRef.current = false;
+  }, [currentIndex, displayIndex, swipeY]);
 
   // ── Wheel support (desktop) ────────────────────────────────────
   // Walks ancestors up to <body>. If ANY scrollable ancestor can still
@@ -762,19 +811,20 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       resetTimer = setTimeout(() => { acc = 0; }, 300);
 
       if (cooldown) return;
-      // Chainable multi-page wheel skip: the index advances IMMEDIATELY
-      // (never deferred past an animation, so fast spins can't lose
-      // inputs) and the incoming page slides in from the edge to rest.
-      // A follow-up tick mid-slide keeps the live presentation value —
-      // no jump — and glides home again. Step count scales with spin
-      // speed (capped), clamped to the remaining pages via the effective
-      // index so the ends can never overshoot.
+      // Chainable multi-page wheel skip: the DISPLAY index advances
+      // immediately (gallery-subtree re-render only) and the incoming page
+      // slides in from the edge to rest — the parent gets one burst at the
+      // same time (single batched update, no per-page heavy renders). A
+      // follow-up tick mid-slide keeps the live presentation value — no
+      // jump — and glides home again. Step count scales with spin speed
+      // (capped), clamped to the remaining pages via the display mirror so
+      // the ends can never overshoot.
       const commitWheel = (dir: 1 | -1) => {
-        if (gestureActiveRef.current) return;
+        if (gestureActiveRef.current || deadRef.current) return;
         const o = stateRef.current;
         const h = o.stageHeight || (typeof window !== "undefined" ? window.innerHeight : 600);
-        const eff = syncEffectiveIndex();
-        const remaining = dir > 0 ? o.itemCount - 1 - eff : eff;
+        const shown = displayMirrorRef.current;
+        const remaining = dir > 0 ? o.itemCount - 1 - shown : shown;
         const n = Math.max(1, Math.min(3, Math.round(Math.abs(acc) / 180), remaining));
         if (n <= 0 || remaining <= 0) {
           acc = 0;
@@ -782,11 +832,10 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
         }
         cooldown = true;
         haptic("selection");
-        for (let i = 0; i < n; i++) {
-          if (dir > 0) o.onNavigateNext();
-          else o.onNavigatePrev();
-        }
+        displayMirrorRef.current += dir * n;
+        setDisplayIndex(displayMirrorRef.current);
         pendingRef.current += dir * n;
+        flushParent();
         // Slide-in from the edge — but only from rest. Mid-slide (|swipeY|
         // already travelling), the presentation value IS the start point.
         // A deterministic ease (not a spring): wheel input carries no
@@ -801,11 +850,11 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
         setTimeout(() => { cooldown = false; }, 200);
         acc = 0;
       };
-      const effNow = syncEffectiveIndex();
+      const shownNow = displayMirrorRef.current;
       const ic = stateRef.current.itemCount;
-      if (acc > 50 && effNow < ic - 1) {
+      if (acc > 50 && shownNow < ic - 1) {
         commitWheel(1);
-      } else if (acc < -50 && effNow > 0) {
+      } else if (acc < -50 && shownNow > 0) {
         commitWheel(-1);
       }
     };
@@ -833,7 +882,7 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
 
   return {
     containerRef, stageRef, swipeY, prevCardY, nextCardY,
-    prevVisible, nextVisible, movedRef, stageHeight,
+    prevVisible, nextVisible, movedRef, stageHeight, displayIndex,
   };
 }
 
@@ -847,15 +896,18 @@ export function VerticalSnapGallery<T>({
 }: VerticalSnapGalleryProps<T>) {
   const {
     containerRef, stageRef, swipeY, prevCardY, nextCardY,
-    prevVisible, nextVisible, movedRef,
+    prevVisible, nextVisible, movedRef, displayIndex,
   } = useVerticalSnap({
     currentIndex, itemCount: items.length,
     onNavigateNext, onNavigatePrev, disabled,
     threshold, velocityThreshold, maxDuration, maxDriftRatio, scrollMode: scrollModeProp,
   });
 
-  const hasPrev = currentIndex > 0;
-  const hasNext = currentIndex < items.length - 1;
+  // Render from the DISPLAY index (leads the parent prop mid-traverse and
+  // converges at settle) so multi-page glides never wait on parent renders.
+  const shown = Math.max(0, Math.min(displayIndex, items.length - 1));
+  const hasPrev = shown > 0;
+  const hasNext = shown < items.length - 1;
 
   const handlePointerDown = React.useCallback(() => {
     movedRef.current = false;
@@ -883,12 +935,12 @@ export function VerticalSnapGallery<T>({
       <div ref={stageRef} className="relative w-full h-full">
         {hasPrev && (
           <motion.div
-            key={`vsg-prev-${currentIndex - 1}`}
+            key={`vsg-prev-${shown - 1}`}
             style={{ y: prevCardY, visibility: prevVisible, pointerEvents: "none" as const }}
             className={cn("absolute inset-0", cardClassName)}
             aria-hidden
           >
-            {renderItem(items[currentIndex - 1], currentIndex - 1, false)}
+            {renderItem(items[shown - 1], shown - 1, false)}
           </motion.div>
         )}
 
@@ -896,7 +948,7 @@ export function VerticalSnapGallery<T>({
             never inherits the previous page's scrollTop or reconciled
             choice-button DOM (the split-second stale-status flash). */}
         <motion.div
-          key={`vsg-current-${currentIndex}`}
+          key={`vsg-current-${shown}`}
           style={{ y: swipeY }}
           onClick={() => {
             if (movedRef.current) return;
@@ -904,17 +956,17 @@ export function VerticalSnapGallery<T>({
           }}
           className={cn("relative w-full h-full", cardClassName)}
         >
-          {renderItem(items[currentIndex], currentIndex, true)}
+          {renderItem(items[shown], shown, true)}
         </motion.div>
 
         {hasNext && (
           <motion.div
-            key={`vsg-next-${currentIndex + 1}`}
+            key={`vsg-next-${shown + 1}`}
             style={{ y: nextCardY, visibility: nextVisible, pointerEvents: "none" as const }}
             className={cn("absolute inset-0", cardClassName)}
             aria-hidden
           >
-            {renderItem(items[currentIndex + 1], currentIndex + 1, false)}
+            {renderItem(items[shown + 1], shown + 1, false)}
           </motion.div>
         )}
       </div>
