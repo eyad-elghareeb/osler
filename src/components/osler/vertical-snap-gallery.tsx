@@ -521,7 +521,10 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       snapDy: number,
       releaseV: number,
       dt: number,
-      freshTravelPx: number,
+      // Signed finger travel this cycle in offset convention (negative =
+      // next). Unlike the rebased presentation offset, this carries no
+      // killed-snap head start — it is purely what THIS input did.
+      freshDyPx: number,
       baseD: number,
     ) => {
       // Catch the parent up to the on-screen page FIRST — one render on a
@@ -546,17 +549,24 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
 
       // Light-flick bridge: a short, fast nudge below rounding still earns
       // its page (keeps the historical flick sensitivity for small travel).
-      if (intent === 0 && Math.abs(releaseV) > o.velocityThreshold && freshTravelPx > 24) {
+      if (intent === 0 && Math.abs(releaseV) > o.velocityThreshold && Math.abs(freshDyPx) > 24) {
         intent = releaseV < 0 ? 1 : -1;
       }
       if (intent !== 0) {
-        let cand: number;
+        let cand = -1;
         if (have === 0 || Math.sign(intent) === Math.sign(have)) cand = committedRef.current + intent;
-        else {
-          // Undoing/reversing a killed page: land on the absolute target
-          // measured from this gesture's origin — a weak follow-up settles
-          // back to the origin (never a page below it), a strong reversal
-          // restarts past the display.
+        else if (
+          // Genuine reversal ONLY: meaningful finger travel or velocity must
+          // oppose the killed page. A weak grab-and-hold that merely rounds
+          // below it is noise — the killed page stands and completes.
+          // (This misread ate whole flicks: a catch-and-release to stop the
+          // page dive-bombed it backward.)
+          (Math.abs(freshDyPx) > 24 && Math.sign(-freshDyPx) === Math.sign(intent)) ||
+          (Math.abs(releaseV) > o.velocityThreshold && Math.sign(-releaseV) === Math.sign(intent))
+        ) {
+          // Land on the absolute target measured from this cycle's origin —
+          // a weak follow-up settles back to the origin (never a page below
+          // it), a strong reversal restarts past the display.
           const t = baseD + target;
           cand = t >= 0 && t < ic ? t : disp;
         }
@@ -664,12 +674,17 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       const dx = e.clientX - startX;
       const dy = e.clientY - startY;
 
-      // Axis lock
+      // Axis lock. A fast flick only needs a vertical MAJORITY — hurried
+      // reflicks arc, and the strict 1.67× ratio rejected them into the
+      // horizontal recognizer, silently eating the page turn. Deliberate
+      // slow drags keep the strict ratio so tab-swipes never misfire.
       if (axisLocked === null) {
         const absX = Math.abs(dx);
         const absY = Math.abs(dy);
         if (absX > 8 || absY > 8) {
-          if (absY >= absX * (1 / maxDriftRatio)) {
+          const entryV = Math.hypot(dx, dy) / Math.max(1, Date.now() - startT);
+          const needY = entryV > 1.2 ? absX : absX * (1 / maxDriftRatio);
+          if (absY >= needY) {
             axisLocked = "y";
             // Capture the pointer now that a real vertical drag is underway,
             // so the gesture can't be hijacked mid-flight by a scrollable
@@ -685,7 +700,11 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
             tracking = false;
             movedRef.current = false;
             try { container.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
-            flyTo(0, PAGER_SPRING);
+            // Converge, don't abandon: an outstanding killed journey still
+            // completes (different axis, no visual fight) so the ledger can
+            // never strand the parent behind the display.
+            flushParent();
+            completeJourney(0);
             return;
           }
         }
@@ -834,9 +853,9 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
           break;
         }
       }
-      // Fresh finger travel only (presentation offset carries the killed
-      // snap's head start and must not count as new travel).
-      settleOffset(snapDy, releaseV, dt, Math.abs(endY - startY), gestureBaseRef.current);
+      // Signed fresh finger travel only (presentation offset carries the
+      // killed snap's head start and must not count as new travel).
+      settleOffset(snapDy, releaseV, dt, endY - startY, gestureBaseRef.current);
     };
 
     const onUp = (e: PointerEvent) => {
@@ -932,7 +951,7 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
             break;
           }
         }
-        const fresh = Math.abs(wheelFreshRef.current);
+        const fresh = wheelFreshRef.current;
         const base = wheelBaseRef.current;
         wheelFreshRef.current = 0;
         settleOffset(wheelDyRef.current, v, 0, fresh, base);
