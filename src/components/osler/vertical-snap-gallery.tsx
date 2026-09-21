@@ -40,10 +40,12 @@
  *  • **Rubber-band edges.** At the first/last page, dragging past the
  *    edge applies a 0.3× resistance — feels native, prevents over-scroll.
  *
- *  • **True pager (Reels/TikTok).** One flick = exactly one page — speed
- *    comes from re-flicking or one sustained drag, never from the system
- *    travelling on its own. Re-grabbing mid-snap is instant: pointer-down
- *    does zero parent/render work, just stops the flight and re-anchors.
+ *  • **True pager (Reels/TikTok).** A settle earns at most one NEW page,
+ *    folded into any outstanding journey: same-direction re-flicks EXTEND
+ *    it (a second fast flick earns the next page instead of restarting and
+ *    swallowing the first), reversals RESTART from the display. Re-grabbing
+ *    mid-snap is instant: pointer-down does zero parent/render work, just
+ *    stops the flight and re-anchors from the presentation value.
  *
  *  • **Continuous paging.** Dragging a full page past the edge advances
  *    the display index LIVE and carries the remainder into the next page —
@@ -114,7 +116,7 @@ import {
 } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
-import { MOTION_SPRING } from "@/lib/osler/motion";
+import { MOTION_SPRING, MOTION_TRANSITION } from "@/lib/osler/motion";
 
 /* ───────── Apple-fluid snap physics (see @/lib/osler/motion.ts) ────
  * True pager: one flick = exactly one page, snapped on MOTION_SPRING.pager
@@ -414,48 +416,89 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
     wheelSamplesRef.current = [];
   }, []);
 
-  // Single-page snap + ONE parent update at landing: the landing advances
-  // the display index (gallery-subtree re-render only) and the parent hears
-  // about it in the same task — a single batched update instead of a full
-  // QuizView re-render per page inside the glide. There are deliberately NO
-  // automated multi-page chains: like Reels/TikTok, one flick = exactly one
-  // page, and speed comes from re-flicking (or one sustained drag through
-  // many pages), never from the system travelling on its own. A grab that
-  // kills the snap simply never lands it, so no navigation is ever lost or
-  // double-fired.
-  const snapToPage = React.useCallback(
-    (dir: 1 | -1, velocityPxPerSec = 0) => {
+  // Step chain toward the committed index + ONE parent burst at the end:
+  // each landing advances the display index (gallery-subtree re-render
+  // only) while the parent hears nothing until the journey completes — a
+  // single batched update instead of a full QuizView re-render per page
+  // inside the glide. Journeys are at most 2 steps (a killed remainder +
+  // one new intent); a grab that kills the chain keeps landed steps (they
+  // flush on the next settle) and drops unlanded ones, so no navigation is
+  // ever lost or double-fired.
+  const chainSteps = React.useCallback(
+    (total: number, dir: 1 | -1, velocityPxPerSec = 0) => {
+      if (total <= 0) {
+        movedRef.current = false;
+        wheelDyRef.current = 0;
+        flyTo(0, PAGER_SPRING, velocityPxPerSec);
+        return;
+      }
       const o = stateRef.current;
       const h = o.stageHeight || (typeof window !== "undefined" ? window.innerHeight : 600);
       haptic("selection");
-      // Commit UP FRONT: a grab that kills this snap keeps its intent in
-      // committedRef, so the next flick continues the journey. (The display
-      // itself only moves at landing, keeping the visuals continuous.)
-      committedRef.current = displayMirrorRef.current + dir;
       const myGen = ++commitGenRef.current;
-      // Velocity handoff (Apple §5) on the critically-damped pager spring:
-      // no seam at release, and zero overshoot past the target page.
-      flyTo(dir > 0 ? -h : h, PAGER_SPRING, velocityPxPerSec).then(() => {
+      let landed = 0;
+      const doStep = () => {
         if (deadRef.current || commitGenRef.current !== myGen) return;
-        displayMirrorRef.current += dir;
-        pendingRef.current += dir;
-        setDisplayIndex(displayMirrorRef.current);
-        swipeY.set(0);
-        movedRef.current = false;
-        flushParent();
-      });
+        if (landed >= total) {
+          movedRef.current = false;
+          flushParent();
+          return;
+        }
+        const target = dir > 0 ? -h : h;
+        const ride =
+          landed === 0
+            // First step keeps the release velocity — no seam between the
+            // end of input and the animation (Apple §5) — on the
+            // critically-damped pager spring, so zero overshoot past the
+            // target page (only ±1 neighbours are rendered).
+            ? flyTo(target, PAGER_SPRING, velocityPxPerSec)
+            // A second step (only ever the killed remainder + one new
+            // intent) is a rapid deterministic glide: no dwell, no
+            // overshoot.
+            : (() => {
+                flightRef.current?.stop();
+                const controls = animate(swipeY, target, { ...MOTION_TRANSITION.fast });
+                flightRef.current = controls;
+                return controls;
+              })();
+        ride.then(() => {
+          if (deadRef.current || commitGenRef.current !== myGen) return;
+          landed += 1;
+          displayMirrorRef.current += dir;
+          pendingRef.current += dir;
+          setDisplayIndex(displayMirrorRef.current);
+          swipeY.set(0);
+          doStep();
+        });
+      };
+      doStep();
     },
     [flyTo, flushParent, swipeY],
   );
 
+  // Run whatever journey is outstanding (|committed − display| ≤ 2 by
+  // construction): the killed remainder, if any, plus at most one new
+  // intent. Zero outstanding glides home.
+  const completeJourney = React.useCallback(
+    (velocityPxPerSec = 0) => {
+      const diff = committedRef.current - displayMirrorRef.current;
+      if (diff === 0) {
+        chainSteps(0, 1, velocityPxPerSec);
+        return;
+      }
+      chainSteps(Math.abs(diff), diff > 0 ? 1 : -1, velocityPxPerSec);
+    },
+    [chainSteps],
+  );
+
   // Shared settle decision for both drivers (touch release, wheel pause):
-  // distance → flick → momentum projection, resolving to AT MOST one page.
-  // Runs on a static frame (input already ended) so the parent catch-up
-  // burst never overlaps motion.
+  // distance → flick → momentum projection, resolving to AT MOST one NEW
+  // page of intent. Runs on a static frame (input already ended) so the
+  // parent catch-up burst never overlaps motion.
   const settleOffset = React.useCallback(
     (snapDy: number, releaseV: number, dt: number) => {
       // Catch the parent up to the on-screen page FIRST — one render on a
-      // static frame — so the snap below starts from a clean ledger.
+      // static frame — so the journey below starts from a clean ledger.
       flushParent();
       const o = stateRef.current;
       const ic = o.itemCount;
@@ -464,6 +507,7 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       // the next one. Display only ever chases committed, so the parent
       // can never be asked past the ends.
       const ci = committedRef.current;
+      const disp = displayMirrorRef.current;
       const releaseVPxPerSec = releaseV * 1000;
       const step = o.stageHeight || (typeof window !== "undefined" ? window.innerHeight : 600);
       const projected = snapDy + projectMomentum(releaseVPxPerSec);
@@ -474,26 +518,34 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       const projectedPrev = projected >= step / 2 && snapDy >= 24;
 
       if (dt > o.maxDuration) {
-        movedRef.current = false;
-        wheelDyRef.current = 0;
-        flyTo(0, PAGER_SPRING, releaseVPxPerSec);
+        // Slow old drag earns nothing new — just complete the outstanding
+        // remainder, if any, else glide home.
+        completeJourney(releaseVPxPerSec);
         return;
       }
 
       const wantsNext = (snapDy < 0 && passedThreshold) || flickNext || projectedNext;
       const wantsPrev = (snapDy > 0 && passedThreshold) || flickPrev || projectedPrev;
 
-      if (wantsNext && ci < ic - 1) {
-        snapToPage(1, releaseVPxPerSec);
-      } else if (wantsPrev && ci > 0) {
-        snapToPage(-1, releaseVPxPerSec);
-      } else {
-        movedRef.current = false;
-        wheelDyRef.current = 0;
-        flyTo(0, PAGER_SPRING, releaseVPxPerSec);
+      // Fold at most one new page of intent into the journey: continuing
+      // the same direction EXTENDS committed (a second fast flick earns the
+      // next page instead of restarting and swallowing the first); reversing
+      // RESTARTS from the display (or drops when out of range), cancelling
+      // the killed intent — exactly like grabbing a moving object.
+      let newDir: 1 | -1 | 0 = 0;
+      if (wantsNext && ci < ic - 1) newDir = 1;
+      else if (wantsPrev && ci > 0) newDir = -1;
+      if (newDir !== 0) {
+        if (ci === disp) committedRef.current = disp + newDir;
+        else if (Math.sign(newDir) === Math.sign(ci - disp)) committedRef.current = ci + newDir;
+        else {
+          const t = disp + newDir;
+          committedRef.current = t >= 0 && t < ic ? t : disp;
+        }
       }
+      completeJourney(releaseVPxPerSec);
     },
-    [flyTo, flushParent, snapToPage],
+    [flushParent, completeJourney],
   );
 
   // ── Pointer-driven gesture handling ────────────────────────────
@@ -708,15 +760,14 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       }
       tracking = false;
       gestureActiveRef.current = false;
-      // Tap (never moved): don't judge position — complete a killed snap if
-      // one is outstanding (tap = stay + interact), else glide home silently.
+      // Tap (never moved): don't judge position — complete the outstanding
+      // journey, if any (tap = stay + interact), else rest silently.
       // Without this, the rebased offset of a tap mid-snap reads as a drag
       // past threshold and phantom-advances a page on every tap.
       if (!movedRef.current) {
         flushParent();
-        const diff = committedRef.current - displayMirrorRef.current;
-        if (diff !== 0) snapToPage(diff > 0 ? 1 : -1, 0);
-        else if (swipeY.get() !== 0) flyTo(0, PAGER_SPRING);
+        // completeJourney glides home itself when nothing is outstanding.
+        completeJourney(0);
         return;
       }
       const dt = endT - startT;
@@ -798,7 +849,7 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       container.removeEventListener("pointerup", onUp);
       container.removeEventListener("pointercancel", onCancel);
     };
-  }, [disabled, swipeY, maxDriftRatio, scrollModeProp, flyTo, flushParent, settleOffset, clearWheelSettle, noteCrossed, snapToPage]);
+  }, [disabled, swipeY, maxDriftRatio, scrollModeProp, flyTo, flushParent, settleOffset, clearWheelSettle, noteCrossed, completeJourney]);
 
   // ── External navigation adopt ──────────────────────────────────
   // Buttons, keyboard, and navigator jumps drive `currentIndex` from the
