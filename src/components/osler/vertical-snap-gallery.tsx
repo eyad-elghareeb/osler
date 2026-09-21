@@ -398,8 +398,10 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       const o = stateRef.current;
       const h = o.stageHeight || (typeof window !== "undefined" ? window.innerHeight : 600);
       haptic("selection");
-      pendingRef.current += dir * total;
-      wheelDyRef.current = 0;
+      // NOTE: pending is counted PER LANDING below, not bulk-added here —
+      // a grab that kills the chain flushes only what actually landed, so
+      // the parent can never overshoot the on-screen page (that overshoot
+      // + adopt snap-back was the mid-animation glitch).
       const myGen = ++commitGenRef.current;
       let landed = 0;
       const doStep = () => {
@@ -425,14 +427,15 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
                 flightRef.current = controls;
                 return controls;
               })();
-        ride.then(() => {
-          if (deadRef.current || commitGenRef.current !== myGen) return;
-          landed += 1;
-          displayMirrorRef.current += dir;
-          setDisplayIndex(displayMirrorRef.current);
-          swipeY.set(0);
-          doStep();
-        });
+          ride.then(() => {
+            if (deadRef.current || commitGenRef.current !== myGen) return;
+            landed += 1;
+            displayMirrorRef.current += dir;
+            pendingRef.current += dir;
+            setDisplayIndex(displayMirrorRef.current);
+            swipeY.set(0);
+            doStep();
+          });
       };
       doStep();
     },
@@ -533,6 +536,9 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
 
     const onDown = (e: PointerEvent) => {
       if (e.pointerType === "mouse" && e.button !== 0) return;
+      // Single-gesture ownership: a second finger mid-drag must not reset
+      // the in-flight gesture's anchors (snapStartY/samples/pointer id).
+      if (tracking) return;
       // NOTE: we do NOT capture the pointer on pointerdown. Capturing here
       // would redirect the synthetic `click` away from the actual element
       // under the pointer (e.g. an <img>), breaking image lightboxes and
