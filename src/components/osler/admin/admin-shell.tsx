@@ -617,9 +617,14 @@ function SidebarLink({
       className={cn(
         "group relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
         collapsed && "justify-center px-0",
+        // Apple §12 (materials): hover is a subtle structural lift via the
+        // dedicated sidebar-accent material — never the saturated generic
+        // accent fill, which painted a heavy blue block over the sidebar.
+        // Active keeps the label at foreground weight (§15: emphasize with
+        // weight) and confines the hue to the 16px icon + sliding tint.
         active
-          ? "text-primary"
-          : "text-muted-foreground hover:bg-accent hover:text-foreground",
+          ? "text-foreground"
+          : "text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
       )}
     >
       {/* Active indicator — tinted background behind icon + label.
@@ -632,7 +637,7 @@ function SidebarLink({
           transition={MOTION_SPRING.push}
         />
       )}
-      <Icon className="size-4 shrink-0 relative" />
+      <Icon className={cn("size-4 shrink-0 relative", active && "text-primary")} />
       {!collapsed && <span className="flex-1 truncate relative">{label}</span>}
       {!collapsed && item.badge != null && item.badge > 0 && (
         <Badge variant="outline" className="relative h-5 min-w-5 border-border bg-muted/60 px-1.5 text-xs font-medium tabular-nums text-muted-foreground">
