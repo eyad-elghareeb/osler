@@ -174,10 +174,10 @@ export interface VerticalSnapGalleryProps<T> {
   /**
    * Flick commit velocity in px/ms, measured over the trailing ~120ms of
    * the gesture — a fast flick advances even if it travels less than
-   * `threshold` (Instagram/Reels feel). Default 1.0: deliberately above
-   * the 0.6 a short accidental nudge (60px in 100ms) produces, and always
-   * gated on ≥24px of travel in the flick direction so scroll-edge nudges
-   * never false-snap.
+   * `threshold` (Instagram/Reels feel). Default 0.45: trailing-window reads
+   * of real flicks cluster at 0.50–0.65, so this keeps them in with margin
+   * while staying ~2× above tap/scroll noise; always gated on ≥24px of
+   * travel in the flick direction so scroll-edge nudges never false-snap.
    */
   velocityThreshold?: number;
   /** Max gesture duration in ms. Default 800. */
@@ -465,22 +465,28 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
           return;
         }
         const target = dir > 0 ? -h : h;
+        // Springs crawl over short hops (trace: ~310ms for a 150px
+        // remainder vs 160ms for a full-page tween), so short first steps
+        // take the deterministic tween like follow-ups. Long first steps
+        // keep the release-velocity handoff on the pager spring (Apple §5).
+        const hopIsShort = Math.abs(target - swipeY.get()) < h * 0.55;
+        const glideFast = () => {
+          flightRef.current?.stop();
+          const controls = animate(swipeY, target, { ...MOTION_TRANSITION.fast });
+          flightRef.current = controls;
+          return controls;
+        };
         const ride =
-          landed === 0
+          landed === 0 && !hopIsShort
             // First step keeps the release velocity — no seam between the
             // end of input and the animation (Apple §5) — on the
             // critically-damped pager spring, so zero overshoot past the
             // target page (only ±1 neighbours are rendered).
             ? flyTo(target, PAGER_SPRING, velocityPxPerSec)
-            // A second step (only ever the killed remainder + one new
-            // intent) is a rapid deterministic glide: no dwell, no
+            // Short hops and second steps (only ever the killed remainder +
+            // one new intent) are rapid deterministic glides: no dwell, no
             // overshoot.
-            : (() => {
-                flightRef.current?.stop();
-                const controls = animate(swipeY, target, { ...MOTION_TRANSITION.fast });
-                flightRef.current = controls;
-                return controls;
-              })();
+            : glideFast();
           ride.then(() => {
             if (deadRef.current || commitGenRef.current !== myGen) return;
             landed += 1;
@@ -563,7 +569,10 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       }
 
       // Light-flick bridge: a short, fast nudge below rounding still earns
-      // its page (keeps the historical flick sensitivity for small travel).
+      // its page. The velocity bar sits just under the old 0.5: the trace
+      // shows real flicks reading exactly 0.50 against a strict `> 0.5`,
+      // failing coin-flip identical gestures. Noise (<0.3px/ms, <10px
+      // travel) still falls well short of both bars.
       if (intent === 0 && Math.abs(releaseV) > o.velocityThreshold && Math.abs(freshDyPx) > 24) {
         intent = releaseV < 0 ? 1 : -1;
       }
@@ -703,18 +712,22 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       // Axis lock. A fast flick only needs a vertical MAJORITY — hurried
       // reflicks arc, and the strict 1.67× ratio rejected them into the
       // horizontal recognizer, silently eating the page turn. Deliberate
-      // slow drags keep the strict ratio so tab-swipes never misfire.
+      // slow drags keep the strict ratio so tab-swipes never misfire. The
+      // +1px epsilon matters: absX*(1/0.6) can round to 10.000000000000002,
+      // failing an exactly-boundary flick (proven by the ?qbdebug=1 trace:
+      // dx=6 dy=-10 → xabort). Entry bar 0.75: the trace shows deliberate
+      // scrolls ≤0.64 and real flicks ≥0.83 — a clean split.
       if (axisLocked === null) {
         const absX = Math.abs(dx);
         const absY = Math.abs(dy);
         if (absX > 8 || absY > 8) {
           const entryV = Math.hypot(dx, dy) / Math.max(1, Date.now() - startT);
-          const needY = entryV > 1.2 ? absX : absX * (1 / maxDriftRatio);
+          const needY = entryV > 0.75 ? absX : absX * (1 / maxDriftRatio);
           traceGallery(
             stateRef.current.inst,
             `lock? dx=${Math.round(dx)} dy=${Math.round(dy)} entryV=${entryV.toFixed(2)}`,
           );
-          if (absY >= needY) {
+          if (absY + 1 >= needY) {
             axisLocked = "y";
             // Capture the pointer now that a real vertical drag is underway,
             // so the gesture can't be hijacked mid-flight by a scrollable
@@ -755,7 +768,7 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       if (!movedRef.current && Math.abs(dy) > 8) {
         movedRef.current = true;
         const entryV = Math.abs(dy) / Math.max(1, Date.now() - startT);
-        if (scrollModeProp && entryV <= 1.2) {
+        if (scrollModeProp && entryV <= 0.75) {
           const scrollable = findScrollableAncestor(downTarget, container);
           if (scrollable) {
             const dir: 1 | -1 = dy > 0 ? 1 : -1;
@@ -1074,7 +1087,10 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
 export function VerticalSnapGallery<T>({
   items, currentIndex, onNavigateNext, onNavigatePrev, renderItem, onTap,
   disabled = false, rtl = false, className, cardClassName,
-  threshold = 80, velocityThreshold = 0.5, maxDuration = 800, maxDriftRatio = 0.6,
+  // Flick-velocity bar: trailing-window reads of real flicks cluster at
+  // 0.50–0.65px/ms, so 0.45 keeps them in with margin while staying ~2×
+  // above tap/scroll noise (<0.3px/ms).
+  threshold = 80, velocityThreshold = 0.45, maxDuration = 800, maxDriftRatio = 0.6,
   scrollMode: scrollModeProp = true, inst = "g",
 }: VerticalSnapGalleryProps<T>) {
   const {
