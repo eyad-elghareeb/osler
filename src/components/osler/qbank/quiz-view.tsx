@@ -21,6 +21,7 @@ import { VerticalSnapGallery } from "@/components/osler/vertical-snap-gallery";
 import { useSwipeTabs } from "@/hooks/use-swipe-tabs";
 import { useQuizSettings } from "@/hooks/use-quiz-settings";
 import { haptic } from "@/lib/osler/native";
+import { MOTION_SPRING, tabIndicator } from "@/lib/osler/motion";
 import { gradeWithAI, createManualEvaluation } from "@/lib/osler/grading";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { ToolButton, SwipeableSheetContent } from "@/components/osler/ui-primitives";
@@ -520,9 +521,21 @@ export function QuizView({
   // translates the wrapper to reveal the active panel. The gesture
   // handler drives `swipeX` during drag for live follow, then springs
   // to the target on release / tab change.
-  const mobileTabsActive = isMobile && submitted && isSplitMode;
+  //
+  // Split layout is STRUCTURAL (session-stable: settings + mode), never
+  // per-question. Gating tabs/columns/carousel on `submitted` remounted
+  // the whole mobile chrome on every solved↔unsolved navigation (tab bar
+  // pop, column 55%↔100% width jump, carousel flex↔contents swap). The
+  // per-question `submitted` gate lives only in panel CONTENT below.
+  const mobileTabsActive = isMobile && isSplitMode;
   const swipeX = useMotionValue(0);
   const [carouselWidth, setCarouselWidth] = React.useState(0);
+  // Carousel travel direction: in RTL the answer panel sits to the LEFT
+  // of the question panel (flex row flows right-to-left), so revealing
+  // it is a +width shift; in LTR it is -width. Every swipeX target and
+  // rubber-band bound below derives from this sign.
+  const answerSign = rtl ? 1 : -1;
+  const answerX = answerSign * carouselWidth;
 
   // Measure viewport width for the carousel translation target.
   // Using window.innerWidth directly — reliable on mobile and avoids
@@ -535,38 +548,56 @@ export function QuizView({
     return () => window.removeEventListener("resize", measure);
   }, [mobileTabsActive]);
 
-  // Animate to the active tab position when tab changes (button tap or swipe commit).
+  // Glide to the active tab position when tab changes (button tap or swipe
+  // commit). Programmatic switches carry no flick momentum, so they settle
+  // critically damped (MOTION_SPRING.push) with zero overshoot (Apple §4).
   React.useEffect(() => {
     if (!mobileTabsActive || carouselWidth === 0) return;
-    const target = mobileTutorTab === "question" ? 0 : -carouselWidth;
-    animate(swipeX, target, { type: "spring", stiffness: 350, damping: 35, mass: 0.8 });
-  }, [mobileTutorTab, mobileTabsActive, carouselWidth, swipeX]);
+    const target = mobileTutorTab === "question" ? 0 : answerX;
+    animate(swipeX, target, { ...MOTION_SPRING.push });
+  }, [mobileTutorTab, mobileTabsActive, carouselWidth, swipeX, answerX]);
 
-  // Live drag-follow during horizontal swipe gesture.
+  // Live drag-follow during horizontal swipe gesture (Apple §2: content
+  // stays glued to the finger 1:1; both panels are always mounted so the
+  // incoming panel is real content, never a blank placeholder).
   const handleSwipeProgress = React.useCallback((dx: number) => {
     if (!mobileTabsActive || carouselWidth === 0) return;
-    const base = mobileTutorTab === "question" ? 0 : -carouselWidth;
+    const base = mobileTutorTab === "question" ? 0 : answerX;
     let x = base + dx;
-    // Rubber-band at edges.
-    if (mobileTutorTab === "question" && x > 0) x *= 0.25;
-    if (mobileTutorTab === "answer" && x < -carouselWidth) {
-      const over = x + carouselWidth;
-      x = -carouselWidth + over * 0.25;
+    // Progressive rubber-band resistance past the edges (Apple §9): the
+    // further past the bound, the less the panel follows.
+    const rubber = (over: number) =>
+      (over * carouselWidth * 0.55) / (carouselWidth + 0.55 * Math.abs(over));
+    if (mobileTutorTab === "question" && x * answerSign < 0) {
+      x = rubber(x);
+    }
+    if (mobileTutorTab === "answer") {
+      const over = x - answerX;
+      if (over * answerSign > 0) x = answerX + rubber(over);
     }
     swipeX.set(x);
-  }, [mobileTabsActive, mobileTutorTab, carouselWidth, swipeX]);
+  }, [mobileTabsActive, mobileTutorTab, carouselWidth, swipeX, answerX, answerSign]);
 
   // Spring back when the gesture ends without committing.
   const handleSwipeEnd = React.useCallback(() => {
     if (!mobileTabsActive || carouselWidth === 0) return;
-    const base = mobileTutorTab === "question" ? 0 : -carouselWidth;
-    animate(swipeX, base, { type: "spring", stiffness: 350, damping: 35, mass: 0.8 });
-  }, [mobileTabsActive, mobileTutorTab, carouselWidth, swipeX]);
+    const base = mobileTutorTab === "question" ? 0 : answerX;
+    animate(swipeX, base, { ...MOTION_SPRING.push });
+  }, [mobileTabsActive, mobileTutorTab, carouselWidth, swipeX, answerX]);
 
   const { tabSwipeRef } = useSwipeTabs<"question" | "answer">({
     tabs: ["question", "answer"],
     activeTab: mobileTutorTab,
-    onTabChange: setMobileTutorTab,
+    // Swiping onto a locked (unsubmitted) answer panel springs back — the
+    // snap-back motion itself is the boundary feedback (Apple §9), the
+    // same response a tap on the dimmed tab gives via haptic below.
+    onTabChange: (tab) => {
+      if (tab === "answer" && !submitted) {
+        handleSwipeEnd();
+        return;
+      }
+      setMobileTutorTab(tab);
+    },
     rtl,
     disabled: !mobileTabsActive || !canSwipeQuestion,
     onSwipeProgress: handleSwipeProgress,
@@ -998,10 +1029,15 @@ export function QuizView({
   };
 
 
-  // Reset mobile tutor tab when changing questions
+  // Reset mobile tutor tab when changing questions — synchronously, so the
+  // carousel never animates horizontally during a vertical navigation.
+  // swipeX.stop() kills any in-flight tab glide; .set(0) re-seats the
+  // carousel on the question panel in the same frame the tab resets.
   React.useEffect(() => {
     setMobileTutorTab("question");
-  }, [activeItem.uid, session.current]);
+    swipeX.stop();
+    swipeX.set(0);
+  }, [activeItem.uid, session.current, swipeX]);
 
   // Highlight mode: auto-apply on stable text selection (mouse + touch).
   //
@@ -1519,39 +1555,56 @@ export function QuizView({
             )}
           </AnimatePresence>
 
-          {/* Mobile tab switcher — phones AND tablets in split mode after
-              submit. The split layout already runs the swipe carousel on
-              tablets (mobileTabsActive covers the whole <lg band); without
-              these tabs iPad users had swipe as the only way to reach the
-              explanation. */}
-          {submitted && isSplitMode && (
-            <div className="lg:hidden flex border-b border-border bg-muted/30">
+          {/* Mobile tab switcher — phones AND tablets in split mode. Always
+              mounted while the split layout is active (never gated on
+              `submitted`) so solved↔unsolved navigation can't pop the bar
+              and shift the gallery. The answer tab dims until submit; the
+              active indicator slides between tabs on a shared layoutId. */}
+          {isSplitMode && (
+            <div className="lg:hidden flex border-b border-border bg-muted/30" role="tablist" aria-label={t("qbank.session.explanation")}>
               <button
-                onClick={() => setMobileTutorTab("question")}
-                className={`flex-1 py-2.5 text-xs font-medium transition-colors ${
-                  mobileTutorTab === "question" ? "text-primary border-b-2 border-primary" : "text-muted-foreground"
-                }`}
+                role="tab"
+                aria-selected={mobileTutorTab === "question"}
+                onClick={() => { haptic("selection"); setMobileTutorTab("question"); }}
+                className={cn(
+                  "relative flex-1 py-2.5 text-xs font-medium transition-colors",
+                  mobileTutorTab === "question" ? "text-primary" : "text-muted-foreground"
+                )}
               >
                 {t("qbank.session.questionTab")}
+                {mobileTutorTab === "question" && (
+                  <motion.span layoutId="qbank-tutor-tab" transition={tabIndicator} className="absolute inset-x-0 -bottom-px h-0.5 bg-primary" />
+                )}
               </button>
               <button
-                onClick={() => setMobileTutorTab("answer")}
-                className={`flex-1 py-2.5 text-xs font-medium transition-colors ${
-                  mobileTutorTab === "answer" ? "text-primary border-b-2 border-primary" : "text-muted-foreground"
-                }`}
+                role="tab"
+                aria-selected={mobileTutorTab === "answer"}
+                aria-disabled={!submitted}
+                onClick={() => {
+                  if (!submitted) { haptic("error"); return; }
+                  haptic("selection");
+                  setMobileTutorTab("answer");
+                }}
+                className={cn(
+                  "relative flex-1 py-2.5 text-xs font-medium transition-colors",
+                  mobileTutorTab === "answer" ? "text-primary" : "text-muted-foreground",
+                  !submitted && "opacity-50"
+                )}
               >
                 {t("qbank.session.explanation")}
+                {mobileTutorTab === "answer" && (
+                  <motion.span layoutId="qbank-tutor-tab" transition={tabIndicator} className="absolute inset-x-0 -bottom-px h-0.5 bg-primary" />
+                )}
               </button>
             </div>
           )}
 
           <div
             ref={tabSwipeRef}
-            className={`flex-1 min-h-0 osler-qbank-split ${
-              submitted && isSplitMode
-                ? isMobile ? "overflow-hidden" : "flex flex-row"
-                : "flex flex-col"
-            }`}
+            className={cn(
+              "flex-1 min-h-0 osler-qbank-split",
+              isSplitMode ? (isMobile ? "overflow-hidden" : "flex flex-row") : "flex flex-col"
+            )}
             dir={rtl ? "rtl" : "ltr"}
             lang={activeItem.lang ?? "en"}
           >
@@ -1567,34 +1620,35 @@ export function QuizView({
                   {/* Question column.
                       On mobile in split mode: full-width inside the carousel.
                       On desktop in split mode: 55% side-by-side.
-                      In continuous mode: full-width, single column. */}
+                      In continuous mode: full-width, single column.
+                      Always mounted with stable width — solved↔unsolved only
+                      swaps panel content, never the structure. */}
                   <div
-                    className={`osler-qbank-qcol ${(activeItem.lang ?? "en") === "ar" ? "osler-content-ar" : ""} ${
-                      submitted && isSplitMode
+                    className={cn(
+                      "osler-qbank-qcol",
+                      (activeItem.lang ?? "en") === "ar" && "osler-content-ar",
+                      isSplitMode
                         ? mobileTabsActive ? "w-full flex-none" : "w-[55%] border-e border-border"
-                        : "flex-1"
-                    } flex flex-col min-h-0`}
-                  >
-                    {mobileTabsActive && mobileTutorTab === "answer" ? (
-                      <div className="flex-1 min-h-0" />
-                    ) : (
-                      <div className={`flex-1 min-h-0 flex flex-col px-4 sm:px-6 ${submitted && isSplitMode ? "py-4" : "lg:px-8 py-6"} ${contentAlignClass}`}>
-                        <VerticalSnapGallery
-                          items={session.questions}
-                          currentIndex={session.current}
-                          onNavigateNext={goNext}
-                          onNavigatePrev={goPrev}
-                          disabled={!canSwipeQuestion}
-                          rtl={rtl}
-                          threshold={90}
-                          className="flex-1 min-h-0 w-full"
-                          cardClassName="w-full h-full"
-                          renderItem={(_item, idx, interactive) =>
-                            renderQuestionContent(idx, interactive)
-                          }
-                        />
-                      </div>
+                        : "flex-1",
+                      "flex flex-col min-h-0"
                     )}
+                  >
+                    <div className={cn("flex-1 min-h-0 flex flex-col px-4 sm:px-6", isSplitMode ? "py-4" : "lg:px-8 py-6", contentAlignClass)}>
+                      <VerticalSnapGallery
+                        items={session.questions}
+                        currentIndex={session.current}
+                        onNavigateNext={goNext}
+                        onNavigatePrev={goPrev}
+                        disabled={!canSwipeQuestion}
+                        rtl={rtl}
+                        threshold={90}
+                        className="flex-1 min-h-0 w-full"
+                        cardClassName="w-full h-full"
+                        renderItem={(_item, idx, interactive) =>
+                          renderQuestionContent(idx, interactive)
+                        }
+                      />
+                    </div>
                   </div>
 
                   {/* Right column: explanation / evaluation (split-screen in tutor mode only).
@@ -1605,15 +1659,15 @@ export function QuizView({
                       contains a VerticalSnapGallery so the user can swipe
                       vertically to see the next/prev question's explanation.
                       On desktop it's a plain scrollable 45%-wide column. */}
-                  {submitted && isSplitMode && (
+                  {isSplitMode && (
                     <div
-                      className={`osler-qbank-acol ${
-                        mobileTabsActive ? "w-full flex-none" : "w-[45%]"
-                      } flex flex-col min-h-0 bg-muted/20`}
+                      className={cn(
+                        "osler-qbank-acol",
+                        mobileTabsActive ? "w-full flex-none" : "w-[45%]",
+                        "flex flex-col min-h-0 bg-muted/20"
+                      )}
                     >
-                      {mobileTabsActive && mobileTutorTab === "question" ? (
-                        <div className="flex-1 min-h-0" />
-                      ) : mobileTabsActive ? (
+                      {mobileTabsActive ? (
                         <div className="flex-1 min-h-0 flex flex-col">
                           <VerticalSnapGallery
                             items={session.questions}
@@ -1633,14 +1687,24 @@ export function QuizView({
                               const eqIsMCQ = eq.correct >= 0;
                               const eqIsWritten = !eqIsMCQ && (!!eq.rubric?.length || !!eq.modelAnswer);
                               const eqHighlights = session.highlights?.[idx] ?? [];
+                              // Per-question draft verdict so preview cards
+                              // match the committed card (no content pop on
+                              // snap settle).
+                              const eqDraft = session.writtenDrafts[eq.id] ?? {
+                                text: "",
+                                rubricChecked: eq.rubric ? eq.rubric.map(() => false) : [],
+                                submitted: false,
+                              };
+                              const eqVerdict = eqDraft.evaluation?.manualVerdict;
+                              const eqPassed = eqVerdict === "pass" || (eqVerdict == null && eqDraft.evaluation?.passed === true);
                               return (
                                 <div className="h-full overflow-y-auto osler-scroll p-2 pb-6" style={{ touchAction: "none" }}>
                                    {eqIsWritten ? (
                                       <WrittenEvaluationPanel
-                                        draft={session.writtenDrafts[eq.id] ?? { text: "", rubricChecked: eq.rubric ? eq.rubric.map(() => false) : [], submitted: false }}
+                                        draft={eqDraft}
                                         question={eq}
-                                        passed={false}
-                                        isManual
+                                        passed={eqPassed}
+                                        isManual={eqDraft.evaluation?.score === null}
                                         rubricState={session.rubricState[eq.id] ?? (eq.rubric ? eq.rubric.map(() => false) : [])}
                                         onRubricToggle={() => {}}
                                         onPassFail={() => {}}
@@ -1657,6 +1721,10 @@ export function QuizView({
                               );
                             }}
                           />
+                        </div>
+                      ) : !submitted ? (
+                        <div className="flex-1 flex items-center justify-center p-6 text-sm text-muted-foreground">
+                          {t("qbank.session.selectOne")}
                         </div>
                       ) : (
                         <div className="flex-1 overflow-y-auto osler-scroll">

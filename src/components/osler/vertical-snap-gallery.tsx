@@ -92,6 +92,25 @@ import {
 } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
+import { MOTION_SPRING } from "@/lib/osler/motion";
+
+/* ───────── Apple-fluid snap physics (see @/lib/osler/motion.ts) ────
+ * Commits carry the gesture's momentum (slightly under-damped `snappy`
+ * + release-velocity handoff + momentum projection), so a flick throws
+ * the page. Cancels have no momentum and settle critically damped
+ * (`push`) with zero overshoot — the page glides home instead of
+ * slingshotting past rest. No durations/springs are hardcoded here;
+ * both read from the shared MOTION_SPRING tokens. */
+const COMMIT_SPRING = { ...MOTION_SPRING.snappy };
+const SETTLE_SPRING = { ...MOTION_SPRING.push };
+
+/** Apple's momentum-projection function (Designing Fluid Interfaces):
+ *  where a gesture travelling at v px/s is *going*, under exponential
+ *  decay. The snap target is chosen from this projected endpoint —
+ *  not from the release point — so flicks throw the page. */
+function projectMomentum(velocityPxPerSec: number, decelerationRate = 0.998) {
+  return ((velocityPxPerSec / 1000) * decelerationRate) / (1 - decelerationRate);
+}
 
 /* ───────────────────────── Types ──────────────────────────────── */
 
@@ -272,6 +291,23 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
   const movedRef = React.useRef(false);
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const stageRef = React.useRef<HTMLDivElement | null>(null);
+  // In-flight settle/commit animation. Stopped the instant a new gesture
+  // grabs the page, so the next drag starts from the live on-screen
+  // (presentation) value — never from a stale target (Apple §3).
+  const flightRef = React.useRef<{ stop: () => void } | null>(null);
+  const flyTo = React.useCallback(
+    (
+      target: number,
+      spring: { type: "spring"; stiffness: number; damping: number },
+      velocity = 0,
+    ) => {
+      flightRef.current?.stop();
+      const controls = animate(swipeY, target, { ...spring, velocity });
+      flightRef.current = controls;
+      return controls;
+    },
+    [swipeY],
+  );
 
   const stateRef = React.useRef({
     currentIndex, itemCount, onNavigateNext, onNavigatePrev,
@@ -326,6 +362,9 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       // other click handlers inside the card on both mouse and touch.
       // Instead we capture only once a real drag begins (see onMove), so a
       // plain tap keeps its native click target intact.
+      // Grab the page mid-flight: stop any in-flight settle/commit so the
+      // new gesture starts from the live presentation value (Apple §3).
+      flightRef.current?.stop();
       tracking = true;
       axisLocked = null;
       scrollMode = false;
@@ -368,7 +407,7 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
             tracking = false;
             movedRef.current = false;
             try { container.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
-            animate(swipeY, 0, { type: "spring", stiffness: 500, damping: 40, mass: 0.8 });
+            flyTo(0, SETTLE_SPRING);
             return;
           }
         }
@@ -453,26 +492,30 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
         movedRef.current = false;
         // swipeY should be 0 (we never drove it in scroll mode).
         if (swipeY.get() !== 0) {
-          animate(swipeY, 0, { type: "spring", stiffness: 500, damping: 40, mass: 0.8 });
+          flyTo(0, SETTLE_SPRING);
         }
         return;
       }
 
       // ── Ended in snap mode ─────────────────────────────────────
-      // Distance commit, plus a flick fast-path: release velocity measured
-      // over the trailing ~120ms advances the page even below the distance
-      // threshold (Reels/TikTok feel). The flick bar (default 1.0 px/ms)
-      // sits well above the 0.6 a short accidental nudge produces, and it
-      // needs ≥24px of travel in the flick direction — so scroll-edge
-      // nudges on qbank questions still spring back instead of false-
-      // snapping. Direction comes from the velocity sign (a drag braked
-      // past the turn counts as its release flick, not its peak travel).
+      // Three commit paths, in order of intent strength:
+      //   1. Distance — dragged past `threshold` (≈ a full Reels swipe).
+      //   2. Flick — release velocity over the trailing ~120ms clears the
+      //      flick bar even below the distance threshold. The bar sits well
+      //      above the 0.6 a short accidental nudge produces, and it needs
+      //      ≥24px of travel in the flick direction — so scroll-edge nudges
+      //      on qbank questions still spring back instead of false-snapping.
+      //      Direction comes from the velocity sign (a drag braked past the
+      //      turn counts as its release flick, not its peak travel).
+      //   3. Momentum projection (Apple §6) — the gesture's projected
+      //      resting point clears half a page, so a medium flick that
+      //      travelled 24–90px still throws the page instead of dying.
       const snapDy = endY - snapStartY;
       const passedThreshold = Math.abs(snapDy) >= o.threshold;
 
       // Trailing-window release velocity: oldest sample still inside the
       // last 120ms. Single-sample gestures (tap) yield 0 and take the
-      // distance path only.
+      // distance path only. px/ms here, ×1000 for the spring handoff.
       let releaseV = 0;
       const cutoff = endT - 120;
       for (let i = 0; i < samples.length; i++) {
@@ -482,31 +525,38 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
           break;
         }
       }
+      const releaseVPxPerSec = releaseV * 1000;
+      const step = o.stageHeight || (typeof window !== "undefined" ? window.innerHeight : 600);
+      const projected = snapDy + projectMomentum(releaseVPxPerSec);
       const flickNext = releaseV < -o.velocityThreshold && snapDy <= -24;
       const flickPrev = releaseV > o.velocityThreshold && snapDy >= 24;
+      const projectedNext = projected <= -step / 2 && snapDy <= -24;
+      const projectedPrev = projected >= step / 2 && snapDy >= 24;
 
       if (dt > o.maxDuration) {
         movedRef.current = false;
-        animate(swipeY, 0, { type: "spring", stiffness: 500, damping: 40, mass: 0.8 });
+        flyTo(0, SETTLE_SPRING, releaseVPxPerSec);
         return;
       }
 
-      const wantsNext = (snapDy < 0 && passedThreshold) || flickNext;
-      const wantsPrev = (snapDy > 0 && passedThreshold) || flickPrev;
+      const wantsNext = (snapDy < 0 && passedThreshold) || flickNext || projectedNext;
+      const wantsPrev = (snapDy > 0 && passedThreshold) || flickPrev || projectedPrev;
 
       if (wantsNext && ci < ic - 1) {
         haptic("selection");
         const h = o.stageHeight || window.innerHeight;
-        animate(swipeY, -h, { type: "spring", stiffness: 460, damping: 38, mass: 0.8 })
+        // Velocity handoff (Apple §5): the spring starts at the finger's
+        // exact release velocity — no seam between drag and animation.
+        flyTo(-h, COMMIT_SPRING, releaseVPxPerSec)
           .then(() => { o.onNavigateNext(); swipeY.set(0); movedRef.current = false; });
       } else if (wantsPrev && ci > 0) {
         haptic("selection");
         const h = o.stageHeight || window.innerHeight;
-        animate(swipeY, h, { type: "spring", stiffness: 460, damping: 38, mass: 0.8 })
+        flyTo(h, COMMIT_SPRING, releaseVPxPerSec)
           .then(() => { o.onNavigatePrev(); swipeY.set(0); movedRef.current = false; });
       } else {
         movedRef.current = false;
-        animate(swipeY, 0, { type: "spring", stiffness: 500, damping: 40, mass: 0.8 });
+        flyTo(0, SETTLE_SPRING, releaseVPxPerSec);
       }
     };
 
@@ -532,7 +582,7 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       scrollMode = false;
       scrollTarget = null;
       movedRef.current = false;
-      animate(swipeY, 0, { type: "spring", stiffness: 500, damping: 40, mass: 0.8 });
+      flyTo(0, SETTLE_SPRING);
     };
 
     container.addEventListener("pointerdown", onDown, { passive: true });
@@ -546,7 +596,7 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       container.removeEventListener("pointerup", onUp);
       container.removeEventListener("pointercancel", onCancel);
     };
-  }, [disabled, swipeY, maxDriftRatio, scrollModeProp]);
+  }, [disabled, swipeY, maxDriftRatio, scrollModeProp, flyTo]);
 
   // ── Wheel support (desktop) ────────────────────────────────────
   // Walks ancestors up to <body>. If ANY scrollable ancestor can still
@@ -596,13 +646,15 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
         const h = o.stageHeight || (typeof window !== "undefined" ? window.innerHeight : 600);
         cooldown = true;
         haptic("selection");
-        animate(swipeY, dir > 0 ? -h : h, { type: "spring", stiffness: 460, damping: 38, mass: 0.8 })
-          .then(() => {
-            if (dir > 0) o.onNavigateNext();
-            else o.onNavigatePrev();
-            swipeY.set(0);
-            movedRef.current = false;
-          });
+        flightRef.current?.stop();
+        const controls = animate(swipeY, dir > 0 ? -h : h, COMMIT_SPRING);
+        flightRef.current = controls;
+        controls.then(() => {
+          if (dir > 0) o.onNavigateNext();
+          else o.onNavigatePrev();
+          swipeY.set(0);
+          movedRef.current = false;
+        });
         setTimeout(() => { cooldown = false; }, 280);
         acc = 0;
       };
