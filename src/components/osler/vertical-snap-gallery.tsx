@@ -117,7 +117,6 @@ import {
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
 import { MOTION_SPRING, MOTION_TRANSITION } from "@/lib/osler/motion";
-import { traceGallery } from "@/lib/osler/gallery-debug";
 
 /* ───────── Apple-fluid snap physics (see @/lib/osler/motion.ts) ────
  * True pager: one flick = exactly one page, snapped on MOTION_SPRING.pager
@@ -160,8 +159,6 @@ export interface VerticalSnapGalleryProps<T> {
   disabled?: boolean;
   /** Right-to-left layout. (Vertical swipes are unaffected; flag kept for API parity.) */
   rtl?: boolean;
-  /** Debug instance tag for the ?qbdebug=1 trace ("qq", "qe", …). */
-  inst?: string;
   /** Additional className for the outer container. */
   className?: string;
   /** Additional className for each page wrapper. */
@@ -293,7 +290,6 @@ interface UseVerticalSnapOptions {
   maxDuration?: number;
   maxDriftRatio?: number;
   scrollMode?: boolean;
-  inst?: string;
 }
 
 interface UseVerticalSnapState {
@@ -314,7 +310,6 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
     currentIndex, itemCount, onNavigateNext, onNavigatePrev,
     disabled = false, threshold = 80, velocityThreshold = 1.0,
     maxDuration = 800, maxDriftRatio = 0.6, scrollMode: scrollModeProp = true,
-    inst: instProp = "g",
   } = options;
 
   const swipeY = useMotionValue(0);
@@ -370,22 +365,18 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
     else committedRef.current = Math.min(committedRef.current, displayMirrorRef.current);
     pendingRef.current += dir;
     setDisplayIndex(displayMirrorRef.current);
-    traceGallery(
-      stateRef.current.inst,
-      `cross ${dir > 0 ? "+1" : "-1"} D=${displayMirrorRef.current} C=${committedRef.current} p=${pendingRef.current}`,
-    );
     haptic("selection");
   }, []);
 
   const stateRef = React.useRef({
     currentIndex, itemCount, onNavigateNext, onNavigatePrev,
     threshold, velocityThreshold, maxDuration, maxDriftRatio, stageHeight,
-    scrollModeProp, displayIndex, inst: instProp,
+    scrollModeProp, displayIndex,
   });
   stateRef.current = {
     currentIndex, itemCount, onNavigateNext, onNavigatePrev,
     threshold, velocityThreshold, maxDuration, maxDriftRatio, stageHeight,
-    scrollModeProp, displayIndex, inst: instProp,
+    scrollModeProp, displayIndex,
   };
   // Generation counter: invalidated on every new grab / external jump so
   // a killed chain's .then can never fire its navigation late.
@@ -403,7 +394,6 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
     if (n === 0) return;
     pendingRef.current = 0;
     const o = stateRef.current;
-    traceGallery(o.inst, `flush ${n > 0 ? "+" : ""}${n}`);
     if (n > 0) {
       for (let i = 0; i < n; i++) o.onNavigateNext();
     } else {
@@ -454,7 +444,6 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       const o = stateRef.current;
       const h = o.stageHeight || (typeof window !== "undefined" ? window.innerHeight : 600);
       haptic("selection");
-      traceGallery(o.inst, `chain total=${total} dir=${dir > 0 ? "+1" : "-1"}`);
       const myGen = ++commitGenRef.current;
       let landed = 0;
       const doStep = () => {
@@ -493,10 +482,6 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
             displayMirrorRef.current += dir;
             pendingRef.current += dir;
             setDisplayIndex(displayMirrorRef.current);
-            traceGallery(
-              stateRef.current.inst,
-              `land ${landed}/${total} D=${displayMirrorRef.current} p=${pendingRef.current}`,
-            );
             swipeY.set(0);
             doStep();
           });
@@ -576,10 +561,6 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       if (intent === 0 && Math.abs(releaseV) > o.velocityThreshold && Math.abs(freshDyPx) > 24) {
         intent = releaseV < 0 ? 1 : -1;
       }
-      traceGallery(
-        o.inst,
-        `settle pos=${posNow.toFixed(2)} tgt=${target} have=${have} intent=${intent} v=${releaseV.toFixed(2)} fresh=${Math.round(freshDyPx)} C=${committedRef.current} D=${disp}`,
-      );
       if (intent !== 0) {
         let cand = -1;
         if (have === 0 || Math.sign(intent) === Math.sign(have)) cand = committedRef.current + intent;
@@ -587,8 +568,6 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
           // Genuine reversal ONLY: meaningful finger travel or velocity must
           // oppose the killed page. A weak grab-and-hold that merely rounds
           // below it is noise — the killed page stands and completes.
-          // (This misread ate whole flicks: a catch-and-release to stop the
-          // page dive-bombed it backward.)
           (Math.abs(freshDyPx) > 24 && Math.sign(-freshDyPx) === Math.sign(intent)) ||
           (Math.abs(releaseV) > o.velocityThreshold && Math.sign(-releaseV) === Math.sign(intent))
         ) {
@@ -597,9 +576,6 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
           // it), a strong reversal restarts past the display.
           const t = baseD + target;
           cand = t >= 0 && t < ic ? t : disp;
-          traceGallery(o.inst, `rev-ok C=${cand}`);
-        } else {
-          traceGallery(o.inst, `rev-drop (noise) C stays ${committedRef.current}`);
         }
         if (cand >= 0 && cand < ic) {
           committedRef.current = cand;
@@ -685,10 +661,6 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       scrollTarget = null;
       downTarget = e.target;
       snapStartY = e.clientY - swipeY.get();
-      traceGallery(
-        stateRef.current.inst,
-        `down y=${Math.round(e.clientY)} sw=${Math.round(swipeY.get())} D=${displayMirrorRef.current} C=${committedRef.current}`,
-      );
       startX = e.clientX;
       startY = e.clientY;
       lastY = e.clientY;
@@ -714,8 +686,8 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       // horizontal recognizer, silently eating the page turn. Deliberate
       // slow drags keep the strict ratio so tab-swipes never misfire. The
       // +1px epsilon matters: absX*(1/0.6) can round to 10.000000000000002,
-      // failing an exactly-boundary flick (proven by the ?qbdebug=1 trace:
-      // dx=6 dy=-10 → xabort). Entry bar 0.75: the trace shows deliberate
+      // failing an exactly-boundary flick (observed live: dx=6 dy=-10
+      // → xabort). Entry bar 0.75: field traces show deliberate
       // scrolls ≤0.64 and real flicks ≥0.83 — a clean split.
       if (axisLocked === null) {
         const absX = Math.abs(dx);
@@ -723,10 +695,6 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
         if (absX > 8 || absY > 8) {
           const entryV = Math.hypot(dx, dy) / Math.max(1, Date.now() - startT);
           const needY = entryV > 0.75 ? absX : absX * (1 / maxDriftRatio);
-          traceGallery(
-            stateRef.current.inst,
-            `lock? dx=${Math.round(dx)} dy=${Math.round(dy)} entryV=${entryV.toFixed(2)}`,
-          );
           if (absY + 1 >= needY) {
             axisLocked = "y";
             // Capture the pointer now that a real vertical drag is underway,
@@ -743,7 +711,6 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
             tracking = false;
             movedRef.current = false;
             try { container.releasePointerCapture(e.pointerId); } catch { /* ignore */ }
-            traceGallery(stateRef.current.inst, `xabort`);
             // Converge, don't abandon: an outstanding killed journey still
             // completes (different axis, no visual fight) so the ledger can
             // never strand the parent behind the display.
@@ -778,10 +745,6 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
             }
           }
         }
-        traceGallery(
-          stateRef.current.inst,
-          `mode=${scrollMode ? "scroll" : "snap"} entryV=${entryV.toFixed(2)}`,
-        );
       }
       if (!movedRef.current) return;
 
@@ -861,10 +824,6 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       // past threshold and phantom-advances a page on every tap.
       if (!movedRef.current) {
         flushParent();
-        traceGallery(
-          stateRef.current.inst,
-          `tap outstanding=${committedRef.current - displayMirrorRef.current}`,
-        );
         // completeJourney glides home itself when nothing is outstanding.
         completeJourney(0);
         return;
@@ -895,10 +854,6 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       // Trailing-window release velocity: oldest sample still inside the
       // last 120ms. Single-sample gestures (tap) yield 0 and take the
       // distance path only. px/ms here (×1000 happens inside).
-      traceGallery(
-        stateRef.current.inst,
-        `up snapDy=${Math.round(endY - snapStartY)} dt=${endT - startT}`,
-      );
       const snapDy = endY - snapStartY;
       let releaseV = 0;
       const cutoff = endT - 120;
@@ -937,7 +892,6 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       scrollMode = false;
       scrollTarget = null;
       movedRef.current = false;
-      traceGallery(stateRef.current.inst, `cancel`);
       // Crossings already ran locally — catch the parent up before
       // settling so it is never left behind the on-screen page.
       flushParent();
@@ -970,12 +924,10 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
   // re-ran this effect on the gallery's own landings/crossings, where
   // prop≠display is the healthy mid-journey state (parent is told at
   // settle, not per step); the effect then mistook its own progress for an
-  // outside jump and rolled the traverse back. That self-murder cancelled
-  // every multi-step journey ~4ms after each landing (proven by the
-  // ?qbdebug=1 trace: `land … D=3` followed by `adopt prop=2 D=3`).
+  // outside jump and rolled the traverse back, cancelling every multi-step
+  // journey ~4ms after each landing.
   React.useEffect(() => {
     if (currentIndex === displayIndex) return;
-    traceGallery(instProp, `adopt prop=${currentIndex} D=${displayIndex} C=${committedRef.current}`);
     commitGenRef.current += 1;
     if (gestureActiveRef.current) deadRef.current = true;
     flightRef.current?.stop();
@@ -1052,7 +1004,6 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       setDisplayIndex(displayMirrorRef.current);
       swipeY.set(0);
       flushParent();
-      traceGallery(o.inst, `wheel ${dir > 0 ? "next" : "prev"} D=${displayMirrorRef.current}`);
     };
 
     container.addEventListener("wheel", onWheel, { passive: false });
@@ -1091,7 +1042,7 @@ export function VerticalSnapGallery<T>({
   // 0.50–0.65px/ms, so 0.45 keeps them in with margin while staying ~2×
   // above tap/scroll noise (<0.3px/ms).
   threshold = 80, velocityThreshold = 0.45, maxDuration = 800, maxDriftRatio = 0.6,
-  scrollMode: scrollModeProp = true, inst = "g",
+  scrollMode: scrollModeProp = true,
 }: VerticalSnapGalleryProps<T>) {
   const {
     containerRef, stageRef, swipeY, prevCardY, nextCardY,
@@ -1100,7 +1051,6 @@ export function VerticalSnapGallery<T>({
     currentIndex, itemCount: items.length,
     onNavigateNext, onNavigatePrev, disabled,
     threshold, velocityThreshold, maxDuration, maxDriftRatio, scrollMode: scrollModeProp,
-    inst,
   });
 
   // Render from the DISPLAY index (leads the parent prop mid-traverse and
