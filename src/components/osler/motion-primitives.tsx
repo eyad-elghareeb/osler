@@ -151,6 +151,8 @@ export function Pressable({ as = "button", children, ...props }: PressableProps)
 /**
  * HoverLift — subtle lift + spring on hover for interactive cards.
  * Encapsulates the `whileHover` scale used in StatTile and QuickAction.
+ * Critically damped (`push`): hover carries no momentum, so per Apple §4
+ * any overshoot would read as bounce on a surface the user never flicked.
  */
 export function HoverLift({
   children,
@@ -158,8 +160,8 @@ export function HoverLift({
 }: Omit<HTMLMotionProps<"span">, "whileHover" | "transition">) {
   return (
     <motion.span
-      whileHover={{ scale: 1.08 }}
-      transition={MOTION_SPRING.pop}
+      whileHover={{ scale: 1.05 }}
+      transition={MOTION_SPRING.push}
       {...props}
     >
       {children}

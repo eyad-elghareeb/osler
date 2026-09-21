@@ -261,7 +261,7 @@ export function EmptyState({ icon: Icon, title, description, actions, className 
               opacity: 1,
               scale: 1,
               y: 0,
-              transition: MOTION_SPRING.soft,
+              transition: MOTION_SPRING.push,
             },
           }}
         >
@@ -466,8 +466,8 @@ export function StatTile({
         {Icon && (
           <motion.span
             className="inline-flex"
-            variants={{ hover: { scale: 1.12 } }}
-            transition={MOTION_SPRING.snappy}
+            variants={{ hover: { scale: 1.08 } }}
+            transition={MOTION_SPRING.push}
           >
             <Icon className={cn("size-4", STAT_TILE_COLOR[color])} />
           </motion.span>
@@ -595,7 +595,7 @@ export function SegmentedControl<T extends string = string>({
               <motion.span
                 layoutId={`seg-thumb-${label ?? "anon"}`}
                 className="osler-segmented__thumb"
-                transition={MOTION_SPRING.snappy}
+                transition={MOTION_SPRING.push}
               />
             )}
             {Icon && <Icon className="size-3.5" />}

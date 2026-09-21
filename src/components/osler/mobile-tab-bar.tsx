@@ -124,7 +124,7 @@ export function MobileTabBar({ view: propView, onViewChange }: MobileTabBarProps
               <motion.span
                 layoutId="mobile-tab-indicator"
                 className="osler-tabbar-indicator"
-                transition={MOTION_SPRING.snappy}
+                transition={MOTION_SPRING.push}
               />
             )}
             <Icon className="size-5" />

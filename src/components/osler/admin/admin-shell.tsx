@@ -629,7 +629,7 @@ function SidebarLink({
         <motion.span
           layoutId={collapsed ? "admin-nav-active-tint-collapsed" : "admin-nav-active-tint"}
           className="absolute inset-0 rounded-lg bg-primary/10 border border-primary/20"
-          transition={MOTION_SPRING.snappy}
+          transition={MOTION_SPRING.push}
         />
       )}
       <Icon className="size-4 shrink-0 relative" />

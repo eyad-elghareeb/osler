@@ -355,7 +355,7 @@ export function Dashboard({
                 <div className="mt-3 flex items-center gap-3">
                   <div className="flex-1 h-1.5 rounded-full bg-muted/60 overflow-hidden">
                     <div
-                      className="h-full rounded-full bg-primary transition-all duration-300"
+                      className="h-full rounded-full bg-primary transition-all duration-200"
                       style={{
                         width: `${activeSession.total > 0 ? Math.round(((activeSession.current + 1) / activeSession.total) * 100) : 0}%`,
                       }}

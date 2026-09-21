@@ -690,12 +690,13 @@ export function Library({ initialArticleId, onNavigateBack: propOnNavigateBack }
             onClick={() => { if (activeFile) setSidebarOpen(false); }}
           >
             <motion.div
-              initial={{ x: -300 }}
+              initial={{ x: rtl ? 300 : -300 }}
               animate={{ x: 0 }}
-              exit={{ x: -300 }}
+              exit={{ x: rtl ? 300 : -300 }}
               transition={MOTION_SPRING.soft}
               className={cn(
-                "absolute left-0 top-0 bottom-0 bg-sidebar flex flex-col",
+                "absolute top-0 bottom-0 bg-sidebar flex flex-col",
+                rtl ? "right-0" : "left-0",
                 activeFile ? "w-80 max-w-[85vw]" : "w-full"
               )}
               onClick={(e) => e.stopPropagation()}

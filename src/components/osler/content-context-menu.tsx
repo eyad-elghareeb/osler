@@ -89,7 +89,7 @@ async function resolveExportNode(uid: string): Promise<ContentTreeNode | null> {
 }
 
 export function ContentContextMenu() {
-  const { t } = useI18n();
+  const { t, rtl } = useI18n();
   const { toast } = useToast();
   const [open, setOpen] = React.useState(false);
   const [pos, setPos] = React.useState({ x: 0, y: 0 });
@@ -356,7 +356,7 @@ export function ContentContextMenu() {
           exit={{ opacity: 0, scale: 0.96 }}
           transition={MOTION_TRANSITION.fast}
           className="fixed z-[100] min-w-[210px] rounded-xl border border-border bg-popover text-popover-foreground shadow-e4 p-1.5"
-          style={{ left: pos.x, top: pos.y }}
+          style={{ left: pos.x, top: pos.y, transformOrigin: rtl ? "top right" : "top left" }}
           role="menu"
           aria-label={t("contextMenu.label")}
           onContextMenu={(e) => e.preventDefault()}

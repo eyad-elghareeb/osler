@@ -599,7 +599,7 @@ function NavButton({
         <motion.div
           layoutId={layoutId}
           className="absolute inset-0 rounded-md bg-primary/10 border border-primary/30 -z-10"
-          transition={MOTION_SPRING.snappy}
+          transition={MOTION_SPRING.push}
         />
       )}
     </button>
