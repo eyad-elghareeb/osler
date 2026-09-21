@@ -309,7 +309,10 @@ export function SessionToolRow({
       onClick={onClick}
       className={cn(
         "w-full text-start px-3 py-2.5 hover:bg-muted flex items-center gap-3 rounded-lg text-sm transition-colors",
-        active ? "text-primary font-medium" : "text-foreground",
+        // Selected: label stays at foreground weight — the tint chip + check
+        // carry the hue (Apple §12/§15). Fill-primary running text only
+        // reaches ~2.7:1 on dark cards, so a full blue label fails contrast.
+        active ? "text-foreground font-medium" : "text-foreground",
       )}
     >
       <span

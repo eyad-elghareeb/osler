@@ -169,7 +169,7 @@ function TreeRow({ node, depth, expanded, selectedIds, searching, onToggle, onSe
         className={cn(
           "group relative flex items-center gap-1.5 rounded-md px-1.5 py-1 text-xs transition-colors",
           "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
-          selected ? "bg-primary/10 text-primary" : "hover:bg-muted/60",
+          selected ? "bg-primary/10 text-foreground" : "hover:bg-muted/60",
           dropActive && "bg-primary/5 ring-2 ring-inset ring-primary/40",
         )}
         style={{ paddingInlineStart: `${6 + depth * 14}px` }}
@@ -194,7 +194,7 @@ function TreeRow({ node, depth, expanded, selectedIds, searching, onToggle, onSe
           <NodeIcon node={node} className="size-3.5 shrink-0 text-primary" />
         )}
         <div className="min-w-0 flex-1 flex items-baseline gap-1.5 truncate">
-          <span className={cn("truncate font-medium text-xs", !isFolder && selected ? "text-primary font-semibold" : "text-foreground")}>
+          <span className={cn("truncate font-medium text-xs", !isFolder && selected ? "text-foreground font-semibold" : "text-foreground")}>
             {node.name}
           </span>
           {!isFolder && node.r2Key && node.r2Key.split("/").pop() !== node.name && (

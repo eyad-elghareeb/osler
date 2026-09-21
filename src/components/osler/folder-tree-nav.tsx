@@ -109,7 +109,7 @@ function TreeNodeItem({
           "w-full flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm transition-colors text-left",
           "hover:bg-muted/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
           node.uid === selected
-            ? "bg-primary/10 text-primary font-medium"
+            ? "bg-primary/10 text-foreground font-medium"
             : "text-foreground",
         )}
         style={{ paddingLeft: `${12 + depth * 16}px` }}
@@ -126,13 +126,14 @@ function TreeNodeItem({
           >
             <ChevronRight
               className={cn(
-                "size-3.5 shrink-0 text-muted-foreground transition-transform",
+                "size-3.5 shrink-0 transition-transform",
+                node.uid === selected ? "text-primary" : "text-muted-foreground",
                 expanded && "rotate-90",
               )}
             />
           </span>
         ) : (
-          <FileText className="size-3.5 shrink-0 text-muted-foreground" />
+          <FileText className={cn("size-3.5 shrink-0", node.uid === selected ? "text-primary" : "text-muted-foreground")} />
         )}
         <span className="truncate">{node.title}</span>
         {renderExtra?.(node)}

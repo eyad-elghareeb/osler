@@ -1611,10 +1611,10 @@ function SidebarContent({
                 className={cn(
                   "w-full flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm transition-colors text-left",
                   "hover:bg-muted/60",
-                  a.file === activeFile && "bg-primary/10 text-primary font-medium"
+                  a.file === activeFile && "bg-primary/10 text-foreground font-medium"
                 )}
               >
-                <BookOpen className="size-3.5 text-muted-foreground shrink-0" />
+                <BookOpen className={cn("size-3.5 shrink-0", a.file === activeFile ? "text-primary" : "text-muted-foreground")} />
                 <span className="flex-1 truncate">{a.title}</span>
                 <BookmarkCheck className="size-3 text-primary shrink-0" />
               </button>

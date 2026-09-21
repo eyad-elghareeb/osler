@@ -264,7 +264,7 @@ export function TrackerTree({ nodes, label, defaultExpanded, selectedUid, onOpen
             "group flex w-full cursor-pointer select-none items-center gap-1.5 rounded-md px-2 text-[13px] leading-tight outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary/40",
             "h-7",
             isSelected
-              ? "bg-primary/10 font-medium text-primary"
+              ? "bg-primary/10 font-medium text-foreground"
               : "text-foreground hover:bg-muted/40",
             !isSelected && isBranch && "font-medium",
             !isSelected && !isBranch && "text-muted-foreground group-hover:text-foreground",
@@ -273,7 +273,7 @@ export function TrackerTree({ nodes, label, defaultExpanded, selectedUid, onOpen
           {isBranch ? (
             <>
               <Caret open={isOpen} rtl={rtl} />
-              <Folder className="size-3.5 shrink-0 text-muted-foreground/70" />
+              <Folder className={cn("size-3.5 shrink-0", isSelected ? "text-primary" : "text-muted-foreground/70")} />
               <span className="min-w-0 flex-1 truncate">{node.title}</span>
               {!isOpen && (
                 <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground/60">

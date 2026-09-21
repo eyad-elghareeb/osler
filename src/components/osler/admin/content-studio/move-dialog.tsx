@@ -177,7 +177,7 @@ export function MoveContentDialog({
                 }}
                 className={cn(
                   "w-full justify-start h-7 min-w-0 overflow-hidden text-xs font-normal",
-                  !cleanDestination ? "bg-primary/10 text-primary font-medium" : "text-muted-foreground hover:bg-muted/60",
+                  !cleanDestination ? "bg-primary/10 text-foreground font-medium" : "text-muted-foreground hover:bg-muted/60",
                 )}
               >
                 <Folder className="size-3 shrink-0 text-primary" />
@@ -199,7 +199,7 @@ export function MoveContentDialog({
                     }}
                     className={cn(
                       "w-full justify-start h-7 min-w-0 overflow-hidden text-xs font-normal",
-                      active ? "bg-primary/10 text-primary font-medium" : "hover:bg-muted/60 text-foreground/80",
+                      active ? "bg-primary/10 text-foreground font-medium" : "hover:bg-muted/60 text-foreground/80",
                     )}
                     style={{ paddingInlineStart: `${8 + f.depth * 12}px` }}
                   >

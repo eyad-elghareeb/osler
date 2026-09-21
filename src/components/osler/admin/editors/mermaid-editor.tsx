@@ -564,7 +564,7 @@ function StepCard({
                     onSetBranchTarget(step.id, showBranchTarget, target.id);
                     setShowBranchTarget(null);
                   }}
-                  className="w-full flex items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-primary/10 hover:text-primary transition-colors text-start"
+                  className="w-full flex items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-muted/60 transition-colors text-start"
                 >
                   <span className={cn("w-4 h-4 rounded flex items-center justify-center text-[11px] shrink-0", kindChipClass(target.kind))}>
                     {target.id.charAt(0)}

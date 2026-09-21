@@ -134,7 +134,7 @@ export function EpubChapterList({
             style={{ paddingInlineStart: 8 + entry.depth * 14 }}
             className={cn(
               "group w-full text-start flex items-start gap-2.5 rounded-lg pe-2 py-2 transition-colors",
-              active ? "bg-primary/10 text-primary" : "text-foreground hover:bg-muted/60",
+              active ? "bg-primary/10 text-foreground" : "text-foreground hover:bg-muted/60",
             )}
           >
             <span
