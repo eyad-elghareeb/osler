@@ -407,6 +407,14 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
   const wheelDyRef = React.useRef(0);
   const wheelSamplesRef = React.useRef<{ y: number; t: number }[]>([]);
   const wheelSettleRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Display index at touch-down: the origin every position in this gesture
+  // is measured from (live crossings move the display, so startY alone is
+  // not the origin once pages stream past mid-drag).
+  const gestureBaseRef = React.useRef(0);
+  // Wheel spin-cycle equivalents: display at the first tick after idle,
+  // plus raw accumulated pixels (finger-energy for the light-flick nudge).
+  const wheelBaseRef = React.useRef(0);
+  const wheelFreshRef = React.useRef(0);
   const clearWheelSettle = React.useCallback(() => {
     if (wheelSettleRef.current) {
       clearTimeout(wheelSettleRef.current);
@@ -414,6 +422,7 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
     }
     wheelDyRef.current = 0;
     wheelSamplesRef.current = [];
+    wheelFreshRef.current = 0;
   }, []);
 
   // Step chain toward the committed index + ONE parent burst at the end:
@@ -491,31 +500,42 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
     [chainSteps],
   );
 
-  // Shared settle decision for both drivers (touch release, wheel pause):
-  // distance → flick → momentum projection, resolving to AT MOST one NEW
-  // page of intent. Runs on a static frame (input already ended) so the
-  // parent catch-up burst never overlaps motion.
+  // Shared settle decision for both drivers (touch release, wheel pause).
+  //
+  // Judged in ABSOLUTE page position (nextward-positive), never in raw
+  // offset: the release offset is rebased to the presentation point on
+  // every grab, so it carries the killed snap's already-travelled distance
+  // as a head start — gating on it double-counts (the second flick's real
+  // travel gets swallowed) and judging a post-crossing remainder against
+  // the distance threshold double-counts the crossed page. Instead:
+  //   posNow  = pages crossed this cycle + presentation remainder
+  //   target  = round(posNow + momentum projection)   // nearest page to
+  //                                                // where we're GOING
+  //   intent  = clamp(target − alreadyHave, −1, +1)   // at most one NEW
+  //   page per settle; continuing extends committed, reversing restarts
+  //   from the display.
+  // Runs on a static frame (input already ended) so the parent catch-up
+  // burst never overlaps motion.
   const settleOffset = React.useCallback(
-    (snapDy: number, releaseV: number, dt: number) => {
+    (
+      snapDy: number,
+      releaseV: number,
+      dt: number,
+      freshTravelPx: number,
+      baseD: number,
+    ) => {
       // Catch the parent up to the on-screen page FIRST — one render on a
       // static frame — so the journey below starts from a clean ledger.
       flushParent();
       const o = stateRef.current;
       const ic = o.itemCount;
-      // Bounds against COMMITTED, not display: a snap killed just before
-      // this gesture already promised its page, and this settle may promise
-      // the next one. Display only ever chases committed, so the parent
-      // can never be asked past the ends.
-      const ci = committedRef.current;
       const disp = displayMirrorRef.current;
+      const have = committedRef.current - baseD;
       const releaseVPxPerSec = releaseV * 1000;
       const step = o.stageHeight || (typeof window !== "undefined" ? window.innerHeight : 600);
-      const projected = snapDy + projectMomentum(releaseVPxPerSec);
-      const passedThreshold = Math.abs(snapDy) >= o.threshold;
-      const flickNext = releaseV < -o.velocityThreshold && snapDy <= -24;
-      const flickPrev = releaseV > o.velocityThreshold && snapDy >= 24;
-      const projectedNext = projected <= -step / 2 && snapDy <= -24;
-      const projectedPrev = projected >= step / 2 && snapDy >= 24;
+      const posNow = (disp - baseD) + -snapDy / step;
+      const target = Math.round(posNow + -projectMomentum(releaseVPxPerSec) / step);
+      let intent = Math.max(-1, Math.min(1, target - have));
 
       if (dt > o.maxDuration) {
         // Slow old drag earns nothing new — just complete the outstanding
@@ -524,23 +544,28 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
         return;
       }
 
-      const wantsNext = (snapDy < 0 && passedThreshold) || flickNext || projectedNext;
-      const wantsPrev = (snapDy > 0 && passedThreshold) || flickPrev || projectedPrev;
-
-      // Fold at most one new page of intent into the journey: continuing
-      // the same direction EXTENDS committed (a second fast flick earns the
-      // next page instead of restarting and swallowing the first); reversing
-      // RESTARTS from the display (or drops when out of range), cancelling
-      // the killed intent — exactly like grabbing a moving object.
-      let newDir: 1 | -1 | 0 = 0;
-      if (wantsNext && ci < ic - 1) newDir = 1;
-      else if (wantsPrev && ci > 0) newDir = -1;
-      if (newDir !== 0) {
-        if (ci === disp) committedRef.current = disp + newDir;
-        else if (Math.sign(newDir) === Math.sign(ci - disp)) committedRef.current = ci + newDir;
+      // Light-flick bridge: a short, fast nudge below rounding still earns
+      // its page (keeps the historical flick sensitivity for small travel).
+      if (intent === 0 && Math.abs(releaseV) > o.velocityThreshold && freshTravelPx > 24) {
+        intent = releaseV < 0 ? 1 : -1;
+      }
+      if (intent !== 0) {
+        let cand: number;
+        if (have === 0 || Math.sign(intent) === Math.sign(have)) cand = committedRef.current + intent;
         else {
-          const t = disp + newDir;
-          committedRef.current = t >= 0 && t < ic ? t : disp;
+          // Undoing/reversing a killed page: land on the absolute target
+          // measured from this gesture's origin — a weak follow-up settles
+          // back to the origin (never a page below it), a strong reversal
+          // restarts past the display.
+          const t = baseD + target;
+          cand = t >= 0 && t < ic ? t : disp;
+        }
+        if (cand >= 0 && cand < ic) {
+          committedRef.current = cand;
+          // Journeys stay short: a killed remainder plus one new intent.
+          if (Math.abs(cand - disp) > 2) {
+            committedRef.current = disp + 2 * Math.sign(cand - disp);
+          }
         }
       }
       completeJourney(releaseVPxPerSec);
@@ -610,6 +635,9 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       clearWheelSettle();
       gestureActiveRef.current = true;
       deadRef.current = false;
+      // Anchor this gesture's origin: settle math measures position from
+      // here, never from the rebased presentation offset.
+      gestureBaseRef.current = displayMirrorRef.current;
       tracking = true;
       axisLocked = null;
       scrollMode = false;
@@ -806,7 +834,9 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
           break;
         }
       }
-      settleOffset(snapDy, releaseV, dt);
+      // Fresh finger travel only (presentation offset carries the killed
+      // snap's head start and must not count as new travel).
+      settleOffset(snapDy, releaseV, dt, Math.abs(endY - startY), gestureBaseRef.current);
     };
 
     const onUp = (e: PointerEvent) => {
@@ -902,7 +932,10 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
             break;
           }
         }
-        settleOffset(wheelDyRef.current, v, 0);
+        const fresh = Math.abs(wheelFreshRef.current);
+        const base = wheelBaseRef.current;
+        wheelFreshRef.current = 0;
+        settleOffset(wheelDyRef.current, v, 0, fresh, base);
       }, 90);
     };
 
@@ -934,13 +967,18 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       // Take over from whatever owns swipeY (a snap or settle glide) —
       // invalidate it and adopt the live presentation offset, with zero
       // other work so spins never hitch. Landed crossings flush at the
-      // debounced settle, exactly like a touch release.
+      // debounced settle, exactly like a touch release. A fresh spin cycle
+      // (no timer pending) anchors its origin + finger-energy here.
       commitGenRef.current += 1;
       flightRef.current?.stop();
       if (wheelSettleRef.current) {
         clearTimeout(wheelSettleRef.current);
         wheelSettleRef.current = null;
+      } else {
+        wheelBaseRef.current = displayMirrorRef.current;
+        wheelFreshRef.current = 0;
       }
+      wheelFreshRef.current += -e.deltaY;
       const o = stateRef.current;
       const step = o.stageHeight || (typeof window !== "undefined" ? window.innerHeight : 600);
       // Direction matches touch: scrolling DOWN (deltaY > 0) must drive the
