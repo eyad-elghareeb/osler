@@ -21,7 +21,7 @@ function formatBytes(bytes: number): string {
 
 export function DownloadsSettingsSection() {
   const { t, rtl } = useI18n();
-  const { getState, checkStatus, precache, remove } = useContentCache();
+  const { getState, checkStatus, precache, remove, swReady } = useContentCache();
   const [stats, setStats] = React.useState<{ count: number; size: number; shell?: { ready: string[]; total: number } } | null>(null);
   const [confirmClear, setConfirmClear] = React.useState(false);
   const [clearing, setClearing] = React.useState(false);
@@ -29,10 +29,10 @@ export function DownloadsSettingsSection() {
   const [typeFilter, setTypeFilter] = React.useState<EngineType | "all">("all");
   const [expanded, setExpanded] = React.useState<Set<string>>(new Set());
 
-  const swAvailable =
-    typeof window !== "undefined" &&
-    "serviceWorker" in navigator &&
-    !!navigator.serviceWorker.controller;
+  // Service-worker control arrives asynchronously (cold PWA starts,
+  // post-deploy updates) — the hook's swReady flips when it does, which
+  // re-runs the status/stats effects below and clears the unavailable gate.
+  const swAvailable = swReady;
 
   const refreshStats = React.useCallback(() => {
     if (typeof window === "undefined" || !("serviceWorker" in navigator)) return;
@@ -64,14 +64,15 @@ export function DownloadsSettingsSection() {
   }, []);
 
   React.useEffect(() => {
+    if (!swReady) return;
     refreshStats();
     const timer = setTimeout(refreshStats, 2000);
     return () => clearTimeout(timer);
-  }, [refreshStats]);
+  }, [refreshStats, swReady]);
 
   // Check cache status for visible leaf packs once trees load / SW becomes ready
   React.useEffect(() => {
-    if (!trees || !swAvailable) return;
+    if (!trees || !swReady) return;
     const leaves: ContentTreeNode[] = [];
     const walk = (nodes: ContentTreeNode[]) => {
       for (const n of nodes) {
@@ -84,10 +85,10 @@ export function DownloadsSettingsSection() {
       const urls = nodeUrls(leaf);
       if (urls.length > 0) checkStatus(leaf.uid, urls);
     }
-  }, [trees, swAvailable, checkStatus]);
+  }, [trees, swReady, checkStatus]);
 
   const handleClear = React.useCallback(() => {
-    if (!swAvailable) return;
+    if (!swReady) return;
     setClearing(true);
     navigator.serviceWorker.controller!.postMessage({ type: "CLEAR_CONTENT_CACHE" });
     setTimeout(() => {
@@ -104,7 +105,7 @@ export function DownloadsSettingsSection() {
         for (const nodes of Object.values(trees)) walk(nodes);
       }
     }, 800);
-  }, [swAvailable, refreshStats, trees, checkStatus]);
+  }, [swReady, refreshStats, trees, checkStatus]);
 
   const visibleTypes = React.useMemo<EngineType[]>(() => {
     if (!trees) return [];

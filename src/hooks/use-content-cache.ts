@@ -51,6 +51,10 @@ function swAvailable(): boolean {
 export function useContentCache() {
   const [states, setStates] = React.useState<Record<string, DownloadState>>({});
   const [progress, setProgress] = React.useState<Record<string, PrecacheProgress>>({});
+  // Reactive SW readiness: `navigator.serviceWorker.controller` is null until
+  // the worker activates and claims this client (cold PWA starts, post-deploy
+  // updates), and a render-time snapshot would stick on "unavailable" forever.
+  const [swReady, setSwReady] = React.useState(() => swAvailable());
 
   // Listen for SW → page messages
   React.useEffect(() => {
@@ -98,15 +102,26 @@ export function useContentCache() {
     };
 
     navigator.serviceWorker.addEventListener("message", handler);
-    // Re-check controller availability (the SW may take a moment to control)
-    const readyCheck = setTimeout(() => {
-      // Trigger a re-render so consumers can re-attempt checkStatus
-      setStates((prev) => ({ ...prev }));
-    }, 1500);
+    // The worker can finish activating after mount — flip readiness the
+    // moment it takes control, with a bounded re-poll in case the event
+    // was missed (slow precache install on cold starts).
+    setSwReady(swAvailable());
+    const onControl = () => setSwReady(true);
+    navigator.serviceWorker.addEventListener("controllerchange", onControl);
+    let checks = 0;
+    const readyPoll = window.setInterval(() => {
+      if (swAvailable()) {
+        setSwReady(true);
+        window.clearInterval(readyPoll);
+      } else if (++checks >= 10) {
+        window.clearInterval(readyPoll);
+      }
+    }, 1000);
 
     return () => {
       navigator.serviceWorker.removeEventListener("message", handler);
-      clearTimeout(readyCheck);
+      navigator.serviceWorker.removeEventListener("controllerchange", onControl);
+      window.clearInterval(readyPoll);
     };
   }, []);
 
@@ -157,5 +172,5 @@ export function useContentCache() {
     [progress]
   );
 
-  return { getState, getProgress, checkStatus, precache, remove, swReady: swAvailable() };
+  return { getState, getProgress, checkStatus, precache, remove, swReady };
 }
