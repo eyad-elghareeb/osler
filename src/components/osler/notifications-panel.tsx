@@ -1,5 +1,6 @@
 "use client";
 
+import * as React from "react";
 import { ArrowRight, Bell, CheckCheck, CheckCircle2, Clock, LifeBuoy, Megaphone, Sparkles, X } from "lucide-react";
 import {
   Dialog,
@@ -49,7 +50,13 @@ export function NotificationsPanel({
 }) {
   const { t, lang } = useI18n();
   const { navigate } = useOslerRouter();
-  const { items, markRead, markAllRead, dismiss } = useNotifications();
+  const { items, markRead, markAllRead, dismiss, reload } = useNotifications();
+
+  // The badge and the panel hold separate hook state — re-read the store on
+  // every open so the panel never shows a stale list.
+  React.useEffect(() => {
+    if (open) reload();
+  }, [open, reload]);
 
   const unread = items.filter((n) => !n.readAt).length;
 

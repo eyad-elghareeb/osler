@@ -23,6 +23,13 @@ export function useNotifications() {
   React.useEffect(() => {
     let live = true;
     startNotificationsSync();
+    const reload = () => {
+      listNotifications()
+        .then((v) => {
+          if (live) setItems(v);
+        })
+        .catch(() => {});
+    };
     listNotifications()
       .then((v) => {
         if (live) setItems(v);
@@ -31,17 +38,24 @@ export function useNotifications() {
       .finally(() => {
         if (live) setLoading(false);
       });
-    const reload = () => {
-      listNotifications()
-        .then((v) => {
-          if (live) setItems(v);
-        })
-        .catch(() => {});
-    };
     const off = subscribeNotifications(reload);
+    // The store can change without a notifications event: cloud-sync import
+    // lands notification keys via `osler-settings-changed`, and a second tab
+    // shares the same IndexedDB. Re-read on both, plus on focus/visible, so
+    // the badge can never stick on items the store no longer holds.
+    window.addEventListener("osler-settings-changed", reload);
+    const onFocus = () => reload();
+    window.addEventListener("focus", onFocus);
+    const onVis = () => {
+      if (document.visibilityState === "visible") reload();
+    };
+    document.addEventListener("visibilitychange", onVis);
     return () => {
       live = false;
       off();
+      window.removeEventListener("osler-settings-changed", reload);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVis);
     };
   }, []);
 
@@ -63,5 +77,13 @@ export function useNotifications() {
     void refreshNotifications();
   }, []);
 
-  return { items, unread, loading, markRead, markAllRead, dismiss, refresh };
+  /** Lightweight re-read of the store (no network) — for panel-open and other
+   *  moments that must reflect external store changes immediately. */
+  const reload = React.useCallback(() => {
+    listNotifications()
+      .then((v) => setItems(v))
+      .catch(() => {});
+  }, []);
+
+  return { items, unread, loading, markRead, markAllRead, dismiss, refresh, reload };
 }
