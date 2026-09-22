@@ -108,7 +108,10 @@ export function DownloadsSettingsSection() {
 
   const visibleTypes = React.useMemo<EngineType[]>(() => {
     if (!trees) return [];
-    const order: EngineType[] = ["quiz", "bank", "written", "flashcard", "osce", "library", "video"];
+    // No "video": videos stream online only, and precaching a video pack
+    // would store just the link list — a download button here would promise
+    // offline playback it cannot deliver.
+    const order: EngineType[] = ["quiz", "bank", "written", "flashcard", "osce", "library"];
     return order.filter((et) => (trees[et]?.length ?? 0) > 0);
   }, [trees]);
 

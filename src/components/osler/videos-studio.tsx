@@ -37,7 +37,7 @@ import {
   isVideoWatched,
   type VideoListItem,
 } from "@/lib/osler/videos";
-import { ENGINE_META, collectPackUrls, findNodeByUid, getCachedCategoryTree } from "@/lib/osler/content";
+import { ENGINE_META, findNodeByUid, getCachedCategoryTree } from "@/lib/osler/content";
 import { settings, videoWatch, videoProgress } from "@/lib/osler/storage";
 import { useVideoWatch } from "@/hooks/use-video-watch";
 import type { VideoResource, ContentTreeNode } from "@/lib/osler/types";
@@ -57,7 +57,6 @@ import { useShortcutListener } from "@/hooks/use-shortcuts";
 import { useI18n } from "./i18n-provider";
 import { HubSkeleton, EmptyState, ComingSoonState, PageHeader, SectionHeading, MetricBar } from "./ui-primitives";
 import { NavigationStack } from "./navigation-stack";
-import { ContentCacheButton } from "./content-cache-button";
 import {
   acquireWakeLock,
   releaseWakeLock,
@@ -442,9 +441,10 @@ export function VideosStudio({
     return <HubSkeleton statCount={0} cardCount={6} />;
   }
 
-  // Sort control + offline download for a folder level header. Per-pack
-  // content URLs come from the lib helper — branch nodes collect every
-  // leaf descendant. Content search lives in the global search bar, not here.
+  // Sort control for a folder level header. Videos stream online only — the
+  // pack JSON precache would only store links, never video bytes, so no
+  // offline download button here (it promised more than it could deliver).
+  // Content search lives in the global search bar, not here.
   const renderLevelActions = (node: ContentTreeNode) => (
     <div className="flex items-center gap-2 shrink-0">
       <DropdownMenu>
@@ -482,7 +482,6 @@ export function VideosStudio({
           ))}
         </DropdownMenuContent>
       </DropdownMenu>
-      <ContentCacheButton packId={node.uid} urls={collectPackUrls(node)} />
     </div>
   );
 
