@@ -274,13 +274,24 @@ async function snapshotPackUids(): Promise<Set<string> | null> {
   }
 }
 
-/** Fetch the admin-published announcements file. 404 / offline → []. */
+/** Fetch the admin-published announcements file. 404 / offline → []. A 404
+ *  means no broadcast was ever published, so the miss is negatively cached
+ *  briefly — otherwise every focus/visibility poll re-404s (and the browser
+ *  logs each one as a console error). */
+let announcementsMissingUntil = 0;
+const ANNOUNCEMENTS_MISSING_COOLDOWN_MS = 10 * 60 * 1000;
 export async function fetchAnnouncements(): Promise<Announcement[]> {  const apiUrl = resolvedApiUrl();
   if (!apiUrl || typeof fetch === "undefined") return [];
+  if (Date.now() < announcementsMissingUntil) return [];
   try {
     const rel = ANNOUNCEMENTS_R2_KEY.replace(/^content-files\//, "");
     const res = await fetch(`${apiUrl}/v1/content/${rel}`, { cache: "no-store" });
+    if (res.status === 404) {
+      announcementsMissingUntil = Date.now() + ANNOUNCEMENTS_MISSING_COOLDOWN_MS;
+      return [];
+    }
     if (!res.ok) return [];
+    announcementsMissingUntil = 0;
     const doc = (await res.json()) as { announcements?: unknown };
     if (!Array.isArray(doc.announcements)) return [];
     return (doc.announcements as Announcement[]).filter(
