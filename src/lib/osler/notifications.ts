@@ -12,8 +12,8 @@
  *   alert. The pack roster (manifest leaf uids) is diffed against the last
  *   snapshot instead: only genuinely new packs raise one alert, fixes to
  *   known packs stay silent. Snapshots are monotonic (union) and per-device.
- * - Ticket updates: `listMyTickets()` receipts are diffed against a snapshot;
- *   a status change or a fresh admin reply raises one alert per ticket.
+  * - Ticket updates: `listMyTickets()` receipts are diffed against a snapshot;
+  *   a status change or a fresh admin reply raises one alert per thread.
  * - Announcements: admins publish `content-files/notifications/
  *   announcements.json` through the existing R2 upload endpoint; students
  *   fetch it through the existing public `/v1/content/` endpoint.
@@ -24,7 +24,7 @@ import { currentContentVersion, onContentVersionChange } from "@/lib/osler/conte
 import { flattenTree, loadCategoryTree } from "@/lib/osler/content";
 import { loadArticleTree } from "@/lib/osler/articles";
 import { settings } from "@/lib/osler/storage";
-import { listMyTickets, type TicketStatus } from "@/lib/osler/support";
+import { groupTicketsIntoThreads, listMyTickets, ticketThreadId, type TicketStatus } from "@/lib/osler/support";
 import type { ContentTreeNode } from "@/lib/osler/types";
 
 export type NotificationKind = "content" | "ticket" | "announcement";
@@ -334,9 +334,13 @@ export async function refreshNotifications(): Promise<OslerNotification[]> {
     }
   } catch {}
 
-  // 2. Ticket updates — status moved or an admin reply landed.
+  // 2. Ticket updates — status moved or an admin reply landed. Alerts are
+  //    scoped per THREAD (follow-ups share the root's threadId): the admin
+  //    resolves/replies rows one by one, and per-row ids made every sibling
+  //    row re-alert the same conversation after the first alert was dismissed.
   try {
     const tickets = await listMyTickets();
+    const threads = new Map(groupTicketsIntoThreads(tickets).map((th) => [th.id, th]));
     const isFirstRun = Object.keys(meta.ticketSnap).length === 0;
     for (const ticket of tickets) {
       const prev = meta.ticketSnap[ticket.id];
@@ -353,17 +357,37 @@ export async function refreshNotifications(): Promise<OslerNotification[]> {
       const freshReply = !prev ? Boolean(ticket.reply) : Boolean(ticket.reply && ticket.reply !== prev.reply);
 
       if (statusMoved || freshReply) {
-        const threadId = (ticket.context as { threadId?: string } | undefined)?.threadId ?? ticket.id;
-        const notifId = `ticket-${ticket.id}-${ticket.status}-${(ticket.reply ?? "").length}`;
+        const threadId = ticketThreadId(ticket);
+        // Aggregate across the thread's rows: the most advanced status wins,
+        // the newest non-null reply wins, the subject comes from the root
+        // (with any "Re:" stripped). Sibling rows resolving with unchanged
+        // thread state collapse onto the same id, so dismissal sticks.
+        const thread = threads.get(threadId);
+        let aggStatus: TicketStatus = ticket.status;
+        let aggReply: string | null = ticket.reply ?? null;
+        let aggSubject = ticket.subject;
+        const rows = thread?.tickets;
+        if (thread && rows && rows.length > 0) {
+          const rank: Record<TicketStatus, number> = { open: 0, in_progress: 1, resolved: 2 };
+          aggStatus = rows.reduce<TicketStatus>((a, r) => (rank[r.status] > rank[a] ? r.status : a), "open");
+          for (let i = rows.length - 1; i >= 0; i--) {
+            if (rows[i].reply) {
+              aggReply = rows[i].reply ?? null;
+              break;
+            }
+          }
+          aggSubject = thread.subject;
+        }
+        const notifId = `ticket-${threadId}-${aggStatus}-${(aggReply ?? "").length}`;
 
         if (!meta.dismissedIds.includes(notifId)) {
           const pushed = await pushNotification({
             id: notifId,
             kind: "ticket",
             ticketId: ticket.id,
-            ticketStatus: ticket.status,
-            ticketSubject: ticket.subject,
-            ...(ticket.reply ? { body: ticket.reply, bodyAr: ticket.reply } : {}),
+            ticketStatus: aggStatus,
+            ticketSubject: aggSubject,
+            ...(aggReply ? { body: aggReply, bodyAr: aggReply } : {}),
             createdAt: Date.now(),
             link: { section: "support", threadId },
           });
