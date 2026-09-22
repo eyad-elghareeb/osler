@@ -37,7 +37,7 @@ export interface NotificationLink {
 }
 
 export interface OslerNotification {
-  /** Deterministic per event (content-<version>, ticket-<id>-<n>, ann-<id>). */
+  /** Deterministic per event (content-<version>, ticket-<threadId>-<status>-<replyLen>, ann-<id>). */
   id: string;
   kind: NotificationKind;
   /** Ticket id for ticket alerts (drives the thread deep-link). */
