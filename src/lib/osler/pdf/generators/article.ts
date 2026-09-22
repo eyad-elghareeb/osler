@@ -362,7 +362,11 @@ function renderRichParagraph(
 
   // Word space advance is measured once in the base body font — per-run
   // measurement made gaps visibly uneven between regular and bold words.
+  // The size must be set explicitly: without it every measurement and every
+  // drawn glyph inherits whatever size the previous block left active, so
+  // body text printed at heading/meta sizes depending on position.
   d.setFont(F.B, "normal");
+  d.setFontSize(px);
   const spaceW = Math.max(d.getTextWidth(" "), px * 0.09);
 
   type Tok = { t: string; font: string; style: string; color: RGB; w: number };
@@ -400,6 +404,7 @@ function renderRichParagraph(
           toks.push({ t: " ", font, style: styl, color: rc, w: spaceW });
         } else {
           d.setFont(font, styl);
+          d.setFontSize(px);
           toks.push({ t: wd, font, style: styl, color: rc, w: d.getTextWidth(wd) });
         }
       }
@@ -420,6 +425,7 @@ function renderRichParagraph(
     let tx = doc.colX + off;
     for (const tok of line) {
       d.setFont(tok.font, tok.style);
+      d.setFontSize(px);
       d.setTextColor(...tok.color);
       d.text(tok.t, tx, doc.y);
       tx += tok.w;
