@@ -23,7 +23,7 @@ import { type PdfExportOptions } from "@/components/osler/pdf-export-dialog";
 import { PdfExportDialog } from "@/components/osler/lazy-tools";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useOslerSession } from "@/lib/osler/session-context";
-import { RECENT_SESSION_PREVIEW_COUNT, TestMode, SessionData, PackEntry, formatTime, formatMs } from "./shared";
+import { RECENT_SESSION_PREVIEW_COUNT, TestMode, SessionData, PackEntry, formatTime, formatMs, remapSessionIndexMaps } from "./shared";
 
 
 
@@ -627,12 +627,7 @@ export function TrackerTab({
           setSessionError(t("qbank.review.noQuestions"));
           return;
         }
-        const savedAnswers: Record<number, number> = {};
-        const savedRevealed: Record<number, boolean> = {};
-        const savedFlagged: Record<number, boolean> = {};
-        for (const [k, v] of Object.entries(s.answers)) savedAnswers[+k] = v;
-        for (const [k, v] of Object.entries(s.revealed)) savedRevealed[+k] = v;
-        for (const [k, v] of Object.entries(s.flagged)) savedFlagged[+k] = v;
+        const remapped = remapSessionIndexMaps(s, pool);
         onStartCustomSession(pool, {
           title: s.packTitle,
           engine: s.engine,
@@ -640,13 +635,13 @@ export function TrackerTab({
           isReview: true,
           savedDrafts: s.writtenDrafts,
           savedRubricState: s.rubricState,
-          savedAnswers,
-          savedRevealed,
-          savedFlagged,
+          savedAnswers: remapped.answers,
+          savedRevealed: remapped.revealed,
+          savedFlagged: remapped.flagged,
           savedRatings: s.ratings,
           savedQuestionTimes: s.questionTimes,
           // Session-bound highlights replay with the session they belong to.
-          savedHighlights: s.highlights,
+          savedHighlights: remapped.highlights,
         });
       } finally {
         setBusy(null);

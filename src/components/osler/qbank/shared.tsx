@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { ClipboardCheck, Check, Pause, Sparkles, BookOpen, PenTool, Activity, Keyboard, Layers, Video as VideoIcon } from "lucide-react";
-import { contentToQuestions as poolContentToQuestions, countQuestions as poolCountQuestions, buildQuestionPool, type OnlyMode } from "@/lib/osler/qbank-pool";
+import { contentToQuestions as poolContentToQuestions, countQuestions as poolCountQuestions, buildQuestionPool, type OnlyMode, type PoolQuestion } from "@/lib/osler/qbank-pool";
 import type { AnyContent, ContentImage, EngineType, ContentTreeNode } from "@/lib/osler/types";
 import { sessions, type SavedSession, type WrittenDraft, type HighlightItem } from "@/lib/osler/storage";
 import { renderRichText, resolveContentAsset } from "@/lib/osler/richtext";
@@ -413,6 +413,78 @@ export async function archiveDisplacedActive() {
       saveSession(active);
     }
   } catch {} // Non-fatal — the session still starts regardless.
+}
+
+/**
+ * Remap a saved session's index-keyed maps (answers / revealed / flagged /
+ * highlights) onto a freshly rebuilt pool via question ids.
+ *
+ * Saved sessions persist answers by position, but the review pool is rebuilt
+ * from the CURRENT content filtered by `questionRefs`. When a question was
+ * edited out / deleted after the session, positional copying shifts every
+ * later answer onto the wrong question. Resolving old-index → qid (via
+ * `questionRefs`) → new-index keeps surviving answers pinned to their
+ * question on every device. Deleted questions are dropped.
+ *
+ * Legacy sessions without `questionRefs` fall back to positional copying.
+ */
+export function remapSessionIndexMaps(
+  s: SavedSession,
+  pool: Pick<PoolQuestion, "id">[],
+): {
+  answers: Record<number, number>;
+  revealed: Record<number, boolean>;
+  flagged: Record<number, boolean>;
+  highlights: Record<number, HighlightItem[]> | undefined;
+} {
+  const refs = s.questionRefs ?? [];
+  const answers: Record<number, number> = {};
+  const revealed: Record<number, boolean> = {};
+  const flagged: Record<number, boolean> = {};
+  let highlights: Record<number, HighlightItem[]> | undefined;
+  if (refs.length === 0) {
+    for (const [k, v] of Object.entries(s.answers ?? {})) {
+      const idx = +k;
+      if (Number.isInteger(idx) && idx >= 0 && idx < pool.length) answers[idx] = v;
+    }
+    for (const [k, v] of Object.entries(s.revealed ?? {})) {
+      const idx = +k;
+      if (Number.isInteger(idx) && idx >= 0 && idx < pool.length) revealed[idx] = v;
+    }
+    for (const [k, v] of Object.entries(s.flagged ?? {})) {
+      const idx = +k;
+      if (Number.isInteger(idx) && idx >= 0 && idx < pool.length) flagged[idx] = v;
+    }
+    return { answers, revealed, flagged, highlights: s.highlights };
+  }
+  const newIndexById = new Map<string, number>();
+  pool.forEach((q, i) => {
+    if (!newIndexById.has(q.id)) newIndexById.set(q.id, i);
+  });
+  for (const [k, v] of Object.entries(s.answers ?? {})) {
+    const qid = refs[+k]?.id;
+    const next = qid != null ? newIndexById.get(qid) : undefined;
+    if (next !== undefined) answers[next] = v;
+  }
+  for (const [k, v] of Object.entries(s.revealed ?? {})) {
+    const qid = refs[+k]?.id;
+    const next = qid != null ? newIndexById.get(qid) : undefined;
+    if (next !== undefined) revealed[next] = v;
+  }
+  for (const [k, v] of Object.entries(s.flagged ?? {})) {
+    const qid = refs[+k]?.id;
+    const next = qid != null ? newIndexById.get(qid) : undefined;
+    if (next !== undefined) flagged[next] = v;
+  }
+  if (s.highlights) {
+    highlights = {};
+    for (const [k, v] of Object.entries(s.highlights)) {
+      const qid = refs[+k]?.id;
+      const next = qid != null ? newIndexById.get(qid) : undefined;
+      if (next !== undefined) highlights[next] = v;
+    }
+  }
+  return { answers, revealed, flagged, highlights };
 }
 
 export function saveSession(s: SessionData) {

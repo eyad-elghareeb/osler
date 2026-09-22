@@ -36,7 +36,7 @@ import { useQuestionStats } from "@/hooks/use-question-stats";
 import { HomeView } from "./qbank/home-view";
 import { ResultsView } from "./qbank/results-view";
 import { QuizView } from "./qbank/quiz-view";
-import { nodeFromPack, QuizMode, TestMode, HomeTab, SessionData, SessionQuestion, contentToQuestions, archiveDisplacedActive, saveSession, getLastFolderUid } from "./qbank/shared";
+import { nodeFromPack, QuizMode, TestMode, HomeTab, SessionData, SessionQuestion, contentToQuestions, archiveDisplacedActive, saveSession, getLastFolderUid, remapSessionIndexMaps } from "./qbank/shared";
 
 
 interface QBankStudioProps {
@@ -603,19 +603,14 @@ export function QBankStudio({
           meta.isReview = true;
           meta.savedDrafts = s.writtenDrafts;
           meta.savedRubricState = s.rubricState;
-          const savedAnswers: Record<number, number> = {};
-          const savedRevealed: Record<number, boolean> = {};
-          const savedFlagged: Record<number, boolean> = {};
-          for (const [k, v] of Object.entries(s.answers)) savedAnswers[+k] = v;
-          for (const [k, v] of Object.entries(s.revealed)) savedRevealed[+k] = v;
-          for (const [k, v] of Object.entries(s.flagged)) savedFlagged[+k] = v;
-          meta.savedAnswers = savedAnswers;
-          meta.savedRevealed = savedRevealed;
-          meta.savedFlagged = savedFlagged;
+          const remapped = remapSessionIndexMaps(s, finalPool);
+          meta.savedAnswers = remapped.answers;
+          meta.savedRevealed = remapped.revealed;
+          meta.savedFlagged = remapped.flagged;
           meta.savedRatings = s.ratings;
           meta.savedQuestionTimes = s.questionTimes;
           // Session-bound highlights replay with the session they belong to.
-          meta.savedHighlights = s.highlights;
+          meta.savedHighlights = remapped.highlights;
         } else {
           meta.onlyMode = "wrong";
           meta.savedDrafts = s.writtenDrafts;
