@@ -400,6 +400,22 @@ export async function refreshNotifications(): Promise<OslerNotification[]> {
 
   if (changed) {
     try {
+      // Merge with the freshly stored meta instead of blindly overwriting:
+      // this refresh held `meta` across slow async work (manifest/ticket/
+      // announcement fetches), and a concurrent dismissNotification() writes
+      // dismissedIds into the store in between. A stale writeMeta would wipe
+      // those ids and the next poll would re-push the same deterministic
+      // notification — the "dismissed notifications reappear" bug.
+      const stored = await readMeta();
+      const union = (a: string[], b: string[]): string[] => [...new Set([...a, ...b])].slice(-200);
+      meta.dismissedIds = union(stored.dismissedIds, meta.dismissedIds);
+      meta.seenAnnouncementIds = union(stored.seenAnnouncementIds, meta.seenAnnouncementIds);
+      // ticketSnap: this refresh just derived its entries from live tickets,
+      // so local wins per ticket; keep stored entries for tickets absent here.
+      for (const [id, snap] of Object.entries(stored.ticketSnap)) {
+        if (!meta.ticketSnap[id]) meta.ticketSnap[id] = snap;
+      }
+      meta.lastContentVersion ??= stored.lastContentVersion;
       await writeMeta(meta);
     } catch {}
   }

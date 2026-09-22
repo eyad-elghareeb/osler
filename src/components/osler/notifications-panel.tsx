@@ -74,7 +74,9 @@ export function NotificationsPanel({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md max-h-[85dvh] flex flex-col p-0 overflow-hidden">
-        <DialogHeader className="px-4 pt-4 pb-2 text-start">
+        {/* pe-12 clears the DialogContent close button (absolute top-4 end-4)
+            so "Mark all read" never slides underneath it. */}
+        <DialogHeader className="px-4 pt-4 pb-2 pe-12 text-start">
           <div className="flex items-center gap-2">
             <span className="size-8 rounded-lg bg-primary-soft border border-primary/20 flex items-center justify-center shrink-0">
               <Bell className="size-4 text-primary" />
