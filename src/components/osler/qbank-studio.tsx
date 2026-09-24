@@ -192,7 +192,6 @@ export function QBankStudio({
   // session.questionTimes and passed through to storage.recordAnswer for the
   // analytics layer.
   const qTimersRef = React.useRef<Record<number, { start: number; pausedMs: number; idleMs: number }>>({});
-  const pauseStartRef = React.useRef<number | null>(null);
   // Gaps longer than this with zero pointer/key input don't count toward
   // "active" study time — only the first minute of each gap does, so normal
   // quiet thinking still accrues but an abandoned tab doesn't.
@@ -212,6 +211,12 @@ export function QBankStudio({
   React.useEffect(() => {
     const markActivity = () => {
       const now = Date.now();
+      // Input can't happen while paused — the resume click only re-baselines,
+      // so the pause it just ended is never also charged as idle time.
+      if (sessionRef.current?.examPaused) {
+        lastActivityRef.current = now;
+        return;
+      }
       const gapStart = lastActivityRef.current;
       const gap = now - gapStart;
       if (gap > IDLE_GAP_MS) {
@@ -229,35 +234,13 @@ export function QBankStudio({
     };
   }, []);
 
-  // Track pause intervals so paused time never counts toward a question.
-  React.useEffect(() => {
-    if (!session) return;
-    if (session.examPaused) {
-      pauseStartRef.current = Date.now();
-    } else if (pauseStartRef.current != null) {
-      const paused = Date.now() - pauseStartRef.current;
-      const pauseStart = pauseStartRef.current;
-      pauseStartRef.current = null;
-      // Credit the pause to every timer that already existed when it began,
-      // so navigating while paused never misattributes the paused interval to
-      // a question that was opened afterwards.
-      for (const timer of Object.values(qTimersRef.current)) {
-        if (timer.start <= pauseStart) timer.pausedMs += paused;
-      }
-      // Advance the timed-exam deadline by the paused interval too, so the
-      // stored absolute expiry keeps matching the live countdown.
-      if (session.timeEndsAt != null) {
-        setSession((s) =>
-          s && s.timeEndsAt != null ? { ...s, timeEndsAt: s.timeEndsAt + paused } : s
-        );
-      }
-    }
-  }, [session?.examPaused]);
-
   const getQuestionTimeMs = (idx: number): number | undefined => {
     const timer = qTimersRef.current[idx];
     if (!timer) return undefined;
-    const elapsed = Date.now() - timer.start - timer.pausedMs;
+    // Paused stretches and unattended gaps are not reading time. The idle
+    // credit keeps the first minute of a quiet stretch (see above), so normal
+    // thinking still accrues while an abandoned tab doesn't.
+    const elapsed = Date.now() - timer.start - timer.pausedMs - timer.idleMs;
     return elapsed > 0 ? Math.round(elapsed) : undefined;
   };
 
@@ -277,6 +260,49 @@ export function QBankStudio({
   const autoSaveTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const sessionRef = React.useRef(session);
   sessionRef.current = session;
+
+  // ── Pause bookkeeping — one writer, one place ───────────────────────
+  // Pausing stamps the pause instant onto the session (persisted, so a hard
+  // refresh mid-pause keeps the frozen countdown and still credits the pause
+  // back). Resuming credits that stretch to every question timer it
+  // overlapped, to the session's pause total, and to the timed-exam deadline —
+  // so the countdown, the elapsed clock, per-question pacing, and the reported
+  // durations all agree. Nothing else may touch these three fields.
+  const setExamPaused = React.useCallback((paused: boolean) => {
+    const s = sessionRef.current;
+    if (!s || s.isReview) return;
+    const now = Date.now();
+    if (paused) {
+      setSession((cur) =>
+        cur && !cur.examPaused
+          ? { ...cur, examPaused: true, pauseStartedAt: cur.pauseStartedAt ?? now }
+          : cur
+      );
+      return;
+    }
+    if (!s.examPaused) return;
+    const start = s.pauseStartedAt ?? null;
+    const pausedFor = start != null ? Math.max(0, now - start) : 0;
+    // Credit only the overlap: navigating while paused must never misattribute
+    // a paused stretch to a question that was opened afterwards.
+    for (const timer of Object.values(qTimersRef.current)) {
+      const overlap = start != null ? now - Math.max(start, timer.start) : 0;
+      if (overlap > 0) timer.pausedMs += overlap;
+    }
+    // A pause is not an idle gap — the resume click must not double-charge it.
+    lastActivityRef.current = now;
+    setSession((cur) =>
+      cur
+        ? {
+            ...cur,
+            examPaused: false,
+            pauseStartedAt: undefined,
+            pausedMs: (cur.pausedMs ?? 0) + pausedFor,
+            timeEndsAt: cur.timeEndsAt != null ? cur.timeEndsAt + pausedFor : undefined,
+          }
+        : cur
+    );
+  }, []);
 
   // Track whether this component instance has ever owned a live session.
   // The auto-save effect must NOT clear the active record on initial mount
@@ -431,7 +457,14 @@ export function QBankStudio({
       // navigate away again the auto-pop SHOULD fire (they didn't dismiss
       // it this time, they just left mid-quiz).
       clearSessionDismissed(candidate.sessionId);
-      setSession(candidate);
+      // A session saved mid-pause (or by a build that didn't stamp the pause
+      // instant) resumes running: heal the stamp so the pause is credited from
+      // here on instead of being silently folded into study time.
+      setSession(
+        candidate.examPaused && candidate.pauseStartedAt == null
+          ? { ...candidate, pauseStartedAt: Date.now() }
+          : candidate
+      );
       setTestMode(candidate.mode);
       setMode("quiz");
       precacheSessionPack(candidate.itemId, candidate.engine);
@@ -515,6 +548,7 @@ export function QBankStudio({
         examTimeRemaining: totalTime,
         timeEndsAt: (meta.mode ?? testMode) === "timed" ? Date.now() + totalTime * 1000 : undefined,
         examPaused: false,
+        pausedMs: 0,
         sessionId,
         writtenDrafts: meta.savedDrafts ?? {},
         rubricState: meta.savedRubricState ?? {},
@@ -753,6 +787,7 @@ export function QBankStudio({
         examTimeRemaining: totalTime,
         timeEndsAt: sessionMode === "timed" ? Date.now() + totalTime * 1000 : undefined,
         examPaused: false,
+        pausedMs: 0,
         sessionId,
         writtenDrafts: {},
         rubricState: {},
@@ -858,9 +893,17 @@ export function QBankStudio({
   const endSession = React.useCallback(() => {
     setSession((s) => {
       if (!s) return s;
+      const now = Date.now();
+      // A test finished from behind the pause overlay (keyboard end-test)
+      // banks the in-flight pause and unpauses — a finished session must never
+      // come back paused.
+      const pauseTail = s.examPaused && s.pauseStartedAt != null ? Math.max(0, now - s.pauseStartedAt) : 0;
       const completed = {
         ...s,
-        completedAt: Date.now(),
+        completedAt: now,
+        examPaused: false,
+        pauseStartedAt: undefined,
+        pausedMs: (s.pausedMs ?? 0) + pauseTail,
         // Timed exams keep every answer hidden during the attempt. Once the
         // session is finished, the summary and read-only review may reveal it.
         revealed: s.mode === "timed"
@@ -1285,10 +1328,7 @@ export function QBankStudio({
               }
             }
           }}
-          onTogglePause={() => {
-            if (session.isReview) return;
-            setSession((s) => (s ? { ...s, examPaused: !s.examPaused } : s));
-          }}
+          onTogglePause={() => setExamPaused(!session.examPaused)}
           onTimeUp={endSession}
           onPrev={() =>
             setSession((s) =>

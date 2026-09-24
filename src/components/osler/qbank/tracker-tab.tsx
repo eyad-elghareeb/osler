@@ -23,7 +23,7 @@ import { type PdfExportOptions } from "@/components/osler/pdf-export-dialog";
 import { PdfExportDialog } from "@/components/osler/lazy-tools";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useOslerSession } from "@/lib/osler/session-context";
-import { RECENT_SESSION_PREVIEW_COUNT, TestMode, SessionData, PackEntry, formatTime, formatMs, remapSessionIndexMaps } from "./shared";
+import { RECENT_SESSION_PREVIEW_COUNT, TestMode, SessionData, PackEntry, formatTime, formatMs, sessionDurationSec, remapSessionIndexMaps } from "./shared";
 
 
 
@@ -679,7 +679,7 @@ export function TrackerTab({
   const handleExportSession = React.useCallback(
     async (s: SavedSession, opts: PdfExportOptions) => {
       try {
-        const totalTimeSec = Math.floor(((s.completedAt ?? Date.now()) - s.startedAt) / 1000);
+        const totalTimeSec = sessionDurationSec(s);
         const avgTimeSec = s.answeredCount ? Math.round(totalTimeSec / s.answeredCount) : 0;
         const pct = s.totalQuestions ? Math.round((s.correctCount / s.totalQuestions) * 100) : 0;
         const pool = await buildPoolForSession(s, false);
@@ -969,7 +969,7 @@ export function TrackerTab({
             {recentSessions.map((s) => {
               const total = s.totalQuestions;
               const pct = total ? Math.round((s.correctCount / total) * 100) : 0;
-              const durationSec = Math.floor(((s.completedAt ?? Date.now()) - s.startedAt) / 1000);
+              const durationSec = sessionDurationSec(s);
               return (
                 <div key={s.id} className="osler-card--default flex items-center gap-4">
                   <div

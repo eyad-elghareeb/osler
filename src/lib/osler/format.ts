@@ -22,3 +22,17 @@ export function formatMs(ms: number): string {
   const s = total % 60;
   return m > 0 ? `${m}m ${s}s` : `${s}s`;
 }
+
+/**
+ * Wall-clock length of a session in seconds, excluding paused stretches.
+ * Completed sessions carry their accumulated pause total (`pausedMs`), so a
+ * long pause never inflates reported study time. Sessions saved before pause
+ * accounting existed simply have no `pausedMs` and read as before.
+ */
+export function sessionDurationSec(
+  s: { startedAt?: number; completedAt?: number; pausedMs?: number },
+  now = Date.now(),
+): number {
+  const elapsed = (s.completedAt ?? now) - (s.startedAt ?? 0) - (s.pausedMs ?? 0);
+  return Math.max(0, Math.floor(elapsed / 1000));
+}

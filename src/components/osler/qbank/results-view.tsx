@@ -15,7 +15,7 @@ import { type PdfExportOptions } from "@/components/osler/pdf-export-dialog";
 import { PdfExportDialog } from "@/components/osler/lazy-tools";
 import { MetricBar, PageHeader, SectionHeading } from "@/components/osler/ui-primitives";
 import { SparkTrend } from "@/components/osler/analytics-spark";
-import { choiceLetter, SessionData, SummaryRow, formatTime, formatMs } from "./shared";
+import { choiceLetter, SessionData, SummaryRow, formatTime, formatMs, sessionDurationSec } from "./shared";
 import {
   difficultyBreakdown,
   pacingData,
@@ -172,9 +172,7 @@ export function ResultsView({
   const incorrectCount = answeredCount - correctCount;
   const flaggedCount = Object.values(session.flagged).filter(Boolean).length;
   const pct = total ? Math.round((totalCorrect / total) * 100) : 0;
-  const totalTimeSec = Math.floor(
-    ((session.completedAt ?? Date.now()) - session.startedAt) / 1000
-  );
+  const totalTimeSec = sessionDurationSec(session);
   const avgTimeSec = answeredCount ? Math.round(totalTimeSec / answeredCount) : 0;
   const percentile = Math.min(99, Math.max(1, Math.round(pct * 0.9 + 5)));
 

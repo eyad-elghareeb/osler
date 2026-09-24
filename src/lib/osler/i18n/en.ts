@@ -393,6 +393,7 @@ export const en = {
     "qbank.session.tutorMode": "Tutor mode",
     "qbank.session.timedMode": "Timed mode",
     "qbank.session.timeRemaining": "Time remaining",
+    "qbank.session.elapsed": "Elapsed",
     "qbank.session.pause": "Pause",
     "qbank.session.resume": "Resume",
     "qbank.session.strikethrough": "Eliminate",

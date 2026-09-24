@@ -26,7 +26,7 @@ import { gradeWithAI, createManualEvaluation } from "@/lib/osler/grading";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { ToolButton, SwipeableSheetContent } from "@/components/osler/ui-primitives";
 import type { StringKey } from "@/lib/osler/i18n";
-import { choiceLetter, matchSingleChordBinding, questionAssetBase, renderQuestionText, imageListOf, ContentImageFigure, TestMode, SessionData, SessionQuestion, SessionToolRow, formatTime, formatMs } from "./shared";
+import { choiceLetter, matchSingleChordBinding, questionAssetBase, renderQuestionText, imageListOf, ContentImageFigure, SessionData, SessionQuestion, SessionToolRow, formatTime, formatMs } from "./shared";
 import { QuestionNavigatorSheet } from "./navigator-sheet";
 import { ExplanationCard } from "./explanation-card";
 import { dirForContent } from "@/lib/osler/i18n";
@@ -109,60 +109,66 @@ import { FolderTreeNav } from "@/components/osler/folder-tree-nav";
 
 
 
-// Isolated, self-ticking timer. Owns its own 1s interval so the rest of the
+// Isolated, self-ticking timer. Owns its own interval so the rest of the
 // QuizView (notably the highlighter's DOM/selection) never re-renders per tick.
 // Render it with a `key` tied to the session start so a fresh session resets it.
-function QBankTimer({
-  mode,
-  startedAt,
-  timeEndsAt,
-  onExpire,
-}: {
-  mode: TestMode;
-  startedAt: number;
-  timeEndsAt?: number;
-  onExpire: () => void;
-}) {
+// Pause-aware: while the session is paused the clock is pinned to the pause
+// instant, so a paused exam never loses time — and can never expire behind the
+// pause overlay.
+function QBankTimer({ session, onExpire }: { session: SessionData; onExpire: () => void }) {
+  const { t } = useI18n();
+  const timed = session.mode === "timed" && session.timeEndsAt != null;
+  const paused = !!session.examPaused;
   const [now, setNow] = React.useState(() => Date.now());
-  const [remaining, setRemaining] = React.useState(() =>
-    timeEndsAt != null ? Math.max(0, Math.ceil((timeEndsAt - Date.now()) / 1000)) : 0
-  );
   const onExpireRef = React.useRef(onExpire);
   onExpireRef.current = onExpire;
   const firedRef = React.useRef(false);
 
-  // 1s tick — drives the tutor-mode elapsed clock.
-  React.useEffect(() => {
+  // The single tick source for both clocks. Pinning `now` to the pause instant
+  // freezes them; useLayoutEffect (not useEffect) so the resume frame re-syncs
+  // the wall clock BEFORE paint — otherwise the countdown would flash the
+  // un-credited remainder for one frame.
+  React.useLayoutEffect(() => {
+    if (paused) {
+      setNow(session.pauseStartedAt ?? Date.now());
+      return;
+    }
+    setNow(Date.now());
     const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, []);
-
-  // Timed countdown — derived from the absolute wall-clock expiry stored on
-  // the session, so refresh/resume and pause handling stay in the studio.
-  React.useEffect(() => {
-    if (mode !== "timed" || timeEndsAt == null) return;
-    const tick = () => {
-      const r = Math.max(0, Math.ceil((timeEndsAt - Date.now()) / 1000));
-      setRemaining(r);
-      if (r <= 0 && !firedRef.current) {
-        firedRef.current = true;
-        onExpireRef.current();
-      }
+    // Background tabs throttle timers — resync the wall clock the moment the
+    // tab is visible again so a hidden tab can't stall an exam countdown.
+    const resync = () => { if (!document.hidden) setNow(Date.now()); };
+    document.addEventListener("visibilitychange", resync);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", resync);
     };
-    tick();
-    const id = setInterval(tick, 1000);
-    return () => clearInterval(id);
-  }, [mode, timeEndsAt]);
+  }, [paused, session.pauseStartedAt]);
 
-  const display =
-    mode === "timed" ? remaining : Math.floor((now - startedAt) / 1000);
-  const danger = mode === "timed" && remaining < 300;
+  const remaining = session.timeEndsAt != null
+    ? Math.max(0, Math.ceil((session.timeEndsAt - now) / 1000))
+    : 0;
+
+  // Expiry is derived from the live clock and gated on "running", so the
+  // countdown can never end an exam it isn't counting down.
+  React.useEffect(() => {
+    if (paused || !timed || remaining > 0 || firedRef.current) return;
+    firedRef.current = true;
+    onExpireRef.current();
+  }, [paused, timed, remaining]);
+
+  const display = timed ? remaining : Math.floor((now - session.startedAt - (session.pausedMs ?? 0)) / 1000);
+  const danger = timed && remaining < 300;
+  const label = timed ? t("qbank.session.timeRemaining") : t("qbank.session.elapsed");
 
   return (
     <div
+      role="timer"
+      aria-label={`${label}: ${formatTime(display)}`}
       className={cn(
         "flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-sm font-mono tabular-nums",
-        danger ? "bg-destructive text-destructive-foreground" : "bg-primary-foreground/15"
+        danger ? "bg-destructive text-destructive-foreground" : "bg-primary-foreground/15",
+        paused && "opacity-60"
       )}
     >
       <Clock className="size-3.5" />
@@ -508,6 +514,12 @@ export function QuizView({
 
   const goNext = React.useCallback(() => { onNext(); }, [onNext]);
   const goPrev = React.useCallback(() => { onPrev(); }, [onPrev]);
+  // Pause/resume is the hinge of the whole session clock — always give it a
+  // tap haptic (button and Space shortcut share this one entry point).
+  const togglePause = React.useCallback(() => {
+    haptic("light");
+    onTogglePause();
+  }, [onTogglePause]);
 
   // Horizontal swipe-to-tab — mobile 2-page (split) mode only. Lets the
   // user swipe sideways between the "Question" and "Explanation" tabs
@@ -1223,6 +1235,13 @@ export function QuizView({
         else if (actionId === "qbank.shortcutsHelp") { e.preventDefault(); setShowShortcuts((s) => !s); }
         return;
       }
+      // A paused session is a modal state — the overlay owns the screen, so
+      // nothing behind it may change. Only the pause toggle (and help) answer.
+      if (isPausedOrLocked) {
+        if (actionId === "qbank.pause") { e.preventDefault(); togglePause(); }
+        else if (actionId === "qbank.shortcutsHelp") { e.preventDefault(); setShowShortcuts((s) => !s); }
+        return;
+      }
       // Plain Enter always submits — the standard form convention, even if the
       // configured submit binding is a modifier chord.
       if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.altKey && !submitted && !isExamMode) {
@@ -1235,6 +1254,7 @@ export function QuizView({
       switch (actionId) {
         case "qbank.prev": e.preventDefault(); goPrev(); break;
         case "qbank.next": e.preventDefault(); goNext(); break;
+        case "qbank.pause": e.preventDefault(); togglePause(); break;
         case "qbank.flag": e.preventDefault(); onToggleFlag(); break;
         case "qbank.submit":
           if (!isExamMode && !submitted && (isMCQ ? selected !== undefined : true)) {
@@ -1267,7 +1287,7 @@ export function QuizView({
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [q, isMCQ, submitted, selected, isExamMode, onToggleFlag, goPrev, goNext, onSelect, onSubmit, onToggleAiAssistant, onToggleNotes, onNewNote, onToggleQuizSettings, setTool, readonly, bindings]);
+  }, [q, isMCQ, submitted, selected, isExamMode, isPausedOrLocked, togglePause, onToggleFlag, goPrev, goNext, onSelect, onSubmit, onToggleAiAssistant, onToggleNotes, onNewNote, onToggleQuizSettings, setTool, readonly, bindings]);
 
   const currentHighlights = session.highlights?.[session.current] ?? [];
   const strikethroughs = session.strikethroughs[session.current] ?? [];
@@ -1427,15 +1447,10 @@ export function QuizView({
 
         {!readonly && (
           <div className="flex items-center gap-1">
-            <QBankTimer
-              key={session.startedAt}
-              mode={session.mode}
-              startedAt={session.startedAt}
-              timeEndsAt={session.timeEndsAt}
-              onExpire={onTimeUp}
-            />
+            <QBankTimer key={session.startedAt} session={session} onExpire={onTimeUp} />
             <button
-              onClick={onTogglePause}
+              onClick={togglePause}
+              aria-pressed={isPausedOrLocked}
               className="size-7 rounded-lg bg-primary-foreground/15 hover:bg-primary-foreground/25 flex items-center justify-center transition-colors shrink-0"
               title={isPausedOrLocked ? t("qbank.session.resume") : t("qbank.session.pause")}
               aria-label={isPausedOrLocked ? t("qbank.session.resume") : t("qbank.session.pause")}
@@ -1544,14 +1559,25 @@ export function QuizView({
                     <Pause className="size-7 text-warning" />
                   </div>
                   <h3 className="text-xl font-semibold text-foreground">{t("qbank.home.testPaused")}</h3>
-                  <p className="text-sm text-muted-foreground mt-2 mb-6">
+                  <p className="text-sm text-muted-foreground mt-2">
                     {t("qbank.home.testPausedDesc")}
                   </p>
-                  <div className="flex flex-col sm:flex-row gap-2 sm:justify-center">
-                    <Button onClick={onTogglePause} variant="default" className="rounded-xl">
+                  {/* The pause overlay covers the header, so repeat the frozen
+                      countdown here — the clock the exam will resume from. */}
+                  {isExamMode && session.timeEndsAt != null && (
+                    <div className="mt-4 mb-6 inline-flex items-center gap-2 rounded-lg bg-warning/15 border border-warning/30 px-3 py-1.5 text-warning">
+                      <Clock className="size-4 shrink-0" />
+                      <span className="text-base font-semibold tabular-nums">
+                        {formatTime(Math.max(0, Math.ceil((session.timeEndsAt - (session.pauseStartedAt ?? Date.now())) / 1000)))}
+                      </span>
+                      <span className="text-xs">{t("qbank.session.timeRemaining")}</span>
+                    </div>
+                  )}
+                  <div className={cn("flex flex-col sm:flex-row gap-2 sm:justify-center", !isExamMode && "mt-6")}>
+                    <Button onClick={togglePause} variant="default" className="rounded-xl">
                       <Play className="size-4 me-2" /> {t("qbank.home.resumeTest")}
                     </Button>
-                    <Button onClick={onSaveAndExit} variant="outline" className="rounded-xl">
+                    <Button onClick={() => { haptic("warning"); onSaveAndExit(); }} variant="outline" className="rounded-xl">
                       <LogOut className="size-4 me-2" /> {t("qbank.home.saveAndExit")}
                     </Button>
                   </div>

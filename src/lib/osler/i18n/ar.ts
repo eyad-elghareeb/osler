@@ -394,6 +394,7 @@ export const ar = {
     "qbank.session.tutorMode": "وضع المعلم",
     "qbank.session.timedMode": "وضع موقوت",
     "qbank.session.timeRemaining": "الوقت المتبقي",
+    "qbank.session.elapsed": "الوقت المنقضي",
     "qbank.session.pause": "إيقاف مؤقت",
     "qbank.session.resume": "استئناف",
     "qbank.session.strikethrough": "شطب",

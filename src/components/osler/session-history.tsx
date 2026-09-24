@@ -47,7 +47,7 @@ import { TrackerTree, type TrackerTreeNode } from "./tracker-tree";
 import { useI18n } from "./i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { toast } from "@/hooks/use-toast";
-import { formatTime } from "@/lib/osler/format";
+import { formatTime, sessionDurationSec } from "@/lib/osler/format";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -321,7 +321,7 @@ export function SessionHistoryView() {
     async (s: SavedSession, opts: PdfExportOptions) => {
       setPdfBusy(s.id);
       try {
-        const totalTimeSec = Math.floor(((s.completedAt ?? Date.now()) - s.startedAt) / 1000);
+        const totalTimeSec = sessionDurationSec(s);
         const avgTimeSec = s.answeredCount ? Math.round(totalTimeSec / s.answeredCount) : 0;
         const pct = s.totalQuestions ? Math.round((s.correctCount / s.totalQuestions) * 100) : 0;
         const pool = await buildPoolForSession(s, false);
@@ -610,7 +610,7 @@ function SessionRow({
   const { t } = useI18n();
   const total = s.totalQuestions;
   const pct = total ? Math.round((s.correctCount / total) * 100) : 0;
-  const durationSec = Math.floor(((s.completedAt ?? Date.now()) - s.startedAt) / 1000);
+  const durationSec = sessionDurationSec(s);
   return (
     <div className="osler-card--default flex items-center gap-4">
       <div

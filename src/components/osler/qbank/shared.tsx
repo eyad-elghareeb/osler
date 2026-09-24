@@ -222,6 +222,13 @@ export interface SessionData {
   completedAt?: number;
   examTimeRemaining: number;
   examPaused: boolean;
+  /** Wall-clock instant the current pause began (undefined while running).
+   *  Persisted with the session, so a refresh mid-pause keeps the frozen
+   *  countdown and still credits the pause back on resume. */
+  pauseStartedAt?: number;
+  /** Completed pause time (ms), advanced on every resume so the elapsed clock,
+   *  per-question times, and reported totals never count paused time. */
+  pausedMs?: number;
   /** Absolute wall-clock expiry (ms) for timed exams, pause-adjusted. Survives hard refresh so a resumed countdown doesn't restart. */
   timeEndsAt?: number;
   sessionId: string;
@@ -331,7 +338,7 @@ export function SessionToolRow({
 // Tree lookup and time formatting live in the shared lib layer — re-exported
 // here so qbank modules keep a single import site.
 export { findNodeByUid } from "@/lib/osler/content";
-export { formatTime, formatMs } from "@/lib/osler/format";
+export { formatTime, formatMs, sessionDurationSec } from "@/lib/osler/format";
 
 /* Helper: collect all uids (leaf + branch) under a tree — used to
  * auto-expand every folder when a search is active. */
@@ -544,6 +551,7 @@ export function saveSession(s: SessionData) {
     flagged: s.flagged,
     current: s.current,
     examTimeRemaining: s.examTimeRemaining,
+    pausedMs: s.pausedMs,
     timeEndsAt: s.timeEndsAt,
     writtenDrafts: s.writtenDrafts,
     rubricState: s.rubricState,
