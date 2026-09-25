@@ -800,6 +800,16 @@ function clientIp(request: Request): string {
 
 // ─── Rate limiting ───────────────────────────────────────────────────────────
 
+/** Page size for the admin list endpoints (users, tickets, audit).
+ *  Client-selectable via Admin Settings -> Behavior; clamped so a bad or
+ *  hostile `limit` can't turn one request into a full-table scan. */
+const ADMIN_PAGE_LIMIT_MAX = 100;
+function clampPageSize(raw: string | null, fallback: number): number {
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < 1) return fallback;
+  return Math.min(ADMIN_PAGE_LIMIT_MAX, Math.floor(n));
+}
+
 function rateLimit(ip: string, bucket: string): boolean {
   const ipKey = `ip:global:${ip}`;
   const bucketKey = `${bucket}:${ip}`;
@@ -4704,7 +4714,10 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
     const page = Math.max(1, Number(url.searchParams.get("page") || 1));
     const action = (url.searchParams.get("action") || "").trim();
-    const limit = 50; const offset = (page - 1) * limit;
+    // Page size is client-selectable (Admin Settings → Behavior). Defaults to
+    // the previous hardcoded 50 so existing links are unchanged.
+    const limit = clampPageSize(url.searchParams.get("limit"), 50);
+    const offset = (page - 1) * limit;
     let rows: any, total: any;
     if (action) {
       [rows, total] = await Promise.all([
@@ -4798,7 +4811,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
     if (request.method === "GET" && path === "/v1/admin/tickets") {
       const page = Math.max(1, Number(url.searchParams.get("page") || 1));
       const statusParam = url.searchParams.get("status") || "";
-      const limit = 25;
+      const limit = clampPageSize(url.searchParams.get("limit"), 25);
       const offset = (page - 1) * limit;
       const where = TICKET_STATUSES.has(statusParam) ? "WHERE t.status = ? AND t.deleted_at IS NULL" : "WHERE t.deleted_at IS NULL";
       const binds: unknown[] = TICKET_STATUSES.has(statusParam) ? [statusParam] : [];
@@ -4826,7 +4839,8 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
     if (request.method === "GET" && path === "/v1/admin/users") {
       const page = Math.max(1, Number(url.searchParams.get("page") || 1));
-      const limit = 25; const offset = (page - 1) * limit;
+      const limit = clampPageSize(url.searchParams.get("limit"), 25);
+      const offset = (page - 1) * limit;
       // Attribute filters + sort live in admin-users.ts (pure, unit-tested).
       // Every filter is tri-state ("1" / "0" / absent); unknown role/sort
       // values fall back to no-constraint / default order (never 500).

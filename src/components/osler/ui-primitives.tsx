@@ -1142,6 +1142,14 @@ interface HubSkeletonProps {
   hero?: boolean;
   /** Page header eyebrow + title skeleton. Defaults to true. */
   header?: boolean;
+  /**
+   * Render only the body — no `.osler-page` / `.osler-page__inner` wrapper.
+   * Set this when the skeleton is a `dynamic()` fallback inside a page that
+   * already supplies its own frame (`AdminPageFrame`): the wrapper is itself
+   * a full-height scroller, so nesting a second one leaves an inner scroll
+   * region that swallows wheel events over the outer page.
+   */
+  bare?: boolean;
   className?: string;
   /**
    * Milliseconds to wait before painting (see useDelayedShow). Defaults to
@@ -1155,6 +1163,7 @@ export function HubSkeleton({
   cardCount = 3,
   hero = false,
   header = true,
+  bare = false,
   className,
   delayMs = 120,
 }: HubSkeletonProps) {
@@ -1170,9 +1179,10 @@ export function HubSkeleton({
         : statCount === 2
           ? "grid-cols-2"
           : "grid-cols-1";
+  const Frame = bare ? React.Fragment : "div";
   return (
-    <div className={cn("osler-page", className)}>
-      <div className="osler-page__inner--wide">
+    <Frame {...(bare ? {} : { className: cn("osler-page", className) })}>
+      <div className={bare ? undefined : "osler-page__inner--wide"}>
         {header && (
           <div className="mb-6 md:mb-8">
             <Skeleton className="h-3 w-24 mb-2" />
@@ -1201,7 +1211,7 @@ export function HubSkeleton({
           ))}
         </div>
       </div>
-    </div>
+    </Frame>
   );
 }
 

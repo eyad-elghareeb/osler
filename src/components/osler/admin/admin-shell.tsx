@@ -155,9 +155,12 @@ function AdminShellInner({ children }: AdminShellProps) {
       ? undefined
       : `${window.location.origin}/login?next=${encodeURIComponent(pathname ?? "/admin")}`;
 
-  // Fetch pending count for admin badge.
+  // Fetch pending count for the Review nav badge. Gated on the super-admin
+  // role rather than the approveContent capability: the nav item that renders
+  // this badge is admin-only, so a content admin was paying for a request
+  // whose result was never displayed.
   React.useEffect(() => {
-    if (!identity?.capabilities.approveContent) return;
+    if (identity?.user.role !== "admin") return;
     adminApi
       .pendingQueue()
       .then((r) => setPendingCount(r.items.length))
@@ -276,9 +279,9 @@ function AdminShellInner({ children }: AdminShellProps) {
     ...(isAdmin
       ? [{ href: "/admin/audit", icon: ScrollText, labelKey: "admin.nav.audit" }]
       : []),
-    ...(isAdmin
-      ? [{ href: "/admin/email", icon: Mail, labelKey: "admin.nav.email" }]
-      : []),
+    // Email is gated by AdminRouteGuard (any admin role), so it belongs in the
+    // nav for content admins too — a URL-only route reads as a missing feature.
+    { href: "/admin/email", icon: Mail, labelKey: "admin.nav.email" },
     { href: "/admin/settings", icon: SettingsIcon, labelKey: "admin.settings.title" },
   ];
 
@@ -384,7 +387,7 @@ function AdminShellInner({ children }: AdminShellProps) {
                 <span className="text-sm font-medium">{identity.user.displayName}</span>
                 <span className="text-xs text-muted-foreground font-normal">
                   {identity.user.email || `@${identity.user.username}`} ·{" "}
-                  {identity.user.role}
+                  {t(`admin.users.roles.${identity.user.role}` as never)}
                 </span>
               </DropdownMenuLabel>
               <DropdownMenuSeparator />

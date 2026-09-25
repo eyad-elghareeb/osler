@@ -104,8 +104,9 @@ export interface AdminUsersFilter {
   sort?: "newest" | "oldest" | "username" | "name" | "updated";
 }
 
-export function buildUsersQuery(page: number, q: string, f: AdminUsersFilter = {}): string {
+export function buildUsersQuery(page: number, q: string, f: AdminUsersFilter = {}, limit?: number): string {
   const params = new URLSearchParams({ page: String(page) });
+  if (limit) params.set("limit", String(limit));
   if (q.trim()) params.set("q", q.trim());
   if (f.role) params.set("role", f.role);
   if (f.hasPassword !== undefined) params.set("hasPassword", f.hasPassword ? "1" : "0");
@@ -335,11 +336,11 @@ export const adminApi = {
   stats:           ()                            => req<AdminStats>("/v1/admin/stats"),
 
   // Audit log (admin only)
-  auditLog:        (page: number, action?: string) =>
-                                                  req<AdminAuditPage>(`/v1/admin/audit?page=${page}${action ? `&action=${encodeURIComponent(action)}` : ""}`),
+  auditLog:        (page: number, action?: string, limit?: number) =>
+                                                  req<AdminAuditPage>(`/v1/admin/audit?page=${page}${limit ? `&limit=${limit}` : ""}${action ? `&action=${encodeURIComponent(action)}` : ""}`),
 
   // User management (admin only)
-  users:           (page: number, q: string, f: AdminUsersFilter = {}) => req<AdminUsersPage>(buildUsersQuery(page, q, f)),
+  users:           (page: number, q: string, f: AdminUsersFilter = {}, limit?: number) => req<AdminUsersPage>(buildUsersQuery(page, q, f, limit)),
   getUser:         (id: string)                  => req<AdminUserDetail>(`/v1/admin/users/${id}`),
   updateUser:      (id: string, patch: { role?: string; displayName?: string }) => req<AdminUser>(`/v1/admin/users/${id}`, "PATCH", patch),
   resetUserPassword: (id: string, password: string) => req<{ ok: boolean }>(`/v1/admin/users/${id}/reset-password`, "POST", { password }),
@@ -530,8 +531,8 @@ export const adminApi = {
 
   // Support tickets (admin + content_admin)
   getTicketThread:   (id: string)             => req<{ tickets: AdminSupportTicket[] }>(`/v1/admin/tickets/${encodeURIComponent(id)}/thread`),
-  tickets:         (page: number, status: TicketStatusFilter) =>
-                                                   req<AdminTicketPage>(`/v1/admin/tickets?page=${page}${status !== "all" ? `&status=${status}` : ""}`),
+  tickets:         (page: number, status: TicketStatusFilter, limit?: number) =>
+                                                   req<AdminTicketPage>(`/v1/admin/tickets?page=${page}${limit ? `&limit=${limit}` : ""}${status !== "all" ? `&status=${status}` : ""}`),
   updateTicket:    (id: string, patch: { status?: AdminSupportTicket["status"]; reply?: string | null; expectedVersion?: number }) =>
                                                    req<{ ticket: AdminSupportTicket | null }>(`/v1/admin/tickets/${encodeURIComponent(id)}`, "PATCH", patch),
   deleteTicket:    (id: string)                  => req<{ ok: boolean }>(`/v1/admin/tickets/${encodeURIComponent(id)}`, "DELETE"),

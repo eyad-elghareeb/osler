@@ -19,6 +19,7 @@
 import * as React from "react";
 import { useOslerTheme } from "@/components/osler/theme-provider";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { setAnimationsEnabled } from "@/lib/osler/motion";
 
 export type AdminLanding = "dashboard" | "content" | "review" | "audit";
 
@@ -105,13 +106,18 @@ export function AdminSettingsProvider({ children }: { children: React.ReactNode 
     setHydrated(true);
   }, []);
 
-  // Apply reduced motion to <html> (theme/language are handled
-  // by the main providers — we must NOT touch those here).
+  // Apply reduced motion. The admin toggle used to add a
+  // `.admin-reduced-motion` class that only zeroed CSS animation/transition
+  // durations — every framer-motion animation in the panel (the sidebar
+  // active-indicator tint, quick-action stagger, review-queue transitions)
+  // kept running, so the setting's label described behaviour it didn't have.
+  // Delegating to the shared motion flag reaches both: framer-motion reads
+  // `data-animations="off"` through <MotionConfig>, and globals.css already
+  // flattens CSS transitions under the same attribute.
   React.useEffect(() => {
     if (!hydrated) return;
-    const html = document.documentElement;
-    html.classList.toggle("admin-reduced-motion", settings.reducedMotion);
-  }, [settings, hydrated]);
+    setAnimationsEnabled(!settings.reducedMotion);
+  }, [settings.reducedMotion, hydrated]);
 
   const update = React.useCallback(
     <K extends keyof AdminSettings>(key: K, value: AdminSettings[K]) => {

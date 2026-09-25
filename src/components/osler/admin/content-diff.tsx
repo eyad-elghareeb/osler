@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, CheckCircle2, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,7 @@ import {
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { LoadingState } from "@/components/osler/ui-primitives";
+import { LoadFailedState } from "@/components/osler/admin/load-failed-state";
 import { adminApi, type ContentObject } from "@/components/osler/admin/admin-api";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
@@ -46,16 +47,24 @@ export function ContentDiff({ id }: ContentDiffProps) {
   const [obj, setObj] = useState<ContentObject | null>(null);
   const [diff, setDiff] = useState<{ pending: string | null; published: string | null } | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [rejectOpen, setRejectOpen] = useState(false);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
+  const load = useCallback(() => {
+    setLoading(true);
+    setError(null);
     Promise.all([adminApi.getContent(id), adminApi.getDiff(id)])
       .then(([content, d]) => { setObj(content); setDiff(d); })
-      .catch(() => toast({ title: t("admin.toast.failedLoadDiff"), variant: "destructive" }))
+      .catch((e: any) => {
+        setError(e?.message ?? null);
+        toast({ title: t("admin.toast.failedLoadDiff"), variant: "destructive" });
+      })
       .finally(() => setLoading(false));
-  }, [id]);
+  }, [id, t, toast]);
+
+  useEffect(() => { load(); }, [load]);
 
   async function approve() {
     haptic("success");
@@ -87,7 +96,15 @@ export function ContentDiff({ id }: ContentDiffProps) {
   }
 
   if (loading) return <LoadingState label={t("common.loading")} />;
-  if (!obj || !diff) return null;
+  if (!obj || !diff) {
+    return (
+      <div className="osler-page">
+        <div className="osler-page__inner--wide">
+          <LoadFailedState onRetry={load} backHref="/admin/review" detail={error} />
+        </div>
+      </div>
+    );
+  }
 
   const pendingFormatted   = tryFormat(diff.pending);
   const publishedFormatted = tryFormat(diff.published);

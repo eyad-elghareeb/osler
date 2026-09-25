@@ -1,5 +1,6 @@
 "use client";
 
+import * as React from "react";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Search, ChevronLeft, ChevronRight, KeyRound, Eye, MoreVertical, ShieldCheck, Trash2, UserRound, Loader2, X } from "lucide-react";
@@ -25,6 +26,7 @@ import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { adminApi, type AdminUser, type AdminGuest, type AdminUsersFilter } from "@/components/osler/admin/admin-api";
 import { Label } from "@/components/ui/label";
 import { EmptyState, SectionHeading } from "@/components/osler/ui-primitives";
+import { useAdminSettings } from "@/components/osler/admin/admin-settings-context";
 import { useToast } from "@/hooks/use-toast";
 
 type Role = "student" | "content_admin" | "admin";
@@ -137,6 +139,7 @@ function AvatarInitials({ name, role }: { name: string; role: string }) {
 export function UsersTable() {
   const { t, rtl } = useI18n();
   const { toast } = useToast();
+  const { settings } = useAdminSettings();
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [total, setTotal] = useState(0);
   const [guests, setGuests] = useState<AdminGuest[]>([]);
@@ -150,6 +153,11 @@ export function UsersTable() {
   const [resetTarget, setResetTarget] = useState<AdminUser | null>(null);
   const [newPassword, setNewPassword] = useState("");
   const [resetting, setResetting] = useState(false);
+  // Page size is an admin preference; the Worker clamps it server-side too.
+  // Changing it while on a later page would otherwise strand the view on an
+  // empty page, so jump back to the first.
+  const pageSize = settings.pageSize;
+  React.useEffect(() => { setPage(1); }, [pageSize]);
 
   // Debounce search
   useEffect(() => {
@@ -179,11 +187,11 @@ export function UsersTable() {
 
   const load = useCallback(() => {
     setLoading(true);
-    adminApi.users(page, debouncedQ, filters)
+    adminApi.users(page, debouncedQ, filters, pageSize)
       .then((r) => { setUsers(r.users); setTotal(r.total); setGuests(r.guests ?? []); setGuestTotal(r.guestTotal ?? 0); })
       .catch(() => toast({ title: t("admin.toast.failedLoadUsers"), variant: "destructive" }))
       .finally(() => setLoading(false));
-  }, [page, debouncedQ, filters]);
+  }, [page, debouncedQ, filters, pageSize]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -229,9 +237,9 @@ export function UsersTable() {
     }
   }
 
-  const totalPages = Math.ceil(total / 25);
-  const pageFrom = total === 0 ? 0 : (page - 1) * 25 + 1;
-  const pageTo = Math.min(page * 25, total);
+  const totalPages = Math.ceil(total / pageSize);
+  const pageFrom = total === 0 ? 0 : (page - 1) * pageSize + 1;
+  const pageTo = Math.min(page * pageSize, total);
 
   return (
     <>

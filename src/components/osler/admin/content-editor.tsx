@@ -51,6 +51,7 @@ import { useAdminIdentity } from "@/components/osler/admin/admin-context";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
 import { LoadingState } from "@/components/osler/ui-primitives";
+import { LoadFailedState } from "@/components/osler/admin/load-failed-state";
 import { clearSidecarCache } from "@/lib/osler/articles";
 import { clearContentCache } from "@/lib/osler/content";
 import { invalidateContentVersion } from "@/lib/osler/content-version";
@@ -125,6 +126,9 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
   const [obj, setObj] = React.useState<ContentObject | null>(null);
   const canEdit = identity.user.role === "admin" || (!isRawMode && !!obj && obj.created_by === identity.user.id);
   const [loading, setLoading] = React.useState(true);
+  const [loadError, setLoadError] = React.useState<string | null>(null);
+  /** Bumped by the retry action to re-run the load effect. */
+  const [loadNonce, setLoadNonce] = React.useState(0);
   const [body, setBody] = React.useState("");
   const [dirty, setDirty] = React.useState(false);
   const [saving, setSaving] = React.useState(false);
@@ -352,14 +356,17 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
             } catch {}
           }
         }
-      } catch {
-        if (!cancelled) toast({ title: t("admin.toast.contentNotFound"), variant: "destructive" });
+      } catch (e: any) {
+        if (!cancelled) {
+          setLoadError(e?.message ?? null);
+          toast({ title: t("admin.toast.contentNotFound"), variant: "destructive" });
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
     })();
     return () => { cancelled = true; };
-  }, [id, rawR2Key, isRawMode, t, toast, computeParse]);
+  }, [id, rawR2Key, isRawMode, t, toast, computeParse, loadNonce]);
 
   // Auto-pick the best initial editor mode for managed library content.
   React.useEffect(() => {
@@ -669,7 +676,22 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
   }
 
   if (loading) return <LoadingState label={t("common.loading")} />;
-  if (!isRawMode && !obj) return null;
+  if (!isRawMode && !obj) {
+    return (
+      <div className="osler-page">
+        <div className="osler-page__inner--wide">
+          <LoadFailedState
+            onRetry={() => {
+              setLoadError(null);
+              setLoadNonce((n) => n + 1);
+            }}
+            backHref="/admin/content"
+            detail={loadError}
+          />
+        </div>
+      </div>
+    );
+  }
 
   const isPending = !isRawMode && obj?.status === "pending";
   const isReadOnly = isPending || !canEdit;

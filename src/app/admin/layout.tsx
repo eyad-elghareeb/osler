@@ -2,8 +2,11 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
+import { CloudOff } from "lucide-react";
 import { AdminShell } from "@/components/osler/admin/admin-shell";
 import { LoadingState } from "@/components/osler/ui-primitives";
+import { useI18n } from "@/components/osler/i18n-provider";
+import { Button } from "@/components/ui/button";
 import { cloudEnabled } from "@/lib/osler/cloud";
 
 /**
@@ -32,18 +35,53 @@ import { cloudEnabled } from "@/lib/osler/cloud";
  */
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
-  const [cloudOn, setCloudOn] = React.useState<boolean | null>(null);
+  const { t } = useI18n();
+  // `null` = still resolving, `false` = no Worker, `"error"` = the check
+  // itself failed. A boolean alone left the last case spinning forever.
+  const [cloudOn, setCloudOn] = React.useState<boolean | "error" | null>(null);
+  const [retries, setRetries] = React.useState(0);
 
   React.useEffect(() => {
     let cancelled = false;
-    void cloudEnabled().then((enabled) => {
-      if (!cancelled) {
-        if (!enabled) router.replace("/");
-        else setCloudOn(true);
-      }
-    });
+    setCloudOn(null);
+    void cloudEnabled()
+      .then((enabled) => {
+        if (cancelled) return;
+        if (enabled) setCloudOn(true);
+        else {
+          setCloudOn(false);
+          router.replace("/");
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setCloudOn("error");
+      });
     return () => { cancelled = true; };
-  }, [router]);
+  }, [router, retries]);
+
+  if (cloudOn === "error") {
+    return (
+      <div className="flex h-screen items-center justify-center bg-background p-6">
+        <div className="flex max-w-md flex-col items-center gap-4 text-center">
+          <div className="osler-empty__icon">
+            <CloudOff className="size-6" />
+          </div>
+          <div>
+            <h1 className="osler-empty__title">{t("admin.cloudRequired.title")}</h1>
+            <p className="osler-empty__body">{t("admin.cloudRequired.body")}</p>
+          </div>
+          <div className="flex gap-2">
+            <Button size="sm" variant="outline" onClick={() => setRetries((n) => n + 1)}>
+              {t("admin.loadFailed.retry")}
+            </Button>
+            <Button size="sm" onClick={() => router.replace("/")}>
+              {t("admin.cloudRequired.back")}
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   if (cloudOn !== true) {
     return (

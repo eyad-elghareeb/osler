@@ -3454,6 +3454,7 @@ export const en = {
     "admin.cloudRequired.body": "This instance has no Worker bound, so there are no accounts, content, or audit data to administer. Bind a Worker in the admin desktop app, or head back to the app.",
     "admin.cloudRequired.back": "Back to the app",
     "admin.settings.versionLabel": "Admin version",
+    "admin.settings.behavior.pageSizeHint": "Rows per page in Users, Support Tickets and Audit Log.",
     "admin.audit.action.change_role": "Role changed",
     "admin.audit.action.delete_user": "User deleted",
     "admin.audit.action.reset_password": "Password reset",

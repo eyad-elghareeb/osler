@@ -20,7 +20,9 @@ const AnalyticsDashboard = dynamic(
     ),
   {
     ssr: false,
-    loading: () => <HubSkeleton statCount={0} cardCount={3} />,
+    // `bare`: AdminPageFrame already supplies the page scroller and header,
+    // so a second `.osler-page` here would nest a scroll region inside it.
+    loading: () => <HubSkeleton statCount={0} cardCount={3} header={false} bare />,
   },
 );
 

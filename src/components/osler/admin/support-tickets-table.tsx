@@ -35,6 +35,7 @@ import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
 import { adminApi, AdminApiError, type AdminSupportTicket, type TicketStatusFilter } from "@/components/osler/admin/admin-api";
+import { useAdminSettings } from "@/components/osler/admin/admin-settings-context";
 import { TICKET_CATEGORY_I18N, TICKET_STATUS_I18N } from "@/lib/osler/support";
 import { loadNodeByUid } from "@/lib/osler/content";
 
@@ -44,7 +45,6 @@ const STATUS_BADGE_CLASS: Record<AdminSupportTicket["status"], string> = {
   in_progress: "bg-info-soft text-info border-info/30",
   resolved: "bg-success-soft text-success border-success/30",
 };
-const PAGE_SIZE = 25;
 const CHOICE_KEYS = ["A", "B", "C", "D", "E", "F", "G", "H"];
 const ROLE_I18N: Record<string, StringKey> = {
   student: "admin.users.roles.student",
@@ -491,6 +491,7 @@ function TicketDetailDialog({ ticket, thread, onClose, onUpdated, onDeleted }: {
 export function SupportTicketsTable() {
   const { t } = useI18n();
   const { toast } = useToast();
+  const { settings } = useAdminSettings();
   const [tickets, setTickets] = useState<AdminSupportTicket[]>([]);
   const [total, setTotal] = useState(0);
   const [openCount, setOpenCount] = useState(0);
@@ -498,10 +499,14 @@ export function SupportTicketsTable() {
   const [filter, setFilter] = useState<TicketStatusFilter>("all");
   const [loading, setLoading] = useState(true);
   const [activeTicketId, setActiveTicketId] = useState<string | null>(null);
+  // Page size is an admin preference; the Worker clamps it server-side too.
+  // Changing it on a later page would strand the view, so jump back to 1.
+  const pageSize = settings.pageSize;
+  useEffect(() => { setPage(1); }, [pageSize]);
 
   const load = useCallback(() => {
     setLoading(true);
-    adminApi.tickets(page, filter)
+    adminApi.tickets(page, filter, pageSize)
       .then((r) => {
         setTickets(r.items ?? []);
         setTotal(r.total);
@@ -509,11 +514,11 @@ export function SupportTicketsTable() {
       })
       .catch(() => toast({ title: t("admin.tickets.loadFailed"), variant: "destructive" }))
       .finally(() => setLoading(false));
-  }, [page, filter]);
+  }, [page, filter, pageSize]);
 
   useEffect(() => { load(); }, [load]);
 
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const activeTicket = tickets.find((tk) => tk.id === activeTicketId) ?? null;
   // Same-page thread grouping (follow-ups carry context.threadId; roots are
   // their own thread). Cross-page mates aren't visible here by design — the

@@ -9,6 +9,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
 import { adminApi, type AdminAuditEntry } from "@/components/osler/admin/admin-api";
 import { AdminTable } from "@/components/osler/admin/admin-table";
+import { useAdminSettings } from "@/components/osler/admin/admin-settings-context";
 import { useToast } from "@/hooks/use-toast";
 
 const ACTION_COLORS: Record<string, string> = {
@@ -40,22 +41,36 @@ const ACTION_FILTERS: { value: string; labelKey: string }[] = [
   { value: "delete_content",   labelKey: "admin.audit.filter.delete_content" },
 ];
 
+/** Human label for an audit action, falling back to the raw enum so a new
+ *  server-side action is still visible (and diagnosable) before a translation
+ *  ships. */
+function actionLabel(t: (k: never) => string, action: string): string {
+  const key = `admin.audit.action.${action}` as never;
+  const label = t(key);
+  return label && label !== key ? label : action;
+}
+
 export function AuditLogTable() {
   const { t } = useI18n();
   const { toast } = useToast();
+  const { settings } = useAdminSettings();
   const [entries, setEntries] = useState<AdminAuditEntry[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [action, setAction] = useState<string>("all");
   const [loading, setLoading] = useState(true);
+  // Page size is an admin preference; the Worker clamps it server-side too.
+  // Changing it on a later page would strand the view, so jump back to 1.
+  const pageSize = settings.pageSize;
+  useEffect(() => { setPage(1); }, [pageSize]);
 
   const load = useCallback(() => {
     setLoading(true);
-    adminApi.auditLog(page, action === "all" ? undefined : action)
+    adminApi.auditLog(page, action === "all" ? undefined : action, pageSize)
       .then((r) => { setEntries(r.items); setTotal(r.total); })
       .catch(() => toast({ title: t("admin.toast.failedLoadAuditLog"), variant: "destructive" }))
       .finally(() => setLoading(false));
-  }, [page, action]);
+  }, [page, action, pageSize]);
 
   useEffect(() => { load(); }, [load]);
 
@@ -113,7 +128,10 @@ export function AuditLogTable() {
                 "inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium font-mono",
                 ACTION_COLORS[entry.action] ?? "bg-muted text-muted-foreground border-border",
               )}>
-                {entry.action}
+                {/* The filter dropdown above already translates these; the
+                    table showing raw snake_case next to translated labels
+                    read as two different vocabularies for one column. */}
+                {actionLabel(t, entry.action)}
               </span>
             ),
           },
@@ -142,7 +160,7 @@ export function AuditLogTable() {
         data={entries}
         total={total}
         page={page}
-        pageSize={50}
+        pageSize={pageSize}
         loading={loading}
         emptyIcon={ScrollText}
         onPageChange={setPage}

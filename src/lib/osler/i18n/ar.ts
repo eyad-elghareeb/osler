@@ -3449,6 +3449,7 @@ export const ar = {
     "admin.cloudRequired.body": "لا يوجد Worker مرتبط بهذه النسخة، لذا لا توجد حسابات أو محتوى أو سجلات تدقيق لإدارتها. اربط Worker من تطبيق سطح المكتب، أو عد إلى التطبيق.",
     "admin.cloudRequired.back": "العودة إلى التطبيق",
     "admin.settings.versionLabel": "إصدار لوحة الإدارة",
+    "admin.settings.behavior.pageSizeHint": "عدد الصفوف في صفحة واحدة في المستخدمين وتذاكر الدعم وسجل التدقيق.",
     "admin.audit.action.change_role": "تغيّرت الصلاحية",
     "admin.audit.action.delete_user": "حُذف مستخدم",
     "admin.audit.action.reset_password": "أُعيد تعيين كلمة المرور",

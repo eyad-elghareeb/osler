@@ -1,4 +1,6 @@
 import type { NextConfig } from "next";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 
 /**
  * Osler runs as a fully static export (`output: "export"`).
@@ -21,6 +23,18 @@ import type { NextConfig } from "next";
  *     (esbuild) and emitted to `public/sw.js`. The provider loads it
  *     directly; there is no Next.js turbopack SW integration.
  */
+
+/** Version string baked into the bundle for the admin About panel. */
+function readAdminVersion(): string {
+  try {
+    const conf = JSON.parse(
+      readFileSync(join(process.cwd(), "tauri-admin", "tauri.conf.json"), "utf8"),
+    ) as { version?: string };
+    return conf.version ?? "0.0.0";
+  } catch {
+    return "0.0.0";
+  }
+}
 const nextConfig: NextConfig = {
   output: "export",
   trailingSlash: true,
@@ -34,6 +48,13 @@ const nextConfig: NextConfig = {
   compress: true,
   poweredByHeader: false,
   productionBrowserSourceMaps: false,
+  // The admin About panel used to hardcode "Osler Admin v0.2.1", which went
+  // stale the moment the admin app shipped a new build. tauri.conf.json is the
+  // admin app's authoritative version, so bake it in at build time and let
+  // the UI read one constant.
+  env: {
+    NEXT_PUBLIC_OSLER_VERSION: readAdminVersion(),
+  },
   // Slice heavy icon/chart/animation packages so they stay out of the main
   // chunk until first use. Next tree-shakes them per-entry in dev and splits
   // them into secondary chunks in production.

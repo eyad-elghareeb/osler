@@ -22,6 +22,7 @@ import {
 } from "@/components/osler/admin/admin-settings-context";
 import { haptic } from "@/lib/osler/native";
 import { useAdminIdentity } from "@/components/osler/admin/admin-context";
+import { APP_VERSION } from "@/lib/osler/version";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { OslerCard, PageHeader } from "@/components/osler/ui-primitives";
 import { cn } from "@/lib/utils";
@@ -70,6 +71,16 @@ const SECTIONS: AdminSectionDef[] = [
   { id: "behavior", labelKey: "admin.settings.section.behavior", descriptionKey: "admin.settings.section.behavior.desc", icon: RotateCcw },
   { id: "about", labelKey: "admin.settings.section.about", descriptionKey: "admin.settings.section.about.desc", icon: Info },
   { id: "danger", labelKey: "admin.settings.section.danger", descriptionKey: "admin.settings.section.danger.desc", icon: ShieldAlert },
+];
+
+/** Landing pages, with the roles that can actually open them. Offering a
+ *  super-admin-only page to a content admin made the saved preference a trap:
+ *  sign-in bounced through an Access Denied screen before landing correctly. */
+const LANDING_OPTIONS: [AdminLanding, string, "all" | "admin"][] = [
+  ["dashboard", "admin.nav.dashboard", "admin"],
+  ["content", "admin.nav.content", "all"],
+  ["review", "admin.nav.review", "admin"],
+  ["audit", "admin.nav.audit", "admin"],
 ];
 
 function renderSection(id: string) {
@@ -255,6 +266,7 @@ function renderIcon(meta?: AdminSectionDef) {
 function BehaviorSettingsSection() {
   const { t } = useI18n();
   const { settings, update } = useAdminSettings();
+  const identity = useAdminIdentity();
 
   return (
     <SettingsCard icon={RotateCcw} title={t("admin.settings.section.behavior")}>
@@ -293,6 +305,7 @@ function BehaviorSettingsSection() {
                 ))}
               </SelectContent>
             </Select>
+            <p className="mt-1 text-[11px] text-muted-foreground">{t("admin.settings.behavior.pageSizeHint")}</p>
           </div>
           <div>
             <Label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
@@ -304,10 +317,12 @@ function BehaviorSettingsSection() {
             >
               <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="dashboard">{t("admin.nav.dashboard")}</SelectItem>
-                <SelectItem value="content">{t("admin.nav.content")}</SelectItem>
-                <SelectItem value="review">{t("admin.nav.review")}</SelectItem>
-                <SelectItem value="audit">{t("admin.nav.audit")}</SelectItem>
+                {/* Only offer pages this admin can actually open — a
+                    content admin picking "Review Queue" used to land on an
+                    Access Denied screen that bounced them to Content. */}
+                {LANDING_OPTIONS.filter(([, , role]) => role === "all" || role === identity.user.role).map(([value, labelKey]) => (
+                  <SelectItem key={value} value={value}>{t(labelKey as never)}</SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </div>
@@ -324,8 +339,8 @@ function AboutSettingsSection() {
   return (
     <SettingsCard icon={Info} title={t("admin.settings.about.title")}>
       <dl className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-        <Field label={t("admin.settings.about.version")} value="Osler Admin v0.2.1" />
-        <Field label={t("admin.settings.about.role")} value={identity.user.role} />
+        <Field label={t("admin.settings.about.version")} value={`Osler ${APP_VERSION}`} />
+        <Field label={t("admin.settings.about.role")} value={t(`admin.users.roles.${identity.user.role}` as never)} />
         <Field label={t("admin.settings.about.storage")} value={t("admin.settings.about.storageLocal")} />
         <Field label={t("admin.settings.about.user")} value={`@${identity.user.username}`} />
       </dl>
