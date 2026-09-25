@@ -1629,7 +1629,6 @@ Each renders as a translated label in the log and in the filter dropdown, keepin
 | `src/components/osler/admin/admin-settings-context.tsx` | Persisted admin preferences (localStorage) |
 | `src/components/osler/admin/load-failed-state.tsx` | The shared retryable failure state |
 | `src/components/osler/admin/users-table.tsx` | Users page UI |
-| `src/components/osler/admin/content-browser.tsx` | Content browser UI + create dialog |
 | `src/components/osler/admin/content-studio/` | Three-column content studio (rail, explorer, detail) |
 | `src/components/osler/admin/content-editor.tsx` | Content editor shell: modes, metadata, autosave, save/submit/publish |
 | `src/components/osler/admin/editors/structured/shared.tsx` | `ItemRow`, `CompactRow`, `ListToolbar`, collapse state, field primitives |

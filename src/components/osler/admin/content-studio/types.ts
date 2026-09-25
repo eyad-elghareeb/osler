@@ -14,7 +14,7 @@ import type { LucideIcon } from "lucide-react";
 import { BookOpen, Brain, Stethoscope, Video, ListChecks } from "lucide-react";
 import type { ContentType } from "@/components/osler/admin/admin-api";
 
-// Re-exported so existing imports from content-browser.tsx still work.
+// Re-exported so every studio module can import the node shape from one place.
 export type { ContentTreeNode } from "@/components/osler/admin/content-tree-pane";
 import type { ContentTreeNode } from "@/components/osler/admin/content-tree-pane";
 
@@ -229,6 +229,25 @@ export function findNodeInTree(nodes: ContentTreeNode[], id: string): ContentTre
     const found = findNodeInTree(n.items ?? [], id);
     if (found) return found;
   }
+  return null;
+}
+
+/** The R2 keyspace a node lives in. Everything else in the studio assumed
+ *  `content-files/`, which silently broke rename (it re-prefixed an already
+ *  prefixed key) and made staged files impossible to move. */
+export function keyspaceOf(node: ContentTreeNode): "content-staging" | "content-files" {
+  return node.r2Key?.startsWith("content-staging/") ? "content-staging" : "content-files";
+}
+
+/** The student-facing location of a managed object, or null when it hasn't
+ *  been published yet. `target_path` is the path relative to
+ *  `content-files/<category>/`; `published_r2_key` is the resolved absolute
+ *  key once published. This is the one fact the detail panel was missing --
+ *  `sourcePath` is just the object id for a draft, which tells an admin
+ *  nothing about where their content will appear. */
+export function studentPathOf(obj: { target_path?: string | null; published_r2_key?: string | null }): string | null {
+  if (obj.published_r2_key) return obj.published_r2_key.replace(/^content-files\//, "");
+  if (obj.target_path) return obj.target_path;
   return null;
 }
 
