@@ -133,10 +133,11 @@ npm run db:migrate
 npm run deploy           # or: npm run deploy:worker from repo root
 ```
 
-> The root `deploy:worker` script applies pending D1 migrations before
-> `wrangler deploy`. Do not run `wrangler deploy` directly for a release that
-> includes support-ticket schema changes; the Worker queries those columns on
-> the ticket endpoints and will return 500s against an unmigrated database.
+> The root `deploy:worker` script applies pending D1 migrations (including
+> support thread migrations) before `wrangler deploy`. Do not run
+> `wrangler deploy` directly for a release that includes support-ticket schema
+> changes; the Worker queries those columns on the ticket endpoints and will
+> return 500s against an unmigrated database.
 
 ### Configuration
 

@@ -105,7 +105,7 @@ async function maybeGzipBody(body: string): Promise<{ body: BodyInit; encoding: 
   }
 }
 
-async function request<T>(path: string, init: RequestInit = {}, token?: string): Promise<T> {
+async function request<T>(path: string, init: RequestInit = {}, token?: string, extraHeaders?: Record<string, string>): Promise<T> {
   const config = await cloudConfig();
   if (!config) throw new CloudApiError(503, "Cloud accounts are unavailable");
   let body = init.body;
@@ -122,6 +122,7 @@ async function request<T>(path: string, init: RequestInit = {}, token?: string):
       "content-type": "application/json",
       ...(encoding ? { "content-encoding": encoding } : {}),
       ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...extraHeaders,
       ...init.headers,
     },
   });
@@ -936,6 +937,52 @@ export async function submitSupportTicket(input: {
   const session = readCloudSession();
   return request<{ accessToken?: string }>("/v1/support/tickets", { method: "POST", body: JSON.stringify(input) }, session?.token);
 }
+export interface SupportThreadSummary {
+  id: string;
+  userId: string | null;
+  source: string;
+  category: string;
+  subject: string;
+  status: string;
+  version: number;
+  createdAt: number;
+  updatedAt: number;
+  resolvedAt: number | null;
+  context: unknown;
+}
+
+export interface SupportMessage {
+  id: string;
+  threadId: string;
+  authorType: "user" | "admin";
+  authorId: string | null;
+  message: string;
+  createdAt: number;
+  deletedAt: number | null;
+}
+
+export interface SupportThreadResponse {
+  thread: SupportThreadSummary;
+  messages: SupportMessage[];
+}
+
+export async function fetchSupportThreads(cursor = "", accessTokens: Record<string, string> = {}): Promise<{ threads: SupportThreadSummary[]; nextCursor: string | null } | null> {
+  const session = readCloudSession();
+  if (!session) {
+    if (!Object.keys(accessTokens).length) return null;
+    return request<{ threads: SupportThreadSummary[]; nextCursor: string | null }>("/v1/support/threads", { method: "POST", body: JSON.stringify({ accessTokens }) });
+  }
+  const qs = new URLSearchParams({ limit: "50" });
+  if (cursor) qs.set("cursor", cursor);
+  return request<{ threads: SupportThreadSummary[]; nextCursor: string | null }>(`/v1/support/threads?${qs}`, {}, session.token);
+}
+
+export async function fetchSupportThread(threadId: string, accessToken?: string): Promise<SupportThreadResponse | null> {
+  const session = readCloudSession();
+  if (!session && !accessToken) return null;
+  return request<SupportThreadResponse>(`/v1/support/threads/${encodeURIComponent(threadId)}`, {}, session?.token, accessToken ? { "x-support-token": accessToken } : undefined);
+}
+
 
 /** The signed-in user's tickets. Returns null when there is no cloud session
  *  (guests keep their receipts locally only). Throws on transport failure. */

@@ -770,6 +770,7 @@ function cors(origin: string): Record<string, string> {
     "content-encoding",
     "if-unmodified-since",
     "x-osler-realtime-conn",
+    "x-support-token",
     ...[...SYNC_KINDS, ...RETIRED_SYNC_KINDS].map((kind) => `x-sync-since-${kind}`),
   ].join(", ");
   return {
@@ -4328,6 +4329,118 @@ function mapTicketRow(r: any) {
   };
 }
 
+interface SupportThreadRow {
+  id: string;
+  userId: string | null;
+  source: string;
+  category: string;
+  subject: string;
+  status: string;
+  version: number;
+  createdAt: number;
+  updatedAt: number;
+  resolvedAt: number | null;
+  context: unknown;
+}
+
+function mapSupportThreadRow(r: any): SupportThreadRow {
+  let context: unknown = null;
+  try { context = r.context ? JSON.parse(r.context) : null; } catch { context = null; }
+  const status = (TICKET_STATUSES as ReadonlySet<string>).has(String(r.status)) ? r.status : "open";
+  return {
+    id: r.id,
+    userId: r.user_id ?? null,
+    source: r.source,
+    category: r.category,
+    subject: r.subject,
+    status,
+    version: Number.isFinite(r.version) ? r.version : 1,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+    resolvedAt: r.resolved_at ?? null,
+    context,
+  };
+}
+
+function mapSupportMessageRow(r: any) {
+  return {
+    id: r.id,
+    threadId: r.thread_id,
+    authorType: r.author_type === "admin" ? "admin" : "user",
+    authorId: r.author_id ?? null,
+    message: r.message,
+    createdAt: r.created_at,
+    deletedAt: r.deleted_at ?? null,
+  };
+}
+
+async function supportThreadAccess(env: Env, threadId: string, session: Session | null, accessToken?: string): Promise<any | null> {
+  const row = await env.DB.prepare("SELECT * FROM support_threads WHERE id = ? AND deleted_at IS NULL").bind(threadId).first<any>();
+  if (!row) return null;
+  if (session && row.user_id === session.user.id) return row;
+  if (accessToken && typeof row.access_token_hash === "string") {
+    const candidate = await sha256(accessToken);
+    if (timingSafeEqual(candidate, row.access_token_hash)) return row;
+  }
+  return null;
+}
+
+async function handleSupportThreadUpdate(env: Env, threadId: string, status: string, reply: string | null, t: number, expectedVersion?: number): Promise<boolean> {
+  const versionClause = expectedVersion == null ? "" : " AND COALESCE(version, 1) = ?";
+  const values: unknown[] = [status, t, status === "resolved" ? t : null, threadId];
+  if (expectedVersion != null) values.push(expectedVersion);
+  const result = await env.DB.prepare(
+    `UPDATE support_threads SET status = ?, version = COALESCE(version, 0) + 1, updated_at = ?, resolved_at = ? WHERE id = ? AND deleted_at IS NULL${versionClause}`
+  ).bind(...values).run();
+  const changed = (result.meta?.changes ?? 0) > 0;
+  if (!changed) return false;
+  if (reply) {
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO support_messages (id, thread_id, author_type, author_id, message, created_at) VALUES (?, ?, 'admin', NULL, ?, ?)"
+    ).bind(threadId + ":admin:" + t, threadId, reply.slice(0, 2000), t).run();
+  }
+  return true;
+}
+
+async function handleSupportThreadsList(request: Request, env: Env, session: Session | null, origin: string, log: Logger): Promise<Response> {
+  const url = new URL(request.url);
+  const limit = Math.min(50, Math.max(1, Number(url.searchParams.get("limit") || 20)));
+  const rawCursor = url.searchParams.get("cursor") || "0";
+  const [cursorAtRaw, cursorId = ""] = rawCursor.split(":");
+  const cursorAt = Math.max(0, Number(cursorAtRaw) || 0);
+  if (session) {
+    const rows = await env.DB.prepare(
+      "SELECT * FROM support_threads WHERE user_id = ? AND deleted_at IS NULL AND (updated_at < ? OR (updated_at = ? AND id < ?)) ORDER BY updated_at DESC, id DESC LIMIT ?"
+    ).bind(session.user.id, cursorAt, cursorAt, cursorId, limit + 1).all();
+    const page = (rows.results || []).slice(0, limit);
+    return json({ threads: page.map(mapSupportThreadRow), nextCursor: page.length === limit ? `${page[page.length - 1].updated_at}:${page[page.length - 1].id}` : null }, 200, origin, log);
+  }
+  const body = await readJson(request).catch(() => ({}));
+  const accessTokens = body?.accessTokens && typeof body.accessTokens === "object" ? body.accessTokens as Record<string, unknown> : {};
+  const ids = Object.keys(accessTokens).filter((id) => id.length <= 64).slice(0, limit);
+  if (!ids.length) return json({ threads: [], nextCursor: null }, 200, origin, log);
+  const placeholders = ids.map(() => "?").join(",");
+  const rows = await env.DB.prepare(`SELECT * FROM support_threads WHERE id IN (${placeholders}) AND deleted_at IS NULL`).bind(...ids).all();
+  const allowed = (rows.results || []) as any[];
+  const verified: any[] = [];
+  for (const row of allowed) {
+    const token = accessTokens[row.id];
+    if (typeof token !== "string") continue;
+    const candidate = await sha256(token);
+    if (timingSafeEqual(candidate, String(row.access_token_hash ?? ""))) verified.push(row);
+  }
+  return json({ threads: verified.map(mapSupportThreadRow), nextCursor: null }, 200, origin, log);
+}
+
+async function handleSupportThreadGet(request: Request, env: Env, session: Session | null, threadId: string, accessToken: string | undefined, origin: string, log: Logger): Promise<Response> {
+  const thread = await supportThreadAccess(env, threadId, session, accessToken);
+  if (!thread) return json({ error: "Support thread not found" }, 404, origin, log);
+  const messages = await env.DB.prepare(
+    "SELECT * FROM support_messages WHERE thread_id = ? AND deleted_at IS NULL ORDER BY created_at ASC, id ASC"
+  ).bind(threadId).all();
+  return json({ thread: mapSupportThreadRow(thread), messages: (messages.results || []).map(mapSupportMessageRow) }, 200, origin, log);
+}
+
 async function handleSupportTicketCreate(request: Request, env: Env, session: Session | null, origin: string, log: Logger): Promise<Response> {
   let body: any;
   try {
@@ -4355,6 +4468,7 @@ async function handleSupportTicketCreate(request: Request, env: Env, session: Se
     try { context = JSON.stringify(body.context).slice(0, 16_000); } catch { context = null; }
   }
   const t = now();
+  const threadId = typeof body.context?.threadId === "string" && body.context.threadId.length <= 64 ? body.context.threadId : tid;
   const accessToken = typeof body.accessToken === "string" && body.accessToken.length >= 32 && body.accessToken.length <= 256
     ? body.accessToken
     : session ? null : b64url(crypto.getRandomValues(new Uint8Array(32)));
@@ -4362,20 +4476,22 @@ async function handleSupportTicketCreate(request: Request, env: Env, session: Se
   try {
     await env.DB.prepare(
       "INSERT INTO support_tickets (id, thread_id, user_id, username, source, category, subject, message, context, status, version, access_token_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', 1, ?, ?, ?)"
-    ).bind(
-      tid,
-      typeof body.context?.threadId === "string" && body.context.threadId.length <= 64 ? body.context.threadId : tid,
-      session?.user.id ?? null,
-      session ? String(session.user.display_name || session.user.username || "").slice(0, 80) : null,
-      source,
-      category,
-      subject,
-      message,
-      context,
-      accessTokenHash,
-      t,
-      t,
-    ).run();
+    ).bind(tid, threadId, session?.user.id ?? null, session ? String(session.user.display_name || session.user.username || "").slice(0, 80) : null, source, category, subject, message, context, accessTokenHash, t, t).run();
+    // Compatibility write: an unmigrated database must still accept reports.
+    // The root deploy script applies 0010 first, but never make ticket filing
+    // depend on that rollout ordering.
+    try {
+      await env.DB.batch([
+        env.DB.prepare(
+          "INSERT OR IGNORE INTO support_threads (id, user_id, username, access_token_hash, source, category, subject, context, status, version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', 1, ?, ?)"
+        ).bind(threadId, session?.user.id ?? null, session ? String(session.user.display_name || session.user.username || "").slice(0, 80) : null, accessTokenHash, source, category, subject, context, t, t),
+        env.DB.prepare(
+          "INSERT OR IGNORE INTO support_messages (id, thread_id, author_type, author_id, message, created_at) VALUES (?, ?, 'user', ?, ?, ?)"
+        ).bind(tid + ":user", threadId, session?.user.id ?? null, message, t),
+      ]);
+    } catch (normalizedError) {
+      log.warn("support thread compatibility write skipped", { error: String(normalizedError) });
+    }
   } catch (error: any) {
     const msg = String(error?.message || "");
     // A client retry for a ticket that already landed is success, not failure —
@@ -4631,6 +4747,12 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         "UPDATE support_tickets SET status = ?, reply = ?, updated_at = ?, resolved_at = ?, version = COALESCE(version, 0) + 1 WHERE id = ? AND COALESCE(version, 1) = ?"
       ).bind(nextStatus, nextReply, t, nextStatus === "resolved" ? t : null, tid, expectedVersion).run();
       if ((update.meta?.changes ?? 0) === 0) return json({ error: "Ticket changed; reload before saving" }, 409, origin, log);
+      try {
+        const normalizedUpdated = await handleSupportThreadUpdate(env, existing.thread_id ?? tid, nextStatus, nextReply, t);
+        if (!normalizedUpdated && existing.thread_id) log.warn("support thread update skipped", { threadId: existing.thread_id });
+      } catch (normalizedError) {
+        log.warn("support thread compatibility update skipped", { error: String(normalizedError) });
+      }
       if (existing.user_id && env.USER_SYNC_HUB) {
         const threadId = existing.thread_id ?? tid;
         void env.USER_SYNC_HUB.getByName(existing.user_id).notifySupport("", threadId).catch(() => {});
@@ -4645,13 +4767,19 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
     if (request.method === "DELETE" && ticketPatch) {
       // Only resolved tickets may be deleted — an open report is actionable.
       const tid = decodeURIComponent(ticketPatch[1]);
-      const existing = await env.DB.prepare("SELECT status, deleted_at FROM support_tickets WHERE id = ?").bind(tid).first<{ status: string; deleted_at: number | null }>();
+      const existing = await env.DB.prepare("SELECT status, thread_id, deleted_at FROM support_tickets WHERE id = ?").bind(tid).first<{ status: string; thread_id: string | null; deleted_at: number | null }>();
       if (!existing || existing.deleted_at) return json({ error: "Ticket not found" }, 404, origin, log);
+      const existingThreadId = existing.thread_id ?? tid;
       if (existing.status !== "resolved") return json({ error: "Only resolved tickets can be deleted" }, 409, origin, log);
       const t = now();
       await env.DB.prepare(
         "UPDATE support_tickets SET deleted_at = ?, updated_at = ?, version = COALESCE(version, 0) + 1 WHERE id = ?"
       ).bind(t, t, tid).run();
+      try {
+        await env.DB.prepare("UPDATE support_threads SET deleted_at = ?, updated_at = ? WHERE id = ?").bind(t, t, existingThreadId).run();
+      } catch (normalizedError) {
+        log.warn("support thread compatibility delete skipped", { error: String(normalizedError) });
+      }
       await auditLog(env, session.user.id, "ticket.delete", ticketPatch[1], null);
       return json({ ok: true }, 200, origin, log);
     }
@@ -6589,6 +6717,23 @@ export default {
         const session = await requireUser(request, env);
         if (!session) return json({ error: "Authentication required" }, 401, origin, log);
         return handleSupportTicketsMine(env, session, origin, log);
+      }
+      if (request.method === "GET" && url.pathname === "/v1/support/threads") {
+        if (!rateLimit(ip, "ticket")) return json({ error: "Too many requests" }, 429, origin, log);
+        const ticketSession = await requireUser(request, env).catch(() => null);
+        return handleSupportThreadsList(request, env, ticketSession, origin, log);
+      }
+      if (request.method === "POST" && url.pathname === "/v1/support/threads") {
+        if (!rateLimit(ip, "ticket")) return json({ error: "Too many requests" }, 429, origin, log);
+        const ticketSession = await requireUser(request, env).catch(() => null);
+        return handleSupportThreadsList(request, env, ticketSession, origin, log);
+      }
+      if (request.method === "GET" && url.pathname.startsWith("/v1/support/threads/")) {
+        if (!rateLimit(ip, "ticket")) return json({ error: "Too many requests" }, 429, origin, log);
+        const ticketSession = await requireUser(request, env).catch(() => null);
+        const threadId = decodeURIComponent(url.pathname.slice("/v1/support/threads/".length));
+        if (!threadId || threadId.length > 64) return json({ error: "Invalid thread" }, 400, origin, log);
+        return handleSupportThreadGet(request, env, ticketSession, threadId, request.headers.get("x-support-token") ?? undefined, origin, log);
       }
       if (request.method === "POST" && url.pathname === "/v1/support/tickets/status") {
         if (!rateLimit(ip, "ticket")) return json({ error: "Too many requests" }, 429, origin, log);
