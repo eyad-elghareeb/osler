@@ -684,6 +684,23 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
   }, [actions, activeFolder, selectedNodes, setViewMode, capabilities.manageUsers]);
 
   // ── Context menu actions (wire the hook into the explorer's shape) ────
+  // Irreversible bulk operations confirm first (see `bulkDanger` above).
+  // The dialog stays mounted until the action settles, so its own busy state
+  // is the thing that reports progress. It used to be dismissed in the same
+  // click that started the work, which made the `busy` prop dead and left the
+  // operation running with no visible feedback at all.
+  const [bulkRunning, setBulkRunning] = React.useState(false);
+  /** Nodes a confirmed bulk op will act on. Held explicitly because the
+   *  detail panel and context menu pass their own target, which is not always
+   *  the current selection. */
+  const [bulkNodes, setBulkNodes] = React.useState<ContentTreeNode[]>([]);
+  const requestBulkConfirm = React.useCallback(
+    (kind: BulkDanger) => (nodes?: ContentTreeNode | ContentTreeNode[]) => {
+      setBulkNodes(nodes ? (Array.isArray(nodes) ? nodes : [nodes]) : []);
+      setBulkDanger(kind);
+    },
+    [],
+  );
   const contextActions: ContextMenuActions = {
     onOpen: handleOpen,
     onRename: actions.openRenameDialog,
@@ -693,7 +710,7 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
     onDownload: actions.download,
     onPromote: actions.promote,
     onPublishStaged: actions.publishStaged,
-    onDiscardStaged: actions.discardStaged,
+    onDiscardStaged: requestBulkConfirm("discardStaged"),
     // When a folder node is right-clicked, the context menu passes its path.
     // When the empty area is right-clicked, it passes "". We fall back to
     // activeFolder so new files/folders always land in the current directory.
@@ -709,36 +726,36 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
     onSelectAll: () => setSelectedIds(new Set(filteredItems.map((i) => i.id))),
     onConvert: actions.openConvertDialog,
     onPublish: actions.publish,
-    onUnpublish: actions.unpublish,
+    // Unpublish removes content from every student hub, so it confirms
+    // through the same dialog as the other irreversible bucket operations.
+    // The BulkConfirmDialog already carries an unpublish variant; it was
+    // simply never reached, because this passed the action straight through.
+    onUnpublish: (node) => requestBulkConfirm("unpublish")(node),
   };
 
-  // Irreversible bulk operations confirm first (see `bulkDanger` above).
-  // The dialog stays mounted until the action settles, so its own busy state
-  // is the thing that reports progress. It used to be dismissed in the same
-  // click that started the work, which made the `busy` prop dead and left the
-  // operation running with no visible feedback at all.
-  const [bulkRunning, setBulkRunning] = React.useState(false);
-  const requestBulkConfirm = React.useCallback(
-    (kind: BulkDanger) => () => setBulkDanger(kind),
-    [],
-  );
   const runBulkConfirm = React.useCallback(() => {
     const kind = bulkDanger;
     if (!kind) return;
+    // Prefer the explicit target; fall back to the selection for the
+    // whole-bucket operations that have no per-node target.
+    const nodes = bulkNodes.length ? bulkNodes : selectedNodes;
     const work = (async () => {
       if (kind === "backfill") await actions.backfill();
       else if (kind === "gcOrphans") await actions.gcOrphans();
-      // Covers the whole selection, not just the first node: the confirm
-      // dialog reports this same count, so the two can't disagree.
-      else if (kind === "discardStaged" && selectedNodes.length) await actions.discardStaged(selectedNodes);
-      else if (kind === "unpublish" && selectedNodes[0]) await actions.unpublish(selectedNodes[0]);
+      else if (kind === "discardStaged" && nodes.length) await actions.discardStaged(nodes);
+      else if (kind === "unpublish" && nodes[0]) await actions.unpublish(nodes[0]);
     })();
     setBulkRunning(true);
-    void work.finally(() => {
-      setBulkRunning(false);
-      setBulkDanger(null);
-    });
-  }, [bulkDanger, actions, selectedNodes]);
+    // A rejection here would otherwise be unhandled AND leave bulkRunning
+    // stuck true, which pins the dialog open forever.
+    void work
+      .catch((err) => console.error("bulk operation failed:", err))
+      .finally(() => {
+        setBulkRunning(false);
+        setBulkDanger(null);
+        setBulkNodes([]);
+      });
+  }, [bulkDanger, bulkNodes, actions, selectedNodes]);
 
   // ── Render: R2 not configured ─────────────────────────────────────────
   if (r2Missing && unifiedTree.length === 0) {
@@ -927,9 +944,9 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
                   onConvert={actions.openConvertDialog}
                   onPromote={actions.promote}
                   onPublishStaged={actions.publishStaged}
-                  onDiscardStaged={actions.discardStaged}
+                  onDiscardStaged={requestBulkConfirm("discardStaged")}
                   onPublish={actions.publish}
-                  onUnpublish={actions.unpublish}
+                  onUnpublish={requestBulkConfirm("unpublish")}
                   canManage={capabilities.manageUsers}
                   busy={actions.publishingStaged}
                 />
@@ -988,9 +1005,9 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
                 onConvert={actions.openConvertDialog}
                 onPromote={actions.promote}
                 onPublishStaged={actions.publishStaged}
-                onDiscardStaged={actions.discardStaged}
+                onDiscardStaged={requestBulkConfirm("discardStaged")}
                 onPublish={actions.publish}
-                onUnpublish={actions.unpublish}
+                onUnpublish={requestBulkConfirm("unpublish")}
                 canManage={capabilities.manageUsers}
                 busy={actions.publishingStaged}
               />
@@ -1028,8 +1045,11 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
       <BulkConfirmDialog
         danger={bulkDanger}
         count={
-          bulkDanger === "discardStaged" && selectedNodes.length
-            ? selectedNodes.flatMap(collectStagedKeys).length
+          // Derived from the same target the operation will use, so the
+          // number the dialog promises and the number of files destroyed
+          // cannot disagree.
+          bulkDanger === "discardStaged" && (bulkNodes.length || selectedNodes.length)
+            ? (bulkNodes.length ? bulkNodes : selectedNodes).flatMap(collectStagedKeys).length
             : undefined
         }
         busy={bulkRunning || actions.publishingStaged}

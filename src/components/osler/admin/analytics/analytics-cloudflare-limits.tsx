@@ -109,7 +109,7 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
   }
 
   if (loading && !data) {
-    return <LoadingState label="Loading Cloudflare free tier analytics…" />;
+    return <LoadingState label={t("admin.analytics.cf.loading")} />;
   }
 
   if (!data) {
@@ -384,7 +384,7 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
           extraInfo={
             <div className="mt-3 pt-2.5 border-t border-border/60 text-[11px] text-muted-foreground space-y-1">
               <div className="flex justify-between gap-2">
-                <span className="min-w-0">p50 / p95 latency:</span>
+                <span className="min-w-0">{t("admin.analytics.cf.latencySpread")}</span>
                 <span className="font-medium tabular-nums text-foreground text-end shrink-0">
                   {data.executionLatency.p50 ?? "—"}ms / {data.executionLatency.p95 ?? "—"}ms
                 </span>
@@ -392,7 +392,7 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
               <div className="flex justify-between gap-2">
                 <span className="min-w-0">{t("admin.analytics.cf.subrequests")}:</span>
                 <span className="font-medium tabular-nums text-success text-end shrink-0">
-                  ≤ 40 / 50 cap (bounded)
+                  {t("admin.analytics.cf.subrequestsBounded")}
                 </span>
               </div>
             </div>

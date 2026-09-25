@@ -38,6 +38,7 @@ const EpubReader = dynamic(
 import {
   formatRelativeTime,
   studentPathOf,
+  collectStagedKeys,
   type ValidationState,
 } from "./types";
 import {
@@ -122,7 +123,13 @@ function BatchSummary({
 }: DetailPanelProps & { nodes: ContentTreeNode[] }) {
   const { t } = useI18n();
   const managedCount = nodes.filter((n) => n.managed).length;
-  const stagedCount = nodes.filter((n) => n.staged).length;
+  // Recursive, matching collectStagedKeys. A shallow count under-reported a
+  // folder's staged descendants, so the summary said "1 staged" above a
+  // Discard that destroyed 41 files; worse, selecting only folders whose
+  // staged keys were nested left hasStaged false and the Publish/Discard
+  // buttons simply did not render. The context menu already used
+  // nodeContainsStaged, so the two surfaces disagreed.
+  const stagedCount = nodes.reduce((n, node) => n + collectStagedKeys(node).length, 0);
   const folderCount = nodes.filter((n) => n.kind === "folder").length;
   const fileCount = nodes.length - folderCount;
   const hasStaged = stagedCount > 0;

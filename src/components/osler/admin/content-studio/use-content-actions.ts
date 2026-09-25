@@ -53,10 +53,25 @@ function errText(err: unknown): string {
   return raw.replace(/^AdminApiError:\s*/, "").trim() || "unknown error";
 }
 
-/** Extensions whose bytes survive the text round-trip that duplication uses. */
-const TEXT_COPYABLE = new Set(["json", "md", "html", "htm", "txt", "csv"]);
+/** Extensions whose bytes survive the text round-trip that duplication uses.
+ *  Text-but-unlisted formats (svg, xml) are included deliberately: refusing
+ *  them with a message about "images, PDF, EPUB" was misleading. */
+const TEXT_COPYABLE = new Set(["json", "md", "html", "htm", "txt", "csv", "svg", "xml", "webmanifest"]);
 
-/** Does an R2 key already exist? Used to avoid clobbering an existing copy. */
+/** Extension of a key, or null for a dotless name. `split(".").pop()` alone
+ *  returns the whole key for "…/README", which then failed the extension test
+ *  and reported the file as a binary image. */
+function extOf(key: string): string | null {
+  const name = key.split("/").pop() ?? "";
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0 || dot === name.length - 1) return null;
+  return name.slice(dot + 1).toLowerCase();
+}
+
+/** Does an R2 key already exist? Used to avoid clobbering an existing copy.
+ *  Bounded: an unbounded probe loop turns a folder with many copies into a
+ *  long silent stall. */
+const MAX_COPY_PROBES = 20;
 async function keyExists(key: string): Promise<boolean> {
   try {
     const res = await adminApi.getR2Content(key);
@@ -296,12 +311,26 @@ export function useContentActions({
   }
 
   // ── Path validation ───────────────────────────────────────────────────
+  /** The five R2 keyspaces that own a manifest. A path whose first segment is
+   *  not one of these belongs to no category, so no manifest lists it and the
+   *  explorer never renders it - an invisible orphan. Checking only for a "/"
+   *  let "foo/bar.json" through, which is the same failure one segment
+   *  deeper. */
+  const CONTENT_CATEGORIES = ["library", "qbank", "flashcard", "osce", "videos"] as const;
+
+  /** The category a new/renamed path lands in, or null if it lands nowhere. */
+  function categoryOfPath(raw: string): string | null {
+    const first = raw.replace(/^\/+/, "").split("/")[0];
+    return (CONTENT_CATEGORIES as readonly string[]).includes(first) ? first : null;
+  }
+
   function pathError(raw: string): string | null {
     const p = raw.replace(/^\/+/, "");
     if (!p) return t("admin.content.pathRequired");
     if (p.split("/").some((seg) => seg === "..") || p.includes("\\") || p.startsWith("/")) {
       return t("admin.content.pathInvalidChars");
     }
+    if (!categoryOfPath(p)) return t("admin.content.unknownCategory");
     return null;
   }
 
@@ -386,17 +415,8 @@ export function useContentActions({
           });
           return;
         }
-        // A file at the keyspace root belongs to no category, so no manifest
-        // lists it and the explorer never renders it. Refuse rather than
-        // create an invisible orphan.
-        if (!cleaned.includes("/")) {
-          toast({
-            title: t("admin.content.newFileNeedsFolder"),
-            description: t("admin.content.newFileNeedsFolderDesc"),
-            variant: "destructive",
-          });
-          return;
-        }
+        // The category check already ran in pathError above, so a path that
+        // would create an invisible orphan never reaches this point.
         await adminApi.uploadFile(key, isJson ? "{}" : "# New article\n");
         toast({ title: t("admin.toast.created", { path: d.pathInput }) });
         autoRebuildForCategory(cleaned);
@@ -412,14 +432,15 @@ export function useContentActions({
           toast({ title: t("admin.studio.renameManagedUnsupported"), variant: "destructive" });
           return;
         }
-        // A rename must land inside a category folder, exactly like a new
-        // file. Without this, renaming library/a.md to a.md produced
-        // content-files/a.md — a key no manifest lists, so the file silently
-        // disappeared from every student hub with no error.
-        if (!cleaned.includes("/")) {
+        // A rename must land inside a real category folder, exactly like a new
+        // file - pathError above already enforces that. Renaming library/a.md
+        // to a.md produced content-files/a.md, a key no manifest lists, so the
+        // file silently disappeared from every student hub with no error.
+        const fromCategory = categoryOfPath(stripKeyspace(d.pathParent));
+        if (fromCategory && categoryOfPath(cleaned) !== fromCategory) {
           toast({
-            title: t("admin.studio.renameNeedsFolder"),
-            description: t("admin.studio.renameNeedsFolderDesc"),
+            title: t("admin.studio.renameCrossCategory"),
+            description: t("admin.studio.renameCrossCategoryDesc", { from: fromCategory }),
             variant: "destructive",
           });
           return;
@@ -434,8 +455,15 @@ export function useContentActions({
           // r2-rename (the single-file branch below) takes full content-files
           // keys. `pathParent` is the full R2 key, so strip it here.
           const fromFolder = stripKeyspace(d.pathParent);
-          if (!fromFolder.includes("/") || cleaned.split("/")[0] !== fromFolder.split("/")[0]) {
+          // Two distinct failures, two distinct messages. This used to report
+          // "is a whole category" for a cross-category rename, naming neither
+          // the source nor the destination.
+          if (!fromFolder.includes("/")) {
             toast({ title: t("admin.studio.move.categoryRootUnsupported", { name: fromFolder }), variant: "destructive" });
+            return;
+          }
+          if (cleaned.split("/")[0] !== fromFolder.split("/")[0]) {
+            toast({ title: t("admin.studio.move.crossCategoryUnsupported", { name: fromFolder }), variant: "destructive" });
             return;
           }
           await adminApi.renameR2Folder(fromFolder, cleaned);
@@ -477,8 +505,6 @@ export function useContentActions({
     const destClean = destinationFolder.replace(/^\/+/, "").replace(/\/+$/, "");
     let movedCount = 0;
     const failures: string[] = [];
-    const affectedCats = new Set<string>();
-    affectedCats.add(destClean.split("/")[0]);
 
     for (const node of nodes) {
       try {
@@ -497,7 +523,6 @@ export function useContentActions({
             continue;
           }
           await adminApi.renameR2Folder(from, `${destClean}/${node.name}`);
-          affectedCats.add(from.split("/")[0]);
           movedCount++;
         } else {
           const rawKey = node.r2Key ?? "";
@@ -510,7 +535,6 @@ export function useContentActions({
               continue;
             }
             await adminApi.renameR2Key(rawKey, `content-files/${destClean}/${node.name}`);
-            affectedCats.add(rawKey.replace(/^content-[^/]+\//, "").split("/")[0]);
             movedCount++;
           } else if (node.managed && node.cloudObject) {
             // A managed object with no R2 key has no student-facing copy to
@@ -521,7 +545,6 @@ export function useContentActions({
                 targetPath: `${destClean}/${node.name}`,
                 hybrid: true,
               });
-              affectedCats.add(destClean.split("/")[0]);
               movedCount++;
             } else {
               failures.push(t("admin.studio.move.draftUnsupported", { name: node.name }));
@@ -656,8 +679,11 @@ export function useContentActions({
           variant: "destructive",
         });
       }
+      // Only reload when something actually changed. This used to be
+      // unconditional, so a selection where every delete failed still paid a
+      // full ~12-request tree reload on top of the failure toast.
+      if (messages.length) onMutated();
       setDialog((d) => ({ ...d, deleteOpen: false, deleteNodes: [] }));
-      onMutated();
     } catch (err) {
       toast({ title: t("admin.toast.deleteFailedR2", { error: errText(err) }), variant: "destructive" });
     } finally {
@@ -675,31 +701,44 @@ export function useContentActions({
 
   // ── Duplicate ─────────────────────────────────────────────────────────
   async function duplicate(node: ContentTreeNode) {
-    if (!capabilities.manageUsers || !node.r2Key) return;
+    if (!capabilities.manageUsers) return;
+    // Managed drafts have no R2 key to copy. Say so - these three used to
+    // return silently, so clicking Duplicate or Download on a draft looked
+    // like a broken button rather than an inapplicable action.
+    if (!node.r2Key) {
+      toast({ title: t("admin.studio.actionNeedsFile", { name: node.name }), variant: "destructive" });
+      return;
+    }
     // A .json/.md duplicate can round-trip as text. Anything else - png, jpg,
     // epub, pdf - must go through the binary path: r2-content decodes with
     // obj.text(), which mangles bytes into replacement characters, and the
     // copy was then written back and auto-published as a corrupt file with a
     // success toast.
-    const ext = node.r2Key.split(".").pop()?.toLowerCase() ?? "";
-    if (!TEXT_COPYABLE.has(ext)) {
+    const ext = extOf(node.r2Key);
+    if (ext === null || !TEXT_COPYABLE.has(ext)) {
       toast({ title: t("admin.studio.duplicateBinaryUnsupported", { name: node.name }), variant: "destructive" });
       return;
     }
-    const base = node.r2Key.replace(/\.[^.]+$/, "");
-    // Keep the copy in the same keyspace: duplicating a staged file must not
-    // publish it.
+    // Keep the original casing: lower-casing turned "a.JSON" into "a-copy.json",
+    // a different key from the source.
+    const base = node.r2Key.slice(0, node.r2Key.length - ext.length - 1);
     const space = node.r2Key.startsWith("content-staging/") ? "content-staging" : "content-files";
-    let copyKey = `${base}-copy${ext ? "." + ext : ""}`;
+    let copyKey = `${base}-copy.${ext}`;
     // Never silently clobber an existing copy: the old fixed "-copy" suffix
-    // meant a second duplicate overwrote the first with no warning.
-    for (let n = 2; await keyExists(copyKey); n++) {
-      copyKey = `${base}-copy-${n}${ext ? "." + ext : ""}`;
+    // meant a second duplicate overwrote the first with no warning. Bounded so
+    // a folder with many copies cannot turn this into a silent stall.
+    for (let n = 2, probes = 0; probes < MAX_COPY_PROBES && (await keyExists(copyKey)); n++, probes++) {
+      copyKey = `${base}-copy-${n}.${ext}`;
     }
     try {
       const { body } = await adminApi.getR2Content(node.r2Key);
-      // An empty body is valid; only a missing body is a failure.
       if (typeof body !== "string") throw new Error("unexpected response shape");
+      // upload-file rejects an empty body with a bare 400, which surfaced as
+      // the raw worker string. Refuse with something actionable instead.
+      if (!body) {
+        toast({ title: t("admin.studio.duplicateEmptyUnsupported", { name: node.name }), variant: "destructive" });
+        return;
+      }
       await adminApi.uploadFile(copyKey, body);
       toast({ title: t("admin.toast.duplicated", { path: copyKey.replace(`${space}/`, "") }) });
       if (space === "content-files") autoRebuildForCategory(copyKey);
@@ -711,7 +750,10 @@ export function useContentActions({
 
   // ── Download ──────────────────────────────────────────────────────────
   async function download(node: ContentTreeNode) {
-    if (!node.r2Key) return;
+    if (!node.r2Key) {
+      toast({ title: t("admin.studio.actionNeedsFile", { name: node.name }), variant: "destructive" });
+      return;
+    }
     try {
       const url = node.r2Key.startsWith("content-staging/")
         ? null
@@ -740,7 +782,11 @@ export function useContentActions({
 
   // ── Promote (adopt) ───────────────────────────────────────────────────
   async function promote(node: ContentTreeNode) {
-    if (!capabilities.manageUsers || !node.r2Key) return;
+    if (!capabilities.manageUsers) return;
+    if (!node.r2Key) {
+      toast({ title: t("admin.studio.actionNeedsFile", { name: node.name }), variant: "destructive" });
+      return;
+    }
     setAdopting(true);
     try {
       const res = await adminApi.adoptR2Key(node.r2Key);
@@ -837,6 +883,16 @@ export function useContentActions({
         deleted += res.deleted;
         if (res.complete || res.remaining === 0 || res.deleted === 0) break;
       }
+      // A zero-delete run means the keys were already gone. Reporting that as
+      // a green "Discarded 0 file(s)" success, then reloading the whole tree,
+      // read as a no-op button. Say what happened instead.
+      if (deleted === 0) {
+        toast({
+          title: t("admin.studio.discardStagedNone"),
+          description: t("admin.studio.discardStagedNoneDesc"),
+        });
+        return;
+      }
       toast({ title: t("admin.toast.discardedStaged", { n: String(deleted) }) });
       onMutated();
     } catch (err) {
@@ -849,6 +905,10 @@ export function useContentActions({
 
   // ── Managed publish / unpublish ───────────────────────────────────────
   async function publish(node: ContentTreeNode) {
+    // The one mutator in this file that lacked the capability check every
+    // other one has. Both call sites gate on canManage today, so this is
+    // defence in depth rather than a live hole.
+    if (!capabilities.manageUsers) return;
     if (!node.cloudObject) return;
     try {
       // Preserve the object's existing student-facing location: without a
@@ -857,7 +917,9 @@ export function useContentActions({
       const targetPath = deriveTargetPath(node);
       await adminApi.publishDirect(node.cloudObject.id, targetPath ? { targetPath } : {});
       toast({ title: t("admin.content.published") });
-      autoRebuildForCategory(targetPath || node.r2Key || "");
+      // hybridPublish regenerates the category manifest and bumps the content
+      // version itself.
+      invalidateLocalCaches();
       onMutated();
     } catch (err: any) {
       toast({ title: t("admin.toast.publishFailed"), description: String(err?.message ?? err), variant: "destructive" });
@@ -868,8 +930,8 @@ export function useContentActions({
     try {
       await adminApi.unpublish(node.cloudObject.id);
       toast({ title: t("admin.toast.unpublished") });
-      if (node.cloudObject.published_r2_key) autoRebuildForCategory(node.cloudObject.published_r2_key);
-      else if (node.r2Key) autoRebuildForCategory(node.r2Key);
+      // The unpublish cascade regenerates the affected manifests.
+      invalidateLocalCaches();
       onMutated();
     } catch (err: any) {
       toast({ title: t("admin.toast.unpublishFailed", { error: String(err?.message ?? err) }), variant: "destructive" });
