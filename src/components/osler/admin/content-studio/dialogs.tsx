@@ -144,19 +144,21 @@ export function PathInputDialog({
 // ── DeleteConfirmDialog ─────────────────────────────────────────────────────
 
 export function DeleteConfirmDialog({
-  node,
+  nodes,
   open,
   onClose,
   onConfirm,
   busy,
 }: {
-  node: ContentTreeNode | null;
+  nodes: ContentTreeNode[];
   open: boolean;
   onClose: () => void;
   onConfirm: () => Promise<void>;
   busy?: boolean;
 }) {
   const { t } = useI18n();
+  const many = nodes.length > 1;
+  const first = nodes[0];
   return (
     <AlertDialog
       open={open}
@@ -169,14 +171,40 @@ export function DeleteConfirmDialog({
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>
-            {node?.kind === "folder"
+            {first?.kind === "folder"
               ? t("admin.content.deleteFolderTitle")
               : t("admin.content.deleteR2Title")}
           </AlertDialogTitle>
-          <AlertDialogDescription>
-            {node?.kind === "folder"
-              ? t("admin.content.confirmDeleteFolder", { key: folderPathOf(node) })
-              : t("admin.content.confirmDeleteR2", { key: node?.r2Key ?? "" })}
+          <AlertDialogDescription asChild>
+            <div className="space-y-1.5">
+              {many ? (
+                <>
+                  {/* A batch selection must say so and enumerate what it will
+                      touch. The old single-key wording made a 5-node delete
+                      read as a 1-node delete. */}
+                  <p className="font-medium text-foreground tabular-nums">
+                    {t("admin.studio.deleteBatch.title", { n: String(nodes.length) })}
+                  </p>
+                  <ul className="max-h-40 space-y-0.5 overflow-y-auto text-xs">
+                    {nodes.slice(0, 12).map((n) => (
+                      <li key={n.id} className="truncate font-mono">{n.name}</li>
+                    ))}
+                    {nodes.length > 12 && (
+                      <li className="text-muted-foreground">
+                        {t("admin.studio.moreItems", { n: String(nodes.length - 12) })}
+                      </li>
+                    )}
+                  </ul>
+                  <p className="text-xs text-muted-foreground">
+                    {t("admin.studio.confirm.noUndo")}
+                  </p>
+                </>
+              ) : first?.kind === "folder" ? (
+                <p>{t("admin.content.confirmDeleteFolder", { key: folderPathOf(first) })}</p>
+              ) : (
+                <p>{t("admin.content.confirmDeleteR2", { key: first?.r2Key ?? "" })}</p>
+              )}
+            </div>
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

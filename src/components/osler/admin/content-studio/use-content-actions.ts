@@ -66,7 +66,7 @@ export interface DialogState {
   /** Which PathInputDialog variant is open. */
   pathMode: "newFile" | "newFolder" | "rename" | null;
   /** Delete confirmation. */
-  deleteNode: ContentTreeNode | null;
+  deleteNodes: ContentTreeNode[];
   deleteOpen: boolean;
   /** Convert dialog. */
   convertNode: ContentTreeNode | null;
@@ -88,7 +88,7 @@ export interface ContentActions {
   /** Submit the PathInputDialog (creates file/folder or renames). */
   submitPathDialog: () => Promise<void>;
   /** Open the delete confirmation for a node. */
-  openDeleteDialog: (node: ContentTreeNode) => void;
+  openDeleteDialog: (node: ContentTreeNode | ContentTreeNode[]) => void;
   /** Close the delete confirmation (cancel). */
   closeDeleteDialog: () => void;
   /** Confirm the delete. */
@@ -110,9 +110,9 @@ export interface ContentActions {
   /** Promote a loose R2 key to a managed content_object. */
   promote: (node: ContentTreeNode) => Promise<void>;
   /** Publish all staged keys under a node. */
-  publishStaged: (node: ContentTreeNode) => Promise<void>;
+  publishStaged: (node: ContentTreeNode | ContentTreeNode[]) => Promise<void>;
   /** Discard all staged keys under a node. */
-  discardStaged: (node: ContentTreeNode) => Promise<void>;
+  discardStaged: (node: ContentTreeNode | ContentTreeNode[]) => Promise<void>;
   /** Direct-publish a managed object. */
   publish: (node: ContentTreeNode) => Promise<void>;
   /** Unpublish a managed object. */
@@ -164,7 +164,7 @@ export function useContentActions({
     pathParent: "",
     renameIsFolder: false,
     pathMode: null,
-    deleteNode: null,
+    deleteNodes: [],
     deleteOpen: false,
     convertNode: null,
     convertOpen: false,
@@ -479,51 +479,92 @@ export function useContentActions({
   }
 
   // ── Delete ────────────────────────────────────────────────────────────
-  function openDeleteDialog(node: ContentTreeNode) {
-    setDialog((d) => ({ ...d, deleteNode: node, deleteOpen: true }));
+  // Accepts a node or a selection: the detail panel's batch summary passes
+  // every selected node, and the confirm dialog reports the count. It used
+  // to pass only `nodes[0]` while the button still read "Batch delete", so a
+  // 5-node selection silently deleted one node and left four behind.
+  function openDeleteDialog(target: ContentTreeNode | ContentTreeNode[]) {
+    const nodes = Array.isArray(target) ? target : [target];
+    setDialog((d) => ({ ...d, deleteNodes: nodes, deleteOpen: true }));
   }
   function closeDeleteDialog() {
-    setDialog((d) => ({ ...d, deleteOpen: false, deleteNode: null }));
+    setDialog((d) => ({ ...d, deleteOpen: false, deleteNodes: [] }));
+  }
+  /**
+   * Delete one node.
+   *
+   * Returns the success toast text, or `{ failed: reason }` for a node that
+   * could not be deleted. The distinction matters in a batch: the synthetic
+   * Drafts folder returns a reason, and reporting it as a success would make
+   * "Deleted 3 items" cover a node that is still there.
+   */
+  async function deleteOne(node: ContentTreeNode): Promise<string | { failed: string }> {
+    if (node.kind === "folder") {
+      // Synthetic folder - there is nothing on R2 to delete.
+      if (node.id.endsWith("__drafts__")) {
+        return { failed: t("admin.studio.deleteDraftsFolderHint") };
+      }
+      // r2-delete-prefix needs the keyspace prefix on both ends; passing a
+      // bare relative path 400s with "Invalid prefix".
+      const space = keyspaceOf(node);
+      const path = `${space}/${folderPathOf(node)}`;
+      const res = await adminApi.deleteR2Folder(path);
+      if (space === "content-files") autoRebuildForCategory(path);
+      return t("admin.toast.deletedFolder", { name: node.name, n: String(res.deleted) });
+    }
+    if (!node.r2Key) return { failed: t("admin.studio.deleteFailedNoKey", { name: node.name }) };
+    if (node.managed && node.cloudObject) {
+      await adminApi.deleteContent(node.cloudObject.id);
+    } else {
+      await adminApi.deleteR2Key(node.r2Key);
+    }
+    autoRebuildForCategory(node.r2Key);
+    return t("admin.toast.deleted", { name: node.name });
   }
   // Reads dialog state through dialogRef (see submitPathDialog) — a direct
   // closure went stale inside the memoized actions object, so every
   // context-menu / detail-panel delete silently early-returned.
   async function confirmDelete() {
-    const node = dialogRef.current.deleteNode;
-    if (!node || mutating) return;
+    const nodes = dialogRef.current.deleteNodes;
+    if (!nodes.length || mutating) return;
     haptic("warning");
     setMutating(true);
     try {
-      if (node.kind === "folder") {
-        // Synthetic folder - there is nothing on R2 to delete. Bail *before*
-        // opening the busy state; the previous bare `return` left the dialog
-        // in its busy branch with no toast, which read as a dead button.
-        if (node.id.endsWith("__drafts__")) {
-          setDialog((s) => ({ ...s, deleteNode: null, deleteOpen: false }));
-          toast({ title: t("admin.studio.deleteDraftsFolderHint"), variant: "destructive" });
-          return;
+      const failures: string[] = [];
+      const messages: string[] = [];
+      for (const node of nodes) {
+        try {
+          const res = await deleteOne(node);
+          if (typeof res === "string") messages.push(res);
+          else failures.push(`${node.name}: ${res.failed}`);
+        } catch (err) {
+          // Keep going: a batch delete that aborts on the first failure
+          // leaves the user unsure which of the selected nodes survived.
+          failures.push(t("admin.studio.move.itemFailed", { name: node.name, error: errText(err) }));
         }
-        // r2-delete-prefix needs the keyspace prefix on both ends; passing a
-        // bare relative path 400s with "Invalid prefix".
-        const space = node.r2Key?.startsWith("content-staging/") ? "content-staging" : "content-files";
-        const path = `${space}/${folderPathOf(node)}`;
-        const res = await adminApi.deleteR2Folder(path);
-        toast({ title: t("admin.toast.deletedFolder", { name: node.name, n: String(res.deleted) }) });
-        if (space === "content-files") autoRebuildForCategory(path);
-      } else {
-        if (!node.r2Key) return;
-        if (node.managed && node.cloudObject) {
-          await adminApi.deleteContent(node.cloudObject.id);
-        } else {
-          await adminApi.deleteR2Key(node.r2Key);
-        }
-        toast({ title: t("admin.toast.deleted", { name: node.name }) });
-        autoRebuildForCategory(node.r2Key);
       }
-      setDialog((d) => ({ ...d, deleteOpen: false, deleteNode: null }));
+      if (messages.length) {
+        haptic(failures.length ? "warning" : "success");
+        toast({
+          title: nodes.length === 1
+            ? messages[0]
+            : t("admin.studio.deleteBatch.done", { n: String(messages.length) }),
+          description: failures.length ? failures.slice(0, 3).join("\n") : undefined,
+          variant: failures.length ? "destructive" : "default",
+        });
+      }
+      if (messages.length === 0) {
+        haptic("error");
+        toast({
+          title: t("admin.studio.deleteBatch.failed", { n: String(failures.length) }),
+          description: failures.slice(0, 3).join("\n"),
+          variant: "destructive",
+        });
+      }
+      setDialog((d) => ({ ...d, deleteOpen: false, deleteNodes: [] }));
       onMutated();
     } catch (err) {
-      toast({ title: t("admin.toast.deleteFailedR2", { error: String(err) }), variant: "destructive" });
+      toast({ title: t("admin.toast.deleteFailedR2", { error: errText(err) }), variant: "destructive" });
     } finally {
       setMutating(false);
     }
@@ -615,9 +656,14 @@ export function useContentActions({
   // The worker bounds each run (free-plan subrequest cap) and reports the
   // remainder — loop until complete so large staged folders don't publish
   // or discard partially.
-  async function publishStaged(node: ContentTreeNode) {
+  async function publishStaged(target: ContentTreeNode | ContentTreeNode[]) {
     if (!capabilities.manageUsers) return;
-    const keys = collectStagedKeys(node);
+    // Accept a whole selection: the batch summary passes every staged node,
+    // and the staged keys of each are collected together so one publish run
+    // covers the lot. Collapsing to the first node meant a 5-folder selection
+    // published one folder and reported success.
+    const nodes = Array.isArray(target) ? target : [target];
+    const keys = nodes.flatMap(collectStagedKeys);
     if (keys.length === 0) return;
     setPublishingStaged(true);
     try {
@@ -656,9 +702,10 @@ export function useContentActions({
       setPublishingStaged(false);
     }
   }
-  async function discardStaged(node: ContentTreeNode) {
+  async function discardStaged(target: ContentTreeNode | ContentTreeNode[]) {
     if (!capabilities.manageUsers) return;
-    const keys = collectStagedKeys(node);
+    const nodes = Array.isArray(target) ? target : [target];
+    const keys = nodes.flatMap(collectStagedKeys);
     if (keys.length === 0) return;
     setPublishingStaged(true);
     try {

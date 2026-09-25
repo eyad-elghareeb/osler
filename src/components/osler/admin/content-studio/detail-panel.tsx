@@ -64,14 +64,14 @@ export interface DetailPanelProps {
   validationStates: Map<string, ValidationState>;
   onOpen: (node: ContentTreeNode) => void;
   onRename: (node: ContentTreeNode) => void;
-  onDelete: (node: ContentTreeNode) => void;
+  onDelete: (node: ContentTreeNode | ContentTreeNode[]) => void;
   onMove?: (nodes: ContentTreeNode | ContentTreeNode[]) => void;
   onDuplicate: (node: ContentTreeNode) => void;
   onDownload: (node: ContentTreeNode) => void;
   onConvert: (node: ContentTreeNode) => void;
   onPromote: (node: ContentTreeNode) => void;
-  onPublishStaged: (node: ContentTreeNode) => void;
-  onDiscardStaged: (node: ContentTreeNode) => void;
+  onPublishStaged: (node: ContentTreeNode | ContentTreeNode[]) => void;
+  onDiscardStaged: (node: ContentTreeNode | ContentTreeNode[]) => void;
   onPublish?: (node: ContentTreeNode) => void;
   onUnpublish?: (node: ContentTreeNode) => void;
   canManage: boolean;
@@ -170,14 +170,14 @@ function BatchSummary({
         </p>
         {hasStaged && canManage && (
           <>
-            <Button size="xs" variant="outline" className="justify-start" onClick={() => onPublishStaged(nodes[0])} disabled={busy}>
+            <Button size="xs" variant="outline" className="justify-start" onClick={() => onPublishStaged(nodes)} disabled={busy}>
               <Sparkles className="me-1.5 size-3" /> {t("admin.studio.publishStaged")}
             </Button>
             <Button
               size="xs"
               variant="outline"
               className="justify-start text-destructive hover:text-destructive"
-              onClick={() => onDiscardStaged(nodes[0])}
+              onClick={() => onDiscardStaged(nodes)}
               disabled={busy}
             >
               <Trash2 className="me-1.5 size-3" /> {t("admin.studio.discardStaged")}
@@ -195,7 +195,7 @@ function BatchSummary({
           </Button>
         )}
         {canManage && (
-          <Button size="xs" variant="outline" className="justify-start text-destructive hover:text-destructive" onClick={() => onDelete(nodes[0])} disabled={busy}>
+          <Button size="xs" variant="outline" className="justify-start text-destructive hover:text-destructive" onClick={() => onDelete(nodes)} disabled={busy}>
             <Trash2 className="me-1.5 size-3" /> {t("admin.studio.batchDelete")}
           </Button>
         )}

@@ -709,7 +709,9 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
   const runBulkConfirm = React.useCallback(() => {
     if (bulkDanger === "backfill") void actions.backfill();
     if (bulkDanger === "gcOrphans") void actions.gcOrphans();
-    if (bulkDanger === "discardStaged" && selectedNodes[0]) void actions.discardStaged(selectedNodes[0]);
+    // Covers the whole selection, not just the first node: the confirm dialog
+    // reports this same count, so the two can't disagree.
+    if (bulkDanger === "discardStaged" && selectedNodes.length) void actions.discardStaged(selectedNodes);
     if (bulkDanger === "unpublish" && selectedNodes[0]) void actions.unpublish(selectedNodes[0]);
     setBulkDanger(null);
   }, [bulkDanger, actions, selectedNodes]);
@@ -997,7 +999,7 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
         busy={actions.mutating}
       />
       <DeleteConfirmDialog
-        node={dialog.deleteNode}
+        nodes={dialog.deleteNodes}
         open={dialog.deleteOpen}
         onClose={actions.closeDeleteDialog}
         onConfirm={actions.confirmDelete}
@@ -1006,8 +1008,8 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
       <BulkConfirmDialog
         danger={bulkDanger}
         count={
-          bulkDanger === "discardStaged" && selectedNodes[0]
-            ? collectStagedKeys(selectedNodes[0]).length
+          bulkDanger === "discardStaged" && selectedNodes.length
+            ? selectedNodes.flatMap(collectStagedKeys).length
             : undefined
         }
         busy={actions.publishingStaged}
