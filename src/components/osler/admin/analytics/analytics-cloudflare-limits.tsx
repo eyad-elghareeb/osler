@@ -132,12 +132,14 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
     data.sources && (
       data.sources.workerRequests === "live" ||
       data.sources.d1Storage === "live" ||
+      data.sources.r2Storage === "live" ||
       data.sources.r2ClassAOps === "live" ||
       data.sources.r2ClassBOps === "live" ||
       data.sources.workerCpuTime === "live"
     )
   );
   const connected = data.connected === true || hasLiveSource;
+  const diag = data.diagnostics;
   const cpuLive = data.sources?.workerCpuTime === "live";
   const isApproachingLimits =
     metrics.workerRequests.status !== "healthy" ||
@@ -171,11 +173,18 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
               </Badge>
               <Badge
                 variant="outline"
+                // The badge itself is the always-visible signal, so it carries
+                // the diagnosis on hover. Someone who has already dismissed
+                // the banner still needs to learn *why* it is stuck on
+                // "Estimated" without re-reading the docs.
+                title={!connected && diag?.error ? diag.error : undefined}
                 className={cn(
                   "text-xs font-medium border",
                   connected
-                    ? "bg-success/15 text-success border-success/30"
-                    : "bg-muted/60 text-muted-foreground border-border",
+                    ? "bg-success-soft text-success border-success/30"
+                    : diag?.error
+                      ? "bg-warning-soft text-warning border-warning/30"
+                      : "bg-muted/60 text-muted-foreground border-border",
                 )}
               >
                 {connected ? <Activity className="size-3 mr-1" /> : <Unplug className="size-3 mr-1" />}
@@ -194,7 +203,11 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
         </div>
       </div>
 
-      {/* Connect banner when serving estimates — dismissible via the X */}
+      {/* Connect banner when serving estimates — dismissible via the X.
+          Leads with the Worker's actual diagnosis when there is one. The
+          generic step list was the whole answer before, so an admin staring
+          at "Estimated" after doing everything the steps said had no way to
+          tell a typo from a missing scope. */}
       {!connected && !connectBannerDismissed && (
         <div className="flex items-start gap-3 p-4 rounded-xl bg-info/10 border border-info/30 text-foreground">
           <Unplug className="size-5 text-info shrink-0 mt-0.5" />
@@ -202,10 +215,26 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
             <h3 className="font-semibold text-sm text-info mb-0.5">
               {t("admin.analytics.cf.connect.title")}
             </h3>
-            <p className="text-muted-foreground mb-1.5">
-              {t("admin.analytics.cf.connect.desc")}
-            </p>
-            <ol className="list-decimal ms-4 space-y-1 text-muted-foreground">
+            {diag?.error ? (
+              <>
+                <p className="text-muted-foreground mb-1.5">
+                  {t("admin.analytics.cf.connect.reason")}
+                </p>
+                <p className="rounded-lg border border-warning/30 bg-warning-soft px-2.5 py-1.5 font-mono text-[11px] leading-relaxed text-warning break-words">
+                  {diag.error}
+                </p>
+                {diag.status != null && (
+                  <p className="mt-1 font-mono text-[11px] text-muted-foreground">
+                    {t("admin.analytics.cf.connect.httpStatus", { status: String(diag.status) })}
+                  </p>
+                )}
+              </>
+            ) : (
+              <p className="text-muted-foreground mb-1.5">
+                {t("admin.analytics.cf.connect.desc")}
+              </p>
+            )}
+            <ol className="list-decimal ms-4 mt-1.5 space-y-1 text-muted-foreground">
               <li>{t("admin.analytics.cf.connect.step1")}</li>
               <li>{t("admin.analytics.cf.connect.step2")}</li>
               <li>{t("admin.analytics.cf.connect.step3")}</li>

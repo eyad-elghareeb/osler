@@ -785,6 +785,23 @@ export interface CloudflareLimitsData {
   liveAt: number | null;
   /** Per-metric provenance. Absent on older Workers — treat as all-estimated. */
   sources?: QuotaSourceMap;
+  /**
+   * Why live data is or isn't flowing. Absent on older Workers, in which case
+   * the panel falls back to generic connect instructions.
+   *
+   * `error` is the actionable one: it distinguishes an unset secret from a
+   * typo'd account id from a 401 from a token missing the read scope. Those
+   * used to be indistinguishable from the outside, which is what made this
+   * panel so hard to get off "Estimated".
+   */
+  diagnostics?: {
+    configured: boolean;
+    accountConfigured: boolean;
+    tokenConfigured: boolean;
+    accountIdValid: boolean | null;
+    status: number | null;
+    error: string | null;
+  };
   metrics: {
     workerRequests: CloudflareLimitMetric;
     d1Writes: CloudflareLimitMetric;

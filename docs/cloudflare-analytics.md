@@ -128,14 +128,32 @@ GraphQL reports raw `actionType` values; the Worker buckets them:
 
 ## Troubleshooting
 
-- **Still "Estimated" after setup** → `CF_ACCOUNT_ID` typo (must be 32 hex
-  chars), token missing the Account Analytics → Read permission (401s fall
-  back silently), or the Worker wasn't redeployed after `secret put`.
-- **GraphQL lags a few minutes** — normal aggregation delay, same as the
-  dashboard. `liveAt` shows the fetch time.
+The panel is self-diagnosing: when it can't serve live numbers it prints the
+Worker's own reason (and the HTTP status, if one came back) in the connect
+banner, and the same reason is on the source badge's tooltip. So the first
+thing to do is read it rather than re-run the setup steps.
+
+| Reported reason | Meaning | Fix |
+|---|---|---|
+| `CF_ACCOUNT_ID is not set` | Account id missing | Add it to `[vars]` in `wrangler.toml` |
+| `CF_ANALYTICS_TOKEN is not set` | Secret missing | `npx wrangler secret put CF_ANALYTICS_TOKEN` |
+| `CF_ACCOUNT_ID is not a 32-character hex account id` | Typo / pasted the wrong field | Copy it from the Cloudflare dashboard sidebar |
+| `API token is invalid or expired (HTTP 401)` | Token rotated or revoked | Re-issue and `secret put` it again |
+| `API token lacks the required read permission (HTTP 403)` | Scope missing | Add **Account → Analytics → Read**; add **D1 → Read** too for measured storage |
+| `account not found (HTTP 404)` | Wrong account, or the token belongs to a different one | Check both against the dashboard |
+| `request timed out` | Cloudflare GraphQL slow/unreachable | Usually transient — reload the panel |
+| Older Worker, no reason shown | Deployed before diagnostics shipped | Redeploy the Worker |
+
+Other symptoms:
+
+- **Badge still "Estimated" but the reason is null** — the Worker predates the
+  `diagnostics` field. Redeploy it.
 - **Numbers look higher than one Worker** — the requests query is
   account-level; every Worker on the account counts. Split accounts or scope
   by script name if you share one.
+- **R2 storage is live while everything else is estimated** — expected. Bucket
+  size comes from a real R2 `list()` walk that needs no API token, so that one
+  number is measured even with no token configured.
 - **CPU card shows latency, not CPU** — the `quantiles.cpuTimeP50` field is
   best-effort; if Cloudflare renames it, that card falls back to the
   client-measured latency framing instead of breaking.

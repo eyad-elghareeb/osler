@@ -3773,15 +3773,56 @@ interface CfLiveUsage {
   d1Databases: D1DbUsage[] | null;
 }
 
+/**
+ * Why the panel is (or is not) showing live numbers.
+ *
+ * The panel previously had a single boolean, so every distinct cause — a
+ * typo in the account id, a missing secret, an expired token, a token
+ * without Analytics:Read, a GraphQL error, a timeout — rendered as the same
+ * "connect API for live data" badge. This is surfaced to the admin so the
+ * next failure is self-diagnosing.
+ */
+interface CfLiveDiag {
+  /** Both CF_ACCOUNT_ID and an API token are present. */
+  configured: boolean;
+  accountConfigured: boolean;
+  tokenConfigured: boolean;
+  /** account id is present and the shape Cloudflare expects (32 hex). */
+  accountIdValid: boolean | null;
+  /** HTTP status from the probe, null when no request was made or it failed
+   *  below the HTTP layer (timeout / network). */
+  status: number | null;
+  /** Human-readable cause, already phrased as the fix. */
+  error: string | null;
+}
+
 const CF_LIVE_NONE: CfLiveUsage = {
   connected: false, at: null, workersRequestsToday: null, cpuP50Ms: null,
   r2ClassAOpsMonth: null, r2ClassBOpsMonth: null, r2Bytes: null,
   d1Databases: null,
 };
-let cfLiveCache: { at: number; data: CfLiveUsage } | null = null;
+let cfLiveCache: { at: number; data: { usage: CfLiveUsage; diag: CfLiveDiag } } | null = null;
 
-/** POST one GraphQL query; null on any failure (network/timeout/non-2xx/GraphQL errors). */
-async function cfGraphql(token: string, query: string, variables: Record<string, unknown>): Promise<any> {
+/** Result of one Cloudflare API call: the payload plus WHY it failed.
+ *  Previously both helpers collapsed every outcome to `null`, so a missing
+ *  account id, a bad token (401), a token without the permission (403), a
+ *  GraphQL error and a network timeout were indistinguishable. The admin
+ *  panel could only say "connect API", leaving no way to tell a typo from
+ *  a missing scope. The status/error pair makes the cause reportable. */
+interface CfCallResult<T> {
+  data: T;
+  /** HTTP status when the request completed, null on network/timeout. */
+  status: number | null;
+  /** Short machine-ish reason, safe to surface to an admin. */
+  error: string | null;
+}
+
+function cfCallFail<T>(error: string, status: number | null = null): CfCallResult<T> {
+  return { data: null as T, status, error };
+}
+
+/** POST one GraphQL query. Never throws; reports the failure reason. */
+async function cfGraphql(token: string, query: string, variables: Record<string, unknown>): Promise<CfCallResult<any>> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), CF_GRAPHQL_TIMEOUT_MS);
   try {
@@ -3792,22 +3833,37 @@ async function cfGraphql(token: string, query: string, variables: Record<string,
       signal: ctrl.signal,
     });
     if (!res.ok) {
+      const why = cfAuthHint(res.status);
       console.warn(`[cfGraphql] HTTP ${res.status}: ${res.statusText}`);
-      return null;
+      return cfCallFail(why, res.status);
     }
     const body = (await res.json()) as { data?: any; errors?: Array<{ message?: string }> };
-    if (!body) return null;
+    if (!body) return cfCallFail("empty response body", res.status);
     if (Array.isArray(body.errors) && body.errors.length > 0) {
-      console.warn("[cfGraphql] GraphQL errors:", body.errors.map((e) => e?.message).filter(Boolean).join("; "));
-      return body.data ?? null;
+      const message = body.errors.map((e) => e?.message).filter(Boolean).join("; ");
+      console.warn("[cfGraphql] GraphQL errors:", message);
+      // GraphQL can return partial data alongside errors; keep it but still
+      // report the error so the panel can explain a half-live section.
+      return { data: body.data ?? null, status: res.status, error: message || "graphql error" };
     }
-    return body.data ?? null;
+    return { data: body.data ?? null, status: res.status, error: null };
   } catch (err: any) {
-    console.warn("[cfGraphql] Fetch error:", err?.message || err);
-    return null;
+    const msg = err?.message || String(err);
+    console.warn("[cfGraphql] Fetch error:", msg);
+    return cfCallFail(/abort|timeout/i.test(msg) ? "request timed out" : `network error: ${msg}`);
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** Turn a Cloudflare auth/permission status into an actionable hint. The
+ *  panel shows this verbatim, so it names the fix, not the symptom. */
+function cfAuthHint(status: number): string {
+  if (status === 401) return "API token is invalid or expired (HTTP 401) - re-issue it";
+  if (status === 403) return "API token lacks the required read permission (HTTP 403) - add Account Analytics:Read, and D1:Read for measured storage";
+  if (status === 400) return "Cloudflare rejected the request (HTTP 400) - check CF_ACCOUNT_ID is the 32-character account id";
+  if (status === 404) return "account not found (HTTP 404) - check CF_ACCOUNT_ID";
+  return `Cloudflare API returned HTTP ${status}`;
 }
 
 /** Per-database usage as the quota panel displays it. */
@@ -3824,7 +3880,7 @@ function d1DbRole(name: string): string {
 /** Real per-database sizes via the REST API — the same file_size numbers
  *  `wrangler d1 list` shows and the quantity the free-tier per-database
  *  storage ceiling bills. Null when the token lacks D1 Read. */
-async function cfD1Databases(token: string, account: string): Promise<D1DbUsage[] | null> {
+async function cfD1Databases(token: string, account: string): Promise<CfCallResult<D1DbUsage[]>> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), CF_GRAPHQL_TIMEOUT_MS);
   try {
@@ -3836,10 +3892,12 @@ async function cfD1Databases(token: string, account: string): Promise<D1DbUsage[
     });
     if (!res.ok) {
       console.warn(`[cfD1Databases] HTTP ${res.status}: ${res.statusText}`);
-      return null;
+      return cfCallFail(cfAuthHint(res.status), res.status);
     }
     const body = await res.json() as { success?: boolean; result?: Array<{ name?: unknown; file_size?: unknown }> };
-    if (!body?.success || !Array.isArray(body.result)) return null;
+    if (!body?.success || !Array.isArray(body.result)) {
+      return cfCallFail("unexpected response shape from the D1 database list", res.status);
+    }
     const databases: D1DbUsage[] = [];
     for (const db of body.result) {
       const size = Number(db?.file_size);
@@ -3847,10 +3905,12 @@ async function cfD1Databases(token: string, account: string): Promise<D1DbUsage[
         databases.push({ name: db.name, role: d1DbRole(db.name), bytes: size });
       }
     }
-    return databases.length ? databases : null;
+    if (!databases.length) return cfCallFail("account has no D1 databases", res.status);
+    return { data: databases, status: res.status, error: null };
   } catch (err: any) {
-    console.warn("[cfD1Databases] Fetch error:", err?.message || err);
-    return null;
+    const msg = err?.message || String(err);
+    console.warn("[cfD1Databases] Fetch error:", msg);
+    return cfCallFail(/abort|timeout/i.test(msg) ? "request timed out" : `network error: ${msg}`);
   } finally {
     clearTimeout(timer);
   }
@@ -3871,7 +3931,12 @@ function r2ActionClass(action: unknown): "A" | "B" | "free" {
   return "A";
 }
 
-async function fetchCfLiveUsage(env: Env, dayStartIso: string, monthStartIso: string, nowIso: string): Promise<CfLiveUsage> {
+async function fetchCfLiveUsage(
+  env: Env,
+  dayStartIso: string,
+  monthStartIso: string,
+  nowIso: string,
+): Promise<{ usage: CfLiveUsage; diag: CfLiveDiag }> {
   const token = (
     env.CF_ANALYTICS_TOKEN ??
     env.CLOUDFLARE_API_TOKEN ??
@@ -3884,7 +3949,40 @@ async function fetchCfLiveUsage(env: Env, dayStartIso: string, monthStartIso: st
     env.CLOUDFLARE_ACCOUNT_ID ??
     ""
   ).trim();
-  if (!token || !account) return CF_LIVE_NONE;
+  // Cloudflare account ids are exactly 32 lowercase hex characters. Checking
+  // the shape locally means the most common setup mistake reports as a typo
+  // instead of an opaque 400 from the API.
+  const accountIdValid = account ? /^[0-9a-f]{32}$/i.test(account) : null;
+  if (!token || !account) {
+    return {
+      usage: CF_LIVE_NONE,
+      diag: {
+        configured: false,
+        accountConfigured: !!account,
+        tokenConfigured: !!token,
+        accountIdValid,
+        status: null,
+        error: !account
+          ? "CF_ACCOUNT_ID is not set"
+          : !token
+            ? "CF_ANALYTICS_TOKEN is not set (add it with: wrangler secret put CF_ANALYTICS_TOKEN)"
+            : null,
+      },
+    };
+  }
+  if (accountIdValid === false) {
+    return {
+      usage: CF_LIVE_NONE,
+      diag: {
+        configured: true,
+        accountConfigured: true,
+        tokenConfigured: true,
+        accountIdValid,
+        status: null,
+        error: "CF_ACCOUNT_ID is not a 32-character hex account id - copy it from the Cloudflare dashboard sidebar",
+      },
+    };
+  }
   const t = now();
   if (cfLiveCache && t - cfLiveCache.at < CF_LIVE_TTL_MS) return cfLiveCache.data;
   const bucket = (
@@ -3909,8 +4007,17 @@ async function fetchCfLiveUsage(env: Env, dayStartIso: string, monthStartIso: st
     cfD1Databases(token, account),
   ]);
   const out: CfLiveUsage = { ...CF_LIVE_NONE };
+  // Every call reports its own failure reason; the first concrete one wins, so
+  // a 403 on all four reads as "missing permission" rather than four
+  // identical nulls. Order matters: the request-count query is the one an
+  // admin is most likely to be missing permission for.
+  let diagError: string | null = null;
+  let diagStatus: number | null = null;
+  const noteFailure = (res: { status: number | null; error: string | null }) => {
+    if (res.error && !diagError) { diagError = res.error; diagStatus = res.status; }
+  };
   try {
-    const acct = inv?.viewer?.accounts?.[0];
+    const acct = inv.data?.viewer?.accounts?.[0];
     if (acct) {
       out.connected = true;
       const rows = acct.w;
@@ -3924,10 +4031,12 @@ async function fetchCfLiveUsage(env: Env, dayStartIso: string, monthStartIso: st
           }
         }
       }
+    } else {
+      noteFailure(inv);
     }
   } catch { /* estimated fallback */ }
   try {
-    const acctC = cpu?.viewer?.accounts?.[0];
+    const acctC = cpu.data?.viewer?.accounts?.[0];
     if (acctC) {
       out.connected = true;
       const rows = acctC.c;
@@ -3942,10 +4051,12 @@ async function fetchCfLiveUsage(env: Env, dayStartIso: string, monthStartIso: st
           }
         }
       }
+    } else {
+      noteFailure(cpu);
     }
   } catch { /* estimated fallback */ }
   try {
-    const acctR = ops?.viewer?.accounts?.[0];
+    const acctR = ops.data?.viewer?.accounts?.[0];
     if (acctR) {
       out.connected = true;
       const groups = acctR.r;
@@ -3963,7 +4074,7 @@ async function fetchCfLiveUsage(env: Env, dayStartIso: string, monthStartIso: st
     }
   } catch { /* estimated fallback */ }
   try {
-    const acctS = stor?.viewer?.accounts?.[0];
+    const acctS = stor.data?.viewer?.accounts?.[0];
     if (acctS) {
       out.connected = true;
       const groups = acctS.s;
@@ -3979,14 +4090,25 @@ async function fetchCfLiveUsage(env: Env, dayStartIso: string, monthStartIso: st
           out.r2Bytes = 0;
         }
       }
+    } else {
+      noteFailure(stor);
     }
   } catch { /* estimated fallback */ }
   // D1 storage is a REST fetch, not GraphQL — the helper never throws, so a
   // plain null check degrades the section like every other live query.
-  if (d1Dbs !== null) { out.d1Databases = d1Dbs; out.connected = true; }
+  if (d1Dbs.data !== null) { out.d1Databases = d1Dbs.data; out.connected = true; }
+  else noteFailure(d1Dbs);
   out.at = t;
-  cfLiveCache = { at: t, data: out };
-  return out;
+  const diag: CfLiveDiag = {
+    configured: true,
+    accountConfigured: true,
+    tokenConfigured: true,
+    accountIdValid,
+    status: diagStatus,
+    error: diagError,
+  };
+  cfLiveCache = { at: t, data: { usage: out, diag } };
+  return { usage: out, diag };
 }
 
 /** Real bucket size via R2 list() (no API token needed). The page walk is
@@ -4088,7 +4210,7 @@ async function r2BucketBytes(env: Env): Promise<number | null> {
     // Live Cloudflare usage (all-null + connected:false when no API token is
     // configured) and real R2 bucket bytes via list() as the storage fallback
     // chain: GraphQL gauge → list() sum → size estimate.
-    const live = await fetchCfLiveUsage(env, new Date(startOfToday).toISOString(), new Date(startOfMonth).toISOString(), new Date(t).toISOString());
+    const { usage: live, diag: liveDiag } = await fetchCfLiveUsage(env, new Date(startOfToday).toISOString(), new Date(startOfMonth).toISOString(), new Date(t).toISOString());
     const listedR2Bytes = live.r2Bytes !== null ? null : await r2BucketBytes(env);
     // Real D1 storage from the REST API: per-database file sizes for the
     // panel's database table, summed for the storage gauge. Falls back to
@@ -4274,13 +4396,24 @@ async function r2BucketBytes(env: Env): Promise<number | null> {
     const highestStatusWeight = Math.max(...allStatuses.map((s) => statusWeights[s] ?? 0));
     const overallStatus = highestStatusWeight >= 3 ? "exceeded" : highestStatusWeight === 2 ? "critical" : highestStatusWeight === 1 ? "warning" : "healthy";
 
-    const isLiveConnected = live.connected ||
-      live.workersRequestsToday !== null ||
-      live.cpuP50Ms !== null ||
-      live.r2ClassAOpsMonth !== null ||
-      live.r2ClassBOpsMonth !== null ||
-      live.r2Bytes !== null ||
-      measuredD1Bytes !== null;
+    // Per-section source map, computed ONCE. `connected` is then derived from
+    // this same map rather than a second, hand-maintained predicate: the old
+    // pair disagreed, because `r2Storage` counted a real R2 list() walk as
+    // live while the boolean never checked `listedR2Bytes`. The endpoint could
+    // therefore report `connected: false` next to two `"live"` sources, and
+    // the client had to re-derive the truth to compensate. One expression
+    // means the boolean cannot contradict the map.
+    const sources = {
+      workerRequests: live.workersRequestsToday !== null ? "live" : "estimated",
+      d1Writes: "estimated",
+      d1Reads: "estimated",
+      d1Storage: live.d1Databases !== null ? "live" : "estimated",
+      r2Storage: live.r2Bytes !== null || listedR2Bytes !== null ? "live" : "estimated",
+      r2ClassAOps: live.r2ClassAOpsMonth !== null ? "live" : "estimated",
+      r2ClassBOps: live.r2ClassBOpsMonth !== null ? "live" : "estimated",
+      workerCpuTime: cpuLive ? "live" : "estimated",
+    } as const;
+    const isLiveConnected = Object.values(sources).some((s) => s === "live");
 
     return json({
       status: overallStatus,
@@ -4291,16 +4424,11 @@ async function r2BucketBytes(env: Env): Promise<number | null> {
       // missing `sources` as all-estimated.
       connected: isLiveConnected,
       liveAt: isLiveConnected ? (live.at ?? t) : null,
-      sources: {
-        workerRequests: live.workersRequestsToday !== null ? "live" : "estimated",
-        d1Writes: "estimated",
-        d1Reads: "estimated",
-        d1Storage: live.d1Databases !== null ? "live" : "estimated",
-        r2Storage: live.r2Bytes !== null || listedR2Bytes !== null ? "live" : "estimated",
-        r2ClassAOps: live.r2ClassAOpsMonth !== null ? "live" : "estimated",
-        r2ClassBOps: live.r2ClassBOpsMonth !== null ? "live" : "estimated",
-        workerCpuTime: cpuLive ? "live" : "estimated",
-      },
+      sources,
+      // Why live data is or isn't flowing. Without this every failure — an
+      // unset var, a typo'd account id, a 401, a missing scope — rendered as
+      // the same "connect API" badge with no way to tell them apart.
+      diagnostics: liveDiag,
       metrics,
       caps: {
         analyticsWriteCap: {
