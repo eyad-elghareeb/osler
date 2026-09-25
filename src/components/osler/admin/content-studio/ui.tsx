@@ -210,11 +210,12 @@ export function ValidationBadge({ state }: { state: ValidationState }) {
 
 // ── MetaRow — label + value box used in the detail panel ────────────────────
 
-export function MetaRow({ label, value }: { label: string; value: string }) {
+export function MetaRow({ label, value, hint, mono }: { label: string; value: string; hint?: string; mono?: boolean }) {
   return (
     <div className="rounded-md border border-border bg-muted/30 px-2.5 py-1.5">
       <dt className="text-xs uppercase tracking-wider text-muted-foreground">{label}</dt>
-      <dd className="truncate text-xs font-medium">{value}</dd>
+      <dd className={cn("truncate text-xs font-medium", mono && "font-mono text-[11px]")} title={value}>{value}</dd>
+      {hint && <dd className="mt-0.5 text-[11px] leading-snug text-muted-foreground/80">{hint}</dd>}
     </div>
   );
 }

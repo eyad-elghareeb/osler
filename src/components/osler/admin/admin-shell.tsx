@@ -16,13 +16,13 @@ import {
   LogOut,
   Moon,
   Sun,
-  ShieldOff,
   Settings as SettingsIcon,
   ChevronDown,
   Home,
   BarChart3,
   Mail,
 } from "lucide-react";
+import { AdminAccessDenied } from "./admin-route-guard";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -221,20 +221,7 @@ function AdminShellInner({ children }: AdminShellProps) {
 
   // ── Render: logged in but wrong role
   if (!canAccess) {
-    return (
-      <div className="flex h-screen items-center justify-center bg-background p-6 text-center">
-        <div className="flex flex-col items-center gap-3">
-          <div className="osler-empty__icon">
-            <ShieldOff className="size-6" />
-          </div>
-          <h1 className="osler-empty__title">{t("admin.access.denied")}</h1>
-          <p className="osler-empty__body">{t("admin.access.deniedDesc")}</p>
-          <Button variant="outline" size="sm" onClick={signOut}>
-            {t("admin.nav.signOut")}
-          </Button>
-        </div>
-      </div>
-    );
+    return <AdminAccessDenied onSignOut={signOut} />;
   }
 
   // ── Render: OAuth consent goes bare (no nav chrome)
@@ -279,9 +266,13 @@ function AdminShellInner({ children }: AdminShellProps) {
     ...(isAdmin
       ? [{ href: "/admin/audit", icon: ScrollText, labelKey: "admin.nav.audit" }]
       : []),
-    // Email is gated by AdminRouteGuard (any admin role), so it belongs in the
-    // nav for content admins too — a URL-only route reads as a missing feature.
-    { href: "/admin/email", icon: Mail, labelKey: "admin.nav.email" },
+    // Admin-only: /v1/admin/email is gated by isAdmin in the Worker, so a
+    // content_admin gets a red "Forbidden" card here. The page guard is
+    // deliberately loose (it only checks "is this an admin at all") because
+    // that is the invariant the Worker re-checks per endpoint anyway.
+    ...(isAdmin
+      ? [{ href: "/admin/email", icon: Mail, labelKey: "admin.nav.email" }]
+      : []),
     { href: "/admin/settings", icon: SettingsIcon, labelKey: "admin.settings.title" },
   ];
 

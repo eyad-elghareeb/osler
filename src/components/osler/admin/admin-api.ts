@@ -391,7 +391,7 @@ export const adminApi = {
    *  see them, then rebuild manifests for the affected categories. The worker
    *  bounds each run (free-plan subrequest cap) and reports the remainder —
    *  loop until `complete` for large staged folders. */
-  publishStaged:   (keys: string[])            => req<{ ok: boolean; published: string[]; remaining: number; complete: boolean }>("/v1/admin/content/publish-staged", "POST", { keys }),
+  publishStaged:   (keys: string[])            => req<{ ok: boolean; published: string[]; remaining: number; complete: boolean; failed: number }>("/v1/admin/content/publish-staged", "POST", { keys }),
   /** Delete staged keys (content-staging/) without publishing them. Bounded
    *  per run — loop until `complete`. */
   discardStaged:   (keys: string[])            => req<{ ok: boolean; deleted: number; remaining: number; complete: boolean }>("/v1/admin/content/discard-staged", "POST", { keys }),

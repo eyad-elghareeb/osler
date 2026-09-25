@@ -531,6 +531,12 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
    *  to — keeps student-facing manifests in sync after editor-side deletes
    *  and publishes. */
   const autoRebuildForCategory = React.useCallback((categoryOrKey: string) => {
+    // Only a publish, unpublish, or delete-of-published can change what
+    // students are served, and all three are isAdmin in the Worker. A
+    // content_admin's draft saves touch only their own R2 slot, so there is
+    // nothing to regenerate -- asking anyway just earned a swallowed 403 on
+    // every debounced save.
+    if (!capabilities.manageUsers || !categoryOrKey) return;
     const clean = categoryOrKey
       .replace(/^content-files\//, "")
       .replace(/^content-staging\//, "")
@@ -541,9 +547,13 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
       adminApi.regenerateManifest(cat).then(() => {
         clearContentCache();
         invalidateContentVersion();
-      }).catch(() => {});
+      }).catch((err) => {
+        // Students would keep serving a stale manifest, so say so loudly
+        // enough to find in a console, not so loudly it blocks editing.
+        console.warn("manifest regen failed:", cat, err);
+      });
     }
-  }, []);
+  }, [capabilities.manageUsers]);
 
   // ── Unsaved-changes guard ──
   React.useEffect(() => {
@@ -694,6 +704,10 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
   }
 
   const isPending = !isRawMode && obj?.status === "pending";
+  // The Worker rejects a submit on a published object ("unpublish to draft
+  // first"), so the button must not be offered at all rather than failing
+  // on click.
+  const isPublished = !isRawMode && obj?.status === "published";
   const isReadOnly = isPending || !canEdit;
   const isLibrary = isRawMode
     ? (rawR2Key?.endsWith(".md") ?? false)
@@ -865,7 +879,7 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
                 {saving ? <Loader2 className="size-3 sm:me-1 animate-spin" /> : <Save className="size-3 sm:me-1" />}
                 <span className="hidden sm:inline">{t("admin.content.saveDraft")}</span>
               </Button>}
-              {canEdit && <Button variant="outline" size="xs" onClick={submit} title={t("admin.content.submit")}>
+              {canEdit && !isPublished && <Button variant="outline" size="xs" onClick={submit} title={t("admin.content.submit")}>
                 <Send className="size-3 sm:me-1" />
                 <span className="hidden sm:inline">{t("admin.content.submit")}</span>
               </Button>}
@@ -906,19 +920,32 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
 
       {/* Pending notice — object is read-only while awaiting review */}
       {isPending && (
-        <div className="border-b border-warning/30 bg-warning/10 px-4 py-2 text-xs text-warning flex items-center gap-2">
+        <div className="border-b border-warning/30 bg-warning-soft px-4 py-2 text-xs text-warning flex items-center gap-2">
           <AlertTriangle className="size-4 shrink-0" />
           <p className="flex-1">{t("admin.content.pendingNotice")}</p>
-          <Button variant="outline" size="xs" onClick={() => router.push("/admin/review")}>
-            {t("admin.content.goToReview")}
-          </Button>
+          {/* The review queue is super-admin-only. A content_admin who
+              submitted this would have clicked into a route that bounces
+              straight back here, so the link is only offered to reviewers. */}
+          {identity.user.role === "admin" && (
+            <Button variant="outline" size="xs" onClick={() => router.push("/admin/review")}>
+              {t("admin.content.goToReview")}
+            </Button>
+          )}
         </div>
       )}
 
-      {/* Rejection notice */}
+      {/* Rejection notice - the only place the reason is surfaced, so it
+          names the next action rather than just stating the verdict. */}
       {!isRawMode && obj?.status === "rejected" && obj.rejection_reason && (
-        <div className="border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-sm text-destructive">
-          {t("admin.content.rejectedReason", { reason: obj.rejection_reason })}
+        <div className="border-b border-destructive/30 bg-destructive-soft px-4 py-3 text-sm text-destructive flex flex-wrap items-center gap-2">
+          <AlertTriangle className="size-4 shrink-0" />
+          <p className="flex-1 min-w-[12rem]">{t("admin.content.rejectedReason", { reason: obj.rejection_reason })}</p>
+          {canEdit && (
+            <Button variant="outline" size="xs" onClick={submit}>
+              <Send className="size-3 sm:me-1" />
+              <span className="hidden sm:inline">{t("admin.content.resubmit")}</span>
+            </Button>
+          )}
         </div>
       )}
 

@@ -37,6 +37,7 @@ const EpubReader = dynamic(
 );
 import {
   formatRelativeTime,
+  studentPathOf,
   type ValidationState,
 } from "./types";
 import {
@@ -74,6 +75,9 @@ export interface DetailPanelProps {
   onPublish?: (node: ContentTreeNode) => void;
   onUnpublish?: (node: ContentTreeNode) => void;
   canManage: boolean;
+  /** A staged publish/discard is in flight — disables the actions that
+   *  trigger it so a second click can't fire a concurrent request. */
+  busy?: boolean;
   className?: string;
 }
 
@@ -114,7 +118,7 @@ export function DetailPanel(props: DetailPanelProps) {
 // ── Batch summary ───────────────────────────────────────────────────────────
 
 function BatchSummary({
-  nodes, onDelete, onConvert, onPublishStaged, onDiscardStaged, onMove, canManage,
+  nodes, onDelete, onConvert, onPublishStaged, onDiscardStaged, onMove, canManage, busy,
 }: DetailPanelProps & { nodes: ContentTreeNode[] }) {
   const { t } = useI18n();
   const managedCount = nodes.filter((n) => n.managed).length;
@@ -166,10 +170,16 @@ function BatchSummary({
         </p>
         {hasStaged && canManage && (
           <>
-            <Button size="xs" variant="outline" className="justify-start" onClick={() => nodes.forEach((n) => onPublishStaged(n))}>
+            <Button size="xs" variant="outline" className="justify-start" onClick={() => onPublishStaged(nodes[0])} disabled={busy}>
               <Sparkles className="me-1.5 size-3" /> {t("admin.studio.publishStaged")}
             </Button>
-            <Button size="xs" variant="outline" className="justify-start text-destructive hover:text-destructive" onClick={() => nodes.forEach((n) => onDiscardStaged(n))}>
+            <Button
+              size="xs"
+              variant="outline"
+              className="justify-start text-destructive hover:text-destructive"
+              onClick={() => onDiscardStaged(nodes[0])}
+              disabled={busy}
+            >
               <Trash2 className="me-1.5 size-3" /> {t("admin.studio.discardStaged")}
             </Button>
           </>
@@ -185,7 +195,7 @@ function BatchSummary({
           </Button>
         )}
         {canManage && (
-          <Button size="xs" variant="outline" className="justify-start text-destructive hover:text-destructive" onClick={() => nodes.forEach((n) => onDelete(n))}>
+          <Button size="xs" variant="outline" className="justify-start text-destructive hover:text-destructive" onClick={() => onDelete(nodes[0])} disabled={busy}>
             <Trash2 className="me-1.5 size-3" /> {t("admin.studio.batchDelete")}
           </Button>
         )}
@@ -198,7 +208,7 @@ function BatchSummary({
 
 function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
   const { t } = useI18n();
-  const { node, validationStates, canManage, onOpen, onConvert } = props;
+  const { node, validationStates, canManage, busy, onOpen, onConvert } = props;
 
   if (node.kind === "folder") {
     return <FolderDetail node={node} canManage={canManage} />;
@@ -225,13 +235,24 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
         </div>
       </div>
 
-      {/* Metadata grid */}
+      {/* Metadata grid. For a managed object the student-facing location is
+          the single most useful fact about it, and it lives on the object
+          (target_path / published_r2_key) rather than in `sourcePath`, which
+          for a draft is just the opaque UUID. */}
       {node.cloudObject && (
         <div className="shrink-0 grid grid-cols-2 gap-1.5 border-b border-border p-3.5">
           <MetaRow label={t("admin.studio.columnType")} value={node.cloudObject.content_type} />
-          <MetaRow label={t("admin.content.col.author")} value={node.cloudObject.creator_username ? `@${node.cloudObject.creator_username}` : "—"} />
+          <MetaRow label={t("admin.content.col.author")} value={node.cloudObject.creator_username ? `@${node.cloudObject.creator_username}` : "-"} />
           <MetaRow label={t("admin.content.language")} value={node.cloudObject.language} />
           <MetaRow label={t("admin.studio.columnUpdated")} value={formatRelativeTime(node.cloudObject.updated_at)} />
+          <div className="col-span-2">
+            <MetaRow
+              label={t("admin.studio.studentPath")}
+              value={studentPathOf(node.cloudObject) ?? t("admin.studio.studentPathDraft")}
+              hint={studentPathOf(node.cloudObject) ? undefined : t("admin.studio.studentPathDraftHint")}
+              mono
+            />
+          </div>
         </div>
       )}
 
@@ -259,18 +280,54 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
           <Button size="xs" className="col-span-2" onClick={() => onOpen(node)}>
             <Eye className="me-1 size-3" /> {t("admin.studio.openEditor")}
           </Button>
-          {canManage && props.onMove && (
+
+          {/* Staged files: publish/discard were only reachable from the
+              right-click menu, so a single staged file selected in the panel
+              had no way to reach them at all. */}
+          {node.staged && canManage && (
+            <>
+              <Button size="xs" variant="outline" className="col-span-2" onClick={() => props.onPublishStaged(node)} disabled={busy}>
+                <Sparkles className="me-1 size-3 text-success" /> {t("admin.studio.publishStagedStudents")}
+              </Button>
+              <Button
+                size="xs"
+                variant="outline"
+                className="col-span-2 text-destructive hover:text-destructive"
+                onClick={() => props.onDiscardStaged(node)}
+                disabled={busy}
+              >
+                <Trash2 className="me-1 size-3" /> {t("admin.studio.discardStaged")}
+              </Button>
+            </>
+          )}
+
+          {canManage && props.onMove && !node.staged && (
             <Button size="xs" variant="outline" onClick={() => props.onMove?.(node)}>
               <FolderInput className="me-1 size-3 text-primary" /> {t("admin.studio.context.move")}
             </Button>
           )}
-          <Button size="xs" variant="outline" onClick={() => onConvert(node)}>
-            <Repeat2 className="me-1 size-3" /> {t("admin.studio.convert")}
-          </Button>
-          {node.managed && canManage && props.onPublish && node.cloudObject?.status !== "published" && (
+          {canManage && node.managed && (
+            <Button size="xs" variant="outline" onClick={() => onConvert(node)}>
+              <Repeat2 className="me-1 size-3" /> {t("admin.studio.convert")}
+            </Button>
+          )}
+          {/* Publish skips review for anything not already published, which
+              meant a pending or rejected object could be pushed live from
+              here while the editor deliberately hid the same button. */}
+          {node.managed && canManage && props.onPublish && node.cloudObject?.status === "draft" && (
             <Button size="xs" variant="outline" onClick={() => props.onPublish?.(node)}>
               <Send className="me-1 size-3" /> {t("admin.studio.publish")}
             </Button>
+          )}
+          {node.managed && node.cloudObject?.status === "pending" && (
+            <span className="col-span-2 self-center text-[11px] text-warning">
+              {t("admin.studio.pendingNeedsReview")}
+            </span>
+          )}
+          {node.managed && node.cloudObject?.status === "rejected" && (
+            <span className="col-span-2 self-center text-[11px] text-destructive">
+              {t("admin.studio.rejectedNeedsResubmit")}
+            </span>
           )}
           {node.managed && canManage && props.onUnpublish && node.cloudObject?.status === "published" && (
             <Button size="xs" variant="outline" onClick={() => props.onUnpublish?.(node)}>
@@ -285,7 +342,10 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
           <Button size="xs" variant="outline" onClick={() => props.onDownload(node)}>
             <Download className="me-1 size-3" /> {t("admin.studio.download")}
           </Button>
-          {canManage && !node.managed && (
+          {/* Adopt only works on a published key. It was offered on staged
+              files too, where the Worker answers `key must start with
+              content-files/`. */}
+          {canManage && !node.managed && !node.staged && (
             <Button size="xs" variant="outline" onClick={() => props.onPromote(node)}>
               <PackagePlus className="me-1 size-3" /> {t("admin.studio.promoteToManaged")}
             </Button>

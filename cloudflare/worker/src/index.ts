@@ -2312,6 +2312,37 @@ async function regenerateManifestForCategory(env: Env, category: string): Promis
  * the category manifest without full keyspace re-scanning.
  * Automatically runs after any content mutation so admins never need to manually rebuild.
  */
+/** Resolve a touched R2 path to the manifest folder that owns it.
+ *  A path with a file in it collapses to its parent; a bare folder path is
+ *  already the folder. Strips both keyspaces so a staged key addresses the
+ *  same node it will occupy once published. */
+function manifestFolderFor(category: string, raw: string): string {
+  let clean = raw.trim().replace(/^\/+|\/+$/g, "");
+  for (const p of [`content-files/${category}/`, `content-staging/${category}/`]) {
+    if (clean.startsWith(p)) { clean = clean.slice(p.length); break; }
+  }
+  for (const p of ["content-files/", "content-staging/"]) {
+    if (clean.startsWith(p)) { clean = clean.slice(p.length); break; }
+  }
+  if (clean.startsWith(`${category}/`)) clean = clean.slice(`${category}/`.length);
+  if (clean.includes(".")) {
+    const slash = clean.lastIndexOf("/");
+    clean = slash >= 0 ? clean.slice(0, slash) : "";
+  }
+  return clean;
+}
+
+/** The file name a touched path contributes, or null for folder-only paths. */
+function manifestFileNameFor(raw: string): string | null {
+  let clean = raw.trim().replace(/^\/+|\/+$/g, "");
+  for (const p of ["content-files/", "content-staging/"]) {
+    if (clean.startsWith(p)) { clean = clean.slice(p.length); break; }
+  }
+  const name = clean.split("/").pop();
+  if (!name || !name.includes(".")) return null;
+  return name;
+}
+
 async function updateManifestIncremental(env: Env, category: string, touchedPaths?: string[]): Promise<any> {
   if (!env.CONTENT) return null;
   if (!touchedPaths || touchedPaths.length === 0) {
@@ -2344,17 +2375,7 @@ async function updateManifestIncremental(env: Env, category: string, touchedPath
   // Normalize touched folder paths
   const targetFolders = new Set<string>();
   for (const raw of touchedPaths) {
-    let clean = raw.trim().replace(/^\/+|\/+$/g, "");
-    if (clean.startsWith(`content-files/${category}/`)) {
-      clean = clean.slice(`content-files/${category}/`.length);
-    } else if (clean.startsWith(`${category}/`)) {
-      clean = clean.slice(`${category}/`.length);
-    }
-    if (clean.includes(".")) {
-      const slash = clean.lastIndexOf("/");
-      clean = slash >= 0 ? clean.slice(0, slash) : "";
-    }
-    targetFolders.add(clean);
+    targetFolders.add(manifestFolderFor(category, raw));
   }
 
   for (const fp of targetFolders) {
@@ -2418,6 +2439,38 @@ async function updateManifestIncremental(env: Env, category: string, touchedPath
       if (existing && (!existing.items || existing.items.length === 0)) {
         flatNodes.delete(fp);
       }
+    }
+  }
+
+  // Self-check: every touched file must end up represented somewhere in the
+  // rebuilt tree. The incremental pass only rescans a folder's DIRECT
+  // children, so it can silently drop a change it has no shape for. The
+  // canonical case is a root-level library article: `my-article.md` normalizes
+  // to folder "", and if every other article lives in a subfolder the folder
+  // has no direct files, `flatNodes.get("")` is undefined, and nothing is
+  // written at all -- no throw, so the caller's full-regen fallback never
+  // fires. The article sits in R2 and in no manifest, forever.
+  //
+  // Rather than special-case shapes, verify the invariant and escalate: if
+  // any touched file is unrepresented, redo the category from scratch. That
+  // is a few extra list() calls on a path that is already rare, and it turns
+  // a silent student-visible omission into a correct manifest.
+  for (const raw of touchedPaths) {
+    const name = manifestFileNameFor(raw);
+    if (!name || isArticleMetaFileName(name)) continue;
+    if (!raw.includes(category)) continue;
+    const node = flatNodes.get(manifestFolderFor(category, raw));
+    const has = node
+      ? (node.files || []).includes(name) || (node.images || []).includes(name)
+      : false;
+    if (!has) {
+      // eslint-disable-next-line no-console
+      console.warn(
+        `updateManifestIncremental: ${raw} not represented after incremental pass; ` +
+          `falling back to a full rebuild of ${category}`,
+      );
+      await regenerateManifestForCategory(env, category);
+      return;
     }
   }
 

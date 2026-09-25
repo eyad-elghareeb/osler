@@ -28,7 +28,7 @@ import { r2KeyToWorkerUrl } from "@/components/osler/admin/editors/image-upload"
 import type { ContentTreeNode } from "@/components/osler/admin/content-tree-pane";
 import { clearContentCache } from "@/lib/osler/content";
 import { invalidateContentVersion } from "@/lib/osler/content-version";
-import { collectStagedKeys, folderPathOf } from "./types";
+import { collectStagedKeys, folderPathOf, keyspaceOf } from "./types";
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -46,6 +46,13 @@ export function deriveTargetPath(node: ContentTreeNode): string | undefined {
   return withoutCat || undefined;
 }
 
+/** Strip the class name off an AdminApiError so the toast shows the Worker's
+ *  actual message rather than `AdminApiError: 400: ...`. */
+function errText(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  return raw.replace(/^AdminApiError:\s*/, "").trim() || "unknown error";
+}
+
 export interface DialogState {
   /** The path shown in the PathInputDialog (new-file / new-folder / rename). */
   pathInput: string;
@@ -53,6 +60,9 @@ export interface DialogState {
   pathParent: string;
   /** Whether the rename target is a folder (recursive prefix move). */
   renameIsFolder: boolean;
+  /** Which R2 keyspace the new file/folder/rename target belongs to.
+   *  Defaults to `content-files`; a rename of a staged node stays staged. */
+  pathKeyspace?: "content-staging" | "content-files";
   /** Which PathInputDialog variant is open. */
   pathMode: "newFile" | "newFolder" | "rename" | null;
   /** Delete confirmation. */
@@ -121,6 +131,8 @@ export interface ContentActions {
   gcOrphans: () => Promise<void>;
   /** Whether an orphan sweep is in flight. */
   gcRunning: boolean;
+  /** A staged publish/discard is in flight. */
+  publishingStaged: boolean;
   /** Whether a confirm-dialog mutation (delete / path submit) is in flight. */
   mutating: boolean;
 }
@@ -163,13 +175,19 @@ export function useContentActions({
   const [regenerating, setRegenerating] = React.useState(false);
   const [backfilling, setBackfilling] = React.useState(false);
   const [gcRunning, setGcRunning] = React.useState(false);
+  /** A staged publish/discard is in flight. These are the most consequential
+   *  operations in the studio (they move files into or out of the
+   *  student-facing keyspace) and previously had no state at all, so the
+   *  detail panel could fire N concurrent requests with no spinner and no
+   *  double-submit guard. */
+  const [publishingStaged, setPublishingStaged] = React.useState(false);
   /** A confirm-dialog mutation (delete / path submit) is in flight — used to
    *  disable the dialog's submit button and prevent double-submits. */
   const [mutating, setMutating] = React.useState(false);
 
   // ── Auto-rebuild helper ───────────────────────────────────────────────
   const autoRebuildForCategory = React.useCallback((categoryOrKey: string) => {
-    if (!capabilities.manageContent || !categoryOrKey) return;
+    if (!capabilities.manageUsers || !categoryOrKey) return;
     const clean = categoryOrKey
       .replace(/^content-files\//, "")
       .replace(/^content-staging\//, "")
@@ -186,7 +204,7 @@ export function useContentActions({
         console.warn("manifest regen failed:", cat, err);
       });
     }
-  }, [capabilities.manageContent]);
+  }, [capabilities.manageUsers]);
 
   // ── Backfill ──────────────────────────────────────────────────────────
   async function backfill() {
@@ -273,11 +291,17 @@ export function useContentActions({
     }));
   }
   function openRenameDialog(node: ContentTreeNode) {
+    // Prefill with the path RELATIVE TO THE KEYSPACE, not the full R2 key.
+    // The submit path re-adds the keyspace prefix, so a full key produced
+    // `content-files/content-files/library/a.md` — the Worker accepted it and
+    // the file silently relocated into a junk subfolder, vanishing from its
+    // category with no manifest rebuild and no error.
     setDialog((d) => ({
       ...d,
       pathMode: "rename",
       pathParent: node.r2Key ?? "",
-      pathInput: node.r2Key ?? node.name,
+      pathKeyspace: keyspaceOf(node),
+      pathInput: folderPathOf(node) || node.name,
       renameIsFolder: node.kind === "folder",
     }));
   }
@@ -303,23 +327,49 @@ export function useContentActions({
       return;
     }
     const cleaned = d.pathInput.replace(/^\/+/, "");
+    const keyspace = d.pathKeyspace ?? "content-files";
     haptic("light");
     setMutating(true);
     try {
       if (d.pathMode === "newFile") {
-        const key = `content-files/${cleaned}`;
+        const key = `${keyspace}/${cleaned}`;
         const isJson = key.endsWith(".json");
         const isMd = key.endsWith(".md");
-        const body = isJson ? "{}" : isMd ? "# New article\n" : "";
-        await adminApi.uploadFile(key, body);
+        // upload-file requires a non-empty body, so a .png/.txt/.epub path
+        // used to fail with "key and body required" *after* the dialog had
+        // already looked like it succeeded.
+        if (!isJson && !isMd) {
+          toast({
+            title: t("admin.content.unsupportedNewFile"),
+            description: t("admin.content.unsupportedNewFileDesc"),
+            variant: "destructive",
+          });
+          return;
+        }
+        // A file at the keyspace root belongs to no category, so no manifest
+        // lists it and the explorer never renders it. Refuse rather than
+        // create an invisible orphan.
+        if (!cleaned.includes("/")) {
+          toast({
+            title: t("admin.content.newFileNeedsFolder"),
+            description: t("admin.content.newFileNeedsFolderDesc"),
+            variant: "destructive",
+          });
+          return;
+        }
+        await adminApi.uploadFile(key, isJson ? "{}" : "# New article\n");
         toast({ title: t("admin.toast.created", { path: d.pathInput }) });
         autoRebuildForCategory(cleaned);
       } else if (d.pathMode === "newFolder") {
-        await adminApi.createR2Folder(`content-files/${cleaned}`);
+        await adminApi.createR2Folder(`${keyspace}/${cleaned}`);
         toast({ title: t("admin.toast.createdFolder", { path: d.pathInput }) });
         autoRebuildForCategory(cleaned);
       } else if (d.pathMode === "rename") {
-        const to = `content-files/${cleaned}`;
+        const to = `${keyspace}/${cleaned}`;
+        if (to === d.pathParent) {
+          closePathDialog();
+          return;
+        }
         if (d.renameIsFolder) {
           await adminApi.renameR2Folder(d.pathParent, to);
           toast({ title: t("admin.toast.renamedFolder", { path: d.pathInput }) });
@@ -327,8 +377,11 @@ export function useContentActions({
           await adminApi.renameR2Key(d.pathParent, to);
           toast({ title: t("admin.toast.renamed", { path: d.pathInput }) });
         }
-        autoRebuildForCategory(d.pathParent);
-        autoRebuildForCategory(cleaned);
+        // Only the published keyspace affects what students are served.
+        if (keyspace === "content-files") {
+          autoRebuildForCategory(d.pathParent);
+          autoRebuildForCategory(cleaned);
+        }
       }
       setDialog((s) => ({ ...s, pathMode: null }));
       onMutated();
@@ -357,24 +410,34 @@ export function useContentActions({
     if (!capabilities.manageUsers || nodes.length === 0) return;
     const destClean = destinationFolder.replace(/^\/+/, "").replace(/\/+$/, "");
     let movedCount = 0;
+    const failures: string[] = [];
     const affectedCats = new Set<string>();
     affectedCats.add(destClean.split("/")[0]);
 
     for (const node of nodes) {
       try {
         if (node.kind === "folder") {
-          const fromPrefix = folderPathOf(node);
-          const toPrefix = `${destClean}/${node.name}`;
+          // renameR2Folder takes a keyspace-prefixed prefix on BOTH ends --
+          // the Worker rejects a bare "cardiology/acute" with
+          // `400 Invalid prefix`, which used to be swallowed into a generic
+          // "Could not move items" toast.
+          const space = node.r2Key?.startsWith("content-staging/") ? "content-staging" : "content-files";
+          const fromPrefix = `${space}/${folderPathOf(node)}`;
+          const toPrefix = `${space}/${destClean}/${node.name}`;
           await adminApi.renameR2Folder(fromPrefix, toPrefix);
-          affectedCats.add(fromPrefix.split("/")[0]);
+          if (space === "content-files") affectedCats.add(folderPathOf(node).split("/")[0]);
           movedCount++;
         } else {
           const rawKey = node.r2Key ?? "";
           if (rawKey) {
-            const isStaged = rawKey.startsWith("content-staging/");
-            const scope = isStaged ? "content-staging" : "content-files";
-            const targetKey = `${scope}/${destClean}/${node.name}`;
-            await adminApi.renameR2Key(rawKey, targetKey);
+            // r2-rename is restricted to content-files/ by the Worker, so a
+            // staged file cannot be moved at all. Say so up front rather than
+            // firing a request that is guaranteed to 400.
+            if (rawKey.startsWith("content-staging/")) {
+              failures.push(t("admin.studio.move.stagedUnsupported", { name: node.name }));
+              continue;
+            }
+            await adminApi.renameR2Key(rawKey, `content-files/${destClean}/${node.name}`);
             affectedCats.add(rawKey.replace(/^content-[^/]+\//, "").split("/")[0]);
             movedCount++;
           }
@@ -388,23 +451,30 @@ export function useContentActions({
           }
         }
       } catch (err) {
-        console.error("Move error for", node.name, err);
+        // Keep the real reason. The old code logged to the console and then
+        // reported a hardcoded "Could not move items" for every failure mode.
+        failures.push(t("admin.studio.move.itemFailed", { name: node.name, error: errText(err) }));
       }
     }
 
     if (movedCount > 0) {
-      haptic("success");
+      haptic(failures.length > 0 ? "warning" : "success");
       toast({
         title: nodes.length === 1
           ? t("admin.studio.move.success", { name: nodes[0].name, dest: destClean })
           : t("admin.studio.move.batchSuccess", { n: String(movedCount), dest: destClean }),
+        description: failures.length > 0 ? failures.slice(0, 3).join("\n") : undefined,
+        variant: failures.length > 0 ? "destructive" : "default",
       });
-      // Auto-rebuild manifests for all affected categories
       affectedCats.forEach((cat) => autoRebuildForCategory(cat));
       onMutated();
     } else {
       haptic("error");
-      toast({ title: t("admin.studio.move.failed", { error: "Could not move items" }), variant: "destructive" });
+      toast({
+        title: t("admin.studio.move.failed", { error: failures[0] ?? "" }),
+        description: failures.length > 1 ? failures.slice(1, 4).join("\n") : undefined,
+        variant: "destructive",
+      });
     }
   }
 
@@ -425,11 +495,21 @@ export function useContentActions({
     setMutating(true);
     try {
       if (node.kind === "folder") {
-        if (node.id.endsWith("__drafts__")) return; // synthetic folder — nothing to delete on R2
-        const path = folderPathOf(node);
+        // Synthetic folder - there is nothing on R2 to delete. Bail *before*
+        // opening the busy state; the previous bare `return` left the dialog
+        // in its busy branch with no toast, which read as a dead button.
+        if (node.id.endsWith("__drafts__")) {
+          setDialog((s) => ({ ...s, deleteNode: null, deleteOpen: false }));
+          toast({ title: t("admin.studio.deleteDraftsFolderHint"), variant: "destructive" });
+          return;
+        }
+        // r2-delete-prefix needs the keyspace prefix on both ends; passing a
+        // bare relative path 400s with "Invalid prefix".
+        const space = node.r2Key?.startsWith("content-staging/") ? "content-staging" : "content-files";
+        const path = `${space}/${folderPathOf(node)}`;
         const res = await adminApi.deleteR2Folder(path);
         toast({ title: t("admin.toast.deletedFolder", { name: node.name, n: String(res.deleted) }) });
-        autoRebuildForCategory(path);
+        if (space === "content-files") autoRebuildForCategory(path);
       } else {
         if (!node.r2Key) return;
         if (node.managed && node.cloudObject) {
@@ -462,19 +542,23 @@ export function useContentActions({
     if (!capabilities.manageUsers || !node.r2Key) return;
     const ext = node.r2Key.split(".").pop() ?? "";
     const base = node.r2Key.replace(/\.[^.]+$/, "");
+    // Keep the copy in the same keyspace: duplicating a staged file must not
+    // publish it.
+    const space = node.r2Key.startsWith("content-staging/") ? "content-staging" : "content-files";
     const copyKey = `${base}-copy${ext ? "." + ext : ""}`;
     try {
-      const url = r2KeyToWorkerUrl(node.r2Key);
-      if (!url) throw new Error("Cloud not configured");
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`${res.status}`);
-      const body = await res.text();
+      // r2KeyToWorkerUrl only builds public URLs for content-files/ and
+      // content-manifests/, so duplicating a *staged* file always failed with
+      // "Cloud not configured". Read the body through the admin API instead,
+      // which works for any keyspace and carries the auth token.
+      const { body } = await adminApi.getR2Content(node.r2Key);
+      if (!body) throw new Error("empty body");
       await adminApi.uploadFile(copyKey, body);
-      toast({ title: t("admin.toast.duplicated", { path: copyKey.replace(/^content-files\//, "") }) });
-      autoRebuildForCategory(copyKey);
+      toast({ title: t("admin.toast.duplicated", { path: copyKey.replace(`${space}/`, "") }) });
+      if (space === "content-files") autoRebuildForCategory(copyKey);
       onMutated();
     } catch (err) {
-      toast({ title: t("admin.toast.duplicateFailed", { error: String(err) }), variant: "destructive" });
+      toast({ title: t("admin.toast.duplicateFailed", { error: errText(err) }), variant: "destructive" });
     }
   }
 
@@ -535,24 +619,48 @@ export function useContentActions({
     if (!capabilities.manageUsers) return;
     const keys = collectStagedKeys(node);
     if (keys.length === 0) return;
+    setPublishingStaged(true);
     try {
       let published = 0;
+      let failed = 0;
       for (let run = 0; run < 50; run++) {
         const res = await adminApi.publishStaged(keys);
         published += res.published.length;
-        if (res.complete || res.remaining === 0 || res.published.length === 0) break;
+        // The Worker counts a key it refused (e.g. a bad first path segment)
+        // as `failed` and leaves it staged, but `published` can be 0 while
+        // `complete` stays false forever. The old loop broke on the empty
+        // array and then toasted "Published 0 file(s)" as if it had worked.
+        if (res.failed > 0) failed += res.failed;
+        if (res.complete || res.remaining === 0) break;
+        if (res.published.length === 0) break;
       }
-      toast({ title: t("admin.toast.publishedStaged", { n: String(published) }) });
+      if (published === 0) {
+        toast({
+          title: t("admin.studio.publishStagedNone"),
+          description: t("admin.studio.publishStagedNoneDesc"),
+          variant: "destructive",
+        });
+        return;
+      }
+      haptic(failed > 0 ? "warning" : "success");
+      toast({
+        title: t("admin.toast.publishedStaged", { n: String(published) }),
+        description: failed > 0 ? t("admin.studio.publishStagedPartial", { n: String(failed) }) : undefined,
+        variant: failed > 0 ? "destructive" : "default",
+      });
       keys.forEach((k) => autoRebuildForCategory(k));
       onMutated();
-    } catch (err: any) {
-      toast({ title: t("admin.toast.publishStagedFailed", { error: String(err?.message ?? err) }), variant: "destructive" });
+    } catch (err) {
+      toast({ title: t("admin.toast.publishStagedFailed", { error: errText(err) }), variant: "destructive" });
+    } finally {
+      setPublishingStaged(false);
     }
   }
   async function discardStaged(node: ContentTreeNode) {
     if (!capabilities.manageUsers) return;
     const keys = collectStagedKeys(node);
     if (keys.length === 0) return;
+    setPublishingStaged(true);
     try {
       let deleted = 0;
       for (let run = 0; run < 50; run++) {
@@ -562,8 +670,10 @@ export function useContentActions({
       }
       toast({ title: t("admin.toast.discardedStaged", { n: String(deleted) }) });
       onMutated();
-    } catch (err: any) {
-      toast({ title: t("admin.toast.discardStagedFailed", { error: String(err?.message ?? err) }), variant: "destructive" });
+    } catch (err) {
+      toast({ title: t("admin.toast.discardStagedFailed", { error: errText(err) }), variant: "destructive" });
+    } finally {
+      setPublishingStaged(false);
     }
   }
 
@@ -646,8 +756,9 @@ export function useContentActions({
     backfilling,
     gcOrphans,
     gcRunning,
+    publishingStaged,
     mutating,
-  }), [capabilities, onMutated, onPromoted, adopting, regenerating, backfilling, gcRunning, mutating, t, toast, router, autoRebuildForCategory]);
+  }), [capabilities, onMutated, onPromoted, adopting, regenerating, backfilling, gcRunning, publishingStaged, mutating, t, toast, router, autoRebuildForCategory]);
 
   return { actions, dialog, setDialog };
 }

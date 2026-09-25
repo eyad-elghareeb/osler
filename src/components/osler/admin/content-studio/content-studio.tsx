@@ -65,6 +65,10 @@ import { CategoryRail } from "./category-rail";
 import { FileExplorer, type ContextMenuActions } from "./file-explorer";
 import { DetailPanel } from "./detail-panel";
 import { ExplorerToolbar, type StatusFilter } from "./explorer-toolbar";
+import { MyWorkPanel } from "./my-work-panel";
+import { BulkConfirmDialog, type BulkDanger } from "./bulk-confirm-dialog";
+import { collectStagedKeys } from "./types";
+import { useAdminIdentity } from "@/components/osler/admin/admin-context";
 import { ConvertDialog } from "./convert-dialog";
 import { MoveContentDialog } from "./move-dialog";
 import { ContentSearchModal } from "./search-modal";
@@ -109,6 +113,9 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
   const { t } = useI18n();
   const { toast } = useToast();
   const router = useRouter();
+  // Drives the "My work" panel: only the caller's own content is theirs to
+  // act on, so ownership is read from the identity, not from a prop.
+  const identity = useAdminIdentity();
 
   // ── Tree state ────────────────────────────────────────────────────────
   const [unifiedObjects, setUnifiedObjects] = React.useState<ContentObject[]>([]);
@@ -119,6 +126,10 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
   const [unifiedLoading, setUnifiedLoading] = React.useState(true);
   const [statusFilter, setStatusFilter] = React.useState<StatusFilter>("all");
   const [r2Missing, setR2Missing] = React.useState(false);
+  /** Irreversible bulk operations confirm first. `backfill` and `gcOrphans`
+   *  walk the whole bucket with no undo; the toolbar used to fire them
+   *  straight from an overflow menu. */
+  const [bulkDanger, setBulkDanger] = React.useState<BulkDanger | null>(null);
 
   // ── Navigation state ──────────────────────────────────────────────────
   const [activeFolder, setActiveFolder] = React.useState<string>("");
@@ -582,6 +593,24 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
 
       // Global shortcuts active when not typing in an input
       if (!isInput) {
+        // Alt+Arrow -> history navigation. The toolbar tooltips advertised
+        // these before they existed; the arrow keys are the natural gesture
+        // and the nav buttons sit right there, so honour them.
+        if (e.altKey) {
+          if (e.key === "ArrowLeft") { e.preventDefault(); goBack(); return; }
+          if (e.key === "ArrowRight") { e.preventDefault(); goForward(); return; }
+          if (e.key === "ArrowUp") { e.preventDefault(); goUp(); return; }
+        }
+
+        // Plain F5 -> refresh. Browsers reserve Ctrl+R and Cmd+R, so only the
+        // modifier-free path is ours to claim. The status-bar chip advertises
+        // this and it used to be fictional.
+        if (e.key === "F5" && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
+          e.preventDefault();
+          void loadUnified();
+          return;
+        }
+
         // Alt+1 / Alt+2 / Alt+3 -> View mode
         if (e.altKey && e.key === "1") {
           e.preventDefault();
@@ -671,6 +700,20 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
     onUnpublish: actions.unpublish,
   };
 
+  // Irreversible bulk operations confirm first (see `bulkDanger` above).
+  // Declared before the `r2Missing` early return so the hook order is stable.
+  const requestBulkConfirm = React.useCallback(
+    (kind: BulkDanger) => () => setBulkDanger(kind),
+    [],
+  );
+  const runBulkConfirm = React.useCallback(() => {
+    if (bulkDanger === "backfill") void actions.backfill();
+    if (bulkDanger === "gcOrphans") void actions.gcOrphans();
+    if (bulkDanger === "discardStaged" && selectedNodes[0]) void actions.discardStaged(selectedNodes[0]);
+    if (bulkDanger === "unpublish" && selectedNodes[0]) void actions.unpublish(selectedNodes[0]);
+    setBulkDanger(null);
+  }, [bulkDanger, actions, selectedNodes]);
+
   // ── Render: R2 not configured ─────────────────────────────────────────
   if (r2Missing && unifiedTree.length === 0) {
     return (
@@ -689,10 +732,18 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
           : crumb))
     : [{ path: "", label: t("admin.studio.breadcrumbRoot") }];
 
-  // ── Render ────────────────────────────────────────────────────────────
   return (
     <div className="flex h-full min-h-0 flex-col">
-      {/* Single toolbar — navigation, breadcrumbs, search/filters, and the
+      {/* Review feedback loop. Without this, a content author has no signal
+          that a verdict exists on anything they submitted. Renders nothing
+          when their work is all clear. */}
+      {identity.user && (
+        <div className="shrink-0 border-b border-border px-3 py-2.5 sm:px-4">
+          <MyWorkPanel objects={unifiedObjects} userId={identity.user.id} />
+        </div>
+      )}
+
+      {/* Single toolbar - navigation, breadcrumbs, search/filters, and the
           Upload / New folder / New content actions all live in one row. */}
       <ExplorerToolbar
         breadcrumbs={breadcrumbs}
@@ -720,9 +771,9 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
         onNewContent={() => setCreateOpen(true)}
         onRegenerateManifests={actions.regenerateManifests}
         regenerating={actions.regenerating}
-        onBackfill={actions.backfill}
+        onBackfill={requestBulkConfirm("backfill")}
         backfilling={actions.backfilling}
-        onGcOrphans={actions.gcOrphans}
+        onGcOrphans={requestBulkConfirm("gcOrphans")}
         gcRunning={actions.gcRunning}
         railOpen={railOpen}
         onToggleRail={() => {
@@ -808,11 +859,22 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
                 </>
               )}
               <span className="ms-auto flex items-center gap-1">
-                {unifiedLoading ? (
-                  <><Loader2 className="size-3 animate-spin" /></>
-                ) : (
-                  <><RefreshCw className="size-3" /> <span className="hidden sm:inline">{t("admin.studio.refresh")}</span></>
-                )}
+                {/* A real button. This was a <span> with a refresh icon in
+                    it, so it looked clickable and did nothing. */}
+                <button
+                  type="button"
+                  onClick={() => void loadUnified()}
+                  disabled={unifiedLoading}
+                  title={t("admin.studio.shortcutRefresh")}
+                  className="flex items-center gap-1 rounded px-1 py-0.5 transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 disabled:opacity-60"
+                >
+                  {unifiedLoading ? (
+                    <Loader2 className="size-3 animate-spin" />
+                  ) : (
+                    <RefreshCw className="size-3" />
+                  )}
+                  <span className="hidden sm:inline">{t("admin.studio.refresh")}</span>
+                </button>
               </span>
             </div>
           </section>
@@ -847,6 +909,7 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
                   onPublish={actions.publish}
                   onUnpublish={actions.unpublish}
                   canManage={capabilities.manageUsers}
+                  busy={actions.publishingStaged}
                 />
               </aside>
             </ResizablePanel>
@@ -907,6 +970,7 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
                 onPublish={actions.publish}
                 onUnpublish={actions.unpublish}
                 canManage={capabilities.manageUsers}
+                busy={actions.publishingStaged}
               />
             </div>
           </div>
@@ -939,6 +1003,17 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
         onConfirm={actions.confirmDelete}
         busy={actions.mutating}
       />
+      <BulkConfirmDialog
+        danger={bulkDanger}
+        count={
+          bulkDanger === "discardStaged" && selectedNodes[0]
+            ? collectStagedKeys(selectedNodes[0]).length
+            : undefined
+        }
+        busy={actions.publishingStaged}
+        onCancel={() => setBulkDanger(null)}
+        onConfirm={runBulkConfirm}
+      />
       <ConvertDialog
         open={dialog.convertOpen}
         onOpenChange={(o) => !o && actions.closeConvertDialog()}
@@ -948,8 +1023,7 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
       <MoveContentDialog
         open={dialog.moveOpen}
         onClose={actions.closeMoveDialog}
-        targetNodes={dialog.moveNodes}
-        categoryFolder={currentCategory?.folder ?? "library"}
+        targetNodes={dialog.moveNodes}        categoryFolder={currentCategory?.folder ?? "library"}
         unifiedTree={unifiedTree}
         onConfirmMove={actions.confirmMove}
       />

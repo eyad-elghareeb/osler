@@ -21,7 +21,7 @@ import {
   ChevronLeft, ChevronRight, ArrowUp, RefreshCw, Search,
   LayoutGrid, List as ListIcon, ListTree, FolderPlus, FilePlus, Upload,
   Plus, Sparkles, Loader2, Home, PanelLeft, PanelRight, MoreHorizontal,
-  Trash2,
+  Trash2, Filter,
 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
@@ -104,9 +104,9 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
 
       {/* Nav buttons */}
       <div className="hidden sm:flex items-center gap-0.5">
-        <IconActionButton icon={ChevronLeft} label={`${t("admin.studio.back")} (Alt+Left)`} disabled={!canGoBack} onClick={onBack} size="iconSm" />
-        <IconActionButton icon={ArrowUp} label={`${t("admin.studio.up")} (Alt+Up)`} disabled={!canGoUp} onClick={onUp} size="iconSm" />
-        <IconActionButton icon={ChevronRight} label={`${t("admin.studio.forward")} (Alt+Right)`} disabled={!canGoForward} onClick={onForward} size="iconSm" />
+        <IconActionButton icon={ChevronLeft} label={t("admin.studio.back")} disabled={!canGoBack} onClick={onBack} size="iconSm" />
+        <IconActionButton icon={ArrowUp} label={t("admin.studio.up")} disabled={!canGoUp} onClick={onUp} size="iconSm" />
+        <IconActionButton icon={ChevronRight} label={t("admin.studio.forward")} disabled={!canGoForward} onClick={onForward} size="iconSm" />
       </div>
 
       {/* Breadcrumbs */}
@@ -156,19 +156,34 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
         </kbd>
       </Button>
 
-      {/* Status filter */}
-      <Select value={statusFilter} onValueChange={(v) => onStatusFilterChange(v as StatusFilter)}>
-        <SelectTrigger className="h-8 w-20 sm:w-28 shrink-0 text-xs bg-background/50">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="all">{t("admin.content.tab.all")}</SelectItem>
-          <SelectItem value="published">{t("admin.content.tab.published")}</SelectItem>
-          <SelectItem value="draft">{t("admin.content.tab.drafts")}</SelectItem>
-          <SelectItem value="pending">{t("admin.content.tab.pending")}</SelectItem>
-          <SelectItem value="rejected">{t("admin.content.tab.rejected")}</SelectItem>
-        </SelectContent>
-      </Select>
+      {/* Status filter. Labelled and tooltipped, because a bare select that
+          only filters managed objects while leaving every raw and staged
+          file visible reads as a filter that's silently broken. */}
+      <TooltipProvider>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <div className="flex shrink-0 items-center gap-1.5">
+              <Filter className="size-3.5 shrink-0 text-muted-foreground" />
+              <Select value={statusFilter} onValueChange={(v) => onStatusFilterChange(v as StatusFilter)}>
+                <SelectTrigger
+                  className="h-8 w-28 sm:w-36 shrink-0 text-xs bg-background/50"
+                  aria-label={t("admin.studio.filterLabel")}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">{t("admin.content.tab.all")}</SelectItem>
+                  <SelectItem value="published">{t("admin.content.tab.published")}</SelectItem>
+                  <SelectItem value="draft">{t("admin.content.tab.drafts")}</SelectItem>
+                  <SelectItem value="pending">{t("admin.content.tab.pending")}</SelectItem>
+                  <SelectItem value="rejected">{t("admin.content.tab.rejected")}</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </TooltipTrigger>
+          <TooltipContent>{t("admin.studio.filterLabelHint")}</TooltipContent>
+        </Tooltip>
+      </TooltipProvider>
 
       {/* View toggle */}
       <div className="flex shrink-0 items-center rounded-md border border-border bg-background/60">
@@ -314,14 +329,17 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
       {/* Divider before primary actions */}
       <div className="hidden sm:block h-5 w-px shrink-0 bg-border" />
 
-      {/* Primary actions */}
+      {/* Primary actions. Every one of these writes straight to the content
+          R2 bucket, which the Worker gates behind isAdmin -- so all three
+          are behind `canManage`. Upload used to sit outside that gate and
+          handed a content_admin a button that 403'd on click. */}
       <div className="flex items-center gap-1.5">
-        <Button size="sm" variant="outline" onClick={onUpload} title={t("admin.studio.uploadTip")} className="h-8 shadow-2xs">
-          <Upload className="size-3.5 text-muted-foreground" />
-          <span className="hidden sm:inline">{t("admin.studio.upload")}</span>
-        </Button>
         {canManage && (
           <>
+            <Button size="sm" variant="outline" onClick={onUpload} title={t("admin.studio.uploadTip")} className="h-8 shadow-2xs">
+              <Upload className="size-3.5 text-muted-foreground" />
+              <span className="hidden sm:inline">{t("admin.studio.upload")}</span>
+            </Button>
             <Button size="sm" variant="outline" onClick={onNewFolder} title={t("admin.studio.newFolderTip")} className="h-8 shadow-2xs">
               <FolderPlus className="size-3.5 text-muted-foreground" />
               <span className="hidden sm:inline">{t("admin.studio.newFolder")}</span>
