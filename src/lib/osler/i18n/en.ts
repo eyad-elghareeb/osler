@@ -3342,6 +3342,7 @@ export const en = {
     "support.status.resolved": "Resolved",
     "support.replyLabel": "Admin reply",
     "support.pendingSync": "Pending delivery",
+    "support.deliveryFailed": "Delivery failed — open the report to retry",
     "support.section.title": "Support",
     "support.section.desc": "Report problems and follow their status here.",
     "support.section.newReport": "New report",

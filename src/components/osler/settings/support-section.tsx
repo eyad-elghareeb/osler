@@ -23,6 +23,7 @@ import {
   type TicketStatus,
   type TicketThread,
 } from "@/lib/osler/support";
+import { markThreadNotificationsRead } from "@/lib/osler/notifications";
 import { ReportTicketDialog } from "@/components/osler/report-ticket-dialog";
 
 const STATUS_BADGE_CLASS: Record<TicketStatus, string> = {
@@ -50,6 +51,7 @@ export function SupportSettingsSection() {
   React.useEffect(() => {
     if (queryThread) {
       setActiveThreadId(queryThread);
+      void markThreadNotificationsRead(queryThread);
     }
   }, [queryThread]);
 
@@ -213,7 +215,7 @@ function ThreadRow({ thread, onOpen }: { thread: TicketThread; onOpen: () => voi
         </span>
         <span className="mt-0.5 block text-xs text-muted-foreground tabular-nums">
           {formatDate(thread.latestAt)} · {t(TICKET_CATEGORY_I18N[thread.category])}
-          {!last.synced && <span className="text-warning"> · {t("support.pendingSync")}</span>}
+          {!last.synced && <span className="text-warning"> · {last.dead ? t("support.deliveryFailed") : t("support.pendingSync")}</span>}
         </span>
       </span>
       <Badge variant="outline" className={cn("shrink-0", STATUS_BADGE_CLASS[thread.status])}>

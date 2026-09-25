@@ -38,7 +38,7 @@ export interface NotificationLink {
 }
 
 export interface OslerNotification {
-  /** Deterministic per event (content-<version>, ticket-<threadId>-<status>-<replyHash>, ann-<id>). */
+  /** Deterministic per event (content-<version>, ticket-<threadId>-<status>-<version>, ann-<id>). */
   id: string;
   kind: NotificationKind;
   /** Ticket id for ticket alerts (drives the thread deep-link). */
@@ -149,11 +149,7 @@ export async function listNotifications(): Promise<OslerNotification[]> {
   const meta = await readMeta();
   if (meta.dismissedIds.length > 0) {
     const dismissedSet = new Set(meta.dismissedIds);
-    const filtered = items.filter((n) => !dismissedSet.has(n.id));
-    if (filtered.length !== items.length) {
-      await writeItems(filtered);
-      return filtered.sort((a, b) => b.createdAt - a.createdAt);
-    }
+    return items.filter((n) => !dismissedSet.has(n.id)).sort((a, b) => b.createdAt - a.createdAt);
   }
   return [...items].sort((a, b) => b.createdAt - a.createdAt);
 }

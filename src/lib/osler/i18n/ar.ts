@@ -3337,6 +3337,7 @@ export const ar = {
     "support.status.resolved": "تم الحل",
     "support.replyLabel": "رد المشرفين",
     "support.pendingSync": "بانتظار التسليم",
+    "support.deliveryFailed": "فشل التسليم — افتح البلاغ لإعادة المحاولة",
     "support.section.title": "الدعم",
     "support.section.desc": "أبلغ عن المشاكل وتابع حالتها من هنا.",
     "support.section.newReport": "بلاغ جديد",
