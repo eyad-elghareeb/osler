@@ -4605,22 +4605,24 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
     const ticketPatch = path.match(/^\/v1\/admin\/tickets\/([^/]+)$/);
     if (request.method === "PATCH" && ticketPatch) {
       const body = await readJson(request);
+      if (!Number.isInteger(body.expectedVersion)) return json({ error: "expectedVersion is required" }, 400, origin, log);
+      const expectedVersion = body.expectedVersion as number;
       const status = typeof body.status === "string" && TICKET_STATUSES.has(body.status) ? body.status : null;
       const reply = body.reply === null || body.reply === undefined ? null : typeof body.reply === "string" ? body.reply.trim().slice(0, 2000) || null : undefined;
       if (!status && reply === undefined) return json({ error: "Nothing to update" }, 400, origin, log);
       const tid = decodeURIComponent(ticketPatch[1]);
       const existing = await env.DB.prepare("SELECT * FROM support_tickets WHERE id = ?").bind(tid).first<any>();
       if (!existing || existing.deleted_at) return json({ error: "Ticket not found" }, 404, origin, log);
-      const expectedVersion = Number.isInteger(body.expectedVersion) ? body.expectedVersion : null;
-      if (expectedVersion !== null && expectedVersion !== Number(existing.version ?? 1)) {
+      if (expectedVersion !== Number(existing.version ?? 1)) {
         return json({ error: "Ticket changed; reload before saving" }, 409, origin, log);
       }
       const nextStatus = status ?? existing.status;
       const nextReply = reply === undefined ? existing.reply ?? null : reply;
       const t = now();
-      await env.DB.prepare(
-        "UPDATE support_tickets SET status = ?, reply = ?, updated_at = ?, resolved_at = ?, version = COALESCE(version, 0) + 1 WHERE id = ?"
-      ).bind(nextStatus, nextReply, t, nextStatus === "resolved" ? t : null, tid).run();
+      const update = await env.DB.prepare(
+        "UPDATE support_tickets SET status = ?, reply = ?, updated_at = ?, resolved_at = ?, version = COALESCE(version, 0) + 1 WHERE id = ? AND COALESCE(version, 1) = ?"
+      ).bind(nextStatus, nextReply, t, nextStatus === "resolved" ? t : null, tid, expectedVersion).run();
+      if ((update.meta?.changes ?? 0) === 0) return json({ error: "Ticket changed; reload before saving" }, 409, origin, log);
       if (existing.user_id && env.USER_SYNC_HUB) {
         const threadId = existing.thread_id ?? tid;
         void env.USER_SYNC_HUB.getByName(existing.user_id).notifySupport("", threadId).catch(() => {});

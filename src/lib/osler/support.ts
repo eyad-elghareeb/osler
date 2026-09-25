@@ -9,7 +9,7 @@
  * up in the admin queue.
  */
 
-import { fetchMySupportTickets, fetchSupportTicketsStatus, readCloudSession, submitSupportTicket } from "@/lib/osler/cloud";
+import { CloudApiError, fetchMySupportTickets, fetchSupportTicketsStatus, readCloudSession, submitSupportTicket } from "@/lib/osler/cloud";
 import { accountScopedKey, getAccountScopedSetting, settings } from "@/lib/osler/storage";
 import type { StringKey } from "@/lib/osler/i18n";
 
@@ -63,10 +63,19 @@ export interface SupportTicket {
   accessToken?: string;
   /** True once the Worker accepted the ticket. */
   synced: boolean;
+  /** Delivery retry state for offline/queued reports. */
+  attempts: number;
+  lastAttemptAt?: number;
+  nextAttemptAt?: number;
+  lastError?: string;
+  dead?: boolean;
 }
 
 const RECEIPTS_KEY = "support-ticket-receipts";
 const MAX_RECEIPTS = 200;
+const MAX_DELIVERY_ATTEMPTS = 8;
+const RETRY_BASE_MS = 5_000;
+const RETRY_MAX_MS = 30 * 60_000;
 
 function receiptsKey(): string {
   return accountScopedKey(RECEIPTS_KEY);
@@ -116,20 +125,52 @@ async function readReceipts(): Promise<SupportTicket[]> {
     const raw = await getAccountScopedSetting(RECEIPTS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed) ? parsed.map((t) => ({ ...t, attempts: t.attempts ?? 0 })) : [];
   } catch {
     return [];
   }
 }
 
 async function writeReceipts(tickets: SupportTicket[]): Promise<void> {
-  await settings.set(receiptsKey(), JSON.stringify(tickets.slice(0, MAX_RECEIPTS)));
+  const pending = tickets.filter((t) => !t.synced && !t.dead);
+  const completed = tickets.filter((t) => t.synced || t.dead);
+  await settings.set(receiptsKey(), JSON.stringify([...pending, ...completed].slice(0, MAX_RECEIPTS)));
 }
 
 /** All locally-known tickets (newest first), merged with any server-side
  *  status/reply updates for signed-in users. Never throws. */
+function retryDelay(attempts: number): number {
+  return Math.min(RETRY_BASE_MS * 2 ** Math.max(0, attempts - 1), RETRY_MAX_MS);
+}
+
+async function deliverTicket(ticket: SupportTicket): Promise<SupportTicket> {
+  const next: SupportTicket = { ...ticket, attempts: (ticket.attempts ?? 0) + 1, lastAttemptAt: Date.now(), lastError: undefined, nextAttemptAt: undefined, dead: false };
+  try {
+    const result = await submitSupportTicket({ ...next, context: next.context as Record<string, unknown> | undefined });
+    return { ...next, synced: true, accessToken: result.accessToken ?? next.accessToken, lastError: undefined, nextAttemptAt: undefined };
+  } catch (error) {
+    const status = error instanceof CloudApiError ? error.status : 0;
+    const permanent = status >= 400 && status < 500 && status !== 408 && status !== 425 && status !== 429;
+    return { ...next, synced: false, dead: permanent || next.attempts >= MAX_DELIVERY_ATTEMPTS, lastError: error instanceof Error ? error.message : "Delivery failed", nextAttemptAt: Date.now() + retryDelay(next.attempts) };
+  }
+}
+
+/** Retry queued reports on startup, reconnect, and manual refresh. */
+export async function flushPendingTickets(): Promise<SupportTicket[]> {
+  if (typeof navigator !== "undefined" && !navigator.onLine) return [];
+  const receipts = await readReceipts();
+  const now = Date.now();
+  const due = receipts.filter((t) => !t.synced && !t.dead && (t.nextAttemptAt ?? 0) <= now);
+  if (!due.length) return receipts;
+  const delivered = new Map<string, SupportTicket>();
+  for (const ticket of due) delivered.set(ticket.id, await deliverTicket(ticket));
+  const merged = receipts.map((t) => delivered.get(t.id) ?? t);
+  await writeReceipts(merged);
+  return merged;
+}
+
 export async function listMyTickets(): Promise<SupportTicket[]> {
-  const local = await readReceipts();
+  let local = await flushPendingTickets();
   try {
     const remote = await fetchMySupportTickets();
     if (Array.isArray(remote)) {
@@ -143,6 +184,7 @@ export async function listMyTickets(): Promise<SupportTicket[]> {
           rec.updatedAt = typeof item.updatedAt === "number" ? item.updatedAt : rec.updatedAt;
           rec.version = typeof item.version === "number" ? item.version : rec.version;
           rec.threadId = item.threadId ?? rec.threadId;
+          rec.deletedAt = item.deletedAt ?? rec.deletedAt;
           rec.synced = true;
         } else {
           local.push({ ...item, synced: true });
@@ -181,6 +223,10 @@ export async function listMyTickets(): Promise<SupportTicket[]> {
               rec.threadId = match.threadId;
               modified = true;
             }
+            if (match.deletedAt && match.deletedAt !== rec.deletedAt) {
+              rec.deletedAt = match.deletedAt;
+              modified = true;
+            }
             rec.synced = true;
           }
         }
@@ -192,7 +238,7 @@ export async function listMyTickets(): Promise<SupportTicket[]> {
   } catch {
     // Offline / cloud disabled — local receipts are still shown.
   }
-  return [...local].sort((a, b) => b.createdAt - a.createdAt);
+  return [...local].filter((t) => !t.deletedAt).sort((a, b) => b.createdAt - a.createdAt);
 }
 
 /** Deep-link event fired by the notification center (detail: { threadId })
@@ -233,6 +279,7 @@ export function groupTicketsIntoThreads(tickets: SupportTicket[]): TicketThread[
     byId.set(key, list);
   }
   const threads: TicketThread[] = [];
+  const rank: Record<TicketStatus, number> = { open: 0, in_progress: 1, resolved: 2 };
   for (const [id, list] of byId) {
     const sorted = [...list].sort((a, b) => a.createdAt - b.createdAt);
     const root = sorted[0];
@@ -242,7 +289,7 @@ export function groupTicketsIntoThreads(tickets: SupportTicket[]): TicketThread[
       subject: root.subject.replace(/^Re:\s*/i, ""),
       category: root.category,
       source: root.source,
-      status: latest.status,
+      status: sorted.reduce<TicketStatus>((a, b) => (rank[b.status] > rank[a] ? b.status : a), "open"),
       tickets: sorted,
       latestAt: Math.max(...sorted.map((t) => t.createdAt)),
       hasReply: sorted.some((t) => !!t.reply),
@@ -278,6 +325,7 @@ export async function fileTicket(input: {
     createdAt: Date.now(),
     status: "open",
     synced: false,
+    attempts: 0,
     ...(readCloudSession() ? {} : { accessToken: `${crypto.randomUUID()}${crypto.randomUUID()}` }),
     ...input,
     subject: input.subject.trim().slice(0, TICKET_SUBJECT_MAX),
@@ -291,17 +339,14 @@ export async function fileTicket(input: {
     const { registerTicketForNotifications } = await import("@/lib/osler/notifications");
     await registerTicketForNotifications(ticket.id, ticket.status);
   } catch {}
-  try {
-    const result = await submitSupportTicket({
-      ...ticket,
-      context: ticket.context as Record<string, unknown> | undefined,
-    });
-    ticket.synced = true;
-    if (result.accessToken) ticket.accessToken = result.accessToken;
-    await writeReceipts((await readReceipts()).map((t) => (t.id === ticket.id ? ticket : t)));
-  } catch {
-    // Kept as an unsynced receipt; the next filing retries nothing, but the
-    // user sees the pending state instead of silently losing the report.
-  }
-  return ticket;
+  const delivered = await deliverTicket(ticket);
+  ticket.synced = delivered.synced;
+  ticket.accessToken = delivered.accessToken ?? ticket.accessToken;
+  ticket.attempts = delivered.attempts;
+  ticket.lastAttemptAt = delivered.lastAttemptAt;
+  ticket.nextAttemptAt = delivered.nextAttemptAt;
+  ticket.lastError = delivered.lastError;
+  ticket.dead = delivered.dead;
+  await writeReceipts((await readReceipts()).map((t) => (t.id === ticket.id ? delivered : t)));
+  return delivered;
 }

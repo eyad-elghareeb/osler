@@ -32,6 +32,29 @@ export function setActiveAccountScope(accountId: string | null): void {
   }
 }
 
+/** Claim guest-scoped settings for a newly established account only when the
+ * device has no prior cloud account (or the same account is returning). */
+export async function claimGuestScopedSettings(keys: string[]): Promise<void> {
+  if (!activeAccountScope.startsWith("user:")) return;
+  const currentUserId = activeAccountScope.slice(5);
+  try {
+    const lastUserId = localStorage.getItem("osler-last-cloud-user-id");
+    if (lastUserId && lastUserId !== currentUserId) return;
+    for (const key of keys) {
+      const guestKey = `${key}::account:guest`;
+      const accountKey = `${key}::account:${currentUserId}`;
+      const existing = await settings.get(accountKey);
+      if (existing !== null) continue;
+      const guestValue = await settings.get(guestKey);
+      if (guestValue !== null) {
+        await settings.set(accountKey, guestValue);
+        await settings.delete(guestKey);
+      }
+    }
+    if (!lastUserId) localStorage.setItem("osler-last-cloud-user-id", currentUserId);
+  } catch {}
+}
+
 /** Unscoped sensitive local data is never part of the generic settings sync
  * document. Account-scoped notification keys are synced and merged per record. */
 /** Notification settings keys are account-scoped and merge per record/state,

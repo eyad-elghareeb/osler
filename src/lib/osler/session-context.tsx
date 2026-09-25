@@ -24,9 +24,10 @@ import {
   subscribeSessionChanges,
   type CloudSession,
 } from "@/lib/osler/cloud";
+import { flushPendingTickets } from "@/lib/osler/support";
 import { maybeReportGuestPresence } from "@/lib/osler/guest-presence";
 import { getConfig, isConfigCached } from "@/lib/osler/config";
-import { hasConflict, setActiveAccountScope, storage, type DataSummary } from "@/lib/osler/storage";
+import { hasConflict, claimGuestScopedSettings, setActiveAccountScope, storage, type DataSummary } from "@/lib/osler/storage";
 import { isConstrainedDevice } from "@/lib/osler/performance";
 
 interface SessionContextType {
@@ -336,6 +337,10 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
   // before any component reads them during an account transition.
   React.useEffect(() => {
     setActiveAccountScope(cloudSession?.user.id ?? null);
+    void (async () => {
+      if (cloudSession?.user.id) await claimGuestScopedSettings(["support-ticket-receipts"]);
+      await flushPendingTickets();
+    })();
   }, [cloudSession?.user.id]);
 
   // Cloud sync is enabled by default for signed-in users. The loop remains
