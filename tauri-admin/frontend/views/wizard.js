@@ -219,13 +219,20 @@
         // Persist the optional OAuth client_id/secret so GitHub sign-in is
         // preconfigured for this user. Blank values leave the build-time
         // default app in place (or require the user to set their own later).
-        if (state.oauthClientId.trim() || state.oauthClientSecret.trim()) {
+        //
+        // Only call when client_id is actually filled. The Rust side takes a
+        // non-optional String and unconditionally overwrites the stored value,
+        // so a blank box would wipe a previously configured client id. This
+        // used to pass `null`, which failed deserialization outright — and the
+        // surrounding catch swallowed it, so the save silently did nothing.
+        if (state.oauthClientId.trim()) {
           try {
             await invoke("gh_set_oauth_config", {
-              clientId: state.oauthClientId.trim() || null,
-              clientSecret: state.oauthClientSecret.trim() || null,
+              clientId: state.oauthClientId.trim(),
+              // Empty string is meaningful here: it clears the secret.
+              clientSecret: state.oauthClientSecret.trim(),
             });
-          } catch { /* non-fatal — sign-in can still be configured later */ }
+          } catch { /* non-fatal - sign-in can still be configured later */ }
         }
         toast(t("wizard.saved"), "success");
         window.OslerAdmin.navigate("dashboard");

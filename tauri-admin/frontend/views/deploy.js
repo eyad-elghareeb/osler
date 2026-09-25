@@ -15,6 +15,12 @@
   const { el, svgIcon, escapeHtml, t } = helpers;
 
   /* ─── Provider metadata ──────────────────────────────────────────── */
+  //
+  // Labels live here as i18n *keys*, not translated strings. This table is a
+  // module-level constant, so calling t() here froze every provider name,
+  // field label and hint in whatever language was active at script-load
+  // time — switching to Arabic left the Deploy tab half-translated. The keys
+  // are resolved in `providerCard()` at render time instead.
 
   const PROVIDERS = [
     {
@@ -22,14 +28,14 @@
       name: "Vercel",
       glyph: "▲",
       logoClass: "vercel",
-      desc: t("deploy.vercel.desc"),
+      descKey: "deploy.vercel.desc",
       fields: [
-        { id: "token", label: t("deploy.field.token"), type: "password", placeholder: "vercel_xxxxxxxxxxxxxxxxxxxx", hint: t("deploy.vercel.tokenHint") },
-        { id: "project_name", label: t("deploy.field.projectName"), type: "text", placeholder: "osler-web" },
-        { id: "branch", label: t("deploy.field.branch"), type: "text", placeholder: "main", hint: t("deploy.field.branchHint") },
-        { id: "org", label: "GitHub org / user (optional)", type: "text", placeholder: "your-username", hint: "Only needed if the Vercel project is NOT already linked to a Git repo. Leave blank for simple redeploy." },
-        { id: "repo", label: "GitHub repo (optional)", type: "text", placeholder: "osler-web", hint: "Only needed together with org + repoId for explicit gitSource deploy." },
-        { id: "repo_id", label: "GitHub repoId (optional)", type: "text", placeholder: "12345678", hint: "Numeric GitHub repo ID. Find via https://api.github.com/repos/{owner}/{repo}." },
+        { id: "token", labelKey: "deploy.field.token", type: "password", placeholder: "vercel_xxxxxxxxxxxxxxxxxxxx", hintKey: "deploy.vercel.tokenHint" },
+        { id: "project_name", labelKey: "deploy.field.projectName", type: "text", placeholder: "osler-web" },
+        { id: "branch", labelKey: "deploy.field.branch", type: "text", placeholder: "main", hintKey: "deploy.field.branchHint" },
+        { id: "org", labelKey: "deploy.field.org", type: "text", placeholder: "your-username", hintKey: "deploy.vercel.orgHint" },
+        { id: "repo", labelKey: "deploy.field.repoOptional", type: "text", placeholder: "osler-web", hintKey: "deploy.vercel.repoHint" },
+        { id: "repo_id", labelKey: "deploy.field.repoId", type: "text", placeholder: "12345678", hintKey: "deploy.vercel.repoIdHint" },
       ],
       docsUrl: "https://vercel.com/account/tokens",
     },
@@ -38,13 +44,13 @@
       name: "GitHub Pages",
       glyph: "GH",
       logoClass: "gh",
-      desc: t("deploy.gh.desc"),
+      descKey: "deploy.gh.desc",
       fields: [
-        { id: "token", label: t("deploy.field.token"), type: "password", placeholder: "ghp_xxxxxxxxxxxxxxxxxxxx", hint: t("deploy.gh.tokenHint") },
-        { id: "owner", label: t("deploy.field.owner"), type: "text", placeholder: "your-username" },
-        { id: "repo", label: t("deploy.field.repo"), type: "text", placeholder: "your-username.github.io" },
-        { id: "branch", label: t("deploy.field.branch"), type: "text", placeholder: "gh-pages", hint: t("deploy.gh.branchHint") },
-        { id: "source_dir", label: t("deploy.field.sourceDir"), type: "text", placeholder: "auto", hint: t("deploy.gh.sourceHint") },
+        { id: "token", labelKey: "deploy.field.token", type: "password", placeholder: "ghp_xxxxxxxxxxxxxxxxxxxx", hintKey: "deploy.gh.tokenHint" },
+        { id: "owner", labelKey: "deploy.field.owner", type: "text", placeholder: "your-username" },
+        { id: "repo", labelKey: "deploy.field.repo", type: "text", placeholder: "your-username.github.io" },
+        { id: "branch", labelKey: "deploy.field.branch", type: "text", placeholder: "gh-pages", hintKey: "deploy.gh.branchHint" },
+        { id: "source_dir", labelKey: "deploy.field.sourceDir", type: "text", placeholder: "auto", hintKey: "deploy.gh.sourceHint" },
       ],
       docsUrl: "https://github.com/settings/tokens",
     },
@@ -53,13 +59,13 @@
       name: "Cloudflare (Pages + Worker)",
       glyph: "CF",
       logoClass: "cf",
-      desc: t("deploy.cf.desc"),
+      descKey: "deploy.cf.desc",
       fields: [
-        { id: "api_token", label: t("deploy.field.apiToken"), type: "password", placeholder: "xxxxxxxxxxxxxxxxxxxxxxxxxxxx", hint: t("deploy.cf.tokenHint") },
-        { id: "account_id", label: t("deploy.field.accountId"), type: "text", placeholder: "abcd1234abcd1234abcd1234abcd1234" },
-        { id: "project_name", label: t("deploy.field.projectName"), type: "text", placeholder: "osler-web" },
-        { id: "branch", label: t("deploy.field.branch"), type: "text", placeholder: "main" },
-        { id: "worker_name", label: t("deploy.field.workerName"), type: "text", placeholder: "osler-cloud", hint: t("deploy.cf.workerHint") },
+        { id: "api_token", labelKey: "deploy.field.apiToken", type: "password", placeholder: "xxxxxxxxxxxxxxxxxxxxxxxxxxxx", hintKey: "deploy.cf.tokenHint" },
+        { id: "account_id", labelKey: "deploy.field.accountId", type: "text", placeholder: "abcd1234abcd1234abcd1234abcd1234" },
+        { id: "project_name", labelKey: "deploy.field.projectName", type: "text", placeholder: "osler-web" },
+        { id: "branch", labelKey: "deploy.field.branch", type: "text", placeholder: "main" },
+        { id: "worker_name", labelKey: "deploy.field.workerName", type: "text", placeholder: "osler-cloud", hintKey: "deploy.cf.workerHint" },
       ],
       docsUrl: "https://dash.cloudflare.com/profile/api-tokens",
     },
@@ -68,11 +74,11 @@
       name: "Netlify",
       glyph: "NF",
       logoClass: "netlify",
-      desc: t("deploy.netlify.desc"),
+      descKey: "deploy.netlify.desc",
       fields: [
-        { id: "token", label: t("deploy.field.token"), type: "password", placeholder: "xxxxxxxxxxxxxxxxxxxxxxxxxxxx", hint: t("deploy.netlify.tokenHint") },
-        { id: "site_id", label: t("deploy.field.siteId"), type: "text", placeholder: "abcd1234-1234-1234-1234-abcdef123456" },
-        { id: "deploy_title", label: t("deploy.field.deployTitle"), type: "text", placeholder: "Osler Admin deploy" },
+        { id: "token", labelKey: "deploy.field.token", type: "password", placeholder: "xxxxxxxxxxxxxxxxxxxxxxxxxxxx", hintKey: "deploy.netlify.tokenHint" },
+        { id: "site_id", labelKey: "deploy.field.siteId", type: "text", placeholder: "abcd1234-1234-1234-1234-abcdef123456" },
+        { id: "deploy_title", labelKey: "deploy.field.deployTitle", type: "text", placeholder: "Osler Admin deploy" },
       ],
       docsUrl: "https://app.netlify.com/user/applications#personal-access-tokens",
     },
@@ -122,7 +128,7 @@
     head.appendChild(el("div", { class: "provider-logo " + provider.logoClass }, provider.glyph));
     head.appendChild(el("div", {},
       el("div", { class: "provider-name" }, provider.name),
-      el("div", { class: "provider-desc" }, provider.desc)
+      el("div", { class: "provider-desc" }, t(provider.descKey))
     ));
     head.appendChild(el("div", { class: "provider-status" },
       connected
@@ -137,7 +143,7 @@
       const isSecret = field.type === "password";
       const value = isSecret && saved[field.id] ? "••••••••" : (saved[field.id] || "");
       const fieldEl = el("div", { class: "field" });
-      fieldEl.appendChild(el("label", { class: "label", for: `pf-${provider.id}-${field.id}` }, field.label));
+      fieldEl.appendChild(el("label", { class: "label", for: `pf-${provider.id}-${field.id}` }, t(field.labelKey)));
       const input = el("input", {
         class: "input",
         id: `pf-${provider.id}-${field.id}`,
@@ -151,8 +157,8 @@
       if (isSecret) input.setAttribute("autocomplete", "new-password");
       input.value = value;
       fieldEl.appendChild(input);
-      if (field.hint) {
-        fieldEl.appendChild(el("div", { class: "hint" }, field.hint));
+      if (field.hintKey) {
+        fieldEl.appendChild(el("div", { class: "hint" }, t(field.hintKey)));
       }
       card.appendChild(fieldEl);
     }

@@ -128,9 +128,12 @@
       )
     );
     sessionBtn.addEventListener("click", () => {
-      // Tell the GitHub view to open on the session tab.
+      // Tell the GitHub view to open on the session tab. The route is
+      // "run-publish" — `github` is a tab of that view, not a registered
+      // route, so navigating to it hit the "Route not found" branch and the
+      // button silently did nothing.
       window.__oslerGhTab = "session";
-      window.OslerAdmin.navigate("github");
+      window.OslerAdmin.navigate("run-publish");
     });
     commitBar.appendChild(sessionBtn);
 

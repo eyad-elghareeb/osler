@@ -169,7 +169,14 @@
     const saveBtn = el("button", { class: "btn btn-sm", type: "button" }, t("common.save"));
     saveBtn.addEventListener("click", async () => {
       try {
-        await invoke("gh_set_oauth_config", { clientId: clientIdVal, clientSecret: clientSecretVal || null });
+        // The Rust command takes a non-optional String and overwrites the
+        // stored client id unconditionally, so a cleared box would wipe a
+        // previously configured value. Refuse instead of silently resetting.
+        if (!clientIdVal.trim()) {
+          toast(t("gh.cfg.clientIdRequired"), "error");
+          return;
+        }
+        await invoke("gh_set_oauth_config", { clientId: clientIdVal.trim(), clientSecret: clientSecretVal });
         toast(t("gh.cfg.saved"), "success");
         const c2 = await invoke("gh_get_oauth_config");
         state.oauthCfg = c2;
