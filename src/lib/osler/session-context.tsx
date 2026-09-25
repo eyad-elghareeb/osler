@@ -26,7 +26,7 @@ import {
 } from "@/lib/osler/cloud";
 import { maybeReportGuestPresence } from "@/lib/osler/guest-presence";
 import { getConfig, isConfigCached } from "@/lib/osler/config";
-import { hasConflict, storage, type DataSummary } from "@/lib/osler/storage";
+import { hasConflict, setActiveAccountScope, storage, type DataSummary } from "@/lib/osler/storage";
 import { isConstrainedDevice } from "@/lib/osler/performance";
 
 interface SessionContextType {
@@ -331,6 +331,12 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
       cancelled = true;
     };
   }, []);
+
+  // Keep notification and support caches in the active account namespace
+  // before any component reads them during an account transition.
+  React.useEffect(() => {
+    setActiveAccountScope(cloudSession?.user.id ?? null);
+  }, [cloudSession?.user.id]);
 
   // Cloud sync is enabled by default for signed-in users. The loop remains
   // event-driven and rate-limited; an explicit Settings opt-out is the only

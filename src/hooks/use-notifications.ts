@@ -45,7 +45,12 @@ export function useNotifications() {
     // the badge can never stick on items the store no longer holds.
     window.addEventListener("osler-settings-changed", reload);
     const onFocus = () => reload();
+    const onAccountScope = () => {
+      reload();
+      void refreshNotifications();
+    };
     window.addEventListener("focus", onFocus);
+    window.addEventListener("osler-account-scope-changed", onAccountScope);
     const onVis = () => {
       if (document.visibilityState === "visible") reload();
     };
@@ -55,6 +60,7 @@ export function useNotifications() {
       off();
       window.removeEventListener("osler-settings-changed", reload);
       window.removeEventListener("focus", onFocus);
+      window.removeEventListener("osler-account-scope-changed", onAccountScope);
       document.removeEventListener("visibilitychange", onVis);
     };
   }, []);

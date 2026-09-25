@@ -9,8 +9,8 @@
  * up in the admin queue.
  */
 
-import { fetchMySupportTickets, fetchSupportTicketsStatus, submitSupportTicket } from "@/lib/osler/cloud";
-import { settings } from "@/lib/osler/storage";
+import { fetchMySupportTickets, fetchSupportTicketsStatus, readCloudSession, submitSupportTicket } from "@/lib/osler/cloud";
+import { accountScopedKey, getAccountScopedSetting, settings } from "@/lib/osler/storage";
 import type { StringKey } from "@/lib/osler/i18n";
 
 export type TicketStatus = "open" | "in_progress" | "resolved";
@@ -55,12 +55,17 @@ export interface SupportTicket {
   createdAt: number;
   status: TicketStatus;
   reply?: string | null;
+  updatedAt?: number;
   /** True once the Worker accepted the ticket. */
   synced: boolean;
 }
 
 const RECEIPTS_KEY = "support-ticket-receipts";
 const MAX_RECEIPTS = 200;
+
+function receiptsKey(): string {
+  return accountScopedKey(RECEIPTS_KEY);
+}
 
 /** Client-side mirrors of the Worker caps (see TICKET_BODY_MAX_BYTES and the
  *  field slices in handleSupportTicketCreate). Enforced here so oversized
@@ -101,8 +106,9 @@ export const TICKET_CATEGORY_I18N: Record<TicketCategory, StringKey> = {
 };
 
 async function readReceipts(): Promise<SupportTicket[]> {
+  readCloudSession();
   try {
-    const raw = await settings.get(RECEIPTS_KEY);
+    const raw = await getAccountScopedSetting(RECEIPTS_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
@@ -112,7 +118,7 @@ async function readReceipts(): Promise<SupportTicket[]> {
 }
 
 async function writeReceipts(tickets: SupportTicket[]): Promise<void> {
-  await settings.set(RECEIPTS_KEY, JSON.stringify(tickets.slice(0, MAX_RECEIPTS)));
+  await settings.set(receiptsKey(), JSON.stringify(tickets.slice(0, MAX_RECEIPTS)));
 }
 
 /** All locally-known tickets (newest first), merged with any server-side
@@ -129,6 +135,7 @@ export async function listMyTickets(): Promise<SupportTicket[]> {
         if (rec) {
           rec.status = item.status ?? rec.status;
           rec.reply = item.reply ?? rec.reply;
+          rec.updatedAt = typeof item.updatedAt === "number" ? item.updatedAt : rec.updatedAt;
           rec.synced = true;
         } else {
           local.push({ ...item, synced: true });
@@ -150,6 +157,10 @@ export async function listMyTickets(): Promise<SupportTicket[]> {
             }
             if (match.reply !== undefined && match.reply !== rec.reply) {
               rec.reply = match.reply;
+              modified = true;
+            }
+            if (typeof match.updatedAt === "number" && match.updatedAt !== rec.updatedAt) {
+              rec.updatedAt = match.updatedAt;
               modified = true;
             }
             rec.synced = true;

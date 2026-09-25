@@ -7,6 +7,7 @@ import {
   type DataSummary,
   type DataSummaryKind,
   hasLocalData,
+  setActiveAccountScope,
 } from "@/lib/osler/storage";
 import {
   getRealtimeConnId,
@@ -193,7 +194,11 @@ export function readStoredCloudSession(): CloudSession | null {
 
 export function readCloudSession(): CloudSession | null {
   const session = readStoredCloudSession();
-  if (!session || session.expiresAt <= Date.now()) return null;
+  if (!session || session.expiresAt <= Date.now()) {
+    setActiveAccountScope(null);
+    return null;
+  }
+  setActiveAccountScope(session.user.id);
   return session;
 }
 
@@ -227,6 +232,7 @@ export function saveCloudSession(session: CloudSession | AuthResponse, opts?: { 
   // event already carries the fresh session to this tab's provider, and a
   // stray "login" could make a signed-out guest tab adopt another tab's
   // identity before it reads the shared mirror.
+  setActiveAccountScope(session.user.id);
   if (opts?.silent) return;
   // Notify other tabs on the same origin that the session changed.
   // The storage event fires automatically for localStorage writes, but
@@ -260,6 +266,7 @@ export function clearCloudSession(opts?: { notify?: "logout" | "expired" | "none
   try { localStorage.removeItem(SESSION_STORAGE_KEY); } catch {}
   try { localStorage.removeItem(REFRESH_TOKEN_KEY); } catch {}
   try { localStorage.removeItem(DIRTY_KINDS_STORAGE_KEY); } catch {}
+  setActiveAccountScope(null);
   const kind = opts?.notify ?? "logout";
   if (kind === "none") return;
   try {
@@ -1347,16 +1354,7 @@ export function startCloudSync(session: CloudSession): () => void {
     }
   };
 
-  const syncEvents = [
-    "osler-progress-changed",
-    "osler-flashcard-changed",
-    "osler-sessions-changed",
-    "osler-notes-changed",
-    "osler-article-highlights-changed",
-    "osler-bookmarks-changed",
-    "osler-video-watch-changed",
-    "osler-achievements-changed",
-  ];
+  const syncEvents = Object.keys(EVENT_TO_KIND);
   for (const event of syncEvents) window.addEventListener(event, schedule);
   window.addEventListener("online", onOnline);
   document.addEventListener("visibilitychange", onVisible);

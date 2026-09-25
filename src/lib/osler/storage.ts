@@ -9,6 +9,38 @@ import type { AchievementRecord } from "./achievements";
 const DB_NAME = "osler-db-v1";
 const DB_VERSION = 9;
 
+/** Local account namespace for data that must never cross account boundaries. */
+let activeAccountScope = "guest";
+
+/** The current local account scope. Guest data is intentionally device-local. */
+export function getActiveAccountScope(): string {
+  return activeAccountScope;
+}
+
+/** Namespace a local key by the active account. */
+export function accountScopedKey(key: string): string {
+  return `${key}::account:${activeAccountScope}`;
+}
+
+/** Update the namespace when authentication changes. */
+export function setActiveAccountScope(accountId: string | null): void {
+  const next = accountId ? `user:${accountId}` : "guest";
+  if (next === activeAccountScope) return;
+  activeAccountScope = next;
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent("osler-account-scope-changed"));
+  }
+}
+
+/** Sensitive local data is never part of the generic settings sync document. */
+export function isSyncedSettingsKey(key: string): boolean {
+  if (key === "support-ticket-receipts" || key.startsWith("support-ticket-receipts::account:")) return false;
+  if (key === "osler-notifications-v1" || key === "osler-notifications-meta-v1") return false;
+  if (key.startsWith("osler-notifications-v1::account:")) return key === accountScopedKey("osler-notifications-v1");
+  if (key.startsWith("osler-notifications-meta-v1::account:")) return key === accountScopedKey("osler-notifications-meta-v1");
+  return true;
+}
+
 /** Hard limits on imported sync/backup payloads. A single oversized record
  *  can OOM the tab or freeze the main thread during JSON.parse + IndexedDB
  *  write; both caps below are deliberately generous (well above a realistic
@@ -1281,7 +1313,8 @@ export const storage = {
       const settingsRecords: Record<string, unknown> = {};
       for (const [k, v] of memoryCache) {
         if (k.startsWith("settings:")) {
-          settingsRecords[k.replace("settings:", "")] = v;
+          const key = k.replace("settings:", "");
+          if (isSyncedSettingsKey(key)) settingsRecords[key] = v;
         }
       }
       snapshot.settings = { records: settingsRecords };
@@ -1385,7 +1418,7 @@ export const storage = {
       let newSyncPref: boolean | null = null;
       const batch: Array<{ key: string; value: unknown }> = [];
       for (const [key, incoming] of Object.entries(settingsRecords)) {
-        if (!isSafeImportKey(key)) continue;
+        if (!isSafeImportKey(key) || !isSyncedSettingsKey(key)) continue;
         const current = getCached<unknown>("settings", key);
         // Use JSON stringify for deep compare (handles object values like quiz-settings).
         if (JSON.stringify(current) !== JSON.stringify(incoming)) {
@@ -2121,6 +2154,30 @@ async function migrateFromLocalStorage() {
 
 /* ── Settings (simple key/value, e.g. "dismiss-pwa-hint") ────────────── */
 
+export async function getAccountScopedSetting(key: string): Promise<string | null> {
+  const scopedKey = accountScopedKey(key);
+  const current = await settings.get(scopedKey);
+  if (current !== null) return current;
+  // Migrate the pre-account-scope value only when it can be assigned safely.
+  // Guest data stays in the guest namespace; an account only claims the
+  // legacy value when the last-account marker proves it already owned it.
+  try {
+    const legacy = await settings.get(key);
+    if (legacy === null) return null;
+    if (activeAccountScope === "guest") {
+      await settings.set(scopedKey, legacy);
+      await settings.delete(key);
+      return legacy;
+    }
+    const lastUserId = localStorage.getItem("osler-last-cloud-user-id");
+    if (lastUserId !== activeAccountScope.slice(5)) return null;
+    await settings.set(scopedKey, legacy);
+    await settings.delete(key);
+    return legacy;
+  } catch {}
+  return null;
+}
+
 export const settings = {
   async get(key: string): Promise<string | null> {
     return idbGet<string>("settings", key);
@@ -2129,6 +2186,12 @@ export const settings = {
   async set(key: string, value: string): Promise<void> {
     setCached("settings", key, value);
     await idbPut("settings", key, value);
+    dispatchChange("osler-settings-changed");
+  },
+
+  async delete(key: string): Promise<void> {
+    deleteCached("settings", key);
+    await idbDelete("settings", key);
     dispatchChange("osler-settings-changed");
   },
 

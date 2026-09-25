@@ -20,10 +20,11 @@
  */
 
 import { getConfig, enabledEngines } from "@/lib/osler/config";
+import { readCloudSession } from "@/lib/osler/cloud";
 import { currentContentVersion, onContentVersionChange } from "@/lib/osler/content-version";
 import { flattenTree, loadCategoryTree } from "@/lib/osler/content";
 import { loadArticleTree } from "@/lib/osler/articles";
-import { settings } from "@/lib/osler/storage";
+import { accountScopedKey, getAccountScopedSetting, settings } from "@/lib/osler/storage";
 import { groupTicketsIntoThreads, listMyTickets, ticketThreadId, type TicketStatus } from "@/lib/osler/support";
 import type { ContentTreeNode } from "@/lib/osler/types";
 
@@ -37,7 +38,7 @@ export interface NotificationLink {
 }
 
 export interface OslerNotification {
-  /** Deterministic per event (content-<version>, ticket-<threadId>-<status>-<replyLen>, ann-<id>). */
+  /** Deterministic per event (content-<version>, ticket-<threadId>-<status>-<replyHash>, ann-<id>). */
   id: string;
   kind: NotificationKind;
   /** Ticket id for ticket alerts (drives the thread deep-link). */
@@ -65,22 +66,41 @@ export interface Announcement {
   createdAt: number;
 }
 
+/** Deterministic notification ID helper: avoids reply-length collisions. */
+function notificationHash(value: string): string {
+  let hash = 2166136261;
+  for (let i = 0; i < value.length; i++) {
+    hash ^= value.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
 const STORE_KEY = "osler-notifications-v1";
 const META_KEY = "osler-notifications-meta-v1";
 const MAX_ITEMS = 100;
+
+function storeKey(): string {
+  return accountScopedKey(STORE_KEY);
+}
+
+function metaKey(): string {
+  return accountScopedKey(META_KEY);
+}
 export const ANNOUNCEMENTS_R2_KEY = "content-files/notifications/announcements.json";
 export const NOTIFICATIONS_EVENT = "osler-notifications-changed";
 
 interface NotificationsMeta {
   lastContentVersion: string | null;
-  ticketSnap: Record<string, { status: string; reply: string | null }>;
+  ticketSnap: Record<string, { status: string; reply: string | null; updatedAt?: number }>;
   seenAnnouncementIds: string[];
   dismissedIds: string[];
 }
 
 async function readItems(): Promise<OslerNotification[]> {
+  readCloudSession();
   try {
-    const raw = await settings.get(STORE_KEY);
+    const raw = await getAccountScopedSetting(STORE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed : [];
@@ -90,11 +110,12 @@ async function readItems(): Promise<OslerNotification[]> {
 }
 
 async function writeItems(items: OslerNotification[]): Promise<void> {
-  await settings.set(STORE_KEY, JSON.stringify(items.slice(0, MAX_ITEMS)));
+  await settings.set(storeKey(), JSON.stringify(items.slice(0, MAX_ITEMS)));
   dispatch();
 }
 
 async function readMeta(): Promise<NotificationsMeta> {
+  readCloudSession();
   const fallback: NotificationsMeta = {
     lastContentVersion: null,
     ticketSnap: {},
@@ -102,7 +123,7 @@ async function readMeta(): Promise<NotificationsMeta> {
     dismissedIds: [],
   };
   try {
-    const raw = await settings.get(META_KEY);
+    const raw = await getAccountScopedSetting(META_KEY);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as Partial<NotificationsMeta>;
     return {
@@ -117,7 +138,7 @@ async function readMeta(): Promise<NotificationsMeta> {
 }
 
 async function writeMeta(meta: NotificationsMeta): Promise<void> {
-  await settings.set(META_KEY, JSON.stringify(meta));
+  await settings.set(metaKey(), JSON.stringify(meta));
 }
 
 function dispatch(): void {
@@ -188,7 +209,7 @@ export async function registerTicketForNotifications(
 ): Promise<void> {
   try {
     const meta = await readMeta();
-    meta.ticketSnap[ticketId] = { status, reply };
+    meta.ticketSnap[ticketId] = { status, reply, updatedAt: Date.now() };
     await writeMeta(meta);
   } catch {}
 }
@@ -307,7 +328,7 @@ export async function fetchAnnouncements(): Promise<Announcement[]> {  const api
  * announcements. First run seeds state silently (no flood for history).
  * Never throws — each source fails independently.
  */
-export async function refreshNotifications(): Promise<OslerNotification[]> {
+async function runRefreshNotifications(): Promise<OslerNotification[]> {
   const meta = await readMeta();
   let changed = false;
 
@@ -356,7 +377,7 @@ export async function refreshNotifications(): Promise<OslerNotification[]> {
     for (const ticket of tickets) {
       const prev = meta.ticketSnap[ticket.id];
       if (!prev) {
-        meta.ticketSnap[ticket.id] = { status: ticket.status, reply: ticket.reply ?? null };
+        meta.ticketSnap[ticket.id] = { status: ticket.status, reply: ticket.reply ?? null, updatedAt: ticket.updatedAt };
         changed = true;
         // On very first run, avoid flooding historical notifications
         if (isFirstRun) continue;
@@ -389,7 +410,7 @@ export async function refreshNotifications(): Promise<OslerNotification[]> {
           }
           aggSubject = thread.subject;
         }
-        const notifId = `ticket-${threadId}-${aggStatus}-${(aggReply ?? "").length}`;
+        const notifId = `ticket-${threadId}-${aggStatus}-${notificationHash(aggReply ?? "")}`;
 
         if (!meta.dismissedIds.includes(notifId)) {
           const pushed = await pushNotification({
@@ -405,8 +426,8 @@ export async function refreshNotifications(): Promise<OslerNotification[]> {
           if (pushed) changed = true;
         }
       }
-      meta.ticketSnap[ticket.id] = { status: ticket.status, reply: ticket.reply ?? null };
-      changed = true;
+      meta.ticketSnap[ticket.id] = { status: ticket.status, reply: ticket.reply ?? null, updatedAt: ticket.updatedAt };
+      if (!prev || prev.status !== ticket.status || prev.reply !== (ticket.reply ?? null) || prev.updatedAt !== ticket.updatedAt) changed = true;
     }
   } catch {}
 
@@ -414,11 +435,12 @@ export async function refreshNotifications(): Promise<OslerNotification[]> {
   try {
     const announcements = await fetchAnnouncements();
     const seen = new Set(meta.seenAnnouncementIds);
+    let announcementsChanged = false;
     for (const a of announcements) {
       const notifId = `ann-${a.id}`;
       if (seen.has(a.id) || seen.has(notifId) || meta.dismissedIds.includes(notifId)) continue;
-      seen.add(a.id);
       seen.add(notifId);
+      announcementsChanged = true;
       await pushNotification({
         id: notifId,
         kind: "announcement",
@@ -430,7 +452,7 @@ export async function refreshNotifications(): Promise<OslerNotification[]> {
       });
     }
     meta.seenAnnouncementIds = [...seen].slice(-200);
-    changed = true;
+    if (announcementsChanged) changed = true;
   } catch {}
 
   if (changed) {
@@ -455,6 +477,17 @@ export async function refreshNotifications(): Promise<OslerNotification[]> {
     } catch {}
   }
   return listNotifications();
+}
+
+let refreshPromise: Promise<OslerNotification[]> | null = null;
+
+/** Coalesce overlapping focus/visibility/poll refreshes into one run. */
+export function refreshNotifications(): Promise<OslerNotification[]> {
+  readCloudSession();
+  refreshPromise ??= runRefreshNotifications().finally(() => {
+    refreshPromise = null;
+  });
+  return refreshPromise;
 }
 
 let syncStarted = false;
