@@ -1,6 +1,6 @@
 {
   "$schema": "../src/lib/osler/config.ts",
-  "$comment": "Osler configuration file. Edit this to white-label the platform, enable/disable engine plugins, define custom themes, and set default options. The Tauri admin panel can also write this file via the Config Editor view. See AGENTS.md → 'Configuration system' for the full schema.",
+  "$comment": "Osler configuration file. Edit this to white-label the platform, enable/disable engine plugins, define custom themes, and set default options. The Tauri admin panel can also write this file via the Config Editor view. See AGENTS.md - Configuration system - for the full schema. NOTE: this file is served from the web root and is therefore PUBLIC. Never put a secret here: cloud.apiUrl and cloud.turnstileSiteKey are public by necessity, and real secrets belong in the Worker environment via `wrangler secret put`. See docs/environment.md section 4.0.",
 
   "schemaVersion": 1,
 

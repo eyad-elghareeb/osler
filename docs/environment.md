@@ -305,6 +305,21 @@ The runtime config file at `public/osler.config.json` is the central knob for wh
 
 > **Source of truth:** `src/lib/osler/config.ts`. The TypeScript interfaces there (`OslerConfig`, `SiteConfig`, `CloudConfig`, etc.) are the schema. This document is a human-readable mirror.
 
+### 4.0 It is public by necessity — do not put secrets here
+
+`osler.config.json` is served from the web root, so `GET /osler.config.json` returns it to anyone. **This is not a leak to fix, and inlining it at build time would not fix it.** Two independent reasons:
+
+1. **The values are consumed by the browser, so they are already public.** The two that look sensitive cannot be otherwise:
+   - `cloud.apiUrl` — the client needs it to make *every* API call, so it appears in every request, every error message, and the network tab. Hiding it is impossible.
+   - `cloud.turnstileSiteKey` — a public key by Cloudflare's own design; the matching `TURNSTILE_SECRET_KEY` is the secret, and it lives in the Worker's environment (see [§2.2](#22-optional-variables)), never in this file.
+2. **Embedding would only relocate the values, not conceal them.** Moving the file into the JS bundle via a `next.config.ts` `env` inlining still ships every value to the client, where it is greppable. The only thing removed is one convenient enumeration endpoint — while costing the edit-and-reload workflow the Tauri Config Editor and [`SELF-HOSTING.md`](../SELF-HOSTING.md) both depend on.
+
+The genuine, if modest, concern is **instance fingerprinting**: a single request reveals your brand, which engines are enabled, the AI model, the P2P sync room name, and your Worker hostname. If that matters for your deployment, the lever is the config's *contents* (drop `defaults.sync.defaultRoom`, trim unused themes), not its transport.
+
+**Rule of thumb:** anything in this file must be safe for an anonymous visitor to read. Genuine secrets — API tokens, `JWT_SECRET`, `GEMINI_ENCRYPTION_KEY`, `AUDIT_HMAC_KEY`, OAuth client secrets, Turnstile's secret key — belong in the Worker's environment via `wrangler secret put`, and are listed in [§2](#2-cloudflare-worker-environment-variables--secrets).
+
+> A second, admin-only copy of the site config also exists at `_osler.config.json` in the R2 `CONTENT` bucket, readable and writable only through the Worker's admin endpoints (`read_config` / `update_config`). That copy *can* hold privileged values; this one cannot, because the public client reads it too.
+
 **Design rules** (from `config.ts`):
 
 - Every field is **optional**. Missing keys fall back to `DEFAULT_CONFIG`.

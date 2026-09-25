@@ -6,6 +6,18 @@
  * The Tauri admin panel writes to the file on disk; in dev the user can edit
  * `public/osler.config.json` directly and reload.
  *
+ * PUBLIC BY NECESSITY — never put a secret in this file. It is served from the
+ * web root, so anyone can `GET /osler.config.json`, and the public client reads
+ * it, so its values are already visible in the bundle and in every network
+ * request. Inlining it at build time would relocate the values, not conceal
+ * them, and would cost the edit-and-reload workflow. `cloud.apiUrl` is the
+ * clearest case: the browser needs it to make every API call, so it cannot be
+ * hidden even in principle. Genuine secrets (API tokens, JWT_SECRET,
+ * GEMINI_ENCRYPTION_KEY, AUDIT_HMAC_KEY, OAuth secrets, Turnstile's *secret*
+ * key) belong in the Worker's environment via `wrangler secret put`. The
+ * admin-only copy at `_osler.config.json` in the R2 CONTENT bucket is the one
+ * place privileged values may live. See docs/environment.md §4.0.
+ *
  * The config drives:
  *   - Site name / tagline / short name (modular brand)
  *   - Engine plugin enable/disable (quiz, bank, written, flashcard, osce, library, video)
