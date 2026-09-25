@@ -72,7 +72,12 @@ export function SupportSettingsSection() {
       }
     };
     window.addEventListener(OPEN_SUPPORT_THREAD_EVENT, handler);
-    return () => window.removeEventListener(OPEN_SUPPORT_THREAD_EVENT, handler);
+    const onPoke = () => refresh();
+    window.addEventListener("osler-support-poke", onPoke);
+    return () => {
+      window.removeEventListener(OPEN_SUPPORT_THREAD_EVENT, handler);
+      window.removeEventListener("osler-support-poke", onPoke);
+    };
   }, []);
 
   const threads = React.useMemo(

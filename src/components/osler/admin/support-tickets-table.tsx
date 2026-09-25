@@ -174,7 +174,7 @@ function TicketDetailDialog({ ticket, thread, onClose, onUpdated, onDeleted }: {
   const save = async () => {
     setSaving(true);
     try {
-      const r = await adminApi.updateTicket(ticket.id, { status, reply: reply.trim() || null });
+      const r = await adminApi.updateTicket(ticket.id, { status, reply: reply.trim() || null, expectedVersion: ticket.version ?? 1 });
       haptic("success");
       toast({ title: t("admin.tickets.updatedToast") });
       if (r.ticket) onUpdated(r.ticket);

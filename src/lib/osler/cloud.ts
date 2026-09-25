@@ -931,9 +931,10 @@ export async function submitSupportTicket(input: {
   subject: string;
   message: string;
   context?: Record<string, unknown>;
-}): Promise<void> {
+  accessToken?: string;
+}): Promise<{ accessToken?: string }> {
   const session = readCloudSession();
-  await request("/v1/support/tickets", { method: "POST", body: JSON.stringify(input) }, session?.token);
+  return request<{ accessToken?: string }>("/v1/support/tickets", { method: "POST", body: JSON.stringify(input) }, session?.token);
 }
 
 /** The signed-in user's tickets. Returns null when there is no cloud session
@@ -947,13 +948,13 @@ export async function fetchMySupportTickets(): Promise<unknown[] | null> {
 
 /** Fetch status and replies for specific ticket receipts (used for guests or
  *  verifying locally filed ticket status). Returns null on failure. */
-export async function fetchSupportTicketsStatus(ids: string[]): Promise<unknown[] | null> {
+export async function fetchSupportTicketsStatus(ids: string[], accessTokens: Record<string, string> = {}): Promise<unknown[] | null> {
   if (!ids.length) return [];
   try {
     const session = readCloudSession();
     const result = await request<{ tickets: unknown[] }>(
       "/v1/support/tickets/status",
-      { method: "POST", body: JSON.stringify({ ids: ids.slice(0, 50) }) },
+      { method: "POST", body: JSON.stringify({ ids: ids.slice(0, 50), accessTokens }) },
       session?.token,
     );
     return result.tickets;
@@ -1367,6 +1368,9 @@ export function startCloudSync(session: CloudSession): () => void {
     isEnabled: () => syncEnabledPref && !stopped,
     getApiUrl: () => resolvedApiUrl(),
     getAccessToken: () => currentSession?.token ?? null,
+    onSupportPoke: (threadId) => {
+      window.dispatchEvent(new CustomEvent("osler-support-poke", { detail: { threadId } }));
+    },
     onSyncPoke: (kinds) => {
       for (const kind of kinds) {
         if ((SYNC_KINDS as readonly string[]).includes(kind)) pokeKindsBuffer.add(kind as SyncKind);

@@ -4299,8 +4299,11 @@ const TICKET_BODY_MAX_BYTES = 48_000;
 function mapTicketRow(r: any) {
   let context: unknown = null;
   try { context = r.context ? JSON.parse(r.context) : null; } catch { context = null; }
+  const status = (TICKET_STATUSES as ReadonlySet<string>).has(String(r.status)) ? r.status : "open";
   return {
     id: r.id,
+    threadId: r.thread_id ?? (context && typeof context === "object" ? (context as { threadId?: string }).threadId : undefined) ?? r.id,
+    version: Number.isFinite(r.version) ? r.version : 1,
     userId: r.user_id ?? null,
     username: r.username ?? null,
     source: r.source,
@@ -4308,11 +4311,12 @@ function mapTicketRow(r: any) {
     subject: r.subject,
     message: r.message,
     context,
-    status: r.status,
+    status,
     reply: r.reply ?? null,
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     resolvedAt: r.resolved_at ?? null,
+    deletedAt: r.deleted_at ?? null,
     // Joined account info (admin list only — undefined when not joined).
     userInfo: r.acct_username === undefined ? undefined : r.user_id ? {
       displayName: r.acct_display_name ?? null,
@@ -4351,10 +4355,27 @@ async function handleSupportTicketCreate(request: Request, env: Env, session: Se
     try { context = JSON.stringify(body.context).slice(0, 16_000); } catch { context = null; }
   }
   const t = now();
+  const accessToken = typeof body.accessToken === "string" && body.accessToken.length >= 32 && body.accessToken.length <= 256
+    ? body.accessToken
+    : session ? null : b64url(crypto.getRandomValues(new Uint8Array(32)));
+  const accessTokenHash = accessToken ? await sha256(accessToken) : null;
   try {
     await env.DB.prepare(
-      "INSERT INTO support_tickets (id, user_id, username, source, category, subject, message, context, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)"
-    ).bind(tid, session?.user.id ?? null, session ? String(session.user.display_name || session.user.username || "").slice(0, 80) : null, source, category, subject, message, context, t, t).run();
+      "INSERT INTO support_tickets (id, thread_id, user_id, username, source, category, subject, message, context, status, version, access_token_hash, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', 1, ?, ?, ?)"
+    ).bind(
+      tid,
+      typeof body.context?.threadId === "string" && body.context.threadId.length <= 64 ? body.context.threadId : tid,
+      session?.user.id ?? null,
+      session ? String(session.user.display_name || session.user.username || "").slice(0, 80) : null,
+      source,
+      category,
+      subject,
+      message,
+      context,
+      accessTokenHash,
+      t,
+      t,
+    ).run();
   } catch (error: any) {
     const msg = String(error?.message || "");
     // A client retry for a ticket that already landed is success, not failure —
@@ -4363,17 +4384,17 @@ async function handleSupportTicketCreate(request: Request, env: Env, session: Se
     log.error("support ticket insert failed", { error: msg });
     return json({ error: "Could not file the ticket" }, 500, origin, log);
   }
-  return json({ ok: true }, 200, origin, log);
+  return json({ ok: true, ...(accessToken ? { accessToken } : {}) }, 200, origin, log);
 }
 
 async function handleSupportTicketsMine(env: Env, session: Session, origin: string, log: Logger): Promise<Response> {
   const rows = await env.DB.prepare(
-    "SELECT * FROM support_tickets WHERE user_id = ? ORDER BY created_at DESC LIMIT 100"
+    "SELECT * FROM support_tickets WHERE user_id = ? AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 100"
   ).bind(session.user.id).all();
   return json({ tickets: (rows.results || []).map(mapTicketRow) }, 200, origin, log);
 }
 
-async function handleSupportTicketsStatus(request: Request, env: Env, origin: string, log: Logger): Promise<Response> {
+async function handleSupportTicketsStatus(request: Request, env: Env, session: Session | null, origin: string, log: Logger): Promise<Response> {
   const body = await readJson(request);
   const ids = Array.isArray(body?.ids)
     ? (body.ids as unknown[]).filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 64).slice(0, 50)
@@ -4381,9 +4402,22 @@ async function handleSupportTicketsStatus(request: Request, env: Env, origin: st
   if (ids.length === 0) return json({ tickets: [] }, 200, origin, log);
   const placeholders = ids.map(() => "?").join(",");
   const rows = await env.DB.prepare(
-    `SELECT * FROM support_tickets WHERE id IN (${placeholders})`
+    `SELECT * FROM support_tickets WHERE id IN (${placeholders}) AND deleted_at IS NULL`
   ).bind(...ids).all();
-  return json({ tickets: (rows.results || []).map(mapTicketRow) }, 200, origin, log);
+  const accessTokens = body?.accessTokens && typeof body.accessTokens === "object" ? body.accessTokens as Record<string, unknown> : {};
+  const allowed = new Set<string>();
+  for (const row of (rows.results || []) as any[]) {
+    if (session) {
+      if (row.user_id === session.user.id) allowed.add(row.id);
+    } else {
+      const rawToken = accessTokens[row.id];
+      if (typeof rawToken === "string") {
+        const candidate = await sha256(rawToken);
+        if (timingSafeEqual(candidate, String(row.access_token_hash ?? ""))) allowed.add(row.id);
+      }
+    }
+  }
+  return json({ tickets: ((rows.results || []) as any[]).filter((row) => allowed.has(row.id)).map(mapTicketRow) }, 200, origin, log);
 }
 
 /* ── Admin handler ── */
@@ -4576,13 +4610,21 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       if (!status && reply === undefined) return json({ error: "Nothing to update" }, 400, origin, log);
       const tid = decodeURIComponent(ticketPatch[1]);
       const existing = await env.DB.prepare("SELECT * FROM support_tickets WHERE id = ?").bind(tid).first<any>();
-      if (!existing) return json({ error: "Ticket not found" }, 404, origin, log);
+      if (!existing || existing.deleted_at) return json({ error: "Ticket not found" }, 404, origin, log);
+      const expectedVersion = Number.isInteger(body.expectedVersion) ? body.expectedVersion : null;
+      if (expectedVersion !== null && expectedVersion !== Number(existing.version ?? 1)) {
+        return json({ error: "Ticket changed; reload before saving" }, 409, origin, log);
+      }
       const nextStatus = status ?? existing.status;
       const nextReply = reply === undefined ? existing.reply ?? null : reply;
       const t = now();
       await env.DB.prepare(
-        "UPDATE support_tickets SET status = ?, reply = ?, updated_at = ?, resolved_at = ? WHERE id = ?"
+        "UPDATE support_tickets SET status = ?, reply = ?, updated_at = ?, resolved_at = ?, version = COALESCE(version, 0) + 1 WHERE id = ?"
       ).bind(nextStatus, nextReply, t, nextStatus === "resolved" ? t : null, tid).run();
+      if (existing.user_id && env.USER_SYNC_HUB) {
+        const threadId = existing.thread_id ?? tid;
+        void env.USER_SYNC_HUB.getByName(existing.user_id).notifySupport("", threadId).catch(() => {});
+      }
       await auditLog(env, session.user.id, "ticket.update", ticketPatch[1], { status: nextStatus, replied: nextReply != null });
       const joined = await env.DB.prepare(
         `SELECT t.*, u.username AS acct_username, u.display_name AS acct_display_name, u.email AS acct_email, u.role AS acct_role, u.created_at AS acct_created_at
@@ -4593,10 +4635,13 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
     if (request.method === "DELETE" && ticketPatch) {
       // Only resolved tickets may be deleted — an open report is actionable.
       const tid = decodeURIComponent(ticketPatch[1]);
-      const existing = await env.DB.prepare("SELECT status FROM support_tickets WHERE id = ?").bind(tid).first<{ status: string }>();
-      if (!existing) return json({ error: "Ticket not found" }, 404, origin, log);
+      const existing = await env.DB.prepare("SELECT status, deleted_at FROM support_tickets WHERE id = ?").bind(tid).first<{ status: string; deleted_at: number | null }>();
+      if (!existing || existing.deleted_at) return json({ error: "Ticket not found" }, 404, origin, log);
       if (existing.status !== "resolved") return json({ error: "Only resolved tickets can be deleted" }, 409, origin, log);
-      await env.DB.prepare("DELETE FROM support_tickets WHERE id = ?").bind(tid).run();
+      const t = now();
+      await env.DB.prepare(
+        "UPDATE support_tickets SET deleted_at = ?, updated_at = ?, version = COALESCE(version, 0) + 1 WHERE id = ?"
+      ).bind(t, t, tid).run();
       await auditLog(env, session.user.id, "ticket.delete", ticketPatch[1], null);
       return json({ ok: true }, 200, origin, log);
     }
@@ -4605,15 +4650,15 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       const statusParam = url.searchParams.get("status") || "";
       const limit = 25;
       const offset = (page - 1) * limit;
-      const where = TICKET_STATUSES.has(statusParam) ? "WHERE t.status = ?" : "";
+      const where = TICKET_STATUSES.has(statusParam) ? "WHERE t.status = ? AND t.deleted_at IS NULL" : "WHERE t.deleted_at IS NULL";
       const binds: unknown[] = TICKET_STATUSES.has(statusParam) ? [statusParam] : [];
       const [rows, total, openCount] = await Promise.all([
         env.DB.prepare(
           `SELECT t.*, u.username AS acct_username, u.display_name AS acct_display_name, u.email AS acct_email, u.role AS acct_role, u.created_at AS acct_created_at
            FROM support_tickets t LEFT JOIN users u ON u.id = t.user_id ${where} ORDER BY t.created_at DESC LIMIT ? OFFSET ?`
         ).bind(...binds, limit, offset).all(),
-        env.DB.prepare(`SELECT COUNT(*) as n FROM support_tickets ${TICKET_STATUSES.has(statusParam) ? "WHERE status = ?" : ""}`).bind(...binds).first(),
-        env.DB.prepare("SELECT COUNT(*) as n FROM support_tickets WHERE status = 'open'").first(),
+        env.DB.prepare(`SELECT COUNT(*) as n FROM support_tickets WHERE deleted_at IS NULL ${TICKET_STATUSES.has(statusParam) ? "AND status = ?" : ""}`).bind(...binds).first(),
+        env.DB.prepare("SELECT COUNT(*) as n FROM support_tickets WHERE status = 'open' AND deleted_at IS NULL").first(),
       ]);
       return json({
         items: (rows.results || []).map(mapTicketRow),
@@ -6537,7 +6582,8 @@ export default {
       }
       if (request.method === "POST" && url.pathname === "/v1/support/tickets/status") {
         if (!rateLimit(ip, "ticket")) return json({ error: "Too many requests" }, 429, origin, log);
-        return handleSupportTicketsStatus(request, env, origin, log);
+        const ticketSession = await requireUser(request, env).catch(() => null);
+        return handleSupportTicketsStatus(request, env, ticketSession, origin, log);
       }
 
       // ── MCP OAuth 2.1 (browser-based client authorization) ──

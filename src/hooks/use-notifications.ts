@@ -51,6 +51,8 @@ export function useNotifications() {
     };
     window.addEventListener("focus", onFocus);
     window.addEventListener("osler-account-scope-changed", onAccountScope);
+    const onSupportPoke = () => void refreshNotifications();
+    window.addEventListener("osler-support-poke", onSupportPoke);
     const onVis = () => {
       if (document.visibilityState === "visible") reload();
     };
@@ -61,6 +63,7 @@ export function useNotifications() {
       window.removeEventListener("osler-settings-changed", reload);
       window.removeEventListener("focus", onFocus);
       window.removeEventListener("osler-account-scope-changed", onAccountScope);
+      window.removeEventListener("osler-support-poke", onSupportPoke);
       document.removeEventListener("visibilitychange", onVis);
     };
   }, []);

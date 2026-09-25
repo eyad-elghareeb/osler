@@ -154,6 +154,8 @@ export interface AdminSupportTicket {
   category: "bug" | "content" | "feature" | "other";
   subject: string;
   message: string;
+  threadId?: string;
+  version?: number;
   context: {
     packUid?: string;
     packTitle?: string;
@@ -178,6 +180,7 @@ export interface AdminSupportTicket {
   createdAt: number;
   updatedAt: number;
   resolvedAt: number | null;
+  deletedAt: number | null;
   userInfo?: TicketUserInfo | null;
 }
 
@@ -528,7 +531,7 @@ export const adminApi = {
   // Support tickets (admin + content_admin)
   tickets:         (page: number, status: TicketStatusFilter) =>
                                                    req<AdminTicketPage>(`/v1/admin/tickets?page=${page}${status !== "all" ? `&status=${status}` : ""}`),
-  updateTicket:    (id: string, patch: { status?: AdminSupportTicket["status"]; reply?: string | null }) =>
+  updateTicket:    (id: string, patch: { status?: AdminSupportTicket["status"]; reply?: string | null; expectedVersion?: number }) =>
                                                    req<{ ticket: AdminSupportTicket | null }>(`/v1/admin/tickets/${encodeURIComponent(id)}`, "PATCH", patch),
   deleteTicket:    (id: string)                  => req<{ ok: boolean }>(`/v1/admin/tickets/${encodeURIComponent(id)}`, "DELETE"),
 };

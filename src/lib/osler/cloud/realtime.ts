@@ -43,6 +43,8 @@ interface RealtimeOptions {
   /** Called with the SYNC_KIND names the hub says changed on the server, so
    *  the sync loop can pull exactly those kinds instead of HEADing first. */
   onSyncPoke: (kinds: string[]) => void;
+  /** Called when an admin changes one of the user's support threads. */
+  onSupportPoke: (threadId: string) => void;
 }
 
 let opts: RealtimeOptions | null = null;
@@ -199,10 +201,12 @@ async function connect(): Promise<void> {
       lastPongAt = Date.now();
       if (typeof event.data !== "string") return;
       try {
-        const frame = JSON.parse(event.data) as { t?: unknown; kinds?: unknown };
+        const frame = JSON.parse(event.data) as { t?: unknown; kinds?: unknown; threadId?: unknown };
         if (frame?.t === "sync" && Array.isArray(frame.kinds)) {
           const kinds = frame.kinds.filter((k): k is string => typeof k === "string").slice(0, MAX_POKE_KINDS);
           if (kinds.length > 0) o.onSyncPoke(kinds);
+        } else if (frame?.t === "support" && typeof frame.threadId === "string" && frame.threadId) {
+          o.onSupportPoke(frame.threadId);
         }
       } catch { /* non-JSON frame ("pong" heartbeat or junk) */ }
     };

@@ -66,16 +66,6 @@ export interface Announcement {
   createdAt: number;
 }
 
-/** Deterministic notification ID helper: avoids reply-length collisions. */
-function notificationHash(value: string): string {
-  let hash = 2166136261;
-  for (let i = 0; i < value.length; i++) {
-    hash ^= value.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return (hash >>> 0).toString(36);
-}
-
 const STORE_KEY = "osler-notifications-v1";
 const META_KEY = "osler-notifications-meta-v1";
 const MAX_ITEMS = 100;
@@ -92,7 +82,7 @@ export const NOTIFICATIONS_EVENT = "osler-notifications-changed";
 
 interface NotificationsMeta {
   lastContentVersion: string | null;
-  ticketSnap: Record<string, { status: string; reply: string | null; updatedAt?: number }>;
+  ticketSnap: Record<string, { status: string; reply: string | null; updatedAt?: number; version?: number }>;
   seenAnnouncementIds: string[];
   dismissedIds: string[];
 }
@@ -377,7 +367,7 @@ async function runRefreshNotifications(): Promise<OslerNotification[]> {
     for (const ticket of tickets) {
       const prev = meta.ticketSnap[ticket.id];
       if (!prev) {
-        meta.ticketSnap[ticket.id] = { status: ticket.status, reply: ticket.reply ?? null, updatedAt: ticket.updatedAt };
+        meta.ticketSnap[ticket.id] = { status: ticket.status, reply: ticket.reply ?? null, updatedAt: ticket.updatedAt, version: ticket.version };
         changed = true;
         // On very first run, avoid flooding historical notifications
         if (isFirstRun) continue;
@@ -398,10 +388,12 @@ async function runRefreshNotifications(): Promise<OslerNotification[]> {
         let aggStatus: TicketStatus = ticket.status;
         let aggReply: string | null = ticket.reply ?? null;
         let aggSubject = ticket.subject;
+        let aggVersion = ticket.version ?? 1;
         const rows = thread?.tickets;
         if (thread && rows && rows.length > 0) {
           const rank: Record<TicketStatus, number> = { open: 0, in_progress: 1, resolved: 2 };
           aggStatus = rows.reduce<TicketStatus>((a, r) => (rank[r.status] > rank[a] ? r.status : a), "open");
+          aggVersion = rows.reduce((max, r) => Math.max(max, r.version ?? 1), aggVersion);
           for (let i = rows.length - 1; i >= 0; i--) {
             if (rows[i].reply) {
               aggReply = rows[i].reply ?? null;
@@ -410,7 +402,7 @@ async function runRefreshNotifications(): Promise<OslerNotification[]> {
           }
           aggSubject = thread.subject;
         }
-        const notifId = `ticket-${threadId}-${aggStatus}-${notificationHash(aggReply ?? "")}`;
+        const notifId = `ticket-${threadId}-${aggStatus}-${aggVersion}`;
 
         if (!meta.dismissedIds.includes(notifId)) {
           const pushed = await pushNotification({
@@ -426,8 +418,8 @@ async function runRefreshNotifications(): Promise<OslerNotification[]> {
           if (pushed) changed = true;
         }
       }
-      meta.ticketSnap[ticket.id] = { status: ticket.status, reply: ticket.reply ?? null, updatedAt: ticket.updatedAt };
-      if (!prev || prev.status !== ticket.status || prev.reply !== (ticket.reply ?? null) || prev.updatedAt !== ticket.updatedAt) changed = true;
+      meta.ticketSnap[ticket.id] = { status: ticket.status, reply: ticket.reply ?? null, updatedAt: ticket.updatedAt, version: ticket.version };
+      if (!prev || prev.status !== ticket.status || prev.reply !== (ticket.reply ?? null) || prev.updatedAt !== ticket.updatedAt || prev.version !== ticket.version) changed = true;
     }
   } catch {}
 

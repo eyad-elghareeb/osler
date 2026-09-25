@@ -163,12 +163,21 @@ export class UserSyncHub extends DurableObject<Record<string, unknown>> {
   async notify(origin: string, kinds: string[]): Promise<void> {
     const safeKinds = kinds.filter((k) => (SYNC_KINDS as readonly string[]).includes(k)).slice(0, MAX_POKE_KINDS);
     if (safeKinds.length === 0) return;
-    const frame = JSON.stringify({ t: "sync", kinds: safeKinds });
+    await this.broadcast(origin, { t: "sync", kinds: safeKinds });
+  }
+
+  /** Notify a user's devices that a support thread changed. */
+  async notifySupport(origin: string, threadId: string): Promise<void> {
+    await this.broadcast(origin, { t: "support", threadId });
+  }
+
+  private async broadcast(origin: string, frame: unknown): Promise<void> {
+    const encoded = JSON.stringify(frame);
     for (const ws of this.ctx.getWebSockets()) {
       try {
         const attachment = (ws as WebSocket & { deserializeAttachment<T>(): unknown }).deserializeAttachment<SocketAttachment>() as SocketAttachment | null;
         if (origin && attachment?.conn === origin) continue;
-        ws.send(frame);
+        ws.send(encoded);
       } catch {
         // Broken/half-closed socket (or missing attachment) — the next sync
         // pull reconciles it.

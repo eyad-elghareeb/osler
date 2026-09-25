@@ -56,6 +56,11 @@ export interface SupportTicket {
   status: TicketStatus;
   reply?: string | null;
   updatedAt?: number;
+  version?: number;
+  threadId?: string;
+  deletedAt?: number;
+  /** Guest-only bearer secret returned when the ticket is filed. */
+  accessToken?: string;
   /** True once the Worker accepted the ticket. */
   synced: boolean;
 }
@@ -136,6 +141,8 @@ export async function listMyTickets(): Promise<SupportTicket[]> {
           rec.status = item.status ?? rec.status;
           rec.reply = item.reply ?? rec.reply;
           rec.updatedAt = typeof item.updatedAt === "number" ? item.updatedAt : rec.updatedAt;
+          rec.version = typeof item.version === "number" ? item.version : rec.version;
+          rec.threadId = item.threadId ?? rec.threadId;
           rec.synced = true;
         } else {
           local.push({ ...item, synced: true });
@@ -144,7 +151,10 @@ export async function listMyTickets(): Promise<SupportTicket[]> {
       await writeReceipts(local);
     } else if (local.length > 0) {
       // Guest or local tickets: fetch status directly by receipt IDs
-      const statuses = await fetchSupportTicketsStatus(local.map((t) => t.id));
+      const statuses = await fetchSupportTicketsStatus(
+        local.map((t) => t.id),
+        Object.fromEntries(local.filter((t) => t.accessToken).map((t) => [t.id, t.accessToken as string])),
+      );
       if (Array.isArray(statuses) && statuses.length > 0) {
         const byId = new Map(statuses.map((s) => [(s as SupportTicket).id, s as SupportTicket]));
         let modified = false;
@@ -161,6 +171,14 @@ export async function listMyTickets(): Promise<SupportTicket[]> {
             }
             if (typeof match.updatedAt === "number" && match.updatedAt !== rec.updatedAt) {
               rec.updatedAt = match.updatedAt;
+              modified = true;
+            }
+            if (typeof match.version === "number" && match.version !== rec.version) {
+              rec.version = match.version;
+              modified = true;
+            }
+            if (match.threadId && match.threadId !== rec.threadId) {
+              rec.threadId = match.threadId;
               modified = true;
             }
             rec.synced = true;
@@ -188,8 +206,8 @@ export function openSupportThread(threadId: string): void {
 }
 
 /** Root thread id for a ticket — follow-ups point at the first report. */
-export function ticketThreadId(ticket: Pick<SupportTicket, "id" | "context">): string {
-  return ticket.context?.threadId ?? ticket.id;
+export function ticketThreadId(ticket: Pick<SupportTicket, "id" | "context" | "threadId">): string {
+  return ticket.threadId ?? ticket.context?.threadId ?? ticket.id;
 }
 
 export interface TicketThread {
@@ -260,11 +278,13 @@ export async function fileTicket(input: {
     createdAt: Date.now(),
     status: "open",
     synced: false,
+    ...(readCloudSession() ? {} : { accessToken: `${crypto.randomUUID()}${crypto.randomUUID()}` }),
     ...input,
     subject: input.subject.trim().slice(0, TICKET_SUBJECT_MAX),
     message: input.message.trim().slice(0, TICKET_MESSAGE_MAX),
     context: trimTicketContext(input.context),
   };
+  ticket.threadId = ticket.context?.threadId ?? ticket.id;
   const receipts = await readReceipts();
   await writeReceipts([ticket, ...receipts]);
   try {
@@ -272,11 +292,12 @@ export async function fileTicket(input: {
     await registerTicketForNotifications(ticket.id, ticket.status);
   } catch {}
   try {
-    await submitSupportTicket({
+    const result = await submitSupportTicket({
       ...ticket,
       context: ticket.context as Record<string, unknown> | undefined,
     });
     ticket.synced = true;
+    if (result.accessToken) ticket.accessToken = result.accessToken;
     await writeReceipts((await readReceipts()).map((t) => (t.id === ticket.id ? ticket : t)));
   } catch {
     // Kept as an unsynced receipt; the next filing retries nothing, but the
