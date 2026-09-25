@@ -36,10 +36,13 @@
   const THEME_PRESETS = [
     { id: "dark",          name: "Dark",          variant: "dark"  },
     { id: "light",         name: "Light",         variant: "light" },
-    { id: "navy-clinic",   name: "Navy Clinic",   variant: "dark"  },
     { id: "forest-rounds", name: "Forest Rounds", variant: "dark"  },
-    { id: "cream-journal", name: "Cream Journal", variant: "light" },
     { id: "crimson-ed",    name: "Crimson ED",    variant: "dark"  },
+    { id: "midnight",      name: "Midnight",      variant: "dark"  },
+    { id: "slate",         name: "Slate",         variant: "dark"  },
+    { id: "warm-sand",     name: "Warm Sand",     variant: "light" },
+    { id: "sky-blue",      name: "Sky Blue",      variant: "dark"  },
+    { id: "starlight",     name: "Starlight",     variant: "dark"  },
   ];
 
   const STEPS = [
@@ -326,12 +329,15 @@
       card.appendChild(el("h2", { style: { marginBottom: "0.5rem" } }, t("wizard.step.oauth.title")));
       card.appendChild(el("p", { style: { color: "var(--text-muted)", fontSize: "0.875rem", marginBottom: "1rem" } }, t("wizard.step.oauth.desc")));
 
-      field(card, t("wizard.step.oauth.clientId"), textInput(state.oauthClientId, (v) => state.oauthClientId = v, t("wizard.step.oauth.clientIdPh")));
+      // The third argument is an options object, not a placeholder string.
+      // Passing the string made opts.placeholder undefined, so these two
+      // placeholders never rendered and the fields looked bare.
+      field(card, t("wizard.step.oauth.clientId"), textInput(state.oauthClientId, (v) => state.oauthClientId = v, { placeholder: t("wizard.step.oauth.clientIdPh") }));
 
-      // The client_secret is optional for public OAuth apps — show it but make
+      // The client_secret is optional for public OAuth apps - show it but make
       // clear it can stay blank.
       const secretWrap = el("div", {});
-      const secretInput = textInput(state.oauthClientSecret, (v) => state.oauthClientSecret = v, t("wizard.step.oauth.clientSecretPh"));
+      const secretInput = textInput(state.oauthClientSecret, (v) => state.oauthClientSecret = v, { placeholder: t("wizard.step.oauth.clientSecretPh") });
       secretInput.type = "password";
       field(secretWrap, t("wizard.step.oauth.clientSecret"), secretInput, t("wizard.step.oauth.clientSecretHint"));
       card.appendChild(secretWrap);

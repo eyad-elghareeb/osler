@@ -165,22 +165,25 @@ function AdminShellInner({ children }: AdminShellProps) {
   // role rather than the approveContent capability: the nav item that renders
   // this badge is admin-only, so a content admin was paying for a request
   // whose result was never displayed.
+  // Badge counts. Re-fetched on navigation as well as on identity, because
+  // the counts only ever came from [identity]: approve three items in the
+  // Review queue and the badge still read 3 until a full page reload. The
+  // routes that can change a count are the ones the user is already on, so
+  // keying on the pathname is enough to keep the badge honest without polling.
+  const badgeRefresh = pathname;
   React.useEffect(() => {
     if (identity?.user.role !== "admin") return;
+    let cancelled = false;
     adminApi
       .pendingQueue()
-      .then((r) => setPendingCount(r.items.length))
+      .then((r) => { if (!cancelled) setPendingCount(r.items.length); })
       .catch(() => {});
-  }, [identity]);
-
-  // Fetch open support-ticket count for the tickets nav badge.
-  React.useEffect(() => {
-    if (identity?.user.role !== "admin") return;
     adminApi
       .tickets(1, "open")
-      .then((r) => setOpenTicketCount(r.openCount))
+      .then((r) => { if (!cancelled) setOpenTicketCount(r.openCount); })
       .catch(() => {});
-  }, [identity]);
+    return () => { cancelled = true; };
+  }, [identity, badgeRefresh]);
 
   const signOut = React.useCallback(() => {
     haptic("light");
@@ -505,6 +508,13 @@ interface SidebarNavProps {
   sectionWorkLabel: string;
   sectionSystemLabel: string;
   onNavigate?: () => void;
+  /**
+   * Namespaces the sliding active-tint layoutId. The desktop aside stays
+   * mounted behind `hidden md:flex` while the mobile sheet renders a second
+   * SidebarNav, so a shared id put two motion spans under one layoutId and
+   * the tint animated from a zero-rect element on phones.
+   */
+  tintScope?: "desktop" | "mobile";
 }
 
 function SidebarNav({
@@ -517,6 +527,7 @@ function SidebarNav({
   sectionWorkLabel,
   sectionSystemLabel,
   onNavigate,
+  tintScope = "desktop",
 }: SidebarNavProps) {
   return (
     <div className="flex h-full flex-col gap-1 p-2 overflow-y-auto osler-scroll-y">
@@ -530,6 +541,7 @@ function SidebarNav({
           }
           collapsed={collapsed}
           onNavigate={onNavigate}
+          tintScope={tintScope}
         />
       ))}
 
@@ -544,6 +556,7 @@ function SidebarNav({
             pathname === item.href || pathname.startsWith(item.href + "/")
           }
           collapsed={collapsed}
+          tintScope={tintScope}
           onNavigate={onNavigate}
         />
       ))}
@@ -593,11 +606,13 @@ function SidebarLink({
   active,
   collapsed,
   onNavigate,
+  tintScope,
 }: {
   item: NavItemDef;
   active: boolean;
   collapsed: boolean;
   onNavigate?: () => void;
+  tintScope: "desktop" | "mobile";
 }) {
   const { t } = useI18n();
   const router = useRouter();
@@ -643,7 +658,7 @@ function SidebarLink({
        * instead of washing out wherever primary is already dark. */}
       {active && (
         <motion.span
-          layoutId={collapsed ? "admin-nav-active-tint-collapsed" : "admin-nav-active-tint"}
+          layoutId={`admin-nav-active-tint-${tintScope}-${collapsed ? "collapsed" : "expanded"}`}
           className="absolute inset-0 rounded-lg border border-primary/30 bg-primary-soft"
           transition={MOTION_SPRING.snappy}
         />

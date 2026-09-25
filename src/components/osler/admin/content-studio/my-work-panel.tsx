@@ -55,8 +55,18 @@ export function MyWorkPanel({
 
   // Rejected first: it is the only one that needs action, and burying it
   // under a pile of "waiting" rows is how a reason goes unread for a week.
+  // The Worker returns these ordered by updated_at DESC, so without an
+  // explicit sort a rejection from last week rendered below a pending item
+  // touched two minutes ago — the exact burying this comment claims to stop.
   const pending = React.useMemo(
-    () => mine.filter((o) => o.status === "rejected" || o.status === "pending"),
+    () =>
+      mine
+        .filter((o) => o.status === "rejected" || o.status === "pending")
+        .slice()
+        .sort((a, b) => {
+          const rank = (s: string) => (s === "rejected" ? 0 : 1);
+          return rank(a.status) - rank(b.status) || (b.updated_at ?? 0) - (a.updated_at ?? 0);
+        }),
     [mine],
   );
 
@@ -71,9 +81,13 @@ export function MyWorkPanel({
 
   return (
     <section
+      // Owns its own chrome and spacing, so the call site needs no wrapper.
+      // The wrapper used to carry the border and padding unconditionally while
+      // this returned null, leaving a dead 1px-ruled strip above the toolbar
+      // on every day the author had nothing waiting.
       aria-label={t("admin.studio.myWork")}
       className={cn(
-        "rounded-xl border bg-card",
+        "mx-3 mb-2.5 shrink-0 rounded-xl border bg-card sm:mx-4",
         rejected.length > 0 ? "border-destructive/30" : "border-warning/30",
       )}
     >

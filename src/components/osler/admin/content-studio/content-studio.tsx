@@ -651,12 +651,27 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
         // F2 -> Rename selected
         if (e.key === "F2" && selectedNodes.length === 1 && capabilities.manageUsers) {
           e.preventDefault();
-          actions.openRenameDialog(selectedNodes[0]);
+          // The synthetic drafts folder is a view over managed objects, not a
+          // real R2 folder. Renaming it posted a key the Worker rejects, and
+          // once the folder-prefix contract was corrected it would have
+          // renamed the drafts view itself.
+          const target = selectedNodes[0];
+          if (target.id.endsWith("__drafts__")) {
+            toast({ title: t("admin.studio.renameDraftsFolderHint"), variant: "destructive" });
+            return;
+          }
+          if (!target.r2Key) {
+            toast({ title: t("admin.studio.renameManagedUnsupported"), variant: "destructive" });
+            return;
+          }
+          actions.openRenameDialog(target);
           return;
         }
 
-        // Ctrl+M -> Move selected
-        if ((e.ctrlKey || e.metaKey) && (e.key === "m" || e.key === "M") && selectedNodes.length > 0 && capabilities.manageUsers) {
+        // Ctrl+M -> Move selected. Meta+M is excluded: on macOS it is the OS
+        // minimize-window accelerator, and preventDefault cannot stop it, so
+        // binding it there just swallowed the keypress and opened nothing.
+        if (e.ctrlKey && (e.key === "m" || e.key === "M") && selectedNodes.length > 0 && capabilities.manageUsers) {
           e.preventDefault();
           actions.openMoveDialog(selectedNodes);
           return;
@@ -746,13 +761,9 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
   return (
     <div className="flex h-full min-h-0 flex-col">
       {/* Review feedback loop. Without this, a content author has no signal
-          that a verdict exists on anything they submitted. Renders nothing
-          when their work is all clear. */}
-      {identity.user && (
-        <div className="shrink-0 border-b border-border px-3 py-2.5 sm:px-4">
-          <MyWorkPanel objects={unifiedObjects} userId={identity.user.id} />
-        </div>
-      )}
+          that a verdict exists on anything they submitted. The panel owns its
+          own chrome and renders nothing when their work is all clear. */}
+      {identity.user && <MyWorkPanel objects={unifiedObjects} userId={identity.user.id} />}
 
       {/* Single toolbar - navigation, breadcrumbs, search/filters, and the
           Upload / New folder / New content actions all live in one row. */}

@@ -389,6 +389,25 @@ export function useContentActions({
         toast({ title: t("admin.toast.createdFolder", { path: d.pathInput }) });
         autoRebuildForCategory(cleaned);
       } else if (d.pathMode === "rename") {
+        // A managed draft has no R2 key, so `pathParent` is empty and the
+        // rename used to post from="" and take a 400 from the Worker. Drafts
+        // are renamed through the editor (title / target path), not here.
+        if (!d.pathParent) {
+          toast({ title: t("admin.studio.renameManagedUnsupported"), variant: "destructive" });
+          return;
+        }
+        // A rename must land inside a category folder, exactly like a new
+        // file. Without this, renaming library/a.md to a.md produced
+        // content-files/a.md — a key no manifest lists, so the file silently
+        // disappeared from every student hub with no error.
+        if (!cleaned.includes("/")) {
+          toast({
+            title: t("admin.studio.renameNeedsFolder"),
+            description: t("admin.studio.renameNeedsFolderDesc"),
+            variant: "destructive",
+          });
+          return;
+        }
         const to = `${keyspace}/${cleaned}`;
         if (to === d.pathParent) {
           closePathDialog();
@@ -476,14 +495,22 @@ export function useContentActions({
             await adminApi.renameR2Key(rawKey, `content-files/${destClean}/${node.name}`);
             affectedCats.add(rawKey.replace(/^content-[^/]+\//, "").split("/")[0]);
             movedCount++;
-          }
-          if (node.managed && node.cloudObject) {
+          } else if (node.managed && node.cloudObject) {
+            // A managed object with no R2 key has no student-facing copy to
+            // move yet. Publishing it at the destination is the only way to
+            // honour the move; an unpublished draft simply reports why.
             if (node.cloudObject.status === "published") {
               await adminApi.publishDirect(node.cloudObject.id, {
                 targetPath: `${destClean}/${node.name}`,
                 hybrid: true,
               });
+              affectedCats.add(destClean.split("/")[0]);
+              movedCount++;
+            } else {
+              failures.push(t("admin.studio.move.draftUnsupported", { name: node.name }));
             }
+          } else {
+            failures.push(t("admin.studio.move.itemFailed", { name: node.name, error: t("admin.studio.move.noKey") }));
           }
         }
       } catch (err) {

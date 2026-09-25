@@ -30,14 +30,21 @@
       desc: "Video library with YouTube / mp4 / HLS",                                       icon: "m22 8-6 4 6 4V8zM2 6h12v12H2z" },
   ];
 
-  /** Built-in theme presets offered by the wizard + instance generator. */
+  /** Built-in theme presets offered by the wizard + instance generator.
+   *  These must exist in `themes.custom` in osler.config.json, or selecting
+   *  one writes a `themes.default` with no matching `.theme-<id>` CSS rule.
+   *  navy-clinic and cream-journal were removed during the theme cleanup and
+   *  lingered here as presets that silently did nothing. */
   const THEME_PRESETS = [
     { id: "dark",          name: "Dark",          variant: "dark"  },
     { id: "light",         name: "Light",         variant: "light" },
-    { id: "navy-clinic",   name: "Navy Clinic",   variant: "dark"  },
     { id: "forest-rounds", name: "Forest Rounds", variant: "dark"  },
-    { id: "cream-journal", name: "Cream Journal", variant: "light" },
     { id: "crimson-ed",    name: "Crimson ED",    variant: "dark"  },
+    { id: "midnight",      name: "Midnight",      variant: "dark"  },
+    { id: "slate",         name: "Slate",         variant: "dark"  },
+    { id: "warm-sand",     name: "Warm Sand",     variant: "light" },
+    { id: "sky-blue",      name: "Sky Blue",      variant: "dark"  },
+    { id: "starlight",     name: "Starlight",     variant: "dark"  },
   ];
 
   /** Content categories that ship with a manifest.json. */

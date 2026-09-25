@@ -23,6 +23,7 @@
       "project.notPicked": "Pick project root…",
       "project.picked": "Project root",
       "project.pick": "Pick project root",
+      "project.pickTitle": "Select the Osler project folder",
       "project.pickHelp":
         "Select the Osler project folder. The admin dashboard will operate on its public/osler-content/ directory, manifests, builds, and git remote.",
       "project.state.connected": "Connected to project root",
@@ -731,6 +732,7 @@
       "project.notPicked": "اختر جذر المشروع…",
       "project.picked": "جذر المشروع",
       "project.pick": "اختر جذر المشروع",
+      "project.pickTitle": "اختر مجلد مشروع أوسلر",
       "project.pickHelp":
         "اختر مجلد مشروع أوسلر. ستعمل لوحة الإدارة على مجلد public/osler-content/ والمانيفستات والبناءات ومستودع git الخاص به.",
       "project.state.connected": "متصل بجذر المشروع",
