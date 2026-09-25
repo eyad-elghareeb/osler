@@ -949,6 +949,7 @@ export interface SupportThreadSummary {
   updatedAt: number;
   resolvedAt: number | null;
   context: unknown;
+  messages?: SupportMessage[];
 }
 
 export interface SupportMessage {

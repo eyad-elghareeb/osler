@@ -9,7 +9,17 @@
  * up in the admin queue.
  */
 
-import { CloudApiError, fetchMySupportTickets, fetchSupportTicketsStatus, readCloudSession, submitSupportTicket } from "@/lib/osler/cloud";
+import {
+  CloudApiError,
+  fetchMySupportTickets,
+  fetchSupportThread,
+  fetchSupportThreads,
+  fetchSupportTicketsStatus,
+  readCloudSession,
+  submitSupportTicket,
+  type SupportMessage,
+  type SupportThreadSummary,
+} from "@/lib/osler/cloud";
 import { accountScopedKey, getAccountScopedSetting, settings } from "@/lib/osler/storage";
 import type { StringKey } from "@/lib/osler/i18n";
 
@@ -193,8 +203,50 @@ async function refreshGuestReceiptStatuses(local: SupportTicket[]): Promise<bool
   return modified;
 }
 
+function threadSummaryToTicket(thread: SupportThreadSummary, messages: SupportMessage[], accessToken?: string): SupportTicket {
+  const root = messages.find((m) => m.authorType === "user") ?? messages[0];
+  const adminReplies = messages.filter((m) => m.authorType === "admin").map((m) => m.message).filter(Boolean);
+  return {
+    id: thread.id,
+    threadId: thread.id,
+    source: (thread.source || "settings") as TicketSource,
+    category: (thread.category || "other") as TicketCategory,
+    subject: thread.subject,
+    message: root?.message ?? "",
+    context: (thread.context ?? undefined) as TicketContext | undefined,
+    createdAt: thread.createdAt,
+    updatedAt: thread.updatedAt,
+    status: (thread.status || "open") as TicketStatus,
+    version: thread.version,
+    reply: adminReplies.at(-1) ?? null,
+    accessToken,
+    synced: true,
+    attempts: 0,
+  };
+}
+
+function threadSummaryToTickets(result: { threads: SupportThreadSummary[]; nextCursor: string | null } | null): SupportTicket[] {
+  if (!result?.threads?.length) return [];
+  return result.threads.map((thread) => threadSummaryToTicket(thread, thread.messages || []));
+}
+
 export async function listMyTickets(): Promise<SupportTicket[]> {
   let local = await flushPendingTickets();
+  try {
+    const accessTokens = Object.fromEntries(local.filter((t) => t.accessToken).map((t) => [t.threadId ?? t.id, t.accessToken as string]));
+    const normalized = await fetchSupportThreads("", accessTokens);
+    if (normalized?.threads?.length) {
+      const remote = threadSummaryToTickets(normalized);
+      const byId = new Map(local.map((t) => [t.id, t]));
+      for (const item of remote) byId.set(item.id, { ...byId.get(item.id), ...item });
+      local = [...byId.values()];
+      await writeReceipts(local);
+      return local.filter((t) => !t.deletedAt).sort((a, b) => b.createdAt - a.createdAt);
+    }
+  } catch {
+    // Fall through to the legacy ticket endpoints for older/partially migrated
+    // Workers. Local receipts remain authoritative for offline delivery state.
+  }
   try {
     const remote = await fetchMySupportTickets();
     if (Array.isArray(remote)) {
