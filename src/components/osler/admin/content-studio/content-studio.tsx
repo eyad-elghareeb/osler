@@ -602,14 +602,11 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
           if (e.key === "ArrowUp") { e.preventDefault(); goUp(); return; }
         }
 
-        // Plain F5 -> refresh. Browsers reserve Ctrl+R and Cmd+R, so only the
-        // modifier-free path is ours to claim. The status-bar chip advertises
-        // this and it used to be fictional.
-        if (e.key === "F5" && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey) {
-          e.preventDefault();
-          void loadUnified();
-          return;
-        }
+        // plain F5 is the browser's reload key and is left alone. Hijacking it
+        // to re-fetch R2 listings broke the universal "the page looks stale,
+        // hit F5" reflex, and it behaved inconsistently because the handler is
+        // gated on not-typing-in-an-input. The status-bar Refresh button is the
+        // explicit affordance.
 
         // Alt+1 / Alt+2 / Alt+3 -> View mode
         if (e.altKey && e.key === "1") {
@@ -701,19 +698,31 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
   };
 
   // Irreversible bulk operations confirm first (see `bulkDanger` above).
-  // Declared before the `r2Missing` early return so the hook order is stable.
+  // The dialog stays mounted until the action settles, so its own busy state
+  // is the thing that reports progress. It used to be dismissed in the same
+  // click that started the work, which made the `busy` prop dead and left the
+  // operation running with no visible feedback at all.
+  const [bulkRunning, setBulkRunning] = React.useState(false);
   const requestBulkConfirm = React.useCallback(
     (kind: BulkDanger) => () => setBulkDanger(kind),
     [],
   );
   const runBulkConfirm = React.useCallback(() => {
-    if (bulkDanger === "backfill") void actions.backfill();
-    if (bulkDanger === "gcOrphans") void actions.gcOrphans();
-    // Covers the whole selection, not just the first node: the confirm dialog
-    // reports this same count, so the two can't disagree.
-    if (bulkDanger === "discardStaged" && selectedNodes.length) void actions.discardStaged(selectedNodes);
-    if (bulkDanger === "unpublish" && selectedNodes[0]) void actions.unpublish(selectedNodes[0]);
-    setBulkDanger(null);
+    const kind = bulkDanger;
+    if (!kind) return;
+    const work = (async () => {
+      if (kind === "backfill") await actions.backfill();
+      else if (kind === "gcOrphans") await actions.gcOrphans();
+      // Covers the whole selection, not just the first node: the confirm
+      // dialog reports this same count, so the two can't disagree.
+      else if (kind === "discardStaged" && selectedNodes.length) await actions.discardStaged(selectedNodes);
+      else if (kind === "unpublish" && selectedNodes[0]) await actions.unpublish(selectedNodes[0]);
+    })();
+    setBulkRunning(true);
+    void work.finally(() => {
+      setBulkRunning(false);
+      setBulkDanger(null);
+    });
   }, [bulkDanger, actions, selectedNodes]);
 
   // ── Render: R2 not configured ─────────────────────────────────────────
@@ -1012,8 +1021,8 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
             ? selectedNodes.flatMap(collectStagedKeys).length
             : undefined
         }
-        busy={actions.publishingStaged}
-        onCancel={() => setBulkDanger(null)}
+        busy={bulkRunning || actions.publishingStaged}
+        onCancel={() => { if (!bulkRunning) setBulkDanger(null); }}
         onConfirm={runBulkConfirm}
       />
       <ConvertDialog

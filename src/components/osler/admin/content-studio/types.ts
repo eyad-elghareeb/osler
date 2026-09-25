@@ -251,11 +251,19 @@ export function studentPathOf(obj: { target_path?: string | null; published_r2_k
   return null;
 }
 
+/** Strip a leading R2 keyspace from a raw key, leaving a category-relative
+ *  path ("library/cardiology"). The folder-prefix Worker endpoints
+ *  (r2-delete-prefix, r2-rename-prefix) require exactly this shape: they take
+ *  the first segment as the category and sweep both keyspaces themselves, so
+ *  passing a full "content-files/..." key 400s with "Invalid prefix". */
+export function stripKeyspace(key: string | null | undefined): string {
+  return (key ?? "").replace(/^content-files\//, "").replace(/^content-staging\//, "").replace(/\/$/, "");
+}
+
 /** Compute the relative folder path (e.g. "cardiology/acute-coronary") for a
  *  tree node. Returns "" for the category root. */
 export function folderPathOf(node: ContentTreeNode): string {
-  const k = node.r2Key ?? "";
-  return k.replace(/^content-files\//, "").replace(/^content-staging\//, "").replace(/\/$/, "");
+  return stripKeyspace(node.r2Key);
 }
 
 /** Parent path of a given folder path. "cardiology/acute" → "cardiology".

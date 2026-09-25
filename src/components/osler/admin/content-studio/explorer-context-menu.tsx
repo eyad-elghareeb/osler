@@ -40,7 +40,7 @@ import {
 } from "@/components/ui/context-menu";
 import type { ContentTreeNode } from "@/components/osler/admin/content-tree-pane";
 import type { ContextMenuActions } from "./file-explorer";
-import { collectStagedKeys, nodeContainsStaged, folderPathOf } from "./types";
+import { collectStagedKeys, nodeContainsStaged, folderPathOf, stripKeyspace } from "./types";
 
 interface ExplorerContextMenuProps {
   node: ContentTreeNode | null;
@@ -171,7 +171,10 @@ export function ExplorerContextMenu({ node, canManage, actions }: ExplorerContex
         <ContextMenuItem onClick={() => actions.onOpen(node)}>
           <Eye className="size-3.5 me-2" /> {t("admin.studio.openRaw")}
         </ContextMenuItem>
-        {actions.onMove && canManage && (
+        {/* Staged keys cannot be moved: r2-rename is restricted to
+            content-files/, so offering Move here produced a guaranteed refusal.
+            The detail panel already hides it for staged nodes. */}
+        {actions.onMove && canManage && !node.staged && (
           <ContextMenuItem onClick={() => actions.onMove?.(node)}>
             <FolderInput className="size-3.5 me-2 text-primary" /> {t("admin.studio.context.move")}
           </ContextMenuItem>
@@ -287,8 +290,11 @@ export function ExplorerContextMenu({ node, canManage, actions }: ExplorerContex
             <Copy className="size-3.5 me-2" /> {t("admin.studio.context.copyPath")}
           </ContextMenuItem>
         )}
-        {/* Only non-root, non-drafts folders can be renamed/deleted */}
-        {!isDrafts && node.r2Key && (
+        {/* Only non-root, non-drafts folders can be renamed/deleted. A root
+            tile's key is "content-files/<category>", so deleting it would wipe
+            the entire category in one click; the detail panel and the action
+            layer both refuse it, so the menu must not offer it. */}
+        {!isDrafts && node.r2Key && stripKeyspace(node.r2Key).includes("/") && (
           <>
             <ContextMenuSeparator />
             <ContextMenuItem onClick={() => actions.onRename(node)}>
