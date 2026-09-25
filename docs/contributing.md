@@ -889,6 +889,134 @@ import { PageHeader } from "@/components/osler/ui-primitives";
 // … component body
 ```
 
+### Step 5b: Add the admin structured editor
+
+The student studio is only half the story — content is authored in the admin
+panel, and `content-editor.tsx` dispatches to a per-engine editor there. A new
+engine with no editor opens as a raw JSON textarea.
+
+Create `src/components/osler/admin/editors/structured/cases-editor.tsx` and
+register it in `src/components/osler/admin/editors/structured-editors.tsx`
+(the `dynamic()` wrapper list), then add a branch to `FormEditorSwitch` in
+`content-editor.tsx`.
+
+Build the list out of the shared primitives in `structured/shared.tsx` so the
+engine inherits the whole authoring surface for free — reordering, collapse,
+and copy/duplicate/paste all come from `ItemRow`:
+
+```tsx
+"use client";
+
+import * as React from "react";
+import { useI18n } from "@/components/osler/i18n-provider";
+import { Input } from "@/components/ui/input";
+import {
+  StructuredEditorProps, Field, CollapseContext, itemSnippet, useCollapseState,
+  useFocusScroll, FOCUS_RING_CLASS, ListToolbar, arrayMove, ItemRow,
+  ChaptersEditor, rowKey, useListActions,
+} from "./shared";
+import { freshId } from "@/components/osler/admin/editors/item-clipboard";
+
+export function CasesEditor({ value, onChange, readOnly, focusId }: StructuredEditorProps) {
+  const { t } = useI18n();
+  const dndScope = React.useId();
+  const cases: any[] = Array.isArray(value?.cases) ? value.cases : [];
+  const focusIndex = focusId ? cases.findIndex((c) => c?.id === focusId) : -1;
+
+  // Collapse is keyed by a *stable* id, never the index — a list is
+  // reorderable and deletable, so index keys scramble every other row's
+  // open/closed state.
+  const collapseState = useCollapseState(
+    cases.map(rowKey),
+    focusIndex >= 0 ? rowKey(cases[focusIndex]) : undefined,
+  );
+  useFocusScroll(focusIndex >= 0 ? focusId : null);
+
+  function update(next: any[]) {
+    onChange({ ...value, cases: next });
+  }
+
+  // Copy / duplicate / paste, with fresh ids and consistent toast copy.
+  const { rowActions, pasteIntoList, canPaste } = useListActions({
+    kind: "item",
+    idPrefix: "case",
+    items: cases,
+    onChange: update,
+    readOnly,
+  });
+
+  return (
+    <CollapseContext.Provider value={collapseState}>
+      <div className="space-y-3">
+        <ChaptersEditor value={value} onChange={onChange} readOnly={readOnly} />
+        <ListToolbar
+          onAdd={() => update([...cases, { id: freshId("case"), title: "" }])}
+          addLabel={t("admin.structured.addCase")}
+          readOnly={readOnly}
+          showCollapseControls
+          onPaste={pasteIntoList}
+          canPaste={canPaste}
+        />
+        {cases.length === 0 ? (
+          <p className="text-sm text-muted-foreground text-center py-6">{t("admin.structured.noCases")}</p>
+        ) : (
+          cases.map((c, i) => (
+            <div
+              key={rowKey(c)}
+              data-focus-id={c?.id}
+              className={focusIndex === i ? `rounded-lg ${FOCUS_RING_CLASS}` : undefined}
+            >
+              <ItemRow
+                index={i}
+                total={cases.length}
+                {...rowActions(i, c)}
+                onMove={(d) => update(arrayMove(cases, i, i + d))}
+                onRemove={() => update(cases.filter((_, idx) => idx !== i))}
+                readOnly={readOnly}
+                dragScope={dndScope}
+                onDragReorder={(from, to) => update(arrayMove(cases, from, to))}
+                title={`${t("admin.structured.case", { n: i + 1 })}${itemSnippet(c, ["title"])}`}
+                collapsible
+              >
+                <Field label={t("admin.structured.title")}>
+                  <Input
+                    value={c.title ?? ""}
+                    onChange={(e) => update(cases.map((x, idx) => (idx === i ? { ...x, title: e.target.value } : x)))}
+                    readOnly={readOnly}
+                  />
+                </Field>
+              </ItemRow>
+            </div>
+          ))
+        )}
+      </div>
+    </CollapseContext.Provider>
+  );
+}
+```
+
+**The rules that keep a new editor consistent with the rest:**
+
+| Rule | Why |
+| --- | --- |
+| Every hook runs **before** any early return | The value shape can flip between renders (adding the first subdeck adds a `subdecks` array), and a conditional hook crashes React. |
+| Key collapse by `rowKey(item)`, never by index | See above. `rowKey` falls back to a content fingerprint for items with no `id`. |
+| `onChange({ ...value, <key>: next })` | Never mutate, never clobber a sibling key. This is what lets `MixedEditor` embed three sub-editors over one object. |
+| New ids via `freshId(prefix)` | `Date.now()` alone repeats when two items are added in the same millisecond. |
+| Reorder via `arrayMove` | Pure, and already what the drag handler computes. |
+| Copy/duplicate/paste via `useListActions` | Don't re-derive them per editor — the id re-stamping and the toast copy would drift. |
+| Every string through `t()` | Both languages, same commit. |
+
+For dense two- or three-field grids (video chapters, data-table rows) use
+`CompactRow` instead of `ItemRow` — same drag contract, without the header and
+collapse chrome.
+
+**Blocks come free.** `ChaptersEditor` already renders `BlocksPanel`, so a new
+engine gets the 20-item block split as long as it reads `useCollapseState` and
+renders `ChaptersEditor`. Verify with a pack of more than 20 items: a
+chapterless pack should get `Block 1 … Block N`, and a chaptered one should get
+`<Chapter> · Block 1`, `<Chapter> · Block 2`.
+
 ### Step 6: Wire into the app
 
 Create the route page `src/app/(app)/cases/page.tsx` that renders the studio in hub mode (and `src/app/(app)/cases/[uid]/page.tsx` for session mode with a dynamic segment):

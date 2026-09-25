@@ -3,6 +3,7 @@
 This is the complete HTTP API reference for the Osler Cloud Worker backend (`cloudflare/worker/src/index.ts`). Osler is a local-first medical study platform (QBank, flashcards, OSCE practice, written-question practice, library, videos) with an optional Cloudflare Worker account backend supporting email/password and Google Sign-In, cross-device progress sync, role-based admin, and an R2-backed content workflow.
 
 > **Source:** `cloudflare/worker/src/index.ts`
+> **Staying accurate:** `node scripts/extract-admin-routes.js` prints the live admin route table (method, path, auth tier) straight from the Worker source. Run it after touching a route and reconcile this document against it.
 > **Related guides:** [`cloudflare-backend.md`](./cloudflare-backend.md) · [`hosting.md`](./hosting.md) · [`security.md`](./security.md) · [`environment.md`](./environment.md)
 
 ---
@@ -66,6 +67,11 @@ This is the complete HTTP API reference for the Osler Cloud Worker backend (`clo
    - [POST /v1/admin/content/:id/unpublish](#post-v1admincontentidunpublish)
    - [GET /v1/admin/content/:id/diff](#get-v1admincontentiddiff)
    - [DELETE /v1/admin/content/:id](#delete-v1admincontentid)
+   - [Content Studio & R2 endpoints](#content-studio--r2-endpoints)
+   - [Support ticket endpoints](#support-ticket-endpoints)
+   - [Email endpoints](#email-endpoints)
+   - [Analytics endpoints](#analytics-endpoints)
+   - [Instance endpoints](#instance-endpoints)
 7. [Common error patterns & how to handle them](#7-common-error-patterns--how-to-handle-them)
 8. [Revision history](#8-revision-history)
 
@@ -1583,6 +1589,7 @@ Paginated audit log of all admin actions.
 | Name | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `page` | integer | no | 1-indexed; defaults to 1; values <1 are clamped to 1 |
+| `limit` | integer | no | Rows per page; defaults to 50, clamped to 1–100. Non-numeric and <1 fall back to the default |
 | `action` | string | no | Filter to a specific action type (e.g. `change_role`, `delete_user`); empty string means "all" |
 
 #### Action types
@@ -1683,6 +1690,7 @@ from choice respondents on `aid`).
 | Name | Type | Required | Notes |
 | --- | --- | --- | --- |
 | `page` | integer | no | 1-indexed; defaults to 1 |
+| `limit` | integer | no | Rows per page; defaults to 25, clamped to 1–100. Non-numeric and <1 fall back to the default |
 | `q` | string | no | Search term; matched against `username`, `display_name`, and `email` using LIKE with `%q%` wildcards. LIKE wildcards (`%` and `_`) in the search term are escaped literally. |
 
 Page size is fixed at **25**.
@@ -3026,6 +3034,97 @@ Missing or invalid token — `401`:
 ```json
 { "error": "Authentication required" }
 ```
+
+---
+
+### Content Studio & R2 endpoints
+
+The three-column Content Studio at `/admin/content` browses the R2 buckets
+directly rather than going through `content_objects`. These endpoints back that
+browser — and the offline content scripts.
+
+Unless noted, all are `admin` only and return `{ "error": "Forbidden" }` with
+`403` for a `content_admin`.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `POST` | `/v1/admin/content/upload-file` | Upload one file into the content R2 bucket (assets, images, media, whole packs). |
+| `GET` | `/v1/admin/content/r2-keys` | List keys under a folder, optionally filtered by prefix. Backs the explorer's lazy tree. |
+| `DELETE` | `/v1/admin/content/r2-key` | Delete a single R2 object. |
+| `GET` | `/v1/admin/content/r2-content` | Fetch one R2 object as text (JSON source) or as binary bytes. Used by the raw-file editor. |
+| `POST` | `/v1/admin/content/r2-folder` | Create a folder (an empty key with a trailing slash). |
+| `POST` | `/v1/admin/content/r2-rename` | Rename or move one object. |
+| `POST` | `/v1/admin/content/r2-rename-prefix` | Rename a whole folder subtree in one call. |
+| `POST` | `/v1/admin/content/r2-delete-prefix` | Delete a whole folder subtree. |
+| `GET` | `/v1/admin/content/by-r2-key` | Find the `content_objects` row that owns a given published R2 key. Powers the support-ticket "open this file" shortcut. |
+| `POST` | `/v1/admin/content/adopt` | Turn a raw R2 file that has no `content_objects` row into a managed draft. The raw-file editor deliberately does *not* auto-adopt. |
+| `POST` | `/v1/admin/content/publish-staged` | Publish a file that was staged straight into R2 without a managed object. |
+| `POST` | `/v1/admin/content/discard-staged` | Delete a staged, not-yet-published file. |
+| `POST` | `/v1/admin/content/backfill` | Walk the content R2 bucket and create `content_objects` rows for files that predate the managed-content system. |
+| `POST` | `/v1/admin/content/gc-orphans` | Delete managed rows whose R2 artifacts have vanished. |
+| `POST` | `/v1/admin/content/regenerate-manifest` | Rebuild one category's `content-manifests/<category>/manifest.json` and advance the content version stamp. |
+| `POST` | `/v1/admin/content/validate` | Validate a body against an engine's JSON schema without saving it. |
+| `GET` | `/v1/admin/audit/verify` | Re-derive a content object's manifest summary and report whether it still matches. Read-only. |
+
+`backfill`, `gc-orphans`, and `regenerate-manifest` are bulk operations that
+walk the whole bucket. On a large instance they are slow and, on the free tier,
+D1-expensive — run them from the desktop admin app rather than a loop of
+`curl`s, and never on a schedule.
+
+### Support ticket endpoints
+
+| Method | Path | Auth | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/v1/admin/tickets?page=&status=&limit=` | `admin` | List support tickets. `status` accepts `all`, `open`, `resolved`; `limit` is clamped to 1–100 (default 25). The response also carries `openCount` for the nav badge. |
+| `GET` | `/v1/admin/tickets/:id/thread` | `admin` | The ticket plus its message thread. Follow-ups carry `threadId`; the table groups them under the root. |
+| `PATCH` | `/v1/admin/tickets/:id` | `admin` | Update `status`, post a `reply`, or both. Send `expectedVersion` for an optimistic lock — a stale value is rejected rather than clobbering a concurrent reply. |
+| `DELETE` | `/v1/admin/tickets/:id` | `admin` | Soft-delete a ticket. `openCount` excludes deleted rows. |
+
+### Email endpoints
+
+| Method | Path | Auth | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/v1/admin/email` | admin roles | Delivery overview: provider, configured senders, recent send counts and failures. |
+| `POST` | `/v1/admin/email` | admin roles | Update sender configuration. |
+| `POST` | `/v1/admin/email/test` | admin roles | Send a test message. Accepts an optional `to` so an admin can reproduce a user's mail problem against a real inbox. |
+
+These back Admin → Email, which is reachable by **both** admin roles — a
+`content_admin` needs it to debug delivery for the content they own.
+
+### Analytics endpoints
+
+All are `admin` only, all accept a `range` query parameter, and all read the D1
+telemetry and sync shards. Every branch bootstraps the shard schema on first
+hit per isolate, so the first request against a cold instance is slower than
+the rest.
+
+| Path (all `GET`) | Returns |
+| --- | --- |
+| `/v1/admin/analytics/overview` | Headline counters for the range. |
+| `/v1/admin/analytics/timeseries` | Bucketed request/error series. |
+| `/v1/admin/analytics/visitors-live` | Concurrent visitors, polled by the dashboard. |
+| `/v1/admin/analytics/web-vitals` | Core Web Vitals distribution. |
+| `/v1/admin/analytics/top-pages` | Most-visited routes. |
+| `/v1/admin/analytics/errors` | Grouped client-side JS errors. |
+| `/v1/admin/analytics/api-performance` | Per-endpoint latency. |
+| `/v1/admin/analytics/ai` | Gemini usage by model and user. |
+| `/v1/admin/analytics/content` | Per-pack attempt and accuracy rollups. |
+| `/v1/admin/analytics/question-stats` | Per-question difficulty and flag rates. |
+| `/v1/admin/analytics/cloudflare-limits` | Live Workers/R2/D1 quota usage when `CF_ACCOUNT_ID` + `CF_ANALYTICS_TOKEN` are set; D1-derived estimates otherwise. |
+
+> **Budget note.** Each of these is a D1 read. The dashboard's analytics
+> section is collapsed and lazy by default precisely so that visiting
+> `/admin/dashboard` costs nothing — "Load analytics" is an explicit opt-in.
+
+### Instance endpoints
+
+| Method | Path | Auth | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/v1/admin/me` | admin roles | The caller's identity, role, and capability set. Drives every client-side guard. |
+| `GET` | `/v1/admin/access` | any authenticated | Echoes the `CF-Access-Authenticated-User-Email` header when Cloudflare Access is in front. Informational only — never an authorization signal. |
+| `GET` | `/v1/admin/config` | admin roles | The live instance configuration: site identity, enabled engines, themes, defaults. |
+| `GET` | `/v1/admin/tokens` | admin roles | Issued API tokens (metadata only, never the secret). |
+| `GET` | `/v1/admin/webhooks` | admin roles | Registered webhook endpoints and recent delivery status. |
 
 ---
 

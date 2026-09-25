@@ -12,6 +12,7 @@ import * as React from "react";
 import { Layers, Scissors, Undo2 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
@@ -76,7 +77,17 @@ export function BlocksPanel({
       : t("admin.structured.blocksNone");
 
   return (
-    <div className="rounded-xl border border-border bg-primary-soft/40 p-3 space-y-2.5">
+    <div
+      className={cn(
+        "rounded-xl border bg-primary-soft/40 p-3 space-y-2.5",
+        // The panel is the one place in the editor where a *derivative*
+        // action (restructure the whole pack) sits above the per-item list.
+        // A primary-tinted edge makes it findable without competing with the
+        // Block rows below it.
+        "border-primary/20 shadow-e1",
+        !canSplit && !isBlockChapters(chapters) && "opacity-80",
+      )}
+    >
       <div className="flex flex-wrap items-center gap-2">
         <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-primary">
           <Layers className="size-3.5" />

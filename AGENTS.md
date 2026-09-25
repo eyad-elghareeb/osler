@@ -533,6 +533,8 @@ The UI language selector and the content-language filter both derive their optio
 
 ### Project structure
 
+- `src/components/osler/admin/editors/` — the admin structured editors. `item-clipboard.ts` (copy/duplicate/paste envelope + id re-stamping) and `blocks.ts` / `blocks-panel.tsx` (20-item chapter splitting) are framework-free logic; `structured/shared.tsx` holds the shared row primitives and `structured/*.tsx` the eight per-engine editors.
+- `src/components/osler/admin/` — admin panel (content studio, review queue, users, tickets, audit, analytics, settings)
 - `src/components/osler/` — app-specific components (including `pdf-export-dialog.tsx` for PDF customization)
 - `src/components/ui/` — shadcn/ui primitives (49 files, do not add custom logic here)
 - `src/lib/osler/` — business logic, types, data loading, storage, grading. Larger subsystems are folder modules with a single public barrel — e.g. the PDF engine lives in `src/lib/osler/pdf/` (`tokens` / `text` / `fonts` / `icons` / `layout` / `types` / `doc` / `generators/*`, lazy-loaded via `index.ts`). See also `arabic.ts`, `pdf-fonts.ts`.
@@ -840,6 +842,22 @@ Library, Flashcards, OSCE, and Videos are sub-views under the **Learn** hub. The
 5. Add rendering support (QBankStudio / FlashcardStudio / OsceStudio / new studio)
 6. Add type detection key in `scripts/generate-content-manifests.js` (`fileKeyMap`)
 7. Add category folder under `public/osler-content/`
+8. Add an admin structured editor in `src/components/osler/admin/editors/structured/<name>-editor.tsx` and register it in `structured-editors.tsx` + `FormEditorSwitch` in `content-editor.tsx`
+
+### Admin structured editors
+
+Every list editor must compose `structured/shared.tsx` rather than hand-rolling row chrome. The contract:
+
+- **All hooks before any early return.** The value shape can flip between renders (adding the first subdeck adds a `subdecks` array); a conditional hook crashes React.
+- **Collapse is keyed by `rowKey(item)`, never by index.** Lists are reorderable and deletable, so index keys scramble every other row's open/closed state. `rowKey` falls back to a content fingerprint for items with no `id`.
+- **Mutate with `onChange({ ...value, <key>: next })`.** Never mutate, never clobber a sibling key — that's what lets `MixedEditor` embed three sub-editors over one object.
+- **New ids via `freshId(prefix)`** (from `item-clipboard.ts`). `Date.now()` alone repeats when two items are added in the same millisecond.
+- **Reorder via `arrayMove`**, and pass `dragScope={React.useId()}` so drops can't cross list boundaries.
+- **Copy/duplicate/paste via `useListActions`** — never re-derive them per editor; the id re-stamping and toast copy would drift.
+- **Use `CompactRow`** (not `ItemRow`) for dense two- or three-field grids like video chapters or data-table rows.
+- **Render `ChaptersEditor`** to inherit the Blocks panel for free.
+
+Reordering affordances are pointer-only by design (HTML5 drag), so the **up/down buttons are the keyboard and screen-reader path** — don't remove them, and don't gate them behind `readOnly` when the row is otherwise editable.
 
 ### Adding a new native-feature integration
 

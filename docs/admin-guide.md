@@ -565,29 +565,86 @@ On Create:
 
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
-│ ◀  Cardiology 101  published                [Save] [Submit] [Publish]│
-│                                                  [🗑]                 │
+│ ◀  Cardiology 101  published        [Form|Code] [Save] [Submit] …   │
 ├──────────────┬───────────────────────────────────────────────────────┤
-│ Type         │  {                                                    │
-│  library     │    "title": "Cardiology 101",                         │
-│              │    "items": [                                         │
-│ Language     │      { "q": "What is…", "a": "…" },                   │
-│  en          │      …                                                │
-│              │    ]                                                  │
-│ Created by   │  }                                                    │
-│  @jane       │                                                       │
-│              │                                                       │
-│ Updated      │                                                       │
-│  04/12/24    │                                                       │
-│  10:42       │                                                       │
+│ Type         │  ┌ Blocks ─────────────────── 20 ▾ ── [Split] ─────┐  │
+│  quiz        │  │ 4 blocks — last block holds 14 items            │  │
+│              │  └─────────────────────────────────────────────────┘  │
+│ Language     │  ┌ Chapters ────────────────── [+ Chapter] [Paste] ─┐  │
+│  en          │  │ ▾ Block 1                                      │  │
+│              │  │    ID      [ch-block-1          ]               │  │
+│ Created by   │  │    Title   [Arrhythmias         ]               │  │
+│  @jane       │  │    Start   [1]   End  [20]                      │  │
+│              │  │ ▸ Block 2: Arrhythmias · Block 2                │  │
+│ Updated      │  │ ▸ Block 3: Arrhythmias · Block 2                │  │
+│  04/12/24    │  └─────────────────────────────────────────────────┘  │
+│  10:42       │  ┌ Questions (74) ────────────── [Collapse] [Paste] ┐ │
+│              │  │ ▸ Question 1: What is the …          ⌃ ⌄ ⋯ 🗑    │ │
+│              │  │ ▾ Question 2: A 45-year-old man…   ⌃ ⌄ ⋯ 🗑    │ │
+│              │  │     Stem    ┌──────────────────────┐            │ │
+│              │  │             │ rich text (Markdown) │            │ │
+│              │  │             └──────────────────────┘            │ │
+│              │  │     Choices  ( ) A …  (•) B …  [Add image]     │ │
+│              │  │     Explain  ┌──────────────────────┐            │ │
+│              │  │             └──────────────────────┘            │ │
+│              │  │     Tags     [arrhythmia ×][+ Add tag…]         │ │
+│              │  └─────────────────────────────────────────────────┘  │
 └──────────────┴───────────────────────────────────────────────────────┘
 ```
 
-The editor is a JSON textarea with a metadata sidebar. The content body must be valid JSON — there is no rich-text editor and no Markdown renderer on the admin side. The frontend app interprets the JSON according to the content type when serving it to students.
+The editor has two modes, switchable at the top of the body:
+
+- **Form** (default) — a structured editor picked by the *shape* of the parsed JSON, not by the declared content type. A file with `passages` opens the passage editor; one with `questions` opens the question editor; one with both opens both; `prompts` opens the written editor; `cards`/`decks` the flashcard editor; `stations` the OSCE editor; `videos` the video editor; Markdown/HTML/PDF/EPUB bodies open the library article editor.
+- **Code** — a plain JSON textarea over the same body. Use it for bulk structural edits, for a file shape the form editor doesn't recognise, or as an escape hatch when a form field can't express something.
+
+Both modes write the same body, so you can switch freely and nothing is lost.
+
+#### Rich text
+
+Stems, answers, explanations, prompt text, article bodies, and every other long-text field use a Milkdown WYSIWYG editor with Markdown support — bold, italic, inline code, tables, and Mermaid diagrams. It is loaded lazily on first use, so opening a large bank doesn't stall on the editor bundle. Images pasted from the clipboard or dropped onto an image field upload straight to the pack's R2 folder and insert as a relative `images/<name>` reference.
+
+#### Reordering
+
+Every list — questions, passages, prompts, cards, subdecks, decks, stations, OSCE questions, written sub-questions, video chapters, chapters — can be reordered three ways:
+
+- **Drag** the `⋮⋮` grip onto its new position. A primary rule marks the insertion point; it sits outside the row so nothing reflows mid-drag. Drops are scoped to the list they started in, so you can't accidentally drop a question into a different passage's list.
+- The **↑ / ↓** buttons, which also give keyboard and screen-reader users a reordering path (HTML5 drag is pointer-only).
+- **Cut and paste** the whole list elsewhere (see below).
+
+#### Collapse and expand
+
+Long lists start **fully collapsed** past 30 items, and each row shows a one-line preview of its text so a 600-question bank is still navigable. **Collapse** / **Expand** fold or unfold the entire list at once. Collapse state is keyed by item id, so it survives reordering and deletion.
+
+#### Copy, duplicate, and paste
+
+The `⋯` menu on any row offers:
+
+- **Copy** — puts the item on the system clipboard as namespaced plain text.
+- **Duplicate** — inserts an independent copy directly below, with a fresh id on the item *and* every nested item.
+- **Paste below** — inserts whatever is on the clipboard directly below this row.
+
+The **Paste** button in a list's toolbar appends to the end of the list instead.
+
+Pasting works across lists and across packs — copy a question from a cardiology bank and paste it into a physiology bank, or into the questions of a different passage. Because the payload is plain text, pasting into Slack, an email, or a notes app shows the same JSON any other tool would. Paste also accepts bare JSON you copied elsewhere: a single object, an array of objects, or a `{ "questions": [...] }`-style fragment all land correctly.
+
+Every pasted and duplicated item gets **new ids**. Editing a duplicate never mutates the original.
+
+#### Blocks (20-item chapters)
+
+The **Blocks** panel sits above the chapter list and implements the house standard for splitting a pack into blocks a student can filter a session by.
+
+- With **no chapters** on the pack, it splits the whole pool into `Block 1 … Block N` of the chosen size (20 by default; 10 and 50 also available).
+- With **chapters** on the pack, it subdivides *each chapter* into blocks, keeping the chapter's name: a 38-item "Arrhythmias" chapter becomes `Arrhythmias · Block 1` and `Arrhythmias · Block 2`. Chapters that already fit inside one block are left exactly as they are.
+- The last block always takes the remainder, so a 74-item pack becomes 20 / 20 / 20 / 14. Blocks are never rebalanced to look even.
+- **Remove blocks** deletes a machine-generated block list and restores the hand-authored chapters.
+
+The split is idempotent — running it on an already-split pack changes nothing, so the button never has to be hidden behind a comparison you have to trust.
+
+Block positions count **items, not containers**: in a bank pack a passage contributes one position per sub-question, and a mixed pack interleaves questions, passages, and prompts in pool order — the same order the student player walks.
 
 #### Auto-save
 
-As you type, the editor debounces a save call every 2 seconds. If the autosave fails (network drop, expired session), nothing is shown — it's silent. The explicit "Save draft" button is your reliable save; the autosave is a convenience. The "●" indicator next to the status appears when there are unsaved changes.
+As you type, the editor debounces a save call every 2 seconds (configurable under Settings → Behavior). If the autosave fails (network drop, expired session), nothing is shown — it's silent. The explicit "Save draft" button is your reliable save; the autosave is a convenience. The "●" indicator next to the status appears when there are unsaved changes.
 
 #### Save draft
 
@@ -644,7 +701,9 @@ If the content's status is `rejected`, a red banner appears under the top bar sh
 
 #### Read-only mode while pending
 
-When `status = 'pending'`, the textarea becomes `readOnly` and slightly greyed out. The Submit button is hidden; only Save (no-op effectively), Publish (admin only), and Delete are available. This prevents an editor from changing content out from under a reviewer.
+When `status = 'pending'`, every field becomes read-only: the rich-text fields go inert, and the per-row Copy / Duplicate / Paste / Move / Delete controls are replaced by a plain read-only row. The Submit button is hidden; only Save (no-op effectively), Publish (admin only), and Delete are available. This prevents an editor from changing content out from under a reviewer.
+
+Note that Code mode is also read-only while pending — a JSON textarea would be just as much of a way to change the content as the form.
 
 ---
 
@@ -1402,6 +1461,24 @@ The shell shows a spinner while `adminApi.me()` is in flight. If it never resolv
 3. Check `sessionStorage` for a stale token — clear it and sign in again.
 4. Check the Worker logs (`cd cloudflare/worker && npm run tail`).
 
+If the spinner is the **full-screen "Admin needs the Cloud Worker"** card rather than a bare spinner, the layout could not reach the Worker at all. It offers **Try again** and **Back to the app** — use them instead of reloading.
+
+### "Couldn't load this page" in a content editor or the review diff
+
+Every admin fetch that fails now renders a retryable failure state instead of a blank page, with the underlying error text underneath the message. **Try again** re-runs the same request; **Back to dashboard** (or **Back to review queue**, on the diff) leaves without losing your place.
+
+Common causes:
+
+- The content id in the URL no longer exists — someone deleted it while the tab was open.
+- The session expired mid-fetch. Sign in again, then retry.
+- The Worker rejected the request. The error text names the status.
+
+A full-page crash inside the admin tree is caught by the admin error boundary, which shows the same shape plus a digest code — quote that digest in a bug report, since the bundle is minified and the digest is the only handle support has on the stack.
+
+### "Access Denied" right after signing in as a content_admin
+
+Check Settings → Behavior → **Landing page**. The picker only offers pages your role can open, so if this happens the saved value predates that rule (or was set on a different account). Clear it to **Content**; from then on sign-in lands there directly.
+
 ### "Cloud features are disabled" error
 
 The admin API throws `AdminApiError(503, "Cloud features are disabled")` when `cloud.enabled = false` in `osler.config.json`. The admin panel requires the cloud backend; without it, there are no users to manage, no content to edit, nothing.
@@ -1433,6 +1510,8 @@ The admin panel uses the same Osler session as the main app, but the Worker enfo
 
 - Encourage contributors to submit for review rather than asking admins to publish directly. The review queue creates an audit trail and a second pair of eyes.
 - Use clear, descriptive titles. The browser doesn't show content_type as a search filter — titles are how you find things.
+- **Split anything over 20 items into blocks** before publishing. The Blocks panel does it in one click and derives the blocks from your existing chapters, so hand-authored topic grouping survives. Students filter a session by block, so an unblocked 300-question bank is a single unusable sitting.
+- **Use Duplicate and Paste rather than retyping variants.** Duplicated items get fresh ids, so editing one never silently rewrites its source — which is the failure mode you cannot see until a student reports the wrong question twice.
 - Delete unused drafts. They clutter the Drafts tab and consume (tiny amounts of) R2 storage.
 - Don't unpublish content as a soft-delete. Either leave it published or delete it outright. Unpublished-but-not-deleted content confuses future admins.
 
@@ -1488,20 +1567,43 @@ The admin panel uses the same Osler session as the main app, but the Worker enfo
 | GET | `/v1/admin/content/:id/diff` | admin | Pending vs. published diff |
 | POST | `/v1/admin/content/:id/approve` | admin | Approve pending |
 | POST | `/v1/admin/content/:id/reject` | admin | Reject pending (with reason) |
-| GET | `/v1/admin/audit?page=…&action=…` | admin | Audit log (50/page) |
+| GET | `/v1/admin/audit?page=…&action=…&limit=…` | admin | Audit log (50/page, `limit` 1–100) |
+| GET | `/v1/admin/users?page=…&q=…&limit=…` | admin | Users (25/page, `limit` 1–100) |
+| GET | `/v1/admin/tickets?page=…&status=…&limit=…` | admin | Support tickets (25/page, `limit` 1–100) |
+
+The three paginated list endpoints all accept `?limit=` and clamp it to 1–100. The admin panel sends the value from Settings → Behavior → Page size; the defaults above apply when it's absent, so existing links and scripts are unaffected.
 
 ### All admin routes (Next.js)
 
 | Route | Component | Guard |
 | --- | --- | --- |
-| `/admin` | `AdminHomeRedirect` | redirects to `/admin/dashboard` (admin) or `/admin/content` (content_admin) |
-| `/admin/dashboard` | `StatsOverview` | `requireSuperAdmin` |
-| `/admin/users` | `UsersTable` | `requireSuperAdmin` |
-| `/admin/content` | `ContentBrowser` | (any admin role) |
-| `/admin/content/:id` | `ContentEditor` | (any admin role) |
+| `/admin` | `AdminHomeRedirect` | redirects to the saved landing page, falling back to `/admin/content` when a `content_admin` can't open the saved one |
+| `/admin/dashboard` | `StatsOverview` + `ContentInventory` | `requireSuperAdmin` |
+| `/admin/content` | `ContentStudio` (and `ContentEditor` at `?id=`) | (any admin role) |
+| `/admin/content/raw` | `ContentEditor` in raw mode (at `?key=`) | (any admin role) |
 | `/admin/review` | `ReviewQueue` | `requireSuperAdmin` |
-| `/admin/review/:id` | `ContentDiff` | `requireSuperAdmin` |
+| `/admin/review?id=` | `ContentDiff` | `requireSuperAdmin` |
+| `/admin/tickets` | `SupportTicketsTable` | `requireSuperAdmin` |
+| `/admin/notifications` | `NotificationsAdmin` | `requireSuperAdmin` |
+| `/admin/users` | `UsersTable` (and `UserDetailView` at `?id=`) | `requireSuperAdmin` |
+| `/admin/analytics` | `AnalyticsDashboard` | `requireSuperAdmin` |
 | `/admin/audit` | `AuditLogTable` | `requireSuperAdmin` |
+| `/admin/email` | `EmailAdmin` | (any admin role) |
+| `/admin/settings` | 7 sections (appearance, language, AI, API tokens, behavior, about, danger) | (any admin role) |
+| `/admin/mcp-authorize` | MCP OAuth consent card | (any admin role, renders without the shell) |
+
+`/admin/content/raw` and `/admin/mcp-authorize` are deliberately absent from the sidebar — they're deep links from the support-ticket panel and from the MCP OAuth flow respectively.
+
+### Admin settings that actually take effect
+
+| Setting | Effect |
+| --- | --- |
+| Default landing page | Where sign-in lands. The picker only offers pages your role can open. |
+| Page size | Rows per page in **Users**, **Support Tickets** and **Audit Log**. Sent as `?limit=`; the Worker clamps it to 100. Changing it mid-session returns you to page 1. |
+| Auto-save drafts | Debounced draft saves in the content editor. Off means only the explicit **Save draft** writes. |
+| Show advanced fields | Reveals extra metadata fields in the editor. |
+| Reduced motion | Disables every animation in the admin panel — framer-motion and CSS alike. |
+| Collapse sidebar | Desktop sidebar collapsed state. |
 
 ### All audit actions
 
@@ -1511,18 +1613,29 @@ Content actions: create_content, submit_content, approve, reject,
                  publish_direct, unpublish, delete_content
 ```
 
+Each renders as a translated label in the log and in the filter dropdown, keeping the stored enum as a fallback for actions a newer Worker introduces.
+
 ### Key file paths in the repo
 
 | Path | Purpose |
 | --- | --- |
-| `src/app/admin/layout.tsx` | Server component, reads CF Access header, renders shell |
+| `src/app/admin/layout.tsx` | Client component: cloud-enabled gate, then renders the shell |
+| `src/app/admin/loading.tsx` | Streaming fallback for admin routes |
+| `src/app/admin/error.tsx` | Route-level error boundary for the whole admin tree |
 | `src/app/admin/*/page.tsx` | One per route, wraps a content component in `AdminPageFrame` + guard |
 | `src/components/osler/admin/admin-shell.tsx` | Top bar, sidebar, theme, sign-out, session restore |
 | `src/components/osler/admin/admin-api.ts` | The `adminApi` client + all TypeScript types |
 | `src/components/osler/admin/admin-route-guard.tsx` | Client-side `requireSuperAdmin` check |
+| `src/components/osler/admin/admin-settings-context.tsx` | Persisted admin preferences (localStorage) |
+| `src/components/osler/admin/load-failed-state.tsx` | The shared retryable failure state |
 | `src/components/osler/admin/users-table.tsx` | Users page UI |
 | `src/components/osler/admin/content-browser.tsx` | Content browser UI + create dialog |
-| `src/components/osler/admin/content-editor.tsx` | Content editor UI |
+| `src/components/osler/admin/content-studio/` | Three-column content studio (rail, explorer, detail) |
+| `src/components/osler/admin/content-editor.tsx` | Content editor shell: modes, metadata, autosave, save/submit/publish |
+| `src/components/osler/admin/editors/structured/shared.tsx` | `ItemRow`, `CompactRow`, `ListToolbar`, collapse state, field primitives |
+| `src/components/osler/admin/editors/item-clipboard.ts` | Copy / duplicate / paste envelope + id re-stamping |
+| `src/components/osler/admin/editors/blocks.ts` | Block (20-item chapter) derivation |
+| `src/components/osler/admin/editors/blocks-panel.tsx` | The Blocks UI |
 | `src/components/osler/admin/content-diff.tsx` | Diff view for review |
 | `src/components/osler/admin/review-queue.tsx` | Review queue list UI |
 | `src/components/osler/admin/stats-overview.tsx` | Dashboard tiles |
