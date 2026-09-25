@@ -48,8 +48,14 @@
 
   function initialTab() {
     // Honour the "Start content session" hint from git.js (jumps to GitHub tab)
+    //
+    // Deliberately does NOT clear the hint. github.js is the consumer that
+    // actually applies it (it sets state.activeTab), and this view only
+    // decides which of its own tabs to open. Clearing it here meant github.js
+    // read null, so "Start content session" landed on the Repos tab instead
+    // of Content Session while every comment claimed otherwise. github.js
+    // clears it after reading, so the hint still fires exactly once.
     if (window.__oslerGhTab === "session") {
-      window.__oslerGhTab = null;
       return "github";
     }
     // Honour a direct hint from legacy `navigate("git")` redirects

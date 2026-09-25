@@ -2451,27 +2451,43 @@ async function updateManifestIncremental(env: Env, category: string, touchedPath
   // written at all -- no throw, so the caller's full-regen fallback never
   // fires. The article sits in R2 and in no manifest, forever.
   //
-  // Rather than special-case shapes, verify the invariant and escalate: if
-  // any touched file is unrepresented, redo the category from scratch. That
-  // is a few extra list() calls on a path that is already rare, and it turns
-  // a silent student-visible omission into a correct manifest.
+  // Rather than special-case shapes, verify the invariant against R2 and
+  // escalate only on a genuine miss.
+  //
+  // Escalate ONLY when the object is still in R2.
+  //
+  // A file that is missing from its node is ambiguous on its own: that is
+  // exactly what a successful DELETE looks like, because the file is gone and
+  // the node correctly stopped listing it. Treating "unrepresented" as failure
+  // therefore fired on every delete, turning an O(folder) incremental update
+  // into a full O(category) rebuild - and past roughly 48 JSON files in a
+  // category that rebuild exceeds the Workers free-tier subrequest cap, where
+  // the handler's fallback re-runs the same doomed rebuild and swallows the
+  // error, returning ok with a stale manifest.
+  //
+  // The distinction is only available from R2: escalate when the file still
+  // exists on disk but is absent from the manifest. That is the real failure
+  // this check exists for. The HEAD costs nothing on the happy path, because
+  // a represented file returns before any R2 call is made.
   for (const raw of touchedPaths) {
     const name = manifestFileNameFor(raw);
     if (!name || isArticleMetaFileName(name)) continue;
-    if (!raw.includes(category)) continue;
-    const node = flatNodes.get(manifestFolderFor(category, raw));
-    const has = node
-      ? (node.files || []).includes(name) || (node.images || []).includes(name)
-      : false;
-    if (!has) {
-      // eslint-disable-next-line no-console
-      console.warn(
-        `updateManifestIncremental: ${raw} not represented after incremental pass; ` +
-          `falling back to a full rebuild of ${category}`,
-      );
-      await regenerateManifestForCategory(env, category);
-      return;
+    const folder = manifestFolderFor(category, raw);
+    const node = flatNodes.get(folder);
+    if (node && ((node.files || []).includes(name) || (node.images || []).includes(name))) {
+      continue;
     }
+    if (!env.CONTENT) return;
+    const onDisk = await env.CONTENT.head(`content-files/${category}/${folder ? `${folder}/` : ""}${name}`);
+    // Gone from R2: the incremental result is already correct. Leave it alone.
+    if (!onDisk) continue;
+    // eslint-disable-next-line no-console
+    console.warn(
+      `updateManifestIncremental: ${raw} exists in R2 but is absent from the ${category} manifest ` +
+        `after the incremental pass; falling back to a full rebuild`,
+    );
+    await regenerateManifestForCategory(env, category);
+    return;
   }
 
   // Ensure intermediate branch folders exist for all paths
@@ -4013,9 +4029,18 @@ async function fetchCfLiveUsage(
   // admin is most likely to be missing permission for.
   let diagError: string | null = null;
   let diagStatus: number | null = null;
+  // Record a failure even when the call returned partial data. GraphQL can
+  // answer with usable numbers *and* an error; the numbers make `acct` truthy,
+  // so an else-only check would discard the one diagnostic that explains a
+  // half-live section.
   const noteFailure = (res: { status: number | null; error: string | null }) => {
     if (res.error && !diagError) { diagError = res.error; diagStatus = res.status; }
   };
+  noteFailure(inv);
+  noteFailure(cpu);
+  noteFailure(ops);
+  noteFailure(stor);
+  noteFailure(d1Dbs);
   try {
     const acct = inv.data?.viewer?.accounts?.[0];
     if (acct) {
@@ -4071,6 +4096,11 @@ async function fetchCfLiveUsage(
         out.r2ClassAOpsMonth = Math.round(a);
         out.r2ClassBOpsMonth = Math.round(b);
       }
+    } else {
+      // The one live query that had no else, so a failure here (schema drift
+      // on r2OperationsAdaptiveGroups, or a bucket that no longer exists)
+      // silently downgraded both R2 op counters with no diagnostic at all.
+      noteFailure(ops);
     }
   } catch { /* estimated fallback */ }
   try {
@@ -4107,9 +4137,12 @@ async function fetchCfLiveUsage(
     status: diagStatus,
     error: diagError,
   };
-  cfLiveCache = { at: t, data: { usage: out, diag } };
-  return { usage: out, diag };
-}
+  // Cache only a clean fetch. A failure is usually a config or token problem
+  // the admin is about to fix, and caching the diagnostic would keep showing
+  // the stale reason for the full TTL after they do. Re-probing costs one
+  // GraphQL round trip per panel load, which is what a failure already costs.
+  if (!diagError) cfLiveCache = { at: t, data: { usage: out, diag } };
+  return { usage: out, diag };}
 
 /** Real bucket size via R2 list() (no API token needed). The page walk is
  *  capped so a huge bucket can't blow the free 50-subrequest cap; past the
@@ -5377,6 +5410,25 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       const ct2 = guessImageContentType(to);
       await env.CONTENT.put(to, buf, { httpMetadata: { contentType: ct2 } });
       await env.CONTENT.delete(from);
+      // Regenerate the manifest for both the source and destination category.
+      // A rename crosses folders, so the old path must stop being advertised
+      // and the new one must start. This handler previously returned without
+      // touching the manifest, which left it listing the pre-rename key: a
+      // 404 for any student who followed it. The Content Studio papered over
+      // this with its own client-side rebuild, so the gap was invisible from
+      // the UI but hit every other caller (MCP, direct API).
+      const cats = new Set<string>();
+      for (const key of [from, to]) {
+        const seg = key.slice("content-files/".length).split("/")[0];
+        if (seg) cats.add(seg);
+      }
+      for (const cat of cats) {
+        try {
+          await updateManifestIncremental(env, cat, [from, to]);
+        } catch (e) {
+          console.error("manifest regen failed after rename:", e);
+        }
+      }
       await auditLog(env, session.user.id, "rename_r2_key", null, { from, to }, log);
       return json({ ok: true, from, to }, 200, origin, log);
     }
