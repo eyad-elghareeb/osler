@@ -468,6 +468,11 @@ function AdminShellInner({ children }: AdminShellProps) {
                   sectionWorkLabel={t("admin.shell.navSection.work")}
                   sectionSystemLabel={t("admin.shell.navSection.system")}
                   onNavigate={() => setMobileNavOpen(false)}
+                  // Must differ from the desktop aside: that one stays mounted
+                  // behind `hidden md:flex`, so a shared layoutId put two
+                  // motion spans under one id and the tint animated from a
+                  // zero-rect element on phones.
+                  tintScope="mobile"
                 />
               </div>
             </div>

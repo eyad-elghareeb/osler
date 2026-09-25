@@ -202,6 +202,23 @@ export function useContentActions({
   const [mutating, setMutating] = React.useState(false);
 
   // ── Auto-rebuild helper ───────────────────────────────────────────────
+  /** Drop this browser's cached manifests/content-version. */
+  const invalidateLocalCaches = React.useCallback(() => {
+    clearContentCache();
+    invalidateContentVersion();
+  }, []);
+
+  /**
+   * Ask the Worker to rebuild a category manifest server-side.
+   *
+   * Only needed for operations whose Worker handler does NOT already touch
+   * the manifest. Every R2 keyspace endpoint (r2-key delete, r2-rename,
+   * r2-delete-prefix, r2-rename-prefix) regenerates on completion, and each
+   * one bumps the content version as part of that write, so calling this
+   * afterwards issued a second full-category rebuild - a paged list plus one
+   * get per JSON file - for a manifest that was already correct. Those paths
+   * use `invalidateLocalCaches` instead.
+   */
   const autoRebuildForCategory = React.useCallback((categoryOrKey: string) => {
     if (!capabilities.manageUsers || !categoryOrKey) return;
     const clean = categoryOrKey
@@ -212,15 +229,14 @@ export function useContentActions({
     const cat = clean.split("/")[0];
     if (cat && ["library", "qbank", "flashcard", "osce", "videos"].includes(cat)) {
       adminApi.regenerateManifest(cat).then(() => {
-        clearContentCache();
-        invalidateContentVersion();
+        invalidateLocalCaches();
       }).catch((err) => {
         // Background best-effort — surface briefly so failures aren't
         // silently swallowed (students would keep serving stale manifests).
         console.warn("manifest regen failed:", cat, err);
       });
     }
-  }, [capabilities.manageUsers]);
+  }, [capabilities.manageUsers, invalidateLocalCaches]);
 
   // ── Backfill ──────────────────────────────────────────────────────────
   async function backfill() {
@@ -428,8 +444,9 @@ export function useContentActions({
         } else {
           await adminApi.renameR2Key(d.pathParent, to);
           toast({ title: t("admin.toast.renamed", { path: d.pathInput }) });
-          autoRebuildForCategory(d.pathParent);
-          autoRebuildForCategory(cleaned);
+          // r2-rename already regenerated both affected categories and bumped
+          // the content version; only this browser's caches need dropping.
+          invalidateLocalCaches();
         }
       }
       setDialog((s) => ({ ...s, pathMode: null }));
@@ -529,7 +546,10 @@ export function useContentActions({
         description: failures.length > 0 ? failures.slice(0, 3).join("\n") : undefined,
         variant: failures.length > 0 ? "destructive" : "default",
       });
-      affectedCats.forEach((cat) => autoRebuildForCategory(cat));
+      // r2-rename and r2-rename-prefix both regenerate the affected manifests
+      // and bump the content version server-side, so a client rebuild here
+      // would be a second full-category scan for a manifest already correct.
+      invalidateLocalCaches();
       onMutated();
     } else {
       haptic("error");
@@ -591,7 +611,9 @@ export function useContentActions({
     }
     if (!node.r2Key) return { failed: t("admin.studio.deleteFailedNoKey", { name: node.name }) };
     await adminApi.deleteR2Key(node.r2Key);
-    autoRebuildForCategory(node.r2Key);
+    // The r2-key handler regenerates the category manifest and bumps the
+    // content version itself.
+    invalidateLocalCaches();
     return t("admin.toast.deleted", { name: node.name });
   }
   // Reads dialog state through dialogRef (see submitPathDialog) — a direct
@@ -785,7 +807,13 @@ export function useContentActions({
         description: failed > 0 ? t("admin.studio.publishStagedPartial", { n: String(failed) }) : undefined,
         variant: failed > 0 ? "destructive" : "default",
       });
-      keys.forEach((k) => autoRebuildForCategory(k));
+      // One local invalidation, not one rebuild per staged key. This used to
+      // be `keys.forEach(k => autoRebuildForCategory(k))`, which issued a
+      // full-category rebuild per file - publishing a 200-file staged folder
+      // fired 200 regenerate-manifest requests, each a paged list plus a get
+      // per JSON in the category. publish-staged already regenerates and bumps
+      // the content version server-side on every run.
+      invalidateLocalCaches();
       onMutated();
     } catch (err) {
       toast({ title: t("admin.toast.publishStagedFailed", { error: errText(err) }), variant: "destructive" });
