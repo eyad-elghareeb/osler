@@ -169,11 +169,44 @@ function mergeItemArrays(remote: Record<string, any>, local: Record<string, any>
 /** Set union (settings): `Record<key, value>`. Removal is not propagated — a
  *  removed key reappears until removed on every device. Settings keys are
  *  never deleted, so this is safe for its only remaining user. */
+function mergeNotificationSetting(remote: any, local: any, key: string): { value: any; changed: boolean } | null {
+  if (!key.startsWith("osler-notifications-v1::account:") && !key.startsWith("osler-notifications-meta-v1::account:")) return null;
+  const parse = (value: any) => { if (typeof value !== "string") return value; try { return JSON.parse(value); } catch { return value; } };
+  const remoteParsed = parse(remote);
+  const localParsed = parse(local);
+  const union = (a: any, b: any) => [...new Set([...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])])].slice(-200);
+  let value: any;
+  if (key.startsWith("osler-notifications-v1::account:")) {
+    const byId = new Map<string, any>();
+    for (const item of [...(Array.isArray(remoteParsed) ? remoteParsed : []), ...(Array.isArray(localParsed) ? localParsed : [])]) {
+      if (!item || typeof item !== "object" || typeof item.id !== "string") continue;
+      const previous = byId.get(item.id);
+      byId.set(item.id, previous ? { ...previous, ...item, readAt: Math.max(Number(previous.readAt) || 0, Number(item.readAt) || 0) || null } : item);
+    }
+    value = JSON.stringify([...byId.values()].sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)).slice(0, 100));
+  } else {
+    const remoteMeta = remoteParsed && typeof remoteParsed === "object" ? remoteParsed : {};
+    const localMeta = localParsed && typeof localParsed === "object" ? localParsed : {};
+    const ticketSnap: Record<string, any> = { ...(remoteMeta.ticketSnap || {}) };
+    for (const [id, incoming] of Object.entries(localMeta.ticketSnap || {})) {
+      const current = ticketSnap[id];
+      if (!current || Number((incoming as any)?.version ?? (incoming as any)?.updatedAt ?? 0) >= Number((current as any)?.version ?? (current as any)?.updatedAt ?? 0)) ticketSnap[id] = incoming;
+    }
+    value = JSON.stringify({ ...remoteMeta, ...localMeta, dismissedIds: union(remoteMeta.dismissedIds, localMeta.dismissedIds), seenAnnouncementIds: union(remoteMeta.seenAnnouncementIds, localMeta.seenAnnouncementIds), ticketSnap, lastContentVersion: String(remoteMeta.lastContentVersion ?? "") >= String(localMeta.lastContentVersion ?? "") ? remoteMeta.lastContentVersion ?? localMeta.lastContentVersion ?? null : localMeta.lastContentVersion ?? null });
+  }
+  return { value, changed: value !== (typeof remote === "string" ? remote : JSON.stringify(remoteParsed)) };
+}
+
 function mergeUnion(remote: Record<string, any>, local: Record<string, any>): MergeResult {
   const out: Record<string, any> = { ...remote };
   let changed = false;
   for (const [k, v] of Object.entries(local || {})) {
     if (!isSafeRecordKey(k)) continue;
+    const notificationMerge = mergeNotificationSetting(out[k], v, k);
+    if (notificationMerge) {
+      if (notificationMerge.changed) { out[k] = notificationMerge.value; changed = true; }
+      continue;
+    }
     if (!(k in out) || JSON.stringify(out[k]) !== JSON.stringify(v)) {
       out[k] = v;
       changed = true;

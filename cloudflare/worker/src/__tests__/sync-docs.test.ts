@@ -197,6 +197,28 @@ describe("mergeKind — videos", () => {
   });
 });
 
+describe("mergeKind — account-scoped notifications", () => {
+  const key = "osler-notifications-v1::account:user-1";
+
+  it("keeps the read state when devices merge different arrays", () => {
+    const remote = { [key]: JSON.stringify([{ id: "n1", createdAt: 1, readAt: null }]) };
+    const local = { [key]: JSON.stringify([{ id: "n1", createdAt: 1, readAt: 200 }]) };
+    const r = mergeKind(remote, local, "settings");
+    expect(JSON.parse(r.records[key])[0].readAt).toBe(200);
+    expect(r.changed).toBe(true);
+  });
+
+  it("unions dismissals and keeps the newest ticket snapshot", () => {
+    const metaKey = "osler-notifications-meta-v1::account:user-1";
+    const remote = { [metaKey]: JSON.stringify({ dismissedIds: ["n1"], ticketSnap: { t1: { status: "open", version: 1 } } }) };
+    const local = { [metaKey]: JSON.stringify({ dismissedIds: ["n2"], ticketSnap: { t1: { status: "resolved", version: 2 } } }) };
+    const r = mergeKind(remote, local, "settings");
+    const merged = JSON.parse(r.records[metaKey]);
+    expect(merged.dismissedIds).toEqual(["n1", "n2"]);
+    expect(merged.ticketSnap.t1.status).toBe("resolved");
+  });
+});
+
 describe("SYNC_KINDS", () => {
   it("covers every kind merged by the worker (session-bound data rides in `sessions`)", () => {
     expect(SYNC_KINDS).toEqual(["qbank", "flashcards", "sessions", "notes", "articleHighlights", "bookmarks", "videos", "achievements", "settings"]);

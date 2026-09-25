@@ -33,6 +33,42 @@ export function setActiveAccountScope(accountId: string | null): void {
 }
 
 /** Sensitive local data is never part of the generic settings sync document. */
+/** Notification settings keys are account-scoped and merge per record/state,
+ * never as one last-writer-wins JSON blob. */
+function parseSettingJson(value: unknown): any {
+  if (typeof value !== "string") return value;
+  try { return JSON.parse(value); } catch { return value; }
+}
+
+function mergeNotificationSettingValue(remote: unknown, local: unknown, key: string): { value: unknown; changed: boolean } | null {
+  if (!key.startsWith("osler-notifications-v1::account:") && !key.startsWith("osler-notifications-meta-v1::account:")) return null;
+  const remoteParsed = parseSettingJson(remote);
+  const localParsed = parseSettingJson(local);
+  const union = (a: unknown, b: unknown) => [...new Set([...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])])].slice(-200);
+  let value: unknown;
+  if (key.startsWith("osler-notifications-v1::account:")) {
+    const byId = new Map<string, any>();
+    for (const item of [...(Array.isArray(remoteParsed) ? remoteParsed : []), ...(Array.isArray(localParsed) ? localParsed : [])]) {
+      if (!item || typeof item !== "object" || typeof item.id !== "string") continue;
+      const previous = byId.get(item.id);
+      byId.set(item.id, previous ? { ...previous, ...item, readAt: Math.max(Number(previous.readAt) || 0, Number(item.readAt) || 0) || null } : item);
+    }
+    value = JSON.stringify([...byId.values()].sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0)).slice(0, 100));
+  } else {
+    const remoteMeta = remoteParsed && typeof remoteParsed === "object" ? remoteParsed : {};
+    const localMeta = localParsed && typeof localParsed === "object" ? localParsed : {};
+    const ticketSnap: Record<string, any> = { ...(remoteMeta.ticketSnap || {}) };
+    for (const [id, incoming] of Object.entries(localMeta.ticketSnap || {})) {
+      const current = ticketSnap[id];
+      if (!current || Number((incoming as any)?.version ?? (incoming as any)?.updatedAt ?? 0) >= Number((current as any)?.version ?? (current as any)?.updatedAt ?? 0)) ticketSnap[id] = incoming;
+    }
+    const remoteVersion = String(remoteMeta.lastContentVersion ?? "");
+    const localVersion = String(localMeta.lastContentVersion ?? "");
+    value = JSON.stringify({ ...remoteMeta, ...localMeta, dismissedIds: union(remoteMeta.dismissedIds, localMeta.dismissedIds), seenAnnouncementIds: union(remoteMeta.seenAnnouncementIds, localMeta.seenAnnouncementIds), ticketSnap, lastContentVersion: remoteVersion >= localVersion ? remoteMeta.lastContentVersion ?? localMeta.lastContentVersion ?? null : localMeta.lastContentVersion ?? null });
+  }
+  return { value, changed: JSON.stringify(value) !== JSON.stringify(remote) };
+}
+
 export function isSyncedSettingsKey(key: string): boolean {
   if (key === "support-ticket-receipts" || key.startsWith("support-ticket-receipts::account:")) return false;
   if (key === "osler-notifications-v1" || key === "osler-notifications-meta-v1") return false;
@@ -1420,10 +1456,11 @@ export const storage = {
       for (const [key, incoming] of Object.entries(settingsRecords)) {
         if (!isSafeImportKey(key) || !isSyncedSettingsKey(key)) continue;
         const current = getCached<unknown>("settings", key);
-        // Use JSON stringify for deep compare (handles object values like quiz-settings).
-        if (JSON.stringify(current) !== JSON.stringify(incoming)) {
-          batch.push({ key, value: incoming });
-          setCached("settings", key, incoming);
+        const notificationMerge = mergeNotificationSettingValue(current, incoming, key);
+        const nextValue = notificationMerge?.value ?? incoming;
+        if (JSON.stringify(current) !== JSON.stringify(nextValue)) {
+          batch.push({ key, value: nextValue });
+          setCached("settings", key, nextValue);
           // Keep quiz-settings in-memory cache in sync when it arrives from cloud.
           if (key === QUIZ_SETTINGS_KEY && incoming && typeof incoming === "object") {
             cachedQuizSettings = { ...DEFAULT_QUIZ_SETTINGS, ...(incoming as QuizSettings) };
