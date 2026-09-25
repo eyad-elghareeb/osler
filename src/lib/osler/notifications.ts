@@ -2,9 +2,9 @@
  * Notification center — new-content alerts, ticket status updates, and admin
  * announcements.
  *
- * Local-first: notifications live in the `settings` IndexedDB store (which
- * also syncs across the user's own devices via the settings sync kind — ids
- * are deterministic per event so a last-writer-wins merge never duplicates).
+ * Local-first: notifications live in the `settings` IndexedDB store. Keys are
+ * account-scoped and the settings merge is per notification/state record, so
+ * read and dismiss operations converge across the user's own devices.
  *
  * Sources (no worker changes required):
  * - New content: the content-version stamp moves on every publish — but it

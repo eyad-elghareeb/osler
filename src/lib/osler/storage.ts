@@ -32,7 +32,8 @@ export function setActiveAccountScope(accountId: string | null): void {
   }
 }
 
-/** Sensitive local data is never part of the generic settings sync document. */
+/** Unscoped sensitive local data is never part of the generic settings sync
+ * document. Account-scoped notification keys are synced and merged per record. */
 /** Notification settings keys are account-scoped and merge per record/state,
  * never as one last-writer-wins JSON blob. */
 function parseSettingJson(value: unknown): any {
