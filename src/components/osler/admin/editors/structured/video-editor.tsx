@@ -8,7 +8,11 @@ import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { StructuredEditorProps, Field, SectionLabel, ListToolbar, arrayMove, ItemRow, TagListField, MilkdownEditor } from "./shared";
+import {
+  StructuredEditorProps, Field, SectionLabel, CollapseContext, itemSnippet, useCollapseState, ListToolbar,
+  arrayMove, ItemRow, CompactRow, TagListField, MilkdownEditor, rowKey, useListActions,
+} from "./shared";
+import { freshId } from "@/components/osler/admin/editors/item-clipboard";
 import { uploadVideoForEditor, isVideoFile, formatBytes } from "@/components/osler/admin/editors/video-upload";
 
 /**
@@ -45,6 +49,14 @@ export function VideoEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key }: 
   const { t } = useI18n();
   const dndScope = React.useId();
   const videos: any[] = Array.isArray(value?.videos) ? value.videos : [];
+  const collapseState = useCollapseState(videos.map(rowKey));
+  const { rowActions, pasteIntoList, canPaste } = useListActions({
+    kind: "video",
+    idPrefix: "video",
+    items: videos,
+    onChange: update,
+    readOnly,
+  });
 
   function update(next: any[]) {
     onChange({ ...value, videos: next });
@@ -53,7 +65,7 @@ export function VideoEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key }: 
     update([
       ...videos,
       {
-        id: `video-${String(Date.now()).slice(-6)}`,
+        id: freshId("video"),
         title: "",
         description: "",
         specialty: "",
@@ -77,14 +89,20 @@ export function VideoEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key }: 
   function moveVideo(i: number, delta: number) {
     const j = i + delta;
     if (j < 0 || j >= videos.length) return;
-    const next = [...videos];
-    [next[i], next[j]] = [next[j], next[i]];
-    update(next);
+    update(arrayMove(videos, i, j));
   }
 
   return (
+    <CollapseContext.Provider value={collapseState}>
     <div className="space-y-3">
-      <ListToolbar onAdd={addVideo} addLabel={t("admin.structured.addVideo")} readOnly={readOnly} />
+      <ListToolbar
+        onAdd={addVideo}
+        addLabel={t("admin.structured.addVideo")}
+        readOnly={readOnly}
+        showCollapseControls
+        onPaste={pasteIntoList}
+        canPaste={canPaste}
+      />
       {videos.length === 0 ? (
         <p className="text-sm text-muted-foreground text-center py-6">{t("admin.structured.noVideos")}</p>
       ) : (
@@ -93,15 +111,17 @@ export function VideoEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key }: 
           const ytId = source.type === "youtube" ? source.id : "";
           return (
             <ItemRow
-              key={i}
+              key={rowKey(v)}
               index={i}
               total={videos.length}
+              {...rowActions(i, v)}
               onMove={(d) => moveVideo(i, d)}
               onRemove={() => removeVideo(i)}
               readOnly={readOnly}
               dragScope={dndScope}
               onDragReorder={(from, to) => update(arrayMove(videos, from, to))}
-              title={`Video ${i + 1}: ${v.title || ""}`}
+              title={`${t("admin.structured.video", { n: i + 1 })}${itemSnippet(v, ["title", "description"])}`}
+              collapsible
             >
               <Field label="ID">
                 <Input
@@ -299,6 +319,7 @@ export function VideoEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key }: 
         })
       )}
     </div>
+    </CollapseContext.Provider>
   );
 }
 
@@ -431,6 +452,16 @@ export function ChaptersEditor({
   r2KeyBase?: string;
   rawR2Key?: string;
 }) {
+  const { t } = useI18n();
+  const dndScope = React.useId();
+  const { rowActions, pasteIntoList, canPaste } = useListActions({
+    kind: "chapter",
+    idPrefix: "vc",
+    items: chapters,
+    onChange,
+    readOnly,
+  });
+
   function add() {
     const lastTime = chapters.length ? chapters[chapters.length - 1].time : 0;
     onChange([...chapters, { time: (lastTime || 0) + 60, title: "" }]);
@@ -443,40 +474,44 @@ export function ChaptersEditor({
   }
   return (
     <div className="space-y-1.5">
+      <ListToolbar
+        onAdd={add}
+        addLabel={t("admin.structured.addChapterRow")}
+        readOnly={readOnly}
+        onPaste={pasteIntoList}
+        canPaste={canPaste}
+      />
       {chapters.map((c, i) => (
-        <div key={i} className="grid grid-cols-[100px_1fr_auto] gap-2 items-center">
-          <Input
-            type="number"
-            value={c.time ?? 0}
-            onChange={(e) => patch(i, { time: Number(e.target.value) })}
-            readOnly={readOnly}
-            placeholder="seconds"
-            className="text-xs"
-          />
-          <Input
-            value={c.title ?? ""}
-            onChange={(e) => patch(i, { title: e.target.value })}
-            readOnly={readOnly}
-            placeholder="Chapter title"
-            className="text-xs"
-          />
-          {!readOnly && (
-            <Button
-              size="iconSm"
-              variant="ghost"
-              className="text-destructive hover:text-destructive"
-              onClick={() => remove(i)}
-            >
-              <Trash2 className="size-3.5" />
-            </Button>
-          )}
-        </div>
+        <CompactRow
+          key={rowKey(c)}
+          index={i}
+          total={chapters.length}
+          onReorder={(from, to) => onChange(arrayMove(chapters, from, to))}
+          onRemove={() => remove(i)}
+          dragScope={dndScope}
+          readOnly={readOnly}
+        >
+          <div className="grid grid-cols-[6rem_1fr] gap-2">
+            <Input
+              type="number"
+              value={c.time ?? 0}
+              onChange={(e) => patch(i, { time: Number(e.target.value) })}
+              readOnly={readOnly}
+              placeholder={t("admin.structured.seconds")}
+              aria-label={t("admin.structured.seconds")}
+              className="text-xs tabular-nums"
+            />
+            <Input
+              value={c.title ?? ""}
+              onChange={(e) => patch(i, { title: e.target.value })}
+              readOnly={readOnly}
+              placeholder={t("admin.structured.chapterTitlePlaceholder")}
+              aria-label={t("admin.structured.chapterTitlePlaceholder")}
+              className="text-xs"
+            />
+          </div>
+        </CompactRow>
       ))}
-      {!readOnly && (
-        <Button size="sm" variant="ghost" onClick={add} className="text-xs">
-          <Plus className="size-3 me-1" /> Add chapter
-        </Button>
-      )}
     </div>
   );
 }

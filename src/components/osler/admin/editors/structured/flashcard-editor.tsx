@@ -1,12 +1,16 @@
 "use client";
 
 import * as React from "react";
-import { Plus, Trash2, Tags } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
-import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { StructuredEditorProps, Field, SectionLabel, ListToolbar, arrayMove, ItemRow, TagListField, ImageListField, MilkdownEditor } from "./shared";
+import {
+  StructuredEditorProps, Field, SectionLabel, CollapseContext, itemSnippet, useCollapseState, useFocusScroll,
+  FOCUS_RING_CLASS, ListToolbar, arrayMove, ItemRow, TagListField, ImageListField, MilkdownEditor,
+  rowKey, useListActions,
+} from "./shared";
+import { freshId } from "@/components/osler/admin/editors/item-clipboard";
 
 /**
  * Structured content editors — full React port of
@@ -19,9 +23,45 @@ import { StructuredEditorProps, Field, SectionLabel, ListToolbar, arrayMove, Ite
  * content_object's R2 folder via the adminApi.uploadFile helper.
  */
 
-export function FlashcardEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key }: StructuredEditorProps) {
+export function FlashcardEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, focusId }: StructuredEditorProps) {
   const { t } = useI18n();
   const dndScope = React.useId();
+  const subdeckScope = React.useId();
+  const cards: any[] = Array.isArray(value?.cards) ? value.cards : [];
+  const subdecks: any[] = Array.isArray(value?.subdecks) ? value.subdecks : [];
+  const focusIndex = focusId ? cards.findIndex((c) => c?.id === focusId) : -1;
+
+  // Every hook runs before the shape-based early returns below: the value
+  // shape can flip between renders (adding the first subdeck adds `subdecks`),
+  // and a conditional hook crashes React.
+  const collapseState = useCollapseState(
+    cards.map(rowKey),
+    focusIndex >= 0 ? rowKey(cards[focusIndex]) : undefined,
+  );
+  const subdeckCollapse = useCollapseState(subdecks.map(rowKey));
+  const { rowActions, pasteIntoList, canPaste } = useListActions({
+    kind: "card",
+    idPrefix: "fc",
+    items: cards,
+    onChange: updateCards,
+    readOnly,
+  });
+  const subdeckActions = useListActions({
+    kind: "deck",
+    idPrefix: "sd",
+    items: subdecks,
+    onChange: updateSubdecks,
+    readOnly,
+  });
+  useFocusScroll(focusIndex >= 0 ? focusId : null);
+
+  function updateCards(next: any[]) {
+    onChange({ ...value, cards: next });
+  }
+  function updateSubdecks(next: any[]) {
+    onChange({ ...value, subdecks: next });
+  }
+
   if (Array.isArray(value?.decks)) {
     return <SubdecksEditor value={value} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} />;
   }
@@ -29,7 +69,7 @@ export function FlashcardEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key
   if (value?.front != null || value?.back != null) {
     return (
       <div className="space-y-3">
-        <Field label="Front">
+        <Field label={t("admin.structured.front")}>
           <MilkdownEditor
   value={value.front ?? ""}
   onChange={(v) => onChange({ ...value, front: v })}
@@ -39,7 +79,7 @@ export function FlashcardEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key
   className="min-h-[120px]"
 />
         </Field>
-        <Field label="Back">
+        <Field label={t("admin.structured.back")}>
           <MilkdownEditor
   value={value.back ?? ""}
   onChange={(v) => onChange({ ...value, back: v })}
@@ -53,17 +93,11 @@ export function FlashcardEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key
     );
   }
 
-  const cards: any[] = Array.isArray(value?.cards) ? value.cards : [];
-  const subdecks: any[] = Array.isArray(value?.subdecks) ? value.subdecks : [];
-
-  function updateCards(next: any[]) {
-    onChange({ ...value, cards: next });
-  }
   function addCard() {
     updateCards([
       ...cards,
       {
-        id: `fc-${String(Date.now()).slice(-6)}`,
+        id: freshId("fc"),
         front: "",
         back: "",
         tags: [],
@@ -73,9 +107,7 @@ export function FlashcardEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key
   function moveCard(i: number, delta: number) {
     const j = i + delta;
     if (j < 0 || j >= cards.length) return;
-    const next = [...cards];
-    [next[i], next[j]] = [next[j], next[i]];
-    updateCards(next);
+    updateCards(arrayMove(cards, i, j));
   }
   function removeCard(i: number) {
     updateCards(cards.filter((_, idx) => idx !== i));
@@ -83,76 +115,98 @@ export function FlashcardEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key
   function patchCard(i: number, patch: any) {
     updateCards(cards.map((c, idx) => (idx === i ? { ...c, ...patch } : c)));
   }
-
-  function updateSubdecks(next: any[]) {
-    onChange({ ...value, subdecks: next });
+  function addSubdeck() {
+    updateSubdecks([...subdecks, { id: freshId("sd"), title: "" }]);
+  }
+  function moveSubdeck(i: number, delta: number) {
+    const j = i + delta;
+    if (j < 0 || j >= subdecks.length) return;
+    updateSubdecks(arrayMove(subdecks, i, j));
   }
 
   return (
     <div className="space-y-4">
       {/* Subdecks */}
-      <div className="space-y-3">
-        <SectionLabel>Subdecks ({subdecks.length})</SectionLabel>
-        {subdecks.map((sd, i) => (
-          <div key={i} className="border border-border rounded-xl p-3 space-y-2 bg-card/60">
-            <div className="flex items-center gap-2">
-              <Field label="ID">
-                <Input
-                  value={sd.id ?? ""}
-                  onChange={(e) => updateSubdecks(subdecks.map((s, idx) => (idx === i ? { ...s, id: e.target.value } : s)))}
-                  readOnly={readOnly}
-                  className="font-mono text-xs"
-                />
-              </Field>
-              <Field label="Title">
-                <Input
-                  value={sd.title ?? ""}
-                  onChange={(e) => updateSubdecks(subdecks.map((s, idx) => (idx === i ? { ...s, title: e.target.value } : s)))}
-                  readOnly={readOnly}
-                />
-              </Field>
-              {!readOnly && (
-                <Button
-                  size="iconSm"
-                  variant="ghost"
-                  className="text-destructive hover:text-destructive mt-5"
-                  onClick={() => updateSubdecks(subdecks.filter((_, idx) => idx !== i))}
-                >
-                  <Trash2 className="size-3.5" />
-                </Button>
-              )}
-            </div>
+      {subdecks.length > 0 && (
+        <CollapseContext.Provider value={subdeckCollapse}>
+          <div className="space-y-3">
+            <SectionLabel>{`${t("admin.structured.subdecks")} (${subdecks.length})`}</SectionLabel>
+            <ListToolbar
+              onAdd={addSubdeck}
+              addLabel={t("admin.structured.addSubdeck")}
+              readOnly={readOnly}
+              showCollapseControls
+              onPaste={subdeckActions.pasteIntoList}
+              canPaste={subdeckActions.canPaste}
+            />
+            {subdecks.map((sd, i) => (
+              <ItemRow
+                key={rowKey(sd)}
+                index={i}
+                total={subdecks.length}
+                {...subdeckActions.rowActions(i, sd)}
+                onMove={(d) => moveSubdeck(i, d)}
+                onRemove={() => updateSubdecks(subdecks.filter((_, idx) => idx !== i))}
+                readOnly={readOnly}
+                dragScope={subdeckScope}
+                onDragReorder={(from, to) => updateSubdecks(arrayMove(subdecks, from, to))}
+                title={sd.title || sd.id || t("admin.structured.newDeck")}
+                collapsible
+              >
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <Field label="ID">
+                    <Input
+                      value={sd.id ?? ""}
+                      onChange={(e) => updateSubdecks(subdecks.map((s, idx) => (idx === i ? { ...s, id: e.target.value } : s)))}
+                      readOnly={readOnly}
+                      className="font-mono text-xs"
+                    />
+                  </Field>
+                  <Field label={t("admin.structured.subdeckTitle")}>
+                    <Input
+                      value={sd.title ?? ""}
+                      onChange={(e) => updateSubdecks(subdecks.map((s, idx) => (idx === i ? { ...s, title: e.target.value } : s)))}
+                      readOnly={readOnly}
+                      placeholder={t("admin.structured.newDeck")}
+                    />
+                  </Field>
+                </div>
+              </ItemRow>
+            ))}
           </div>
-        ))}
-        {!readOnly && (
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => updateSubdecks([...subdecks, { id: `sd-${String(Date.now()).slice(-6)}`, title: "" }])}
-            className="text-xs"
-          >
-            <Plus className="size-3 me-1" /> Add subdeck
-          </Button>
-        )}
-      </div>
+        </CollapseContext.Provider>
+      )}
 
       {/* Cards */}
-      <div className="space-y-3">
-        <SectionLabel>Cards ({cards.length})</SectionLabel>
-        <ListToolbar onAdd={addCard} addLabel={t("admin.structured.addCard")} readOnly={readOnly} />
-        {cards.map((c, i) => {
+      <CollapseContext.Provider value={collapseState}>
+        <div className="space-y-3">
+          <SectionLabel>{`${t("admin.structured.cards")} (${cards.length})`}</SectionLabel>
+          <ListToolbar
+            onAdd={addCard}
+            addLabel={t("admin.structured.addCard")}
+            readOnly={readOnly}
+            showCollapseControls
+            onPaste={pasteIntoList}
+            canPaste={canPaste}
+          />
+          {cards.length === 0 ? (
+            <p className="text-sm text-muted-foreground text-center py-6">{t("admin.structured.noCards")}</p>
+          ) : (
+          cards.map((c, i) => {
           const isCloze = (c.type ?? "basic") === "cloze";
           return (
+            <div key={rowKey(c)} data-focus-id={c?.id ?? undefined} className={cn(focusIndex === i && `rounded-lg ${FOCUS_RING_CLASS}`)}>
             <ItemRow
-              key={i}
               index={i}
               total={cards.length}
+              {...rowActions(i, c)}
               onMove={(d) => moveCard(i, d)}
               onRemove={() => removeCard(i)}
               readOnly={readOnly}
               dragScope={dndScope}
               onDragReorder={(from, to) => updateCards(arrayMove(cards, from, to))}
-              title={`Card ${i + 1}`}
+              title={`${t("admin.structured.card", { n: i + 1 })}${itemSnippet(c, ["front", "text", "back"])}`}
+              collapsible
             >
               <Field label="ID">
                 <Input
@@ -163,7 +217,7 @@ export function FlashcardEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key
                   placeholder="fc-001"
                 />
               </Field>
-              <Field label="Type">
+              <Field label={t("admin.structured.type")}>
                 <Select
                   value={c.type ?? "basic"}
                   onValueChange={(v) => patchCard(i, { type: v === "basic" ? undefined : v })}
@@ -174,7 +228,7 @@ export function FlashcardEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="basic">{t("admin.structured.basicFrontBack")}</SelectItem>
-                    <SelectItem value="cloze">Cloze ({`{{c1::answer::hint}}`})</SelectItem>
+                    <SelectItem value="cloze">{t("admin.structured.clozeType")}</SelectItem>
                   </SelectContent>
                 </Select>
               </Field>
@@ -275,9 +329,11 @@ export function FlashcardEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key
                 readOnly={readOnly}
               />
             </ItemRow>
+            </div>
           );
-        })}
-      </div>
+        }))}
+          </div>
+        </CollapseContext.Provider>
     </div>
   );
 }
@@ -286,11 +342,21 @@ export function SubdecksEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key 
   const { t } = useI18n();
   const dndScope = React.useId();
   const decks: any[] = Array.isArray(value?.decks) ? value.decks : [];
+  const collapseState = useCollapseState(decks.map(rowKey));
+
   function update(next: any[]) {
     onChange({ ...value, decks: next });
   }
+  const { rowActions, pasteIntoList, canPaste } = useListActions({
+    kind: "deck",
+    idPrefix: "deck",
+    items: decks,
+    onChange: update,
+    readOnly,
+  });
+
   function addDeck() {
-    update([...decks, { id: `deck-${decks.length + 1}`, name: t("admin.structured.newDeck"), cards: [] }]);
+    update([...decks, { id: freshId("deck"), name: t("admin.structured.newDeck"), cards: [] }]);
   }
   function patchDeck(i: number, patch: any) {
     update(decks.map((d, idx) => (idx === i ? { ...d, ...patch } : d)));
@@ -299,36 +365,52 @@ export function SubdecksEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key 
     update(decks.filter((_, idx) => idx !== i));
   }
   return (
+    <CollapseContext.Provider value={collapseState}>
     <div className="space-y-3">
-      <ListToolbar onAdd={addDeck} addLabel={t("admin.structured.addDeck")} readOnly={readOnly} />
-      {decks.map((d, i) => (
+      <ListToolbar
+        onAdd={addDeck}
+        addLabel={t("admin.structured.addDeck")}
+        readOnly={readOnly}
+        showCollapseControls
+        onPaste={pasteIntoList}
+        canPaste={canPaste}
+      />
+      {decks.length === 0 ? (
+        <p className="text-sm text-muted-foreground text-center py-6">{t("admin.structured.noDecks")}</p>
+      ) : (
+      decks.map((d, i) => (
         <ItemRow
-          key={i}
+          key={rowKey(d)}
           index={i}
           total={decks.length}
-          onMove={() => {}}
+          {...rowActions(i, d)}
+          onMove={(delta) => update(arrayMove(decks, i, i + delta))}
           onRemove={() => removeDeck(i)}
           readOnly={readOnly}
           dragScope={dndScope}
           onDragReorder={(from, to) => update(arrayMove(decks, from, to))}
-          title={`Deck ${i + 1}`}
+          title={`${t("admin.structured.deck", { n: i + 1 })}${itemSnippet(d, ["name", "title"])}`}
+          collapsible
         >
-          <Field label="ID">
-            <Input
-              value={d.id ?? ""}
-              onChange={(e) => patchDeck(i, { id: e.target.value })}
-              readOnly={readOnly}
-              className="font-mono text-xs"
-            />
-          </Field>
-          <Field label="Name">
-            <Input
-              value={d.name ?? d.title ?? ""}
-              onChange={(e) => patchDeck(i, { name: e.target.value, title: e.target.value })}
-              readOnly={readOnly}
-            />
-          </Field>
-          <Field label="Cards">
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Field label="ID">
+              <Input
+                value={d.id ?? ""}
+                onChange={(e) => patchDeck(i, { id: e.target.value })}
+                readOnly={readOnly}
+                className="font-mono text-xs"
+              />
+            </Field>
+            <Field label={t("admin.structured.deckName")}>
+              <Input
+                value={d.name ?? d.title ?? ""}
+                onChange={(e) => patchDeck(i, { name: e.target.value, title: e.target.value })}
+                readOnly={readOnly}
+                placeholder={t("admin.structured.newDeck")}
+              />
+            </Field>
+          </div>
+          <Field label={t("admin.structured.cards")}>
             <FlashcardEditor
               value={{ cards: d.cards ?? [] }}
               onChange={(v) => patchDeck(i, { cards: v.cards })}
@@ -338,8 +420,9 @@ export function SubdecksEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key 
             />
           </Field>
         </ItemRow>
-      ))}
+      )))}
     </div>
+    </CollapseContext.Provider>
   );
 }
 

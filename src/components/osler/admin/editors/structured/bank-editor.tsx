@@ -5,7 +5,8 @@ import { ImagePlus, Tags } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { Input } from "@/components/ui/input";
 import { AnimatedDisclosure } from "@/components/osler/ui-primitives";
-import { StructuredEditorProps, Field, SectionLabel, CollapseContext, questionSnippet, useCollapseState, useFocusScroll, FOCUS_RING_CLASS, ListToolbar, arrayMove, ItemRow, TagListField, ImageListField, MilkdownEditor, ChaptersEditor } from "./shared";
+import { StructuredEditorProps, Field, SectionLabel, CollapseContext, questionSnippet, itemSnippet, useCollapseState, useFocusScroll, FOCUS_RING_CLASS, ListToolbar, arrayMove, ItemRow, TagListField, ImageListField, MilkdownEditor, ChaptersEditor, rowKey, useListActions } from "./shared";
+import { freshId } from "@/components/osler/admin/editors/item-clipboard";
 import { QuizEditor, ChoicesEditor } from "./quiz-editor";
 
 /**
@@ -27,7 +28,10 @@ export function PassagesEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key,
   const focusPassageIndex = focusId
     ? passages.findIndex((p) => p?.id === focusId || (Array.isArray(p?.questions) && p.questions.some((q: any) => q?.id === focusId)))
     : -1;
-  const collapseState = useCollapseState(passages.length, focusPassageIndex >= 0 ? focusPassageIndex : undefined);
+  const collapseState = useCollapseState(
+    passages.map(rowKey),
+    focusPassageIndex >= 0 ? rowKey(passages[focusPassageIndex]) : undefined,
+  );
   // Only scroll at this level when the passage itself is the target — nested
   // question targets are scrolled by the inner QuizEditor once mounted.
   const passageItselfFocused = focusId && passages[focusPassageIndex]?.id === focusId;
@@ -36,10 +40,18 @@ export function PassagesEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key,
   function update(next: any[]) {
     onChange({ ...value, passages: next });
   }
+  const { rowActions, pasteIntoList, canPaste } = useListActions({
+    kind: "passage",
+    idPrefix: "p",
+    items: passages,
+    onChange: update,
+    readOnly,
+  });
+
   function addPassage() {
     update([
       ...passages,
-      { id: `p-${String(Date.now()).slice(-6)}`, content: "", questions: [] },
+      { id: freshId("p"), content: "", questions: [] },
     ]);
   }
   function patchPassage(i: number, patch: any) {
@@ -59,23 +71,26 @@ export function PassagesEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key,
   return (
     <CollapseContext.Provider value={collapseState}>
       <div className="space-y-3">
-        <ListToolbar onAdd={addPassage} addLabel="Add passage" readOnly={readOnly} showCollapseControls />
-        {passages.map((p, i) => (
+        <ListToolbar onAdd={addPassage} addLabel={t("admin.structured.addPassage")} readOnly={readOnly} showCollapseControls onPaste={pasteIntoList} canPaste={canPaste} />
+        {passages.length === 0 ? (
+          <p className="text-sm text-muted-foreground text-center py-6">{t("admin.structured.noPassages")}</p>
+        ) : (
+        passages.map((p, i) => (
           <div
-            key={p?.id ?? i}
+            key={rowKey(p)}
             data-focus-id={p?.id ?? undefined}
             className={focusPassageIndex === i && passageItselfFocused ? `rounded-lg ${FOCUS_RING_CLASS}` : undefined}
           >
           <ItemRow
-            key={`${p?.id ?? i}-row`}
             index={i}
             total={passages.length}
+            {...rowActions(i, p)}
             onMove={(d) => movePassage(i, d)}
             onRemove={() => removePassage(i)}
             readOnly={readOnly}
             dragScope={dndScope}
             onDragReorder={(from, to) => update(arrayMove(passages, from, to))}
-            title={`Passage ${i + 1}`}
+            title={`${t("admin.structured.passage", { n: i + 1 })}${itemSnippet(p, ["content", "stem"])}`}
             collapsible
           >
           <Field label="ID">
@@ -86,7 +101,7 @@ export function PassagesEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key,
               className="font-mono text-xs"
             />
           </Field>
-          <Field label="Passage text" hint="Markdown supported">
+          <Field label={t("admin.structured.passageText")} hint="Markdown supported">
             <MilkdownEditor
   value={p.content ?? p.stem ?? ""}
   onChange={(v) => patchPassage(i, { content: v, stem: v })}
@@ -107,7 +122,7 @@ export function PassagesEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key,
               placeholder="ch-001"
             />
           </Field>
-          <Field label="Questions">
+          <Field label={t("admin.structured.questions")}>
             <QuizEditor
               value={{ questions: p.questions ?? [] }}
               onChange={(v) => patchPassage(i, { questions: v.questions })}
@@ -119,7 +134,7 @@ export function PassagesEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key,
           </Field>
         </ItemRow>
           </div>
-      ))}
+      )))}
       </div>
     </CollapseContext.Provider>
   );
@@ -128,6 +143,7 @@ export function PassagesEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key,
 // ── Flashcard editor (basic + cloze + subdecks) ────────────────────────────
 
 export function BankEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, hideChapters, focusId }: StructuredEditorProps) {
+  const { t } = useI18n();
   const hasPassages = Array.isArray(value?.passages) && value.passages.length > 0;
   const hasFlatQuestions = Array.isArray(value?.questions) && value.questions.length > 0;
   const passthrough = { readOnly, r2KeyBase, rawR2Key, focusId };
@@ -162,13 +178,13 @@ export function BankEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, hid
       {!hideChapters && chapters}
       {hasPassages && (
         <div>
-          <SectionLabel>Passages</SectionLabel>
+          <SectionLabel>{t("admin.structured.passages")}</SectionLabel>
           <PassagesEditor value={value} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} />
         </div>
       )}
       {hasFlatQuestions && (
         <div>
-          <SectionLabel>Standalone Questions</SectionLabel>
+          <SectionLabel>{t("admin.structured.standaloneQuestions")}</SectionLabel>
           <BankFlatQuestionsEditor value={value} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} />
         </div>
       )}
@@ -182,17 +198,28 @@ export function BankFlatQuestionsEditor({ value, onChange, readOnly, r2KeyBase, 
   const dndScope = React.useId();
   const questions: any[] = Array.isArray(value?.questions) ? value.questions : [];
   const focusIndex = focusId ? questions.findIndex((q) => q?.id === focusId) : -1;
-  const collapseState = useCollapseState(questions.length, focusIndex >= 0 ? focusIndex : undefined);
+  const collapseState = useCollapseState(
+    questions.map(rowKey),
+    focusIndex >= 0 ? rowKey(questions[focusIndex]) : undefined,
+  );
   useFocusScroll(focusIndex >= 0 ? focusId : null);
 
   function update(next: any[]) {
     onChange({ ...value, questions: next });
   }
+  const { rowActions, pasteIntoList, canPaste } = useListActions({
+    kind: "question",
+    idPrefix: "bq",
+    items: questions,
+    onChange: update,
+    readOnly,
+  });
+
   function addQuestion() {
     update([
       ...questions,
       {
-        id: `bq-${String(Date.now()).slice(-6)}`,
+        id: freshId("bq"),
         question: "",
         options: ["", "", "", ""],
         correct: 0,
@@ -219,26 +246,26 @@ export function BankFlatQuestionsEditor({ value, onChange, readOnly, r2KeyBase, 
   return (
     <CollapseContext.Provider value={collapseState}>
       <div className="space-y-3">
-        <ListToolbar onAdd={addQuestion} addLabel={t("admin.content.editor.addQuestion")} readOnly={readOnly} showCollapseControls />
+        <ListToolbar onAdd={addQuestion} addLabel={t("admin.content.editor.addQuestion")} readOnly={readOnly} showCollapseControls onPaste={pasteIntoList} canPaste={canPaste} />
         {questions.length === 0 ? (
           <p className="text-sm text-muted-foreground text-center py-6">{t("admin.structured.noQuestions")}</p>
         ) : (
           questions.map((q, i) => (
             <div
-              key={q?.id ?? i}
+              key={rowKey(q)}
               data-focus-id={q?.id ?? undefined}
               className={focusIndex === i ? `rounded-lg ${FOCUS_RING_CLASS}` : undefined}
             >
             <ItemRow
-              key={`${q?.id ?? i}-row`}
               index={i}
               total={questions.length}
+              {...rowActions(i, q)}
               onMove={(d) => moveQuestion(i, d)}
               onRemove={() => removeQuestion(i)}
               readOnly={readOnly}
               dragScope={dndScope}
               onDragReorder={(from, to) => update(arrayMove(questions, from, to))}
-              title={`Question ${i + 1}${questionSnippet(q)}`}
+              title={`${t("admin.content.editor.question", { n: i + 1 })}${questionSnippet(q)}`}
               collapsible
             >
               <Field label="ID">

@@ -1,13 +1,15 @@
 "use client";
 
 import * as React from "react";
-import { Plus, Trash2, Tags } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Badge } from "@/components/ui/badge";
-import { StructuredEditorProps, Field, SectionLabel, CollapseContext, useCollapseState, useFocusScroll, FOCUS_RING_CLASS, ListToolbar, arrayMove, ItemRow, TagListField, MilkdownEditor, ChaptersEditor } from "./shared";
+import {
+  StructuredEditorProps, Field, SectionLabel, CollapseContext, itemSnippet, useCollapseState, useFocusScroll,
+  FOCUS_RING_CLASS, ListToolbar, arrayMove, ItemRow, TagListField, MilkdownEditor, ChaptersEditor,
+  rowKey, useListActions,
+} from "./shared";
+import { freshId } from "@/components/osler/admin/editors/item-clipboard";
 
 /**
  * Structured content editors — full React port of
@@ -25,17 +27,28 @@ export function WrittenEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, 
   const dndScope = React.useId();
   const prompts: any[] = Array.isArray(value?.prompts) ? value.prompts : [];
   const focusIndex = focusId ? prompts.findIndex((p) => p?.id === focusId) : -1;
-  const collapseState = useCollapseState(prompts.length, focusIndex >= 0 ? focusIndex : undefined);
+  const collapseState = useCollapseState(
+    prompts.map(rowKey),
+    focusIndex >= 0 ? rowKey(prompts[focusIndex]) : undefined,
+  );
   useFocusScroll(focusIndex >= 0 ? focusId : null);
 
   function update(next: any[]) {
     onChange({ ...value, prompts: next });
   }
+  const { rowActions, pasteIntoList, canPaste } = useListActions({
+    kind: "prompt",
+    idPrefix: "w",
+    items: prompts,
+    onChange: update,
+    readOnly,
+  });
+
   function addPrompt() {
     update([
       ...prompts,
       {
-        id: `w-${String(Date.now()).slice(-6)}`,
+        id: freshId("w"),
         prompt: "",
         modelAnswer: "",
         explanation: "",
@@ -55,35 +68,33 @@ export function WrittenEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, 
   function movePrompt(i: number, delta: number) {
     const j = i + delta;
     if (j < 0 || j >= prompts.length) return;
-    const next = [...prompts];
-    [next[i], next[j]] = [next[j], next[i]];
-    update(next);
+    update(arrayMove(prompts, i, j));
   }
 
   return (
     <CollapseContext.Provider value={collapseState}>
       <div className="space-y-3">
         {!hideChapters && <ChaptersEditor value={value} onChange={onChange} readOnly={readOnly} />}
-        <ListToolbar onAdd={addPrompt} addLabel={t("admin.structured.addPrompt")} readOnly={readOnly} showCollapseControls />
+        <ListToolbar onAdd={addPrompt} addLabel={t("admin.structured.addPrompt")} readOnly={readOnly} showCollapseControls onPaste={pasteIntoList} canPaste={canPaste} />
         {prompts.length === 0 ? (
           <p className="text-sm text-muted-foreground text-center py-6">{t("admin.structured.noPrompts")}</p>
         ) : (
           prompts.map((p, i) => (
             <div
-              key={p?.id ?? i}
+              key={rowKey(p)}
               data-focus-id={p?.id ?? undefined}
               className={focusIndex === i ? `rounded-lg ${FOCUS_RING_CLASS}` : undefined}
             >
             <ItemRow
-              key={`${p?.id ?? i}-row`}
               index={i}
               total={prompts.length}
+              {...rowActions(i, p)}
               onMove={(d) => movePrompt(i, d)}
               onRemove={() => removePrompt(i)}
               readOnly={readOnly}
               dragScope={dndScope}
               onDragReorder={(from, to) => update(arrayMove(prompts, from, to))}
-              title={`Prompt ${i + 1}`}
+              title={`${t("admin.structured.prompt", { n: i + 1 })}${itemSnippet(p, ["prompt"])}`}
               collapsible
             >
             <Field label="ID">
@@ -191,9 +202,20 @@ export function WrittenChildrenEditor({
   r2KeyBase?: string;
   rawR2Key?: string;
 }) {
+  const { t } = useI18n();
+  const dndScope = React.useId();
   const children = items;
+  const collapseState = useCollapseState(children.map(rowKey));
+  const { rowActions, pasteIntoList, canPaste } = useListActions({
+    kind: "item",
+    idPrefix: "c",
+    items: children,
+    onChange,
+    readOnly,
+  });
+
   function add() {
-    onChange([...children, { id: `c-${String(Date.now()).slice(-6)}`, label: "", question: "", modelAnswer: "" }]);
+    onChange([...children, { id: freshId("c"), label: "", question: "", modelAnswer: "" }]);
   }
   function patch(i: number, patch: any) {
     onChange(children.map((c, idx) => (idx === i ? { ...c, ...patch } : c)));
@@ -202,22 +224,30 @@ export function WrittenChildrenEditor({
     onChange(children.filter((_, idx) => idx !== i));
   }
   return (
+    <CollapseContext.Provider value={collapseState}>
     <div className="space-y-2">
+      <ListToolbar
+        onAdd={add}
+        addLabel={t("admin.structured.addChild")}
+        readOnly={readOnly}
+        showCollapseControls
+        onPaste={pasteIntoList}
+        canPaste={canPaste}
+      />
       {children.map((c, i) => (
-        <div key={i} className="border border-border rounded-xl p-2 space-y-2 bg-card/60">
-          <div className="flex items-center justify-between">
-            <Badge variant="outline" className="font-mono text-xs">Child {i + 1}</Badge>
-            {!readOnly && (
-              <Button
-                size="iconSm"
-                variant="ghost"
-                className="text-destructive hover:text-destructive"
-                onClick={() => remove(i)}
-              >
-                <Trash2 className="size-3.5" />
-              </Button>
-            )}
-          </div>
+        <ItemRow
+          key={rowKey(c)}
+          index={i}
+          total={children.length}
+          {...rowActions(i, c)}
+          onMove={(d) => onChange(arrayMove(children, i, i + d))}
+          onRemove={() => remove(i)}
+          readOnly={readOnly}
+          dragScope={dndScope}
+          onDragReorder={(from, to) => onChange(arrayMove(children, from, to))}
+          title={`${t("admin.structured.child", { n: i + 1 })}${itemSnippet(c, ["label", "question"])}`}
+          collapsible
+        >
           <div className="grid grid-cols-2 gap-2">
             <Field label="ID">
               <Input
@@ -227,7 +257,7 @@ export function WrittenChildrenEditor({
                 className="font-mono text-xs"
               />
             </Field>
-            <Field label="Label">
+            <Field label={t("admin.structured.label")}>
               <Input
                 value={c.label ?? ""}
                 onChange={(e) => patch(i, { label: e.target.value })}
@@ -254,14 +284,10 @@ export function WrittenChildrenEditor({
   className="min-h-[120px]"
   placeholder="Model answer"
 />
-        </div>
+        </ItemRow>
       ))}
-      {!readOnly && (
-        <Button size="sm" variant="ghost" onClick={add} className="text-xs">
-          <Plus className="size-3 me-1" /> Add child
-        </Button>
-      )}
     </div>
+    </CollapseContext.Provider>
   );
 }
 

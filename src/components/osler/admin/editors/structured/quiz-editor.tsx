@@ -7,7 +7,8 @@ import { cn } from "@/lib/utils";
 import { AnimatedDisclosure } from "@/components/osler/ui-primitives";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { StructuredEditorProps, Field, CollapseContext, questionSnippet, useCollapseState, useFocusScroll, FOCUS_RING_CLASS, ListToolbar, arrayMove, ItemRow, TagListField, ImageListField, MilkdownEditor, ChaptersEditor } from "./shared";
+import { StructuredEditorProps, Field, CollapseContext, questionSnippet, useCollapseState, useFocusScroll, FOCUS_RING_CLASS, ListToolbar, arrayMove, ItemRow, TagListField, ImageListField, MilkdownEditor, ChaptersEditor, rowKey, useListActions } from "./shared";
+import { freshId } from "@/components/osler/admin/editors/item-clipboard";
 import { PassagesEditor } from "./bank-editor";
 
 /**
@@ -28,21 +29,32 @@ export function QuizEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, hid
   // Hooks must run before the passages early-return below — the value shape
   // can change between renders, and a conditional hook crashes React.
   const focusIndex = focusId ? questions.findIndex((q) => q?.id === focusId) : -1;
-  const collapseState = useCollapseState(questions.length, focusIndex >= 0 ? focusIndex : undefined);
+  const collapseState = useCollapseState(
+    questions.map(rowKey),
+    focusIndex >= 0 ? rowKey(questions[focusIndex]) : undefined,
+  );
   useFocusScroll(focusIndex >= 0 ? focusId : null);
+
+  function update(next: any[]) {
+    onChange({ ...value, questions: next });
+  }
+  const { rowActions, pasteIntoList, canPaste } = useListActions({
+    kind: "question",
+    idPrefix: "q",
+    items: questions,
+    onChange: update,
+    readOnly,
+  });
 
   if (Array.isArray(value?.passages)) {
     return <PassagesEditor value={value} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} />;
   }
 
-  function update(next: any[]) {
-    onChange({ ...value, questions: next });
-  }
   function addQuestion() {
     update([
       ...questions,
       {
-        id: `q-${String(Date.now()).slice(-6)}`,
+        id: freshId("q"),
         question: "",
         options: ["", "", "", ""],
         correct: 0,
@@ -70,20 +82,20 @@ export function QuizEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, hid
     <CollapseContext.Provider value={collapseState}>
       <div className="space-y-3">
         {!hideChapters && <ChaptersEditor value={value} onChange={onChange} readOnly={readOnly} />}
-        <ListToolbar onAdd={addQuestion} addLabel={t("admin.content.editor.addQuestion")} readOnly={readOnly} showCollapseControls />
+        <ListToolbar onAdd={addQuestion} addLabel={t("admin.content.editor.addQuestion")} readOnly={readOnly} showCollapseControls onPaste={pasteIntoList} canPaste={canPaste} />
         {questions.length === 0 ? (
           <p className="text-sm text-muted-foreground text-center py-6">{t("admin.structured.noQuestions")}</p>
         ) : (
           questions.map((q, i) => (
             <div
-              key={q?.id ?? i}
+              key={rowKey(q)}
               data-focus-id={q?.id ?? undefined}
               className={cn(focusIndex === i && `rounded-lg ${FOCUS_RING_CLASS}`)}
             >
             <ItemRow
-              key={`${q?.id ?? i}-row`}
               index={i}
               total={questions.length}
+              {...rowActions(i, q)}
               onMove={(d) => moveQuestion(i, d)}
               onRemove={() => removeQuestion(i)}
               readOnly={readOnly}

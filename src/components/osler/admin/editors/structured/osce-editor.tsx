@@ -12,7 +12,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { useToast } from "@/hooks/use-toast";
 import { ImageLightbox } from "@/components/osler/admin/image-lightbox";
 import { uploadImageForEditor, resolveImageForPreview, isImageFile, formatBytes } from "@/components/osler/admin/editors/image-upload";
-import { StructuredEditorProps, Field, SectionLabel, ListToolbar, arrayMove, ItemRow, TagListField, MilkdownEditor } from "./shared";
+import {
+  StructuredEditorProps, Field, SectionLabel, CollapseContext, itemSnippet, useCollapseState, ListToolbar,
+  arrayMove, ItemRow, TagListField, MilkdownEditor, rowKey, useListActions,
+} from "./shared";
+import { freshId } from "@/components/osler/admin/editors/item-clipboard";
 
 /**
  * Structured content editors — full React port of
@@ -29,6 +33,14 @@ export function OsceEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key }: S
   const { t } = useI18n();
   const dndScope = React.useId();
   const stations: any[] = Array.isArray(value?.stations) ? value.stations : [];
+  const collapseState = useCollapseState(stations.map(rowKey));
+  const { rowActions, pasteIntoList, canPaste } = useListActions({
+    kind: "station",
+    idPrefix: "osce",
+    items: stations,
+    onChange: update,
+    readOnly,
+  });
 
   function update(next: any[]) {
     onChange({ ...value, stations: next });
@@ -37,7 +49,7 @@ export function OsceEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key }: S
     update([
       ...stations,
       {
-        id: `osce-${String(Date.now()).slice(-6)}`,
+        id: freshId("osce"),
         title: "",
         type: "history",
         specialty: "",
@@ -62,28 +74,36 @@ export function OsceEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key }: S
   function moveStation(i: number, delta: number) {
     const j = i + delta;
     if (j < 0 || j >= stations.length) return;
-    const next = [...stations];
-    [next[i], next[j]] = [next[j], next[i]];
-    update(next);
+    update(arrayMove(stations, i, j));
   }
 
   return (
+    <CollapseContext.Provider value={collapseState}>
     <div className="space-y-3">
-      <ListToolbar onAdd={addStation} addLabel={t("admin.structured.addStation")} readOnly={readOnly} />
+      <ListToolbar
+        onAdd={addStation}
+        addLabel={t("admin.structured.addStation")}
+        readOnly={readOnly}
+        showCollapseControls
+        onPaste={pasteIntoList}
+        canPaste={canPaste}
+      />
       {stations.length === 0 ? (
         <p className="text-sm text-muted-foreground text-center py-6">{t("admin.structured.noStations")}</p>
       ) : (
         stations.map((s, i) => (
           <ItemRow
-            key={i}
+            key={rowKey(s)}
             index={i}
             total={stations.length}
+            {...rowActions(i, s)}
             onMove={(d) => moveStation(i, d)}
             onRemove={() => removeStation(i)}
             readOnly={readOnly}
             dragScope={dndScope}
             onDragReorder={(from, to) => update(arrayMove(stations, from, to))}
-            title={`Station ${i + 1}: ${s.title || ""}`}
+            title={`${t("admin.structured.station", { n: i + 1 })}${itemSnippet(s, ["title", "task"])}`}
+            collapsible
           >
             <Field label="ID">
               <Input
@@ -340,6 +360,7 @@ export function OsceEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key }: S
         ))
       )}
     </div>
+    </CollapseContext.Provider>
   );
 }
 
@@ -356,8 +377,19 @@ export function OsceQuestionsEditor({
   r2KeyBase?: string;
   rawR2Key?: string;
 }) {
+  const { t } = useI18n();
+  const dndScope = React.useId();
+  const collapseState = useCollapseState(questions.map(rowKey));
+  const { rowActions, pasteIntoList, canPaste } = useListActions({
+    kind: "question",
+    idPrefix: "oq",
+    items: questions,
+    onChange,
+    readOnly,
+  });
+
   function add() {
-    onChange([...questions, { question: "", answer: "", rubric: "" }]);
+    onChange([...questions, { id: freshId("oq"), question: "", answer: "", rubric: "" }]);
   }
   function patch(i: number, patch: any) {
     onChange(questions.map((q, idx) => (idx === i ? { ...q, ...patch } : q)));
@@ -366,22 +398,33 @@ export function OsceQuestionsEditor({
     onChange(questions.filter((_, idx) => idx !== i));
   }
   return (
+    <CollapseContext.Provider value={collapseState}>
     <div className="space-y-2">
-      {questions.map((q, i) => (
-        <div key={i} className="border border-border rounded-xl p-2 space-y-2 bg-card/60">
-          <div className="flex items-center justify-between">
-            <Badge variant="outline" className="font-mono text-xs">Q{i + 1}</Badge>
-            {!readOnly && (
-              <Button
-                size="iconSm"
-                variant="ghost"
-                className="text-destructive hover:text-destructive"
-                onClick={() => remove(i)}
-              >
-                <Trash2 className="size-3.5" />
-              </Button>
-            )}
-          </div>
+      <ListToolbar
+        onAdd={add}
+        addLabel={t("admin.structured.addQuestion")}
+        readOnly={readOnly}
+        showCollapseControls
+        onPaste={pasteIntoList}
+        canPaste={canPaste}
+      />
+      {questions.length === 0 ? (
+        <p className="text-xs text-muted-foreground text-center py-4">{t("admin.structured.noQuestions")}</p>
+      ) : (
+      questions.map((q, i) => (
+        <ItemRow
+          key={rowKey(q)}
+          index={i}
+          total={questions.length}
+          {...rowActions(i, q)}
+          onMove={(d) => onChange(arrayMove(questions, i, i + d))}
+          onRemove={() => remove(i)}
+          readOnly={readOnly}
+          dragScope={dndScope}
+          onDragReorder={(from, to) => onChange(arrayMove(questions, from, to))}
+          title={`Q${i + 1}${itemSnippet(q, ["question"])}`}
+          collapsible
+        >
           <MilkdownEditor
   value={q.question ?? ""}
   onChange={(v) => patch(i, { question: v })}
@@ -407,14 +450,10 @@ export function OsceQuestionsEditor({
             rows={2}
             placeholder="Rubric"
           />
-        </div>
-      ))}
-      {!readOnly && (
-        <Button size="sm" variant="ghost" onClick={add} className="text-xs">
-          <Plus className="size-3 me-1" /> Add question
-        </Button>
-      )}
+        </ItemRow>
+      )))}
     </div>
+    </CollapseContext.Provider>
   );
 }
 
