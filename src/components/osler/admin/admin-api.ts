@@ -529,6 +529,7 @@ export const adminApi = {
   rejectContent:   (id: string, reason: string)  => req<{ ok: boolean; status: string }>(`/v1/admin/content/${id}/reject`, "POST", { reason }),
 
   // Support tickets (admin + content_admin)
+  getTicketThread:   (id: string)             => req<{ tickets: AdminSupportTicket[] }>(`/v1/admin/tickets/${encodeURIComponent(id)}/thread`),
   tickets:         (page: number, status: TicketStatusFilter) =>
                                                    req<AdminTicketPage>(`/v1/admin/tickets?page=${page}${status !== "all" ? `&status=${status}` : ""}`),
   updateTicket:    (id: string, patch: { status?: AdminSupportTicket["status"]; reply?: string | null; expectedVersion?: number }) =>

@@ -63,8 +63,11 @@ export function NotificationsPanel({
   const openTicket = (n: OslerNotification) => {
     haptic("light");
     markRead(n.id);
-    onOpenChange(false);
     const threadId = n.link?.threadId ?? n.ticketId;
+    if (threadId) {
+      window.dispatchEvent(new CustomEvent("osler-support-thread-opened", { detail: { threadId } }));
+    }
+    onOpenChange(false);
     navigate("settings", { section: "support", thread: threadId });
     if (threadId) {
       // The support section mounts async (code-split chunk) — retry a few

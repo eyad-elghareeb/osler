@@ -158,6 +158,14 @@ function TicketDetailDialog({ ticket, thread, onClose, onUpdated, onDeleted }: {
   const [status, setStatus] = useState(ticket.status);
   const [reply, setReply] = useState(ticket.reply ?? "");
   const [saving, setSaving] = useState(false);
+  const [fullThread, setFullThread] = useState<AdminSupportTicket[]>(thread);
+  useEffect(() => {
+    setFullThread(thread);
+    const threadId = ticket.threadId ?? ticket.context?.threadId ?? ticket.id;
+    void adminApi.getTicketThread(threadId).then((r) => {
+      if (r.tickets?.length) setFullThread(r.tickets);
+    }).catch(() => {});
+  }, [ticket.id, ticket.threadId, ticket.context?.threadId, thread]);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [resolving, setResolving] = useState(false);
@@ -366,10 +374,10 @@ function TicketDetailDialog({ ticket, thread, onClose, onUpdated, onDeleted }: {
 
           {/* Back-and-forth: other messages in this thread (follow-ups file
               as linked tickets, so the whole conversation reads here). */}
-          {thread.filter((m) => m.id !== ticket.id).length > 0 && (
+          {fullThread.filter((m) => m.id !== ticket.id).length > 0 && (
             <div className="grid gap-2 rounded-lg border border-border bg-muted/40 p-3">
               <div className="text-xs font-semibold text-muted-foreground">{t("support.chat.conversation")}</div>
-              {thread
+              {fullThread
                 .filter((m) => m.id !== ticket.id)
                 .sort((a, b) => a.createdAt - b.createdAt)
                 .map((m) => (

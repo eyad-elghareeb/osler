@@ -954,7 +954,7 @@ export async function fetchSupportTicketsStatus(ids: string[], accessTokens: Rec
     const session = readCloudSession();
     const result = await request<{ tickets: unknown[] }>(
       "/v1/support/tickets/status",
-      { method: "POST", body: JSON.stringify({ ids: ids.slice(0, 50), accessTokens }) },
+      { method: "POST", body: JSON.stringify({ ids: ids.slice(0, 200), accessTokens }) },
       session?.token,
     );
     return result.tickets;

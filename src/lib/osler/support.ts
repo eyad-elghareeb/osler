@@ -169,6 +169,30 @@ export async function flushPendingTickets(): Promise<SupportTicket[]> {
   return merged;
 }
 
+async function refreshGuestReceiptStatuses(local: SupportTicket[]): Promise<boolean> {
+  const withTokens = local.filter((t) => t.accessToken);
+  if (!withTokens.length) return false;
+  const statuses = await fetchSupportTicketsStatus(
+    withTokens.map((t) => t.id),
+    Object.fromEntries(withTokens.map((t) => [t.id, t.accessToken as string])),
+  );
+  if (!Array.isArray(statuses)) return false;
+  const byId = new Map(statuses.map((s) => [(s as SupportTicket).id, s as SupportTicket]));
+  let modified = false;
+  for (const rec of withTokens) {
+    const match = byId.get(rec.id);
+    if (!match) continue;
+    for (const field of ["status", "reply", "updatedAt", "version", "threadId", "deletedAt"] as const) {
+      if (match[field] != null && match[field] !== rec[field]) {
+        (rec as any)[field] = match[field];
+        modified = true;
+      }
+    }
+    rec.synced = true;
+  }
+  return modified;
+}
+
 export async function listMyTickets(): Promise<SupportTicket[]> {
   let local = await flushPendingTickets();
   try {
@@ -190,6 +214,7 @@ export async function listMyTickets(): Promise<SupportTicket[]> {
           local.push({ ...item, synced: true });
         }
       }
+      if (await refreshGuestReceiptStatuses(local)) await writeReceipts(local);
       await writeReceipts(local);
     } else if (local.length > 0) {
       // Guest or local tickets: fetch status directly by receipt IDs

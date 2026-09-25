@@ -73,10 +73,16 @@ export function SupportSettingsSection() {
     };
     window.addEventListener(OPEN_SUPPORT_THREAD_EVENT, handler);
     const onPoke = () => refresh();
+    const onThreadOpened = (e: Event) => {
+      const id = (e as CustomEvent).detail?.threadId;
+      if (typeof id === "string" && id) setActiveThreadId(id);
+    };
     window.addEventListener("osler-support-poke", onPoke);
+    window.addEventListener("osler-support-thread-opened", onThreadOpened);
     return () => {
       window.removeEventListener(OPEN_SUPPORT_THREAD_EVENT, handler);
       window.removeEventListener("osler-support-poke", onPoke);
+      window.removeEventListener("osler-support-thread-opened", onThreadOpened);
     };
   }, []);
 

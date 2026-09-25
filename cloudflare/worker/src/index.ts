@@ -4397,7 +4397,7 @@ async function handleSupportTicketsMine(env: Env, session: Session, origin: stri
 async function handleSupportTicketsStatus(request: Request, env: Env, session: Session | null, origin: string, log: Logger): Promise<Response> {
   const body = await readJson(request);
   const ids = Array.isArray(body?.ids)
-    ? (body.ids as unknown[]).filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 64).slice(0, 50)
+    ? (body.ids as unknown[]).filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 64).slice(0, 200)
     : [];
   if (ids.length === 0) return json({ tickets: [] }, 200, origin, log);
   const placeholders = ids.map(() => "?").join(",");
@@ -4603,6 +4603,14 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
   if (path.startsWith("/v1/admin/tickets")) {
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
     const ticketPatch = path.match(/^\/v1\/admin\/tickets\/([^/]+)$/);
+    const ticketThread = path.match(/^\/v1\/admin\/tickets\/([^/]+)\/thread$/);
+    if (request.method === "GET" && ticketThread) {
+      const tid = decodeURIComponent(ticketThread[1]);
+      const rows = await env.DB.prepare(
+        "SELECT * FROM support_tickets WHERE (thread_id = ? OR id = ?) AND deleted_at IS NULL ORDER BY created_at ASC"
+      ).bind(tid, tid).all();
+      return json({ tickets: (rows.results || []).map(mapTicketRow) }, 200, origin, log);
+    }
     if (request.method === "PATCH" && ticketPatch) {
       const body = await readJson(request);
       if (!Number.isInteger(body.expectedVersion)) return json({ error: "expectedVersion is required" }, 400, origin, log);
