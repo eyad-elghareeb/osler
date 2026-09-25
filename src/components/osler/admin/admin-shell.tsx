@@ -61,6 +61,12 @@ interface NavItemDef {
   labelKey: string;
   superAdminOnly?: boolean;
   badge?: number;
+  /**
+   * Semantic weight of the badge. Two nav items can both show a count, so
+   * they must not read the same: review-pending is work blocked on a human
+   * (warning), open tickets is inbound support load (info).
+   */
+  badgeTone?: "warning" | "info";
 }
 
 // ── Main shell ─────────────────────────────────────────────────────────────
@@ -239,18 +245,22 @@ function AdminShellInner({ children }: AdminShellProps) {
       ? [{ href: "/admin/dashboard", icon: LayoutDashboard, labelKey: "admin.nav.dashboard" }]
       : []),
     { href: "/admin/content", icon: FileText, labelKey: "admin.nav.content" },
+    // The role-conditional branches are annotated so TypeScript does not infer
+    // each spread as its own object-literal union; without it a branch that
+    // carries `badgeTone` stops being assignable to `NavItemDef[]`.
     ...(isAdmin
-      ? [
+      ? ([
           {
             href: "/admin/review",
             icon: ClipboardList,
             labelKey: "admin.nav.review",
             badge: pendingCount,
+            badgeTone: "warning" as const,
           },
-        ]
+        ] satisfies NavItemDef[])
       : []),
     ...(isAdmin
-      ? [{ href: "/admin/tickets", icon: LifeBuoy, labelKey: "admin.nav.tickets", badge: openTicketCount }]
+      ? ([{ href: "/admin/tickets", icon: LifeBuoy, labelKey: "admin.nav.tickets", badge: openTicketCount, badgeTone: "info" as const }] satisfies NavItemDef[])
       : []),
     ...(isAdmin
       ? [{ href: "/admin/notifications", icon: Megaphone, labelKey: "admin.nav.notifications" }]
@@ -402,10 +412,13 @@ function AdminShellInner({ children }: AdminShellProps) {
       </header>
 
       <div className="flex flex-1 min-h-0 overflow-hidden">
-        {/* Desktop sidebar */}
+        {/* Desktop sidebar. Reads as a distinct plane from the content well
+            rather than a translucent card floating over the page: `bg-muted`
+            gives a real surface difference in every theme, where `bg-card/60`
+            only tinted whatever happened to be behind it. */}
         <aside
           className={cn(
-            "hidden md:flex shrink-0 flex-col border-e border-border bg-card/60 transition-[width] duration-200",
+            "hidden md:flex shrink-0 flex-col border-e border-border bg-muted/40 transition-[width] duration-200",
             sidebarCollapsed ? "w-[56px]" : "w-60",
           )}
         >
@@ -623,23 +636,40 @@ function SidebarLink({
     >
       {/* Active indicator — tinted background behind icon + label.
        * Uses `layoutId` so the tint slides between nav items as the user
-       * navigates (Motion Primitives shared-layout pattern). */}
+       * navigates (Motion Primitives shared-layout pattern). The tint reads
+       * from the `*-soft` token family rather than a raw `/10` alpha: the
+       * soft tokens are calibrated per theme and against the sidebar
+       * material, so the active row stays legible in all twelve themes
+       * instead of washing out wherever primary is already dark. */}
       {active && (
         <motion.span
           layoutId={collapsed ? "admin-nav-active-tint-collapsed" : "admin-nav-active-tint"}
-          className="absolute inset-0 rounded-lg bg-primary/10 border border-primary/20"
-          transition={MOTION_SPRING.push}
+          className="absolute inset-0 rounded-lg border border-primary/30 bg-primary-soft"
+          transition={MOTION_SPRING.snappy}
         />
       )}
       <Icon className={cn("size-4 shrink-0 relative", active && "text-primary")} />
       {!collapsed && <span className="flex-1 truncate relative">{label}</span>}
       {!collapsed && item.badge != null && item.badge > 0 && (
-        <Badge variant="outline" className="relative h-5 min-w-5 border-border bg-muted/60 px-1.5 text-xs font-medium tabular-nums text-muted-foreground">
+        <Badge
+          variant="outline"
+          className={cn(
+            "relative h-5 min-w-5 px-1.5 text-xs font-medium tabular-nums",
+            item.badgeTone === "warning"
+              ? "border-warning/30 bg-warning-soft text-warning"
+              : "border-info/30 bg-info-soft text-info",
+          )}
+        >
           {item.badge > 99 ? "99+" : item.badge}
         </Badge>
       )}
       {collapsed && item.badge != null && item.badge > 0 && (
-        <span className="absolute top-1 end-1 size-1.5 rounded-full bg-muted-foreground/50" />
+        <span
+          className={cn(
+            "absolute top-1 end-1 size-1.5 rounded-full",
+            item.badgeTone === "warning" ? "bg-warning" : "bg-info",
+          )}
+        />
       )}
     </Link>
   );
