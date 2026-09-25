@@ -50,7 +50,7 @@ export function NotificationsPanel({
 }) {
   const { t, lang } = useI18n();
   const { navigate } = useOslerRouter();
-  const { items, markRead, markAllRead, dismiss, reload } = useNotifications();
+  const { items, markRead, markAllRead, markThreadRead, dismiss, reload } = useNotifications();
 
   // The badge and the panel hold separate hook state — re-read the store on
   // every open so the panel never shows a stale list.
@@ -65,6 +65,7 @@ export function NotificationsPanel({
     markRead(n.id);
     const threadId = n.link?.threadId ?? n.ticketId;
     if (threadId) {
+      markThreadRead(threadId);
       window.dispatchEvent(new CustomEvent("osler-support-thread-opened", { detail: { threadId } }));
     }
     onOpenChange(false);

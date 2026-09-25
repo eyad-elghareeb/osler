@@ -34,7 +34,7 @@ import type { StringKey } from "@/lib/osler/i18n";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
-import { adminApi, type AdminSupportTicket, type TicketStatusFilter } from "@/components/osler/admin/admin-api";
+import { adminApi, AdminApiError, type AdminSupportTicket, type TicketStatusFilter } from "@/components/osler/admin/admin-api";
 import { TICKET_CATEGORY_I18N, TICKET_STATUS_I18N } from "@/lib/osler/support";
 import { loadNodeByUid } from "@/lib/osler/content";
 
@@ -186,9 +186,11 @@ function TicketDetailDialog({ ticket, thread, onClose, onUpdated, onDeleted }: {
       haptic("success");
       toast({ title: t("admin.tickets.updatedToast") });
       if (r.ticket) onUpdated(r.ticket);
-    } catch {
+    } catch (error) {
       haptic("error");
-      toast({ title: t("admin.tickets.updateFailed"), variant: "destructive" });
+      const conflict = error instanceof AdminApiError && error.status === 409;
+      toast({ title: t(conflict ? "admin.tickets.updateConflict" : "admin.tickets.updateFailed"), variant: "destructive" });
+      if (conflict) window.location.reload();
     } finally {
       setSaving(false);
     }

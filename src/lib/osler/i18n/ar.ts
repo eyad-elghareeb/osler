@@ -3356,6 +3356,7 @@ export const ar = {
     "admin.tickets.loadFailed": "تعذر تحميل تذاكر الدعم",
     "admin.tickets.updatedToast": "تم تحديث التذكرة",
     "admin.tickets.updateFailed": "تعذر تحديث التذكرة",
+    "admin.tickets.updateConflict": "تغيرت هذه التذكرة في جلسة أخرى. تم تحميل أحدث إصدار.",
     "admin.tickets.replyPlaceholder": "اكتب ردًا لمُبلِّغ (اختياري)…",
     "admin.tickets.save": "حفظ",
     "admin.tickets.question": "السؤال المُبلَّغ عنه",

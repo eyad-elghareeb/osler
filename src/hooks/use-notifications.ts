@@ -6,6 +6,7 @@ import {
   listNotifications,
   markAllNotificationsRead,
   markNotificationRead,
+  markThreadNotificationsRead,
   refreshNotifications,
   startNotificationsSync,
   subscribeNotifications,
@@ -78,6 +79,10 @@ export function useNotifications() {
     void markAllNotificationsRead();
   }, []);
 
+  const markThreadRead = React.useCallback((threadId: string) => {
+    void markThreadNotificationsRead(threadId);
+  }, []);
+
   const dismiss = React.useCallback((id: string) => {
     void dismissNotification(id);
   }, []);
@@ -94,5 +99,5 @@ export function useNotifications() {
       .catch(() => {});
   }, []);
 
-  return { items, unread, loading, markRead, markAllRead, dismiss, refresh, reload };
+  return { items, unread, loading, markRead, markAllRead, markThreadRead, dismiss, refresh, reload };
 }

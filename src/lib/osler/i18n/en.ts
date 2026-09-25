@@ -3361,6 +3361,7 @@ export const en = {
     "admin.tickets.loadFailed": "Could not load support tickets",
     "admin.tickets.updatedToast": "Ticket updated",
     "admin.tickets.updateFailed": "Could not update the ticket",
+    "admin.tickets.updateConflict": "This ticket changed in another session. Reloaded the latest version.",
     "admin.tickets.replyPlaceholder": "Write a reply for the reporter (optional)…",
     "admin.tickets.save": "Save",
     "admin.tickets.question": "Reported question",

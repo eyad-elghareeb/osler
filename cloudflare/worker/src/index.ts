@@ -4407,15 +4407,15 @@ async function handleSupportTicketsStatus(request: Request, env: Env, session: S
   const accessTokens = body?.accessTokens && typeof body.accessTokens === "object" ? body.accessTokens as Record<string, unknown> : {};
   const allowed = new Set<string>();
   for (const row of (rows.results || []) as any[]) {
-    if (session) {
-      if (row.user_id === session.user.id) allowed.add(row.id);
-    } else {
-      const rawToken = accessTokens[row.id];
-      if (typeof rawToken === "string") {
-        const candidate = await sha256(rawToken);
-        if (timingSafeEqual(candidate, String(row.access_token_hash ?? ""))) allowed.add(row.id);
-      }
+    let allowedBySession = false;
+    if (session) allowedBySession = row.user_id === session.user.id;
+    const rawToken = accessTokens[row.id];
+    let allowedByToken = false;
+    if (typeof rawToken === "string") {
+      const candidate = await sha256(rawToken);
+      allowedByToken = timingSafeEqual(candidate, String(row.access_token_hash ?? ""));
     }
+    if (allowedBySession || allowedByToken) allowed.add(row.id);
   }
   return json({ tickets: ((rows.results || []) as any[]).filter((row) => allowed.has(row.id)).map(mapTicketRow) }, 200, origin, log);
 }

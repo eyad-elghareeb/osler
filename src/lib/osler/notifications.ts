@@ -174,6 +174,13 @@ export async function markNotificationRead(id: string): Promise<void> {
   await writeItems(next);
 }
 
+export async function markThreadNotificationsRead(threadId: string): Promise<void> {
+  const items = await readItems();
+  if (!items.some((n) => !n.readAt && n.kind === "ticket" && (n.link?.threadId ?? n.ticketId) === threadId)) return;
+  const readAt = Date.now();
+  await writeItems(items.map((n) => !n.readAt && n.kind === "ticket" && (n.link?.threadId ?? n.ticketId) === threadId ? { ...n, readAt } : n));
+}
+
 export async function markAllNotificationsRead(): Promise<void> {
   const items = await readItems();
   if (!items.some((n) => !n.readAt)) return;
