@@ -1,5 +1,6 @@
 "use client";
 
+import * as React from "react";
 import { useRouter } from "next/navigation";
 import { ShieldOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -22,14 +23,15 @@ export function AdminRouteGuard({
   const identity = useAdminIdentity();
   const allowed = !requireSuperAdmin || identity.user.role === "admin";
 
+  // Redirect from an effect, not from render: side-effects during render
+  // double-fire under StrictMode dev and warn in concurrent mode. The deny
+  // screen is intentionally never painted here — a content_admin on a
+  // super-admin route is simply sent to a page they can use.
+  React.useEffect(() => {
+    if (!allowed) router.replace("/admin/content");
+  }, [allowed, router]);
+
   if (!allowed) {
-    // Redirect from render, not from an effect. The previous version let the
-    // deny screen paint first and replaced it on the next tick, so every
-    // direct visit to a super-admin route flashed a red "Access denied" at a
-    // content_admin who was simply sent to the wrong URL. The deny card is
-    // now only reachable when a link is clicked *and* navigation is blocked
-    // (e.g. a no-op router), where it explains what happened.
-    router.replace("/admin/content");
     return <LoadingState label={t("common.loading")} />;
   }
 

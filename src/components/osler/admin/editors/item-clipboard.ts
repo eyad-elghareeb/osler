@@ -128,6 +128,15 @@ export function reidItem<T>(item: T, idPrefix?: string): T {
         out[key] = Array.isArray(val) ? val.map((n) => walk(n, false)) : walk(val, false);
         continue;
       }
+      // Deep-clone any other plain object/array so the paste never shares a
+      // live reference with the source (rubric/patient/hiddenProfile objects,
+      // questionIds arrays). IDs inside those subtrees are still re-stamped
+      // by the recursive walk; chapterId references are preserved by the
+      // branch above.
+      if (val && typeof val === "object") {
+        out[key] = walk(val, false);
+        continue;
+      }
       out[key] = val;
     }
     return out;
@@ -254,17 +263,34 @@ export function useItemClipboard(kind: ItemKind) {
 
   React.useEffect(() => {
     let live = true;
-    void (async () => {
+    const probe = async () => {
       try {
         if (typeof navigator === "undefined" || !navigator.clipboard?.readText) return;
         const text = await navigator.clipboard.readText();
-        if (live) setCanPaste(!!text && parseEnvelope(text) != null);
+        if (!live || !text) return;
+        // Accept our envelope AND bare JSON (an item, an array, or a pack
+        // fragment) so cross-tool copies enable Paste. The probe used to
+        // require the envelope, so valid bare JSON left Paste disabled.
+        let ok = parseEnvelope(text) != null;
+        if (!ok) {
+          try {
+            ok = pluckList(JSON.parse(text)).length > 0;
+          } catch {
+            ok = false;
+          }
+        }
+        setCanPaste(ok || mirror.envelope != null);
       } catch {
         // No read permission — the local mirror already covered our own copies.
       }
-    })();
+    };
+    void probe();
+    // Cross-tab copies landed after mount with Paste still disabled: the probe
+    // ran once and never again. Re-probe on focus.
+    window.addEventListener("focus", probe);
     return () => {
       live = false;
+      window.removeEventListener("focus", probe);
     };
   }, []);
 

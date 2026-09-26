@@ -156,7 +156,10 @@ export function UsersTable() {
   // Page size is an admin preference; the Worker clamps it server-side too.
   // Changing it while on a later page would otherwise strand the view on an
   // empty page, so jump back to the first.
-  const pageSize = settings.pageSize;
+  const rawPageSize = settings.pageSize;
+  // A hand-edited localStorage value (0, negative, NaN) would otherwise reach
+  // the API as `limit` and break pagination math below.
+  const pageSize = Number.isFinite(rawPageSize) && rawPageSize > 0 ? Math.min(100, Math.floor(rawPageSize)) : 25;
   React.useEffect(() => { setPage(1); }, [pageSize]);
 
   // Debounce search
@@ -237,7 +240,7 @@ export function UsersTable() {
     }
   }
 
-  const totalPages = Math.ceil(total / pageSize);
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const pageFrom = total === 0 ? 0 : (page - 1) * pageSize + 1;
   const pageTo = Math.min(page * pageSize, total);
 

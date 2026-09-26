@@ -131,18 +131,21 @@ export function buildBlockChapters(pack: any, size: number = BLOCK_SIZE): Conten
 
   const split = existing.filter((ch) => chapterSize(ch) > step).flatMap((ch) => blockifyChapter(ch, step, used));
   // Keep the untouched chapters and the subdivided ones in range order so the
-  // student session filter lists them the way the pool is ordered.
+  // student session filter lists them the way the pool is ordered — but only
+  // when something actually split. Sorting unconditionally would silently
+  // reorder hand-curated chapters on a no-op Apply.
   const kept = existing.filter((ch) => chapterSize(ch) <= step);
+  if (split.length === 0) return [...existing];
   return [...kept, ...split].sort((a, b) => (chapterRange(a)?.start ?? 0) - (chapterRange(b)?.start ?? 0));
 }
 
-/** Preview numbers for the confirm affordance: resulting block count + widest block. */
+/** Preview numbers for the confirm affordance: resulting block count + actual last block size. */
 export function blockPreview(pack: any, size: number = BLOCK_SIZE) {
   const step = Math.max(1, Math.floor(size));
   const total = countPoolItems(pack);
   const chapters = buildBlockChapters(pack, step);
-  const widest = chapters.reduce((max, ch) => Math.max(max, chapterSize(ch)), 0);
-  return { count: chapters.length, last: widest || total, total };
+  const lastBlock = chapters.length ? chapterSize(chapters[chapters.length - 1]) : 0;
+  return { count: chapters.length, last: lastBlock || total, total };
 }
 
 /**
@@ -169,7 +172,10 @@ export function withBlockChapters(pack: any, size: number = BLOCK_SIZE): { pack:
   return { pack: { ...pack, chapters }, chapters };
 }
 
-/** Drop machine-generated block chapters, restoring the hand-authored set. */
+/** Drop machine-generated block chapters. Only ever called when the chapter list
+ *  is purely machine-generated (the Remove affordance is gated on that), so
+ *  deleting the whole array is correct — there is no hand-authored set to
+ *  restore underneath. */
 export function withoutBlockChapters(pack: any): { pack: any; removed: number } {
   const existing = (Array.isArray(pack?.chapters) ? pack.chapters : []) as ContentChapter[];
   if (!isBlockChapters(existing)) return { pack, removed: 0 };

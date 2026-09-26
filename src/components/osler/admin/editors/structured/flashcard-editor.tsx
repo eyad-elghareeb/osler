@@ -39,7 +39,7 @@ export function FlashcardEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key
     focusIndex >= 0 ? rowKey(cards[focusIndex]) : undefined,
   );
   const subdeckCollapse = useCollapseState(subdecks.map(rowKey));
-  const { rowActions, pasteIntoList, canPaste } = useListActions({
+  const { rowActions, pasteIntoList, canPaste, pasteBusy } = useListActions({
     kind: "card",
     idPrefix: "fc",
     items: cards,
@@ -138,6 +138,7 @@ export function FlashcardEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key
               showCollapseControls
               onPaste={subdeckActions.pasteIntoList}
               canPaste={subdeckActions.canPaste}
+              pasteBusy={subdeckActions.pasteBusy}
             />
             {subdecks.map((sd, i) => (
               <ItemRow
@@ -186,8 +187,7 @@ export function FlashcardEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key
             addLabel={t("admin.structured.addCard")}
             readOnly={readOnly}
             showCollapseControls
-            onPaste={pasteIntoList}
-            canPaste={canPaste}
+            onPaste={pasteIntoList} canPaste={canPaste} pasteBusy={pasteBusy}
           />
           {cards.length === 0 ? (
             <p className="text-sm text-muted-foreground text-center py-6">{t("admin.structured.noCards")}</p>
@@ -347,7 +347,7 @@ export function SubdecksEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key 
   function update(next: any[]) {
     onChange({ ...value, decks: next });
   }
-  const { rowActions, pasteIntoList, canPaste } = useListActions({
+  const { rowActions, pasteIntoList, canPaste, pasteBusy } = useListActions({
     kind: "deck",
     idPrefix: "deck",
     items: decks,
@@ -372,8 +372,7 @@ export function SubdecksEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key 
         addLabel={t("admin.structured.addDeck")}
         readOnly={readOnly}
         showCollapseControls
-        onPaste={pasteIntoList}
-        canPaste={canPaste}
+        onPaste={pasteIntoList} canPaste={canPaste} pasteBusy={pasteBusy}
       />
       {decks.length === 0 ? (
         <p className="text-sm text-muted-foreground text-center py-6">{t("admin.structured.noDecks")}</p>

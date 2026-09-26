@@ -61,7 +61,9 @@ export function AuditLogTable() {
   const [loading, setLoading] = useState(true);
   // Page size is an admin preference; the Worker clamps it server-side too.
   // Changing it on a later page would strand the view, so jump back to 1.
-  const pageSize = settings.pageSize;
+  // Guard a hand-edited localStorage value (0/negative/NaN) like users-table.
+  const rawPageSize = settings.pageSize;
+  const pageSize = Number.isFinite(rawPageSize) && rawPageSize > 0 ? Math.min(100, Math.floor(rawPageSize)) : 25;
   useEffect(() => { setPage(1); }, [pageSize]);
 
   const load = useCallback(() => {

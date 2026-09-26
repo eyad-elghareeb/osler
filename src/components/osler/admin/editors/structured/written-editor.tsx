@@ -36,7 +36,7 @@ export function WrittenEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, 
   function update(next: any[]) {
     onChange({ ...value, prompts: next });
   }
-  const { rowActions, pasteIntoList, canPaste } = useListActions({
+  const { rowActions, pasteIntoList, canPaste, pasteBusy } = useListActions({
     kind: "prompt",
     idPrefix: "w",
     items: prompts,
@@ -75,7 +75,7 @@ export function WrittenEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, 
     <CollapseContext.Provider value={collapseState}>
       <div className="space-y-3">
         {!hideChapters && <ChaptersEditor value={value} onChange={onChange} readOnly={readOnly} />}
-        <ListToolbar onAdd={addPrompt} addLabel={t("admin.structured.addPrompt")} readOnly={readOnly} showCollapseControls onPaste={pasteIntoList} canPaste={canPaste} />
+        <ListToolbar onAdd={addPrompt} addLabel={t("admin.structured.addPrompt")} readOnly={readOnly} showCollapseControls onPaste={pasteIntoList} canPaste={canPaste} pasteBusy={pasteBusy} />
         {prompts.length === 0 ? (
           <p className="text-sm text-muted-foreground text-center py-6">{t("admin.structured.noPrompts")}</p>
         ) : (
@@ -206,7 +206,7 @@ export function WrittenChildrenEditor({
   const dndScope = React.useId();
   const children = items;
   const collapseState = useCollapseState(children.map(rowKey));
-  const { rowActions, pasteIntoList, canPaste } = useListActions({
+  const { rowActions, pasteIntoList, canPaste, pasteBusy } = useListActions({
     kind: "item",
     idPrefix: "c",
     items: children,

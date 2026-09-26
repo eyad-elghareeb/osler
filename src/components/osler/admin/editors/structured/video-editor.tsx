@@ -50,7 +50,7 @@ export function VideoEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key }: 
   const dndScope = React.useId();
   const videos: any[] = Array.isArray(value?.videos) ? value.videos : [];
   const collapseState = useCollapseState(videos.map(rowKey));
-  const { rowActions, pasteIntoList, canPaste } = useListActions({
+  const { rowActions, pasteIntoList, canPaste, pasteBusy } = useListActions({
     kind: "video",
     idPrefix: "video",
     items: videos,
@@ -100,8 +100,7 @@ export function VideoEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key }: 
         addLabel={t("admin.structured.addVideo")}
         readOnly={readOnly}
         showCollapseControls
-        onPaste={pasteIntoList}
-        canPaste={canPaste}
+        onPaste={pasteIntoList} canPaste={canPaste} pasteBusy={pasteBusy}
       />
       {videos.length === 0 ? (
         <p className="text-sm text-muted-foreground text-center py-6">{t("admin.structured.noVideos")}</p>
@@ -454,7 +453,7 @@ export function ChaptersEditor({
 }) {
   const { t } = useI18n();
   const dndScope = React.useId();
-  const { rowActions, pasteIntoList, canPaste } = useListActions({
+  const { rowActions, pasteIntoList, canPaste, pasteBusy } = useListActions({
     kind: "chapter",
     idPrefix: "vc",
     items: chapters,
@@ -478,8 +477,7 @@ export function ChaptersEditor({
         onAdd={add}
         addLabel={t("admin.structured.addChapterRow")}
         readOnly={readOnly}
-        onPaste={pasteIntoList}
-        canPaste={canPaste}
+        onPaste={pasteIntoList} canPaste={canPaste} pasteBusy={pasteBusy}
       />
       {chapters.map((c, i) => (
         <CompactRow

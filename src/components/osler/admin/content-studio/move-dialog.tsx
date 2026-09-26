@@ -57,9 +57,12 @@ export function MoveContentDialog({
   const [selectedCategory, setSelectedCategory] = React.useState<string>(categoryFolder || "library");
   const [subfolderPath, setSubfolderPath] = React.useState("");
   const [busy, setBusy] = React.useState(false);
-  /** True when every selected node is a folder, which pins the destination to
-   *  the current category. */
-  const onlyFolders = targetNodes.length > 0 && targetNodes.every((n) => n.kind === "folder");
+  /** True when any selected node is a folder: folders cannot cross categories
+   *  (r2-rename-prefix rejects it), so the destination category is pinned.
+   *  This used to require *every* node to be a folder, so a mixed folder+file
+   *  selection kept the category picker enabled and let the folder member be
+   *  aimed at a guaranteed 400. */
+  const onlyFolders = targetNodes.length > 0 && targetNodes.some((n) => n.kind === "folder");
 
   // Update selected category when dialog opens
   React.useEffect(() => {

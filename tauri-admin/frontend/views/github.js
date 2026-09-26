@@ -176,7 +176,11 @@
           toast(t("gh.cfg.clientIdRequired"), "error");
           return;
         }
-        await invoke("gh_set_oauth_config", { clientId: clientIdVal.trim(), clientSecret: clientSecretVal });
+        // The secret box starts empty and shows only a placeholder, so an
+        // untouched box must send null (preserve) rather than "" (wipe).
+        // Sending "" would clear a stored confidential-app secret behind a
+        // "saved" toast on any client_id-only edit.
+        await invoke("gh_set_oauth_config", { clientId: clientIdVal.trim(), clientSecret: clientSecretVal ? clientSecretVal : null });
         toast(t("gh.cfg.saved"), "success");
         const c2 = await invoke("gh_get_oauth_config");
         state.oauthCfg = c2;

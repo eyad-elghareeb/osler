@@ -29,6 +29,16 @@ function manifestFolderFor(category: string, raw: string): string {
     if (clean.startsWith(p)) { clean = clean.slice(p.length); break; }
   }
   if (clean.startsWith(`${category}/`)) clean = clean.slice(`${category}/`.length);
+  // Asset touches belong to the pack folder, not to a phantom "<pack>/images"
+  // node (mirrors index.ts): without this, renaming an image always escalated
+  // to a full category rebuild.
+  for (const seg of ["/images/", "/assets/", "/media/"]) {
+    const idx = clean.indexOf(seg);
+    if (idx >= 0) { clean = clean.slice(0, idx); break; }
+  }
+  if (clean.startsWith("images/") || clean.startsWith("assets/") || clean.startsWith("media/")) {
+    clean = "";
+  }
   if (clean.includes(".")) {
     const slash = clean.lastIndexOf("/");
     clean = slash >= 0 ? clean.slice(0, slash) : "";
@@ -81,6 +91,14 @@ describe("manifestFolderFor", () => {
     expect(manifestFolderFor("qbank", "content-staging/qbank/cardiology/questions.json")).toBe(
       manifestFolderFor("qbank", "content-files/qbank/cardiology/questions.json"),
     );
+  });
+
+  it("maps an image touch to its pack folder, not a phantom images node", () => {
+    // The incremental scan records images on the pack node itself, so an
+    // image touch must address the pack folder — otherwise every image
+    // rename escalated to a full category rebuild.
+    expect(manifestFolderFor("qbank", "content-files/qbank/cardiology/images/a.png")).toBe("cardiology");
+    expect(manifestFolderFor("qbank", "content-files/qbank/cardiology/assets/data.csv")).toBe("cardiology");
   });
 });
 

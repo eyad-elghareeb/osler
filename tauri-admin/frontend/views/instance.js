@@ -25,13 +25,15 @@
   const ENGINE_DESC_KEY = Object.fromEntries(ENGINES.map((e) => [e.id, "instance.engineDesc." + e.id]));
 
   const THEME_PRESETS = [
-    { id: "dark", name: "Dark" },
-    { id: "light", name: "Light" },
-    { id: "forest-rounds", name: "Forest Rounds" },
-    { id: "crimson-ed", name: "Crimson ED" },
-    { id: "midnight", name: "Midnight" },
-    { id: "slate", name: "Slate" },
-    { id: "warm-sand", name: "Warm Sand" },
+    { id: "dark", name: "Dark", variant: "dark" },
+    { id: "light", name: "Light", variant: "light" },
+    { id: "forest-rounds", name: "Forest Rounds", variant: "dark" },
+    { id: "crimson-ed", name: "Crimson ED", variant: "dark" },
+    { id: "midnight", name: "Midnight", variant: "dark" },
+    { id: "slate", name: "Slate", variant: "light" },
+    { id: "warm-sand", name: "Warm Sand", variant: "light" },
+    { id: "sky-blue", name: "Sky Blue", variant: "dark" },
+    { id: "starlight", name: "Starlight", variant: "dark" },
   ];
 
   window.OslerAdminViews = window.OslerAdminViews || {};

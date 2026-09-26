@@ -31,6 +31,7 @@ export type BulkDanger = "discardStaged" | "gcOrphans" | "backfill" | "unpublish
 export function BulkConfirmDialog({
   danger,
   count,
+  targetName,
   busy,
   onCancel,
   onConfirm,
@@ -38,6 +39,8 @@ export function BulkConfirmDialog({
   danger: BulkDanger | null;
   /** How many objects the operation will touch, when known. */
   count?: number;
+  /** Single-node target name (unpublish), so the dialog states what leaves. */
+  targetName?: string;
   busy?: boolean;
   onCancel: () => void;
   onConfirm: () => void;
@@ -58,6 +61,11 @@ export function BulkConfirmDialog({
           <AlertDialogDescription asChild>
             <div className="space-y-2 text-start">
               <p>{t(`admin.studio.confirm.${danger}.body` as never)}</p>
+              {targetName && (
+                <p className="truncate font-mono text-xs text-foreground" title={targetName}>
+                  {targetName}
+                </p>
+              )}
               {count != null && count > 1 && (
                 <p className="text-xs font-medium text-destructive tabular-nums">
                   {t("admin.studio.confirm.affects", { n: String(count) })}

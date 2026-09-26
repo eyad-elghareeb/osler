@@ -70,14 +70,18 @@ function extOf(key: string): string | null {
 
 /** Does an R2 key already exist? Used to avoid clobbering an existing copy.
  *  Bounded: an unbounded probe loop turns a folder with many copies into a
- *  long silent stall. */
+ *  long silent stall.
+ *  Fail-closed: only a 404 means "free". Any other error (network, auth,
+ *  500) rethrows so the duplicate aborts instead of silently overwriting an
+ *  existing copy it could not see. */
 const MAX_COPY_PROBES = 20;
 async function keyExists(key: string): Promise<boolean> {
   try {
     const res = await adminApi.getR2Content(key);
     return typeof res.body === "string";
-  } catch {
-    return false;
+  } catch (err) {
+    if (err instanceof Error && /404/.test(err.message)) return false;
+    throw err;
   }
 }
 
@@ -447,6 +451,13 @@ export function useContentActions({
           });
           return;
         }
+        // r2-rename is restricted to content-files/ by the Worker, so a
+        // staged file cannot be renamed at all. Say so up front rather than
+        // firing a request that is guaranteed to 400.
+        if (d.pathParent.startsWith("content-staging/")) {
+          toast({ title: t("admin.studio.move.stagedUnsupported", { name: d.pathParent.split("/").pop() ?? d.pathParent }), variant: "destructive" });
+          return;
+        }
         const to = `${keyspace}/${cleaned}`;
         if (to === d.pathParent) {
           closePathDialog();
@@ -479,7 +490,7 @@ export function useContentActions({
             });
             return;
           }
-          toast({ title: t("admin.toast.renamedFolder", { path: d.pathInput }) });
+          toast({ title: t("admin.toast.renamedFolder", { path: d.pathInput }), description: res.manifestStale ? t("admin.studio.manifestStaleWarning") : undefined, variant: res.manifestStale ? "destructive" : "default" });
           // The Worker regenerates the manifest when the bounded run completes.
         } else {
           await adminApi.renameR2Key(d.pathParent, to);
@@ -517,6 +528,7 @@ export function useContentActions({
     const destClean = destinationFolder.replace(/^\/+/, "").replace(/\/+$/, "");
     let movedCount = 0;
     const failures: string[] = [];
+    let staleManifest = false;
 
     for (const node of nodes) {
       try {
@@ -549,6 +561,7 @@ export function useContentActions({
             failures.push(t("admin.studio.folderMovePartial", { name: node.name, left: String(res.remaining) }));
             continue;
           }
+          staleManifest = staleManifest || res.manifestStale;
           movedCount++;
         } else {
           const rawKey = node.r2Key ?? "";
@@ -587,13 +600,16 @@ export function useContentActions({
     }
 
     if (movedCount > 0) {
-      haptic(failures.length > 0 ? "warning" : "success");
+      const notes = staleManifest
+        ? [...failures.slice(0, 2), t("admin.studio.manifestStaleWarning")]
+        : failures.slice(0, 3);
+      haptic(failures.length > 0 || staleManifest ? "warning" : "success");
       toast({
         title: nodes.length === 1
           ? t("admin.studio.move.success", { name: nodes[0].name, dest: destClean })
           : t("admin.studio.move.batchSuccess", { n: String(movedCount), dest: destClean }),
-        description: failures.length > 0 ? failures.slice(0, 3).join("\n") : undefined,
-        variant: failures.length > 0 ? "destructive" : "default",
+        description: notes.length > 0 ? notes.join("\n") : undefined,
+        variant: failures.length > 0 || staleManifest ? "destructive" : "default",
       });
       // r2-rename and r2-rename-prefix both regenerate the affected manifests
       // and bump the content version server-side, so a client rebuild here
@@ -670,6 +686,9 @@ export function useContentActions({
           }),
           mutated: true,
         };
+      }
+      if (res.manifestStale) {
+        return `${t("admin.toast.deletedFolder", { name: node.name, n: String(res.deleted) })} ${t("admin.studio.manifestStaleWarning")}`;
       }
       return t("admin.toast.deletedFolder", { name: node.name, n: String(res.deleted) });
     }
@@ -946,7 +965,13 @@ export function useContentActions({
     if (!capabilities.manageUsers) return;
     const nodes = Array.isArray(target) ? target : [target];
     const keys = nodes.flatMap(collectStagedKeys);
-    if (keys.length === 0) return;
+    // A confirmed dialog with no staged keys (selection changed between
+    // confirm and run) would otherwise close silently — a destructive action
+    // producing zero feedback reads as a dead button.
+    if (keys.length === 0) {
+      toast({ title: t("admin.studio.discardStagedNone"), description: t("admin.studio.discardStagedNoneDesc") });
+      return;
+    }
     if (publishingStagedRef.current) {
       toast({ title: t("admin.studio.stagedBusy") });
       return;
@@ -955,9 +980,11 @@ export function useContentActions({
     setPublishingStaged(true);
     try {
       let deleted = 0;
+      let remaining = keys.length;
       for (let run = 0; run < 50; run++) {
         const res = await adminApi.discardStaged(keys);
         deleted += res.deleted;
+        remaining = res.remaining;
         if (res.complete || res.remaining === 0 || res.deleted === 0) break;
       }
       // A zero-delete run means the keys were already gone. Reporting that as
@@ -970,7 +997,14 @@ export function useContentActions({
         });
         return;
       }
-      toast({ title: t("admin.toast.discardedStaged", { n: String(deleted) }) });
+      const truncated = remaining > 0;
+      haptic(truncated ? "warning" : "success");
+      toast({
+        title: truncated
+          ? t("admin.studio.discardStagedPartial", { n: String(deleted), left: String(remaining) })
+          : t("admin.toast.discardedStaged", { n: String(deleted) }),
+        variant: truncated ? "destructive" : "default",
+      });
       onMutated();
     } catch (err) {
       toast({ title: t("admin.toast.discardStagedFailed", { error: errText(err) }), variant: "destructive" });
@@ -1003,6 +1037,7 @@ export function useContentActions({
     }
   }
   async function unpublish(node: ContentTreeNode) {
+    if (!capabilities.manageUsers) return;
     if (!node.cloudObject) return;
     try {
       await adminApi.unpublish(node.cloudObject.id);

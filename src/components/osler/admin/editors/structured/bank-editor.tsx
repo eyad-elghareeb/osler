@@ -40,7 +40,7 @@ export function PassagesEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key,
   function update(next: any[]) {
     onChange({ ...value, passages: next });
   }
-  const { rowActions, pasteIntoList, canPaste } = useListActions({
+  const { rowActions, pasteIntoList, canPaste, pasteBusy } = useListActions({
     kind: "passage",
     idPrefix: "p",
     items: passages,
@@ -71,7 +71,7 @@ export function PassagesEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key,
   return (
     <CollapseContext.Provider value={collapseState}>
       <div className="space-y-3">
-        <ListToolbar onAdd={addPassage} addLabel={t("admin.structured.addPassage")} readOnly={readOnly} showCollapseControls onPaste={pasteIntoList} canPaste={canPaste} />
+        <ListToolbar onAdd={addPassage} addLabel={t("admin.structured.addPassage")} readOnly={readOnly} showCollapseControls onPaste={pasteIntoList} canPaste={canPaste} pasteBusy={pasteBusy} />
         {passages.length === 0 ? (
           <p className="text-sm text-muted-foreground text-center py-6">{t("admin.structured.noPassages")}</p>
         ) : (
@@ -207,7 +207,7 @@ export function BankFlatQuestionsEditor({ value, onChange, readOnly, r2KeyBase, 
   function update(next: any[]) {
     onChange({ ...value, questions: next });
   }
-  const { rowActions, pasteIntoList, canPaste } = useListActions({
+  const { rowActions, pasteIntoList, canPaste, pasteBusy } = useListActions({
     kind: "question",
     idPrefix: "bq",
     items: questions,
@@ -246,7 +246,7 @@ export function BankFlatQuestionsEditor({ value, onChange, readOnly, r2KeyBase, 
   return (
     <CollapseContext.Provider value={collapseState}>
       <div className="space-y-3">
-        <ListToolbar onAdd={addQuestion} addLabel={t("admin.content.editor.addQuestion")} readOnly={readOnly} showCollapseControls onPaste={pasteIntoList} canPaste={canPaste} />
+        <ListToolbar onAdd={addQuestion} addLabel={t("admin.content.editor.addQuestion")} readOnly={readOnly} showCollapseControls onPaste={pasteIntoList} canPaste={canPaste} pasteBusy={pasteBusy} />
         {questions.length === 0 ? (
           <p className="text-sm text-muted-foreground text-center py-6">{t("admin.structured.noQuestions")}</p>
         ) : (

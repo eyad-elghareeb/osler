@@ -34,7 +34,7 @@ export function OsceEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key }: S
   const dndScope = React.useId();
   const stations: any[] = Array.isArray(value?.stations) ? value.stations : [];
   const collapseState = useCollapseState(stations.map(rowKey));
-  const { rowActions, pasteIntoList, canPaste } = useListActions({
+  const { rowActions, pasteIntoList, canPaste, pasteBusy } = useListActions({
     kind: "station",
     idPrefix: "osce",
     items: stations,
@@ -85,8 +85,7 @@ export function OsceEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key }: S
         addLabel={t("admin.structured.addStation")}
         readOnly={readOnly}
         showCollapseControls
-        onPaste={pasteIntoList}
-        canPaste={canPaste}
+        onPaste={pasteIntoList} canPaste={canPaste} pasteBusy={pasteBusy}
       />
       {stations.length === 0 ? (
         <p className="text-sm text-muted-foreground text-center py-6">{t("admin.structured.noStations")}</p>
@@ -380,7 +379,7 @@ export function OsceQuestionsEditor({
   const { t } = useI18n();
   const dndScope = React.useId();
   const collapseState = useCollapseState(questions.map(rowKey));
-  const { rowActions, pasteIntoList, canPaste } = useListActions({
+  const { rowActions, pasteIntoList, canPaste, pasteBusy } = useListActions({
     kind: "question",
     idPrefix: "oq",
     items: questions,
@@ -405,8 +404,7 @@ export function OsceQuestionsEditor({
         addLabel={t("admin.structured.addQuestion")}
         readOnly={readOnly}
         showCollapseControls
-        onPaste={pasteIntoList}
-        canPaste={canPaste}
+        onPaste={pasteIntoList} canPaste={canPaste} pasteBusy={pasteBusy}
       />
       {questions.length === 0 ? (
         <p className="text-xs text-muted-foreground text-center py-4">{t("admin.structured.noQuestions")}</p>

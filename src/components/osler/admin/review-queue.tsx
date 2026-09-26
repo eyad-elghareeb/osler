@@ -216,20 +216,31 @@ export function ReviewQueue() {
       const keys = groups[i].keys.map((k) => k.key);
       let groupPublished = 0;
       let groupRemaining = 0;
+      let groupFailed = 0;
       if (keys.length > 0) {
         try {
           for (let run = 0; run < 50; run++) {
             const res = await adminApi.publishStaged(keys);
             groupPublished += res.published.length;
+            groupFailed += res.failed ?? 0;
             groupRemaining = res.remaining;
             if (res.complete || res.remaining === 0) break;
+            // A refused-keys group never makes progress: complete stays false
+            // with remaining > 0 forever, so one stalled run is enough signal.
+            // Without this, a refused group fires up to 50 identical requests.
+            if (res.published.length === 0) break;
           }
           published += groupPublished;
           // A group that ran out of passes with keys still staged is only
           // partly published, and the manifest reflects only the completed
           // runs. It was being added to okDirs: deselected, dropped from the
           // preview and reported green, so the remainder looked finished.
-          if (groupRemaining > 0) {
+          // Refused keys are a different outcome from a truncated budget run:
+          // retrying will never succeed, so they must not share the
+          // "partly published" message.
+          if (groupFailed > 0 && groupPublished === 0) {
+            // Fully refused: leave selected, report via the failure toast below.
+          } else if (groupRemaining > 0) {
             truncated += 1;
           } else if (groupPublished > 0) {
             okDirs.add(groups[i].dir);

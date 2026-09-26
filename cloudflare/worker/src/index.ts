@@ -2325,6 +2325,17 @@ function manifestFolderFor(category: string, raw: string): string {
     if (clean.startsWith(p)) { clean = clean.slice(p.length); break; }
   }
   if (clean.startsWith(`${category}/`)) clean = clean.slice(`${category}/`.length);
+  // Asset touches belong to the pack folder, not to a phantom
+  // "<pack>/images" node: the incremental scan only records images on the
+  // pack folder itself. Without this, renaming an image always escalated to
+  // a full category rebuild.
+  for (const seg of ["/images/", "/assets/", "/media/"]) {
+    const idx = clean.indexOf(seg);
+    if (idx >= 0) { clean = clean.slice(0, idx); break; }
+  }
+  if (clean.startsWith("images/") || clean.startsWith("assets/") || clean.startsWith("media/")) {
+    clean = "";
+  }
   if (clean.includes(".")) {
     const slash = clean.lastIndexOf("/");
     clean = slash >= 0 ? clean.slice(0, slash) : "";
@@ -2481,7 +2492,6 @@ async function updateManifestIncremental(env: Env, category: string, touchedPath
     const onDisk = await env.CONTENT.head(`content-files/${category}/${folder ? `${folder}/` : ""}${name}`);
     // Gone from R2: the incremental result is already correct. Leave it alone.
     if (!onDisk) continue;
-    // eslint-disable-next-line no-console
     console.warn(
       `updateManifestIncremental: ${raw} exists in R2 but is absent from the ${category} manifest ` +
         `after the incremental pass; falling back to a full rebuild`,
@@ -4804,22 +4814,35 @@ async function repointPublishedKeys(
       const rel = (key: string) => {
         const cat = key.slice("content-files/".length).split("/")[0];
         const rest = key.slice(`content-files/${cat}/`.length);
-        return cat && rest ? `${cat}/${rest}` : null;
+        return cat && rest ? { cat, rest } : null;
       };
       const fromRel = rel(from);
       const toRel = rel(to);
       if (!fromRel || !toRel) continue;
+      // Look up the row first so target_path is stored in the same
+      // category-relative convention hybridPublish uses (no category prefix:
+      // library stores the file segment, other engines store the directory).
+      // Storing "qbank/cardiology" here used to make the next publish build
+      // content-files/qbank/qbank/cardiology/… — a silent misplace.
+      const row = await env.DB.prepare(
+        `SELECT id, content_type FROM content_objects
+          WHERE published_r2_key = ?
+          ORDER BY updated_at DESC
+          LIMIT 1`
+      )
+        .bind(from)
+        .first<any>();
+      if (!row?.id) continue;
+      const isLibrary = row.content_type === "library";
+      const targetToStore = isLibrary
+        ? toRel.rest
+        : toRel.rest.split("/").slice(0, -1).join("/") || null;
       await env.DB.prepare(
         `UPDATE content_objects
             SET published_r2_key = ?, target_path = ?, updated_at = ?
-          WHERE id = (
-            SELECT id FROM content_objects
-             WHERE published_r2_key = ?
-             ORDER BY updated_at DESC
-             LIMIT 1
-          )`
+          WHERE id = ?`
       )
-        .bind(to, toRel.split("/").slice(0, -1).join("/") || null, now(), from)
+        .bind(to, targetToStore, now(), row.id)
         .run();
     } catch (e) {
       console.error("published_r2_key re-point failed:", from, "->", to, e);
@@ -5573,11 +5596,12 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         console.error("folder-delete managed cascade failed:", e);
       }
       const complete = remaining === 0;
+      let manifestStale = false;
       if (complete) {
-        try { await regenerateManifestForCategory(env, cat); } catch (e) { console.error("manifest regen failed:", e); }
+        try { await regenerateManifestForCategory(env, cat); } catch (e) { console.error("manifest regen failed:", e); manifestStale = true; }
         await auditLog(env, session.user.id, "delete_r2_folder", null, { prefix, deleted }, log);
       }
-      return json({ ok: true, deleted, remaining, complete }, 200, origin, log);
+      return json({ ok: true, deleted, remaining, complete, manifestStale }, 200, origin, log);
     }
     if (request.method === "POST" && path === "/v1/admin/content/r2-rename-prefix") {
       if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
@@ -5588,6 +5612,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       const to = typeof body.to === "string" ? body.to.trim().replace(/^\/+|\/+$/g, "") : "";
       if (!from || !to) return json({ error: "from and to required" }, 400, origin, log);
       if (from === to) return json({ ok: true, moved: 0, remaining: 0, complete: true }, 200, origin, log);
+      if (to === from || to.startsWith(from + "/")) return json({ error: "Cannot move a folder inside itself" }, 400, origin, log);
       if (from.includes("..") || from.includes("\\") || to.includes("..") || to.includes("\\")) return json({ error: "Invalid key" }, 400, origin, log);
       const cat = from.split("/")[0];
       if (!cat || !(cat in CATEGORY_TYPE_MAP)) return json({ error: "Invalid prefix" }, 400, origin, log);
@@ -5630,11 +5655,12 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       }
       if (movedPairs.length) await repointPublishedKeys(env, movedPairs);
       const complete = remaining === 0;
+      let manifestStale = false;
       if (complete) {
-        try { await regenerateManifestForCategory(env, cat); } catch (e) { console.error("manifest regen failed:", e); }
+        try { await regenerateManifestForCategory(env, cat); } catch (e) { console.error("manifest regen failed:", e); manifestStale = true; }
         await auditLog(env, session.user.id, "rename_r2_folder", null, { from, to, moved }, log);
       }
-      return json({ ok: true, moved, remaining, complete }, 200, origin, log);
+      return json({ ok: true, moved, remaining, complete, manifestStale }, 200, origin, log);
     }
     if (request.method === "POST" && path === "/v1/admin/content/backfill") {
       if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
@@ -5794,7 +5820,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
 
       const complete = !stoppedEarly;
       await auditLog(env, session.user.id, "backfill_content", null, { backfilled, existing, errors: errors.length, complete }, log);
-      return json({ ok: true, backfilled, existing, total: backfilled + existing, errors, complete }, 200, origin, log);
+      return json({ ok: true, backfilled, existing, total: backfilled + existing, errors, complete, remaining: stoppedEarly ? 1 : 0 }, 200, origin, log);
     }
     if (request.method === "POST" && path === "/v1/admin/content/gc-orphans") {
       if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);

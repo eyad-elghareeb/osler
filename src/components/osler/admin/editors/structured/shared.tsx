@@ -177,15 +177,21 @@ export function useCollapseState(ids: string[], focusId?: string | null) {
   });
   const known = React.useRef<Set<string>>(new Set(ids));
   // Callers build this array fresh on every render (`items.map(rowKey)`), so
-  // everything below keys off a primitive instead. Item ids can never contain
-  // a space -- they are either `prefix-digits` or a base-36 hash -- so
-  // space-joining is an unambiguous encoding.
-  const idsKey = ids.join(" ");
+  // everything below keys off a primitive instead. IDs are free-text user
+  // input and can contain spaces, so space-joining would corrupt collapse keys
+  // for the whole list on a single spaced id — JSON-encode instead.
+  const idsKey = JSON.stringify(ids);
 
   React.useEffect(() => {
-    if (!idsKey) return;
-    const list = idsKey.split(" ");
-    if (list.length <= LARGE_LIST) return;
+    let list: string[];
+    try {
+      const parsed: unknown = JSON.parse(idsKey);
+      if (!Array.isArray(parsed)) return;
+      list = parsed.filter((x): x is string => typeof x === "string");
+    } catch {
+      return;
+    }
+    if (!list.length) return;
     const seen = known.current;
     setCollapsed((prev) => {
       const next = { ...prev };
@@ -213,7 +219,13 @@ export function useCollapseState(ids: string[], focusId?: string | null) {
     setCollapsed((prev) => ({ ...prev, [id]: !prev[id] }));
   }, []);
   const collapseAll = React.useCallback(() => {
-    const list = idsKey ? idsKey.split(" ") : [];
+    let list: string[] = [];
+    try {
+      const parsed: unknown = JSON.parse(idsKey);
+      if (Array.isArray(parsed)) list = parsed.filter((x): x is string => typeof x === "string");
+    } catch {
+      list = [];
+    }
     setCollapsed((prev) => {
       const next = { ...prev };
       for (const id of list) next[id] = true;
@@ -255,6 +267,7 @@ export function ListToolbar({
   showCollapseControls,
   onPaste,
   canPaste,
+  pasteBusy,
 }: {
   onAdd: () => void;
   addLabel: string;
@@ -264,6 +277,9 @@ export function ListToolbar({
   onPaste?: () => void;
   /** Whether a pasteable item is known to be on the clipboard. */
   canPaste?: boolean;
+  /** A paste is in flight — disables the toolbar button so double activation
+   *  cannot interleave two appends. */
+  pasteBusy?: boolean;
 }) {
   const { t } = useI18n();
   const ctx = React.useContext(CollapseContext);
@@ -299,7 +315,7 @@ export function ListToolbar({
             size="xs"
             variant="ghost"
             onClick={onPaste}
-            disabled={!canPaste}
+            disabled={!canPaste || pasteBusy}
             title={canPaste ? t("admin.structured.pasteInto") : t("admin.structured.nothingToPasteHint")}
           >
             <ClipboardPaste className="size-3 me-1" />
@@ -340,6 +356,7 @@ export function ItemRow({
   onDuplicate,
   onPasteAfter,
   canPaste,
+  pasteBusy,
   readOnly,
   children,
   title,
@@ -363,6 +380,9 @@ export function ItemRow({
   onPasteAfter?: () => void;
   /** Whether a pasteable item is known to be on the clipboard. */
   canPaste?: boolean;
+  /** A paste is in flight — disables the paste menu item so rapid double
+   *  activation cannot interleave two appends. */
+  pasteBusy?: boolean;
   readOnly?: boolean;
   children: React.ReactNode;
   title: string;
@@ -568,7 +588,7 @@ export function ItemRow({
                         <Button
                           size="iconXs"
                           variant="ghost"
-                          aria-label={t("admin.structured.pasteInto")}
+                          aria-label={t("admin.structured.duplicate")}
                           className="data-[state=open]:bg-muted"
                         >
                           <MoreHorizontal className="size-3.5" />
@@ -592,7 +612,7 @@ export function ItemRow({
                     </DropdownMenuItem>
                   )}
                   {onPasteAfter && (
-                    <DropdownMenuItem onSelect={onPasteAfter} disabled={!canPaste}>
+                    <DropdownMenuItem onSelect={onPasteAfter} disabled={!canPaste || pasteBusy}>
                       <ClipboardPaste className="size-3.5" />
                       {t("admin.structured.pasteBelow")}
                     </DropdownMenuItem>
@@ -743,19 +763,24 @@ export function useListActions<T extends object>({
 
   /** Spread onto an `ItemRow`. Always returns a complete object so the shape
    *  is stable for JSX spreading; in read-only mode the mutating handlers are
-   *  simply absent and the row renders no overflow menu. */
+   *  simply absent and the row renders no overflow menu.
+   *  Id-less items (legacy OSCE questions, data-table rows) fall back to a
+   *  position key: a content hash would re-hash on every keystroke and snap an
+   *  expanded row shut while typing in it. Position scrambles on reorder, but
+   *  those lists are short and the alternative is unusable. */
   const rowActions = React.useCallback(
     (index: number, item: T) =>
       readOnly
-        ? { itemId: rowKey(item) }
+        ? { itemId: (item as any)?.id ? String((item as any).id) : `idx-${index}` }
         : {
-            itemId: rowKey(item),
+            itemId: (item as any)?.id ? String((item as any).id) : `idx-${index}`,
             onCopy: () => void handleCopy(item),
             onDuplicate: () => handleDuplicate(index),
             onPasteAfter: () => void handlePasteAfter(index),
             canPaste,
+            pasteBusy: busy,
           },
-    [readOnly, handleCopy, handleDuplicate, handlePasteAfter, canPaste],
+    [readOnly, handleCopy, handleDuplicate, handlePasteAfter, canPaste, busy],
   );
 
   return {
@@ -763,6 +788,7 @@ export function useListActions<T extends object>({
     busy,
     rowActions,
     pasteIntoList: readOnly ? undefined : handlePasteIntoList,
+    pasteBusy: busy,
     duplicateAt: handleDuplicate,
   };
 }
@@ -843,12 +869,21 @@ export function CompactRow({
       onDragEnd={handleDragEnd}
       className={cn(
         "relative grid items-center gap-2 rounded-lg border border-border bg-card/60 p-1.5",
-        dropEdge === "top" && "border-t-2 border-t-primary",
-        dropEdge === "bottom" && "border-b-2 border-b-primary",
         gripHeld && "opacity-80",
       )}
       style={{ gridTemplateColumns: "auto 1fr auto" }}
     >
+      {/* Absolute drop indicator: the old border-swap shifted the row by 1px
+          mid-drag (layout reflow on every crossing). */}
+      {dropEdge && (
+        <span
+          aria-hidden
+          className={cn(
+            "pointer-events-none absolute inset-x-1.5 h-0.5 rounded-full bg-primary",
+            dropEdge === "top" ? "-top-px" : "-bottom-px",
+          )}
+        />
+      )}
       {canDrag ? (
         <span
           onMouseDown={() => setGripHeld(true)}
@@ -1293,7 +1328,7 @@ export function ChaptersEditor({ value, onChange, readOnly }: StructuredEditorPr
   const dndScope = React.useId();
   const chapters: any[] = Array.isArray(value?.chapters) ? value.chapters : [];
   const collapseState = useCollapseState(chapters.map(rowKey));
-  const { rowActions, pasteIntoList, canPaste } = useListActions({
+  const { rowActions, pasteIntoList, canPaste, pasteBusy } = useListActions({
     kind: "chapter",
     idPrefix: "ch",
     items: chapters,
@@ -1329,7 +1364,7 @@ export function ChaptersEditor({ value, onChange, readOnly }: StructuredEditorPr
       <div className="space-y-3">
         <SectionLabel>{t("admin.structured.chaptersOptional")}</SectionLabel>
         <BlocksPanel pack={value} onChange={onChange} readOnly={readOnly} />
-        <ListToolbar onAdd={addChapter} addLabel={t("admin.structured.addChapter")} readOnly={readOnly} showCollapseControls onPaste={pasteIntoList} canPaste={canPaste} />
+        <ListToolbar onAdd={addChapter} addLabel={t("admin.structured.addChapter")} readOnly={readOnly} showCollapseControls onPaste={pasteIntoList} canPaste={canPaste} pasteBusy={pasteBusy} />
         {chapters.length === 0 ? (
           <p className="text-sm text-muted-foreground text-center py-4">{t("admin.structured.noChapters")}</p>
         ) : (
@@ -1344,7 +1379,7 @@ export function ChaptersEditor({ value, onChange, readOnly }: StructuredEditorPr
               readOnly={readOnly}
               dragScope={dndScope}
               onDragReorder={(from, to) => update(arrayMove(chapters, from, to))}
-              title={c.title ? `${i + 1}. ${c.title}` : `Chapter ${i + 1}`}
+              title={c.title ? `${i + 1}. ${c.title}` : t("admin.structured.chapterFallback", { n: String(i + 1) })}
               collapsible
             >
               <Field label="ID">

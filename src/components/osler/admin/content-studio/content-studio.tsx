@@ -1051,6 +1051,11 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
             ? (bulkNodes.length ? bulkNodes : selectedNodes).flatMap(collectStagedKeys).length
             : undefined
         }
+        targetName={
+          bulkDanger === "unpublish" && (bulkNodes[0] ?? selectedNodes[0])
+            ? (bulkNodes[0] ?? selectedNodes[0]).name
+            : undefined
+        }
         busy={bulkRunning || actions.publishingStaged}
         onCancel={() => { if (!bulkRunning) setBulkDanger(null); }}
         onConfirm={runBulkConfirm}
