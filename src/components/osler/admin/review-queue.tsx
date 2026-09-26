@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ClipboardList, CheckCircle2, XCircle, UploadCloud, Layers, FolderOpen, Loader2 } from "lucide-react";
 import { motion } from "framer-motion";
@@ -61,6 +61,12 @@ export function ReviewQueue() {
   // Pending content_object submissions (draft → pending → approve/reject).
   const [items, setItems] = useState<ContentObject[]>([]);
   const [loading, setLoading] = useState(true);
+  // First-paint gate for the entrance stagger below: once set, list mutations
+  // render without replaying the cascade.
+  const paintedRef = useRef(false);
+  useEffect(() => {
+    if (items.length > 0) paintedRef.current = true;
+  }, [items.length]);
 
   // Staged uploads (content-staging/ keyspace) — the bulk-upload workflow
   // that never creates a content_object row, so it has to be listed directly
@@ -409,7 +415,7 @@ export function ReviewQueue() {
               <div className="ms-auto flex flex-wrap items-center gap-1.5">
                 <Button
                   size="sm"
-                  className="bg-success/20 text-success border border-success/30 hover:bg-success/30"
+                  className="bg-success-soft text-success border border-success/30 hover:bg-success-soft/70"
                   disabled={busy || selectedPending.size === 0}
                   onClick={() => approveMany([...selectedPending])}
                 >
@@ -419,7 +425,7 @@ export function ReviewQueue() {
                 <Button
                   size="sm"
                   variant="outline"
-                  className="text-destructive border-destructive/30 hover:bg-destructive/10"
+                  className="text-destructive border-destructive/30 hover:bg-destructive-soft"
                   disabled={busy || selectedPending.size === 0}
                   onClick={() => setRejectTargets([...selectedPending])}
                 >
@@ -429,7 +435,7 @@ export function ReviewQueue() {
                 <span className="mx-1 h-4 w-px bg-border" aria-hidden />
                 <Button
                   size="sm"
-                  className="bg-success/20 text-success border border-success/30 hover:bg-success/30"
+                  className="bg-success-soft text-success border border-success/30 hover:bg-success-soft/70"
                   disabled={busy || items.length === 0}
                   onClick={() => approveMany(items.map((i) => i.id))}
                 >
@@ -439,7 +445,7 @@ export function ReviewQueue() {
                 <Button
                   size="sm"
                   variant="outline"
-                  className="text-destructive border-destructive/30 hover:bg-destructive/10"
+                  className="text-destructive border-destructive/30 hover:bg-destructive-soft"
                   disabled={busy || items.length === 0}
                   onClick={() => setRejectTargets(items.map((i) => i.id))}
                 >
@@ -451,12 +457,16 @@ export function ReviewQueue() {
 
             {items.map((item, i) => {
               const active = preview?.kind === "pending" && preview.item.id === item.id;
+              // Stagger only the first paint: replaying the cascade on every
+              // list change (approve/remove re-renders) is motion noise, and
+              // on long queues it visibly ripples on each action.
+              const firstPaint = !paintedRef.current;
               return (
                 <motion.div
                   key={item.id}
-                  initial={{ opacity: 0, y: 8 }}
+                  initial={firstPaint ? { opacity: 0, y: 8 } : false}
                   animate={{ opacity: 1, y: 0 }}
-                  transition={{ ...MOTION_TRANSITION.quick, delay: Math.min(i * 0.04, 0.24) }}
+                  transition={{ ...MOTION_TRANSITION.quick, delay: firstPaint ? Math.min(i * 0.04, 0.24) : 0 }}
                   className={cn(
                     "rounded-xl border bg-card p-4 flex items-start gap-3 transition-colors",
                     active ? "border-primary/40 ring-1 ring-primary/20" : "border-border",
@@ -474,6 +484,7 @@ export function ReviewQueue() {
                     type="button"
                     onClick={() => setPreview({ kind: "pending", item })}
                     className="min-w-0 flex-1 text-start"
+                    aria-label={t("admin.review.previewItem", { title: item.title ?? item.id })}
                   >
                     <div className="font-semibold text-sm">
                       {item.title ?? <span className="italic text-muted-foreground">{t("admin.review.untitled")}</span>}
@@ -496,7 +507,7 @@ export function ReviewQueue() {
                     </Button>
                     <Button
                       size="sm"
-                      className="bg-success/20 text-success border border-success/30 hover:bg-success/30"
+                      className="bg-success-soft text-success border border-success/30 hover:bg-success-soft/70"
                       disabled={busy}
                       onClick={() => approveMany([item.id])}
                     >
@@ -510,7 +521,7 @@ export function ReviewQueue() {
                     <Button
                       variant="outline"
                       size="sm"
-                      className="text-destructive border-destructive/30 hover:bg-destructive/10"
+                      className="text-destructive border-destructive/30 hover:bg-destructive-soft"
                       disabled={busy}
                       onClick={() => setRejectTargets([item.id])}
                     >
@@ -531,7 +542,10 @@ export function ReviewQueue() {
         {/* Staged uploads (content-staging/ workflow) */}
         <section className="space-y-3">
           <SectionHeading icon={UploadCloud}>{t("admin.review.stagedTitle")}</SectionHeading>
-          {stagedLoading ? (
+          {/* First paint gates on the page-level spinner above; afterwards the
+              committed groups stay mounted under refreshes instead of flashing
+              a spinner on every background reload. */}
+          {stagedLoading && stagedGroups.length === 0 ? (
             <LoadingState size="sm" />
           ) : stagedGroups.length === 0 ? (
             <EmptyState
@@ -556,7 +570,7 @@ export function ReviewQueue() {
                 <div className="ms-auto flex flex-wrap items-center gap-1.5">
                   <Button
                     size="sm"
-                    className="bg-success/20 text-success border border-success/30 hover:bg-success/30"
+                    className="bg-success-soft text-success border border-success/30 hover:bg-success-soft/70"
                     disabled={busy || selectedStaged.size === 0}
                     onClick={() => publishMany([...selectedStaged])}
                   >
@@ -566,7 +580,7 @@ export function ReviewQueue() {
                   <Button
                     size="sm"
                     variant="outline"
-                    className="text-destructive border-destructive/30 hover:bg-destructive/10"
+                    className="text-destructive border-destructive/30 hover:bg-destructive-soft"
                     disabled={busy || selectedStaged.size === 0}
                     onClick={() => discardMany([...selectedStaged])}
                   >
@@ -576,7 +590,7 @@ export function ReviewQueue() {
                   <span className="mx-1 h-4 w-px bg-border" aria-hidden />
                   <Button
                     size="sm"
-                    className="bg-success/20 text-success border border-success/30 hover:bg-success/30"
+                    className="bg-success-soft text-success border border-success/30 hover:bg-success-soft/70"
                     disabled={busy || stagedGroups.length === 0}
                     onClick={() => publishMany(stagedGroups.map((g) => g.dir))}
                   >
@@ -586,7 +600,7 @@ export function ReviewQueue() {
                   <Button
                     size="sm"
                     variant="outline"
-                    className="text-destructive border-destructive/30 hover:bg-destructive/10"
+                    className="text-destructive border-destructive/30 hover:bg-destructive-soft"
                     disabled={busy || stagedGroups.length === 0}
                     onClick={() => discardMany(stagedGroups.map((g) => g.dir))}
                   >
@@ -648,7 +662,7 @@ export function ReviewQueue() {
                     <div className="flex items-center gap-1.5 shrink-0">
                       <Button
                         size="sm"
-                        className="bg-success/20 text-success border border-success/30 hover:bg-success/30"
+                        className="bg-success-soft text-success border border-success/30 hover:bg-success-soft/70"
                         disabled={busy}
                         onClick={() => publishMany([group.dir])}
                       >
@@ -662,7 +676,7 @@ export function ReviewQueue() {
                       <Button
                         variant="outline"
                         size="sm"
-                        className="text-destructive border-destructive/30 hover:bg-destructive/10"
+                        className="text-destructive border-destructive/30 hover:bg-destructive-soft"
                         disabled={busy}
                         onClick={() => discardMany([group.dir])}
                       >

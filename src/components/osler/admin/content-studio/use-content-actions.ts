@@ -22,6 +22,7 @@ import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
 import {
   adminApi,
+  AdminApiError,
   type AdminCapabilities,
 } from "@/components/osler/admin/admin-api";
 import { r2KeyToWorkerUrl } from "@/components/osler/admin/editors/image-upload";
@@ -46,8 +47,9 @@ export function deriveTargetPath(node: ContentTreeNode): string | undefined {
   return withoutCat || undefined;
 }
 
-/** Strip the class name off an AdminApiError so the toast shows the Worker's
- *  actual message rather than `AdminApiError: 400: ...`. */
+/** Readable text for a caught request error. AdminApiError already carries the
+ *  server's bare message (status lives on `.status`), so this just guards
+ *  against empty/unknown shapes. */
 function errText(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
   return raw.replace(/^AdminApiError:\s*/, "").trim() || "unknown error";
@@ -80,7 +82,11 @@ async function keyExists(key: string): Promise<boolean> {
     const res = await adminApi.getR2Content(key);
     return typeof res.body === "string";
   } catch (err) {
-    if (err instanceof Error && /404/.test(err.message)) return false;
+    // AdminApiError carries the HTTP status on `.status`; the message is the
+    // server's bare error string ("Not found"), so matching /404/ against it
+    // never fired and every free-key probe rethrew. Only a real 404 means
+    // "free" — anything else aborts the duplicate instead of risking a clobber.
+    if (err instanceof AdminApiError && err.status === 404) return false;
     throw err;
   }
 }
@@ -264,6 +270,7 @@ export function useContentActions({
     try {
       let backfilled = 0;
       let existing = 0;
+      let truncated = false;
       let guard = 0;
       while (guard++ < 20) {
         const res = await adminApi.backfillContent();
@@ -271,15 +278,21 @@ export function useContentActions({
         existing += res.existing;
         if (res.complete) break;
         if (res.backfilled === 0 && res.existing === 0) break;
+        // Guard exhaustion with work still remaining is a truncated run, not
+        // a clean success — the next pass resumes where this one stopped.
+        if (guard >= 20 && (res.remaining ?? 0) > 0) truncated = true;
         await new Promise((r) => setTimeout(r, 500));
       }
-      haptic("success");
+      haptic(truncated ? "warning" : "success");
       toast({
-        title: t("admin.toast.backfillSuccess"),
+        title: truncated
+          ? t("admin.toast.backfillTruncated")
+          : t("admin.toast.backfillSuccess"),
         description: t("admin.toast.backfillSuccessDesc", {
           backfilled: String(backfilled),
           existing: String(existing),
         }),
+        variant: truncated ? "destructive" : "default",
       });
       autoRebuildForCategory("all");
       onMutated();
@@ -493,8 +506,12 @@ export function useContentActions({
           toast({ title: t("admin.toast.renamedFolder", { path: d.pathInput }), description: res.manifestStale ? t("admin.studio.manifestStaleWarning") : undefined, variant: res.manifestStale ? "destructive" : "default" });
           // The Worker regenerates the manifest when the bounded run completes.
         } else {
-          await adminApi.renameR2Key(d.pathParent, to);
-          toast({ title: t("admin.toast.renamed", { path: d.pathInput }) });
+          const res = await adminApi.renameR2Key(d.pathParent, to);
+          toast({
+            title: t("admin.toast.renamed", { path: d.pathInput }),
+            description: res.manifestStale ? t("admin.studio.manifestStaleWarning") : undefined,
+            variant: res.manifestStale ? "destructive" : "default",
+          });
           // r2-rename already regenerated both affected categories and bumped
           // the content version; only this browser's caches need dropping.
           invalidateLocalCaches();
@@ -546,9 +563,9 @@ export function useContentActions({
             failures.push(t("admin.studio.move.crossCategoryUnsupported", { name: node.name }));
             continue;
           }
-          // Moving a folder into itself or under itself. The worker has no
-          // guard, so "library/cardiology" -> "library/cardiology" nests every
-          // key one level deeper, and the destination is rewritten as it goes.
+          // Moving a folder into itself or under itself. Both sides are checked
+          // here for a readable toast, and the Worker rejects it too — the
+          // destination would otherwise be rewritten as the move goes.
           // The move dialog pins the category for a folder selection, so this
           // is the most inviting path in it.
           const dest = `${destClean}/${node.name}`;
@@ -573,7 +590,8 @@ export function useContentActions({
               failures.push(t("admin.studio.move.stagedUnsupported", { name: node.name }));
               continue;
             }
-            await adminApi.renameR2Key(rawKey, `content-files/${destClean}/${node.name}`);
+            await adminApi.renameR2Key(rawKey, `content-files/${destClean}/${node.name}`)
+              .then((res) => { if (res.manifestStale) staleManifest = true; });
             movedCount++;
           } else if (node.managed && node.cloudObject) {
             // A managed object with no R2 key has no student-facing copy to
@@ -803,10 +821,18 @@ export function useContentActions({
     // Never silently clobber an existing copy: the old fixed "-copy" suffix
     // meant a second duplicate overwrote the first with no warning. Bounded so
     // a folder with many copies cannot turn this into a silent stall.
-    for (let n = 2, probes = 0; probes < MAX_COPY_PROBES && (await keyExists(copyKey)); n++, probes++) {
-      copyKey = `${base}-copy-${n}.${ext}`;
-    }
+    // Inside the try: a probe error (network/auth) must toast, not escape as
+    // an unhandled rejection — all three call sites are fire-and-forget.
     try {
+      for (let n = 2, probes = 0; probes < MAX_COPY_PROBES && (await keyExists(copyKey)); n++, probes++) {
+        copyKey = `${base}-copy-${n}.${ext}`;
+      }
+      // Probe budget exhausted with every candidate taken: uploading now
+      // would silently overwrite -copy-21. Abort instead.
+      if (await keyExists(copyKey)) {
+        toast({ title: t("admin.studio.duplicateTooManyCopies", { name: node.name }), variant: "destructive" });
+        return;
+      }
       const { body } = await adminApi.getR2Content(node.r2Key);
       if (typeof body !== "string") throw new Error("unexpected response shape");
       // upload-file rejects an empty body with a bare 400, which surfaced as
@@ -910,6 +936,7 @@ export function useContentActions({
       let published = 0;
       let failed = 0;
       let remaining = keys.length;
+      let staleManifest = false;
       for (let run = 0; run < 50; run++) {
         const res = await adminApi.publishStaged(keys);
         published += res.published.length;
@@ -918,6 +945,7 @@ export function useContentActions({
         // `complete` stays false forever. The old loop broke on the empty
         // array and then toasted "Published 0 file(s)" as if it had worked.
         if (res.failed > 0) failed += res.failed;
+        if (res.manifestStale) staleManifest = true;
         remaining = res.remaining;
         if (res.complete || res.remaining === 0) break;
         if (res.published.length === 0) break;
@@ -938,13 +966,16 @@ export function useContentActions({
       // folder is only partly published, and the manifest reflects only the
       // runs that did complete. Say so instead of reporting a clean success.
       const truncated = remaining > 0 && failed === 0;
-      haptic(failed > 0 || truncated ? "warning" : "success");
+      haptic(failed > 0 || truncated || staleManifest ? "warning" : "success");
       toast({
         title: truncated
           ? t("admin.studio.publishStagedTruncated", { n: String(published), left: String(remaining) })
           : t("admin.toast.publishedStaged", { n: String(published) }),
-        description: failed > 0 ? t("admin.studio.publishStagedPartial", { n: String(failed) }) : undefined,
-        variant: failed > 0 || truncated ? "destructive" : "default",
+        description: [
+          failed > 0 ? t("admin.studio.publishStagedPartial", { n: String(failed) }) : null,
+          staleManifest ? t("admin.studio.manifestStaleWarning") : null,
+        ].filter(Boolean).join("\n") || undefined,
+        variant: failed > 0 || truncated || staleManifest ? "destructive" : "default",
       });
       // One local invalidation, not one rebuild per staged key. This used to
       // be `keys.forEach(k => autoRebuildForCategory(k))`, which issued a

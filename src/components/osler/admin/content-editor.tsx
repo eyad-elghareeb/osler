@@ -50,7 +50,7 @@ import { useAdminSettings } from "@/components/osler/admin/admin-settings-contex
 import { useAdminIdentity } from "@/components/osler/admin/admin-context";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
-import { LoadingState } from "@/components/osler/ui-primitives";
+import { LoadingState, SegmentedControl } from "@/components/osler/ui-primitives";
 import { LoadFailedState } from "@/components/osler/admin/load-failed-state";
 import { clearSidecarCache } from "@/lib/osler/articles";
 import { clearContentCache } from "@/lib/osler/content";
@@ -805,7 +805,7 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
     <div className="flex h-full flex-col">
       {/* Top bar */}
       <div className="flex h-11 shrink-0 items-center gap-1.5 border-b border-border bg-card/60 px-3 sm:px-4 backdrop-blur-md safe-pt">
-        <Button variant="ghost" size="iconXs" onClick={() => {
+        <Button variant="ghost" size="iconXs" aria-label={t("common.back")} title={t("common.back")} onClick={() => {
           if (dirty) {
             // Defer the navigation to the confirmation modal so the user
             // can still change their mind after seeing the prompt.
@@ -900,6 +900,8 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
               size="iconXs"
               className="text-destructive hover:text-destructive"
               onClick={() => setDeleteOpen(true)}
+              aria-label={t("admin.content.delete")}
+              title={t("admin.content.delete")}
             >
               <Trash2 className="size-3.5" />
             </Button>
@@ -954,8 +956,8 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
         <div className={cn(
           "border-b px-4 py-2 text-sm flex items-center gap-2",
           validationErrors.length === 0
-            ? "border-success/30 bg-success/10 text-success"
-            : "border-warning/30 bg-warning/10 text-warning"
+            ? "border-success/30 bg-success-soft text-success"
+            : "border-warning/30 bg-warning-soft text-warning"
         )}>
           {validationErrors.length === 0 ? (
             <><ShieldCheck className="size-4" /> {t("admin.content.validDesc")}</>
@@ -981,28 +983,26 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
           redundant) */}
       {!isLibrary && (
         <div className="flex items-center gap-2 border-b border-border px-3 sm:px-4 py-1.5 bg-muted/20">
-          <ModeButton
-            active={mode === "form"}
-            onClick={() => {
-              // Parse the latest text right now so the structured editors
-              // never render a stale snapshot of a large debounced body.
-              forceParseNow();
-              setMode("form");
+          <SegmentedControl
+            value={mode}
+            onChange={(v) => {
+              if (v === "form") {
+                // Parse the latest text right now so the structured editors
+                // never render a stale snapshot of a large debounced body.
+                forceParseNow();
+                setMode("form");
+              } else {
+                // Sync any pending debounced form edit into the body state so
+                // the code textarea shows the latest text.
+                flushFormBody();
+                setMode("code");
+              }
             }}
-            icon={FormInput}
-            label={t("admin.content.editor.form")}
-            disabled={!!parseError && !parseState.parsing}
-          />
-          <ModeButton
-            active={mode === "code"}
-            onClick={() => {
-              // Sync any pending debounced form edit into the body state so
-              // the code textarea shows the latest text.
-              flushFormBody();
-              setMode("code");
-            }}
-            icon={Code2}
-            label={t("admin.content.editor.code")}
+            label={t("admin.content.editor.mode")}
+            options={[
+              { value: "form", label: t("admin.content.editor.form"), icon: FormInput, disabled: !!parseError && !parseState.parsing },
+              { value: "code", label: t("admin.content.editor.code"), icon: Code2 },
+            ]}
           />
 
           <div className="ms-auto flex items-center gap-2 text-xs text-muted-foreground">
@@ -1200,7 +1200,7 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
               onClick={deleteContent}
               className="bg-destructive text-white hover:bg-destructive/90"
             >
-              {t("admin.content.delete")}
+              {t("admin.content.deleteButton", { title: obj?.title ?? t("admin.content.untitled") })}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -1291,37 +1291,6 @@ function sidecarKeyForR2Key(r2Key: string): string {
   const base = slash >= 0 ? r2Key.slice(slash + 1) : r2Key;
   const dot = base.lastIndexOf(".");
   return `${dir}${dot > 0 ? base.slice(0, dot) : base}.meta.json`;
-}
-
-function ModeButton({
-  active,
-  onClick,
-  icon: Icon,
-  label,
-  disabled,
-}: {
-  active: boolean;
-  onClick: () => void;
-  icon: React.ElementType;
-  label: string;
-  disabled?: boolean;
-}) {
-  return (
-    <button
-      onClick={onClick}
-      disabled={disabled}
-      className={cn(
-        "flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition-colors",
-        active
-          ? "bg-primary/10 text-primary border border-primary/30"
-          : "text-muted-foreground hover:text-foreground hover:bg-muted/60 border border-transparent",
-        disabled && "opacity-40 cursor-not-allowed",
-      )}
-    >
-      <Icon className="size-3.5" />
-      {label}
-    </button>
-  );
 }
 
 function isFormSupported(contentType: ContentType, parsed: any): boolean {

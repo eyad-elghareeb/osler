@@ -149,7 +149,7 @@ export function MoveContentDialog({
 
           {/* Category Selector */}
           <div className="space-y-1.5">
-            <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            <label htmlFor="move-category" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               {t("admin.studio.categoryLibrary")}
             </label>
             {/* A folder cannot change category: r2-rename-prefix rejects the
@@ -162,7 +162,7 @@ export function MoveContentDialog({
               onValueChange={(val) => { setSelectedCategory(val); setSubfolderPath(""); }}
               disabled={onlyFolders}
             >
-              <SelectTrigger className="h-8 text-xs">
+              <SelectTrigger id="move-category" className="h-8 text-xs">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -237,12 +237,13 @@ export function MoveContentDialog({
 
           {/* Destination Path Input */}
           <div className="space-y-1.5 min-w-0">
-            <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            <label htmlFor="move-subfolder" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               {t("admin.studio.move.destinationFolder")}
             </label>
             <div className="flex items-center gap-1 min-w-0 overflow-hidden rounded-md border border-border bg-background px-2 py-1 font-mono text-xs text-muted-foreground">
               <span className="shrink-0 text-primary font-semibold">{selectedCategory}/</span>
               <Input
+                id="move-subfolder"
                 value={subfolderPath}
                 onChange={(e) => setSubfolderPath(e.target.value)}
                 placeholder="e.g. cardiology/acute-coronary"

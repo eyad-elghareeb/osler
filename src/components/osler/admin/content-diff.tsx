@@ -205,19 +205,25 @@ export function ContentDiff({ id }: ContentDiffProps) {
 
 function DiffColumn({ lines, side }: { lines: { line: string; changed: boolean }[]; side: "left" | "right" }) {
   return (
-    <pre className="text-[12px] font-mono leading-5 p-4 h-full">
+    <div className="font-mono text-[12px] leading-5 p-4 h-full" role="list" aria-label={side}>
       {lines.map((l, i) => (
         <div
           key={i}
+          role="listitem"
+          aria-label={l.changed ? (side === "left" ? "removed" : "added") : undefined}
           className={cn(
-            "px-1",
+            "px-1 flex gap-1.5",
             l.changed && side === "left"  && "bg-destructive/15 text-destructive",
             l.changed && side === "right" && "bg-success/15 text-success",
           )}
         >
-          {l.line || " "}
+          {/* Text marker as well as color: status is not conveyed by hue alone. */}
+          <span aria-hidden className="w-3 shrink-0 select-none opacity-70">
+            {l.changed ? (side === "left" ? "−" : "+") : ""}
+          </span>
+          <span className="min-w-0 flex-1 whitespace-pre-wrap break-all">{l.line || " "}</span>
         </div>
       ))}
-    </pre>
+    </div>
   );
 }

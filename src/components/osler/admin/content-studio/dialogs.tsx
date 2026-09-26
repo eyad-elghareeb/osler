@@ -26,6 +26,7 @@ import {
   Pencil,
   Trash2,
   Loader2,
+  X,
 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
@@ -312,7 +313,8 @@ export function CreateContentDialog({
         <DialogFooter>
           <Button variant="outline" size="sm" onClick={onClose}>{t("common.cancel")}</Button>
           <Button size="sm" onClick={create} disabled={busy || !title.trim()}>
-            {busy ? t("common.loading") : t("admin.content.create")}
+            {busy && <Loader2 className="me-1.5 size-3.5 animate-spin" />}
+            {busy ? t("admin.content.creating") : t("admin.content.create")}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -454,13 +456,16 @@ export function UploadDialog({
                     <span className="flex-1 truncate font-mono">
                       {destinationLabel}{d.relativePath ?? d.file.name}
                     </span>
-                    <button
+                    <Button
+                      size="iconSm"
+                      variant="ghost"
                       onClick={() => setDropped((prev) => prev.filter((_, idx) => idx !== i))}
-                      className="text-muted-foreground hover:text-destructive text-sm leading-none px-1"
+                      className="shrink-0 text-muted-foreground hover:text-destructive"
                       aria-label={t("common.remove")}
+                      title={t("common.remove")}
                     >
-                      ×
-                    </button>
+                      <X className="size-3.5" />
+                    </Button>
                   </div>
                 ))}
               </div>

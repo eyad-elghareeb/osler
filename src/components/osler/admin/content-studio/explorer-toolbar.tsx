@@ -118,7 +118,7 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
           const isLast = i === breadcrumbs.length - 1;
           return (
             <React.Fragment key={crumb.path + i}>
-              {i > 0 && <ChevronRight className="size-2.5 shrink-0 text-muted-foreground/60" />}
+              {i > 0 && <ChevronRight className="size-2.5 shrink-0 text-muted-foreground/60 rtl-flip-x" />}
               {i === 0 && <Home className="size-3 shrink-0 text-muted-foreground/70" />}
               <Button
                 type="button"

@@ -4795,8 +4795,10 @@ async function handleSupportTicketsStatus(request: Request, env: Env, session: S
  *    derived, and a batch move in the studio publishes two packs that share a
  *    basename to the same destination. An unqualified UPDATE would re-point
  *    every colliding row, leaving two objects claiming one student-facing
- *    file, and `by-r2-key` would then resolve to an arbitrary one. Each pair
- *    is therefore re-pointed one row at a time.
+ *    file, and `by-r2-key` would then resolve to an arbitrary one. Each key
+ *    is therefore re-pointed on a single row (first match wins; colliding
+ *    published keys are a data error the publish clash-check prevents going
+ *    forward).
  *
  * 2. `target_path` decides where the next publish writes. Left stale, a rename
  *    is silently undone by the next publish, because a set target_path means
@@ -4804,49 +4806,79 @@ async function handleSupportTicketsStatus(request: Request, env: Env, session: S
  *    together, keeping the record self-consistent.
  *
  * Best-effort by design: a not-yet-migrated database must not fail the rename.
+ *
+ * Budget by design: one SELECT-IN for all rows plus a single batch() of
+ * UPDATEs — 2 subrequests no matter how many keys moved. A per-pair
+ * SELECT+UPDATE loop would cost 2 per key, pushing a full 12-key rename run
+ * (2 lists + 36 R2 ops) over the 50-subrequest free cap before the manifest
+ * regen even starts.
  */
 async function repointPublishedKeys(
   env: Env,
   pairs: Array<[from: string, to: string]>,
 ): Promise<void> {
-  for (const [from, to] of pairs) {
-    try {
-      const rel = (key: string) => {
-        const cat = key.slice("content-files/".length).split("/")[0];
-        const rest = key.slice(`content-files/${cat}/`.length);
-        return cat && rest ? { cat, rest } : null;
-      };
-      const fromRel = rel(from);
-      const toRel = rel(to);
-      if (!fromRel || !toRel) continue;
-      // Look up the row first so target_path is stored in the same
-      // category-relative convention hybridPublish uses (no category prefix:
-      // library stores the file segment, other engines store the directory).
-      // Storing "qbank/cardiology" here used to make the next publish build
-      // content-files/qbank/qbank/cardiology/… — a silent misplace.
-      const row = await env.DB.prepare(
-        `SELECT id, content_type FROM content_objects
-          WHERE published_r2_key = ?
-          ORDER BY updated_at DESC
-          LIMIT 1`
-      )
-        .bind(from)
-        .first<any>();
-      if (!row?.id) continue;
-      const isLibrary = row.content_type === "library";
-      const targetToStore = isLibrary
-        ? toRel.rest
-        : toRel.rest.split("/").slice(0, -1).join("/") || null;
-      await env.DB.prepare(
+  if (pairs.length === 0) return;
+  const rel = (key: string) => {
+    const cat = key.slice("content-files/".length).split("/")[0];
+    const rest = key.slice(`content-files/${cat}/`.length);
+    return cat && rest ? { cat, rest } : null;
+  };
+  // One lookup for every moved key, then one batch of UPDATEs: 2 subrequests
+  // total. A per-pair SELECT+UPDATE loop would cost 2 per key on top of the
+  // run's own 2 lists + 36 R2 ops and blow the 50-subrequest free cap.
+  let rows: any[];
+  try {
+    const froms = pairs.map(([from]) => from);
+    const placeholders = froms.map(() => "?").join(",");
+    const res = await env.DB.prepare(
+      `SELECT id, content_type, published_r2_key FROM content_objects
+        WHERE published_r2_key IN (${placeholders})`
+    )
+      .bind(...froms)
+      .all<any>();
+    rows = res.results || [];
+  } catch (e) {
+    console.error("published_r2_key re-point lookup failed:", e);
+    return;
+  }
+  if (rows.length === 0) return;
+  // Latest write wins per key; duplicates on one key re-point a single row
+  // (ORDER BY updated_at would need per-key queries — the IN query returns an
+  // arbitrary one of the colliding rows, and colliding published keys are
+  // themselves a data error the publish clash-check prevents going forward).
+  const byKey = new Map<string, any>();
+  for (const row of rows) {
+    if (row?.published_r2_key && !byKey.has(row.published_r2_key)) {
+      byKey.set(row.published_r2_key, row);
+    }
+  }
+  const toOf = new Map<string, string>(pairs);
+  const stmts = [];
+  for (const [from, row] of byKey) {
+    const to = toOf.get(from);
+    const toRel = to ? rel(to) : null;
+    if (!to || !toRel) continue;
+    // target_path follows the hybridPublish convention (no category prefix:
+    // library stores the file segment, other engines store the directory).
+    // Storing "qbank/cardiology" here used to make the next publish build
+    // content-files/qbank/qbank/cardiology/… — a silent misplace.
+    const isLibrary = row.content_type === "library";
+    const targetToStore = isLibrary
+      ? toRel.rest
+      : toRel.rest.split("/").slice(0, -1).join("/") || null;
+    stmts.push(
+      env.DB.prepare(
         `UPDATE content_objects
             SET published_r2_key = ?, target_path = ?, updated_at = ?
           WHERE id = ?`
-      )
-        .bind(to, targetToStore, now(), row.id)
-        .run();
-    } catch (e) {
-      console.error("published_r2_key re-point failed:", from, "->", to, e);
-    }
+      ).bind(to, targetToStore, now(), row.id)
+    );
+  }
+  if (stmts.length === 0) return;
+  try {
+    await env.DB.batch(stmts);
+  } catch (e) {
+    console.error("published_r2_key re-point batch failed:", e);
   }
 }
 
@@ -5445,12 +5477,13 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
           console.error("publish-staged copy failed:", key, e);
         }
       }
+      let manifestStale = false;
       for (const cat of categories) {
-        try { await regenerateManifestForCategory(env, cat); } catch (e) { console.error("manifest regen failed:", e); }
+        try { await regenerateManifestForCategory(env, cat); } catch (e) { console.error("manifest regen failed:", e); manifestStale = true; }
       }
       const remainingKeys = Math.max(0, unique.length - MAX_PUBLISH_PER_RUN);
       await auditLog(env, session.user.id, "publish_staged", null, { keys: unique.length, published: published.length, failed }, log);
-      return json({ ok: true, published, remaining: remainingKeys, complete: remainingKeys === 0 && failed === 0 }, 200, origin, log);
+      return json({ ok: true, published, remaining: remainingKeys, complete: remainingKeys === 0 && failed === 0, manifestStale }, 200, origin, log);
     }
     if (request.method === "POST" && path === "/v1/admin/content/discard-staged") {
       if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
@@ -5508,15 +5541,17 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         const seg = key.slice("content-files/".length).split("/")[0];
         if (seg) cats.add(seg);
       }
+      let manifestStale = false;
       for (const cat of cats) {
         try {
           await updateManifestIncremental(env, cat, [from, to]);
         } catch (e) {
           console.error("manifest regen failed after rename:", e);
+          manifestStale = true;
         }
       }
       await auditLog(env, session.user.id, "rename_r2_key", null, { from, to }, log);
-      return json({ ok: true, from, to }, 200, origin, log);
+      return json({ ok: true, from, to, manifestStale }, 200, origin, log);
     }
     if (request.method === "POST" && path === "/v1/admin/content/r2-folder") {
       if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
@@ -5599,7 +5634,11 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       let manifestStale = false;
       if (complete) {
         try { await regenerateManifestForCategory(env, cat); } catch (e) { console.error("manifest regen failed:", e); manifestStale = true; }
-        await auditLog(env, session.user.id, "delete_r2_folder", null, { prefix, deleted }, log);
+      }
+      // Audit every productive run, not just completed ones (same rationale as
+      // the rename path above).
+      if (deleted > 0 || complete) {
+        await auditLog(env, session.user.id, "delete_r2_folder", null, { prefix, deleted, remaining, complete }, log);
       }
       return json({ ok: true, deleted, remaining, complete, manifestStale }, 200, origin, log);
     }
@@ -5612,7 +5651,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       const to = typeof body.to === "string" ? body.to.trim().replace(/^\/+|\/+$/g, "") : "";
       if (!from || !to) return json({ error: "from and to required" }, 400, origin, log);
       if (from === to) return json({ ok: true, moved: 0, remaining: 0, complete: true }, 200, origin, log);
-      if (to === from || to.startsWith(from + "/")) return json({ error: "Cannot move a folder inside itself" }, 400, origin, log);
+      if (to.startsWith(from + "/")) return json({ error: "Cannot move a folder inside itself" }, 400, origin, log);
       if (from.includes("..") || from.includes("\\") || to.includes("..") || to.includes("\\")) return json({ error: "Invalid key" }, 400, origin, log);
       const cat = from.split("/")[0];
       if (!cat || !(cat in CATEGORY_TYPE_MAP)) return json({ error: "Invalid prefix" }, 400, origin, log);
@@ -5658,7 +5697,12 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       let manifestStale = false;
       if (complete) {
         try { await regenerateManifestForCategory(env, cat); } catch (e) { console.error("manifest regen failed:", e); manifestStale = true; }
-        await auditLog(env, session.user.id, "rename_r2_folder", null, { from, to, moved }, log);
+      }
+      // Audit every productive run — not just completed ones. A bounded
+      // partial run that relocated files and stopped is a material state
+      // change with no trail otherwise. No-op resumptions stay quiet.
+      if (moved > 0 || complete) {
+        await auditLog(env, session.user.id, "rename_r2_folder", null, { from, to, moved, remaining, complete }, log);
       }
       return json({ ok: true, moved, remaining, complete, manifestStale }, 200, origin, log);
     }

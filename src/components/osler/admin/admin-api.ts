@@ -413,7 +413,7 @@ export const adminApi = {
    *  see them, then rebuild manifests for the affected categories. The worker
    *  bounds each run (free-plan subrequest cap) and reports the remainder —
    *  loop until `complete` for large staged folders. */
-  publishStaged:   (keys: string[])            => req<{ ok: boolean; published: string[]; remaining: number; complete: boolean; failed: number }>("/v1/admin/content/publish-staged", "POST", { keys }),
+  publishStaged:   (keys: string[])            => req<{ ok: boolean; published: string[]; remaining: number; complete: boolean; failed: number; manifestStale?: boolean }>("/v1/admin/content/publish-staged", "POST", { keys }),
   /** Delete staged keys (content-staging/) without publishing them. Bounded
    *  per run — loop until `complete`. */
   discardStaged:   (keys: string[])            => req<{ ok: boolean; deleted: number; remaining: number; complete: boolean }>("/v1/admin/content/discard-staged", "POST", { keys }),
@@ -426,7 +426,7 @@ export const adminApi = {
    *  decoded to corrupt text). Admin only. */
   getR2Binary:     (key: string)                 => reqBinary(`/v1/admin/content/r2-content?key=${encodeURIComponent(key)}&raw=1`),
   /** Rename (move) an R2 key inside content-files/. */
-  renameR2Key:     (from: string, to: string)    => req<{ ok: boolean; from: string; to: string }>("/v1/admin/content/r2-rename", "POST", { from, to }),
+  renameR2Key:     (from: string, to: string)    => req<{ ok: boolean; from: string; to: string; manifestStale?: boolean }>("/v1/admin/content/r2-rename", "POST", { from, to }),
   /** Recursively move every key under a content-files/ (and content-staging/)
    *  prefix to a new path (same category), then regenerate the manifest.
    *  `from`/`to` are the folder prefix without the keyspace, e.g.
@@ -542,7 +542,7 @@ export const adminApi = {
   },
 
   /** Trigger batch backfill of raw files in content-files/ to managed content_objects. */
-  backfillContent: () => req<{ ok: boolean; backfilled: number; existing: number; total: number; errors: string[]; complete: boolean }>("/v1/admin/content/backfill", "POST"),
+  backfillContent: () => req<{ ok: boolean; backfilled: number; existing: number; total: number; errors: string[]; complete: boolean; remaining: number }>("/v1/admin/content/backfill", "POST"),
 
   // Review (admin only)
   pendingQueue:    ()                            => req<{ items: ContentObject[] }>("/v1/admin/content/pending"),

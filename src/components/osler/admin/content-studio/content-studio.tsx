@@ -37,13 +37,14 @@ import {
   ResizablePanelGroup,
 } from "@/components/ui/resizable";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import {
   adminApi,
   type ContentObject,
   type AdminCapabilities,
 } from "@/components/osler/admin/admin-api";
-import { EmptyState, LoadingState } from "@/components/osler/ui-primitives";
+import { EmptyState } from "@/components/osler/ui-primitives";
 import { loadCategoryTree } from "@/lib/osler/content";
 
 import type { ContentTreeNode } from "@/components/osler/admin/content-tree-pane";
@@ -763,6 +764,12 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
         icon={AlertCircle}
         title={t("admin.content.noR2")}
         description={t("admin.content.noR2Desc")}
+        actions={
+          <Button size="sm" variant="outline" onClick={() => void loadUnified()} disabled={unifiedLoading}>
+            {unifiedLoading ? <Loader2 className="me-1.5 size-3.5 animate-spin" /> : <RefreshCw className="me-1.5 size-3.5" />}
+            {t("admin.studio.refresh")}
+          </Button>
+        }
       />
     );
   }
@@ -863,10 +870,12 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
         <ResizablePanel id="explorer" order={2} minSize={30} className="flex min-h-0 flex-col">
           <section className="flex h-full min-h-0 flex-col">
             <div className="relative flex-1 min-h-0 overflow-hidden">
-              {unifiedLoading ? (
-                <LoadingState label={t("common.loading")} className="h-full" />
-              ) : (
-                <FileExplorer
+              {/* The explorer stays mounted across reloads so the last tree
+                  stays visible under the refresh overlay. Swapping the whole
+                  pane for a spinner blanked the tree on every reload, and the
+                  FileExplorer's own loading overlay was unreachable dead code
+                  as long as this branch unmounted it. */}
+              <FileExplorer
                   items={filteredItems}
                   treeRoots={treeViewRoots}
                   query={search}
@@ -882,11 +891,10 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
                   uploadJob={uploadJob}
                   contextActions={contextActions}
                 />
-              )}
             </div>
 
             {/* Status bar */}
-            <div className="flex shrink-0 items-center gap-2 border-t border-border bg-card px-2 sm:px-3 py-1 text-[11px] text-muted-foreground">
+            <div className="flex shrink-0 items-center gap-2 border-t border-border bg-card px-2 sm:px-3 py-1.5 text-xs text-muted-foreground">
               <span>{t("admin.studio.statusBar.items", { n: String(filteredItems.length) })}</span>
               {selectedIds.size > 0 && (
                 <>

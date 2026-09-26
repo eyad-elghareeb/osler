@@ -24,7 +24,7 @@ import { Progress } from "@/components/ui/progress";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
 import type { CloudflareLimitsData, CloudflareLimitMetric } from "@/components/osler/admin/admin-api";
-import { LoadingState } from "@/components/osler/ui-primitives";
+import { EmptyState, LoadingState } from "@/components/osler/ui-primitives";
 
 interface AnalyticsCloudflareLimitsProps {
   data: CloudflareLimitsData | null;
@@ -57,21 +57,21 @@ function getStatusColor(status: CloudflareLimitMetric["status"]): {
     case "exceeded":
       return {
         text: "text-destructive",
-        badge: "bg-destructive/15 text-destructive border-destructive/30",
+        badge: "bg-destructive-soft text-destructive border-destructive/30",
         progress: "bg-destructive",
         icon: "text-destructive",
       };
     case "critical":
       return {
         text: "text-destructive",
-        badge: "bg-destructive/15 text-destructive border-destructive/30",
+        badge: "bg-destructive-soft text-destructive border-destructive/30",
         progress: "bg-destructive",
         icon: "text-destructive",
       };
     case "warning":
       return {
         text: "text-warning",
-        badge: "bg-warning/15 text-warning border-warning/30",
+        badge: "bg-warning-soft text-warning border-warning/30",
         progress: "bg-warning",
         icon: "text-warning",
       };
@@ -79,7 +79,7 @@ function getStatusColor(status: CloudflareLimitMetric["status"]): {
     default:
       return {
         text: "text-success",
-        badge: "bg-success/15 text-success border-success/30",
+        badge: "bg-success-soft text-success border-success/30",
         progress: "bg-success",
         icon: "text-success",
       };
@@ -114,9 +114,11 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
 
   if (!data) {
     return (
-      <div className="py-8 text-center text-sm text-muted-foreground">
-        {t("admin.analytics.noData")}
-      </div>
+      <EmptyState
+        icon={Cloud}
+        title={t("admin.analytics.noData")}
+        description={t("admin.analytics.cf.noDataHint")}
+      />
     );
   }
 
@@ -167,8 +169,8 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
                 variant="outline"
                 className={cn("text-xs font-medium border", getStatusColor(data.status).badge)}
               >
-                {data.status === "healthy" && <CheckCircle2 className="size-3 mr-1" />}
-                {data.status !== "healthy" && <AlertTriangle className="size-3 mr-1" />}
+                {data.status === "healthy" && <CheckCircle2 className="size-3 me-1" />}
+                {data.status !== "healthy" && <AlertTriangle className="size-3 me-1" />}
                 {t(`admin.analytics.cf.status.${data.status}`)}
               </Badge>
               <Badge
@@ -187,7 +189,7 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
                       : "bg-muted/60 text-muted-foreground border-border",
                 )}
               >
-                {connected ? <Activity className="size-3 mr-1" /> : <Unplug className="size-3 mr-1" />}
+                {connected ? <Activity className="size-3 me-1" /> : <Unplug className="size-3 me-1" />}
                 {t(connected ? "admin.analytics.cf.source.live" : "admin.analytics.cf.source.estimated")}
               </Badge>
             </div>
@@ -209,7 +211,7 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
           at "Estimated" after doing everything the steps said had no way to
           tell a typo from a missing scope. */}
       {!connected && !connectBannerDismissed && (
-        <div className="flex items-start gap-3 p-4 rounded-xl bg-info/10 border border-info/30 text-foreground">
+        <div className="flex items-start gap-3 p-4 rounded-xl bg-info-soft border border-info/30 text-foreground">
           <Unplug className="size-5 text-info shrink-0 mt-0.5" />
           <div className="text-xs leading-relaxed min-w-0 flex-1">
             <h3 className="font-semibold text-sm text-info mb-0.5">
@@ -257,7 +259,7 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
 
       {/* Warning Banner if approaching limits */}
       {isApproachingLimits && (
-        <div className="flex items-start gap-3 p-4 rounded-xl bg-warning/10 border border-warning/30 text-foreground">
+        <div className="flex items-start gap-3 p-4 rounded-xl bg-warning-soft border border-warning/30 text-foreground">
           <AlertTriangle className="size-5 text-warning shrink-0 mt-0.5" />
           <div className="text-xs leading-relaxed">
             <h3 className="font-semibold text-sm text-warning mb-0.5">
@@ -419,11 +421,11 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
             <table className="w-full min-w-[600px] text-xs">
               <thead className="bg-muted/50 text-muted-foreground sticky top-0 border-b border-border">
                 <tr>
-                  <th className="py-2 px-3 text-left font-medium">{t("admin.analytics.cf.col.table")}</th>
-                  <th className="py-2 px-3 text-left font-medium">{t("admin.analytics.cf.col.shard")}</th>
-                  <th className="py-2 px-3 text-right font-medium">{t("admin.analytics.cf.col.rows")}</th>
-                  <th className="py-2 px-3 text-right font-medium">{t("admin.analytics.cf.col.size")}</th>
-                  <th className="py-2 px-3 text-right font-medium">{t("admin.analytics.cf.col.retention")}</th>
+                  <th className="py-2 px-3 text-start font-medium">{t("admin.analytics.cf.col.table")}</th>
+                  <th className="py-2 px-3 text-start font-medium">{t("admin.analytics.cf.col.shard")}</th>
+                  <th className="py-2 px-3 text-end font-medium">{t("admin.analytics.cf.col.rows")}</th>
+                  <th className="py-2 px-3 text-end font-medium">{t("admin.analytics.cf.col.size")}</th>
+                  <th className="py-2 px-3 text-end font-medium">{t("admin.analytics.cf.col.retention")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -431,9 +433,9 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
                   <tr key={tbl.table} className="hover:bg-muted/30">
                     <td className="py-1.5 px-3 font-mono text-[11px] text-foreground">{tbl.table}</td>
                     <td className="py-1.5 px-3 font-mono text-[11px] text-muted-foreground">{tbl.shard ?? "core"}</td>
-                    <td className="py-1.5 px-3 text-right tabular-nums text-muted-foreground">{tbl.rowCount.toLocaleString()}</td>
-                    <td className="py-1.5 px-3 text-right tabular-nums text-muted-foreground">{formatBytes(tbl.estimatedBytes)}</td>
-                    <td className="py-1.5 px-3 text-right text-[11px] text-muted-foreground">{tbl.retention}</td>
+                    <td className="py-1.5 px-3 text-end tabular-nums text-muted-foreground">{tbl.rowCount.toLocaleString()}</td>
+                    <td className="py-1.5 px-3 text-end tabular-nums text-muted-foreground">{formatBytes(tbl.estimatedBytes)}</td>
+                    <td className="py-1.5 px-3 text-end text-[11px] text-muted-foreground">{tbl.retention}</td>
                   </tr>
                 ))}
               </tbody>
@@ -449,13 +451,14 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
                   {t("admin.analytics.cf.d1StorageDesc")}
                 </span>
               </div>
-              <table className="w-full text-xs">
+              <div className="overflow-x-auto osler-scroll-x rounded-lg border border-border">
+              <table className="w-full min-w-[460px] text-xs">
                 <thead className="bg-muted/50 text-muted-foreground border-b border-border">
                   <tr>
-                    <th className="py-1.5 px-3 text-left font-medium">{t("admin.analytics.cf.col.database")}</th>
-                    <th className="py-1.5 px-3 text-left font-medium">{t("admin.analytics.cf.col.role")}</th>
-                    <th className="py-1.5 px-3 text-right font-medium">{t("admin.analytics.cf.col.size")}</th>
-                    <th className="py-1.5 px-3 text-right font-medium w-[32%]">{t("admin.analytics.cf.col.usage")}</th>
+                    <th className="py-1.5 px-3 text-start font-medium">{t("admin.analytics.cf.col.database")}</th>
+                    <th className="py-1.5 px-3 text-start font-medium">{t("admin.analytics.cf.col.role")}</th>
+                    <th className="py-1.5 px-3 text-end font-medium">{t("admin.analytics.cf.col.size")}</th>
+                    <th className="py-1.5 px-3 text-end font-medium w-[32%]">{t("admin.analytics.cf.col.usage")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
@@ -467,7 +470,7 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
                       <tr key={db.name} className="hover:bg-muted/30">
                         <td className="py-1.5 px-3 font-mono text-[11px] text-foreground">{db.name}</td>
                         <td className="py-1.5 px-3 font-mono text-[11px] text-muted-foreground">{db.role}</td>
-                        <td className="py-1.5 px-3 text-right tabular-nums text-muted-foreground">{formatBytes(db.bytes)}</td>
+                        <td className="py-1.5 px-3 text-end tabular-nums text-muted-foreground">{formatBytes(db.bytes)}</td>
                         <td className="py-1.5 px-3">
                           <div className="flex items-center gap-2">
                             <div className="h-1.5 flex-1 rounded-full bg-muted overflow-hidden">
@@ -484,6 +487,7 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
                   })}
                 </tbody>
               </table>
+              </div>
             </div>
           ) : null}
         </div>
@@ -500,9 +504,9 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
             <table className="w-full min-w-[460px] text-xs">
               <thead className="bg-muted/50 text-muted-foreground sticky top-0 border-b border-border">
                 <tr>
-                  <th className="py-2 px-3 text-left font-medium">{t("admin.analytics.cf.col.defense")}</th>
-                  <th className="py-2 px-3 text-left font-medium">{t("admin.analytics.cf.col.threshold")}</th>
-                  <th className="py-2 px-3 text-right font-medium">{t("admin.analytics.cf.col.protects")}</th>
+                  <th className="py-2 px-3 text-start font-medium">{t("admin.analytics.cf.col.defense")}</th>
+                  <th className="py-2 px-3 text-start font-medium">{t("admin.analytics.cf.col.threshold")}</th>
+                  <th className="py-2 px-3 text-end font-medium">{t("admin.analytics.cf.col.protects")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -513,7 +517,7 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
                       {sec.name}
                     </td>
                     <td className="py-2 px-3 font-mono text-[11px] text-muted-foreground">{sec.threshold}</td>
-                    <td className="py-2 px-3 text-right text-[11px] text-muted-foreground">{sec.protectedQuota}</td>
+                    <td className="py-2 px-3 text-end text-[11px] text-muted-foreground">{sec.protectedQuota}</td>
                   </tr>
                 ))}
               </tbody>

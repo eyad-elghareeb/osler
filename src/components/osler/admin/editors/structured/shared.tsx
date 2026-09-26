@@ -3,7 +3,7 @@
 import * as React from "react";
 import dynamic from "next/dynamic";
 import { motion } from "framer-motion";
-import { ChevronUp, ChevronDown, ChevronRight, ChevronsDown, ChevronsUp, Plus, Trash2, ImagePlus, GripVertical, Upload, Eye, Loader2, Copy, CopyPlus, ClipboardPaste, MoreHorizontal } from "lucide-react";
+import { ChevronUp, ChevronDown, ChevronRight, ChevronsDown, ChevronsUp, Plus, Trash2, ImagePlus, GripVertical, Upload, Eye, Loader2, Copy, CopyPlus, ClipboardPaste, MoreHorizontal, X } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
@@ -501,12 +501,12 @@ export function ItemRow({
             title={isCollapsed ? t("admin.structured.expand") : t("admin.structured.collapse")}
             // Feedback lands on pointer-down, not on release: the row already
             // looks handled before the mouse comes back up (Apple-design §1).
-            className="size-5 rounded flex items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground active:bg-primary/15 active:text-primary shrink-0 transition-colors"
+            className="size-7 rounded flex items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground active:bg-primary/15 active:text-primary shrink-0 transition-colors"
           >
             <motion.span
               animate={{ rotate: isCollapsed ? 0 : 90 }}
               transition={MOTION_SPRING.snappy}
-              className="flex items-center"
+              className="flex items-center rtl-flip-x"
             >
               <ChevronRight className="size-3.5" />
             </motion.span>
@@ -957,10 +957,11 @@ export function TagListField({
               <button
                 type="button"
                 onClick={() => onChange(tags.filter((_, idx) => idx !== i))}
-                className="text-primary/70 hover:text-destructive"
+                className="flex size-5 items-center justify-center rounded-full text-primary/70 transition-colors hover:bg-destructive/10 hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                 aria-label={`Remove ${tag}`}
+                title={`Remove ${tag}`}
               >
-                ×
+                <X className="size-3" />
               </button>
             )}
           </span>

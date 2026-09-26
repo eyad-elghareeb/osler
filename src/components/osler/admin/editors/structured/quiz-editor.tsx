@@ -255,14 +255,15 @@ export function ChoicesEditor({
               onClick={() => !readOnly && setCorrect(i)}
               disabled={readOnly}
               className={cn(
-                "size-5 rounded-full border flex items-center justify-center shrink-0 transition-colors",
+                "size-7 rounded-full border flex items-center justify-center shrink-0 transition-colors",
                 correct === i
                   ? "bg-success border-success text-success-foreground"
                   : "border-border text-transparent hover:border-success/50",
               )}
               aria-label={correct === i ? t("admin.structured.correctAnswer") : t("admin.structured.markAsCorrect")}
+              title={correct === i ? t("admin.structured.correctAnswer") : t("admin.structured.markAsCorrect")}
             >
-              {correct === i && <CheckCircle2 className="size-3" />}
+              {correct === i && <CheckCircle2 className="size-3.5" />}
             </button>
             <Input
               value={c}

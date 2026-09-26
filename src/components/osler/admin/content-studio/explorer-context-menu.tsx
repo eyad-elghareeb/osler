@@ -52,10 +52,17 @@ export function ExplorerContextMenu({ node, canManage, actions }: ExplorerContex
   const { t } = useI18n();
   const { toast } = useToast();
 
-  function copyToClipboard(text: string, labelKey = "admin.studio.context.copied") {
+  async function copyToClipboard(text: string, labelKey = "admin.studio.context.copied") {
     haptic("light");
-    navigator.clipboard.writeText(text);
-    toast({ title: t(labelKey as any) });
+    try {
+      await navigator.clipboard.writeText(text);
+      toast({ title: t(labelKey as any) });
+    } catch {
+      // Denied (permissions, insecure context): the old code toasted success
+      // before the write even completed, so a denial read as a success.
+      haptic("error");
+      toast({ title: t("admin.studio.context.copyFailed"), variant: "destructive" });
+    }
   }
 
   // ── Empty area right-click (no node) ─────────────────────────────────

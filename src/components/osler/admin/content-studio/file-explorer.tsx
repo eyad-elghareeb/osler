@@ -495,7 +495,10 @@ function GridTile({
 function ListView({ items, selectedIds, onSelectSingle, onToggle, onSelectRange, onOpenFolder, onOpen, onDropOnFolder }: ItemViewProps) {
   const { t } = useI18n();
   return (
-    <div className="flex-1 overflow-y-auto osler-scroll-y">
+    // Horizontal scroll on narrow screens: the 5-column grid needs ~560px and
+    // used to crush with no affordance below that.
+    <div className="flex-1 overflow-auto osler-scroll-y">
+      <div className="min-w-[560px]">
       {/* Header row */}
       <div className="sticky top-0 z-10 grid grid-cols-[minmax(0,1fr)_100px_70px_100px_100px] items-center gap-2 border-b border-border bg-background/95 px-3 py-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground backdrop-blur">
         <span>{t("admin.studio.columnName")}</span>
@@ -522,6 +525,7 @@ function ListView({ items, selectedIds, onSelectSingle, onToggle, onSelectRange,
             onDropOnFolder={node.kind === "folder" && !isDraftsFolder(node) ? onDropOnFolder : undefined}
           />
         ))}
+      </div>
       </div>
     </div>
   );

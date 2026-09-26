@@ -185,7 +185,7 @@ function TreeRow({ node, depth, expanded, selectedIds, searching, onToggle, onSe
         )}
 
         {isFolder ? (
-          <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground/70 transition-transform", isExpanded && "rotate-90 text-foreground")} />
+          <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground/70 transition-transform rtl-flip-x", isExpanded && "rotate-90 text-foreground")} />
         ) : (
           <span className="w-3.5 shrink-0" />
         )}

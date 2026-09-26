@@ -18,6 +18,7 @@ import dynamic from "next/dynamic";
 import {
   Eye, Pencil, Send, CloudUpload, Copy, Download, Trash2,
   PackagePlus, Sparkles, Repeat2, Layers, FolderOpen, FolderInput, FileText,
+  Clock, Undo2,
 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
@@ -346,12 +347,14 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
             </Button>
           )}
           {node.managed && node.cloudObject?.status === "pending" && (
-            <span className="col-span-2 self-center text-[11px] text-warning">
+            <span role="status" className="col-span-2 flex items-center gap-1.5 self-center text-[11px] text-warning">
+              <Clock className="size-3 shrink-0" aria-hidden />
               {t("admin.studio.pendingNeedsReview")}
             </span>
           )}
           {node.managed && node.cloudObject?.status === "rejected" && (
-            <span className="col-span-2 self-center text-[11px] text-destructive">
+            <span role="status" className="col-span-2 flex items-center gap-1.5 self-center text-[11px] text-destructive">
+              <Undo2 className="size-3 shrink-0" aria-hidden />
               {t("admin.studio.rejectedNeedsResubmit")}
             </span>
           )}
@@ -481,6 +484,9 @@ function R2Preview({ node }: { node: ContentTreeNode }) {
   const { t } = useI18n();
   const [body, setBody] = React.useState<string | null>(null);
   const [truncated, setTruncated] = React.useState(false);
+  // Distinct from "no preview": a failed fetch (network, 403, gone key) must
+  // not render the same copy as genuinely-missing content.
+  const [errored, setErrored] = React.useState(false);
   const [imageUrl, setImageUrl] = React.useState<string | null>(null);
   const [lightboxOpen, setLightboxOpen] = React.useState(false);
   const [loading, setLoading] = React.useState(true);
@@ -493,6 +499,7 @@ function R2Preview({ node }: { node: ContentTreeNode }) {
     if (!node.r2Key) { setLoading(false); return; }
     setLoading(true);
     setTruncated(false);
+    setErrored(false);
     // Clear the previous file's preview so a slow fetch never flashes stale
     // content (the parent remounts per node, this is the backstop).
     setBody(null);
@@ -506,11 +513,11 @@ function R2Preview({ node }: { node: ContentTreeNode }) {
         if (text.length > MAX_PREVIEW_CHARS) { setTruncated(true); return; }
         setBody(text);
       })
-        .catch(() => setBody(null))
+        .catch(() => { setBody(null); setErrored(true); })
         .finally(() => setLoading(false));
     const fetchImage = (p: Promise<Blob>) =>
       p.then((blob) => setImageUrl(URL.createObjectURL(blob)))
-        .catch(() => setImageUrl(null))
+        .catch(() => { setImageUrl(null); setErrored(true); })
         .finally(() => setLoading(false));
     // EPUB archives preview through the real book reader — fetched as a blob
     // so staged (private) keys work and the worker URL is never embedded.
@@ -521,7 +528,7 @@ function R2Preview({ node }: { node: ContentTreeNode }) {
         if (blob.size === 0) { setImageUrl(null); return; }
         setImageUrl(URL.createObjectURL(blob));
       })
-        .catch(() => setImageUrl(null))
+        .catch(() => { setImageUrl(null); setErrored(true); })
         .finally(() => setLoading(false));
 
     if (node.r2Key.startsWith("content-staging/")) {
@@ -564,7 +571,7 @@ function R2Preview({ node }: { node: ContentTreeNode }) {
             />
           ) : (
             <div className="py-6 text-center text-xs text-muted-foreground">
-              {t("admin.content.previewUnavailableR2")}
+              {errored ? t("admin.content.previewFailedR2") : t("admin.content.previewUnavailableR2")}
             </div>
           )}
         </div>
@@ -610,21 +617,25 @@ function R2Preview({ node }: { node: ContentTreeNode }) {
             </button>
           ) : (
             <div className="text-xs text-muted-foreground text-center py-6">
-              {t("admin.content.previewUnavailableR2")}
+              {errored ? t("admin.content.previewFailedR2") : t("admin.content.previewUnavailableR2")}
             </div>
           )}
         </div>
         <div className="shrink-0 border-t border-border px-2.5 py-1 text-xs text-muted-foreground">
           {node.name}{node.size != null ? ` · ${formatBytes(node.size)}` : ""}
         </div>
-        <ImageLightbox
-          open={lightboxOpen}
-          onOpenChange={setLightboxOpen}
-          src={imageUrl ?? ""}
-          alt={node.name}
-          fileName={node.name}
-          sizeBytes={node.size}
-        />
+        {/* Mount only with a real URL: an unconditional mount fires an
+            empty-src fetch while closed. */}
+        {lightboxOpen && imageUrl && (
+          <ImageLightbox
+            open={lightboxOpen}
+            onOpenChange={setLightboxOpen}
+            src={imageUrl}
+            alt={node.name}
+            fileName={node.name}
+            sizeBytes={node.size}
+          />
+        )}
       </div>
     );
   }
@@ -657,7 +668,7 @@ function R2Preview({ node }: { node: ContentTreeNode }) {
           </div>
         ) : body == null ? (
           <div className="text-xs text-muted-foreground text-center py-6">
-            {t("admin.content.previewUnavailableR2")}
+            {errored ? t("admin.content.previewFailedR2") : t("admin.content.previewUnavailableR2")}
           </div>
         ) : (
           <pre className="whitespace-pre-wrap break-words font-mono text-xs text-foreground/90">

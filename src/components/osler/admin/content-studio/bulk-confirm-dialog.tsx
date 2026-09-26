@@ -90,7 +90,7 @@ export function BulkConfirmDialog({
             disabled={busy}
             className="bg-destructive text-white hover:bg-destructive/90"
           >
-            {t("admin.studio.confirm.proceed")}
+            {t(`admin.studio.confirm.proceed.${danger}` as never)}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
