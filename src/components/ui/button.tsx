@@ -14,7 +14,7 @@ const buttonVariants = cva(
           // Premium primary: subtle elevation at rest, refined hover lift.
           "bg-primary text-primary-foreground shadow-e1 hover:bg-primary-hover hover:shadow-e2 active:shadow-e1 active:translate-y-px",
         destructive:
-          "bg-destructive text-white shadow-e1 hover:bg-destructive/90 hover:shadow-e2 active:shadow-e1 active:translate-y-px focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40 dark:bg-destructive/60",
+          "bg-destructive text-destructive-foreground shadow-e1 hover:bg-destructive/90 hover:shadow-e2 active:shadow-e1 active:translate-y-px focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40 dark:bg-destructive/60",
         outline:
           "border border-border-strong bg-background shadow-e1 hover:bg-accent hover:text-accent-foreground hover:border-primary/40 dark:bg-input/30 dark:border-input dark:hover:bg-input/50",
         secondary:

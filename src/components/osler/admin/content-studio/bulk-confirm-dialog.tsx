@@ -88,7 +88,7 @@ export function BulkConfirmDialog({
               onConfirm();
             }}
             disabled={busy}
-            className="bg-destructive text-white hover:bg-destructive/90"
+            className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
           >
             {t(`admin.studio.confirm.proceed.${danger}` as never)}
           </AlertDialogAction>

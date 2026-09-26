@@ -1198,7 +1198,7 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
             <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
             <AlertDialogAction
               onClick={deleteContent}
-              className="bg-destructive text-white hover:bg-destructive/90"
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
               {t("admin.content.deleteButton", { title: obj?.title ?? t("admin.content.untitled") })}
             </AlertDialogAction>
@@ -1270,7 +1270,7 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
                 setDirty(false);
                 router.back();
               }}
-              className="bg-destructive text-white hover:bg-destructive/90"
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
               {t("admin.content.editor.unsavedDiscard")}
             </AlertDialogAction>

@@ -727,7 +727,7 @@ export function ReviewQueue() {
             <AlertDialogAction
               onClick={() => rejectTargets && rejectMany(rejectTargets, rejectReason)}
               disabled={busy}
-              className="bg-destructive text-white hover:bg-destructive/90"
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
               {t("admin.review.confirmReject")}
             </AlertDialogAction>

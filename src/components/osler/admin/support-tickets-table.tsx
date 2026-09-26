@@ -475,7 +475,7 @@ function TicketDetailDialog({ ticket, thread, onClose, onUpdated, onDeleted }: {
               <AlertDialogAction
                 onClick={(e) => { e.preventDefault(); deleteTicket(); }}
                 disabled={deleting}
-                className="bg-destructive text-white hover:bg-destructive/90"
+                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
               >
                 {deleting ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
                 {t("admin.tickets.delete")}
