@@ -286,6 +286,8 @@ const PAIRS = [
    * its icon (that pair is asserted below). Kept out of the table rather than
    * listed-and-failing, so the failure count stays meaningful. */
   ["foreground", "primary/10", AA, "managed badge label on card"],
+  /* "active chip" label, if it were moved to `primary-bright` instead — reported
+   * below, not asserted, and note that it does NOT rescue the case. */
   ["info", "info/10", AA, "staged badge label on card"],
   ["success", "success/10", AA, "status badge label: published"],
   ["warning", "warning/10", AA, "status badge label: pending"],
@@ -301,6 +303,58 @@ const PAIRS = [
 ];
 
 /* ── 5. report ───────────────────────────────────────────────────────── */
+
+/* ── 4b. REPORTED, not asserted ─────────────────────────────────────────
+ * The "active chip" idiom — `bg-primary/10 text-primary` — is used ~60 times
+ * across the app: tabs, segmented controls, view-mode toggles, status badges,
+ * selected rows, onboarding steps. The chip's LABEL is text, so the pair owes
+ * 4.5:1, and it does not clear it. These are printed with their real numbers
+ * and deliberately kept OUT of the failure count, because the only fix that
+ * works in all 16 themes is a product decision rather than a value tweak:
+ *
+ *   - `primary-bright` does NOT rescue it (measured below — still short in
+ *     crimson-ed, midnight and warm-sand), so there is no token swap.
+ *   - moving the label to `foreground` and letting the BORDER carry the colour
+ *     does pass everywhere, but it changes how every active chip reads.
+ *
+ * Fixing this means editing ~60 call sites at once and re-looking at each
+ * surface. It is a decision for the design owner, not a silent refactor, so it
+ * is surfaced here on every run instead of being quietly normalised away. */
+const REPORTED = [
+  ["primary", "primary/5", "active chip label on a 5% tint"],
+  ["primary", "primary/10", "active chip label on a 10% tint (the common case)"],
+  ["primary", "primary/15", "active chip label on a 15% tint"],
+  ["primary-bright", "primary/10", "…if the label moved to primary-bright instead"],
+  ["foreground", "primary/10", "…if the label moved to foreground (passes)"],
+];
+{
+  const byPair = new Map();
+  for (const th of all) {
+    const bg = parse(th.tk["background"]) ?? parse("#000");
+    const card = parse(th.tk["card"]) ?? bg;
+    const resolve = (name) => {
+      const tint = name.match(/^(.+)\/(\d+)$/);
+      if (tint) { const b = resolve(tint[1]); return b ? over({ ...b, alpha: +tint[2] / 100 }, card) : null; }
+      const raw = th.tk[name];
+      if (!raw) return null;
+      const c = raw.startsWith("rel") ? mixToken(raw, bg) : parse(raw);
+      return c && !c.unparsed ? c : null;
+    };
+    for (const [fg, bgn, note] of REPORTED) {
+      const f = resolve(fg), b = resolve(bgn);
+      if (!f || !b) continue;
+      if (!byPair.has(note)) byPair.set(note, []);
+      byPair.get(note).push({ id: th.id, ratio: contrast(over(f, over(b, bg)), b) });
+    }
+  }
+  console.log("\n── REPORTED (not counted as failures) — the active-chip label idiom ──");
+  for (const [note, entries] of byPair) {
+    const bad = entries.filter((e) => e.ratio < AA);
+    if (!bad.length) { console.log(`  ${note}  — all ${entries.length} themes pass`); continue; }
+    console.log(`  ${note}  — ${bad.length} of ${entries.length} below ${AA}:1  [${bad.map((e) => `${e.id} ${fmt(e.ratio)}`).join(", ")}]`);
+  }
+}
+
 const rows = [];
 for (const th of all) {
   const bg = parse(th.tk["background"]) ?? parse("#000");

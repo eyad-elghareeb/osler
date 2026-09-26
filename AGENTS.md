@@ -131,6 +131,7 @@ The Osler design system lives in three places:
 - **Never** use `bg-emerald-500/15`, `border-amber-500/30`, or any palette color with opacity. Use `bg-success-soft`, `border-warning/30`, etc.
 - **Never** write a theme color as a literal — not in a component's `className`, and not in a hand-written `globals.css` rule either. An `oklch(...)` in `.osler-option-correct` or `.library-article .warning` is correct in exactly one of the 16 themes. Read the token.
 - **Never** put a *fill* colour where a *label* goes. `text-primary` on `bg-primary/soft` is illegible in the dark themes (3.4–3.8:1) because a primary is a fill. A badge on a primary tint labels in `text-foreground` and carries the colour in its **icon**, which owes only 3:1. Same for the status badges: the label is the status colour, the fill is that colour's `-soft` tint.
+- **A `<Button>` or `<Badge>` with no `variant` inherits `bg-primary text-primary-foreground`.** tailwind-merge only overrides a background the className names as a *bare* `bg-*` — a `hover:bg-*` is a different modifier and does **not** conflict, so the resting fill survives. Any Button used as a surface (row, tile, chip, listbox option) must pass `variant="ghost"` **and** name its resting background. A filled fill is correct for a CTA, so the check is `npm run audit:button-fills`, not a blanket rule. `shadow-xs` and `shadow-e1` are also different shadows to tailwind-merge — both survive.
 - The `oklch()` values for per-engine accent colors are exported from `ENGINE_META` in `@/lib/osler/content` — always read them from there, never hardcode.
 - Custom themes (`themes.custom[]` in `osler.config.json`) can override `primary`, `background`, `foreground`, `accent`, `border`, `destructive`, `mutedForeground`, and the `success` / `warning` / `info` tokens; `primaryBright`, `primaryHover`, `primarySoft`, `borderStrong` and `chart-1..5` are derived for them (see [Palette completeness](#theming-system)).
 
@@ -542,6 +543,8 @@ Two rules keep the derivations honest:
 
 **After touching the provider or the palette schema, also run `npm run audit:themes`.** `audit:colors` checks the *math* over the palette values; `audit:themes` runs the real `injectCustomThemeStyles` and checks the *emitted stylesheet* — that every palette gets a complete variable set, that nothing is declared twice, that no value can break out of its declaration, and that every derived tint uses relative-color alpha. The two find different bugs: the contrast math cannot see a value the provider silently rejects.
 
+**One known, reported failure — the "active chip" label.** `bg-primary/10 text-primary` is the app's idiom for an active tab, segmented-control option, view-mode toggle, badge or selected row, and it is used ~60 times. The label is text, so the pair owes 4.5:1, and it reads **3.43:1 (dark), 3.51 (crimson-ed), 3.52 (midnight), 4.38 (warm-sand)**; at a 15% tint it drops to 3.26. `npm run audit:colors` prints this on every run under *REPORTED* and deliberately does **not** count it as a failure, because there is no token that fixes it: `primary-bright` is still short (4.31 / 4.16 / 4.38). The only version that clears all 16 themes is moving the label to `foreground` and letting the border carry the colour — which changes how every active chip reads, so it is a decision for the design owner, not a silent refactor. The one place it has already been applied is the Content Studio managed badge.
+
 
 **Theme preview** (Settings → Appearance): each theme variant button now shows a mini app-surface preview instead of flat color dots. The preview renders a scaled-down mock of an app surface (background → card with primary accent dot + muted text line → primary bar + secondary tint + accent), scoped to the theme's CSS class so the CSS variables resolve to the theme's actual values. Reads as "this is what the theme looks like" instead of "these are its colors".
 
@@ -790,6 +793,7 @@ The admin frontend exposes three new views (registered in
 | `npm run audit:config-themes` | Diff the theme palettes in `public/osler.config.json` against `DEFAULT_CONFIG` in `config.ts`, field by field. Run after editing either. |
 | `npm run audit:themes` | Run the real `injectCustomThemeStyles` against every palette and assert the emitted `<style>` is well-formed and complete. `-- --print <theme-id>` dumps one block. Run after touching the provider or the palette schema. |
 | `npm run audit:guard` | Assert `isSafeThemeColor` still rejects CSS-breakout attempts while accepting every legitimate palette value. Run after touching that guard. |
+| `npm run audit:button-fills` | Find `<Button>` / `<Badge>` surfaces that render as a filled brand CTA because their className never names a bare `bg-*`. `--all` lists the whole population including real CTAs. |
 | `npm run generate-manifests` | Regenerate content manifests after adding/removing content |
 
 ## Build Quirks
