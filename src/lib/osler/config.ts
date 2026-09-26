@@ -880,6 +880,44 @@ function mergeConfig(user: unknown): OslerConfig {
 }
 
 /**
+ * Warm the cloud API's socket the moment the API URL becomes known.
+ *
+ * Every page's first Worker call is `GET /v1/content-version`, fired by
+ * `startContentVersionSync` — and that URL is only built once `getConfig()`
+ * resolves, so this is the earliest point at which the origin exists. Without
+ * the hint the first call pays a full DNS + TCP + TLS handshake (2–3 RTTs,
+ * measured 254ms p50 / 12.6s p95 on the live instance) before a single byte of
+ * work happens; with it the handshake overlaps config load and rendering.
+ *
+ * The layout's static resource hints can't cover this: `cloud.apiUrl` lives in
+ * `/osler.config.json`, which a static export has no build-time access to.
+ * `crossorigin` is required, not decorative — the API is called with
+ * `credentials: "omit"` against `Access-Control-Allow-Origin: *`, so an
+ * anonymous connection is the one the browser can actually reuse.
+ */
+function preconnectCloudApi(cfg: OslerConfig): void {
+  if (typeof document === "undefined") return;
+  const apiUrl = cfg.cloud?.enabled ? cfg.cloud.apiUrl : "";
+  if (!apiUrl) return;
+  let origin: string;
+  try {
+    origin = new URL(apiUrl).origin;
+  } catch {
+    return;
+  }
+  const hintId = "osler-preconnect-api";
+  if (document.getElementById(hintId)) return;
+  for (const [rel, crossOrigin] of [["dns-prefetch", false], ["preconnect", true]] as const) {
+    const link = document.createElement("link");
+    link.id = hintId;
+    link.rel = rel;
+    link.href = origin;
+    if (crossOrigin) link.crossOrigin = "anonymous";
+    document.head.appendChild(link);
+  }
+}
+
+/**
  * Load the Osler config. Fetches `/osler.config.json` once, caches the result
  * in-memory. On any failure (fetch error, parse error), returns the default
  * config so the app always boots.
@@ -922,7 +960,12 @@ export async function loadConfig(): Promise<OslerConfig> {
       cached = structuredClone(DEFAULT_CONFIG);
       return cached;
     }
-  })();
+  })().then((cfg) => {
+    // Applied to the STORED promise so every concurrent and later caller gets
+    // the warmed socket, not just the one that won the race to start the load.
+    preconnectCloudApi(cfg);
+    return cfg;
+  });
 
   return loadingPromise;
 }
