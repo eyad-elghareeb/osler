@@ -45,6 +45,7 @@ import { UserSyncHub, mintRealtimeTicket, verifyRealtimeTicket, REALTIME_TICKET_
 import { parseHttpRange } from "./http-range";
 import { buildAdminUsersListQuery } from "./admin-users";
 import { supportThreadsWithMessages } from "./support-threads";
+import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-head";
 import { aggregateClsRoutes, aggregateMetrics, aggregateShiftSources, type VitalRow } from "./web-vitals";
 // Durable Object classes must be reachable from the entry module for the
 // wrangler migration to bind them.
@@ -1044,7 +1045,7 @@ async function issueSession(user: UserRow, env: Env, userAgent?: string | null) 
   return { token, expiresAt, user: publicUser(user) };
 }
 
-async function requireUser(request: Request, env: Env): Promise<SessionRow | null> {
+async function requireUser(request: Request, env: Env, ctx?: ExecutionContext): Promise<SessionRow | null> {
   const token = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "");
   if (!token || !env.JWT_SECRET) return null;
   const [payload, signature] = token.split(".");
@@ -1057,9 +1058,16 @@ async function requireUser(request: Request, env: Env): Promise<SessionRow | nul
   if (!row) return null;
   // Throttled "last seen" heartbeat backing the session/device manager:
   // at most one UPDATE per session per minute regardless of request volume.
+  // Advisory only, so it rides `waitUntil` instead of the critical path — a
+  // D1 write the response never needed to wait for. A beat lost to a dying
+  // isolate only leaves last_seen_at stale until the next request, which
+  // re-triggers it; without a context (tests, internal callers) it awaits as
+  // before.
   const lastSeen = Number(row._last_seen ?? 0);
   if (!lastSeen || now() - lastSeen > 60_000) {
-    await env.DB.prepare("UPDATE sessions SET last_seen_at = ? WHERE id = ?").bind(now(), claims.sid).run();
+    const beat = env.DB.prepare("UPDATE sessions SET last_seen_at = ? WHERE id = ?").bind(now(), claims.sid).run();
+    if (ctx) ctx.waitUntil(beat.catch(() => undefined));
+    else await beat;
   }
   const { _sid, _last_seen, ...userFields } = row;
   return { sessionId: claims.sid, user: userFields as unknown as UserRow };
@@ -1324,35 +1332,31 @@ async function getSyncHead(env: Env, user: SyncUser): Promise<{ timestamps: Reco
   const shard = userSyncShard(user);
   await ensureShardSchema(env, "sync", shard);
   const db = syncDb(env, shard);
-  const rows = await db.prepare("SELECT kind, payload, compressed, raw_bytes, record_count, updated_at FROM progress_documents WHERE user_id = ?").bind(user.id).all<{ kind: string; payload: string; compressed: number; raw_bytes: number; record_count: number; updated_at: number }>();
-  const timestamps: Record<string, number> = {};
-  const counts: Record<string, number> = {};
-  for (const k of SYNC_KINDS) { timestamps[k] = 0; counts[k] = 0; }
-  let usedBytes = 0;
-  const backfills: D1PreparedStatement[] = [];
-  for (const row of rows.results || []) {
-    usedBytes += Number(row.raw_bytes || 0);
-    // Lazy backfill: rows written before record_count existed carry 0. Parse
-    // once, cache the count in the row — later head requests are pure SQL.
-    // A trivially-empty doc (`{}`, 2 raw bytes) is skipped so emptied kinds
-    // never re-parse.
-    let count = Number(row.record_count ?? 0);
-    if (!count && Number(row.raw_bytes || 0) > 2 && row.payload) {
+  // Phase 1 — metadata only. Payloads can total megabytes per user and the
+  // HEAD runs on every reconcile (startup, Sync Now, offline→online, 401/409
+  // recovery), so selecting them here would make the cheapest sync call the
+  // most expensive one. Timestamps, counts and the storage total all come from
+  // narrow columns; payloads are fetched in phase 2 solely for rows whose
+  // record_count was never recorded — once per row ever (see sync-head.ts).
+  const rows = await db.prepare("SELECT kind, raw_bytes, record_count, updated_at FROM progress_documents WHERE user_id = ?").bind(user.id).all<HeadMetaRow>();
+  const { timestamps, counts, usedBytes, backfillKinds } = summarizeHeadMeta(rows.results || []);
+  // Phase 2 — lazy backfill: rows written before record_count existed carry 0.
+  // Parse once, cache the count in the row; later heads skip this entirely.
+  if (backfillKinds.length) {
+    const payloadRows = await db.prepare(
+      `SELECT kind, payload, compressed FROM progress_documents WHERE user_id = ? AND kind IN (${backfillKinds.map(() => "?").join(",")})`
+    ).bind(user.id, ...backfillKinds).all<{ kind: string; payload: string; compressed: number }>();
+    const backfills: D1PreparedStatement[] = [];
+    for (const row of payloadRows.results || []) {
       try {
-        const json = row.compressed ? await gunzipBytes(base64ToBytes(row.payload)) : row.payload;
-        const parsed = JSON.parse(json);
-        count = parsed && typeof parsed === "object" && !Array.isArray(parsed) ? Object.keys(parsed).length : 0;
+        const count = await countHeadPayload(row.payload, row.compressed);
+        const base = baseKindOfRow(row.kind ?? "");
+        counts[base] = (counts[base] ?? 0) + count;
         backfills.push(db.prepare("UPDATE progress_documents SET record_count = ? WHERE user_id = ? AND kind = ?").bind(count, user.id, row.kind));
-      } catch { count = 0; }
+      } catch { /* skip corrupt rows without discarding the whole head */ }
     }
-    // Segment rows fold into their logical kind (its timestamp is the newest
-    // segment and its count the sum of segments), so clients see the same
-    // per-kind view as before.
-    const base = baseKindOfRow(row.kind ?? "");
-    if (typeof row.updated_at === "number") timestamps[base] = Math.max(timestamps[base] ?? 0, row.updated_at);
-    counts[base] = (counts[base] ?? 0) + count;
+    if (backfills.length) await db.batch(backfills);
   }
-  if (backfills.length) await db.batch(backfills);
   return { timestamps, counts, usedBytes };
 }
 
@@ -6897,7 +6901,7 @@ export default {
 
       // ── Logout ──
       if (request.method === "POST" && url.pathname === "/v1/auth/logout") {
-        const session = await requireUser(request, env); if (session) await env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE id = ?").bind(now(), session.sessionId).run();
+        const session = await requireUser(request, env, ctx); if (session) await env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE id = ?").bind(now(), session.sessionId).run();
         // This device signs out fully: its refresh token dies too, so a
         // sibling tab can't silently re-authenticate behind the logout.
         const logoutBody = await readJson(request).catch(() => ({}));
@@ -7028,7 +7032,7 @@ export default {
 
       // ── Search (M8) ──
       if (request.method === "GET" && url.pathname === "/v1/search") {
-        const session = await requireUser(request, env);
+        const session = await requireUser(request, env, ctx);
         if (!session) return json({ error: "Authentication required" }, 401, origin, log);
         // users/audit scopes are privileged recon — students get content only.
         const requestedTypes = (url.searchParams.get("types") || "content").split(",");
@@ -7084,7 +7088,7 @@ export default {
       // global daily write cap (ANALYTICS_DAILY_WRITE_CAP) backstops abuse.
       if (request.method === "POST" && url.pathname === "/v1/analytics/events") {
         if (!rateLimit(ip, "analytics")) return json({ error: "Too many requests" }, 429, origin, log);
-        const ingestSession = await requireUser(request, env);
+        const ingestSession = await requireUser(request, env, ctx);
         if (ingestSession && !rateLimit(ingestSession.user.id, "analytics_user")) {
           return json({ error: "Too many requests" }, 429, origin, log);
         }
@@ -7099,7 +7103,7 @@ export default {
       // is bounded by per-IP/per-user limits + the daily write cap.
       if (request.method === "POST" && url.pathname === "/v1/qbank/stats") {
         if (!rateLimit(ip, "qstats")) return json({ error: "Too many requests" }, 429, origin, log);
-        const statsSession = await requireUser(request, env);
+        const statsSession = await requireUser(request, env, ctx);
         if (statsSession && !rateLimit(statsSession.user.id, "qstats_user")) {
           return json({ error: "Too many requests" }, 429, origin, log);
         }
@@ -7223,37 +7227,37 @@ export default {
       // (never trusted from the body). GET returns the caller's own tickets.
       if (request.method === "POST" && url.pathname === "/v1/support/tickets") {
         if (!rateLimit(ip, "ticket")) return json({ error: "Too many requests" }, 429, origin, log);
-        const ticketSession = await requireUser(request, env).catch(() => null);
+        const ticketSession = await requireUser(request, env, ctx).catch(() => null);
         if (ticketSession && !rateLimit(ticketSession.user.id, "ticket_user")) {
           return json({ error: "Too many requests" }, 429, origin, log);
         }
         return handleSupportTicketCreate(request, env, ticketSession, origin, log);
       }
       if (request.method === "GET" && url.pathname === "/v1/support/tickets") {
-        const session = await requireUser(request, env);
+        const session = await requireUser(request, env, ctx);
         if (!session) return json({ error: "Authentication required" }, 401, origin, log);
         return handleSupportTicketsMine(env, session, origin, log);
       }
       if (request.method === "GET" && url.pathname === "/v1/support/threads") {
         if (!rateLimit(ip, "ticket")) return json({ error: "Too many requests" }, 429, origin, log);
-        const ticketSession = await requireUser(request, env).catch(() => null);
+        const ticketSession = await requireUser(request, env, ctx).catch(() => null);
         return handleSupportThreadsList(request, env, ticketSession, origin, log);
       }
       if (request.method === "POST" && url.pathname === "/v1/support/threads") {
         if (!rateLimit(ip, "ticket")) return json({ error: "Too many requests" }, 429, origin, log);
-        const ticketSession = await requireUser(request, env).catch(() => null);
+        const ticketSession = await requireUser(request, env, ctx).catch(() => null);
         return handleSupportThreadsList(request, env, ticketSession, origin, log);
       }
       if (request.method === "GET" && url.pathname.startsWith("/v1/support/threads/")) {
         if (!rateLimit(ip, "ticket")) return json({ error: "Too many requests" }, 429, origin, log);
-        const ticketSession = await requireUser(request, env).catch(() => null);
+        const ticketSession = await requireUser(request, env, ctx).catch(() => null);
         const threadId = decodeURIComponent(url.pathname.slice("/v1/support/threads/".length));
         if (!threadId || threadId.length > 64) return json({ error: "Invalid thread" }, 400, origin, log);
         return handleSupportThreadGet(request, env, ticketSession, threadId, request.headers.get("x-support-token") ?? undefined, origin, log);
       }
       if (request.method === "POST" && url.pathname === "/v1/support/tickets/status") {
         if (!rateLimit(ip, "ticket")) return json({ error: "Too many requests" }, 429, origin, log);
-        const ticketSession = await requireUser(request, env).catch(() => null);
+        const ticketSession = await requireUser(request, env, ctx).catch(() => null);
         return handleSupportTicketsStatus(request, env, ticketSession, origin, log);
       }
 
@@ -7272,7 +7276,7 @@ export default {
       ) {
         const oauthHost: McpOAuthHost = {
           requireAdminSession: async (req) => {
-            const s = await requireUser(req, env);
+            const s = await requireUser(req, env, ctx);
             return s && isAdminOrContent(s)
               ? { id: s.user.id, username: s.user.username, displayName: s.user.display_name, role: s.user.role }
               : null;
@@ -7427,7 +7431,7 @@ export default {
       }
 
       // ── From here on: authenticated routes ──
-      const session = await requireUser(request, env);
+      const session = await requireUser(request, env, ctx);
       if (!session) return json({ error: "Authentication required" }, 401, origin, log);
 
       // Mint a short-lived ticket for the /v1/realtime WebSocket upgrade. The
