@@ -45,6 +45,7 @@ import { UserSyncHub, mintRealtimeTicket, verifyRealtimeTicket, REALTIME_TICKET_
 import { parseHttpRange } from "./http-range";
 import { buildAdminUsersListQuery } from "./admin-users";
 import { supportThreadsWithMessages } from "./support-threads";
+import { aggregateClsRoutes, aggregateMetrics, aggregateShiftSources, type VitalRow } from "./web-vitals";
 // Durable Object classes must be reachable from the entry module for the
 // wrangler migration to bind them.
 export { UserSyncHub };
@@ -3244,24 +3245,6 @@ function percentile(sortedAsc: number[], p: number): number | null {
   return sortedAsc[idx];
 }
 
-/** Pull the shift-element selectors out of a CLS event's stored detail.
- *  Defensive on purpose: `detail` is a scrubbed, size-capped JSON string that
- *  any older or hand-written row may not carry, and a malformed one must not
- *  take the whole analytics panel down. */
-function shiftSourceSelectors(detail: unknown): string[] {
-  if (typeof detail !== "string" || !detail) return [];
-  try {
-    const parsed = JSON.parse(detail) as { sources?: unknown };
-    if (!Array.isArray(parsed.sources)) return [];
-    return parsed.sources
-      .map((s) => (s && typeof s === "object" ? String((s as { selector?: unknown }).selector ?? "") : ""))
-      .filter((s) => s.length > 0 && s.length <= 120)
-      .slice(0, 3);
-  } catch {
-    return [];
-  }
-}
-
 /* ── Content analytics ─────────────────────────────────────────────────
  * "Who solved what, how many times": aggregates the per-user qbank +
  * flashcards progress documents the sync pipeline already stores, so no
@@ -3702,69 +3685,25 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
   /* ── Web Vitals ── */
   if (request.method === "GET" && path === "/v1/admin/analytics/web-vitals") {
     const since = now() - analyticsRangeMs(url);
-    const rows = await telemetryDb(env).prepare(
-      "SELECT metric_name, value, path, detail FROM analytics_events WHERE event_type = 'web_vital' AND value IS NOT NULL AND created_at >= ? LIMIT 10000"
-    ).bind(since).all<any>();
-    const byMetric: Record<string, number[]> = {};
-    // CLS only, split by the route the shift was observed on. A single CLS
-    // percentile across the whole instance is unactionable — the p75 was 0.178
-    // with no way to name the screen responsible, because every stored row had
-    // a NULL path. `path` is only populated for CLS from the Sep 2026
-    // instrumentation change, so older rows group under "unknown".
-    const clsByPath = new Map<string, number[]>();
-    // The elements that actually moved, aggregated across the window. This is
-    // the answer to "what is shifting", not just "how much".
-    const shiftSources = new Map<string, { count: number; total: number }>();
-    for (const r of (rows.results || [])) {
-      const m = r.metric_name;
-      if (!m) continue;
-      const value = Number(r.value);
-      if (!byMetric[m]) byMetric[m] = [];
-      byMetric[m].push(value);
-      if (m !== "CLS") continue;
-      const route = r.path || "(unattributed)";
-      const bucket = clsByPath.get(route) ?? [];
-      bucket.push(value);
-      clsByPath.set(route, bucket);
-      for (const selector of shiftSourceSelectors(r.detail)) {
-        const seen = shiftSources.get(selector) ?? { count: 0, total: 0 };
-        seen.count += 1;
-        seen.total += value;
-        shiftSources.set(selector, seen);
-      }
-    }
-    const metrics = Object.keys(byMetric).sort().map((name) => {
-      const sorted = byMetric[name].sort((a, b) => a - b);
-      return {
-        name,
-        count: sorted.length,
-        min: sorted.length ? sorted[0] : null,
-        p50: percentile(sorted, 50),
-        p75: percentile(sorted, 75),
-        p95: percentile(sorted, 95),
-        max: sorted.length ? sorted[sorted.length - 1] : null,
-      };
-    });
-    const clsRoutes = [...clsByPath.entries()]
-      .map(([route, values]) => {
-        const sorted = values.sort((a, b) => a - b);
-        return {
-          path: route,
-          count: sorted.length,
-          p50: percentile(sorted, 50),
-          p75: percentile(sorted, 75),
-          max: sorted[sorted.length - 1],
-        };
-      })
-      // Worst p75 first — the point of the breakdown is to name the worst
-      // screen, so a long tail of healthy routes must not bury it.
-      .sort((a, b) => (b.p75 ?? 0) - (a.p75 ?? 0))
-      .slice(0, 8);
-    const topShiftSources = [...shiftSources.entries()]
-      .map(([selector, seen]) => ({ selector, count: seen.count, total: Number(seen.total.toFixed(3)) }))
-      .sort((a, b) => b.count - a.count)
-      .slice(0, 8);
-    return json({ range: analyticsRangeLabel(url), metrics, clsRoutes, topShiftSources }, 200, origin, log);
+    // Two queries, deliberately. The percentile pass needs only metric+value, and
+    // pulling the (up to 512-byte) `detail` column alongside it would drag
+    // megabytes of JSON across D1 for every LCP/INP/TTFB row in the window just
+    // so the CLS breakdown could use it. The narrow second query is CLS-only and
+    // is the only one that pays for `detail`.
+    const [all, cls] = await Promise.all([
+      telemetryDb(env).prepare(
+        "SELECT metric_name, value FROM analytics_events WHERE event_type = 'web_vital' AND value IS NOT NULL AND created_at >= ? LIMIT 10000"
+      ).bind(since).all<any>(),
+      telemetryDb(env).prepare(
+        "SELECT metric_name, value, path, detail FROM analytics_events WHERE event_type = 'web_vital' AND metric_name = 'CLS' AND value IS NOT NULL AND created_at >= ? LIMIT 10000"
+      ).bind(since).all<any>(),
+    ]);
+    return json({
+      range: analyticsRangeLabel(url),
+      metrics: aggregateMetrics((all.results || []) as VitalRow[]),
+      clsRoutes: aggregateClsRoutes((cls.results || []) as VitalRow[]),
+      topShiftSources: aggregateShiftSources((cls.results || []) as VitalRow[]),
+    }, 200, origin, log);
   }
 
   /* ── Top pages ── */

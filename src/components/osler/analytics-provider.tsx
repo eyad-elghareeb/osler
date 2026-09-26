@@ -381,19 +381,26 @@ export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
       // whole hibernation, not the request. That artifact is what made every
       // endpoint on the live dashboard read 10-100x its real p95. The worker
       // stamps its own service time in `Server-Timing`, which has no such
-      // failure mode; we record that as the sample and keep the client number
-      // as the transport half, so a genuinely slow network is still visible.
+      // failure mode, so that is the sample — with one exception below.
       const start = performance.now();
       const report = (res: Response | null, err?: any) => {
         const clientMs = Math.round(performance.now() - start);
         const serverMs = res ? readServerTiming(res.headers.get("server-timing")) : null;
+        const cache = res ? res.headers.get("x-osler-cache") : null;
         const u = new URL(url, window.location.origin);
         const method = (init?.method || "GET").toUpperCase();
         const endpoint = `${method} ${__internal.normalizePath(u.pathname)}`;
-        analytics.apiCall(endpoint, serverMs ?? clientMs, {
+        // An edge cache HIT does no backend work, so its `dur` is ~0 and is a
+        // true statement about the server but a useless one about the endpoint:
+        // charting it would collapse the p50 of every cached asset to 0 ms and
+        // hide the transport cost the student actually waited on. So a hit falls
+        // back to the client clock (which is trustworthy here — the response
+        // just arrived, so the tab was not hibernating), and every sample keeps
+        // both numbers in its detail either way.
+        const sampleMs = serverMs != null && cache !== "HIT" ? serverMs : clientMs;
+        analytics.apiCall(endpoint, sampleMs, {
           status: res?.status ?? 0,
-          ...(serverMs != null ? { serverMs, clientMs } : {}),
-          ...(res ? { cache: res.headers.get("x-osler-cache") ?? undefined } : {}),
+          ...(serverMs != null ? { serverMs, clientMs, ...(cache ? { cache } : {}) } : {}),
           ...(err ? { error: err?.name || "NetworkError" } : {}),
         });
       };
