@@ -74,7 +74,10 @@ export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
   // paint until the tab was hidden, so one number mixed every route a student
   // visited in the session and was filed against whichever route happened to be
   // live at hide time.
-  const clsWindowPath = useRef<string | null>(null);
+  // Seeded from the current pathname so the buffered FCP/TTFB entries — which
+  // fire synchronously inside observe(), before the route-tracking effect below
+  // runs — attribute to the landing screen instead of filing NULL paths.
+  const clsWindowPath = useRef<string | null>(pathname);
   const flushCls = useRef<(() => void) | null>(null);
 
   // ── 0. Wait for cloud config to load, then mark "ready" ────────────────

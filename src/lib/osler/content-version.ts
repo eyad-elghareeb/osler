@@ -2,16 +2,22 @@
  * Content freshness tracker.
  *
  * Cloud instances publish content by writing R2 manifests; a tiny version
- * document (GET /v1/content-version, ~40 bytes, no-store) advances on every
- * mutation. Bundled instances expose the same shape at
+ * document (GET /v1/content-version, ~40 bytes) advances on every mutation.
+ * Bundled instances expose the same shape at
  * /osler-content/content-version.json (regenerated alongside the manifests).
  *
  * Clients poll the version document, and when it moves: manifest URLs gain a
  * `?v=<stamp>` cache-buster (turning them immutable for browsers/CDN), the
  * in-memory content caches are dropped, and an `osler-content-invalidated`
  * window event fires so live views can refetch on their next load. This is
- * what makes freshly published content appear instantly instead of waiting
- * out the browser/HTTP cache or requiring a hard refresh.
+ * what makes freshly published content appear without waiting out the
+ * browser/HTTP cache or requiring a hard refresh.
+ *
+ * Freshness note: the worker serves the version document from a 30s edge
+ * cache, so a publish is discovered up to ~30s later than the poll that would
+ * otherwise have caught it. Against a poll cadence of 180s+ that delay is
+ * noise — the stamp is still orders of magnitude fresher than the manifests
+ * it invalidates.
  *
  * The poll cadence adapts: it starts at POLL_INTERVAL_MS and backs off ×1.5
  * per consecutive unchanged check up to POLL_MAX_INTERVAL_MS. Content
@@ -57,7 +63,9 @@ function versionDocUrl(): string {
   const cfg = getConfig().cloud as { enabled?: boolean; apiUrl?: string } | undefined;
   const envUrl = typeof process !== "undefined" ? process.env.NEXT_PUBLIC_CLOUD_API_URL : undefined;
   const apiUrl = envUrl || (cfg?.enabled && cfg.apiUrl) || "";
-  // no-store: even a cached copy that claims to be fresh would defeat the poll.
+  // no-store governs the BROWSER cache only: even a browser-cached copy that
+  // claims to be fresh would defeat the poll. (The worker's own 30s edge cache
+  // still applies in front of R2 — see the freshness note above.)
   return apiUrl ? `${apiUrl.replace(/\/$/, "")}/v1/content-version` : "/osler-content/content-version.json";
 }
 

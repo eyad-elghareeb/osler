@@ -905,11 +905,15 @@ function preconnectCloudApi(cfg: OslerConfig): void {
   } catch {
     return;
   }
-  const hintId = "osler-preconnect-api";
-  if (document.getElementById(hintId)) return;
+  // One id per hint: two elements sharing an id is invalid HTML, and the
+  // guard below must be able to tell "preconnect installed" from
+  // "only dns-prefetch installed".
+  const hintIds = { "dns-prefetch": "osler-dns-prefetch-api", "preconnect": "osler-preconnect-api" } as const;
+  if (document.getElementById(hintIds.preconnect)) return;
   for (const [rel, crossOrigin] of [["dns-prefetch", false], ["preconnect", true]] as const) {
+    if (document.getElementById(hintIds[rel])) continue;
     const link = document.createElement("link");
-    link.id = hintId;
+    link.id = hintIds[rel];
     link.rel = rel;
     link.href = origin;
     if (crossOrigin) link.crossOrigin = "anonymous";

@@ -755,12 +755,20 @@ function createLogger(_request?: Request, _ctx?: ExecutionContext): Logger {
  *
  * Re-wraps rather than mutates: `Response.headers` is immutable, and the body
  * is passed through as a stream so nothing is buffered.
+ *
+ * `origin`, when given, rewrites `access-control-allow-origin` to the current
+ * request's origin. Edge-cache HITs are keyed on URL alone, so a cached entry
+ * still carries the ACAO of whichever origin populated it — with a single
+ * ALLOWED_ORIGIN that is always the same value, but rebuilding it keeps a
+ * dev-origin (localhost) request from serving — or receiving — another
+ * origin's header, and keeps a future multi-origin setup correct.
  */
-function stampServerTiming(res: Response, startedAt: number | undefined, cacheStatus?: string): Response {
-  if (!startedAt) return res;
+function stampServerTiming(res: Response, startedAt: number | undefined, cacheStatus?: string, origin?: string): Response {
+  if (!startedAt && !origin) return res;
   const headers = new Headers(res.headers);
-  headers.set("server-timing", `app;dur=${Date.now() - startedAt}`);
+  if (startedAt) headers.set("server-timing", `app;dur=${Date.now() - startedAt}`);
   if (cacheStatus) headers.set("x-osler-cache", cacheStatus);
+  if (origin) headers.set("access-control-allow-origin", origin);
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
 // ─── Response helpers ────────────────────────────────────────────────────────
@@ -776,6 +784,13 @@ const SECURITY_HEADERS: Record<string, string> = {
   "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
 };
 
+/**
+ * NOTE on the fourth argument: every call site passes the request's `Logger`,
+ * not a plain options bag. That works because `Logger` carries exactly the two
+ * fields read here — `requestId` and `startedAt` — so Server-Timing is stamped
+ * on every json() response with no per-route wiring. Do not "clean up" a call
+ * site by dropping the logger: the response would silently lose both headers.
+ */
 function json(body: unknown, status = 200, origin = "", options: { cacheControl?: string; csp?: string; requestId?: string; startedAt?: number } = {}): Response {
   const headers: Record<string, string> = {
     ...SECURITY_HEADERS,
@@ -6586,7 +6601,8 @@ export default {
             // A hit is the whole point of the cache: no R2 read, no billable
             // subrequest, sub-millisecond handler. Labelled so the client can
             // tell an edge hit apart from a genuinely slow origin read.
-            if (cached) return stampServerTiming(cached, log.startedAt, "HIT");
+            // `origin` re-stamps ACAO — the entry was keyed on URL alone.
+            if (cached) return stampServerTiming(cached, log.startedAt, "HIT", origin);
           } catch {}
         }
         const obj = await env.CONTENT.get(r2Key);
@@ -6681,13 +6697,19 @@ export default {
       // nothing, because the value only names the `?v=` they should put on
       // their next manifest fetch. Leaving it uncached meant every poll billed
       // a Worker invocation AND an R2 read to read 40 bytes — and this is the
-      // first Worker call on every page load. `bumpContentVersion` evicts the
-      // entry, so a publish is still visible to the very next poll.
+      // first Worker call on every page load. Freshness comes from the TTL
+      // alone (`bumpContentVersion` deliberately does NOT evict — the Cache
+      // API is keyed on the full request URL and a publish has no request to
+      // rebuild it from): 30s against a client poll cadence of 180s, so the
+      // stamp a student reads is at most 30s behind a publish they would not
+      // have seen for minutes anyway.
       if (request.method === "GET" && url.pathname === "/v1/content-version") {
-        const cacheReq = new Request(request.url, { method: "GET" });
+        // The route takes no query params — strip them so a junk `?x=` cannot
+        // fragment the cache into one entry per unique query string.
+        const versionCacheKey = new Request(`${url.origin}${url.pathname}`, { method: "GET" });
         try {
-          const cachedVersion = await caches.default.match(cacheReq);
-          if (cachedVersion) return stampServerTiming(cachedVersion, log.startedAt, "HIT");
+          const cachedVersion = await caches.default.match(versionCacheKey);
+          if (cachedVersion) return stampServerTiming(cachedVersion, log.startedAt, "HIT", origin);
         } catch {}
         const version = await readContentVersion(env);
         const versionResponse = new Response(JSON.stringify({ version }), {
@@ -6700,7 +6722,7 @@ export default {
             "cross-origin-resource-policy": "cross-origin",
           },
         });
-        ctx.waitUntil(caches.default.put(cacheReq, versionResponse.clone()).catch(() => {}));
+        ctx.waitUntil(caches.default.put(versionCacheKey, versionResponse.clone()).catch(() => {}));
         return stampServerTiming(versionResponse, log.startedAt, "MISS");
       }
 
