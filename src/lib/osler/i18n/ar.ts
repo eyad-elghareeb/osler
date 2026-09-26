@@ -3346,6 +3346,9 @@ export const ar = {
 
     "admin.analytics.webVitals.title": "مؤشرات أداء الويب الأساسية",
     "admin.analytics.webVitals.desc": "نسب مئوية لأداء المستخدمين الحقيقيين. يستخدم Google قيمة p75 لترتيب البحث.",
+    "admin.analytics.webVitals.clsByRoute": "انزياح التخطيط حسب الشاشة",
+    "admin.analytics.webVitals.topSources": "العناصر الأكثر انزياحًا",
+    "admin.analytics.webVitals.shifts": "{n} انزياح",
     "admin.analytics.webVitals.samples": "{n} عينة",
     "admin.analytics.webVitals.p50": "p50",
     "admin.analytics.webVitals.p75": "p75",

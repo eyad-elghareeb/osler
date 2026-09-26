@@ -337,8 +337,12 @@ export function track(event: AnalyticsEvent): void {
 export const analytics = {
   pageView: (path: string) => track({ type: "page_view", path: normalizePath(path) }),
   routeChange: (path: string) => track({ type: "route_change", path: normalizePath(path) }),
-  webVital: (metric: AnalyticsMetricName, value: number, detail?: Record<string, unknown>) =>
-    track({ type: "web_vital", metric, value, detail }),
+  /** `path` is what makes a vital actionable: a CLS of 0.4 tells you nothing,
+   *  a CLS of 0.4 on /qbank/<uid> names the screen to go and fix. The web_vital
+   *  event used to be stored with a NULL path, so every CLS row on the live
+   *  instance was unattributable. */
+  webVital: (metric: AnalyticsMetricName, value: number, detail?: Record<string, unknown>, path?: string) =>
+    track({ type: "web_vital", metric, value, detail, path: path ? normalizePath(path) : undefined }),
   jsError: (message: string, detail?: Record<string, unknown>) =>
     track({
       type: "js_error",

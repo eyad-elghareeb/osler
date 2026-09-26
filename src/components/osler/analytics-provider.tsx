@@ -45,12 +45,37 @@ function readServerTiming(header: string | null): number | null {
   return Number.isFinite(ms) ? ms : null;
 }
 
+/**
+ * Name the element that shifted, tightly enough to paste into a query and
+ * short enough to fit the 512-byte telemetry detail cap.
+ *
+ * Structure only — never text content. A layout-shift source is a live DOM
+ * node, and its text is exactly the kind of thing (a question stem, a patient's
+ * name in an OSCE prompt) that must not reach the analytics table. Two classes
+ * is usually enough to identify a component; the tag and id do the rest.
+ */
+function describeShiftSource(node: unknown): string | null {
+  const el = node as Element | null;
+  if (!el || typeof el.tagName !== "string") return null;
+  const classes = typeof el.className === "string"
+    ? el.className.split(/\s+/).filter((c) => c && !/^(osler-)?(dark|light)$/.test(c)).slice(0, 2)
+    : [];
+  return [el.tagName.toLowerCase(), el.id ? `#${el.id}` : "", ...classes.map((c) => `.${c}`)].join("");
+}
+
 export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   // Track whether we've already emitted the initial page_view so subsequent
   // pathname changes emit route_change instead. Using a ref avoids re-running
   // the effect on every render.
   const firstViewEmitted = useRef(false);
+  // The route the in-flight CLS window belongs to. Layout shift is only
+  // meaningful per screen: the observer below has always accumulated from first
+  // paint until the tab was hidden, so one number mixed every route a student
+  // visited in the session and was filed against whichever route happened to be
+  // live at hide time.
+  const clsWindowPath = useRef<string | null>(null);
+  const flushCls = useRef<(() => void) | null>(null);
 
   // ── 0. Wait for cloud config to load, then mark "ready" ────────────────
   // analyticsEnabled() returns false until loadConfig() resolves (async,
@@ -111,13 +136,43 @@ export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
       // PerformanceObserver or the LCP type unsupported — skip silently.
     }
 
-    // CLS — Cumulative Layout Shift. Accumulate session value; report on hide.
+    // CLS — Cumulative Layout Shift, scoped to ONE route view.
+    //
+    // `entry.sources` names the elements that moved. Without it a CLS of 1.5
+    // is a number with no owner; with it the panel can say "the QBank sticky
+    // toolbar pushes the question list down on every answer". The single
+    // largest source per entry is kept — a shift has one dominant cause, and
+    // the detail cap is 512 bytes.
     let clsValue = 0;
+    const clsSources: Array<{ selector: string; value: number }> = [];
+    const flushClsWindow = () => {
+      if (clsValue <= 0) return;
+      analytics.webVital(
+        "CLS",
+        clsValue,
+        clsSources.length ? { sources: clsSources.slice(0, 3) } : undefined,
+        clsWindowPath.current ?? undefined,
+      );
+      clsValue = 0;
+      clsSources.length = 0;
+    };
+    flushCls.current = flushClsWindow;
     try {
       const clsObs = new PerformanceObserver((list) => {
         for (const entry of list.getEntries()) {
           const e = entry as any;
-          if (!e.hadRecentInput) clsValue += e.value;
+          // hadRecentInput shifts are the user's own doing (tapping, typing) and
+          // are excluded from CLS by spec — counting them inflates the number
+          // with nothing to fix.
+          if (e.hadRecentInput) continue;
+          clsValue += e.value;
+          let worst: { selector: string; value: number } | null = null;
+          for (const source of e.sources ?? []) {
+            const selector = describeShiftSource(source?.node);
+            if (!selector) continue;
+            if (!worst || source.value > worst.value) worst = { selector, value: source.value };
+          }
+          if (worst) clsSources.push(worst);
         }
       });
       clsObs.observe({ type: "layout-shift", buffered: true });
@@ -149,7 +204,7 @@ export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
       const fcpObs = new PerformanceObserver((list) => {
         for (const entry of list.getEntries()) {
           if (entry.name === "first-contentful-paint") {
-            analytics.webVital("FCP", entry.startTime, env);
+            analytics.webVital("FCP", entry.startTime, env, clsWindowPath.current ?? undefined);
           }
         }
       });
@@ -163,7 +218,7 @@ export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
         for (const entry of list.getEntries()) {
           if (entry.entryType === "navigation") {
             const ttfb = (entry as PerformanceNavigationTiming).responseStart;
-            if (ttfb > 0) analytics.webVital("TTFB", ttfb, env);
+            if (ttfb > 0) analytics.webVital("TTFB", ttfb, env, clsWindowPath.current ?? undefined);
           }
         }
       });
@@ -176,15 +231,12 @@ export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
     const onVisibility = () => {
       if (document.visibilityState === "hidden") {
         if (lcpValue != null) {
-          analytics.webVital("LCP", lcpValue, env);
+          analytics.webVital("LCP", lcpValue, env, clsWindowPath.current ?? undefined);
           lcpValue = null;
         }
-        if (clsValue > 0) {
-          analytics.webVital("CLS", clsValue, env);
-          clsValue = 0;
-        }
+        flushClsWindow();
         if (inpValue != null) {
-          analytics.webVital("INP", inpValue, env);
+          analytics.webVital("INP", inpValue, env, clsWindowPath.current ?? undefined);
           inpValue = null;
         }
         // Also flush the buffer on hide — startAnalytics() already binds
@@ -198,6 +250,7 @@ export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
     return () => {
       observers.forEach((o) => o.disconnect());
       visibilityHandlers.forEach((h) => document.removeEventListener("visibilitychange", h));
+      if (flushCls.current === flushClsWindow) flushCls.current = null;
       // stopAnalytics() is called by the teardown effect below — don't
       // double-stop here.
     };
@@ -207,6 +260,12 @@ export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
   // Emit `page_view` on the FIRST mount (initial landing), then `route_change`
   // on every subsequent pathname change. The previous version emitted BOTH
   // on every change, which doubled the event count for no analytical value.
+  //
+  // A route change also CLOSES the CLS window: the shift total accumulated
+  // while the old screen was up belongs to the old screen. Without this the
+  // number only ever surfaced when the tab was hidden, so a student who read
+  // for an hour and navigated ten times filed one CLS sample covering all ten
+  // routes.
   useEffect(() => {
     if (!ready) return;
     if (!pathname) return;
@@ -214,8 +273,10 @@ export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
       analytics.pageView(pathname);
       firstViewEmitted.current = true;
     } else {
+      flushCls.current?.();
       analytics.routeChange(pathname);
     }
+    clsWindowPath.current = pathname;
   }, [pathname, ready]);
 
   // ── 3. Global error handlers ────────────────────────────────────────────

@@ -623,9 +623,28 @@ export interface AnalyticsWebVitalMetric {
   max: number | null;
 }
 
+/** Per-route CLS breakdown — the actionable half of the vitals panel. Absent
+ *  on Workers older than the Sep 2026 instrumentation change. */
+export interface AnalyticsClsRoute {
+  path: string;
+  count: number;
+  p50: number | null;
+  p75: number | null;
+  max: number | null;
+}
+
+/** The elements that actually moved, aggregated over the window. */
+export interface AnalyticsShiftSource {
+  selector: string;
+  count: number;
+  total: number;
+}
+
 export interface AnalyticsWebVitals {
   range: AnalyticsRange;
   metrics: AnalyticsWebVitalMetric[];
+  clsRoutes?: AnalyticsClsRoute[];
+  topShiftSources?: AnalyticsShiftSource[];
 }
 
 export interface AnalyticsTopPage {

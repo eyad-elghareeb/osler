@@ -3351,6 +3351,9 @@ export const en = {
 
     "admin.analytics.webVitals.title": "Core Web Vitals",
     "admin.analytics.webVitals.desc": "Percentiles for real-user performance metrics. p75 is the value Google uses for search ranking.",
+    "admin.analytics.webVitals.clsByRoute": "Layout shift by screen",
+    "admin.analytics.webVitals.topSources": "Most-shifted elements",
+    "admin.analytics.webVitals.shifts": "{n} shifts",
     "admin.analytics.webVitals.samples": "{n} samples",
     "admin.analytics.webVitals.p50": "p50",
     "admin.analytics.webVitals.p75": "p75",

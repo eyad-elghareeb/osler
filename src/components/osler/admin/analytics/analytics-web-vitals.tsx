@@ -1,6 +1,6 @@
 "use client";
 
-import { Gauge } from "lucide-react";
+import { Gauge, Move, MoveVertical } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { ChartCard } from "@/components/osler/ui-primitives";
 import {
@@ -135,6 +135,65 @@ export function AnalyticsWebVitalsPanel({ data, loading }: AnalyticsWebVitalsPan
               </div>
             );
           })}
+
+          {/* Per-route CLS. Without this the CLS percentile above is a number
+              with no owner — a student who shifts 1.5 on one screen drags the
+              whole instance's p75 up and the panel cannot say which screen. */}
+          {data.clsRoutes && data.clsRoutes.length > 0 && (
+            <div className="rounded-lg border border-border p-3">
+              <div className="mb-2 flex items-center gap-2">
+                <MoveVertical className="size-4 text-muted-foreground" />
+                <span className="text-sm font-semibold">{t("admin.analytics.webVitals.clsByRoute")}</span>
+              </div>
+              <div className="space-y-1.5">
+                {data.clsRoutes.map((route) => {
+                  const r = rating("CLS", route.p75);
+                  return (
+                    <div key={route.path} className="flex items-center gap-2">
+                      <span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground" dir="ltr">
+                        {route.path}
+                      </span>
+                      <span className="text-[11px] text-muted-foreground tabular-nums">
+                        {t("admin.analytics.webVitals.samples", { n: route.count })}
+                      </span>
+                      <span className="w-14 shrink-0 text-right font-mono text-xs tabular-nums">
+                        {formatValue("CLS", route.p75)}
+                      </span>
+                      <span className={cn(
+                        "inline-flex w-16 shrink-0 items-center justify-center rounded-full border px-1.5 py-0.5 text-[11px] font-medium",
+                        RATING_COLORS[r],
+                      )}>
+                        {t(`admin.analytics.webVitals.rating.${r === "n/a" ? "na" : r}` as any)}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* What actually moved. Structure only — the collector never sends
+              text content, so a selector here is safe to paste anywhere. */}
+          {data.topShiftSources && data.topShiftSources.length > 0 && (
+            <div className="rounded-lg border border-border p-3">
+              <div className="mb-2 flex items-center gap-2">
+                <Move className="size-4 text-muted-foreground" />
+                <span className="text-sm font-semibold">{t("admin.analytics.webVitals.topSources")}</span>
+              </div>
+              <div className="space-y-1.5">
+                {data.topShiftSources.map((source) => (
+                  <div key={source.selector} className="flex items-center gap-2">
+                    <code className="min-w-0 flex-1 truncate font-[var(--font-code)] text-xs text-foreground" dir="ltr">
+                      {source.selector}
+                    </code>
+                    <span className="shrink-0 text-[11px] text-muted-foreground tabular-nums">
+                      {t("admin.analytics.webVitals.shifts", { n: source.count })}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </ChartCard>
