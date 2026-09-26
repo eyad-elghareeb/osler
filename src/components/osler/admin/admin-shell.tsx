@@ -345,7 +345,7 @@ function AdminShellInner({ children }: AdminShellProps) {
             asChild
             variant="ghost"
             size="icon"
-            className="hidden sm:flex shrink-0"
+            className="hidden sm:flex shrink-0 hover:bg-muted/60 hover:text-foreground"
           >
             <Link
             href="/"
@@ -363,7 +363,7 @@ function AdminShellInner({ children }: AdminShellProps) {
             size="icon"
             onClick={handleThemeToggle}
             aria-label={t("admin.settings.theme.desc")}
-            className="shrink-0"
+            className="shrink-0 hover:bg-muted/60 hover:text-foreground"
           >
             {theme === "dark" ? (
               <Sun className="size-4" />
@@ -378,7 +378,7 @@ function AdminShellInner({ children }: AdminShellProps) {
               <Button
                 variant="ghost"
                 size="sm"
-                className="h-9 shrink-0 px-2"
+                className="h-9 shrink-0 px-2 hover:bg-muted/60 hover:text-foreground"
                 aria-label={identity.user.displayName}
               >
                 <div className="size-7 rounded-full bg-gradient-to-br from-primary/80 to-primary/40 flex items-center justify-center text-xs font-semibold text-primary-foreground">
@@ -580,7 +580,7 @@ function SidebarNav({
             onSignOut();
           }}
           className={cn(
-            "w-full justify-start text-muted-foreground hover:text-destructive",
+            "w-full justify-start text-muted-foreground hover:bg-destructive/10 hover:text-destructive",
             collapsed && "justify-center",
           )}
           title={signOutLabel}
