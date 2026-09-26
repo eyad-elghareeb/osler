@@ -343,7 +343,7 @@ export function DownloadsSettingsSection() {
                     <Download className="size-3.5 me-1.5" />
                     {t("settings.downloads.downloadAll")}
                   </Button>
-                  <Button variant="ghost" size="sm" className="h-7 text-xs text-destructive" onClick={() => bulkAction("remove")}>
+                  <Button variant="ghost" size="sm" className="h-7 text-xs text-destructive hover:bg-destructive/10 hover:text-destructive" onClick={() => bulkAction("remove")}>
                     <Trash2 className="size-3.5 me-1.5" />
                     {t("settings.downloads.removeAll")}
                   </Button>

@@ -164,7 +164,7 @@ export function DangerZoneSection() {
           <Button
             variant="outline"
             size="sm"
-            className="border-destructive/40 text-destructive hover:bg-destructive/10"
+            className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
             onClick={() => setConfirmResetAll(true)}
           >
             <Eraser className="size-3.5 me-1.5" />

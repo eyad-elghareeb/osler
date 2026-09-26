@@ -360,7 +360,7 @@ function DangerZoneSection() {
     >
       <AlertDialog>
         <AlertDialogTrigger asChild>
-          <Button variant="outline" size="sm" className="text-destructive border-destructive/30 hover:bg-destructive/10">
+          <Button variant="outline" size="sm" className="text-destructive border-destructive/30 hover:bg-destructive/10 hover:text-destructive">
             <RotateCcw className="size-3.5 me-1.5" />
             {t("admin.settings.danger.reset")}
           </Button>

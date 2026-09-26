@@ -425,7 +425,7 @@ export function ReviewQueue() {
                 <Button
                   size="sm"
                   variant="outline"
-                  className="text-destructive border-destructive/30 hover:bg-destructive-soft"
+                  className="text-destructive border-destructive/30 hover:bg-destructive-soft hover:text-destructive"
                   disabled={busy || selectedPending.size === 0}
                   onClick={() => setRejectTargets([...selectedPending])}
                 >
@@ -445,7 +445,7 @@ export function ReviewQueue() {
                 <Button
                   size="sm"
                   variant="outline"
-                  className="text-destructive border-destructive/30 hover:bg-destructive-soft"
+                  className="text-destructive border-destructive/30 hover:bg-destructive-soft hover:text-destructive"
                   disabled={busy || items.length === 0}
                   onClick={() => setRejectTargets(items.map((i) => i.id))}
                 >
@@ -521,7 +521,7 @@ export function ReviewQueue() {
                     <Button
                       variant="outline"
                       size="sm"
-                      className="text-destructive border-destructive/30 hover:bg-destructive-soft"
+                      className="text-destructive border-destructive/30 hover:bg-destructive-soft hover:text-destructive"
                       disabled={busy}
                       onClick={() => setRejectTargets([item.id])}
                     >
@@ -580,7 +580,7 @@ export function ReviewQueue() {
                   <Button
                     size="sm"
                     variant="outline"
-                    className="text-destructive border-destructive/30 hover:bg-destructive-soft"
+                    className="text-destructive border-destructive/30 hover:bg-destructive-soft hover:text-destructive"
                     disabled={busy || selectedStaged.size === 0}
                     onClick={() => discardMany([...selectedStaged])}
                   >
@@ -600,7 +600,7 @@ export function ReviewQueue() {
                   <Button
                     size="sm"
                     variant="outline"
-                    className="text-destructive border-destructive/30 hover:bg-destructive-soft"
+                    className="text-destructive border-destructive/30 hover:bg-destructive-soft hover:text-destructive"
                     disabled={busy || stagedGroups.length === 0}
                     onClick={() => discardMany(stagedGroups.map((g) => g.dir))}
                   >
@@ -676,7 +676,7 @@ export function ReviewQueue() {
                       <Button
                         variant="outline"
                         size="sm"
-                        className="text-destructive border-destructive/30 hover:bg-destructive-soft"
+                        className="text-destructive border-destructive/30 hover:bg-destructive-soft hover:text-destructive"
                         disabled={busy}
                         onClick={() => discardMany([group.dir])}
                       >

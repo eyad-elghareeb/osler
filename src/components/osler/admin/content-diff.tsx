@@ -139,7 +139,7 @@ export function ContentDiff({ id }: ContentDiffProps) {
           <Button
             variant="outline"
             size="sm"
-            className="text-destructive border-destructive/30 hover:bg-destructive/10"
+            className="text-destructive border-destructive/30 hover:bg-destructive/10 hover:text-destructive"
             onClick={() => setRejectOpen(true)}
             disabled={busy}
           >

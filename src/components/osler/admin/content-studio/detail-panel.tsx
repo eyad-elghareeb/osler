@@ -207,7 +207,7 @@ function BatchSummary({
           </Button>
         )}
         {canManage && onMove && (
-          <Button size="xs" variant="outline" className="justify-start text-primary" onClick={() => onMove(nodes)}>
+          <Button size="xs" variant="outline" className="justify-start text-primary hover:text-primary" onClick={() => onMove(nodes)}>
             <FolderInput className="me-1.5 size-3" /> {t("admin.studio.context.move")}
           </Button>
         )}

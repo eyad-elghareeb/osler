@@ -584,7 +584,7 @@ function ListRow({
         // near-black `text-foreground` on top of it. A `hover:bg-*` cannot fix
         // that — it is a different modifier, so tailwind-merge leaves the
         // resting `bg-primary` alone. The resting background must be named.
-        selected ? "bg-primary/10" : "bg-card hover:bg-muted/40",
+        selected ? "bg-primary/10 hover:bg-primary/10" : "bg-card hover:bg-muted/40",
         dropActive && "bg-primary/5 ring-1 ring-inset ring-primary/40",
       )}
     >
