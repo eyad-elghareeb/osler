@@ -6732,12 +6732,21 @@ export default {
 
       // ── Public content manifests (R2-backed) ──
       if (request.method === "GET" && url.pathname.startsWith("/v1/content-manifests/")) {
+        // Same bucket as the content route: unversioned manifests (fresh boots
+        // whose version poll hasn't resolved yet — see manifestUrl()) are
+        // uncached R2 reads, so without this they are a billed-read amplifier.
+        // 240/min/IP is far above real study traffic; versioned hits dominate
+        // and stay far below it.
+        if (!rateLimit(ip, "content")) return json({ error: "Too many requests" }, 429, origin, log);
         const versioned = url.searchParams.has("v");
         const cacheReq = new Request(request.url, { method: "GET" });
         if (versioned) {
           try {
             const cached = await caches.default.match(cacheReq);
-            if (cached) return cached;
+            // Stamped like every other edge HIT: the client tells origin reads
+            // apart from cache reads, and ACAO is rebuilt for this request's
+            // origin instead of replaying the populating request's.
+            if (cached) return stampServerTiming(cached, log.startedAt, "HIT", origin);
           } catch {}
         }
         let manifestPath = url.pathname.slice("/v1/content-manifests/".length).replace(/\/{2,}/g, "/");
