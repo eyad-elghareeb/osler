@@ -838,9 +838,14 @@ export function useContentActions({
     // Re-entrancy guard. `publishingStaged` is only advisory UI state; two
     // runs (e.g. one from the detail panel, one from the context menu) could
     // overlap, and the first to finish would clear the flag while the second
-    // was mid-loop — re-enabling the buttons and producing a bogus
+    // was mid-loop - re-enabling the buttons and producing a bogus
     // "Nothing was published" toast for keys the first run had already moved.
-    if (publishingStagedRef.current) return;
+    // The context menu has no disabled state to read, so a second click would
+    // otherwise be a completely silent no-op.
+    if (publishingStagedRef.current) {
+      toast({ title: t("admin.studio.stagedBusy") });
+      return;
+    }
     publishingStagedRef.current = true;
     setPublishingStaged(true);
     try {
@@ -903,7 +908,10 @@ export function useContentActions({
     const nodes = Array.isArray(target) ? target : [target];
     const keys = nodes.flatMap(collectStagedKeys);
     if (keys.length === 0) return;
-    if (publishingStagedRef.current) return;
+    if (publishingStagedRef.current) {
+      toast({ title: t("admin.studio.stagedBusy") });
+      return;
+    }
     publishingStagedRef.current = true;
     setPublishingStaged(true);
     try {

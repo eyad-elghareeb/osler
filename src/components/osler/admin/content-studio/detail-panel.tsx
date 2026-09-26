@@ -192,8 +192,17 @@ function BatchSummary({
             </Button>
           </>
         )}
+        {/* Convert forks a single object into a new draft, so it cannot take
+            a selection. Name the target instead of leaving the admin to guess
+            which of the selected items it will act on. */}
         {managedCount > 0 && (
-          <Button size="xs" variant="outline" className="justify-start" onClick={() => onConvert(nodes[0])}>
+          <Button
+            size="xs"
+            variant="outline"
+            className="justify-start"
+            onClick={() => onConvert(nodes[0])}
+            title={nodes.length > 1 ? t("admin.studio.convertFirstOnly", { name: nodes[0].name }) : undefined}
+          >
             <Repeat2 className="me-1.5 size-3" /> {t("admin.studio.convert")}
           </Button>
         )}

@@ -3031,6 +3031,8 @@ export const ar = {
     "admin.studio.move.draftUnsupported": "{name} مسودة غير منشورة ليس لها ملف لنقله. انشرها أولًا، أو حدّد مجلدها من المحرّر.",
     "admin.studio.move.noKey": "لا يوجد مفتاح تخزين",
     "admin.studio.move.folderCategoryLocked": "المجلدات لا يمكنها تغيير الفئة — الخادم ينقلها داخل فئة واحدة فقط. انقل الملفات فرادى لتغيير الفئة.",
+    "admin.studio.stagedBusy": "هناك نشر أو حذف للملفات المرحّلة قيد التنفيذ بالفعل. انتظر حتى ينتهي.",
+    "admin.studio.convertFirstOnly": "يحوّل «{name}» فقط — يعمل التحويل على عنصر واحد في كل مرة.",
     "admin.studio.actionNeedsFile": "{name} مسودة مُدارة ليس لها ملف مخزّن بعد. انشرها أولًا ثم استخدم هذا الإجراء.",
     "admin.studio.renameCrossCategory": "لا يمكن النقل إلى فئة أخرى",
     "admin.studio.renameCrossCategoryDesc": "هذا الملف في {from}. الخادم لا يعيد التسمية عبر الفئات، لذا اختر مجلدًا داخل {from} بدلًا من ذلك.",
