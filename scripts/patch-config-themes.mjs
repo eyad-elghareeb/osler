@@ -162,7 +162,10 @@ for (const b of blocks) {
     let hit = -1;
     for (let j = b.from; j <= b.to; j++) if (re.test(lines[j])) { hit = j; break; }
     if (hit > -1) {
-      const cur = lines[hit].match(/"([^"]*)"/)[1];
+      /* group 2 is the VALUE. Matching the first quoted string instead reads
+       * back the key name in JSON (`"accent"`), so an already-correct value
+       * never compares equal and the tool reports a change it did not make. */
+      const cur = lines[hit].match(re)[2];
       if (cur === value) continue;
       const q = TS ? "" : '"';
       lines[hit] = lines[hit].replace(re, `$1${q}${key}${q}: "${value}"$3`);
