@@ -1874,7 +1874,7 @@ export function QuizView({
                 <Button
                   variant="outline" size="sm" onClick={onToggleFlag}
                   data-walkthrough="qbank-flag"
-                  className={`h-9 rounded-lg ${session.flagged[session.current] ? "border-warning bg-warning-soft text-warning" : ""}`}
+                  className={`h-9 rounded-lg ${session.flagged[session.current] ? "border-warning bg-warning-soft text-warning hover:bg-warning-soft hover:text-warning hover:border-warning" : ""}`}
                   title={session.flagged[session.current] ? t("qbank.session.unflagQuestion") : t("qbank.session.flagForReview")}
                 >
                   <Flag className={`size-4 ${session.flagged[session.current] ? "fill-warning text-warning" : ""}`} />
@@ -1950,7 +1950,7 @@ export function QuizView({
                   variant="outline" size="icon"
                   onClick={onToggleFlag}
                   data-walkthrough="qbank-flag"
-                  className={`size-10 rounded-lg shrink-0 osler-touch-target ${session.flagged[session.current] ? "border-warning bg-warning-soft text-warning" : ""}`}
+                  className={`size-10 rounded-lg shrink-0 osler-touch-target ${session.flagged[session.current] ? "border-warning bg-warning-soft text-warning hover:bg-warning-soft hover:text-warning hover:border-warning" : ""}`}
                   title={session.flagged[session.current] ? t("qbank.session.unflagShort") : t("qbank.session.flag")}
                 >
                   <Flag className={`size-4 ${session.flagged[session.current] ? "fill-warning text-warning" : ""}`} />
