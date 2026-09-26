@@ -128,9 +128,10 @@ The Osler design system lives in three places:
 **Rules:**
 
 - **Never** use `text-emerald-500`, `text-green-500`, `text-amber-500`, `text-orange-500`, `text-red-500`, or any other Tailwind palette color in components. Use `text-success`, `text-warning`, `text-destructive`, or `text-info` instead. Tailwind v4 auto-generates these from the `--color-*` tokens in the `@theme inline` block.
-- **Never** use `bg-emerald-500/15`, `border-amber-500/30`, or any palette color with opacity. Use `bg-success/15`, `border-warning/30`, etc.
+- **Never** use `bg-emerald-500/15`, `border-amber-500/30`, or any palette color with opacity. Use `bg-success-soft`, `border-warning/30`, etc.
+- **Never** write a theme color as a literal — not in a component's `className`, and not in a hand-written `globals.css` rule either. An `oklch(...)` in `.osler-option-correct` or `.library-article .warning` is correct in exactly one of the 16 themes. Read the token.
 - The `oklch()` values for per-engine accent colors are exported from `ENGINE_META` in `@/lib/osler/content` — always read them from there, never hardcode.
-- Custom themes (`themes.custom[]` in `osler.config.json`) can override `primary`, `background`, `foreground`, `accent`, `border`, `destructive`, `mutedForeground`, and the new `success` / `warning` / `info` tokens.
+- Custom themes (`themes.custom[]` in `osler.config.json`) can override `primary`, `background`, `foreground`, `accent`, `border`, `destructive`, `mutedForeground`, and the `success` / `warning` / `info` tokens; `primaryBright`, `primaryHover`, `primarySoft`, `borderStrong` and `chart-1..5` are derived for them (see [Palette completeness](#theming-system)).
 
 ### Page layout
 
@@ -387,7 +388,9 @@ The following typographic patterns are applied globally to `.osler-prose` and `.
 
 These items are documented as known drift and may be cleaned up incrementally. Do not block new work on them, but fix them when you touch the relevant file:
 
-- ~~The QBank session UI (active quiz mode) still uses `text-emerald-500` / `text-amber-500` / `text-red-500` for correct/wrong/flagged indicators. These should eventually migrate to `text-success` / `text-warning` / `text-destructive`.~~ **Resolved** — palette colors migrated to semantic tokens across QBank, OSCE, sync panels, library, and article modal.
+- ~~The QBank session UI (active quiz mode) still uses `text-emerald-500` / `text-amber-500` / `text-red-500` for correct/wrong/flagged indicators. These should eventually migrate to `text-success` / `text-warning` / `text-destructive`.~~ **Resolved** — palette colors migrated to semantic tokens across QBank, OSCE, sync panels, library, and article modal. The last holdouts were the CSS-only `.osler-option-correct` / `-wrong` rules in `globals.css`, which had their own literal green and red (plus a literal `white` chip label) and now read `--success` / `--destructive` and their `-soft` / `-foreground` tokens.
+- ~~`bg-destructive` paired with a literal `text-white`~~ **Resolved** — the two shadcn destructive variants and the eight admin call sites now read `text-destructive-foreground`, so a theme that picks a pale or very dark destructive keeps a readable label.
+- ~~Custom palettes were not full themes~~ **Resolved** — `injectCustomThemeStyles` derives `primary-hover`, `primary-soft`, the `*-soft` tints, `border-strong` and `chart-1..5` from the palette's own colors. See [Palette completeness](#theming-system); `npm run audit:colors` guards it.
 - ~~The Flashcard study top bar uses `border-border/60` instead of `border-border`. Migrate when next editing `flashcard-studio.tsx`.~~ **Resolved** — `flashcard-studio.tsx` now uses `border-border bg-card/60 backdrop-blur-md` per the in-session top bar recipe.
 - ~~The OSCE session sidebar uses `bg-card/40` and `border-border/60`. Migrate when next editing `osce-studio.tsx`.~~ **Resolved** — `osce-studio.tsx` migrated to `bg-card` / `bg-card/60 backdrop-blur-md` and semantic status tokens.
 - The old `medos-*` / `uworld-*` CSS namespaces were removed project-wide: live classes were renamed to `osler-*` (scroll, fade-in, tabbar, prose, touch-target, qbank-split, …) and the documented-unused ones (`.medos-article`, `.medos-grid-bg`, `.medos-pulse`, `.medos-h-dvh`, `.uworld-tree-checkbox`, `.uworld-grid-bg`, `.uworld-pulse`, …) were deleted. Remaining unused custom CSS classes in `globals.css` (`.osler-card` system, `.osler-engine-*` layout, `.osler-stat` system, `.qbank-topbar*`, `.qbank-nav-strip*`, `.qbank-choice*`, `.library-toc*`) can still be deleted when that consolidation is scheduled.
@@ -417,9 +420,11 @@ The shared primitives below were added to raise the craft of the existing app wi
 
 - `--shadow-e1` / `--shadow-e2` / `--shadow-e3` / `--shadow-e4` — premium elevation scale. Use via `shadow-e1`, `shadow-e2`, etc.
 - `--shadow-glow` — soft brand glow for a single focal element per viewport.
-- `--border-strong` — slightly stronger border for raised surfaces. Use via `border-border-strong`.
+- `--border-strong` — slightly stronger border for raised surfaces. Use via `border-border-strong`. Its value is owned by the `:root, .dark` / `.light` blocks (and derived per custom palette), **not** by `@theme inline` — declaring it in both was a second place for it to drift.
+- `--primary-bright` — the primary lifted for *text* usages (active nav, link buttons, stat accents). A fill primary often isn't light enough to be text on a dark card; use `text-primary-bright`, never `text-primary`, for a colored label that sits on `bg-card` / `bg-background` in a dark theme.
 - `--primary-hover` — primary color at hover state. Use via `bg-primary-hover`.
-- `--primary-soft` / `--success-soft` / `--warning-soft` / `--destructive-soft` / `--info-soft` — semantic soft tints for badges, callouts, and accent backgrounds. Use via `bg-primary-soft`, `bg-success-soft`, etc.
+- `--primary-soft` / `--success-soft` / `--warning-soft` / `--destructive-soft` / `--info-soft` — semantic soft tints for badges, callouts, and accent backgrounds. Use via `bg-primary-soft`, `bg-success-soft`, etc. Prefer these over `bg-success/15`-style opacity suffixes so one token owns the tint per state.
+- `--callout-tip` / `--callout-question` / `--callout-pearl` / `--callout-exam-alert` / `--callout-mnemonic` — the `> [!type]` callout accents. Each has a light and a dark value tuned to clear 3:1 against its own surface, because they only ever paint a 3px inline stripe and a type icon. The callout **title text is `--foreground`**, never the accent — a 0.9em uppercase label needs 4.5:1. Callout type is carried by icon + wording; colour reinforces it. Like the fonts, these are structural and not theme-overridable.
 - `--radius-2xl` — extra-large radius for hero surfaces.
 
 **Animation system** — single source of truth in `@/lib/osler/motion.ts` + `@/components/osler/motion-primitives.tsx`:
@@ -491,13 +496,15 @@ The following individual components were stepped up by adopting patterns from th
 
 ### Theming system
 
-Osler ships with **6 curated theme families** (12 variants total): the built-in Dark + Light, plus **5 custom families** each with a distinct primary hue — no two families share the same color identity:
+Osler ships with **7 curated theme families** (14 variants total): the built-in Dark + Light, plus **7 custom families** each with a distinct primary hue — no two families share the same color identity:
 
 - **Forest Rounds** (dark + light) — green primary, nature-themed.
 - **Crimson ED** (dark + light) — red primary, emergency-medicine-themed.
 - **Midnight** (dark + light) — violet primary, deep indigo dark. Calmest dark.
 - **Slate** (dark + light) — neutral gray, lowest chroma. Distraction-free study.
 - **Warm Sand** (light + dark) — terracotta primary, warm light. Easiest on eyes.
+- **Starlight** (dark + light) — warm champagne/gold on warm near-black (dark) and warm ivory (light). An Apple hardware-colorway homage.
+- **Sky Blue** (dark + light) — bright azure on cool white (light) and deep blue-slate (dark). Crisp and airy.
 
 **Removed during cleanup** (documented in `config.ts`):
 - Navy Clinic (dark + light) — near-duplicate of the built-in Dark + Light themes.
@@ -505,6 +512,27 @@ Osler ships with **6 curated theme families** (12 variants total): the built-in 
 - Cream Journal Dark — orphaned after Cream Journal Light was removed.
 
 Each theme is calibrated for AA contrast on its respective background and uses the semantic soft-tint tokens so status callouts read consistently across themes. Themes live in `src/lib/osler/config.ts` under `themes.custom`; the `OslerThemeProvider` injects them at runtime via a `<style>` block. **Stale theme validation**: if a user had previously selected a theme that was since removed (e.g. "navy-clinic"), the provider falls back to the configured default and persists the resolved id — so theme removal never leaves the user on a theme class with no matching CSS. To add another theme, append to the `custom` array — the theme picker in Settings → Appearance picks it up automatically.
+
+#### Palette completeness (a custom palette is a full theme)
+
+A palette only has to name what makes it *itself*. Everything an interactive surface also needs is **derived from the palette's own colors** by `injectCustomThemeStyles` in `theme-provider.tsx`, so no palette can silently inherit a foreign hue:
+
+| Derived token | From | Rule |
+|---|---|---|
+| `--primary-bright` | `primary` (or explicit `primaryBright`) | Defaults to `primary`. A primary dark enough to be a fill is not always light enough to be text — set `primaryBright` when `primary` < ~0.62 lightness. |
+| `--primary-hover` | `primary` (or explicit `primaryHover`) | `oklch(from primary calc(l - 0.04) c h)` — same hue and chroma, one step down. |
+| `--primary-soft` / `--*-soft` | the matching status color | `oklch(from C l c h / p)`, 10–18% by variant. |
+| `--border-strong` | `border` | Dark palettes raise the alpha (8% → 16%); light palettes step lightness ×0.9. |
+| `--chart-1..5` | `primary` | Hue-rotated against four fixed anchor hues so the five stay distinct. |
+
+`success`, `warning`, `info` and their `-foreground`s are **not** derived — a palette inherits them from the `.dark` / `.light` base of its variant. Override them only to deliberately retint status; a palette that sets a *light* `destructive` on a dark variant must also set `destructiveForeground`, since nothing can infer it.
+
+Two rules keep the derivations honest:
+- **Use relative-color alpha, never `color-mix(… p%, transparent)`, for anything derived from a color that may already be translucent.** `color-mix` multiplies the source's alpha — a dark palette's `border: oklch(1 0 0 / 8%)` mixed at 20% lands at 1.6%, which is how `--border-strong` ended up *weaker* than `--border`.
+- **Never put a theme's color in a component or a `globals.css` rule as a literal.** It is correct in exactly one theme. The quiz answer key, the article `.warning` blockquote and the five callout accents were all caught doing this during the Sep 2026 audit.
+
+**After editing any palette value, any base token, or any derivation, run `npm run audit:colors`.** It recomputes the effective token set for all 16 themes (base blocks + palettes + derivations), prints contrast for 30 foreground/background pairs per theme, the `primary-hover` hue drift, and the `border-strong`-vs-`border` ratio, and exits with a failure count. A palette that looks right in isolation can still fail against its own card.
+
 
 **Theme preview** (Settings → Appearance): each theme variant button now shows a mini app-surface preview instead of flat color dots. The preview renders a scaled-down mock of an app surface (background → card with primary accent dot + muted text line → primary bar + secondary tint + accent), scoped to the theme's CSS class so the CSS variables resolve to the theme's actual values. Reads as "this is what the theme looks like" instead of "these are its colors".
 
@@ -749,6 +777,7 @@ The admin frontend exposes three new views (registered in
 | `npm run build` | Production build + standalone output |
 | `npm run start` | Run standalone server (after build) |
 | `npm run lint` | ESLint check |
+| `npm run audit:colors` | Recompute every theme's effective tokens and report contrast / hue-drift / border-step failures. Run after any palette, base-token, or theme-provider derivation change. |
 | `npm run generate-manifests` | Regenerate content manifests after adding/removing content |
 
 ## Build Quirks
