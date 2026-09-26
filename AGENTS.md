@@ -529,7 +529,7 @@ A palette only has to name what makes it *itself*. Everything an interactive sur
 
 Two rules keep the derivations honest:
 - **Use relative-color alpha, never `color-mix(… p%, transparent)`, for anything derived from a color that may already be translucent.** `color-mix` multiplies the source's alpha — a dark palette's `border: oklch(1 0 0 / 8%)` mixed at 20% lands at 1.6%, which is how `--border-strong` ended up *weaker* than `--border`.
-- **A palette value must survive `isSafeThemeColor`.** That guard is anchored at both ends (hex, one balanced colour function, or a bare keyword) and cannot admit a `;`, `{`, `}` or `@`, so it does not need to blacklist `/` or `\` — and must not, because `oklch(1 0 0 / 8%)` is how a dark palette spells its border. It used to blacklist `/`, which silently dropped `--border` and `--input` from all 7 dark palettes.
+- **A palette value must survive `isSafeThemeColor`.** That guard is anchored at both ends (hex, one balanced colour function, or a bare keyword) and cannot admit a `;`, `{`, `}` or `@`, so it does not need to blacklist `/` or `\` — and must not, because `oklch(1 0 0 / 8%)` is how a dark palette spells its border. It used to blacklist `/`, which silently dropped `--border` and `--input` from all 7 dark palettes. `npm run audit:guard` pins the behaviour: 11 legitimate values accepted (including every translucent form) against 15 breakout attempts rejected.
 - **Never put a theme's color in a component or a `globals.css` rule as a literal.** It is correct in exactly one theme. The quiz answer key, the article `.warning` blockquote and the five callout accents were all caught doing this during the Sep 2026 audit.
 
 **After editing any palette value, any base token, or any derivation, run `npm run audit:colors`.** It recomputes the effective token set for all 16 themes (base blocks + palettes + derivations), prints contrast for 30 foreground/background pairs per theme, the `primary-hover` hue drift, and the `border-strong`-vs-`border` ratio, and exits with a failure count. A palette that looks right in isolation can still fail against its own card.
@@ -782,6 +782,7 @@ The admin frontend exposes three new views (registered in
 | `npm run lint` | ESLint check |
 | `npm run audit:colors` | Recompute every theme's effective tokens and report contrast / hue-drift / border-step failures. Run after any palette, base-token, or theme-provider derivation change. |
 | `npm run audit:themes` | Run the real `injectCustomThemeStyles` against every palette and assert the emitted `<style>` is well-formed and complete. `-- --print <theme-id>` dumps one block. Run after touching the provider or the palette schema. |
+| `npm run audit:guard` | Assert `isSafeThemeColor` still rejects CSS-breakout attempts while accepting every legitimate palette value. Run after touching that guard. |
 | `npm run generate-manifests` | Regenerate content manifests after adding/removing content |
 
 ## Build Quirks

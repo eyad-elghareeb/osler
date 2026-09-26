@@ -22,6 +22,7 @@
     "lint": "eslint .",
     "audit:colors": "node scripts/audit-theme-contrast.mjs",
     "audit:themes": "node scripts/audit-theme-injection.mjs",
+    "audit:guard": "node scripts/audit-theme-guard.mjs",
     "i18n:check": "node tauri-admin/scripts/check-i18n-parity.js",
     "generate-manifests": "node scripts/generate-content-manifests.js",
     "generate-social-images": "node scripts/generate-social-images.js",
