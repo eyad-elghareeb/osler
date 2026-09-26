@@ -99,7 +99,7 @@ The Osler design system lives in three places:
 | `--card` / `--card-foreground` | pure white / dark navy | elevated navy / near-white | Card surfaces |
 | `--primary` / `--primary-foreground` | deep navy / white | medium blue / white | Primary actions, active nav, links |
 | `--secondary` / `--muted` | light gray / gray | navy-gray / muted gray | Inactive states, secondary surfaces |
-| `--accent` | mid blue | darker blue | Hover/focus accents on outline buttons |
+| `--accent` | near-neutral gray | near-neutral gray | The neutral interactive-surface wash: outline/ghost button hover, focused menu / command / select rows, calendar range fill. **Never** a palette's brand hue — it paints at full opacity, so a saturated value turns every hover in the app into a solid block of colour. Palettes inherit it; do not override. |
 | `--destructive` | warm red | red | Destructive actions (delete, sign out) |
 | `--border` / `--input` / `--ring` | light gray / light gray / navy | white@8% / white@10% / blue | Borders, inputs, focus rings |
 | `--success` | deep green | bright green | Correct answers, positive metrics, "complete" state |
@@ -133,7 +133,7 @@ The Osler design system lives in three places:
 - **Never** put a *fill* colour where a *label* goes. `text-primary` on `bg-primary/soft` is illegible in the dark themes (3.4–3.8:1) because a primary is a fill. A badge on a primary tint labels in `text-foreground` and carries the colour in its **icon**, which owes only 3:1. Same for the status badges: the label is the status colour, the fill is that colour's `-soft` tint.
 - **A `<Button>` or `<Badge>` with no `variant` inherits `bg-primary text-primary-foreground`.** tailwind-merge only overrides a background the className names as a *bare* `bg-*` — a `hover:bg-*` is a different modifier and does **not** conflict, so the resting fill survives. Any Button used as a surface (row, tile, chip, listbox option) must pass `variant="ghost"` **and** name its resting background. A filled fill is correct for a CTA, so the check is `npm run audit:button-fills`, not a blanket rule. `shadow-xs` and `shadow-e1` are also different shadows to tailwind-merge — both survive.
 - The `oklch()` values for per-engine accent colors are exported from `ENGINE_META` in `@/lib/osler/content` — always read them from there, never hardcode.
-- Custom themes (`themes.custom[]` in `osler.config.json`) can override `primary`, `background`, `foreground`, `accent`, `border`, `destructive`, `mutedForeground`, and the `success` / `warning` / `info` tokens; `primaryBright`, `primaryHover`, `primarySoft`, `borderStrong` and `chart-1..5` are derived for them (see [Palette completeness](#theming-system)).
+- Custom themes (`themes.custom[]` in `osler.config.json`) can override `primary`, `background`, `foreground`, `border`, `destructive`, `mutedForeground`, and the `success` / `warning` / `info` tokens; `primaryBright`, `primaryHover`, `primarySoft`, `borderStrong` and `chart-1..5` are derived for them (see [Palette completeness](#theming-system)). `accent` is deliberately **not** on that list — it is the neutral hover/focus wash, so a palette inherits it from the `.dark` / `.light` base (see the color-token table above).
 
 ### Page layout
 
@@ -345,7 +345,7 @@ The following typographic patterns are applied globally to `.osler-prose` and `.
 | Class | Purpose | When to use |
 |---|---|---|
 | `.osler-section-divider` | Hairline divider with optional floating label | Between major content blocks in dense views |
-| `.osler-gradient-text` | Primary-to-accent gradient fill | Brand moments — one per viewport (login wordmark, dashboard eyebrow) |
+| `.osler-gradient-text` | Primary-to-primary-bright gradient fill | Brand moments — one per viewport (login wordmark, dashboard eyebrow). Reads `--primary-bright`, not `--accent`: accent is the neutral hover wash and would drain the gradient |
 | `.osler-table` | Refined table typography with `tabular-nums` on `.numeric` cells | Data-dense views (admin, QBank results) |
 | `.osler-noise` | Subtle SVG noise texture overlay (3% opacity) | Hero surfaces for tactile, premium feel |
 
@@ -737,8 +737,9 @@ you intentionally want the built-in defaults.
 
 `themes.custom[]` defines palettes in addition to the built-in `dark` / `light`.
 Each entry has `id`, `name`, `variant` ("dark" / "light"), and optional oklch
-color overrides (`primary`, `background`, `foreground`, `accent`, `border`,
-`destructive`, `mutedForeground`). The theme provider injects a single
+color overrides (`primary`, `background`, `foreground`, `border`,
+`destructive`, `mutedForeground`). `accent` is inherited from the variant's
+base, not declared — see the color-token table. The theme provider injects a single
 `<style id="osler-custom-themes">` block into `<head>` with one rule per
 custom theme, scoped to `.theme-<id>`. Switching to a custom theme adds both
 `.theme-<id>` and the variant class to `<html>` so existing `.dark` / `.light`

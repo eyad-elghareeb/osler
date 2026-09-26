@@ -83,7 +83,7 @@ if (rules.length !== palettes.length) fail(`expected ${palettes.length} rules, g
 /* every declaration must be `--name: value;` with a value that parses */
 const REQUIRED = [
   "background", "foreground", "primary", "primary-foreground", "primary-bright",
-  "primary-hover", "primary-soft", "accent", "card", "card-foreground", "popover",
+  "primary-hover", "primary-soft", "card", "card-foreground", "popover",
   "popover-foreground", "secondary", "secondary-foreground", "muted",
   "muted-foreground", "border", "input", "ring", "border-strong",
   "chart-1", "chart-2", "chart-3", "chart-4", "chart-5",
@@ -94,8 +94,16 @@ const REQUIRED = [
  * palette's variant, so a palette need not declare them. `destructive` used to
  * be in REQUIRED while this comment claimed the opposite — which is why seven
  * palettes carried a copy of the base value and pinned it against a later base
- * fix. A palette MAY still override one; the value is validated if present. */
-const INHERITED = new Set(["success", "warning", "info", "destructive", "destructive-foreground"]);
+ * fix. A palette MAY still override one; the value is validated if present.
+ *
+ * `accent` moved here for the same reason, and with more force: it is shadcn's
+ * NEUTRAL interactive-surface wash (outline/ghost button hover, focused menu /
+ * command / select rows, calendar range fill) and it paints at full opacity.
+ * All 14 palettes overrode it with their own saturated hue, so every hover in
+ * every theme flashed a solid block of brand colour. A palette MAY still
+ * override one — the value is validated if present — but the intended state
+ * is that accent stays near-neutral and comes from the base. */
+const INHERITED = new Set(["success", "warning", "info", "destructive", "destructive-foreground", "accent"]);
 
 for (const r of rules) {
   const id = r[1];

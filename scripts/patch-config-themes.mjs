@@ -17,12 +17,12 @@ if (!file) {
 
 /* the audited-correct values, mirroring src/lib/osler/config.ts */
 const FIX = {
-  "warm-sand-dark": { accent: "oklch(0.54 0.1 60)", destructive: "oklch(0.7 0.2 22)" },
+  "warm-sand-dark": { destructive: "oklch(0.7 0.2 22)" },
   /* A status LABEL normally sits on a tint of itself, so each palette's
    * destructive has to clear 4.5:1 against a tint of itself over its OWN card
    * — which is not the same test as the base's. These values are solved, not
    * eyeballed (see scripts/audit-theme-contrast.mjs, "destructive" pairs). */
-  "forest-rounds": { accent: "oklch(0.52 0.15 150)", destructive: "oklch(0.69 0.21 22)" },
+  "forest-rounds": { destructive: "oklch(0.69 0.21 22)" },
   "crimson-ed": {
     destructive: "oklch(0.7 0.21 22)",
     primary: "oklch(0.58 0.22 16)",
@@ -38,7 +38,7 @@ const FIX = {
     sidebarRing: "oklch(0.56 0.16 285)",
     primaryBright: "oklch(0.6 0.16 285)",
   },
-  slate: { accent: "oklch(0.54 0.015 250)", destructive: "oklch(0.69 0.18 22)" },
+  slate: { destructive: "oklch(0.69 0.18 22)" },
   "slate-light": { destructive: "oklch(0.51 0.2 27)" },
   "warm-sand": { destructive: "oklch(0.5 0.2 27)" },
   starlight: { destructive: "oklch(0.7 0.21 22)" },
@@ -50,15 +50,26 @@ const FIX = {
  * pre-audit value and would have kept the light base unreadable on a badge.
  * Drop them and let the palette inherit the single audited token. The dark
  * palettes whose own card genuinely needs a different value (forest-rounds,
- * crimson-ed, starlight, slate, warm-sand-dark) keep an override — see FIX. */
+ * crimson-ed, starlight, slate, warm-sand-dark) keep an override — see FIX.
+ *
+ * `accent` is dropped from ALL 14 for a different reason: it is shadcn's
+ * neutral interactive-surface wash and paints at full opacity, so a palette
+ * override turned every outline/ghost button hover, focused menu row and
+ * calendar range fill into a solid block of that palette's brand hue. */
 const DROP = {
-  "forest-rounds-light": ["destructive"],
-  "crimson-ed-light": ["destructive"],
-  "midnight-light": ["destructive"],
-  "starlight-light": ["destructive"],
-  "sky-blue-light": ["destructive"],
-  midnight: ["destructive"],
-  "sky-blue": ["destructive"],
+  "forest-rounds-light": ["destructive", "accent"],
+  "crimson-ed-light": ["destructive", "accent"],
+  "midnight-light": ["destructive", "accent"],
+  "starlight-light": ["destructive", "accent"],
+  "sky-blue-light": ["destructive", "accent"],
+  "forest-rounds": ["accent"],
+  "crimson-ed": ["accent"],
+  "midnight": ["destructive", "accent"],
+  "slate": ["accent"],
+  "warm-sand": ["accent"],
+  "warm-sand-dark": ["accent"],
+  "starlight": ["accent"],
+  "sky-blue": ["destructive", "accent"],
 };
 
 let text = readFileSync(file, "utf8");

@@ -78,9 +78,24 @@ export interface CustomThemeConfig {
   primaryBright?: string;
   /** Primary hover color (oklch). */
   primaryHover?: string;
-  /** Secondary accent color (oklch). */
+  /**
+   * Accent color (oklch) — the neutral interactive-surface wash behind
+   * outline/ghost button hovers, focused menu / command / select rows, and
+   * the calendar range fill.
+   *
+   * Do NOT set this to the palette's brand hue. Accent paints at FULL
+   * opacity, so a saturated value turns every hover in the app into a solid
+   * block of that colour (it was a mid-blue, and every palette overrode it
+   * with its own hue, so all 16 themes flashed on hover). A palette's
+   * identity belongs on `primary` / `primaryBright`; accent is inherited
+   * from the `.dark` / `.light` base and should stay near-neutral.
+   */
   accent?: string;
-  /** Foreground on accent surfaces (oklch). */
+  /**
+   * Foreground on accent surfaces (oklch). Only needed if a palette sets
+   * `accent` to something dark enough to need a light label — with the
+   * inherited near-neutral accent the base foreground already clears AA.
+   */
   accentForeground?: string;
   /** Background color (oklch). */
   background?: string;
@@ -321,10 +336,6 @@ export const DEFAULT_CONFIG: OslerConfig = {
         name: "Forest Rounds",
         variant: "dark",
         primary: "oklch(0.7 0.18 145)",
-        // Every focused / selected menu item, command-palette row and toggle
-        // reads accent-foreground on accent. A 0.55 fill gave the inherited
-        // near-white label only 4.0:1; 0.52 clears 4.5:1.
-        accent: "oklch(0.52 0.15 150)",
         background: "oklch(0.16 0.02 160)",
         foreground: "oklch(0.96 0.01 150)",
         card: "oklch(0.21 0.025 160)",
@@ -354,7 +365,6 @@ export const DEFAULT_CONFIG: OslerConfig = {
         name: "Forest Rounds Light",
         variant: "light",
         primary: "oklch(0.45 0.14 150)",
-        accent: "oklch(0.6 0.14 145)",
         background: "oklch(0.98 0.008 155)",
         foreground: "oklch(0.2 0.025 155)",
         card: "oklch(1 0 0)",
@@ -383,7 +393,6 @@ export const DEFAULT_CONFIG: OslerConfig = {
         name: "Crimson ED",
         variant: "dark",
         primary: "oklch(0.58 0.22 16)",
-        accent: "oklch(0.5 0.2 20)",
         background: "oklch(0.15 0.025 20)",
         foreground: "oklch(0.96 0.01 20)",
         card: "oklch(0.2 0.03 20)",
@@ -417,7 +426,6 @@ export const DEFAULT_CONFIG: OslerConfig = {
         name: "Crimson ED Light",
         variant: "light",
         primary: "oklch(0.5 0.18 16)",
-        accent: "oklch(0.65 0.15 20)",
         background: "oklch(0.99 0.005 20)",
         foreground: "oklch(0.18 0.02 20)",
         card: "oklch(1 0 0)",
@@ -446,7 +454,6 @@ export const DEFAULT_CONFIG: OslerConfig = {
         name: "Midnight",
         variant: "dark",
         primary: "oklch(0.56 0.16 285)",
-        accent: "oklch(0.5 0.14 290)",
         background: "oklch(0.13 0.022 285)",
         foreground: "oklch(0.96 0.008 280)",
         card: "oklch(0.18 0.026 285)",
@@ -478,7 +485,6 @@ export const DEFAULT_CONFIG: OslerConfig = {
         name: "Midnight Light",
         variant: "light",
         primary: "oklch(0.42 0.13 285)",
-        accent: "oklch(0.7 0.12 280)",
         background: "oklch(0.99 0.006 280)",
         foreground: "oklch(0.18 0.025 285)",
         card: "oklch(1 0 0)",
@@ -507,7 +513,6 @@ export const DEFAULT_CONFIG: OslerConfig = {
         name: "Slate",
         variant: "dark",
         primary: "oklch(0.68 0.02 250)",
-        accent: "oklch(0.54 0.015 250)",
         background: "oklch(0.15 0.005 250)",
         foreground: "oklch(0.93 0.003 250)",
         card: "oklch(0.2 0.006 250)",
@@ -537,7 +542,6 @@ export const DEFAULT_CONFIG: OslerConfig = {
         name: "Slate Light",
         variant: "light",
         primary: "oklch(0.45 0.015 250)",
-        accent: "oklch(0.7 0.008 250)",
         background: "oklch(0.98 0.003 250)",
         foreground: "oklch(0.2 0.006 250)",
         card: "oklch(1 0 0)",
@@ -567,7 +571,6 @@ export const DEFAULT_CONFIG: OslerConfig = {
         name: "Warm Sand",
         variant: "light",
         primary: "oklch(0.55 0.14 40)",
-        accent: "oklch(0.72 0.08 60)",
         background: "oklch(0.97 0.012 75)",
         foreground: "oklch(0.22 0.02 50)",
         card: "oklch(0.99 0.008 75)",
@@ -597,7 +600,6 @@ export const DEFAULT_CONFIG: OslerConfig = {
         name: "Warm Sand Dark",
         variant: "dark",
         primary: "oklch(0.7 0.15 40)",
-        accent: "oklch(0.54 0.1 60)",
         background: "oklch(0.16 0.015 60)",
         foreground: "oklch(0.94 0.012 70)",
         card: "oklch(0.21 0.018 60)",
@@ -635,7 +637,6 @@ export const DEFAULT_CONFIG: OslerConfig = {
         name: "Starlight",
         variant: "dark",
         primary: "oklch(0.78 0.09 85)",
-        accent: "oklch(0.5 0.05 80)",
         background: "oklch(0.16 0.012 80)",
         foreground: "oklch(0.95 0.008 85)",
         card: "oklch(0.21 0.014 80)",
@@ -665,7 +666,6 @@ export const DEFAULT_CONFIG: OslerConfig = {
         name: "Starlight Light",
         variant: "light",
         primary: "oklch(0.5 0.075 80)",
-        accent: "oklch(0.65 0.09 85)",
         background: "oklch(0.975 0.007 95)",
         foreground: "oklch(0.22 0.012 80)",
         card: "oklch(1 0 0)",
@@ -694,7 +694,6 @@ export const DEFAULT_CONFIG: OslerConfig = {
         name: "Sky Blue",
         variant: "dark",
         primary: "oklch(0.75 0.12 230)",
-        accent: "oklch(0.5 0.1 235)",
         background: "oklch(0.15 0.02 245)",
         foreground: "oklch(0.95 0.01 235)",
         card: "oklch(0.2 0.025 245)",
@@ -723,7 +722,6 @@ export const DEFAULT_CONFIG: OslerConfig = {
         name: "Sky Blue Light",
         variant: "light",
         primary: "oklch(0.52 0.13 235)",
-        accent: "oklch(0.7 0.11 235)",
         background: "oklch(0.98 0.006 235)",
         foreground: "oklch(0.2 0.02 245)",
         card: "oklch(1 0 0)",
