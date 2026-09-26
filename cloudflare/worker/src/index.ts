@@ -44,6 +44,7 @@ import { handleAuthorizeGet, handleAuthorizePost, handleProtectedResource, handl
 import { UserSyncHub, mintRealtimeTicket, verifyRealtimeTicket, REALTIME_TICKET_TTL_MS } from "./realtime-hub";
 import { parseHttpRange } from "./http-range";
 import { buildAdminUsersListQuery } from "./admin-users";
+import { supportThreadsWithMessages } from "./support-threads";
 // Durable Object classes must be reachable from the entry module for the
 // wrangler migration to bind them.
 export { UserSyncHub };
@@ -4648,19 +4649,12 @@ async function handleSupportThreadsList(request: Request, env: Env, session: Ses
       "SELECT * FROM support_threads WHERE user_id = ? AND deleted_at IS NULL AND (updated_at < ? OR (updated_at = ? AND id < ?)) ORDER BY updated_at DESC, id DESC LIMIT ?"
     ).bind(session.user.id, cursorAt, cursorAt, cursorId, limit + 1).all();
     const page = (rows.results || []).slice(0, limit);
-    const ids = page.map((row: any) => row.id);
-    const messages = ids.length
+    const messages = page.length
       ? await env.DB.prepare(
-        `SELECT * FROM support_messages WHERE thread_id IN (${ids.map(() => "?").join(",")}) AND deleted_at IS NULL ORDER BY created_at ASC, id ASC`
-      ).bind(...ids).all()
+        `SELECT * FROM support_messages WHERE thread_id IN (${page.map(() => "?").join(",")}) AND deleted_at IS NULL ORDER BY created_at ASC, id ASC`
+      ).bind(...page.map((row: any) => row.id)).all()
       : { results: [] as any[] };
-    const byThread = new Map<string, any[]>();
-    for (const message of (messages.results || []) as any[]) {
-      const list = byThread.get(message.thread_id) || [];
-      list.push(mapSupportMessageRow(message));
-      byThread.set(message.thread_id, list);
-    }
-    return json({ threads: page.map((row: any) => ({ ...mapSupportThreadRow(row), messages: byThread.get(row.id) || [] })), nextCursor: page.length === limit ? `${page[page.length - 1].updated_at}:${page[page.length - 1].id}` : null }, 200, origin, log);
+    return json({ threads: supportThreadsWithMessages(page.map((row: any) => mapSupportThreadRow(row)), (messages.results || []) as any[], mapSupportMessageRow), nextCursor: page.length === limit ? `${page[page.length - 1].updated_at}:${page[page.length - 1].id}` : null }, 200, origin, log);
   }
   const body = await readJson(request).catch(() => ({}));
   const accessTokens = body?.accessTokens && typeof body.accessTokens === "object" ? body.accessTokens as Record<string, unknown> : {};
@@ -4676,7 +4670,18 @@ async function handleSupportThreadsList(request: Request, env: Env, session: Ses
     const candidate = await sha256(token);
     if (timingSafeEqual(candidate, String(row.access_token_hash ?? ""))) verified.push(row);
   }
-  return json({ threads: verified.map((row: any) => ({ ...mapSupportThreadRow(row), messages: [] })), nextCursor: null }, 200, origin, log);
+  // Only now fetch messages, and only for the threads whose token verified —
+  // a guest's list response carries the same shape as a signed-in user's, which
+  // is what support.ts reads `messages` off. Returning them empty here silently
+  // overwrote each cached ticket's root message and latest admin reply with
+  // "" / null on every sync.
+  const verifiedIds = verified.map((row: any) => row.id);
+  const verifiedMessages = verifiedIds.length
+    ? await env.DB.prepare(
+      `SELECT * FROM support_messages WHERE thread_id IN (${verifiedIds.map(() => "?").join(",")}) AND deleted_at IS NULL ORDER BY created_at ASC, id ASC`
+    ).bind(...verifiedIds).all()
+    : { results: [] as any[] };
+  return json({ threads: supportThreadsWithMessages(verified.map((row: any) => mapSupportThreadRow(row)), (verifiedMessages.results || []) as any[], mapSupportMessageRow), nextCursor: null }, 200, origin, log);
 }
 
 async function handleSupportThreadGet(request: Request, env: Env, session: Session | null, threadId: string, accessToken: string | undefined, origin: string, log: Logger): Promise<Response> {
