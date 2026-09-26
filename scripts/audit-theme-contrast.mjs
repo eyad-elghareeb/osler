@@ -129,12 +129,17 @@ for (const s of [":root", ".dark"]) for (const t of blocksFor(s)) Object.assign(
 const lightBase = {};
 for (const t of blocksFor(".light")) Object.assign(lightBase, t);
 
-/* ── 2. custom palettes from config.ts ───────────────────────────────── */
+/* ── 2. the palettes that ACTUALLY render ───────────────────────────────
+ * `loadConfig` -> `mergeConfig` REPLACES `themes.custom` wholesale with
+ * whatever `public/osler.config.json` carries, falling back to
+ * DEFAULT_CONFIG only when the file is missing or has no array. So the live
+ * palette set is the public config's, not config.ts's - auditing only the
+ * defaults would have missed every palette an instance actually ships. */
 const cfgSrc = readFileSync(new URL("../src/lib/osler/config.ts", import.meta.url), "utf8");
 const start = cfgSrc.indexOf("custom: [");
 const end = cfgSrc.indexOf("\n    ],\n  },", start);
 const customSrc = cfgSrc.slice(start, end);
-const themes = [];
+const defaults = [];
 const re = /\{\s*\n\s*id:\s*"([^"]+)",\s*\n\s*name:\s*"([^"]+)",\s*\n\s*variant:\s*"(dark|light)",([\s\S]*?)\n\s*\},/g;
 let m;
 while ((m = re.exec(customSrc))) {
@@ -144,8 +149,31 @@ while ((m = re.exec(customSrc))) {
     const mm = line.match(/^\s*([a-zA-Z]+):\s*"(oklch\([^"]+\)|#[0-9a-fA-F]+)",/);
     if (mm) t[mm[1]] = mm[2];
   }
-  themes.push(t);
+  defaults.push(t);
 }
+
+/* the live set: public config wins, exactly as mergeConfig resolves it */
+let themes = defaults;
+let source = "DEFAULT_CONFIG (src/lib/osler/config.ts)";
+try {
+  const pub = JSON.parse(readFileSync(new URL("../public/osler.config.json", import.meta.url), "utf8"));
+  if (Array.isArray(pub?.themes?.custom)) {
+    themes = pub.themes.custom.filter((t) => t && typeof t.id === "string" && (t.variant === "dark" || t.variant === "light"));
+    source = "public/osler.config.json (LIVE)";
+    const ids = new Set(themes.map((t) => t.id));
+    const missing = defaults.filter((t) => !ids.has(t.id)).map((t) => t.id);
+    if (missing.length) console.log(`note: public config drops ${missing.length} default palette(s): ${missing.join(", ")}`);
+  }
+  const want = pub?.themes?.default;
+  const known = new Set(["dark", "light", ...themes.map((t) => t.id)]);
+  if (typeof want === "string" && !known.has(want)) {
+    console.log(`FAIL  themes.default "${want}" is neither a built-in nor a palette in the public config`);
+    process.exitCode = 1;
+  }
+} catch {
+  source = "DEFAULT_CONFIG (no readable public/osler.config.json)";
+}
+console.log(`auditing ${themes.length} palettes from ${source}\n`);
 
 /* ── 3. resolve the EFFECTIVE token set for every theme ─────────────────
  * Mirrors OslerThemeProvider.injectCustomThemeStyles(): a custom palette only

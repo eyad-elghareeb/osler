@@ -21,6 +21,7 @@
     "cloudflare:init": "node scripts/cloudflare-init.js",
     "lint": "eslint .",
     "audit:colors": "node scripts/audit-theme-contrast.mjs",
+    "audit:config-themes": "node scripts/diff-config-themes.mjs",
     "audit:themes": "node scripts/audit-theme-injection.mjs",
     "audit:guard": "node scripts/audit-theme-guard.mjs",
     "i18n:check": "node tauri-admin/scripts/check-i18n-parity.js",
