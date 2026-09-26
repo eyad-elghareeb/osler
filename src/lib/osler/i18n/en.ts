@@ -3018,6 +3018,8 @@ export const en = {
     "admin.studio.publishStagedPartial": "{n} file(s) were refused and are still staged.",
     "admin.studio.publishStagedNoneFailed": "The Worker refused {n} file(s). They are still staged — check their paths start with a real category folder.",
     "admin.studio.publishStagedTruncated": "Published {n} file(s), {left} still staged — this folder is larger than one pass can finish. Run it again to finish.",
+    "admin.studio.publishStagedTruncatedGroups": "{n} folder(s) only partly published",
+    "admin.studio.publishStagedTruncatedGroupsDesc": "They are larger than one pass can finish, so the rest is still staged. Select them again and publish to finish.",
     "admin.studio.move.stagedUnsupported": "{name} is staged and cannot be moved. Publish it first.",
     "admin.studio.move.itemFailed": "{name}: {error}",
     "admin.studio.deleteDraftsFolderHint": "This folder is a view over managed drafts, not real storage. Delete the drafts individually.",

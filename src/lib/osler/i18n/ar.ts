@@ -3013,6 +3013,8 @@ export const ar = {
     "admin.studio.publishStagedPartial": "رُفض {n} ملف وما زالت مرحّلة.",
     "admin.studio.publishStagedNoneFailed": "رفض الخادم {n} ملف، ومازال مرحّلة — تأكّد أن مساراتها تبدأ بمجلد فئة حقيقية.",
     "admin.studio.publishStagedTruncated": "نشر {n} ملف، وبقي {left} مرحّلاً — هذا المجلد أكبر من جولة واحدة. أعد التشغيل لإكماله.",
+    "admin.studio.publishStagedTruncatedGroups": "{n} مجلدات من نشر جزئًاً",
+    "admin.studio.publishStagedTruncatedGroupsDesc": "هي أكبر من جولة واحدة، فابقات باقية مرحّلة، فاختر المجلدات مرة أخرى وانتقها لمصدرة.",
     "admin.studio.move.stagedUnsupported": "{name} مرحّل ولا يمكن نقله. انشره أولًا.",
     "admin.studio.move.itemFailed": "{name}: {error}",
     "admin.studio.deleteDraftsFolderHint": "هذا المجلد عرض على المسودات المُدارة وليس تخزينًا حقيقيًا. احذف المسودات فرادى.",

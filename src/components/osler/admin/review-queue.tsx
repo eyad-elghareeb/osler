@@ -210,26 +210,44 @@ export function ReviewQueue() {
     haptic("light");
     setProgress({ kind: "publish", done: 0, total: groups.length, currentDir: groups[0].dir });
     let published = 0;
+    let truncated = 0;
     const okDirs = new Set<string>();
     for (let i = 0; i < groups.length; i++) {
       const keys = groups[i].keys.map((k) => k.key);
       let groupPublished = 0;
+      let groupRemaining = 0;
       if (keys.length > 0) {
         try {
           for (let run = 0; run < 50; run++) {
             const res = await adminApi.publishStaged(keys);
             groupPublished += res.published.length;
-            if (res.complete || res.remaining === 0 || res.published.length === 0) break;
+            groupRemaining = res.remaining;
+            if (res.complete || res.remaining === 0) break;
           }
           published += groupPublished;
-          if (groupPublished > 0) okDirs.add(groups[i].dir);
+          // A group that ran out of passes with keys still staged is only
+          // partly published, and the manifest reflects only the completed
+          // runs. It was being added to okDirs: deselected, dropped from the
+          // preview and reported green, so the remainder looked finished.
+          if (groupRemaining > 0) {
+            truncated += 1;
+          } else if (groupPublished > 0) {
+            okDirs.add(groups[i].dir);
+          }
         } catch {}
       }
       setProgress({ kind: "publish", done: i + 1, total: groups.length, currentDir: groups[i + 1]?.dir });
     }
     if (published > 0) toast({ title: t("admin.toast.publishedStaged", { n: String(published) }) });
-    if (okDirs.size < groups.length) {
-      toast({ title: t("admin.toast.publishStagedFailed", { error: String(groups.length - okDirs.size) }), variant: "destructive" });
+    if (truncated > 0) {
+      toast({
+        title: t("admin.studio.publishStagedTruncatedGroups", { n: String(truncated) }),
+        description: t("admin.studio.publishStagedTruncatedGroupsDesc"),
+        variant: "destructive",
+      });
+    }
+    if (okDirs.size < groups.length - truncated) {
+      toast({ title: t("admin.toast.publishStagedFailed", { error: String(groups.length - truncated - okDirs.size) }), variant: "destructive" });
     }
     setSelectedStaged((prev) => {
       const keep = new Set(prev);
