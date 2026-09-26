@@ -2151,6 +2151,13 @@ async function manifestMetadataForFiles(env: Env, category: string, folderPath: 
  * epoch ms — two writes in the same millisecond collapse to one version,
  * which is harmless because they'd ship near-identical manifests. */
 const CONTENT_VERSION_KEY = "content-manifests/version.json";
+/** The admin-published broadcast file. Kept in sync with ANNOUNCEMENTS_R2_KEY in
+ *  src/lib/osler/notifications.ts — it is the storage key, not a URL. */
+const ANNOUNCEMENTS_R2_KEY = "content-files/notifications/announcements.json";
+/** Edge TTL for the announcements file. A broadcast is read on focus and
+ *  visibility, so a minute of staleness is invisible, while it turns the
+ *  refresh loop from "Worker invocation + R2 read" into an edge hit. */
+const ANNOUNCEMENTS_EDGE_TTL_MS = 60_000;
 /** How long the edge may serve a content-version stamp without re-reading R2.
  *  Deliberately short: the poll cadence is 180s at best (see
  *  content-version.ts), and a publish evicts the entry outright, so this only
@@ -6558,7 +6565,16 @@ export default {
         // already send it (see content-url.ts), so versioned pack files
         // join the edge cache; unversioned JSON/md stay uncached.
         const versionedJson = url.searchParams.has("v") && (ext === "json" || ext === "md");
-        const useEdgeCache = cacheable || versionedJson;
+        // The announcements broadcast is the one JSON object on this route that
+        // can never carry a `?v=`: the admin publishes it by uploading the R2
+        // object directly, which writes no manifest and bumps no version stamp.
+        // So the versioned-JSON path is structurally unavailable to it, and
+        // every student focus/visibility refresh re-read R2 through a billed
+        // Worker invocation. It gets its own short, explicit TTL instead — long
+        // enough that a refresh loop hits the edge, short enough that a new
+        // broadcast is visible within a minute.
+        const isAnnouncements = r2Key === ANNOUNCEMENTS_R2_KEY;
+        const useEdgeCache = cacheable || versionedJson || isAnnouncements;
         // A Range request must never be answered from (or populate) the edge
         // cache: the cache key carries no Range, so a cached full body would
         // wrongly satisfy a partial request and vice versa.
@@ -6618,7 +6634,13 @@ export default {
         // malicious/compromised content upload can never turn the Worker into
         // a script host. Images, PDFs and data files stay inline.
         const forceDownload = ["html", "htm", "svg", "js", "mjs", "xml", "xhtml"].includes(ext);
-        const cacheControl = cacheable ? "public, max-age=86400, immutable" : versionedJson ? "public, max-age=31536000, immutable" : "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400";
+        const cacheControl = cacheable
+          ? "public, max-age=86400, immutable"
+          : versionedJson
+            ? "public, max-age=31536000, immutable"
+            : isAnnouncements
+              ? `public, max-age=${ANNOUNCEMENTS_EDGE_TTL_MS / 1000}`
+              : "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400";
         const contentHeaders: Record<string, string> = {
           "content-type": contentType,
           "cache-control": cacheControl,
