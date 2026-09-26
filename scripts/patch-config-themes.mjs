@@ -111,7 +111,9 @@ for (let i = scopeFrom; i < scopeTo; i++) {
     console.error(`could not delimit the "${id[1]}" object — refusing to patch`);
     process.exit(2);
   }
-  blocks.push({ id: id[1], from, to: end, variant: lines.slice(from, end).find((l) => /variant:/.test(l))?.match(/variant:\s*"(\w+)"/)?.[1] ?? "?" });
+  /* the key is quoted in JSON and bare in TS, so the probe must allow both */
+  const variant = lines.slice(from, end).find((l) => /"?variant"?:/.test(l))?.match(/"?variant"?:\s*"(\w+)"/)?.[1] ?? "?";
+  blocks.push({ id: id[1], from, to: end, variant });
 }
 
 /* Is `key` the final member of its object? A dropped last key takes the
