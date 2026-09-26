@@ -1213,19 +1213,26 @@ type StoredDocumentRow = {
   kind: string;
   payload: string;
   compressed: number;
+  raw_bytes: number;
   updated_at: number;
 };
 
 /** Read several logical documents with one D1 query. Segmented kinds are
  * assembled in memory in segment order, matching getDocument's behavior.
  * This keeps sync pulls and account exports from issuing one D1 round trip per
- * logical kind. */
+ * logical kind.
+ *
+ * `raw_bytes` rides along in the same SELECT so the caller can report the
+ * user's storage total without a second round trip — the quota used to be a
+ * separate sequential `SELECT SUM(raw_bytes)` that re-read rows this query had
+ * already paid for. Returns that sum on `usedBytes`; the caller decides whether
+ * it covers the whole user (it does only when every kind was requested). */
 async function getDocumentsBatch(
   env: Env,
   user: SyncUser,
   requestedKinds: readonly string[],
-): Promise<Record<string, { records: Record<string, any>; updatedAt: number }>> {
-  if (requestedKinds.length === 0) return {};
+): Promise<{ docs: Record<string, { records: Record<string, any>; updatedAt: number }>; usedBytes: number }> {
+  if (requestedKinds.length === 0) return { docs: {}, usedBytes: 0 };
   const shard = userSyncShard(user);
   await ensureShardSchema(env, "sync", shard);
   const db = syncDb(env, shard);
@@ -1238,9 +1245,10 @@ async function getDocumentsBatch(
   ];
   const bindings: string[] = [user.id, ...plainKinds, ...segmentedKinds.flatMap((kind) => [kind, `${kind}${":"}%`])];
   const rows = await db
-    .prepare(`SELECT kind, payload, compressed, updated_at FROM progress_documents WHERE user_id = ? AND (${clauses.join(" OR ")})`)
+    .prepare(`SELECT kind, payload, compressed, raw_bytes, updated_at FROM progress_documents WHERE user_id = ? AND (${clauses.join(" OR ")})`)
     .bind(...bindings)
     .all<StoredDocumentRow>();
+  const usedBytes = (rows.results || []).reduce((sum, row) => sum + (Number(row.raw_bytes) || 0), 0);
   const grouped = new Map<string, StoredDocumentRow[]>();
   for (const row of rows.results || []) {
     const base = baseKindOfRow(row.kind);
@@ -1283,14 +1291,14 @@ async function getDocumentsBatch(
     }
     docs[kind] = { records, updatedAt };
   }
-  return docs;
+  return { docs, usedBytes };
 }
 
-async function getAllDocuments(env: Env, user: SyncUser): Promise<Record<string, { records: Record<string, any>; updatedAt: number }>> {
+async function getAllDocuments(env: Env, user: SyncUser): Promise<{ docs: Record<string, { records: Record<string, any>; updatedAt: number }>; usedBytes: number }> {
   return getDocumentsBatch(env, user, SYNC_KINDS);
 }
 
-async function getSelectedDocuments(env: Env, user: SyncUser, kinds: string[]): Promise<Record<string, { records: Record<string, any>; updatedAt: number }>> {
+async function getSelectedDocuments(env: Env, user: SyncUser, kinds: string[]): Promise<{ docs: Record<string, { records: Record<string, any>; updatedAt: number }>; usedBytes: number }> {
   const validKinds = new Set<string>(SYNC_KINDS);
   const kindsToFetch = [...new Set(kinds.filter((kind) => validKinds.has(kind)))];
   return getDocumentsBatch(env, user, kindsToFetch);
@@ -5288,7 +5296,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       const targetId = progressMatch[1];
       const targetUser = await env.DB.prepare("SELECT id, sync_shard FROM users WHERE id = ?").bind(targetId).first<SyncUser>();
       if (!targetUser) return json({ error: "User not found" }, 404, origin, log);
-      const docs = await getAllDocuments(env, targetUser);
+      const { docs } = await getAllDocuments(env, targetUser);
       const summary: Record<string, { recordCount: number; updatedAt: number }> = {};
       for (const kind of SYNC_KINDS) summary[kind] = { recordCount: Object.keys(docs[kind].records).length, updatedAt: docs[kind].updatedAt };
       return json(summary, 200, origin, log);
@@ -7492,7 +7500,13 @@ export default {
         await revokeOtherRefreshTokens(env, session.user.id, body.refreshToken);
         return json(await issueSessionWithRefresh(await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(session.user.id).first<any>(), env, request.headers.get("user-agent")), 200, origin, log);
       }
-      if (request.method === "GET" && url.pathname === "/v1/account/export") return json({ account: await accountPayload(env, session.user), progress: await getAllDocuments(env, session.user), exportedAt: now() }, 200, origin, log);
+      if (request.method === "GET" && url.pathname === "/v1/account/export") {
+        // `.docs` keeps the exported file's `progress` shape byte-identical to
+        // the pre-batch refactor — this is a data backup, its schema is a
+        // contract, not an internal detail.
+        const { docs } = await getAllDocuments(env, session.user);
+        return json({ account: await accountPayload(env, session.user), progress: docs, exportedAt: now() }, 200, origin, log);
+      }
       if (request.method === "DELETE" && url.pathname === "/v1/account") {
         const body = await readJson(request);
         if (body.confirm !== "DELETE") return json({ error: "Type DELETE to confirm account deletion" }, 400, origin, log);
@@ -7565,11 +7579,19 @@ export default {
           return json({ timestamps, counts, quota: { usedBytes, limitBytes: MAX_USER_STORAGE_BYTES } }, 200, origin, log);
         }
         const requestedKinds = url.searchParams.get("kinds")?.split(",").map(k => k.trim()).filter(Boolean);
-        const docs = requestedKinds && requestedKinds.length > 0
+        // The batch SELECT already carries raw_bytes, so the storage total comes
+        // free with it — but it is the user's REAL total only when the pull
+        // covered every kind. A filtered pull reports nothing rather than a
+        // flattering partial figure, and it matches the PUT path, which has
+        // always excluded retired kinds from the same number.
+        const coversAllKinds = !requestedKinds?.length || SYNC_KINDS.every((kind) => requestedKinds.includes(kind));
+        const { docs, usedBytes } = requestedKinds && requestedKinds.length > 0
           ? await getSelectedDocuments(env, session.user, requestedKinds)
           : await getAllDocuments(env, session.user);
-        const sizeRow = await syncDb(env, syncShard).prepare("SELECT COALESCE(SUM(raw_bytes),0) as total FROM progress_documents WHERE user_id = ?").bind(session.user.id).first<{ total: number }>();
-        return json({ ...docs, quota: { usedBytes: Number(sizeRow?.total ?? 0), limitBytes: MAX_USER_STORAGE_BYTES } }, 200, origin, log);
+        return json({
+          ...docs,
+          ...(coversAllKinds ? { quota: { usedBytes, limitBytes: MAX_USER_STORAGE_BYTES } } : {}),
+        }, 200, origin, log);
       }
       if (request.method === "PUT" && url.pathname === "/v1/sync") {
         if (!rateLimit(ip, "sync")) return json({ error: "Too many requests" }, 429, origin, log);
