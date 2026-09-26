@@ -205,9 +205,27 @@ function injectCustomThemeStyles(customThemes: CustomThemeConfig[]) {
     // If not explicitly provided in the custom palette, default to primary
     // so dark custom palettes don't inherit the default blue primary-bright!
     push("primary-bright", t.primaryBright ?? t.primary);
+    /* Every derived token below uses relative-color syntax
+     * (`oklch(from C <channels> / <alpha>)`) rather than
+     * `color-mix(in oklch, C p%, transparent)`. The two are identical for an
+     * opaque source, but color-mix COMPOUNDS an existing alpha: a dark
+     * palette's `border: oklch(1 0 0 / 8%)` mixed at 20% became white at
+     * 1.6% — which made --border-strong *weaker* than --border. Relative
+     * color replaces the alpha outright, so a translucent source can never
+     * silently wash a derived token out. */
+    const rel = (raw: string | undefined, fallback: string, channels: string, alpha?: number) =>
+      `oklch(from ${safeColor(raw) ?? fallback} ${channels}${alpha === undefined ? "" : ` / ${alpha}`})`;
+    /* primary-hover is the fill every primary Button hovers to. It used to be
+     * left undefined unless the palette spelled it out, so a custom theme
+     * inherited the built-in navy `oklch(0.49 0.16 245)` — green, crimson,
+     * violet and gold buttons all snapped to blue on hover (up to a 175deg
+     * hue jump). A -0.04 lightness step keeps the palette's own hue and
+     * chroma and still clears AA for primary-foreground on every shipped
+     * palette (tightest: crimson-ed 5.1:1). */
     if (t.primaryHover) push("primary-hover", t.primaryHover);
+    else if (t.primary) vars.push(`--primary-hover: ${rel(t.primary, "var(--primary-hover)", "calc(l - 0.04) c h")};`);
     if (t.primary) {
-      vars.push(`--primary-soft: color-mix(in oklch, ${safeColor(t.primary) ?? "var(--primary)"} ${t.variant === "light" ? "10%" : "12%"}, transparent);`);
+      vars.push(`--primary-soft: ${rel(t.primary, "var(--primary)", "l c h", t.variant === "light" ? 0.1 : 0.12)};`);
     }
     push("accent", t.accent);
     push("accent-foreground", t.accentForeground);
@@ -222,36 +240,39 @@ function injectCustomThemeStyles(customThemes: CustomThemeConfig[]) {
     push("destructive", t.destructive);
     push("destructive-foreground", t.destructiveForeground);
     if (t.destructive) {
-      vars.push(`--destructive-soft: color-mix(in oklch, ${safeColor(t.destructive) ?? "var(--destructive)"} 14%, transparent);`);
+      vars.push(`--destructive-soft: ${rel(t.destructive, "var(--destructive)", "l c h", 0.14)};`);
     }
     push("success", t.success);
     push("success-foreground", t.successForeground);
     if (t.success) {
-      vars.push(`--success-soft: color-mix(in oklch, ${safeColor(t.success) ?? "var(--success)"} ${t.variant === "light" ? "16%" : "14%"}, transparent);`);
+      vars.push(`--success-soft: ${rel(t.success, "var(--success)", "l c h", t.variant === "light" ? 0.16 : 0.14)};`);
     }
     push("warning", t.warning);
     push("warning-foreground", t.warningForeground);
     if (t.warning) {
-      vars.push(`--warning-soft: color-mix(in oklch, ${safeColor(t.warning) ?? "var(--warning)"} ${t.variant === "light" ? "18%" : "16%"}, transparent);`);
+      vars.push(`--warning-soft: ${rel(t.warning, "var(--warning)", "l c h", t.variant === "light" ? 0.18 : 0.16)};`);
     }
     push("info", t.info);
     push("info-foreground", t.infoForeground);
     if (t.info) {
-      vars.push(`--info-soft: color-mix(in oklch, ${safeColor(t.info) ?? "var(--info)"} 14%, transparent);`);
+      vars.push(`--info-soft: ${rel(t.info, "var(--info)", "l c h", 0.14)};`);
     }
     push("border", t.border);
     push("input", t.input);
     push("ring", t.ring);
-    // border-strong: elevated surfaces (raised cards, dialogs) use a slightly
-    // stronger border. Derive from border if provided; otherwise inherit from
-    // the dark/light base. The 14% / 20% split matches the built-in tokens.
+    /* border-strong: raised surfaces (segmented-control thumb, outline
+     * buttons, dialogs) need a hair more presence than --border. The old
+     * `color-mix(..., 20%, transparent)` compounded the 8% alpha of a dark
+     * palette's border down to 1.6% — 1.03:1 against the card, i.e. WEAKER
+     * than --border's 1.24:1, so "strong" was invisible. A dark palette
+     * raises the alpha outright (8% -> 16%); a light palette (opaque border)
+     * steps the lightness down ~10%, matching the built-in 0.90 -> 0.82. */
     if (t.border) {
-      const safeB = safeColor(t.border) ?? "var(--border)";
-      const strongOpacity = t.variant === "light" ? "20%" : "14%";
-      // For light themes, border is a solid color, so we use it directly with
-      // increased opacity; for dark themes, the border is usually
-      // `oklch(1 0 0 / 8%)` so we derive a stronger alpha.
-      vars.push(`--border-strong: color-mix(in oklch, ${safeB} ${strongOpacity}, transparent);`);
+      vars.push(
+        t.variant === "light"
+          ? `--border-strong: ${rel(t.border, "var(--border)", "calc(l * 0.9) c h")};`
+          : `--border-strong: ${rel(t.border, "var(--border)", "l c h", 0.16)};`,
+      );
     }
     // chart-1..5: engine accent colors used in pack cards, charts, and engine
     // badges. Derive from the theme's primary by rotating the hue ±30°–130°

@@ -20,6 +20,7 @@
     "deploy:worker": "npm run db:migrate --prefix cloudflare/worker && npm run deploy --prefix cloudflare/worker",
     "cloudflare:init": "node scripts/cloudflare-init.js",
     "lint": "eslint .",
+    "audit:colors": "node scripts/audit-theme-contrast.mjs",
     "i18n:check": "node tauri-admin/scripts/check-i18n-parity.js",
     "generate-manifests": "node scripts/generate-content-manifests.js",
     "generate-social-images": "node scripts/generate-social-images.js",

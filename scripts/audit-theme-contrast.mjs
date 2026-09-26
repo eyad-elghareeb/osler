@@ -1,0 +1,290 @@
+/**
+ * Theme colour audit — `npm run audit:colors`.
+ *
+ * Parses every theme's EFFECTIVE token set (the built-in dark/light blocks in
+ * `src/app/globals.css` + the 14 custom palettes in `src/lib/osler/config.ts`,
+ * after the derivations in `OslerThemeProvider.injectCustomThemeStyles`) and
+ * reports WCAG contrast for every foreground/background pair the UI actually
+ * renders, plus the primary-hover hue drift and the border-strong step.
+ *
+ * Re-run this after touching any palette value, the base token blocks, or a
+ * derivation in the theme provider — a palette that looks fine in isolation
+ * can still fail against its own card/background.
+ */
+import { readFileSync } from "node:fs";
+
+/* ── colour math ─────────────────────────────────────────────────────── */
+const srgb = (u) => (u <= 0.0031308 ? 12.92 * u : 1.055 * Math.pow(u, 1 / 2.4) - 0.055);
+const lin = (u) => (u <= 0.04045 ? u / 12.92 : Math.pow((u + 0.055) / 1.055, 2.4));
+
+/** oklch(L C H) -> {r,g,b} 0..1 (may be out of gamut; clipped) */
+function oklchToRgb(L, C, H) {
+  const h = (H * Math.PI) / 180;
+  const a = C * Math.cos(h);
+  const b = C * Math.sin(h);
+  const l_ = L + 0.3963377774 * a + 0.2158037573 * b;
+  const m_ = L - 0.1055613458 * a - 0.0638541728 * b;
+  const s_ = L - 0.0894841775 * a - 1.291485548 * b;
+  const l = l_ ** 3, m = m_ ** 3, s = s_ ** 3;
+  const r = 4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s;
+  const g = -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s;
+  const bb = -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s;
+  const clipped = [r, g, bb].some((v) => v < -0.001 || v > 1.001);
+  return {
+    r: Math.min(1, Math.max(0, srgb(r))),
+    g: Math.min(1, Math.max(0, srgb(g))),
+    b: Math.min(1, Math.max(0, srgb(bb))),
+    clipped,
+  };
+}
+
+function lum({ r, g, b }) {
+  return 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+}
+function contrast(x, y) {
+  const a = lum(x), b = lum(y);
+  const [hi, lo] = a > b ? [a, b] : [b, a];
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+/** parse `oklch(L C H)`, `oklch(L C H / A)`, or #hex */
+function parse(str) {
+  if (!str) return null;
+  const s = str.trim();
+  let m = s.match(/^oklch\(\s*([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+%?))?\s*\)$/i);
+  if (m) {
+    const alpha = m[4] ? parseFloat(m[4]) / (m[4].endsWith("%") ? 100 : 1) : 1;
+    return { ...oklchToRgb(+m[1], +m[2], +m[3]), alpha, raw: s, gamut: "oklch", L: +m[1], C: +m[2], H: +m[3] };
+  }
+  m = s.match(/^#([0-9a-f]{3,8})$/i);
+  if (m) {
+    let h = m[1];
+    if (h.length === 3) h = h.split("").map((c) => c + c).join("");
+    const n = h.length <= 6 ? h + "ff".slice(0, 8 - h.length) : h;
+    return {
+      r: parseInt(n.slice(0, 2), 16) / 255,
+      g: parseInt(n.slice(2, 4), 16) / 255,
+      b: parseInt(n.slice(4, 6), 16) / 255,
+      alpha: parseInt(n.slice(6, 8), 16) / 255, raw: s, gamut: "hex",
+    };
+  }
+  return { raw: s, unparsed: true };
+}
+
+/** composite a translucent colour over an opaque backdrop */
+function over(fg, bg) {
+  const a = fg.alpha ?? 1;
+  if (a >= 0.999) return { r: fg.r, g: fg.g, b: fg.b };
+  return { r: fg.r * a + bg.r * (1 - a), g: fg.g * a + bg.g * (1 - a), b: fg.b * a + bg.b * (1 - a) };
+}
+
+const fmt = (n) => (Math.round(n * 100) / 100).toFixed(2);
+
+/** oklch(L C H) of a GAMMA-ENCODED sRGB triple */
+function rgbToOklch({ r, g, b }) {
+  const R = lin(r), G = lin(g), Bl = lin(b);
+  const l = Math.cbrt(0.4122214708 * R + 0.5363325363 * G + 0.0514459929 * Bl);
+  const m = Math.cbrt(0.2119034982 * R + 0.6806995451 * G + 0.1073969566 * Bl);
+  const s = Math.cbrt(0.0883024619 * R + 0.2817188376 * G + 0.6299787005 * Bl);
+  const L = 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s;
+  const A = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
+  const B = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+  return { L, C: Math.hypot(A, B), H: ((Math.atan2(B, A) * 180) / Math.PI + 360) % 360 };
+}
+
+/* ── 1. built-in dark + light from globals.css ───────────────────────── */
+const cssRaw = readFileSync(new URL("../src/app/globals.css", import.meta.url), "utf8");
+/* strip comments so a block comment can't be swallowed into a selector */
+const css = cssRaw.replace(/\/\*[\s\S]*?\*\//g, "");
+
+function toks(body) {
+  const out = {};
+  for (const line of body.split("\n")) {
+    const m = line.match(/--([a-z0-9-]+)\s*:\s*([^;]+);/);
+    if (m) out[m[1]] = m[2].trim();
+  }
+  return out;
+}
+/** split the stylesheet into unlayered rule blocks, in source order */
+const RULE = /(?:^|\n)([^\n{}@][^{}]*?)\{([^}]*)\}/g;
+function blocksFor(selector) {
+  const out = [];
+  let m;
+  const re = new RegExp(RULE.source, "g");
+  while ((m = re.exec(css))) {
+    const sel = m[1].replace(/\s+/g, " ").trim();
+    if (sel.split(",").map((s) => s.trim()).includes(selector)) out.push(toks(m[2]));
+  }
+  return out;
+}
+const darkBase = {};
+for (const s of [":root", ".dark"]) for (const t of blocksFor(s)) Object.assign(darkBase, t);
+const lightBase = {};
+for (const t of blocksFor(".light")) Object.assign(lightBase, t);
+
+/* ── 2. custom palettes from config.ts ───────────────────────────────── */
+const cfgSrc = readFileSync(new URL("../src/lib/osler/config.ts", import.meta.url), "utf8");
+const start = cfgSrc.indexOf("custom: [");
+const end = cfgSrc.indexOf("\n    ],\n  },", start);
+const customSrc = cfgSrc.slice(start, end);
+const themes = [];
+const re = /\{\s*\n\s*id:\s*"([^"]+)",\s*\n\s*name:\s*"([^"]+)",\s*\n\s*variant:\s*"(dark|light)",([\s\S]*?)\n\s*\},/g;
+let m;
+while ((m = re.exec(customSrc))) {
+  const [, id, name, variant, body] = m;
+  const t = { id, name, variant };
+  for (const line of body.split("\n")) {
+    const mm = line.match(/^\s*([a-zA-Z]+):\s*"(oklch\([^"]+\)|#[0-9a-fA-F]+)",/);
+    if (mm) t[mm[1]] = mm[2];
+  }
+  themes.push(t);
+}
+
+/* ── 3. resolve the EFFECTIVE token set for every theme ─────────────────
+ * Mirrors OslerThemeProvider.injectCustomThemeStyles(): a custom palette only
+ * overrides the keys it names; everything else falls through to the
+ * `.dark` / `.light` base block that the variant class selects. */
+const kebab = (k) => k.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase());
+
+function effective(t) {
+  const base = { ...(t.variant === "dark" ? darkBase : lightBase) };
+  for (const [k, v] of Object.entries(t)) {
+    if (k === "id" || k === "name" || k === "variant") continue;
+    base[kebab(k)] = v;
+  }
+  // derivations — mirrors injectCustomThemeStyles()
+  if (t.primary) {
+    base["primary-bright"] = t.primaryBright ?? t.primary;
+    base["primary-soft"] = `rel(${t.primary},l c h,${t.variant === "light" ? 0.1 : 0.12})`;
+    base["primary-hover"] = t.primaryHover ?? `rel(${t.primary},calc(l - 0.04) c h)`;
+  }
+  if (t.destructive) base["destructive-soft"] = `rel(${t.destructive},l c h,0.14)`;
+  if (t.success) base["success-soft"] = `rel(${t.success},l c h,${t.variant === "light" ? 0.16 : 0.14})`;
+  if (t.warning) base["warning-soft"] = `rel(${t.warning},l c h,${t.variant === "light" ? 0.18 : 0.16})`;
+  if (t.info) base["info-soft"] = `rel(${t.info},l c h,0.14)`;
+  if (t.border) {
+    base["border-strong"] = t.variant === "light"
+      ? `rel(${t.border},calc(l * 0.9) c h)`
+      : `rel(${t.border},l c h,0.16)`;
+  }
+  return base;
+}
+
+/** approximate the provider's `oklch(from C l c h / p)` = C at alpha p */
+function mixToken(spec, bg) {
+  const mm = spec.match(/^rel\((.+?),(.+?)(?:,(.+))?\)$/);
+  if (!mm) return parse(spec);
+  const c = parse(mm[1]);
+  const ch = mm[2];
+  if (ch.startsWith("calc(l")) {
+    const step = parseFloat(ch.match(/[*-]\s*([\d.]+)/)[1]);
+    const mul = ch.includes("*") ? step : 1;
+    const sub = ch.includes("-") && !ch.includes("*") ? step : 0;
+    const L1 = Math.max(0, Math.min(1, c.L * mul - sub));
+    return { ...oklchToRgb(L1, c.C, c.H), alpha: mm[3] ? +mm[3] : 1, L: L1, C: c.C, H: c.H };
+  }
+  return { ...c, alpha: mm[3] ? +mm[3] : (c.alpha ?? 1) };
+}
+
+/** shortest signed angular distance between two hues, in degrees */
+function hueDist(a, b) {
+  const d = (((a - b) % 360) + 540) % 360 - 180;
+  return Math.abs(d);
+}
+
+const all = [
+  { id: "dark", name: "Dark (built-in)", variant: "dark", tk: darkBase },
+  { id: "light", name: "Light (built-in)", variant: "light", tk: lightBase },
+  ...themes.map((t) => ({ id: t.id, name: t.name, variant: t.variant, tk: effective(t) })),
+];
+
+/* ── 4. the pairs the UI actually renders ────────────────────────────── */
+const PAIRS = [
+  ["foreground", "background", 4.5, "body text on page"],
+  ["foreground", "card", 4.5, "body text on card"],
+  ["foreground", "popover", 4.5, "menu/dialog text"],
+  ["foreground", "muted", 4.5, "text on muted chip"],
+  ["muted-foreground", "background", 4.5, "secondary text on page"],
+  ["muted-foreground", "card", 4.5, "secondary text on card"],
+  ["muted-foreground", "muted", 4.5, "secondary text on muted chip"],
+  ["primary-foreground", "primary", 4.5, "primary button label"],
+  ["primary-foreground", "primary-hover", 4.5, "primary button label on hover"],
+  ["primary-bright", "card", 4.5, "active nav / link text on card"],
+  ["primary-bright", "background", 4.5, "link text on page"],
+  ["destructive-foreground", "destructive", 4.5, "destructive button label"],
+  ["success-foreground", "success", 4.5, "success badge label"],
+  ["warning-foreground", "warning", 4.5, "warning badge label"],
+  ["info-foreground", "info", 4.5, "info badge label"],
+  ["accent-foreground", "accent", 4.5, "accent button label"],
+  ["secondary-foreground", "secondary", 4.5, "secondary surface text"],
+  ["sidebar-foreground", "sidebar", 4.5, "sidebar text"],
+  ["sidebar-accent-foreground", "sidebar-accent", 4.5, "sidebar active text"],
+  ["sidebar-primary-foreground", "sidebar-primary", 4.5, "sidebar primary text"],
+  ["primary", "card", 3, "primary icon/border on card (UI)"],
+  ["primary", "background", 3, "primary on page (UI)"],
+  ["success", "card", 3, "success on card (UI)"],
+  ["warning", "card", 3, "warning on card (UI)"],
+  ["destructive", "card", 3, "destructive on card (UI)"],
+  ["info", "card", 3, "info on card (UI)"],
+  ["border", "card", 1.4, "card hairline vs card"],
+  ["border", "background", 1.3, "divider vs page"],
+  ["border-strong", "card", 1.8, "raised border vs card"],
+  ["input", "background", 3, "input field edge (UI)"],
+  ["ring", "background", 3, "focus ring (UI)"],
+];
+
+/* ── 5. report ───────────────────────────────────────────────────────── */
+const rows = [];
+for (const th of all) {
+  const bg = parse(th.tk["background"]) ?? parse("#000");
+  const card = parse(th.tk["card"]) ?? bg;
+  const resolve = (name) => {
+    const raw = th.tk[name];
+    if (!raw) return null;
+    const c = raw.startsWith("rel") ? mixToken(raw, bg) : parse(raw);
+    if (!c || c.unparsed) return null;
+    return c;
+  };
+  for (const [fgN, bgN, min, note] of PAIRS) {
+    let fgc = resolve(fgN), bgc = resolve(bgN);
+    if (!fgc || !bgc) {
+      rows.push({ theme: th.id, pair: `${fgN} on ${bgN}`, min, ratio: null, note: fgN === "accent-foreground" || fgN === "primary-hover" || ["success", "warning", "info"].includes(fgN) ? "inherits base" : "MISSING TOKEN", skip: true });
+      continue;
+    }
+    fgc = over(fgc, over(bgc, bg));
+    const r = contrast(fgc, bgc);
+    rows.push({ theme: th.id, variant: th.variant, pair: `${fgN} on ${bgN}`, min, ratio: r, ok: r >= min, note });
+  }
+}
+
+/* hue drift: primary-hover vs primary */
+console.log("── primary-hover: does hover keep the palette's own hue? ──");
+for (const th of all) {
+  const p = parse(th.tk["primary"]), h = mixToken(th.tk["primary-hover"] ?? "", th.tk);
+  if (!p || !h?.H) { console.log(`  ${th.id.padEnd(22)} — no --primary-hover`); continue; }
+  const dh = hueDist(p.H, h.H);
+  const dL = Math.abs(p.L - h.L);
+  const flag = dh > 12 ? "  <-- WRONG HUE" : "";
+  console.log(`  ${th.id.padEnd(22)} primary H${p.H.toFixed(0).padStart(3)} L${p.L.toFixed(2)} | hover H${h.H.toFixed(0).padStart(3)} L${h.L.toFixed(2)} | dHue ${dh.toFixed(0).padStart(3)}deg dL ${dL.toFixed(2)}${flag}`);
+}
+
+
+console.log("\n── contrast failures ──");
+const fails = rows.filter((r) => !r.skip && !r.ok);
+const inherit = rows.filter((r) => r.skip && r.note === "inherits base");
+if (inherit.length) {
+  console.log(`\n  [A] tokens NOT defined by the palette (fall through to the built-in base):`);
+  const byTheme = {};
+  for (const r of inherit) (byTheme[r.theme] ??= new Set()).add(r.pair);
+  for (const [id, pairs] of Object.entries(byTheme)) console.log(`      ${id.padEnd(22)} ${[...pairs].join(", ")}`);
+}
+const byPair = {};
+for (const f of fails) (byPair[`${f.pair} (min ${f.min})`] ??= []).push(f);
+for (const [pair, list] of Object.entries(byPair).sort((a, b) => b[1].length - a[1].length)) {
+  console.log(`\n  ${pair}  — ${list.length} theme(s) fail`);
+  for (const f of list) console.log(`      ${f.theme.padEnd(22)} ${fmt(f.ratio)}:1  (need ${f.min})`);
+}
+
+console.log("\n── summary ──");
+console.log(`  themes audited: ${all.length}  pairs/theme: ${PAIRS.length}  total: ${all.length * PAIRS.length}`);
+console.log(`  failures: ${fails.length} / ${rows.length}`);
