@@ -33,7 +33,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import type { ContentTreeNode } from "@/components/osler/admin/content-tree-pane";
-import { CATEGORIES, folderPathOf, type CategoryDef } from "./types";
+import { CATEGORIES, folderPathOf, type CategoryDef, isDraftsFolder } from "./types";
 import { folderRowCls } from "./ui";
 
 export interface MoveContentDialogProps {
@@ -80,7 +80,7 @@ export function MoveContentDialog({
 
     function collectFolders(node: ContentTreeNode, depth: number) {
       for (const item of node.items ?? []) {
-        if (item.kind === "folder" && !item.id.endsWith("__drafts__")) {
+        if (item.kind === "folder" && !isDraftsFolder(item)) {
           const rawRel = folderPathOf(item);
           // Strip category prefix from path
           const relPath = rawRel.startsWith(`${selectedCategory}/`)

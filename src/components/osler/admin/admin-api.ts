@@ -326,13 +326,22 @@ async function loopBoundedRun<T>(
   let runs = 0;
   let remaining = 0;
   let complete = false;
+  // A run that makes no progress is not proof that no future run would. The
+  // per-invocation budget is spent across BOTH keyspaces, so a run can exhaust
+  // it on content-files and reach content-staging with nothing left - the next
+  // run, with a fresh budget, then makes real progress. Two consecutive
+  // no-progress runs is a reliable signal; one is not.
+  let stalled = 0;
   for (; runs < maxRuns; runs++) {
     const r = await run();
     total += progress(r);
     remaining = r.remaining;
     if (r.complete) { complete = true; break; }
-    // Nothing moved this run, so re-invoking cannot make progress either.
-    if (progress(r) === 0) break;
+    if (progress(r) === 0) {
+      if (++stalled >= 2) break;
+    } else {
+      stalled = 0;
+    }
   }
   return { total, runs, remaining, complete };
 }

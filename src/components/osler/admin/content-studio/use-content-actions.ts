@@ -28,7 +28,7 @@ import { r2KeyToWorkerUrl } from "@/components/osler/admin/editors/image-upload"
 import type { ContentTreeNode } from "@/components/osler/admin/content-tree-pane";
 import { clearContentCache } from "@/lib/osler/content";
 import { invalidateContentVersion } from "@/lib/osler/content-version";
-import { collectStagedKeys, folderPathOf, keyspaceOf, stripKeyspace } from "./types";
+import { collectStagedKeys, folderPathOf, keyspaceOf, stripKeyspace, isDraftsFolder } from "./types";
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -468,7 +468,17 @@ export function useContentActions({
             toast({ title: t("admin.studio.move.crossCategoryUnsupported", { name: fromFolder }), variant: "destructive" });
             return;
           }
-          await adminApi.renameR2Folder(fromFolder, cleaned);
+          const res = await adminApi.renameR2Folder(fromFolder, cleaned);
+          // Same bounded-run caveat as the move path: a folder past the
+          // per-run budget is only partly renamed, and the manifest is not
+          // rebuilt because the run never completed.
+          if (!res.complete && res.remaining > 0) {
+            toast({
+              title: t("admin.studio.folderRenamePartial", { name: fromFolder, left: String(res.remaining) }),
+              variant: "destructive",
+            });
+            return;
+          }
           toast({ title: t("admin.toast.renamedFolder", { path: d.pathInput }) });
           // The Worker regenerates the manifest when the bounded run completes.
         } else {
@@ -524,7 +534,17 @@ export function useContentActions({
             failures.push(t("admin.studio.move.crossCategoryUnsupported", { name: node.name }));
             continue;
           }
-          const res = await adminApi.renameR2Folder(from, `${destClean}/${node.name}`);
+          // Moving a folder into itself or under itself. The worker has no
+          // guard, so "library/cardiology" -> "library/cardiology" nests every
+          // key one level deeper, and the destination is rewritten as it goes.
+          // The move dialog pins the category for a folder selection, so this
+          // is the most inviting path in it.
+          const dest = `${destClean}/${node.name}`;
+          if (dest === from || dest.startsWith(`${from}/`)) {
+            failures.push(t("admin.studio.move.intoItself", { name: node.name }));
+            continue;
+          }
+          const res = await adminApi.renameR2Folder(from, dest);
           if (!res.complete && res.remaining > 0) {
             failures.push(t("admin.studio.folderMovePartial", { name: node.name, left: String(res.remaining) }));
             continue;
@@ -610,10 +630,10 @@ export function useContentActions({
    * Drafts folder returns a reason, and reporting it as a success would make
    * "Deleted 3 items" cover a node that is still there.
    */
-  async function deleteOne(node: ContentTreeNode): Promise<string | { failed: string }> {
+  async function deleteOne(node: ContentTreeNode): Promise<string | { failed: string; mutated?: boolean }> {
     if (node.kind === "folder") {
       // Synthetic folder - there is nothing on R2 to delete.
-      if (node.id.endsWith("__drafts__")) {
+      if (isDraftsFolder(node)) {
         return { failed: t("admin.studio.deleteDraftsFolderHint") };
       }
       const path = folderPathOf(node);
@@ -626,18 +646,29 @@ export function useContentActions({
         return { failed: t("admin.studio.deleteCategoryRootBlocked", { name: node.name }) };
       }
       const res = await adminApi.deleteR2Folder(path);
+      if (res.deleted === 0) {
+        // Nothing under it, so nothing to do. "Deleted 0 file(s)" as a success
+        // reads as a broken button.
+        return { failed: t("admin.studio.folderDeleteEmpty", { name: node.name }) };
+      }
       // The Worker regenerates the manifest itself, but only once the bounded
       // run COMPLETES. A folder larger than the per-run budget stops partway,
       // so report the remainder instead of a clean "Deleted N files" - the
       // folder is now only partly gone and the manifest still describes the
       // old layout.
       if (!res.complete && res.remaining > 0) {
+        // `mutated` matters: real keys were deleted even though the run did
+        // not finish, so this must count as a change for the toast and the
+        // tree reload. Reporting it as an untouched node claimed "nothing was
+        // deleted" while hundreds of files were gone, and skipped the reload
+        // that would have shown the truth.
         return {
           failed: t("admin.studio.folderDeletePartial", {
             name: node.name,
             done: String(res.deleted),
             left: String(res.remaining),
           }),
+          mutated: true,
         };
       }
       return t("admin.toast.deletedFolder", { name: node.name, n: String(res.deleted) });
@@ -668,11 +699,15 @@ export function useContentActions({
     try {
       const failures: string[] = [];
       const messages: string[] = [];
+      let mutated = false;
       for (const node of nodes) {
         try {
           const res = await deleteOne(node);
           if (typeof res === "string") messages.push(res);
-          else failures.push(`${node.name}: ${res.failed}`);
+          else {
+            failures.push(`${node.name}: ${res.failed}`);
+            if (res.mutated) mutated = true;
+          }
         } catch (err) {
           // Keep going: a batch delete that aborts on the first failure
           // leaves the user unsure which of the selected nodes survived.
@@ -690,17 +725,21 @@ export function useContentActions({
         });
       }
       if (messages.length === 0) {
-        haptic("error");
+        haptic(failures.length && mutated ? "warning" : "error");
         toast({
-          title: t("admin.studio.deleteBatch.failed", { n: String(failures.length) }),
+          title: mutated
+            ? t("admin.studio.deleteBatch.partial", { n: String(failures.length) })
+            : t("admin.studio.deleteBatch.failed", { n: String(failures.length) }),
           description: failures.slice(0, 3).join("\n"),
           variant: "destructive",
         });
       }
       // Only reload when something actually changed. This used to be
       // unconditional, so a selection where every delete failed still paid a
-      // full ~12-request tree reload on top of the failure toast.
-      if (messages.length) onMutated();
+      // full ~12-request tree reload on top of the failure toast. A partial
+      // folder delete counts as changed: real keys are gone and the tree is
+      // currently lying about it.
+      if (messages.length || mutated) onMutated();
       setDialog((d) => ({ ...d, deleteOpen: false, deleteNodes: [] }));
     } catch (err) {
       toast({ title: t("admin.toast.deleteFailedR2", { error: errText(err) }), variant: "destructive" });

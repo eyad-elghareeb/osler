@@ -260,6 +260,21 @@ export function stripKeyspace(key: string | null | undefined): string {
   return (key ?? "").replace(/^content-files\//, "").replace(/^content-staging\//, "").replace(/\/$/, "");
 }
 
+/** True for the synthetic "drafts (managed only)" folder.
+ *
+ *  A bare `id.endsWith("__drafts__")` also matches a real folder the admin
+ *  happens to have named `__drafts__`: ensureFolderChain ids are
+ *  `r2-folder-<category>-<path with / replaced by ->`, so
+ *  `library/cardiology/__drafts__` becomes
+ *  `r2-folder-library-cardiology-__drafts__` and ends the same way. The
+ *  synthetic node always sits at the category ROOT, so its keyspace-stripped
+ *  path has exactly two segments. That is the only reliable distinction, and
+ *  the check has to live here rather than be re-derived at each call site. */
+export function isDraftsFolder(node: ContentTreeNode): boolean {
+  const rel = stripKeyspace(node.r2Key);
+  return node.kind === "folder" && rel.split("/").length === 2 && rel.endsWith("__drafts__");
+}
+
 /** Compute the relative folder path (e.g. "cardiology/acute-coronary") for a
  *  tree node. Returns "" for the category root. */
 export function folderPathOf(node: ContentTreeNode): string {

@@ -27,6 +27,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
 import type { ContentTreeNode } from "@/components/osler/admin/content-tree-pane";
 import { NodeIcon, NodeBadges, folderRowCls } from "./ui";
+import { isDraftsFolder } from "./types";
 
 export interface TreeViewProps {
   /** Full category trees to render (category roots at the top). */
@@ -121,7 +122,7 @@ function TreeRow({ node, depth, expanded, selectedIds, searching, onToggle, onSe
   const selected = selectedIds.has(node.id);
   const children = node.items ?? [];
   const [dropActive, setDropActive] = React.useState(false);
-  const canDropFolder = isFolder && onDropOnFolder && !node.id.endsWith("__drafts__");
+  const canDropFolder = isFolder && onDropOnFolder && !isDraftsFolder(node);
 
   function handleClick() {
     if (isFolder) onToggle(node.id);

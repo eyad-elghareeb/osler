@@ -39,7 +39,7 @@ import {
 } from "@/components/ui/context-menu";
 import type { ContentTreeNode } from "@/components/osler/admin/content-tree-pane";
 import { walkDropEntries } from "@/components/osler/admin/content-dropzone";
-import { STATUS_BADGE, formatSize, formatRelativeTime, findNodeInTree, folderPathOf, type ViewMode, type UploadProgress } from "./types";
+import { STATUS_BADGE, formatSize, formatRelativeTime, findNodeInTree, folderPathOf, type ViewMode, type UploadProgress, isDraftsFolder } from "./types";
 import { ExplorerContextMenu } from "./explorer-context-menu";
 import { TreeView } from "./tree-view";
 import { NodeIcon, NodeBadges, folderIconCls, folderTileCls, folderRowCls } from "./ui";
@@ -368,7 +368,7 @@ function GridView({ items, selectedIds, onSelectSingle, onToggle, onSelectRange,
               else onSelectSingle(idx, node);
             }}
             onDoubleClick={() => (node.kind === "folder" ? onOpenFolder : onOpen)(node)}
-            onDropOnFolder={node.kind === "folder" && !node.id.endsWith("__drafts__") ? onDropOnFolder : undefined}
+            onDropOnFolder={node.kind === "folder" && !isDraftsFolder(node) ? onDropOnFolder : undefined}
           />
         ))}
       </div>
@@ -519,7 +519,7 @@ function ListView({ items, selectedIds, onSelectSingle, onToggle, onSelectRange,
               else onSelectSingle(idx, node);
             }}
             onDoubleClick={() => (node.kind === "folder" ? onOpenFolder : onOpen)(node)}
-            onDropOnFolder={node.kind === "folder" && !node.id.endsWith("__drafts__") ? onDropOnFolder : undefined}
+            onDropOnFolder={node.kind === "folder" && !isDraftsFolder(node) ? onDropOnFolder : undefined}
           />
         ))}
       </div>

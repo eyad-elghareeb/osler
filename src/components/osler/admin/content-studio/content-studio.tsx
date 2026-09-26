@@ -58,8 +58,7 @@ import {
   type ValidationState,
   type ViewMode,
   type R2Item,
-  type UploadProgress,
-} from "./types";
+  type UploadProgress, isDraftsFolder } from "./types";
 import { buildUnifiedTree, countLeaves } from "./unified-tree";
 import { CategoryRail } from "./category-rail";
 import { FileExplorer, type ContextMenuActions } from "./file-explorer";
@@ -656,7 +655,7 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
           // once the folder-prefix contract was corrected it would have
           // renamed the drafts view itself.
           const target = selectedNodes[0];
-          if (target.id.endsWith("__drafts__")) {
+          if (isDraftsFolder(target)) {
             toast({ title: t("admin.studio.renameDraftsFolderHint"), variant: "destructive" });
             return;
           }

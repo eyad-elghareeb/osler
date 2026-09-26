@@ -18,6 +18,7 @@
 
 import type { ContentObject, ContentType } from "@/components/osler/admin/admin-api";
 import type { ContentTreeNode } from "@/components/osler/admin/content-tree-pane";
+import { isDraftsFolder } from "./types";
 
 export interface R2Item {
   key: string;
@@ -206,8 +207,8 @@ export function buildUnifiedTree(
 
   function sortTree(nodes: ContentTreeNode[]): ContentTreeNode[] {
     nodes.sort((a, b) => {
-      const aIsDrafts = a.id.endsWith("__drafts__") ? 1 : 0;
-      const bIsDrafts = b.id.endsWith("__drafts__") ? 1 : 0;
+      const aIsDrafts = isDraftsFolder(a) ? 1 : 0;
+      const bIsDrafts = isDraftsFolder(b) ? 1 : 0;
       if (aIsDrafts !== bIsDrafts) return aIsDrafts - bIsDrafts;
       if (a.kind !== b.kind) return a.kind === "folder" ? -1 : 1;
       return a.name.localeCompare(b.name);

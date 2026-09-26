@@ -40,8 +40,7 @@ import {
   studentPathOf,
   collectStagedKeys,
   stripKeyspace,
-  type ValidationState,
-} from "./types";
+  type ValidationState, isDraftsFolder } from "./types";
 import {
   NodeIcon,
   NodeBadges,
@@ -414,7 +413,7 @@ function FolderDetail({ node, canManage, busy, onRename, onDelete, onMove, onPub
   // Recursive, so a folder whose staged keys are nested still offers the
   // publish action and counts them in the summary.
   const stagedCount = collectStagedKeys(node).length;
-  const isDrafts = node.id.endsWith("__drafts__");
+  const isDrafts = isDraftsFolder(node);
 
   return (
     <div className="flex h-full flex-col gap-3 p-3.5">

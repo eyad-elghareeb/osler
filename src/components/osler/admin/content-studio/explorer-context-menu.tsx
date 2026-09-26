@@ -40,7 +40,7 @@ import {
 } from "@/components/ui/context-menu";
 import type { ContentTreeNode } from "@/components/osler/admin/content-tree-pane";
 import type { ContextMenuActions } from "./file-explorer";
-import { collectStagedKeys, nodeContainsStaged, folderPathOf, stripKeyspace } from "./types";
+import { collectStagedKeys, nodeContainsStaged, folderPathOf, stripKeyspace, isDraftsFolder } from "./types";
 
 interface ExplorerContextMenuProps {
   node: ContentTreeNode | null;
@@ -252,7 +252,7 @@ export function ExplorerContextMenu({ node, canManage, actions }: ExplorerContex
   // ── Folder ────────────────────────────────────────────────────────────
   if (isFolder && canManage) {
     const folderPath = folderPathOf(node);
-    const isDrafts = node.id.endsWith("__drafts__");
+    const isDrafts = isDraftsFolder(node);
     return (
       <>
         {folderHasStaged && (

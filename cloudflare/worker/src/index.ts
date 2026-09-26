@@ -3947,6 +3947,7 @@ function r2ActionClass(action: unknown): "A" | "B" | "free" {
   return "A";
 }
 
+
 async function fetchCfLiveUsage(
   env: Env,
   dayStartIso: string,
@@ -4773,6 +4774,59 @@ async function handleSupportTicketsStatus(request: Request, env: Env, session: S
 }
 
 /* ── Admin handler ── */
+/**
+ * Re-point managed records after R2 keys move.
+ *
+ * Two hazards this handles that a bare `UPDATE ... WHERE published_r2_key = ?`
+ * does not:
+ *
+ * 1. `published_r2_key` carries only a plain (non-unique) index, so duplicates
+ *    are reachable - hybridPublish only clash-checks when the target was
+ *    derived, and a batch move in the studio publishes two packs that share a
+ *    basename to the same destination. An unqualified UPDATE would re-point
+ *    every colliding row, leaving two objects claiming one student-facing
+ *    file, and `by-r2-key` would then resolve to an arbitrary one. Each pair
+ *    is therefore re-pointed one row at a time.
+ *
+ * 2. `target_path` decides where the next publish writes. Left stale, a rename
+ *    is silently undone by the next publish, because a set target_path means
+ *    the derived path (and its collision check) is bypassed. Both columns move
+ *    together, keeping the record self-consistent.
+ *
+ * Best-effort by design: a not-yet-migrated database must not fail the rename.
+ */
+async function repointPublishedKeys(
+  env: Env,
+  pairs: Array<[from: string, to: string]>,
+): Promise<void> {
+  for (const [from, to] of pairs) {
+    try {
+      const rel = (key: string) => {
+        const cat = key.slice("content-files/".length).split("/")[0];
+        const rest = key.slice(`content-files/${cat}/`.length);
+        return cat && rest ? `${cat}/${rest}` : null;
+      };
+      const fromRel = rel(from);
+      const toRel = rel(to);
+      if (!fromRel || !toRel) continue;
+      await env.DB.prepare(
+        `UPDATE content_objects
+            SET published_r2_key = ?, target_path = ?, updated_at = ?
+          WHERE id = (
+            SELECT id FROM content_objects
+             WHERE published_r2_key = ?
+             ORDER BY updated_at DESC
+             LIMIT 1
+          )`
+      )
+        .bind(to, toRel.split("/").slice(0, -1).join("/") || null, now(), from)
+        .run();
+    } catch (e) {
+      console.error("published_r2_key re-point failed:", from, "->", to, e);
+    }
+  }
+}
+
 async function handleAdmin(request: Request, env: Env, session: Session, url: URL, origin: string, log: Logger): Promise<Response | null> {
   const path = url.pathname;
 
@@ -5402,6 +5456,9 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       const from = typeof body.from === "string" ? body.from.trim() : "";
       const to = typeof body.to === "string" ? body.to.trim() : "";
       if (!from || !to) return json({ error: "from and to required" }, 400, origin, log);
+      // Renaming a key to itself would PUT then DELETE the same key, leaving
+      // nothing behind. r2-rename-prefix already early-returns here.
+      if (from === to) return json({ ok: true, from, to }, 200, origin, log);
       if (!from.startsWith("content-files/") || !to.startsWith("content-files/")) return json({ error: "Only content-files/ keys" }, 400, origin, log);
       if (from.includes("..") || from.includes("\\") || to.includes("..") || to.includes("\\")) return json({ error: "Invalid key" }, 400, origin, log);
       const src = await env.CONTENT.get(from);
@@ -5410,20 +5467,12 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       const ct2 = guessImageContentType(to);
       await env.CONTENT.put(to, buf, { httpMetadata: { contentType: ct2 } });
       await env.CONTENT.delete(from);
-      // Re-point any managed record whose published copy lived at `from`.
+      // Re-point the managed record whose published copy lived at `from`.
       // Without this, R2 and D1 desynchronize: the manifest follows the file,
       // but content_objects.published_r2_key still names the old key, so the
       // next publish re-derives its target from a path that no longer exists
-      // and the studio's "Student path" shows a 404. r2-rename-prefix already
-      // does this; the single-key handler did not.
-      try {
-        await env.DB.prepare("UPDATE content_objects SET published_r2_key = ?, updated_at = ? WHERE published_r2_key = ?")
-          .bind(to, now(), from).run();
-      } catch (e) {
-        // Best-effort: a not-yet-migrated DB (missing the column) must not
-        // fail the rename itself.
-        console.error("r2-rename published_r2_key sync failed:", e);
-      }
+      // and the studio's Student path shows a 404.
+      await repointPublishedKeys(env, [[from, to]]);
       // Regenerate the manifest for both the source and destination category.
       // A rename crosses folders, so the old path must stop being advertised
       // and the new one must start. This handler previously returned without
@@ -5553,6 +5602,8 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       const MAX_RENAME_PER_RUN = 12;
       let moved = 0;
       let remaining = 0;
+      /** [oldKey, newKey] for the D1 re-point, collected per run. */
+      const movedPairs: Array<[string, string]> = [];
       for (const scope of ["content-files", "content-staging"]) {
         const prefix = `${scope}/${from}/`;
         const keys = await listUnderPrefix(prefix);
@@ -5567,9 +5618,17 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
           await env.CONTENT.put(dstKey, buf, { httpMetadata: { contentType: guessImageContentType(dstKey) } });
           await env.CONTENT.delete(key);
           moved += 1;
+          // Keep D1 in step with the move. This handler never wrote to
+          // content_objects at all, so every published key under a renamed
+          // folder kept naming its old path - the next publish then wrote back
+          // to the pre-rename location, silently undoing the move. A folder
+          // delete was cascaded, so the asymmetry was delete-syncs / rename-
+          // does-not.
+          if (scope === "content-files") movedPairs.push([key, dstKey]);
         }
         remaining += Math.max(0, keys.length - budget);
       }
+      if (movedPairs.length) await repointPublishedKeys(env, movedPairs);
       const complete = remaining === 0;
       if (complete) {
         try { await regenerateManifestForCategory(env, cat); } catch (e) { console.error("manifest regen failed:", e); }
