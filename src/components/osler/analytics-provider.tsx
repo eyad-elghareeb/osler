@@ -150,7 +150,12 @@ export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
       analytics.webVital(
         "CLS",
         clsValue,
-        clsSources.length ? { sources: clsSources.slice(0, 3) } : undefined,
+        // Largest sources, not the first ones. The opening shifts on any screen
+        // are the font swap, which is already mitigated by next/font's
+        // metric-adjusted fallback — keeping the first three would report the
+        // noise and drop the cause. Sorting on flush (not per entry) keeps the
+        // observer itself cheap.
+        clsSources.length ? { sources: [...clsSources].sort((a, b) => b.value - a.value).slice(0, 3) } : undefined,
         clsWindowPath.current ?? undefined,
       );
       clsValue = 0;
@@ -173,6 +178,9 @@ export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
             if (!worst || source.value > worst.value) worst = { selector, value: source.value };
           }
           if (worst) clsSources.push(worst);
+          // Bounded memory on a long-lived view that never navigates. Keeping
+          // the largest few is all the payload can carry anyway.
+          if (clsSources.length > 20) clsSources.sort((a, b) => b.value - a.value).length = 5;
         }
       });
       clsObs.observe({ type: "layout-shift", buffered: true });

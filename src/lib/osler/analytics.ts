@@ -358,7 +358,14 @@ export const analytics = {
     // Sample successful calls; failures and slow outliers always record.
     const status = typeof detail?.status === "number" ? detail.status : 0;
     const failed = status < 200 || status >= 400;
-    if (!failed && durationMs < 1_000 && Math.random() >= API_CALL_SAMPLE_RATE) return;
+    // The "always keep the slow ones" rule keys off what the STUDENT waited for,
+    // not off the value being stored. `durationMs` is the worker's service time
+    // whenever the worker reported one, so judging slowness by it would quietly
+    // start discarding exactly the calls a student sat waiting through — a fast
+    // server behind a slow mobile link. clientMs is the transport half and rides
+    // along in the detail whenever it is known.
+    const userWaitedMs = typeof detail?.clientMs === "number" ? detail.clientMs : durationMs;
+    if (!failed && userWaitedMs < 1_000 && Math.random() >= API_CALL_SAMPLE_RATE) return;
     track({ type: "api_call", metric: endpoint.slice(0, 80), value: Math.round(durationMs), detail });
   },
 };
