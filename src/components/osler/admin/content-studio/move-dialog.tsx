@@ -57,6 +57,9 @@ export function MoveContentDialog({
   const [selectedCategory, setSelectedCategory] = React.useState<string>(categoryFolder || "library");
   const [subfolderPath, setSubfolderPath] = React.useState("");
   const [busy, setBusy] = React.useState(false);
+  /** True when every selected node is a folder, which pins the destination to
+   *  the current category. */
+  const onlyFolders = targetNodes.length > 0 && targetNodes.every((n) => n.kind === "folder");
 
   // Update selected category when dialog opens
   React.useEffect(() => {
@@ -146,7 +149,16 @@ export function MoveContentDialog({
             <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               {t("admin.studio.categoryLibrary")}
             </label>
-            <Select value={selectedCategory} onValueChange={(val) => { setSelectedCategory(val); setSubfolderPath(""); }}>
+            {/* A folder cannot change category: r2-rename-prefix rejects the
+                move outright when the two sides name different categories, so
+                offering a second category for a folder selection guaranteed a
+                failure with no warning. Single files can cross categories, so
+                the select stays fully enabled for them. */}
+            <Select
+              value={selectedCategory}
+              onValueChange={(val) => { setSelectedCategory(val); setSubfolderPath(""); }}
+              disabled={onlyFolders}
+            >
               <SelectTrigger className="h-8 text-xs">
                 <SelectValue />
               </SelectTrigger>
@@ -158,6 +170,11 @@ export function MoveContentDialog({
                 ))}
               </SelectContent>
             </Select>
+            {onlyFolders && (
+              <p className="text-[11px] text-muted-foreground">
+                {t("admin.studio.move.folderCategoryLocked")}
+              </p>
+            )}
           </div>
 
           {/* Existing Folder Quick Picker */}

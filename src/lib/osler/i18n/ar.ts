@@ -3030,6 +3030,7 @@ export const ar = {
     "admin.studio.renameNeedsFolderDesc": "المسار بلا مجلد فئة (مثل \"article.md\") لا ينتمي إلى أي بيان فهرس، فسيختفي الملف من كل واجهات الطلاب. أضف مجلدًا، مثل \"library/cardiology/article.md\".",
     "admin.studio.move.draftUnsupported": "{name} مسودة غير منشورة ليس لها ملف لنقله. انشرها أولًا، أو حدّد مجلدها من المحرّر.",
     "admin.studio.move.noKey": "لا يوجد مفتاح تخزين",
+    "admin.studio.move.folderCategoryLocked": "المجلدات لا يمكنها تغيير الفئة — الخادم ينقلها داخل فئة واحدة فقط. انقل الملفات فرادى لتغيير الفئة.",
     "admin.studio.actionNeedsFile": "{name} مسودة مُدارة ليس لها ملف مخزّن بعد. انشرها أولًا ثم استخدم هذا الإجراء.",
     "admin.studio.renameCrossCategory": "لا يمكن النقل إلى فئة أخرى",
     "admin.studio.renameCrossCategoryDesc": "هذا الملف في {from}. الخادم لا يعيد التسمية عبر الفئات، لذا اختر مجلدًا داخل {from} بدلًا من ذلك.",

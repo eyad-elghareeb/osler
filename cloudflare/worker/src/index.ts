@@ -5410,6 +5410,20 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       const ct2 = guessImageContentType(to);
       await env.CONTENT.put(to, buf, { httpMetadata: { contentType: ct2 } });
       await env.CONTENT.delete(from);
+      // Re-point any managed record whose published copy lived at `from`.
+      // Without this, R2 and D1 desynchronize: the manifest follows the file,
+      // but content_objects.published_r2_key still names the old key, so the
+      // next publish re-derives its target from a path that no longer exists
+      // and the studio's "Student path" shows a 404. r2-rename-prefix already
+      // does this; the single-key handler did not.
+      try {
+        await env.DB.prepare("UPDATE content_objects SET published_r2_key = ?, updated_at = ? WHERE published_r2_key = ?")
+          .bind(to, now(), from).run();
+      } catch (e) {
+        // Best-effort: a not-yet-migrated DB (missing the column) must not
+        // fail the rename itself.
+        console.error("r2-rename published_r2_key sync failed:", e);
+      }
       // Regenerate the manifest for both the source and destination category.
       // A rename crosses folders, so the old path must stop being advertised
       // and the new one must start. This handler previously returned without

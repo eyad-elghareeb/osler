@@ -3035,6 +3035,7 @@ export const en = {
     "admin.studio.renameNeedsFolderDesc": "A path with no category folder (for example \"article.md\") belongs to no manifest, so the file would vanish from every student hub. Include a folder, like \"library/cardiology/article.md\".",
     "admin.studio.move.draftUnsupported": "{name} is an unpublished draft with no file to move. Publish it first, or set its folder in the editor.",
     "admin.studio.move.noKey": "no storage key",
+    "admin.studio.move.folderCategoryLocked": "Folders cannot change category — the Worker only moves them within one. Move the files individually to change category.",
     "admin.studio.actionNeedsFile": "{name} is a managed draft with no stored file yet. Publish it first, then use this action.",
     "admin.studio.renameCrossCategory": "Cannot move into another category",
     "admin.studio.renameCrossCategoryDesc": "This file is in {from}. The Worker only renames within one category, so pick a folder inside {from} instead.",
