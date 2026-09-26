@@ -34,6 +34,17 @@ import {
   __internal,
 } from "@/lib/osler/analytics";
 
+/** Pull the Worker's self-reported service time out of `Server-Timing`.
+ *  The worker emits exactly one metric, `app;dur=<ms>`; anything else (or a
+ *  header a proxy rewrote) yields null so the caller falls back to the client
+ *  measurement rather than charting a wrong number. */
+function readServerTiming(header: string | null): number | null {
+  const match = header?.match(/app;dur=([\d.]+)/);
+  if (!match) return null;
+  const ms = Math.round(Number(match[1]));
+  return Number.isFinite(ms) ? ms : null;
+}
+
 export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   // Track whether we've already emitted the initial page_view so subsequent
@@ -304,26 +315,33 @@ export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
         return origFetch(input, init);
       }
 
+      // The tab can be frozen mid-flight (backgrounded phone, screen off), and
+      // a frozen tab's timers do not run — so `elapsed` on resume reports the
+      // whole hibernation, not the request. That artifact is what made every
+      // endpoint on the live dashboard read 10-100x its real p95. The worker
+      // stamps its own service time in `Server-Timing`, which has no such
+      // failure mode; we record that as the sample and keep the client number
+      // as the transport half, so a genuinely slow network is still visible.
       const start = performance.now();
+      const report = (res: Response | null, err?: any) => {
+        const clientMs = Math.round(performance.now() - start);
+        const serverMs = res ? readServerTiming(res.headers.get("server-timing")) : null;
+        const u = new URL(url, window.location.origin);
+        const method = (init?.method || "GET").toUpperCase();
+        const endpoint = `${method} ${__internal.normalizePath(u.pathname)}`;
+        analytics.apiCall(endpoint, serverMs ?? clientMs, {
+          status: res?.status ?? 0,
+          ...(serverMs != null ? { serverMs, clientMs } : {}),
+          ...(res ? { cache: res.headers.get("x-osler-cache") ?? undefined } : {}),
+          ...(err ? { error: err?.name || "NetworkError" } : {}),
+        });
+      };
       try {
         const res = await origFetch(input as any, init);
-        const duration = performance.now() - start;
-        const u = new URL(url, window.location.origin);
-        const method = (init?.method || "GET").toUpperCase();
-        const endpoint = `${method} ${__internal.normalizePath(u.pathname)}`;
-        analytics.apiCall(endpoint, duration, {
-          status: res.status,
-        });
+        report(res);
         return res;
       } catch (err: any) {
-        const duration = performance.now() - start;
-        const u = new URL(url, window.location.origin);
-        const method = (init?.method || "GET").toUpperCase();
-        const endpoint = `${method} ${__internal.normalizePath(u.pathname)}`;
-        analytics.apiCall(endpoint, duration, {
-          status: 0,
-          error: err?.name || "NetworkError",
-        });
+        report(null, err);
         throw err;
       }
     };

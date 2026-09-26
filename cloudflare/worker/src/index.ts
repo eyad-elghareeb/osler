@@ -479,6 +479,10 @@ interface Logger {
   warn: (msg: string, extra?: Record<string, unknown>) => void;
   error: (msg: string, extra?: Record<string, unknown>) => void;
   requestId: string;
+  /** Monotonic-ish ms stamp taken when the request entered `fetch`. Carried on
+   *  the logger so any response helper can report how long the WORKER spent,
+   *  independently of how long the client waited to receive it. */
+  startedAt: number;
 }
 
 // ─── Utility ─────────────────────────────────────────────────────────────────
@@ -733,7 +737,30 @@ function createLogger(_request?: Request, _ctx?: ExecutionContext): Logger {
     warn: (msg, extra) => logFn("warn", msg, extra),
     error: (msg, extra) => logFn("error", msg, extra),
     requestId,
+    startedAt: Date.now(),
   };
+}
+
+/**
+ * Stamp the Worker's own service time onto a response as `Server-Timing`.
+ *
+ * The client's own `performance.now()` around `fetch` cannot be trusted on a
+ * phone: a backgrounded tab freezes timers, so a request that took 300ms
+ * reports 180,000ms when the page is finally restored. That artifact is why
+ * every endpoint on the live instance shows a p95 10-100x its p50, and why the
+ * API-performance dashboard is unusable for finding real regressions. The
+ * server's number has no such failure mode — it is what the dashboard should
+ * chart, with the client number kept alongside it as the transport half.
+ *
+ * Re-wraps rather than mutates: `Response.headers` is immutable, and the body
+ * is passed through as a stream so nothing is buffered.
+ */
+function stampServerTiming(res: Response, startedAt: number | undefined, cacheStatus?: string): Response {
+  if (!startedAt) return res;
+  const headers = new Headers(res.headers);
+  headers.set("server-timing", `app;dur=${Date.now() - startedAt}`);
+  if (cacheStatus) headers.set("x-osler-cache", cacheStatus);
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 }
 // ─── Response helpers ────────────────────────────────────────────────────────
 
@@ -748,7 +775,7 @@ const SECURITY_HEADERS: Record<string, string> = {
   "content-security-policy": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
 };
 
-function json(body: unknown, status = 200, origin = "", options: { cacheControl?: string; csp?: string; requestId?: string } = {}): Response {
+function json(body: unknown, status = 200, origin = "", options: { cacheControl?: string; csp?: string; requestId?: string; startedAt?: number } = {}): Response {
   const headers: Record<string, string> = {
     ...SECURITY_HEADERS,
     "content-type": "application/json; charset=utf-8",
@@ -757,7 +784,10 @@ function json(body: unknown, status = 200, origin = "", options: { cacheControl?
   };
   if (options.csp) headers["content-security-policy"] = options.csp;
   if (options.requestId) headers["x-request-id"] = options.requestId;
-  return new Response(JSON.stringify(body), { status, headers });
+  return stampServerTiming(
+    new Response(JSON.stringify(body), { status, headers }),
+    options.startedAt,
+  );
 }
 
 function cors(origin: string): Record<string, string> {
@@ -778,7 +808,7 @@ function cors(origin: string): Record<string, string> {
     "access-control-allow-origin": origin,
     "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
     "access-control-allow-headers": allowHeaders,
-    "access-control-expose-headers": "x-request-id, content-encoding, content-type",
+    "access-control-expose-headers": "x-request-id, content-encoding, content-type, server-timing, x-osler-cache",
     "access-control-max-age": "86400",
     vary: "Origin",
   };
@@ -2113,6 +2143,11 @@ async function manifestMetadataForFiles(env: Env, category: string, folderPath: 
  * epoch ms — two writes in the same millisecond collapse to one version,
  * which is harmless because they'd ship near-identical manifests. */
 const CONTENT_VERSION_KEY = "content-manifests/version.json";
+/** How long the edge may serve a content-version stamp without re-reading R2.
+ *  Deliberately short: the poll cadence is 180s at best (see
+ *  content-version.ts), and a publish evicts the entry outright, so this only
+ *  has to outlast a burst of polls, never a real staleness window. */
+const CONTENT_VERSION_EDGE_TTL_MS = 30_000;
 let memoryCachedContentVersion: { version: string | null; cachedAt: number } | null = null;
 
 async function readContentVersion(env: Env): Promise<string | null> {
@@ -2136,7 +2171,15 @@ async function readContentVersion(env: Env): Promise<string | null> {
   }
 }
 
-/** Writes a fresh version stamp and returns it; best-effort, never throws. */
+/** Writes a fresh version stamp and returns it; best-effort, never throws.
+ *
+ *  Deliberately does NOT evict the edge copy the poll endpoint serves: the
+ *  Cache API is keyed on the full request URL, and a publish has no request in
+ *  hand to reconstruct it from (an instance on a custom domain would key it
+ *  differently from the worker's own hostname, so the delete would silently
+ *  miss). The TTL is the whole freshness story instead — 30s against a client
+ *  poll cadence of 180s, so the stamp a student reads is at most 30s behind a
+ *  publish they would not have seen for minutes anyway. */
 async function bumpContentVersion(env: Env): Promise<string> {
   const version = `${Date.now()}`;
   memoryCachedContentVersion = { version, cachedAt: Date.now() };
@@ -6519,7 +6562,10 @@ export default {
         if (useEdgeCache && !isRangeRequest) {
           try {
             const cached = await caches.default.match(new Request(request.url, { method: "GET" }));
-            if (cached) return cached;
+            // A hit is the whole point of the cache: no R2 read, no billable
+            // subrequest, sub-millisecond handler. Labelled so the client can
+            // tell an edge hit apart from a genuinely slow origin read.
+            if (cached) return stampServerTiming(cached, log.startedAt, "HIT");
           } catch {}
         }
         const obj = await env.CONTENT.get(r2Key);
@@ -6595,26 +6641,40 @@ export default {
           // Edge-cache population is post-response work. Waiting here adds a
           // second network/storage operation to every cold asset request even
           // though the caller can already consume the R2 stream.
+          // `.clone()` is taken synchronously, before the returned copy is
+          // stamped, so the cached entry never carries a stale duration.
           ctx.waitUntil(caches.default.put(req, response.clone()).catch(() => {}));
         }
-        return response;
+        return stampServerTiming(response, log.startedAt, useEdgeCache && !range ? "MISS" : "BYPASS");
       }
 
       // ── Public content version stamp (drives client manifest cache-busting) ──
-      // Must stay uncached: students poll it and only re-download manifests
-      // when the returned version differs from what they already hold.
+      // Read-through edge cache. The stamp is a cache-buster, not content: a
+      // poll that is up to CONTENT_VERSION_EDGE_TTL_MS stale costs a student
+      // nothing, because the value only names the `?v=` they should put on
+      // their next manifest fetch. Leaving it uncached meant every poll billed
+      // a Worker invocation AND an R2 read to read 40 bytes — and this is the
+      // first Worker call on every page load. `bumpContentVersion` evicts the
+      // entry, so a publish is still visible to the very next poll.
       if (request.method === "GET" && url.pathname === "/v1/content-version") {
+        const cacheReq = new Request(request.url, { method: "GET" });
+        try {
+          const cachedVersion = await caches.default.match(cacheReq);
+          if (cachedVersion) return stampServerTiming(cachedVersion, log.startedAt, "HIT");
+        } catch {}
         const version = await readContentVersion(env);
-        return new Response(JSON.stringify({ version }), {
+        const versionResponse = new Response(JSON.stringify({ version }), {
           status: 200,
           headers: {
             "content-type": "application/json",
-            "cache-control": "no-store",
+            "cache-control": `public, max-age=${CONTENT_VERSION_EDGE_TTL_MS / 1000}`,
             ...cors(origin),
             ...SECURITY_HEADERS,
             "cross-origin-resource-policy": "cross-origin",
           },
         });
+        ctx.waitUntil(caches.default.put(cacheReq, versionResponse.clone()).catch(() => {}));
+        return stampServerTiming(versionResponse, log.startedAt, "MISS");
       }
 
       // ── Public content manifests (R2-backed) ──
