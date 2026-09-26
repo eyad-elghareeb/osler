@@ -410,6 +410,7 @@ function GridTile({
   return (
     <Button
       type="button"
+      variant="ghost"
       role="option"
       data-node-id={node.id}
       onDragOver={handleTileDragOver}
@@ -419,7 +420,7 @@ function GridTile({
       onClick={(e) => { haptic("selection"); onClick(e); }}
       onDoubleClick={() => { haptic("light"); onDoubleClick(); }}
       className={cn(
-        "group relative flex h-32 w-full flex-col justify-between rounded-xl border p-2.5 text-start transition-all shadow-xs",
+        "group relative flex h-32 w-full flex-col justify-between rounded-xl border p-2.5 text-start transition-all",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
         selected
           ? "border-primary/50 bg-primary/10 ring-1 ring-primary/30"
@@ -565,6 +566,7 @@ function ListRow({
   return (
     <Button
       type="button"
+      variant="ghost"
       role="option"
       data-node-id={node.id}
       onDragOver={handleRowDragOver}
@@ -576,7 +578,13 @@ function ListRow({
       className={cn(
         "grid h-auto w-full grid-cols-[minmax(0,1fr)_100px_70px_100px_100px] items-center gap-2 rounded-none border-b border-border px-3 py-2 text-start text-xs transition-colors",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-primary/40",
-        selected ? "bg-primary/10" : "hover:bg-muted/40",
+        // A row is a SURFACE, not a call to action. Without `variant="ghost"`
+        // the default variant's `bg-primary text-primary-foreground` stays in
+        // force and every unselected row renders as a filled navy button with
+        // near-black `text-foreground` on top of it. A `hover:bg-*` cannot fix
+        // that — it is a different modifier, so tailwind-merge leaves the
+        // resting `bg-primary` alone. The resting background must be named.
+        selected ? "bg-primary/10" : "bg-card hover:bg-muted/40",
         dropActive && "bg-primary/5 ring-1 ring-inset ring-primary/40",
       )}
     >
