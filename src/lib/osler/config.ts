@@ -321,7 +321,10 @@ export const DEFAULT_CONFIG: OslerConfig = {
         name: "Forest Rounds",
         variant: "dark",
         primary: "oklch(0.7 0.18 145)",
-        accent: "oklch(0.55 0.15 150)",
+        // Every focused / selected menu item, command-palette row and toggle
+        // reads accent-foreground on accent. A 0.55 fill gave the inherited
+        // near-white label only 4.0:1; 0.52 clears 4.5:1.
+        accent: "oklch(0.52 0.15 150)",
         background: "oklch(0.16 0.02 160)",
         foreground: "oklch(0.96 0.01 150)",
         card: "oklch(0.21 0.025 160)",
@@ -389,6 +392,10 @@ export const DEFAULT_CONFIG: OslerConfig = {
         popover: "oklch(0.2 0.03 20)",
         popoverForeground: "oklch(0.96 0.01 20)",
         primaryForeground: "oklch(0.99 0 0)",
+        // At 0.58 this red only reaches 3.8:1 as text on the theme's own card,
+        // and primary-bright is exactly what active-nav and link text read.
+        // 0.63 clears 4.5:1 without changing the fill the buttons use.
+        primaryBright: "oklch(0.63 0.22 16)",
         secondary: "oklch(0.28 0.03 20)",
         secondaryForeground: "oklch(0.96 0.01 20)",
         muted: "oklch(0.26 0.025 20)",
@@ -449,6 +456,9 @@ export const DEFAULT_CONFIG: OslerConfig = {
         popover: "oklch(0.2 0.028 285)",
         popoverForeground: "oklch(0.96 0.008 280)",
         primaryForeground: "oklch(0.99 0 0)",
+        // Same reason as crimson-ed: 0.56 violet tops out at 3.8:1 on the
+        // card, so the text token needs its own lift.
+        primaryBright: "oklch(0.6 0.16 285)",
         secondary: "oklch(0.26 0.028 285)",
         secondaryForeground: "oklch(0.96 0.008 280)",
         muted: "oklch(0.24 0.024 285)",
@@ -501,7 +511,7 @@ export const DEFAULT_CONFIG: OslerConfig = {
         name: "Slate",
         variant: "dark",
         primary: "oklch(0.68 0.02 250)",
-        accent: "oklch(0.55 0.015 250)",
+        accent: "oklch(0.54 0.015 250)",
         background: "oklch(0.15 0.005 250)",
         foreground: "oklch(0.93 0.003 250)",
         card: "oklch(0.2 0.006 250)",
@@ -591,7 +601,7 @@ export const DEFAULT_CONFIG: OslerConfig = {
         name: "Warm Sand Dark",
         variant: "dark",
         primary: "oklch(0.7 0.15 40)",
-        accent: "oklch(0.55 0.1 60)",
+        accent: "oklch(0.54 0.1 60)",
         background: "oklch(0.16 0.015 60)",
         foreground: "oklch(0.94 0.012 70)",
         card: "oklch(0.21 0.018 60)",
