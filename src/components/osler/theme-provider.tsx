@@ -159,13 +159,23 @@ function applyThemeClass(id: string, customThemes: CustomThemeConfig[]) {
  * admin config editor can rewrite), so treat them as untrusted: a crafted
  * "color" like `red;} body{background:url(...)` could otherwise break out of
  * the declaration and append arbitrary CSS.
+ *
+ * The three shapes below ARE the defense — each is anchored at both ends and
+ * admits no `;`, `{`, `}` or `@`, so a value can never terminate the
+ * declaration early. The character blacklist below is a belt-and-braces
+ * second pass, and it deliberately does NOT ban `/` or `\`: both are legal
+ * inside a colour function (`oklch(1 0 0 / 8%)` is the standard way to write
+ * a translucent border), and neither can escape the balanced parentheses the
+ * function pattern already enforces. Banning them silently dropped the
+ * `--border` and `--input` of every dark palette, which spells its border
+ * translucently — the themes were quietly inheriting the built-in values.
  */
 function isSafeThemeColor(value: string): boolean {
   // oklch()/oklab(), hex (#rgb #rrggbb #rrggbbaa), rgb()/rgba(), hsl()/hsla(),
   // or a plain identifier (css color keywords). No braces, semicolons,
   // parentheses imbalance tricks survive these patterns.
   if (value.length > 100) return false;
-  if (/[{};@\\/]/.test(value)) return false;
+  if (/[{};@]/.test(value)) return false;
   return (
     /^#[0-9a-fA-F]{3,8}$/.test(value) ||
     /^(oklch|oklab|rgb|hsl)a?\([^\)]*\)$/.test(value) ||
@@ -287,16 +297,19 @@ function injectCustomThemeStyles(customThemes: CustomThemeConfig[]) {
       vars.push(`--chart-4: color-mix(in oklch longer hue, ${p} 50%, oklch(0.78 0.16 80) 50%);`);
       vars.push(`--chart-5: color-mix(in oklch longer hue, ${p} 50%, oklch(0.7 0.2 16) 50%);`);
     }
-    push("sidebar-primary", t.primary);
-    push("sidebar-ring", t.ring);
+    // Sidebar. sidebar-primary / sidebar-ring fall back to the palette's own
+    // primary / ring when it doesn't name them — an earlier version pushed
+    // them twice (once from `primary`/`ring`, once from the sidebar key), which
+    // emitted a duplicate declaration in every theme and left the fallback
+    // working by accident rather than by design.
     push("sidebar", t.sidebar);
     push("sidebar-foreground", t.sidebarForeground);
-    push("sidebar-primary", t.sidebarPrimary);
+    push("sidebar-primary", t.sidebarPrimary ?? t.primary);
     push("sidebar-primary-foreground", t.sidebarPrimaryForeground);
     push("sidebar-accent", t.sidebarAccent);
     push("sidebar-accent-foreground", t.sidebarAccentForeground);
     push("sidebar-border", t.sidebarBorder);
-    push("sidebar-ring", t.sidebarRing);
+    push("sidebar-ring", t.sidebarRing ?? t.ring);
     if (vars.length === 0) continue;
     lines.push(`.theme-${CSS.escape(t.id)} {`);
     lines.push(`  ${vars.join("\n  ")}`);

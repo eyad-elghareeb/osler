@@ -529,9 +529,12 @@ A palette only has to name what makes it *itself*. Everything an interactive sur
 
 Two rules keep the derivations honest:
 - **Use relative-color alpha, never `color-mix(… p%, transparent)`, for anything derived from a color that may already be translucent.** `color-mix` multiplies the source's alpha — a dark palette's `border: oklch(1 0 0 / 8%)` mixed at 20% lands at 1.6%, which is how `--border-strong` ended up *weaker* than `--border`.
+- **A palette value must survive `isSafeThemeColor`.** That guard is anchored at both ends (hex, one balanced colour function, or a bare keyword) and cannot admit a `;`, `{`, `}` or `@`, so it does not need to blacklist `/` or `\` — and must not, because `oklch(1 0 0 / 8%)` is how a dark palette spells its border. It used to blacklist `/`, which silently dropped `--border` and `--input` from all 7 dark palettes.
 - **Never put a theme's color in a component or a `globals.css` rule as a literal.** It is correct in exactly one theme. The quiz answer key, the article `.warning` blockquote and the five callout accents were all caught doing this during the Sep 2026 audit.
 
 **After editing any palette value, any base token, or any derivation, run `npm run audit:colors`.** It recomputes the effective token set for all 16 themes (base blocks + palettes + derivations), prints contrast for 30 foreground/background pairs per theme, the `primary-hover` hue drift, and the `border-strong`-vs-`border` ratio, and exits with a failure count. A palette that looks right in isolation can still fail against its own card.
+
+**After touching the provider or the palette schema, also run `npm run audit:themes`.** `audit:colors` checks the *math* by reading `config.ts` directly; `audit:themes` runs the real `injectCustomThemeStyles` and checks the *emitted stylesheet* — that every palette gets a complete variable set, that nothing is declared twice, that no value can break out of its declaration, and that every derived tint uses relative-color alpha. The two found different bugs: the contrast math cannot see a value the provider silently rejects.
 
 
 **Theme preview** (Settings → Appearance): each theme variant button now shows a mini app-surface preview instead of flat color dots. The preview renders a scaled-down mock of an app surface (background → card with primary accent dot + muted text line → primary bar + secondary tint + accent), scoped to the theme's CSS class so the CSS variables resolve to the theme's actual values. Reads as "this is what the theme looks like" instead of "these are its colors".
@@ -778,6 +781,7 @@ The admin frontend exposes three new views (registered in
 | `npm run start` | Run standalone server (after build) |
 | `npm run lint` | ESLint check |
 | `npm run audit:colors` | Recompute every theme's effective tokens and report contrast / hue-drift / border-step failures. Run after any palette, base-token, or theme-provider derivation change. |
+| `npm run audit:themes` | Run the real `injectCustomThemeStyles` against every palette and assert the emitted `<style>` is well-formed and complete. `-- --print <theme-id>` dumps one block. Run after touching the provider or the palette schema. |
 | `npm run generate-manifests` | Regenerate content manifests after adding/removing content |
 
 ## Build Quirks
