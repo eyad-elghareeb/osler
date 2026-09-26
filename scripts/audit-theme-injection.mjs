@@ -85,13 +85,17 @@ const REQUIRED = [
   "background", "foreground", "primary", "primary-foreground", "primary-bright",
   "primary-hover", "primary-soft", "accent", "card", "card-foreground", "popover",
   "popover-foreground", "secondary", "secondary-foreground", "muted",
-  "muted-foreground", "destructive", "border", "input", "ring", "border-strong",
+  "muted-foreground", "border", "input", "ring", "border-strong",
   "chart-1", "chart-2", "chart-3", "chart-4", "chart-5",
   "sidebar", "sidebar-foreground", "sidebar-primary", "sidebar-primary-foreground",
   "sidebar-accent", "sidebar-accent-foreground", "sidebar-border", "sidebar-ring",
 ];
-/* statuses are intentionally inherited from the .dark / .light base */
-const INHERITED = new Set(["success", "warning", "info", "destructive-foreground"]);
+/* Statuses are intentionally inherited from the .dark / .light base of the
+ * palette's variant, so a palette need not declare them. `destructive` used to
+ * be in REQUIRED while this comment claimed the opposite — which is why seven
+ * palettes carried a copy of the base value and pinned it against a later base
+ * fix. A palette MAY still override one; the value is validated if present. */
+const INHERITED = new Set(["success", "warning", "info", "destructive", "destructive-foreground"]);
 
 for (const r of rules) {
   const id = r[1];

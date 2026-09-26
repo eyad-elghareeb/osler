@@ -105,15 +105,19 @@ export function NodeBadges({
   return (
     <TooltipProvider delayDuration={150}>
       <div className="flex flex-wrap items-center gap-1">
-        {/* Managed badge */}
+        {/* Managed badge — the LABEL is foreground, never the primary. A primary
+            is a fill: in a dark theme it is far too dark to be 4.5:1 text on a
+            card, and even in a light theme a `bg-primary/10` tint of itself
+            leaves no headroom. The Layers glyph carries the colour instead, at
+            the 3:1 bar that actually applies to an icon. */}
         {node.managed && (
           <Tooltip>
             <TooltipTrigger asChild>
               <span
-                className={cn(badgeWrapperCls, "border-primary/25 bg-primary/10 text-primary")}
+                className={cn(badgeWrapperCls, "border-primary/25 bg-primary-soft text-foreground")}
                 aria-label={t("admin.studio.badge.managed")}
               >
-                <Layers className={variant === "compact" ? "size-2.5" : "size-3"} />
+                <Layers className={cn("text-primary", variant === "compact" ? "size-2.5" : "size-3")} />
                 {showText && <span className="uppercase tracking-wider">{t("admin.studio.rowManaged")}</span>}
               </span>
             </TooltipTrigger>
@@ -126,7 +130,7 @@ export function NodeBadges({
           <Tooltip>
             <TooltipTrigger asChild>
               <span
-                className={cn(badgeWrapperCls, "border-info/25 bg-info/10 text-info")}
+                className={cn(badgeWrapperCls, "border-info/25 bg-info-soft text-info")}
                 aria-label={t("admin.studio.badge.staged")}
               >
                 <Sparkles className={variant === "compact" ? "size-2.5" : "size-3"} />
@@ -186,14 +190,14 @@ export function ValidationBadge({ state }: { state: ValidationState }) {
   const { t } = useI18n();
   if (state === "valid") {
     return (
-      <span className="inline-flex items-center gap-0.5 rounded-full border border-success/30 bg-success/15 px-1.5 py-0.5 text-xs font-medium uppercase tracking-wider text-success">
+      <span className="inline-flex items-center gap-0.5 rounded-full border border-success/30 bg-success-soft px-1.5 py-0.5 text-xs font-medium uppercase tracking-wider text-success">
         <CheckCircle2 className="size-2.5" /> {t("admin.studio.valid")}
       </span>
     );
   }
   if (state === "invalid") {
     return (
-      <span className="inline-flex items-center gap-0.5 rounded-full border border-destructive/30 bg-destructive/15 px-1.5 py-0.5 text-xs font-medium uppercase tracking-wider text-destructive">
+      <span className="inline-flex items-center gap-0.5 rounded-full border border-destructive/30 bg-destructive-soft px-1.5 py-0.5 text-xs font-medium uppercase tracking-wider text-destructive">
         <XCircle className="size-2.5" /> {t("admin.studio.invalid")}
       </span>
     );

@@ -275,6 +275,29 @@ const PAIRS = [
    * separated by its fill (bg-background inside a bg-muted surface) and by the
    * focus ring, which does clear 3:1. Reported, not asserted. */
   ["input", "background", 1.15, "input edge (accepted 1.4.11 deviation)"],
+  /* ── Badge / chip LABELS ──────────────────────────────────────────────
+   * A status colour is fine as an ICON on a card (3:1). The moment it is the
+   * label of a filled badge sitting on a tint of itself, it is TEXT and owes
+   * 4.5:1. These are the exact composites the admin Content Studio and the
+   * student UI paint: `bg-<status>/10 text-<status>`. */
+  /* NOTE: `primary` on `primary/10` is deliberately NOT asserted here — it fails
+   * in 4 themes, because a primary is a fill and is not legible as a label. A
+   * badge on a primary tint must label in `--foreground` and carry the colour in
+   * its icon (that pair is asserted below). Kept out of the table rather than
+   * listed-and-failing, so the failure count stays meaningful. */
+  ["foreground", "primary/10", AA, "managed badge label on card"],
+  ["info", "info/10", AA, "staged badge label on card"],
+  ["success", "success/10", AA, "status badge label: published"],
+  ["warning", "warning/10", AA, "status badge label: pending"],
+  ["destructive", "destructive/10", AA, "status badge label: rejected"],
+  ["muted-foreground", "muted/70", AA, "status badge label: draft"],
+  ["muted-foreground", "muted/60", AA, "raw/loose badge label on card"],
+  ["success", "success/15", AA, "validation badge label: valid"],
+  ["destructive", "destructive/15", AA, "validation badge label: invalid"],
+  /* A folder icon is `text-warning/80` — the GLYPH is the 80%-opacity colour, so
+   * the pair is (warning @ 80% over card) vs card, not warning vs a warning
+   * background. Icons owe 3:1, not 4.5. */
+  ["warning/80", "card", UI, "folder icon (80% opacity) on card"],
 ];
 
 /* ── 5. report ───────────────────────────────────────────────────────── */
@@ -283,6 +306,15 @@ for (const th of all) {
   const bg = parse(th.tk["background"]) ?? parse("#000");
   const card = parse(th.tk["card"]) ?? bg;
   const resolve = (name) => {
+    /* "success/10" = 10% of --success laid over the card — the composite a
+     * Tailwind `bg-success/10` produces. Lets the audit check a status LABEL
+     * on its own tint, which is text and needs AA, not the 3:1 icon bar. */
+    const tint = name.match(/^(.+)\/(\d+)$/);
+    if (tint) {
+      const base = resolve(tint[1]);
+      if (!base) return null;
+      return over({ ...base, alpha: Number(tint[2]) / 100 }, card);
+    }
     const raw = th.tk[name];
     if (!raw) return null;
     const c = raw.startsWith("rel") ? mixToken(raw, bg) : parse(raw);

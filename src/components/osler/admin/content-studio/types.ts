@@ -169,11 +169,14 @@ export const ACCENT_CLASSES: Record<CategoryDef["accent"], {
 
 // ── Status badge colors (subtle semantic tones) ────────────────────────────
 
+/* The label is the status colour, so the fill is that colour's own soft tint —
+ * the one pair the audit holds to 4.5:1 (a bare `bg-success/15` or a tint at a
+ * different alpha is a different, unchecked pair). */
 export const STATUS_BADGE: Record<string, string> = {
   draft: "bg-muted/70 text-muted-foreground border-border",
-  pending: "bg-warning/10 text-warning border-warning/25",
-  published: "bg-success/10 text-success border-success/25",
-  rejected: "bg-destructive/10 text-destructive border-destructive/25",
+  pending: "bg-warning-soft text-warning border-warning/30",
+  published: "bg-success-soft text-success border-success/30",
+  rejected: "bg-destructive-soft text-destructive border-destructive/30",
 };
 
 // ── Breadcrumb helpers ──────────────────────────────────────────────────────
