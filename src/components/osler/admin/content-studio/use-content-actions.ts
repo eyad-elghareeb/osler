@@ -327,7 +327,9 @@ export function useContentActions({
   function pathError(raw: string): string | null {
     const p = raw.replace(/^\/+/, "");
     if (!p) return t("admin.content.pathRequired");
-    if (p.split("/").some((seg) => seg === "..") || p.includes("\\") || p.startsWith("/")) {
+    // `p` already had leading slashes stripped above, so p.startsWith("/")
+    // here was unreachable.
+    if (p.split("/").some((seg) => seg === "..") || p.includes("\\")) {
       return t("admin.content.pathInvalidChars");
     }
     if (!categoryOfPath(p)) return t("admin.content.unknownCategory");
@@ -522,7 +524,11 @@ export function useContentActions({
             failures.push(t("admin.studio.move.crossCategoryUnsupported", { name: node.name }));
             continue;
           }
-          await adminApi.renameR2Folder(from, `${destClean}/${node.name}`);
+          const res = await adminApi.renameR2Folder(from, `${destClean}/${node.name}`);
+          if (!res.complete && res.remaining > 0) {
+            failures.push(t("admin.studio.folderMovePartial", { name: node.name, left: String(res.remaining) }));
+            continue;
+          }
           movedCount++;
         } else {
           const rawKey = node.r2Key ?? "";
@@ -620,8 +626,20 @@ export function useContentActions({
         return { failed: t("admin.studio.deleteCategoryRootBlocked", { name: node.name }) };
       }
       const res = await adminApi.deleteR2Folder(path);
-      // The Worker regenerates the manifest itself once the bounded run
-      // completes, so no client-side rebuild is needed (or wanted) here.
+      // The Worker regenerates the manifest itself, but only once the bounded
+      // run COMPLETES. A folder larger than the per-run budget stops partway,
+      // so report the remainder instead of a clean "Deleted N files" - the
+      // folder is now only partly gone and the manifest still describes the
+      // old layout.
+      if (!res.complete && res.remaining > 0) {
+        return {
+          failed: t("admin.studio.folderDeletePartial", {
+            name: node.name,
+            done: String(res.deleted),
+            left: String(res.remaining),
+          }),
+        };
+      }
       return t("admin.toast.deletedFolder", { name: node.name, n: String(res.deleted) });
     }
     // Managed objects are deleted through their record, not an R2 key. The
@@ -828,6 +846,7 @@ export function useContentActions({
     try {
       let published = 0;
       let failed = 0;
+      let remaining = keys.length;
       for (let run = 0; run < 50; run++) {
         const res = await adminApi.publishStaged(keys);
         published += res.published.length;
@@ -836,22 +855,33 @@ export function useContentActions({
         // `complete` stays false forever. The old loop broke on the empty
         // array and then toasted "Published 0 file(s)" as if it had worked.
         if (res.failed > 0) failed += res.failed;
+        remaining = res.remaining;
         if (res.complete || res.remaining === 0) break;
         if (res.published.length === 0) break;
       }
       if (published === 0) {
         toast({
           title: t("admin.studio.publishStagedNone"),
-          description: t("admin.studio.publishStagedNoneDesc"),
+          // Blame the real cause: if keys were refused, say how many, rather
+          // than sending the admin to check their folder structure.
+          description: failed > 0
+            ? t("admin.studio.publishStagedNoneFailed", { n: String(failed) })
+            : t("admin.studio.publishStagedNoneDesc"),
           variant: "destructive",
         });
         return;
       }
-      haptic(failed > 0 ? "warning" : "success");
+      // Hitting the run cap without the Worker reporting completion means the
+      // folder is only partly published, and the manifest reflects only the
+      // runs that did complete. Say so instead of reporting a clean success.
+      const truncated = remaining > 0 && failed === 0;
+      haptic(failed > 0 || truncated ? "warning" : "success");
       toast({
-        title: t("admin.toast.publishedStaged", { n: String(published) }),
+        title: truncated
+          ? t("admin.studio.publishStagedTruncated", { n: String(published), left: String(remaining) })
+          : t("admin.toast.publishedStaged", { n: String(published) }),
         description: failed > 0 ? t("admin.studio.publishStagedPartial", { n: String(failed) }) : undefined,
-        variant: failed > 0 ? "destructive" : "default",
+        variant: failed > 0 || truncated ? "destructive" : "default",
       });
       // One local invalidation, not one rebuild per staged key. This used to
       // be `keys.forEach(k => autoRebuildForCategory(k))`, which issued a

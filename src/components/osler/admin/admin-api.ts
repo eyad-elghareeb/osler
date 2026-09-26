@@ -310,20 +310,31 @@ async function listAllContent(status: string = "all"): Promise<ContentObject[]> 
 /** Invoke a bounded worker run repeatedly until it reports `complete: true`,
  *  summing a progress field across runs. The free-plan subrequest cap means
  *  multi-hundred-key operations (folder delete/rename, orphan GC) can't finish
- *  in one invocation — the worker bounds each run and the caller re-invokes. */
+ *  in one invocation - the worker bounds each run and the caller re-invokes.
+ *
+ *  `remaining` and `complete` are returned rather than discarded. A run that
+ *  hits `maxRuns` without the worker reporting completion has NOT finished:
+ *  the keys are part-moved, and because the worker only regenerates the
+ *  manifest on a completed run, the manifest is left stale too. Callers must
+ *  report that instead of reporting a clean success. */
 async function loopBoundedRun<T>(
   run: () => Promise<T & { complete: boolean; remaining: number }>,
   progress: (r: T & { complete: boolean; remaining: number }) => number,
   maxRuns = 25
-): Promise<{ total: number; runs: number }> {
+): Promise<{ total: number; runs: number; remaining: number; complete: boolean }> {
   let total = 0;
   let runs = 0;
+  let remaining = 0;
+  let complete = false;
   for (; runs < maxRuns; runs++) {
     const r = await run();
     total += progress(r);
-    if (r.complete) break;
+    remaining = r.remaining;
+    if (r.complete) { complete = true; break; }
+    // Nothing moved this run, so re-invoking cannot make progress either.
+    if (progress(r) === 0) break;
   }
-  return { total, runs };
+  return { total, runs, remaining, complete };
 }
 
 // ── Public API surface ───────────────────────────────────────────────────────
@@ -411,11 +422,11 @@ export const adminApi = {
    *  "library/cardiology" → "library/cardio". The worker bounds each run to
    *  fit the free-plan subrequest cap, so the helper loops until complete. */
   renameR2Folder:  async (from: string, to: string) => {
-    const { total, runs } = await loopBoundedRun(
+    const { total, runs, remaining, complete } = await loopBoundedRun(
       () => req<{ ok: boolean; moved: number; remaining: number; complete: boolean }>("/v1/admin/content/r2-rename-prefix", "POST", { from, to }),
       (r) => r.moved
     );
-    return { ok: true, moved: total, runs };
+    return { ok: true, moved: total, runs, remaining, complete };
   },
   /** Recursively delete every key under a content-files/ (and content-staging/)
    *  prefix, then regenerate the category manifest. `prefix` is the folder
@@ -423,11 +434,11 @@ export const adminApi = {
    *  each run to fit the free-plan subrequest cap, so the helper loops until
    *  complete. */
   deleteR2Folder:  async (prefix: string) => {
-    const { total, runs } = await loopBoundedRun(
+    const { total, runs, remaining, complete } = await loopBoundedRun(
       () => req<{ ok: boolean; deleted: number; remaining: number; complete: boolean }>("/v1/admin/content/r2-delete-prefix", "POST", { prefix }),
       (r) => r.deleted
     );
-    return { ok: true, deleted: total, runs };
+    return { ok: true, deleted: total, runs, remaining, complete };
   },
   /** Create an "empty folder" by writing a `.keep` placeholder. */
   createR2Folder:  (path: string)                => req<{ ok: boolean; key: string }>("/v1/admin/content/r2-folder", "POST", { path }),

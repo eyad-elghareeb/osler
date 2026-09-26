@@ -39,6 +39,7 @@ import {
   formatRelativeTime,
   studentPathOf,
   collectStagedKeys,
+  stripKeyspace,
   type ValidationState,
 } from "./types";
 import {
@@ -218,7 +219,17 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
   const { node, validationStates, canManage, busy, onOpen, onConvert } = props;
 
   if (node.kind === "folder") {
-    return <FolderDetail node={node} canManage={canManage} />;
+    return (
+      <FolderDetail
+        node={node}
+        canManage={canManage}
+        busy={props.busy}
+        onRename={props.onRename}
+        onDelete={props.onDelete}
+        onMove={props.onMove}
+        onPublishStaged={props.onPublishStaged}
+      />
+    );
   }
 
   return (
@@ -357,8 +368,11 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
               <PackagePlus className="me-1 size-3" /> {t("admin.studio.promoteToManaged")}
             </Button>
           )}
-          {canManage && (
-            <Button size="xs" variant="outline" onClick={() => props.onRename(node)}>
+          {/* Rename needs an R2 key. A managed draft has none, so the button
+              opened a dialog whose only outcome was the refusal toast - the
+              context menu already hides it for managed leaves. */}
+          {canManage && node.r2Key && (
+            <Button size="xs" variant="outline" onClick={() => props.onRename?.(node)}>
               <Pencil className="me-1 size-3" /> {t("admin.studio.rename")}
             </Button>
           )}
@@ -375,12 +389,23 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
 
 // ── Folder detail ───────────────────────────────────────────────────────────
 
-function FolderDetail({ node, canManage }: { node: ContentTreeNode; canManage: boolean }) {
+function FolderDetail({ node, canManage, busy, onRename, onDelete, onMove, onPublishStaged }: {
+  node: ContentTreeNode;
+  canManage: boolean;
+  busy?: boolean;
+  onRename?: (node: ContentTreeNode) => void;
+  onDelete?: (node: ContentTreeNode | ContentTreeNode[]) => void;
+  onMove?: (node: ContentTreeNode | ContentTreeNode[]) => void;
+  onPublishStaged?: (node: ContentTreeNode | ContentTreeNode[]) => void;
+}) {
   const { t } = useI18n();
   const childCount = node.items?.length ?? 0;
   const fileCount = node.items?.filter((c) => c.kind === "file").length ?? 0;
   const folderCount = childCount - fileCount;
-  const stagedCount = node.items?.filter((c) => c.staged).length ?? 0;
+  // Recursive, so a folder whose staged keys are nested still offers the
+  // publish action and counts them in the summary.
+  const stagedCount = collectStagedKeys(node).length;
+  const isDrafts = node.id.endsWith("__drafts__");
 
   return (
     <div className="flex h-full flex-col gap-3 p-3.5">
@@ -401,6 +426,37 @@ function FolderDetail({ node, canManage }: { node: ContentTreeNode; canManage: b
         <MetaRow label={t("admin.studio.folders")} value={String(folderCount)} />
         {stagedCount > 0 && <MetaRow label={t("admin.studio.rowStaged")} value={String(stagedCount)} />}
       </div>
+
+      {/* Folder actions live here, not only in the right-click menu. On a
+          touch device there is no context menu, so folder rename / move /
+          delete / staged-publish were simply unreachable - the explorer and
+          the mobile sheets both route selection into this panel. */}
+      {canManage && !isDrafts && node.r2Key && stripKeyspace(node.r2Key).includes("/") && (
+        <div className="grid grid-cols-2 gap-1.5">
+          <Button size="xs" variant="outline" onClick={() => onRename?.(node)}>
+            <Pencil className="me-1 size-3" /> {t("admin.content.context.renameFolder")}
+          </Button>
+          {onMove && (
+            <Button size="xs" variant="outline" onClick={() => onMove?.(node)}>
+              <FolderInput className="me-1 size-3 text-primary" /> {t("admin.studio.context.move")}
+            </Button>
+          )}
+          {stagedCount > 0 && onPublishStaged && (
+            <Button size="xs" variant="outline" onClick={() => onPublishStaged?.(node)} disabled={busy}>
+              <Sparkles className="me-1 size-3 text-success" /> {t("admin.studio.publishStaged")}
+            </Button>
+          )}
+          <Button
+            size="xs"
+            variant="outline"
+            className="text-destructive hover:text-destructive"
+            onClick={() => onDelete?.(node)}
+            disabled={busy}
+          >
+            <Trash2 className="me-1 size-3" /> {t("admin.content.context.deleteFolder")}
+          </Button>
+        </div>
+      )}
 
       {!canManage && (
         <p className="text-[11px] text-muted-foreground">{t("admin.content.clickToEdit")}</p>

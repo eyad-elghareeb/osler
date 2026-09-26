@@ -201,6 +201,10 @@ export function DeleteConfirmDialog({
                 </>
               ) : first?.kind === "folder" ? (
                 <p>{t("admin.content.confirmDeleteFolder", { key: folderPathOf(first) })}</p>
+              ) : first?.managed ? (
+                // A managed draft has no R2 key, so the R2 template rendered
+                // "Delete  ? This cannot be undone." Name the object instead.
+                <p>{t("admin.content.confirmDeleteManaged", { name: first.name })}</p>
               ) : (
                 <p>{t("admin.content.confirmDeleteR2", { key: first?.r2Key ?? "" })}</p>
               )}

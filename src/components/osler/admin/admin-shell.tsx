@@ -169,10 +169,14 @@ function AdminShellInner({ children }: AdminShellProps) {
   // the counts only ever came from [identity]: approve three items in the
   // Review queue and the badge still read 3 until a full page reload. The
   // routes that can change a count are the ones the user is already on, so
-  // keying on the pathname is enough to keep the badge honest without polling.
-  const badgeRefresh = pathname;
+  // keying on the pathname keeps the badge honest without polling.
+  //
+  // Skipped on the OAuth consent route, which renders bare (no nav chrome, so
+  // no badges) and returns after these hooks have run - the two requests
+  // there were issued and their results never displayed.
+  const isConsentRoute = pathname.includes("/mcp-authorize");
   React.useEffect(() => {
-    if (identity?.user.role !== "admin") return;
+    if (identity?.user.role !== "admin" || isConsentRoute) return;
     let cancelled = false;
     adminApi
       .pendingQueue()
@@ -183,7 +187,7 @@ function AdminShellInner({ children }: AdminShellProps) {
       .then((r) => { if (!cancelled) setOpenTicketCount(r.openCount); })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [identity, badgeRefresh]);
+  }, [identity, pathname, isConsentRoute]);
 
   const signOut = React.useCallback(() => {
     haptic("light");
