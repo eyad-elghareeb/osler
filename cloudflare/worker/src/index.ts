@@ -4868,8 +4868,11 @@ async function handleSupportTicketCreate(request: Request, env: Env, session: Se
 }
 
 async function handleSupportTicketsMine(env: Env, session: Session, origin: string, log: Logger): Promise<Response> {
+  // Explicit columns, not SELECT *: the access_token_hash never leaves the
+  // server (mapTicketRow doesn't expose it), so transferring it D1→worker
+  // on every list is pure bytes. Bodies stay — the client renders them.
   const rows = await env.DB.prepare(
-    "SELECT * FROM support_tickets WHERE user_id = ? AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 100"
+    "SELECT id, thread_id, version, user_id, username, source, category, subject, message, context, status, reply, created_at, updated_at, resolved_at, deleted_at FROM support_tickets WHERE user_id = ? AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 100"
   ).bind(session.user.id).all();
   return json({ tickets: (rows.results || []).map(mapTicketRow) }, 200, origin, log);
 }
