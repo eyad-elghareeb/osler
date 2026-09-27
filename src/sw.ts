@@ -548,6 +548,24 @@ async function precacheContent(
       // one entry per published version without bound. Pathnames are unique
       // per file (pack path + filename), so same-pathname eviction is safe.
       const u = new URL(url, self.location.origin);
+      // Skip a URL already held under its exact, version-stamped key. A `?v=`
+      // URL is immutable by construction — the stamp IS the content version —
+      // so a cached copy can never be stale, and re-fetching it is pure waste.
+      // This is the path a session start takes for every data file and every
+      // figure in the pack, and precacheContent runs on each start, each
+      // resume and again on hydration, so without this the same pack was
+      // downloaded in full (tens of MB on a figure-heavy bank pack) every time.
+      // Unversioned URLs are deliberately NOT skipped: they carry no stamp, so
+      // a cached copy could predate a publish and must keep revalidating.
+      if (u.searchParams.has("v") && (await cache.match(u.href))) {
+        cachedByPath.set(u.pathname, [new Request(url)]);
+        results.push({ url, ok: true });
+        done++;
+        if (client) {
+          client.postMessage({ type: "PRECACHE_PROGRESS", packId, done, total });
+        }
+        continue;
+      }
       const superseded = cachedByPath.get(u.pathname) ?? [];
       await Promise.all(
         superseded.map((key) => cache.delete(key))
