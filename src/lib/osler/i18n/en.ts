@@ -83,6 +83,7 @@ export const en = {
     "notif.contentBodyWithCount": "Fresh study material was just published in:",
     "notif.contentMore": "+{n} more",
     "notif.openPack": "Open pack",
+    "notif.justForYou": "Just for you",
     "notif.ticketTitle": "Support ticket updated",
     "notif.ticketBody": "An admin replied or changed the status of your report.",
     "notif.ticketResolvedTitle": "Support ticket resolved",
@@ -3587,6 +3588,13 @@ export const en = {
     "admin.notif.alertsDesc": "Notify users in the notification center whenever new packs are published, with a link to each pack. Turn off to publish silently.",
     "admin.notif.alertsSaved": "Alert preference saved",
     "admin.notif.alertsSaveFailed": "Could not save the alert preference",
+    "admin.notif.targetLabel": "Target user (optional)",
+    "admin.notif.targetPlaceholder": "Username — blank sends to everyone",
+    "admin.notif.targetHint": "Targeted announcements are filtered on-device, but the file itself is public — never put private or sensitive content in one. For private messages, reply in the user's support ticket instead.",
+    "admin.notif.targetChecking": "Looking up user…",
+    "admin.notif.targetFound": "User found: {name}",
+    "admin.notif.targetMissing": "No user with this username",
+    "admin.notif.targetInvalidError": "Set a valid target user first, or clear the field to send to everyone.",
 
     // ── Cookie Consent ─────────────────────────────────────────────────────
     "consent.title": "Privacy Notice",

@@ -275,6 +275,11 @@ function NotificationRow({
                   {t(TICKET_STATUS_I18N[item.ticketStatus])}
                 </Badge>
               )}
+              {item.targetUsername && (
+                <Badge variant="outline" className="text-[10px] px-1.5 py-0 h-4 font-normal bg-info-soft text-info border-info/30">
+                  {t("notif.justForYou")}
+                </Badge>
+              )}
               {!item.readAt && <span className="size-2 rounded-full bg-primary shrink-0" aria-hidden />}
             </span>
             {body ? (

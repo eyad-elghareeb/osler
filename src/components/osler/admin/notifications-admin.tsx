@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { BellRing, Loader2, Megaphone, Send, Trash2 } from "lucide-react";
+import { BellRing, Loader2, Megaphone, Send, Trash2, UserSearch } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -11,7 +11,7 @@ import { EmptyState, SectionHeading } from "@/components/osler/ui-primitives";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
-import { adminApi } from "@/components/osler/admin/admin-api";
+import { adminApi, type AdminUser } from "@/components/osler/admin/admin-api";
 import {
   ANNOUNCEMENTS_R2_KEY,
   NOTIF_SETTINGS_R2_KEY,
@@ -54,6 +54,12 @@ export function NotificationsAdmin() {
   const [bodyAr, setBodyAr] = React.useState("");
   const [publishing, setPublishing] = React.useState(false);
   const [deletingId, setDeletingId] = React.useState<string | null>(null);
+  // Optional single-user target (username). Blank = broadcast to everyone.
+  // The match must resolve to a real user before publishing so a typo can't
+  // send the announcement into the void.
+  const [target, setTarget] = React.useState("");
+  const [targetFound, setTargetFound] = React.useState<AdminUser | null>(null);
+  const [targetState, setTargetState] = React.useState<"idle" | "checking" | "found" | "missing">("idle");
   // New-content alerts preference (null = still loading; missing file reads
   // as enabled — publishing silently must be a deliberate choice).
   const [alertsEnabled, setAlertsEnabled] = React.useState<boolean | null>(null);
@@ -81,6 +87,39 @@ export function NotificationsAdmin() {
     load();
   }, [load]);
 
+  // Debounced username resolution for the target field (exact match,
+  // case-insensitive). A lookup failure leaves the field unvalidated
+  // ("idle") rather than claiming the user is missing.
+  React.useEffect(() => {
+    const name = target.trim();
+    if (!name) {
+      setTargetState("idle");
+      setTargetFound(null);
+      return;
+    }
+    setTargetState("checking");
+    let live = true;
+    const timer = setTimeout(() => {
+      adminApi
+        .users(1, name, {}, 5)
+        .then((page) => {
+          if (!live) return;
+          const exact = page.users.find((u) => u.username.toLowerCase() === name.toLowerCase()) ?? null;
+          setTargetFound(exact);
+          setTargetState(exact ? "found" : "missing");
+        })
+        .catch(() => {
+          if (!live) return;
+          setTargetFound(null);
+          setTargetState("idle");
+        });
+    }, 400);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [target]);
+
   const persist = async (list: Announcement[]) => {
     await adminApi.uploadFile(ANNOUNCEMENTS_R2_KEY, JSON.stringify({ announcements: list }, null, 2));
   };
@@ -89,6 +128,12 @@ export function NotificationsAdmin() {
     if (!title.trim() || !body.trim()) {
       haptic("warning");
       toast({ title: t("admin.notif.requiredError"), variant: "destructive" });
+      return;
+    }
+    const targetName = target.trim();
+    if (targetName && !targetFound) {
+      haptic("warning");
+      toast({ title: t("admin.notif.targetInvalidError"), variant: "destructive" });
       return;
     }
     setPublishing(true);
@@ -100,6 +145,8 @@ export function NotificationsAdmin() {
         ...(titleAr.trim() ? { titleAr: titleAr.trim() } : {}),
         body: body.trim(),
         ...(bodyAr.trim() ? { bodyAr: bodyAr.trim() } : {}),
+        // Canonical server-side spelling so delivery matching is exact.
+        ...(targetFound ? { targetUsername: targetFound.username } : {}),
         createdAt: Date.now(),
       };
       await persist([entry, ...current]);
@@ -109,6 +156,7 @@ export function NotificationsAdmin() {
       setTitleAr("");
       setBody("");
       setBodyAr("");
+      setTarget("");
       load();
     } catch {
       haptic("error");
@@ -225,6 +273,39 @@ export function NotificationsAdmin() {
             />
           </div>
         </div>
+        <div className="grid grid-cols-1 gap-1.5">
+          <Label htmlFor="notif-target">{t("admin.notif.targetLabel")}</Label>
+          <div className="relative">
+            <UserSearch className="absolute start-2.5 top-1/2 -translate-y-1/2 size-4 text-muted-foreground pointer-events-none" />
+            <Input
+              id="notif-target"
+              value={target}
+              onChange={(e) => setTarget(e.target.value)}
+              placeholder={t("admin.notif.targetPlaceholder")}
+              maxLength={64}
+              dir="auto"
+              className="ps-8"
+              autoCorrect="off"
+              autoCapitalize="off"
+              spellCheck={false}
+            />
+          </div>
+          {target.trim() && targetState === "checking" && (
+            <p className="text-xs text-muted-foreground flex items-center gap-1.5">
+              <Loader2 className="size-3 animate-spin" />
+              {t("admin.notif.targetChecking")}
+            </p>
+          )}
+          {target.trim() && targetState === "found" && targetFound && (
+            <p className="text-xs text-success font-medium">
+              {t("admin.notif.targetFound", { name: targetFound.displayName || targetFound.username })}
+            </p>
+          )}
+          {target.trim() && targetState === "missing" && (
+            <p className="text-xs text-destructive font-medium">{t("admin.notif.targetMissing")}</p>
+          )}
+          <p className="text-xs text-muted-foreground">{t("admin.notif.targetHint")}</p>
+        </div>
         <div className="flex justify-end">
           <Button onClick={publish} loading={publishing} disabled={!title.trim() || !body.trim()}>
             {!publishing && <Send className="size-4" />}
@@ -267,8 +348,14 @@ export function NotificationsAdmin() {
                 <p className="mt-1 text-sm text-muted-foreground whitespace-pre-wrap break-words" dir="auto">
                   {lang === "ar" && a.bodyAr ? a.bodyAr : a.body}
                 </p>
-                <div className="mt-1 text-xs text-muted-foreground tabular-nums">
-                  {formatDate(a.createdAt)}
+                <div className="mt-1 flex items-center gap-2 flex-wrap text-xs text-muted-foreground tabular-nums">
+                  <span>{formatDate(a.createdAt)}</span>
+                  {a.targetUsername && (
+                    <span className="inline-flex items-center gap-1 rounded-md border border-info/30 bg-info-soft px-1.5 py-0.5 font-medium text-info">
+                      <UserSearch className="size-3" />
+                      <span dir="auto">@{a.targetUsername}</span>
+                    </span>
+                  )}
                 </div>
               </div>
               <Button

@@ -57,6 +57,9 @@ export interface OslerNotification {
   contentPacks?: ContentPackRef[];
   /** Total new packs behind this alert (may exceed contentPacks.length). */
   contentTotal?: number;
+  /** Single-user announcement target (exact username). Shown with a
+   *  "Just for you" badge; only ever set when it matched this user. */
+  targetUsername?: string;
   createdAt: number;
   readAt: number | null;
   link?: NotificationLink;
@@ -75,6 +78,9 @@ export interface Announcement {
   titleAr?: string;
   body: string;
   bodyAr?: string;
+  /** Optional single-user target (exact username, matched case-insensitively
+   *  on device). Absent/blank = broadcast to everyone. */
+  targetUsername?: string;
   createdAt: number;
 }
 
@@ -540,6 +546,15 @@ async function runRefreshNotifications(): Promise<OslerNotification[]> {
       const notifId = `ann-${a.id}`;
       if (seen.has(a.id) || seen.has(notifId) || meta.dismissedIds.includes(notifId)) continue;
       seen.add(notifId);
+      // Targeted announcements (admin → one username) only raise for that
+      // user, matched case-insensitively against the signed-in session.
+      // Guests (no cloud session) never match. Marked seen above so a
+      // non-matching user doesn't re-evaluate the same entry every poll.
+      const target = typeof a.targetUsername === "string" ? a.targetUsername.trim() : "";
+      if (target) {
+        const me = readCloudSession()?.user.username ?? null;
+        if (!me || me.toLowerCase() !== target.toLowerCase()) continue;
+      }
       announcementsChanged = true;
       await pushNotification({
         id: notifId,
@@ -549,6 +564,7 @@ async function runRefreshNotifications(): Promise<OslerNotification[]> {
         body: a.body,
         bodyAr: a.bodyAr,
         createdAt: typeof a.createdAt === "number" ? a.createdAt : Date.now(),
+        ...(target ? { targetUsername: target } : {}),
       });
     }
     meta.seenAnnouncementIds = [...seen].slice(-200);
