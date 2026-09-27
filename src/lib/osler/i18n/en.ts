@@ -1958,6 +1958,7 @@ export const en = {
     "admin.shell.cfEmail": "Access via Cloudflare",
     "admin.access.denied": "Access Denied",
     "admin.access.deniedDesc": "Your account does not have admin privileges.",
+    "admin.access.redirected": "That section needs full admin rights — back to Content.",
     "admin.access.protected": "Protected by Cloudflare Access",
     "admin.access.protectedDesc": "This panel is accessible only through the production URL protected by Cloudflare Zero Trust.",
 

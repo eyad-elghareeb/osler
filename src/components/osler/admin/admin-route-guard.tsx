@@ -6,6 +6,7 @@ import { ShieldOff } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useAdminIdentity } from "@/components/osler/admin/admin-context";
+import { useToast } from "@/hooks/use-toast";
 import { LoadingState } from "@/components/osler/ui-primitives";
 
 interface AdminRouteGuardProps {
@@ -20,16 +21,25 @@ export function AdminRouteGuard({
 }: AdminRouteGuardProps) {
   const { t } = useI18n();
   const router = useRouter();
+  const { toast } = useToast();
   const identity = useAdminIdentity();
   const allowed = !requireSuperAdmin || identity.user.role === "admin";
 
   // Redirect from an effect, not from render: side-effects during render
   // double-fire under StrictMode dev and warn in concurrent mode. The deny
   // screen is intentionally never painted here — a content_admin on a
-  // super-admin route is simply sent to a page they can use.
+  // super-admin route is sent to a page they can use, with a toast saying
+  // why instead of a silent teleport.
+  const toastedRef = React.useRef(false);
   React.useEffect(() => {
-    if (!allowed) router.replace("/admin/content");
-  }, [allowed, router]);
+    if (!allowed) {
+      if (!toastedRef.current) {
+        toastedRef.current = true;
+        toast({ title: t("admin.access.redirected") });
+      }
+      router.replace("/admin/content");
+    }
+  }, [allowed, router, toast, t]);
 
   if (!allowed) {
     return <LoadingState label={t("common.loading")} />;

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Mail, Send, RefreshCw, CheckCircle2, XCircle, AlertTriangle, Clock } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
-import { LoadingState, StatTile } from "@/components/osler/ui-primitives";
+import { LoadingState, EmptyState, StatTile } from "@/components/osler/ui-primitives";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { haptic } from "@/lib/osler/native";
@@ -72,10 +72,17 @@ export function EmailAdmin() {
 
   if (error || !data) {
     return (
-      <div className="rounded-xl border border-destructive/30 bg-destructive-soft p-4 text-sm text-destructive flex items-center gap-2">
-        <AlertTriangle className="size-4 shrink-0" />
-        {error ?? t("admin.email.loadFailed")}
-      </div>
+      <EmptyState
+        icon={AlertTriangle}
+        title={t("admin.email.loadFailed")}
+        description={error ?? t("admin.email.loadFailed")}
+        actions={
+          <Button size="sm" variant="outline" onClick={() => { haptic("selection"); void load(); }}>
+            <RefreshCw className="me-1.5 size-3.5" />
+            {t("common.refresh")}
+          </Button>
+        }
+      />
     );
   }
 
@@ -155,7 +162,7 @@ export function EmailAdmin() {
             </Button>
           </div>
           {testResult ? (
-            <p className={cn("mt-2 text-xs", testResult.ok ? "text-success" : "text-destructive")}>{testResult.msg}</p>
+            <p role="status" className={cn("mt-2 text-xs", testResult.ok ? "text-success" : "text-destructive")}>{testResult.msg}</p>
           ) : (
             <p className="mt-2 text-xs text-muted-foreground">{t("admin.email.sendTestHint")}</p>
           )}

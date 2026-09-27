@@ -114,8 +114,20 @@ export function ContentDiff({ id }: ContentDiffProps) {
     <div className="flex h-full flex-col">
       {/* Top bar */}
       <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-card/60 px-3 sm:px-4 backdrop-blur-md safe-pt">
-        <Button variant="ghost" size="iconSm" onClick={() => router.back()}>
-          <ArrowLeft className="size-4" />
+        <Button
+          variant="ghost"
+          size="iconSm"
+          onClick={() => {
+            // Deep links (email, ticket shortcut) may have no admin history —
+            // back() would eject out of the admin entirely. Fall back to the
+            // review queue when there's nowhere to go back to.
+            if (typeof window !== "undefined" && window.history.length > 1) router.back();
+            else router.push("/admin/review");
+          }}
+          aria-label={t("common.back")}
+          title={t("common.back")}
+        >
+          <ArrowLeft className="size-4 rtl-flip-x" />
         </Button>
         <div className="flex-1 min-w-0">
           <span className="font-semibold text-sm truncate block">{obj.title ?? t("admin.content.untitled")}</span>

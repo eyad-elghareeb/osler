@@ -1953,6 +1953,7 @@ export const ar = {
     "admin.shell.cfEmail": "وصول عبر Cloudflare",
     "admin.access.denied": "غير مصرح بالوصول",
     "admin.access.deniedDesc": "حسابك لا يمتلك صلاحيات إدارية.",
+    "admin.access.redirected": "هذا القسم يتطلب صلاحيات إدارة كاملة — عودة إلى المحتوى.",
     "admin.access.protected": "محمي بواسطة Cloudflare Access",
     "admin.access.protectedDesc": "هذه اللوحة متاحة فقط من خلال الرابط الإنتاجي المحمي بـ Cloudflare Zero Trust.",
 

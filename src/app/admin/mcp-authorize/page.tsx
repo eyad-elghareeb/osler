@@ -190,7 +190,7 @@ function McpAuthorizeInner() {
       )}
 
       {failed && (
-        <p className="text-xs text-destructive mt-3 flex items-start gap-1.5">
+        <p role="alert" className="text-xs text-destructive mt-3 flex items-start gap-1.5">
           <TriangleAlert className="size-3.5 shrink-0 mt-0.5" />
           <span>{failed}</span>
         </p>
