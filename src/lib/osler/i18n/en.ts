@@ -3115,6 +3115,7 @@ export const en = {
     "admin.studio.files": "Files",
     "admin.studio.draftsFolder": "Drafts (managed only)",
     "admin.studio.myWork": "Your submissions",
+    "admin.studio.myWorkClear": "Nothing waiting on a verdict.",
     "admin.studio.myWorkRejected": "{count} returned for changes",
     "admin.studio.myWorkPending": "{count} awaiting review",
     "admin.studio.myWorkAwaiting": "Waiting on a reviewer.",

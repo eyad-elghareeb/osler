@@ -3111,6 +3111,7 @@ export const ar = {
     "admin.studio.files": "الملفات",
     "admin.studio.draftsFolder": "المسودات (مُدارة فقط)",
     "admin.studio.myWork": "إرسالاتك",
+    "admin.studio.myWorkClear": "لا شيء بانتظار قرار.",
     "admin.studio.myWorkRejected": "{count} مُعادة للتعديل",
     "admin.studio.myWorkPending": "{count} قيد المراجعة",
     "admin.studio.myWorkAwaiting": "بانتظار مراجعة أحد المراجعين.",

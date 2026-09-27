@@ -67,7 +67,7 @@ import { CategoryRail } from "./category-rail";
 import { FileExplorer, type ContextMenuActions } from "./file-explorer";
 import { DetailPanel } from "./detail-panel";
 import { ExplorerToolbar, type StatusFilter } from "./explorer-toolbar";
-import { MyWorkPanel } from "./my-work-panel";
+import { MyWorkButton } from "./my-work-button";
 import { BulkConfirmDialog, type BulkDanger } from "./bulk-confirm-dialog";
 import { collectStagedKeys } from "./types";
 import { useAdminIdentity } from "@/components/osler/admin/admin-context";
@@ -813,11 +813,6 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
           visual header above the toolbar. */}
       <h1 className="sr-only">{t("admin.nav.content")}</h1>
 
-      {/* Review feedback loop. Without this, a content author has no signal
-          that a verdict exists on anything they submitted. The panel owns its
-          own chrome and renders nothing when their work is all clear. */}
-      {identity.user && <MyWorkPanel objects={unifiedObjects} userId={identity.user.id} />}
-
       {/* Single toolbar - navigation, breadcrumbs, search/filters, and the
           Upload / New folder / New content actions all live in one row. */}
       <ExplorerToolbar
@@ -832,6 +827,14 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
           const newPath = currentCategory ? `${currentCategory.folder}${path ? "/" + path : ""}` : "";
           navigateTo(newPath);
         }}
+        myWork={
+          // Review feedback loop: without this, a content author has no signal
+          // that a verdict exists on anything they submitted. A toolbar button
+          // with a count badge — not a banner, which displaced this whole row.
+          identity.user ? (
+            <MyWorkButton objects={unifiedObjects} userId={identity.user.id} />
+          ) : null
+        }
         onOpenSearchModal={() => setSearchModalOpen(true)}
         statusFilter={statusFilter}
         onStatusFilterChange={setStatusFilter}

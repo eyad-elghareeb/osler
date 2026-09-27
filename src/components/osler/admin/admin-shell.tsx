@@ -377,19 +377,21 @@ function AdminShellInner({ children }: AdminShellProps) {
             <Search className="size-4" />
           </Button>
 
-          {/* Back to app */}
+          {/* Back to the student app. The only such control — the sidebar and
+              the mobile nav sheet duplicate of it are gone, so this stays
+              visible at every width rather than `hidden sm:flex`. */}
           <Button
             asChild
             variant="ghost"
             size="icon"
-            className="hidden sm:flex shrink-0 hover:bg-muted/60 hover:text-foreground"
+            className="shrink-0 hover:bg-muted/60 hover:text-foreground"
           >
             <Link
             href="/"
             aria-label={t("admin.shell.backToApp")}
             title={t("admin.shell.backToApp")}
             >
-              <Home className="size-4" />
+              <Home className="size-4 rtl-flip-x" />
             </Link>
           </Button>
 
@@ -472,8 +474,6 @@ function AdminShellInner({ children }: AdminShellProps) {
             systemItems={systemItems}
             pathname={pathname}
             collapsed={sidebarCollapsed}
-            onSignOut={signOut}
-            signOutLabel={t("admin.nav.signOut")}
             sectionWorkLabel={t("admin.shell.navSection.work")}
             sectionSystemLabel={t("admin.shell.navSection.system")}
           />
@@ -506,8 +506,6 @@ function AdminShellInner({ children }: AdminShellProps) {
                   systemItems={systemItems}
                   pathname={pathname}
                   collapsed={false}
-                  onSignOut={signOut}
-                  signOutLabel={t("admin.nav.signOut")}
                   sectionWorkLabel={t("admin.shell.navSection.work")}
                   sectionSystemLabel={t("admin.shell.navSection.system")}
                   onNavigate={() => setMobileNavOpen(false)}
@@ -517,16 +515,6 @@ function AdminShellInner({ children }: AdminShellProps) {
                   // zero-rect element on phones.
                   tintScope="mobile"
                 />
-              </div>
-              {/* Back to the student app — the desktop header's Home link is
-                  hidden below sm, so phones had no visible way out. */}
-              <div className="shrink-0 border-t border-border p-3">
-                <Button asChild variant="outline" size="sm" className="w-full justify-start" onClick={() => setMobileNavOpen(false)}>
-                  <Link href="/">
-                    <Home className="size-4 me-2" />
-                    {t("admin.shell.backToApp")}
-                  </Link>
-                </Button>
               </div>
             </div>
           </SheetContent>
@@ -563,8 +551,6 @@ interface SidebarNavProps {
   systemItems: NavItemDef[];
   pathname: string;
   collapsed: boolean;
-  onSignOut: () => void;
-  signOutLabel: string;
   sectionWorkLabel: string;
   sectionSystemLabel: string;
   onNavigate?: () => void;
@@ -582,8 +568,6 @@ function SidebarNav({
   systemItems,
   pathname,
   collapsed,
-  onSignOut,
-  signOutLabel,
   sectionWorkLabel,
   sectionSystemLabel,
   onNavigate,
@@ -620,26 +604,6 @@ function SidebarNav({
           onNavigate={onNavigate}
         />
       ))}
-
-      <div className="mt-auto pt-2 border-t border-border">
-        <Button
-          type="button"
-          variant="ghost"
-          size={collapsed ? "icon" : "sm"}
-          onClick={() => {
-            onNavigate?.();
-            onSignOut();
-          }}
-          className={cn(
-            "w-full justify-start text-muted-foreground hover:bg-destructive/10 hover:text-destructive",
-            collapsed && "justify-center",
-          )}
-          title={signOutLabel}
-        >
-          <LogOut className="size-4 shrink-0" />
-          {!collapsed && <span>{signOutLabel}</span>}
-        </Button>
-      </div>
     </div>
   );
 }

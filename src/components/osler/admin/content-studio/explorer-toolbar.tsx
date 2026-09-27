@@ -51,6 +51,9 @@ export interface ExplorerToolbarProps {
   onForward: () => void;
   onUp: () => void;
   onBreadcrumbClick: (path: string) => void;
+  /** Review-status button for the caller's own submissions. Rendered as a
+   *  slot so the studio owns the data and the toolbar only owns placement. */
+  myWork?: React.ReactNode;
   onOpenSearchModal: () => void;
   statusFilter: StatusFilter;
   onStatusFilterChange: (s: StatusFilter) => void;
@@ -80,6 +83,7 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
   const {
     breadcrumbs, canGoBack, canGoForward, canGoUp,
     onBack, onForward, onUp, onBreadcrumbClick,
+    myWork,
     onOpenSearchModal,
     statusFilter, onStatusFilterChange,
     viewMode, onViewModeChange,
@@ -111,6 +115,11 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
         <IconActionButton icon={ArrowUp} label={t("admin.studio.up")} disabled={!canGoUp} onClick={onUp} size="iconSm" />
         <IconActionButton icon={ChevronRight} label={t("admin.studio.forward")} disabled={!canGoForward} onClick={onForward} size="iconSm" className="hidden sm:inline-flex" />
       </div>
+
+      {/* Review status of the caller's own submissions. Sits with the nav
+          cluster rather than as a full-width banner, so it never pushes the
+          breadcrumb trail or the primary actions off the row. */}
+      {myWork}
 
       {/* Breadcrumbs */}
       <nav
