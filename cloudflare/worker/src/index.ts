@@ -51,6 +51,10 @@ import {
   contentWriteKeyError,
   planParts,
   readBinaryBody,
+  completePartsError,
+  MAX_UPLOAD_BYTES,
+  MAX_INFLIGHT_UPLOADS,
+  UPLOAD_EXPIRY_MS,
   MULTIPART_DEFAULT_PART_BYTES,
   MULTIPART_MAX_PART_BYTES,
   MULTIPART_MAX_PARTS,
@@ -1676,6 +1680,28 @@ async function cleanupStale(env: Env, _log?: Logger): Promise<void> {
       // Email delivery log: 90 days of accountability, then drop.
       env.DB.prepare("DELETE FROM email_log WHERE created_at < ?").bind(now() - 90 * 24 * 60 * 60 * 1000),
     ]);
+    // Abandoned multipart uploads: a crashed tab never calls abort, and the
+    // Workers R2 API exposes no listMultipartUploads, so D1-tracked
+    // in-flight uploads are the only record of staged parts still billing.
+    // Abort whatever is older than UPLOAD_EXPIRY_MS and forget it. Bounded
+    // per run; the remainder ages into the next cron.
+    if (env.CONTENT) {
+      try {
+        const stale = await env.DB.prepare(
+          "SELECT upload_id, r2_key FROM content_uploads WHERE touched_at < ? LIMIT 100"
+        ).bind(now() - UPLOAD_EXPIRY_MS).all<{ upload_id: string; r2_key: string }>();
+        for (const row of stale.results) {
+          try { await env.CONTENT.resumeMultipartUpload(row.r2_key, row.upload_id).abort(); } catch { }
+          await env.DB.batch([
+            env.DB.prepare("DELETE FROM content_upload_parts WHERE upload_id = ?").bind(row.upload_id),
+            env.DB.prepare("DELETE FROM content_uploads WHERE upload_id = ?").bind(row.upload_id),
+          ]).catch(() => {});
+        }
+        if (stale.results.length > 0) log.info(`purged ${stale.results.length} stale multipart uploads`);
+      } catch (error: any) {
+        log.error("stale upload purge failed", { error: error.message });
+      }
+    }
     // Telemetry tables live in the telemetry shard when bound (falls back to
     // the primary DB otherwise), so they are pruned in their own batch — a
     // D1 batch cannot span two databases.
@@ -5570,9 +5596,34 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         const size = Number(body.size);
         const planError = planParts(size, MULTIPART_DEFAULT_PART_BYTES);
         if (planError) return json({ error: planError }, 400, origin, log);
+        // The declared size is advisory (the client can lie) — but refusing an
+        // absurd declaration up front is free, and the staged-bytes accounting
+        // below enforces the real total at complete time.
+        if (size > MAX_UPLOAD_BYTES) return json({ error: "upload exceeds the size limit" }, 413, origin, log);
+        // Bound concurrent in-flight uploads per admin: init is cheap and the
+        // admin bucket is generous, so without this a looping client mints
+        // unbounded R2 multipart uploads, each billing staged parts until
+        // aborted.
+        const inflight = await env.DB.prepare(
+          "SELECT COUNT(*) AS n FROM content_uploads WHERE admin_user_id = ?"
+        ).bind(session.user.id).first<{ n: number }>().catch(() => null);
+        if (inflight && inflight.n >= MAX_INFLIGHT_UPLOADS) {
+          return json({ error: "too many in-flight uploads" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        }
         const created = await env.CONTENT.createMultipartUpload(key, {
           httpMetadata: { contentType: guessImageContentType(key) },
         });
+        try {
+          await env.DB.prepare(
+            "INSERT INTO content_uploads (upload_id, r2_key, admin_user_id, declared_size, created_at, touched_at) VALUES (?, ?, ?, ?, ?, ?)"
+          ).bind(created.uploadId, key, session.user.id, Number.isFinite(size) ? Math.floor(size) : 0, now(), now()).run();
+        } catch {
+          // Fail closed: an upload we cannot track is an upload whose parts
+          // we can never sweep. Release the MPU rather than staging into it
+          // blind (covers a missing migration as well as a D1 outage).
+          try { await env.CONTENT.resumeMultipartUpload(key, created.uploadId).abort(); } catch { }
+          return json({ error: "upload tracking unavailable" }, 503, origin, log);
+        }
         return json({ ok: true, key, uploadId: created.uploadId, partBytes: MULTIPART_DEFAULT_PART_BYTES, minPartBytes: MULTIPART_MIN_PART_BYTES, maxParts: MULTIPART_MAX_PARTS }, 200, origin, log);
       }
 
@@ -5589,6 +5640,15 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > MULTIPART_MAX_PARTS) {
           return json({ error: "partNumber must be an integer between 1 and " + MULTIPART_MAX_PARTS }, 400, origin, log);
         }
+        // The upload must be one this server is tracking: an unknown uploadId
+        // used to fall through to R2 and surface as a 500. The row also binds
+        // the upload to its key, so staging under one key and completing under
+        // another fails here instead of deep inside R2.
+        const tracked = await env.DB.prepare(
+          "SELECT r2_key FROM content_uploads WHERE upload_id = ?"
+        ).bind(uploadId).first<{ r2_key: string }>().catch(() => null);
+        if (!tracked) return json({ error: "unknown upload" }, 404, origin, log);
+        if (tracked.r2_key !== key) return json({ error: "upload does not match key" }, 400, origin, log);
         let bytes: Uint8Array;
         try {
           bytes = await readBinaryBody(request, MULTIPART_MAX_PART_BYTES);
@@ -5596,7 +5656,32 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
           return json({ error: "Part body exceeds the per-request limit" }, 413, origin, log);
         }
         if (bytes.byteLength === 0) return json({ error: "empty part" }, 400, origin, log);
+        // Incremental total: the complete leg enforces the ceiling against the
+        // staged sum, but a violator could otherwise stage hundreds of 64 MB
+        // parts and only learn at the end. The replaced part number is
+        // excluded so idempotent retries (same number, new bytes) are not
+        // double-counted.
+        const stagedSoFar = await env.DB.prepare(
+          "SELECT COALESCE(SUM(size_bytes), 0) AS s FROM content_upload_parts WHERE upload_id = ? AND part_number != ?"
+        ).bind(uploadId, partNumber).first<{ s: number }>().catch(() => null);
+        if (stagedSoFar && stagedSoFar.s + bytes.byteLength > MAX_UPLOAD_BYTES) {
+          return json({ error: "upload exceeds the size limit" }, 413, origin, log);
+        }
         const part = await env.CONTENT.resumeMultipartUpload(key, uploadId).uploadPart(partNumber, bytes);
+        // Record the server-observed size, upserting so a retried part
+        // replaces its row instead of inflating the staged total. A tracking
+        // failure fails the part (the client retries it) rather than leaving
+        // staged bytes the complete leg cannot see.
+        try {
+          await env.DB.batch([
+            env.DB.prepare(
+              "INSERT INTO content_upload_parts (upload_id, part_number, size_bytes, touched_at) VALUES (?, ?, ?, ?) ON CONFLICT(upload_id, part_number) DO UPDATE SET size_bytes = excluded.size_bytes, touched_at = excluded.touched_at"
+            ).bind(uploadId, partNumber, bytes.byteLength, now()),
+            env.DB.prepare("UPDATE content_uploads SET touched_at = ? WHERE upload_id = ?").bind(now(), uploadId),
+          ]);
+        } catch {
+          return json({ error: "part tracking failed" }, 500, origin, log);
+        }
         return json({ ok: true, partNumber: part.partNumber, etag: part.etag }, 200, origin, log);
       }
 
@@ -5619,7 +5704,38 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         if (normalized.some((p: any) => !Number.isInteger(p.partNumber) || p.partNumber < 1 || !p.etag)) {
           return json({ error: "invalid parts payload" }, 400, origin, log);
         }
-        await env.CONTENT.resumeMultipartUpload(key, uploadId).complete(normalized);
+        const trackedComplete = await env.DB.prepare(
+          "SELECT r2_key FROM content_uploads WHERE upload_id = ?"
+        ).bind(uploadId).first<{ r2_key: string }>().catch(() => null);
+        if (!trackedComplete) return json({ error: "unknown upload" }, 404, origin, log);
+        if (trackedComplete.r2_key !== key) return json({ error: "upload does not match key" }, 400, origin, log);
+        const stagedRows = await env.DB.prepare(
+          "SELECT part_number, size_bytes FROM content_upload_parts WHERE upload_id = ?"
+        ).bind(uploadId).all<{ part_number: number; size_bytes: number }>().catch(() => null);
+        if (!stagedRows) return json({ error: "upload tracking unavailable" }, 503, origin, log);
+        // Validate against server-observed staged sizes — not client claims —
+        // so floor, equality and total violations fail here with a named 400
+        // instead of deep inside R2 after the whole transfer.
+        const completeError = completePartsError(
+          normalized,
+          stagedRows.results.map((r) => ({ partNumber: r.part_number, sizeBytes: r.size_bytes })),
+        );
+        if (completeError) return json({ error: completeError }, 400, origin, log);
+        const deleteTracking = () => env.DB.batch([
+          env.DB.prepare("DELETE FROM content_upload_parts WHERE upload_id = ?").bind(uploadId),
+          env.DB.prepare("DELETE FROM content_uploads WHERE upload_id = ?").bind(uploadId),
+        ]).catch(() => {});
+        try {
+          await env.CONTENT.resumeMultipartUpload(key, uploadId).complete(normalized);
+        } catch {
+          // It can never complete (or R2 is down) — either way release the
+          // staged parts now rather than billing them until the cron sweep,
+          // and forget the tracking so a retry starts a fresh upload.
+          try { await env.CONTENT.resumeMultipartUpload(key, uploadId).abort(); } catch { }
+          await deleteTracking();
+          return json({ error: "could not complete upload" }, 500, origin, log);
+        }
+        await deleteTracking();
         return json({ ok: true, key }, 200, origin, log);
       }
 
@@ -5631,6 +5747,13 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         const keyError = contentWriteKeyError(key);
         if (keyError) return json({ error: keyError }, 400, origin, log);
         if (!uploadId) return json({ error: "uploadId required" }, 400, origin, log);
+        // Forget the tracking alongside the R2 abort: an aborted upload must
+        // not count against the per-admin in-flight cap, and must not be
+        // completable afterwards.
+        await env.DB.batch([
+          env.DB.prepare("DELETE FROM content_upload_parts WHERE upload_id = ?").bind(uploadId),
+          env.DB.prepare("DELETE FROM content_uploads WHERE upload_id = ?").bind(uploadId),
+        ]).catch(() => {});
         // Aborting is best-effort: the point is to release the staged parts, and
         // a failure here must not mask the original upload error.
         try { await env.CONTENT.resumeMultipartUpload(key, uploadId).abort(); } catch { }

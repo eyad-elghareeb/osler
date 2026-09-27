@@ -44,6 +44,68 @@ export const MULTIPART_MAX_PART_BYTES = 64 * 1024 * 1024;
  *  individual request stays an order of magnitude below the platform's
  *  request-body limit. */
 export const MULTIPART_DEFAULT_PART_BYTES = 8 * 1024 * 1024;
+/** Absolute ceiling for one assembled upload. R2 itself allows terabytes, but
+ *  instance content is packs, figures and video-scale files — 5 GiB stops
+ *  absurdity while leaving every legitimate upload far below it. Enforced
+ *  against server-observed staged bytes at complete time (and incrementally
+ *  per part), never against the client-declared size, which is advisory. */
+export const MAX_UPLOAD_BYTES = 5 * 1024 * 1024 * 1024;
+/** Cap on concurrent in-flight uploads per admin. Init is cheap and the admin
+ *  rate bucket is generous, so without this a looping client mints unbounded
+ *  R2 multipart uploads, each of which bills staged parts until aborted. */
+export const MAX_INFLIGHT_UPLOADS = 10;
+/** In-flight uploads untouched for longer than this are aborted by the cron
+ *  sweep. A crashed browser tab never calls abort, and the Workers R2 API
+ *  exposes no listMultipartUploads — without D1-tracked expiry those staged
+ *  parts would bill forever. 24h is far beyond any legitimate upload. */
+export const UPLOAD_EXPIRY_MS = 24 * 60 * 60 * 1000;
+
+/** A staged part as the server observed it: the request body length recorded
+ *  at PUT time, keyed so retries upsert idempotently instead of
+ *  double-counting. Never client claims — the complete leg validates the
+ *  assembly against these rows, which is what makes the floor and total
+ *  checks real enforcement rather than advisory arithmetic. */
+export interface StagedPartSize {
+  partNumber: number;
+  sizeBytes: number;
+}
+
+/** Validate a completion against server-observed staged sizes.
+ *
+ *  Returns an error message, or null when R2 should accept the assembly.
+ *  Mirrors R2's own rules (non-final parts >= 5 MB and equal-sized) so a
+ *  misbehaving client fails here with a 400 naming the problem, instead of
+ *  failing deep inside R2 after the whole transfer — with one deliberate
+ *  tightening: part numbers need not be contiguous (R2 allows gaps), but
+ *  every listed part must have been staged under this upload, and the
+ *  assembled total must fit MAX_UPLOAD_BYTES. */
+export function completePartsError(
+  parts: Array<{ partNumber: number; etag: string }>,
+  staged: StagedPartSize[],
+): string | null {
+  if (parts.length === 0) return "at least one part is required";
+  if (parts.length > MULTIPART_MAX_PARTS) return "too many parts";
+  const seen = new Set<number>();
+  for (const p of parts) {
+    if (!Number.isInteger(p.partNumber) || p.partNumber < 1 || p.partNumber > MULTIPART_MAX_PARTS || !p.etag) {
+      return "invalid parts payload";
+    }
+    if (seen.has(p.partNumber)) return "duplicate part numbers";
+    seen.add(p.partNumber);
+  }
+  const stagedByNumber = new Map(staged.map((s) => [s.partNumber, s.sizeBytes]));
+  for (const n of seen) {
+    if (!stagedByNumber.has(n)) return "part was never staged";
+  }
+  const max = Math.max(...seen);
+  const nonFinal = [...seen].filter((n) => n !== max);
+  const sizes = nonFinal.map((n) => stagedByNumber.get(n) as number);
+  if (sizes.some((s) => s < MULTIPART_MIN_PART_BYTES)) return "non-final part below the 5 MB minimum";
+  if (sizes.length > 0 && sizes.some((s) => s !== sizes[0])) return "non-final parts must be equal-sized";
+  const total = [...seen].reduce((sum, n) => sum + (stagedByNumber.get(n) as number), 0);
+  if (total > MAX_UPLOAD_BYTES) return "upload exceeds the size limit";
+  return null;
+}
 
 /** How a file of `totalBytes` splits into parts of `partSize`.
  *

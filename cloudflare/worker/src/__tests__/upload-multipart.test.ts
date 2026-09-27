@@ -3,6 +3,8 @@ import {
   contentWriteKeyError,
   planParts,
   readBinaryBody,
+  completePartsError,
+  MAX_UPLOAD_BYTES,
   MULTIPART_DEFAULT_PART_BYTES,
   MULTIPART_MAX_PARTS,
   MULTIPART_MIN_PART_BYTES,
@@ -110,5 +112,59 @@ describe("readBinaryBody", () => {
   it("accepts a body of exactly the cap", async () => {
     const bytes = new Uint8Array(512);
     expect((await readBinaryBody(requestOf(bytes), 512)).byteLength).toBe(512);
+  });
+});
+
+describe("completePartsError", () => {
+  const MB8 = 8 * MB;
+  const staged = (sizes: number[]) => sizes.map((sizeBytes, i) => ({ partNumber: i + 1, sizeBytes }));
+  const listed = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({ partNumber: i + 1, etag: `etag-${i + 1}` }));
+
+  it("accepts uniform parts and a small final part", () => {
+    // The client sends 8 MB parts with a smaller tail — the only shape that
+    // should ever reach complete from our own uploader.
+    expect(completePartsError(listed(13), staged([...Array(12).fill(MB8), 4 * MB]))).toBeNull();
+    expect(completePartsError(listed(1), staged([4 * MB]))).toBeNull();
+  });
+
+  it("accepts gapped numbering when every listed part was staged", () => {
+    // R2 allows gaps; the contract only demands listed ⊆ staged.
+    const parts = [{ partNumber: 1, etag: "a" }, { partNumber: 100, etag: "b" }];
+    expect(completePartsError(parts, [{ partNumber: 1, sizeBytes: MB8 }, { partNumber: 100, sizeBytes: MB }])).toBeNull();
+  });
+
+  it("rejects empty, oversized and malformed payloads", () => {
+    expect(completePartsError([], [])).toBe("at least one part is required");
+    expect(completePartsError(listed(MULTIPART_MAX_PARTS + 1), [])).toBe("too many parts");
+    expect(completePartsError([{ partNumber: 0, etag: "a" }], [{ partNumber: 0, sizeBytes: MB8 }])).toBe("invalid parts payload");
+    expect(completePartsError([{ partNumber: 1.5, etag: "a" }], [])).toBe("invalid parts payload");
+    expect(completePartsError([{ partNumber: 1, etag: "" }], [{ partNumber: 1, sizeBytes: MB8 }])).toBe("invalid parts payload");
+    expect(completePartsError(
+      [{ partNumber: 1, etag: "a" }, { partNumber: 1, etag: "b" }],
+      [{ partNumber: 1, sizeBytes: MB8 }],
+    )).toBe("duplicate part numbers");
+  });
+
+  it("rejects listed parts that were never staged", () => {
+    // Staging and completing under different keys (or a forged part list)
+    // fails here with a 400 instead of deep inside R2.
+    expect(completePartsError(listed(2), staged([MB8]))).toBe("part was never staged");
+  });
+
+  it("enforces the 5 MB floor on non-final parts", () => {
+    expect(completePartsError(listed(3), staged([MB8, MB, MB]))).toBe("non-final part below the 5 MB minimum");
+  });
+
+  it("enforces equal-sized non-final parts, mirroring R2", () => {
+    expect(completePartsError(listed(3), staged([6 * MB, MB8, MB]))).toBe("non-final parts must be equal-sized");
+  });
+
+  it("rejects an assembled total over the ceiling", () => {
+    const big = MAX_UPLOAD_BYTES;
+    expect(completePartsError(
+      [{ partNumber: 1, etag: "a" }, { partNumber: 2, etag: "b" }],
+      [{ partNumber: 1, sizeBytes: big }, { partNumber: 2, sizeBytes: MB }],
+    )).toBe("upload exceeds the size limit");
   });
 });
