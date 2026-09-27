@@ -1332,12 +1332,26 @@ async function getDocumentsBatch(
 
     const records: Record<string, any> = {};
     let updatedAt = 0;
-    for (const row of rowsForKind) {
+    // Decompress and parse every segment concurrently. The awaits used to run
+    // one after another, so a user with many qbank/flashcard segments — those
+    // kinds are stored one row per pack — paid their serial gunzip latency on
+    // every pull. That is why GET /v1/sync averaged 1168ms against the PUT's
+    // 338ms on payloads of about 6KB: the query was already batched, so this
+    // loop was the cost. Promise.all keeps segment order (later segments still
+    // overwrite earlier ones) and the per-row catch still drops a single
+    // corrupt row instead of failing the whole document.
+    const parsed = await Promise.all(rowsForKind.map(async (row) => {
       try {
         const json = row.compressed ? await gunzipBytes(base64ToBytes(row.payload)) : row.payload;
-        Object.assign(records, JSON.parse(json));
-      } catch { /* skip corrupt rows without discarding the whole kind */ }
-      updatedAt = Math.max(updatedAt, Number(row.updated_at) || 0);
+        return { records: JSON.parse(json) as Record<string, any>, updatedAt: Number(row.updated_at) || 0 };
+      } catch {
+        return null; // skip corrupt rows without discarding the whole kind
+      }
+    }));
+    for (const entry of parsed) {
+      if (!entry) continue;
+      Object.assign(records, entry.records);
+      updatedAt = Math.max(updatedAt, entry.updatedAt);
     }
     docs[kind] = { records, updatedAt };
   }
