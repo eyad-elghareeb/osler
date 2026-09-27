@@ -78,7 +78,7 @@ export interface AuthResponse extends CloudSession {
 const REFRESH_TOKEN_KEY = "osler-cloud-refresh-v1";
 
 export class CloudApiError extends Error {
-  constructor(public readonly status: number, message: string, public readonly code?: string) {
+  constructor(public readonly status: number, message: string, public readonly code?: string, public readonly retryAfterMs?: number) {
     super(message);
   }
 }
@@ -127,7 +127,18 @@ async function request<T>(path: string, init: RequestInit = {}, token?: string, 
     },
   });
   const bodyJson = await response.json().catch(() => ({})) as T & { error?: string; code?: string };
-  if (!response.ok) throw new CloudApiError(response.status, bodyJson.error || "Cloud request failed", bodyJson.code);
+  if (!response.ok) {
+    // Honor the server's Retry-After (sync/content 429s carry one): without
+    // it every throttled client retries on its own guess and re-hammers the
+    // same window. Seconds per spec, clamped to sane bounds.
+    let retryAfterMs: number | undefined;
+    const retryAfterRaw = response.headers.get("retry-after");
+    if (retryAfterRaw != null) {
+      const secs = Number(retryAfterRaw);
+      if (Number.isFinite(secs) && secs >= 0) retryAfterMs = Math.min(secs * 1000, 120_000);
+    }
+    throw new CloudApiError(response.status, bodyJson.error || "Cloud request failed", bodyJson.code, retryAfterMs);
+  }
   return bodyJson;
 }
 
@@ -1134,6 +1145,10 @@ export function startCloudSync(session: CloudSession): () => void {
   let lastSyncAt = 0;
   const serverUpdatedAt: Record<string, number> = {};
   let retryCount = 0;
+  // One-shot delay (ms) set by the 429 branch below: the server's own
+  // Retry-After hint wins over the exponential guess for exactly one retry,
+  // so a throttled herd spreads out instead of marching in lockstep.
+  let retryDelayOverrideMs = 0;
   let timer: ReturnType<typeof setTimeout> | null = null;
   // Set when a cycle must reconcile against the server's full kind-timestamp
   // list first (startup, Sync Now, offline→online, 401/409 recovery): run the
@@ -1344,6 +1359,14 @@ export function startCloudSync(session: CloudSession): () => void {
           for (const kind of SYNC_KINDS) dirtyKinds.add(kind as SyncKind);
           lastSyncAt = 0;
           forceReconcile = true;
+        } else if (error.status === 429) {
+          // Throttled: defer to the server's Retry-After when present (±20%
+          // jitter so a herd doesn't return in lockstep), else the backoff
+          // path below. Kept dirty so nothing is lost.
+          const hint = typeof error.retryAfterMs === "number" ? error.retryAfterMs : Math.min(RETRY_BASE_MS * 2 ** retryCount, RETRY_MAX_MS);
+          const jittered = hint * (0.8 + Math.random() * 0.4);
+          retryDelayOverrideMs = Math.min(Math.max(1_000, Math.round(jittered)), RETRY_MAX_MS);
+          notifySyncStatus("offline");
         }
       } else {
         notifySyncStatus("offline");
@@ -1359,7 +1382,10 @@ export function startCloudSync(session: CloudSession): () => void {
       if (!stopped && navigator.onLine && (pendingPokeKinds.length > 0 || dirtyKinds.size > 0)) {
         if (timer) clearTimeout(timer);
         if (dirtyKinds.size > 0) {
-          const backoff = Math.min(RETRY_BASE_MS * 2 ** retryCount, RETRY_MAX_MS);
+          const backoff = retryDelayOverrideMs > 0
+            ? retryDelayOverrideMs
+            : Math.min(RETRY_BASE_MS * 2 ** retryCount, RETRY_MAX_MS);
+          retryDelayOverrideMs = 0;
           retryCount += 1;
           timer = setTimeout(() => void runSync(false, pendingPokeKinds), backoff);
         } else {
