@@ -1,17 +1,23 @@
 "use client";
 
 import * as React from "react";
-import { Loader2, Megaphone, Send, Trash2 } from "lucide-react";
+import { BellRing, Loader2, Megaphone, Send, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { EmptyState, SectionHeading } from "@/components/osler/ui-primitives";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
 import { adminApi } from "@/components/osler/admin/admin-api";
-import { ANNOUNCEMENTS_R2_KEY, type Announcement } from "@/lib/osler/notifications";
+import {
+  ANNOUNCEMENTS_R2_KEY,
+  NOTIF_SETTINGS_R2_KEY,
+  invalidateNotificationSettings,
+  type Announcement,
+} from "@/lib/osler/notifications";
 
 function formatDate(ts: number): string {
   return new Date(ts).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -48,12 +54,27 @@ export function NotificationsAdmin() {
   const [bodyAr, setBodyAr] = React.useState("");
   const [publishing, setPublishing] = React.useState(false);
   const [deletingId, setDeletingId] = React.useState<string | null>(null);
+  // New-content alerts preference (null = still loading; missing file reads
+  // as enabled — publishing silently must be a deliberate choice).
+  const [alertsEnabled, setAlertsEnabled] = React.useState<boolean | null>(null);
+  const [savingAlerts, setSavingAlerts] = React.useState(false);
 
   const load = React.useCallback(() => {
     setItems(null);
     readAnnouncements()
       .then((list) => setItems([...list].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))))
       .catch(() => setItems([]));
+    adminApi
+      .getR2Content(NOTIF_SETTINGS_R2_KEY)
+      .then((r) => {
+        try {
+          const doc = JSON.parse(r.body) as { contentAlertsEnabled?: unknown };
+          setAlertsEnabled(doc.contentAlertsEnabled !== false);
+        } catch {
+          setAlertsEnabled(true);
+        }
+      })
+      .catch(() => setAlertsEnabled(true));
   }, []);
 
   React.useEffect(() => {
@@ -113,8 +134,46 @@ export function NotificationsAdmin() {
     }
   };
 
+  const setContentAlerts = async (next: boolean) => {
+    setSavingAlerts(true);
+    try {
+      await adminApi.uploadFile(
+        NOTIF_SETTINGS_R2_KEY,
+        JSON.stringify({ contentAlertsEnabled: next }, null, 2),
+      );
+      invalidateNotificationSettings();
+      setAlertsEnabled(next);
+      haptic("success");
+      toast({ title: t("admin.notif.alertsSaved") });
+    } catch {
+      haptic("error");
+      toast({ title: t("admin.notif.alertsSaveFailed"), variant: "destructive" });
+    } finally {
+      setSavingAlerts(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
+      <div className="rounded-xl border border-border bg-card p-4 flex items-center gap-3">
+        <span className="size-9 rounded-lg bg-primary-soft border border-primary/20 flex items-center justify-center shrink-0">
+          <BellRing className="size-4 text-primary" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="text-sm font-semibold">{t("admin.notif.alertsTitle")}</div>
+          <p className="text-sm text-muted-foreground">{t("admin.notif.alertsDesc")}</p>
+        </div>
+        {alertsEnabled === null ? (
+          <Loader2 className="size-4 animate-spin text-muted-foreground shrink-0" />
+        ) : (
+          <Switch
+            checked={alertsEnabled}
+            disabled={savingAlerts}
+            onCheckedChange={(v) => void setContentAlerts(v)}
+            aria-label={t("admin.notif.alertsTitle")}
+          />
+        )}
+      </div>
       <div className="rounded-xl border border-border bg-card p-4 grid gap-3">
         <SectionHeading icon={Megaphone}>{t("admin.notif.composeTitle")}</SectionHeading>
         <p className="text-sm text-muted-foreground -mt-2">{t("admin.notif.hint")}</p>

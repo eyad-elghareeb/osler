@@ -52,9 +52,21 @@ export interface OslerNotification {
   titleAr?: string;
   body?: string;
   bodyAr?: string;
+  /** New-content alerts: where the packs landed (engine + leaf uid + title).
+   *  The panel deep-links each entry straight into its hub. */
+  contentPacks?: ContentPackRef[];
+  /** Total new packs behind this alert (may exceed contentPacks.length). */
+  contentTotal?: number;
   createdAt: number;
   readAt: number | null;
   link?: NotificationLink;
+}
+
+/** One newly published pack referenced by a content alert. */
+export interface ContentPackRef {
+  engine: string;
+  uid: string;
+  title: string;
 }
 
 export interface Announcement {
@@ -78,6 +90,10 @@ function metaKey(): string {
   return accountScopedKey(META_KEY);
 }
 export const ANNOUNCEMENTS_R2_KEY = "content-files/notifications/announcements.json";
+/** Admin toggle for new-content alerts (`{ contentAlertsEnabled?: boolean }`,
+ *  absent/disabled-missing means enabled). Served through the same public
+ *  content endpoint as the announcements file — zero worker changes. */
+export const NOTIF_SETTINGS_R2_KEY = "content-files/notifications/settings.json";
 export const NOTIFICATIONS_EVENT = "osler-notifications-changed";
 
 interface NotificationsMeta {
@@ -220,6 +236,52 @@ function resolvedApiUrl(): string | null {
   return null;
 }
 
+/** Admin preference for new-content alerts. Missing file / offline / bad
+ *  JSON all read as enabled — publishing silently must be a deliberate
+ *  admin choice, never an outage side effect. Positively cached briefly;
+ *  a 404 (never configured) is negatively cached like announcements. */
+export interface NotificationSettings {
+  contentAlertsEnabled: boolean;
+}
+
+let notifSettingsCache: { value: NotificationSettings; at: number } | null = null;
+let notifSettingsMissingUntil = 0;
+const NOTIF_SETTINGS_TTL_MS = 5 * 60 * 1000;
+
+export async function fetchNotificationSettings(): Promise<NotificationSettings> {
+  const apiUrl = resolvedApiUrl();
+  if (!apiUrl || typeof fetch === "undefined") return { contentAlertsEnabled: true };
+  if (notifSettingsCache && Date.now() - notifSettingsCache.at < NOTIF_SETTINGS_TTL_MS) {
+    return notifSettingsCache.value;
+  }
+  if (Date.now() < notifSettingsMissingUntil) return { contentAlertsEnabled: true };
+  try {
+    const rel = NOTIF_SETTINGS_R2_KEY.replace(/^content-files\//, "");
+    const res = await fetch(`${apiUrl}/v1/content/${rel}`, { cache: "no-store" });
+    if (res.status === 404) {
+      notifSettingsMissingUntil = Date.now() + ANNOUNCEMENTS_MISSING_COOLDOWN_MS;
+      return { contentAlertsEnabled: true };
+    }
+    if (!res.ok) return { contentAlertsEnabled: true };
+    notifSettingsMissingUntil = 0;
+    const doc = (await res.json()) as { contentAlertsEnabled?: unknown };
+    const value: NotificationSettings = {
+      contentAlertsEnabled: doc.contentAlertsEnabled !== false,
+    };
+    notifSettingsCache = { value, at: Date.now() };
+    return value;
+  } catch {
+    return { contentAlertsEnabled: true };
+  }
+}
+
+/** Clear the settings cache (used after the admin saves a new preference so
+ *  the next poll picks it up immediately on this device). */
+export function invalidateNotificationSettings(): void {
+  notifSettingsCache = null;
+  notifSettingsMissingUntil = 0;
+}
+
 /** Per-device roster of known pack uids (localStorage, NOT synced — avoids
  *  bloating the settings sync payload; cross-device dedupe still holds
  *  because alert ids are deterministic and shared). */
@@ -252,8 +314,20 @@ function writeKnownUids(uids: Set<string>): void {
  * hubs read anyway. Returns null when nothing at all could be loaded
  * (offline): the caller must stamp nothing and retry later. A single
  * missing category is treated as genuinely empty, not a failure.
+ *
+ * Alongside the uid set the per-pack engine/title info is returned so a
+ * new-content alert can say WHERE the packs landed and link straight to
+ * each one.
  */
-async function snapshotPackUids(): Promise<Set<string> | null> {
+interface PackRoster {
+  uids: Set<string>;
+  info: Map<string, ContentPackRef>;
+}
+
+/** Max packs embedded in one content alert (the total is always stored). */
+const MAX_PACK_REFS = 8;
+
+async function snapshotPackRoster(): Promise<PackRoster | null> {
   try {
     const engines = enabledEngines().filter((t) => t !== "library");
     const results = await Promise.all(
@@ -275,14 +349,21 @@ async function snapshotPackUids(): Promise<Set<string> | null> {
     }
     if (results.every((r) => r.nodes === null) && libraryNodes === null) return null;
     const uids = new Set<string>();
+    const info = new Map<string, ContentPackRef>();
     for (const { t, nodes } of results) {
       if (!nodes) continue;
-      for (const leaf of flattenTree(nodes)) uids.add(`${t}:${leaf.uid}`);
+      for (const leaf of flattenTree(nodes)) {
+        uids.add(`${t}:${leaf.uid}`);
+        info.set(`${t}:${leaf.uid}`, { engine: t, uid: leaf.uid, title: leaf.title });
+      }
     }
     if (libraryNodes) {
-      for (const leaf of flattenTree(libraryNodes)) uids.add(`library:${leaf.uid}`);
+      for (const leaf of flattenTree(libraryNodes)) {
+        uids.add(`library:${leaf.uid}`);
+        info.set(`library:${leaf.uid}`, { engine: "library", uid: leaf.uid, title: leaf.title });
+      }
     }
-    return uids;
+    return { uids, info };
   } catch {
     return null;
   }
@@ -328,28 +409,52 @@ async function runRefreshNotifications(): Promise<OslerNotification[]> {
   // 1. New content — the version stamp moves on EVERY publish, including
   //    typo fixes and hotfixes, so a move alone is not an alert. Diff the
   //    pack roster against the last snapshot: only genuinely new packs
-  //    raise an alert, fixes to known packs stay silent.
+  //    raise an alert, fixes to known packs stay silent. The alert names
+  //    WHERE the packs landed and links straight to each one; the admin
+  //    can disable these alerts in the notification admin panel (missing
+  //    settings read as enabled, so publishing never goes silent by
+  //    accident). While disabled the roster still advances silently, so
+  //    re-enabling doesn't flood with everything published in between.
   try {
     const version = currentContentVersion();
     const contentNotifId = `content-${version}`;
     if (version && version !== meta.lastContentVersion) {
-      const current = await snapshotPackUids();
-      if (current) {
+      const roster = await snapshotPackRoster();
+      if (roster) {
         const known = readKnownUids();
         if (known) {
-          const added = [...current].filter((u) => !known.has(u));
-          if (added.length > 0 && !meta.dismissedIds.includes(contentNotifId)) {
-            if (await pushNotification({ id: contentNotifId, kind: "content", createdAt: Date.now() })) changed = true;
+          const added = [...roster.uids].filter((u) => !known.has(u));
+          if (added.length > 0) {
+            let settings: NotificationSettings = { contentAlertsEnabled: true };
+            try {
+              settings = await fetchNotificationSettings();
+            } catch {}
+            if (settings.contentAlertsEnabled && !meta.dismissedIds.includes(contentNotifId)) {
+              const packs = added
+                .slice(0, MAX_PACK_REFS)
+                .map((u) => roster.info.get(u))
+                .filter((p): p is ContentPackRef => !!p);
+              if (
+                await pushNotification({
+                  id: contentNotifId,
+                  kind: "content",
+                  contentPacks: packs,
+                  contentTotal: added.length,
+                  createdAt: Date.now(),
+                })
+              )
+                changed = true;
+            }
           }
           // Monotonic union: unpublishes are forgotten never, so a republish
           // re-alerts (it IS new to the student again) while a blipped
           // category can never manufacture a false "new" later.
-          for (const u of current) known.add(u);
+          for (const u of roster.uids) known.add(u);
           writeKnownUids(known);
         } else {
           // Never snapshotted (fresh install, cleared storage, or an upgrade
           // from before roster diffs): seed silently instead of flooding.
-          writeKnownUids(current);
+          writeKnownUids(roster.uids);
         }
         meta.lastContentVersion = version;
         changed = true;

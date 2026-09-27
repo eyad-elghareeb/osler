@@ -80,6 +80,9 @@ export const en = {
     "notif.dismiss": "Dismiss",
     "notif.contentTitle": "New content available",
     "notif.contentBody": "Fresh study material was just published.",
+    "notif.contentBodyWithCount": "Fresh study material was just published in:",
+    "notif.contentMore": "+{n} more",
+    "notif.openPack": "Open pack",
     "notif.ticketTitle": "Support ticket updated",
     "notif.ticketBody": "An admin replied or changed the status of your report.",
     "notif.ticketResolvedTitle": "Support ticket resolved",
@@ -3580,6 +3583,10 @@ export const en = {
     "admin.notif.delete": "Delete announcement",
     "admin.notif.deletedToast": "Announcement deleted",
     "admin.notif.deleteFailed": "Could not delete the announcement",
+    "admin.notif.alertsTitle": "New-content alerts",
+    "admin.notif.alertsDesc": "Notify users in the notification center whenever new packs are published, with a link to each pack. Turn off to publish silently.",
+    "admin.notif.alertsSaved": "Alert preference saved",
+    "admin.notif.alertsSaveFailed": "Could not save the alert preference",
 
     // ── Cookie Consent ─────────────────────────────────────────────────────
     "consent.title": "Privacy Notice",
