@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ClipboardList, CheckCircle2, XCircle, UploadCloud, Layers, FolderOpen, Loader2 } from "lucide-react";
+import { ClipboardList, CheckCircle2, XCircle, UploadCloud, Layers, FolderOpen, Loader2, ArrowUpDown, Pencil } from "lucide-react";
 import { motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -44,6 +44,8 @@ interface BatchProgress {
   total: number;
   currentId?: string;
   currentDir?: string;
+  /** Parallel batches keep several rows in flight; spinners check membership. */
+  currentIds?: string[];
 }
 
 const PROGRESS_LABEL: Record<BatchKind, StringKey> = {
@@ -84,6 +86,16 @@ export function ReviewQueue() {
 
   // Preview panel target.
   const [preview, setPreview] = useState<ReviewPreviewTarget | null>(null);
+
+  // Oldest first by default — stale submissions are the priority. Each
+  // approval is an independent Worker round-trip, so batches run three at
+  // a time instead of one-by-one (a 100-item queue took 100 serial
+  // round-trips before).
+  const [sortNewest, setSortNewest] = useState(false);
+  const sortedItems = useMemo(() => {
+    const ts = (o: ContentObject) => o.submitted_at ?? o.updated_at ?? 0;
+    return [...items].sort((a, b) => (sortNewest ? ts(b) - ts(a) : ts(a) - ts(b)));
+  }, [items, sortNewest]);
 
   // Shared bulk-reject reason dialog.
   const [rejectTargets, setRejectTargets] = useState<string[] | null>(null);
@@ -146,22 +158,37 @@ export function ReviewQueue() {
   async function approveMany(ids: string[]) {
     if (ids.length === 0) return;
     haptic("success");
-    setProgress({ kind: "approve", done: 0, total: ids.length, currentId: ids[0] });
+    setProgress({ kind: "approve", done: 0, total: ids.length, currentId: ids[0], currentIds: [ids[0]] });
     const ok: string[] = [];
-    for (let i = 0; i < ids.length; i++) {
-      try {
-        // Re-approvals keep the item's previous student-facing location
-        // instead of relocating it to <objectId>.<ext> at the category root.
-        const prev = items.find((it) => it.id === ids[i]);
-        const pubKey = prev?.published_r2_key ?? undefined;
-        const targetPath = pubKey
-          ? pubKey.replace(/^content-files\//, "").split("/").slice(1).join("/")
-          : undefined;
-        await adminApi.approveContent(ids[i], targetPath || undefined);
-        ok.push(ids[i]);
-      } catch {}
-      setProgress({ kind: "approve", done: i + 1, total: ids.length, currentId: ids[i + 1] });
-    }
+    let cursor = 0;
+    let done = 0;
+    const inFlight = new Set<string>();
+    const bump = () =>
+      setProgress({ kind: "approve", done, total: ids.length, currentId: [...inFlight][0], currentIds: [...inFlight] });
+    const byId = new Map(items.map((it) => [it.id, it]));
+    await Promise.all(
+      Array.from({ length: Math.min(3, ids.length) }, async () => {
+        while (cursor < ids.length) {
+          const id = ids[cursor++];
+          inFlight.add(id);
+          bump();
+          try {
+            // Re-approvals keep the item's previous student-facing location
+            // instead of relocating it to <objectId>.<ext> at the category root.
+            const prev = byId.get(id);
+            const pubKey = prev?.published_r2_key ?? undefined;
+            const targetPath = pubKey
+              ? pubKey.replace(/^content-files\//, "").split("/").slice(1).join("/")
+              : undefined;
+            await adminApi.approveContent(id, targetPath || undefined);
+            ok.push(id);
+          } catch {}
+          inFlight.delete(id);
+          done += 1;
+          bump();
+        }
+      }),
+    );
     if (ok.length > 0) {
       const okSet = new Set(ok);
       setItems((prev) => prev.filter((i) => !okSet.has(i.id)));
@@ -178,15 +205,29 @@ export function ReviewQueue() {
   async function rejectMany(ids: string[], reason: string) {
     if (ids.length === 0) return;
     haptic("warning");
-    setProgress({ kind: "reject", done: 0, total: ids.length, currentId: ids[0] });
+    setProgress({ kind: "reject", done: 0, total: ids.length, currentId: ids[0], currentIds: [ids[0]] });
     const ok: string[] = [];
-    for (let i = 0; i < ids.length; i++) {
-      try {
-        await adminApi.rejectContent(ids[i], reason);
-        ok.push(ids[i]);
-      } catch {}
-      setProgress({ kind: "reject", done: i + 1, total: ids.length, currentId: ids[i + 1] });
-    }
+    let cursor = 0;
+    let done = 0;
+    const inFlight = new Set<string>();
+    const bump = () =>
+      setProgress({ kind: "reject", done, total: ids.length, currentId: [...inFlight][0], currentIds: [...inFlight] });
+    await Promise.all(
+      Array.from({ length: Math.min(3, ids.length) }, async () => {
+        while (cursor < ids.length) {
+          const id = ids[cursor++];
+          inFlight.add(id);
+          bump();
+          try {
+            await adminApi.rejectContent(id, reason);
+            ok.push(id);
+          } catch {}
+          inFlight.delete(id);
+          done += 1;
+          bump();
+        }
+      }),
+    );
     if (ok.length > 0) {
       const okSet = new Set(ok);
       setItems((prev) => prev.filter((i) => !okSet.has(i.id)));
@@ -412,6 +453,16 @@ export function ReviewQueue() {
               <span className="text-xs text-muted-foreground">
                 {t("admin.review.selectedCount", { n: String(selectedPending.size) })}
               </span>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 text-xs text-muted-foreground"
+                onClick={() => { haptic("selection"); setSortNewest((v) => !v); }}
+                title={sortNewest ? t("admin.review.sortNewest") : t("admin.review.sortOldest")}
+              >
+                <ArrowUpDown className="me-1.5 size-3" />
+                {sortNewest ? t("admin.review.sortNewest") : t("admin.review.sortOldest")}
+              </Button>
               <div className="ms-auto flex flex-wrap items-center gap-1.5">
                 <Button
                   size="sm"
@@ -455,12 +506,19 @@ export function ReviewQueue() {
               </div>
             </div>
 
-            {items.map((item, i) => {
+            {sortedItems.map((item, i) => {
               const active = preview?.kind === "pending" && preview.item.id === item.id;
               // Stagger only the first paint: replaying the cascade on every
               // list change (approve/remove re-renders) is motion noise, and
               // on long queues it visibly ripples on each action.
               const firstPaint = !paintedRef.current;
+              // Age badge — stale submissions surface their wait so reviewers
+              // triage the oldest first (list already defaults oldest-first).
+              const submittedTs = item.submitted_at ?? item.updated_at ?? 0;
+              const waitDays = submittedTs > 0 ? Math.floor((Date.now() - submittedTs) / 86400000) : 0;
+              const inFlight =
+                (progress?.kind === "approve" || progress?.kind === "reject") &&
+                (progress.currentIds?.includes(item.id) ?? progress.currentId === item.id);
               return (
                 <motion.div
                   key={item.id}
@@ -497,11 +555,25 @@ export function ReviewQueue() {
                       {item.submitted_at && (
                         <span>{t("admin.review.submittedAt", { date: new Date(item.submitted_at).toLocaleDateString() })}</span>
                       )}
+                      {waitDays >= 1 && (
+                        <span className={cn(
+                          "rounded-full border px-1.5 py-px text-[11px] font-medium tabular-nums",
+                          waitDays >= 7
+                            ? "border-warning/30 bg-warning-soft text-warning"
+                            : "border-border bg-muted text-muted-foreground",
+                        )}>
+                          {t("admin.review.waitingDays", { n: String(waitDays) })}
+                        </span>
+                      )}
                     </div>
                   </button>
 
                   {/* Actions */}
-                  <div className="flex items-center gap-1.5 shrink-0">
+                  <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                    <Button variant="outline" size="sm" onClick={() => router.push(`/admin/content?id=${encodeURIComponent(item.id)}`)}>
+                      <Pencil className="me-1.5 size-3.5" />
+                      {t("admin.review.openEditor")}
+                    </Button>
                     <Button variant="outline" size="sm" onClick={() => router.push(`/admin/review?id=${encodeURIComponent(item.id)}`)}>
                       {t("admin.review.diff")}
                     </Button>
@@ -511,7 +583,7 @@ export function ReviewQueue() {
                       disabled={busy}
                       onClick={() => approveMany([item.id])}
                     >
-                      {progress?.kind === "approve" && progress.currentId === item.id ? (
+                      {inFlight && progress?.kind === "approve" ? (
                         <Loader2 className="me-1.5 size-3.5 animate-spin" />
                       ) : (
                         <CheckCircle2 className="me-1.5 size-3.5" />
@@ -525,7 +597,7 @@ export function ReviewQueue() {
                       disabled={busy}
                       onClick={() => setRejectTargets([item.id])}
                     >
-                      {progress?.kind === "reject" && progress.currentId === item.id ? (
+                      {inFlight && progress?.kind === "reject" ? (
                         <Loader2 className="me-1.5 size-3.5 animate-spin" />
                       ) : (
                         <XCircle className="me-1.5 size-3.5" />

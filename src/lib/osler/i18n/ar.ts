@@ -2583,6 +2583,10 @@ export const ar = {
     "admin.review.publishAll": "نشر الكل",
     "admin.review.discardAll": "تجاهل الكل",
     "admin.review.confirmBulkReject": "رفض {n} مقترح؟",
+    "admin.review.sortOldest": "الأقدم أولًا",
+    "admin.review.sortNewest": "الأحدث أولًا",
+    "admin.review.waitingDays": "بانتظار منذ {n} يوم",
+    "admin.review.openEditor": "فتح في المحرر",
 
     // ── محررات المحتوى المهيكل ──────────────────────────────────────────
     "admin.structured.addCard": "إضافة بطاقة",

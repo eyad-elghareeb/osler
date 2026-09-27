@@ -2588,6 +2588,10 @@ export const en = {
     "admin.review.publishAll": "Publish all",
     "admin.review.discardAll": "Discard all",
     "admin.review.confirmBulkReject": "Reject {n} submission(s)?",
+    "admin.review.sortOldest": "Oldest first",
+    "admin.review.sortNewest": "Newest first",
+    "admin.review.waitingDays": "{n}d waiting",
+    "admin.review.openEditor": "Open in editor",
 
     // ── Structured editors ────────────────────────────────────────────────
     "admin.structured.addCard": "Add card",
