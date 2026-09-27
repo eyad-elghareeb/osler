@@ -319,7 +319,7 @@ function AdminShellInner({ children }: AdminShellProps) {
   return (
     <div
       className={cn(
-        "osler-shell-height h-screen supports-[height:100dvh]:h-[100dvh] flex flex-col bg-background overflow-hidden",
+        "admin-shell osler-shell-height h-screen supports-[height:100dvh]:h-[100dvh] flex flex-col bg-background overflow-hidden",
         rtl && "rtl",
       )}
     >
@@ -482,7 +482,7 @@ function AdminShellInner({ children }: AdminShellProps) {
         {/* Mobile nav sheet — the side follows the reading direction so the
             drawer opens from the inline-start edge like every other overlay. */}
         <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
-          <SheetContent side={rtl ? "right" : "left"} className="w-72 p-0">
+          <SheetContent side={rtl ? "right" : "left"} className="w-72 max-w-[calc(100vw-2rem)] p-0">
             <SheetHeader className="sr-only">
               <SheetTitle>{t("admin.shell.brandAdmin")}</SheetTitle>
             </SheetHeader>
@@ -500,7 +500,7 @@ function AdminShellInner({ children }: AdminShellProps) {
                   </div>
                 </div>
               </div>
-              <div className="flex-1 overflow-y-auto p-3">
+              <div className="flex-1 overflow-y-auto p-3 safe-pb">
                 <SidebarNav
                   workItems={workItems}
                   systemItems={systemItems}

@@ -901,11 +901,11 @@ export function ReviewQueue() {
       </div>
 
       <Sheet open={mobilePreview !== null} onOpenChange={(o) => { if (!o) setMobilePreview(null); }}>
-        <SheetContent side="bottom" className="h-[85vh] p-0 flex flex-col">
+        <SheetContent side="bottom" className="h-[85vh] max-h-[92dvh] p-0 flex flex-col">
           <SheetHeader className="sr-only">
             <SheetTitle>{t("admin.review.preview")}</SheetTitle>
           </SheetHeader>
-          <div className="min-h-0 flex-1 overflow-y-auto osler-scroll-y">
+          <div className="min-h-0 flex-1 overflow-y-auto osler-scroll-y safe-pb">
             <ReviewPreview
               target={mobilePreview}
               onSelectFile={(group, key) => setMobilePreview({ kind: "stagedGroup", group, fileKey: key })}

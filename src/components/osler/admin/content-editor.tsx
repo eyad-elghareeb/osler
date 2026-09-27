@@ -1046,6 +1046,48 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
         </div>
       )}
 
+      {/* Editor metadata — the sidebars below are `hidden lg:flex`, so below
+          1024px this disclosure is the only path to type/language/author/
+          updated/r2-key/size. Reuses the sidebar's own i18n keys. */}
+      <details className="lg:hidden shrink-0 border-b border-border bg-card px-3 sm:px-4 py-2 text-xs">
+        <summary className="cursor-pointer font-semibold uppercase tracking-wider text-muted-foreground">
+          {t("admin.content.editor.metadata")}
+        </summary>
+        <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5">
+          {!isRawMode && obj ? (
+            <>
+              <div className="min-w-0">
+                <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.col.type")}</dt>
+                <dd className="mt-0.5"><Badge variant="outline" className="font-mono">{obj.content_type}</Badge></dd>
+              </div>
+              <div className="min-w-0">
+                <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.language")}</dt>
+                <dd className="mt-0.5 truncate">{obj.language}</dd>
+              </div>
+              <div className="min-w-0">
+                <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.col.author")}</dt>
+                <dd className="mt-0.5 truncate">@{obj.creator_username ?? obj.created_by.slice(0, 8)}</dd>
+              </div>
+              <div className="min-w-0">
+                <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.col.updated")}</dt>
+                <dd className="mt-0.5 truncate">{new Date(obj.updated_at).toLocaleString()}</dd>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="col-span-2 min-w-0">
+                <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.metadata.r2Key")}</dt>
+                <dd className="mt-0.5 font-mono break-all">{rawR2Key}</dd>
+              </div>
+              <div className="min-w-0">
+                <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.editor.rawSize")}</dt>
+                <dd className="mt-0.5 font-mono">{body.length.toLocaleString()} chars</dd>
+              </div>
+            </>
+          )}
+        </dl>
+      </details>
+
       {/* Editor body */}
       <div className="flex flex-1 min-h-0 overflow-hidden">
         {/* Metadata sidebar — managed mode only */}

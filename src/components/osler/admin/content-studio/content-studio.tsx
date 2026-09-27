@@ -896,7 +896,9 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
                 />
               </aside>
             </ResizablePanel>
-            <ResizableHandle />
+            {/* The rail panel is CSS-hidden below md — its drag handle must be
+                too, or a dead handle sits in the flex row on phones. */}
+            <ResizableHandle className="hidden md:flex" />
           </>
         )}
 
@@ -1035,7 +1037,8 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
 
         {detailOpen && (
           <>
-            <ResizableHandle />
+            {/* Same dead-handle rule as the rail above on phones. */}
+            <ResizableHandle className="hidden md:flex" />
             <ResizablePanel
               id="detail"
               order={3}
@@ -1072,7 +1075,7 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
 
       {/* ── Mobile sheets for side panels ──────────────────────────────── */}
       <Sheet open={mobileRailOpen} onOpenChange={setMobileRailOpen}>
-        <SheetContent side="left" className="w-72 p-0">
+        <SheetContent side="left" className="w-72 max-w-[calc(100vw-2rem)] p-0">
           <SheetHeader className="sr-only">
             <SheetTitle>{t("admin.studio.allCategories")}</SheetTitle>
           </SheetHeader>
@@ -1080,7 +1083,7 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
             <div className="h-14 shrink-0 border-b border-border flex items-center px-4">
               <h2 className="text-sm font-semibold">{t("admin.studio.allCategories")}</h2>
             </div>
-            <div className="flex-1 overflow-y-auto">
+            <div className="flex-1 overflow-y-auto safe-pb">
               <CategoryRail
                 activeFolder={activeFolder || null}
                 onSelect={(folder) => {
@@ -1097,7 +1100,7 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
       </Sheet>
 
       <Sheet open={mobileDetailOpen} onOpenChange={setMobileDetailOpen}>
-        <SheetContent side="right" className="w-80 p-0">
+        <SheetContent side="right" className="w-80 max-w-[calc(100vw-2rem)] p-0">
           <SheetHeader className="sr-only">
             <SheetTitle>{t("admin.studio.noSelection")}</SheetTitle>
           </SheetHeader>
@@ -1105,7 +1108,7 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
             <div className="h-14 shrink-0 border-b border-border flex items-center px-4">
               <h2 className="text-sm font-semibold">{t("admin.studio.quickActions")}</h2>
             </div>
-            <div className="flex-1 overflow-y-auto">
+            <div className="flex-1 overflow-y-auto safe-pb">
               <DetailPanel
                 selectedNodes={selectedNodes}
                 categoryContentType={currentCategory?.contentType ?? "library"}

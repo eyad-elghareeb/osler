@@ -556,6 +556,11 @@
     /* Inset contribution capped like .osler-tabbar above. */
     padding-bottom: calc(min(env(safe-area-inset-bottom, 0px), 2.5rem) + 4.25rem);
   }
+  /* Admin has no mobile tab bar — drop the 4.25rem tab-bar reserve there so
+     admin pages don't carry ~68px of dead space above the fold bottom. */
+  .admin-shell .osler-page {
+    padding-bottom: min(env(safe-area-inset-bottom, 0px), 2.5rem);
+  }
 }
 .osler-page.osler-tabbar-pad::after,
 .osler-page .osler-tabbar-pad::after {
