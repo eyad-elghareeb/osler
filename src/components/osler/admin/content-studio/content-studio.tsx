@@ -579,6 +579,11 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
   const studioBindings = useShortcutBindings();
   React.useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
+      // A focused child (the file explorer's own key handling, a dialog) may
+      // already have acted on this key. React attaches its listeners at the
+      // root container, so those run BEFORE this window-level listener, and
+      // running the same action twice opens two dialogs.
+      if (e.defaultPrevented) return;
       const activeEl = document.activeElement;
       const isInput = activeEl && (
         activeEl.tagName === "INPUT" ||
@@ -653,23 +658,15 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
           return;
         }
 
-        // F2 -> Rename selected
+        // F2 -> Rename selected.
+        // The file explorer ALSO binds F2 on its focused row. Two handlers
+        // on the same key meant a press with the list focused opened the
+        // rename dialog twice; the explorer owns the key (it knows the
+        // cursor row), and `openRenameDialog` holds the drafts/managed
+        // guards that used to be duplicated here.
         if (e.key === "F2" && selectedNodes.length === 1 && capabilities.manageUsers) {
           e.preventDefault();
-          // The synthetic drafts folder is a view over managed objects, not a
-          // real R2 folder. Renaming it posted a key the Worker rejects, and
-          // once the folder-prefix contract was corrected it would have
-          // renamed the drafts view itself.
-          const target = selectedNodes[0];
-          if (isDraftsFolder(target)) {
-            toast({ title: t("admin.studio.renameDraftsFolderHint"), variant: "destructive" });
-            return;
-          }
-          if (!target.r2Key) {
-            toast({ title: t("admin.studio.renameManagedUnsupported"), variant: "destructive" });
-            return;
-          }
-          actions.openRenameDialog(target);
+          actions.openRenameDialog(selectedNodes[0]);
           return;
         }
 

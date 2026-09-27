@@ -377,6 +377,23 @@ export function useContentActions({
     }));
   }
   function openRenameDialog(node: ContentTreeNode) {
+    // Guards live here, not in the keyboard handler: every rename entry point
+    // (F2, the context menu, the detail panel) routes through this function,
+    // and the studio's window-level F2 branch previously carried its own copy
+    // of them — which is how a keypress reached a guarded path while a menu
+    // click did not.
+    // The synthetic drafts folder is a view over managed objects, not a real
+    // R2 folder: renaming it posts a key the Worker rejects.
+    if (isDraftsFolder(node)) {
+      toast({ title: t("admin.studio.renameDraftsFolderHint"), variant: "destructive" });
+      return;
+    }
+    // A managed object has no R2 key; its title/target path are edited in the
+    // editor, not here.
+    if (!node.r2Key) {
+      toast({ title: t("admin.studio.renameManagedUnsupported"), variant: "destructive" });
+      return;
+    }
     // Prefill with the path RELATIVE TO THE KEYSPACE, not the full R2 key.
     // The submit path re-adds the keyspace prefix, so a full key produced
     // `content-files/content-files/library/a.md` — the Worker accepted it and
