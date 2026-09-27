@@ -2,11 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ClipboardList, CheckCircle2, XCircle, UploadCloud, Layers, FolderOpen, Loader2, ArrowUpDown, Pencil } from "lucide-react";
+import { ClipboardList, CheckCircle2, XCircle, UploadCloud, FolderOpen, Loader2, ArrowUpDown, Pencil } from "lucide-react";
 import { motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
+import { Label } from "@/components/ui/label";
 import {
   Sheet, SheetContent, SheetHeader, SheetTitle,
 } from "@/components/ui/sheet";
@@ -245,9 +246,10 @@ export function ReviewQueue() {
 
   async function approveMany(ids: string[]) {
     if (ids.length === 0) return;
-    haptic("success");
+    haptic("light");
     setProgress({ kind: "approve", done: 0, total: ids.length, currentId: ids[0], currentIds: [ids[0]] });
     const ok: string[] = [];
+    const failed: string[] = [];
     let cursor = 0;
     let done = 0;
     const inFlight = new Set<string>();
@@ -270,7 +272,9 @@ export function ReviewQueue() {
               : undefined;
             await adminApi.approveContent(id, targetPath || undefined);
             ok.push(id);
-          } catch {}
+          } catch {
+            failed.push(id);
+          }
           inFlight.delete(id);
           done += 1;
           bump();
@@ -284,22 +288,31 @@ export function ReviewQueue() {
       setPreview((p) => (p?.kind === "pending" && okSet.has(p.item.id) ? null : p));
       toast({ title: t("admin.toast.approvedSelected", { n: String(ok.length) }) });
     }
-    if (ok.length < ids.length) {
-      toast({ title: t("admin.toast.approveFailed"), variant: "destructive" });
+    // Name what failed. A bare count left the reviewer re-running the batch
+    // blind, still selected, with no idea which items to look at.
+    if (failed.length > 0) {
+      toast({
+        title: t("admin.toast.approveFailed"),
+        description: failed.map((id) => byId.get(id)?.title ?? id).join(" · "),
+        variant: "destructive",
+      });
     }
+    if (ok.length > 0 && failed.length === 0) haptic("success");
     setProgress(null);
   }
 
   async function rejectMany(ids: string[], reason: string) {
     if (ids.length === 0) return;
-    haptic("warning");
+    haptic("light");
     setProgress({ kind: "reject", done: 0, total: ids.length, currentId: ids[0], currentIds: [ids[0]] });
     const ok: string[] = [];
+    const failed: string[] = [];
     let cursor = 0;
     let done = 0;
     const inFlight = new Set<string>();
     const bump = () =>
       setProgress({ kind: "reject", done, total: ids.length, currentId: [...inFlight][0], currentIds: [...inFlight] });
+    const byId = new Map(items.map((it) => [it.id, it]));
     await Promise.all(
       Array.from({ length: Math.min(3, ids.length) }, async () => {
         while (cursor < ids.length) {
@@ -309,7 +322,9 @@ export function ReviewQueue() {
           try {
             await adminApi.rejectContent(id, reason);
             ok.push(id);
-          } catch {}
+          } catch {
+            failed.push(id);
+          }
           inFlight.delete(id);
           done += 1;
           bump();
@@ -323,9 +338,14 @@ export function ReviewQueue() {
       setPreview((p) => (p?.kind === "pending" && okSet.has(p.item.id) ? null : p));
       toast({ title: t("admin.toast.rejectedSelected", { n: String(ok.length) }) });
     }
-    if (ok.length < ids.length) {
-      toast({ title: t("admin.toast.rejectFailed"), variant: "destructive" });
+    if (failed.length > 0) {
+      toast({
+        title: t("admin.toast.rejectFailed"),
+        description: failed.map((id) => byId.get(id)?.title ?? id).join(" · "),
+        variant: "destructive",
+      });
     }
+    if (ok.length > 0 && failed.length === 0) haptic("warning");
     setRejectTargets(null);
     setRejectReason("");
     setProgress(null);
@@ -712,7 +732,12 @@ export function ReviewQueue() {
           </section>
         )}
 
-        {/* Staged uploads (content-staging/ workflow) */}
+        {/* Staged uploads (content-staging/ workflow). Hidden entirely when
+            nothing is staged: the section used to occupy half the page with
+            an "empty" explainer on every instance that stages nothing, which
+            read as work outstanding. It appears the moment a file is
+            uploaded into content-staging/. */}
+        {(stagedLoading || stagedGroups.length > 0) && (
         <section className="space-y-3">
           <SectionHeading icon={UploadCloud}>{t("admin.review.stagedTitle")}</SectionHeading>
           {/* First paint gates on the page-level spinner above; afterwards the
@@ -720,12 +745,6 @@ export function ReviewQueue() {
               a spinner on every background reload. */}
           {stagedLoading && stagedGroups.length === 0 ? (
             <LoadingState size="sm" />
-          ) : stagedGroups.length === 0 ? (
-            <EmptyState
-              icon={Layers}
-              title={t("admin.review.stagedEmpty")}
-              description={t("admin.review.stagedEmptyDesc")}
-            />
           ) : (
             <div className="space-y-3">
               <div className="flex flex-wrap items-center gap-2">
@@ -867,6 +886,7 @@ export function ReviewQueue() {
             </div>
           )}
         </section>
+        )}
       </div>
 
       {/* Preview panel — inline beside the queue from lg up; below that the
@@ -903,8 +923,12 @@ export function ReviewQueue() {
             </AlertDialogTitle>
             <AlertDialogDescription>{t("admin.review.reason")}</AlertDialogDescription>
           </AlertDialogHeader>
+          <Label htmlFor="reject-reason" className="sr-only">
+            {t("admin.review.reason")}
+          </Label>
           <Textarea
             id="reject-reason"
+            aria-label={t("admin.review.reason")}
             placeholder={t("admin.review.reasonPlaceholder")}
             value={rejectReason}
             onChange={(e) => setRejectReason(e.target.value)}

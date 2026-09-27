@@ -151,9 +151,25 @@ export function AuditLogTable() {
     }
   }, [exporting, appliedQuery, from, to, action, toast, t]);
 
+  // "No results" is almost always the filters, not an empty log — so the
+  // empty state offers the way back instead of stating a falsehood.
+  const filtersActive = !!appliedQuery || action !== "all" || !!from || !!to;
+  const clearAllFilters = () => {
+    haptic("selection");
+    setQuery("");
+    setAppliedQuery("");
+    setAction("all");
+    setFrom("");
+    setTo("");
+    resetPage();
+  };
+
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-2">
+      {/* Filter row. `grid` with auto-fit tracks, not a wrapping flex row: the
+          previous five controls overflowed a 360px phone viewport with the
+          export button pushed off-screen. */}
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] items-center gap-2">
         <Select value={action} onValueChange={(v) => { setAction(v); resetPage(); }}>
           <SelectTrigger id="audit-filter" className="w-full sm:w-48">
             <SelectValue />
@@ -232,7 +248,7 @@ export function AuditLogTable() {
           )}
           {t("admin.audit.export")}
         </Button>
-        <span className="text-sm text-muted-foreground whitespace-nowrap ms-auto">
+        <span className="text-sm text-muted-foreground whitespace-nowrap sm:col-span-2 lg:col-span-1 lg:ms-auto">
           {t("admin.audit.total", { n: String(total) })}
         </span>
       </div>
@@ -318,6 +334,15 @@ export function AuditLogTable() {
         pageSize={pageSize}
         loading={loading}
         emptyIcon={ScrollText}
+        emptyTitle={filtersActive ? t("admin.audit.emptyFiltered") : undefined}
+        emptyActions={
+          filtersActive ? (
+            <Button variant="outline" size="sm" onClick={clearAllFilters}>
+              <X className="size-3.5 me-1.5" />
+              {t("admin.audit.clearFilters")}
+            </Button>
+          ) : undefined
+        }
         onPageChange={setPage}
         rowKey={(e) => e.id}
       />

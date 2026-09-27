@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Search, ChevronLeft, ChevronRight, Check, KeyRound, Eye, MoreVertical, ShieldCheck, Trash2, UserRound, Loader2, X } from "lucide-react";
+import { Search, ChevronLeft, ChevronRight, ChevronDown, Check, Filter, KeyRound, Eye, MoreVertical, ShieldCheck, Trash2, UserRound, Loader2, X } from "lucide-react";
 import { motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -148,6 +148,9 @@ export function UsersTable() {
   const [q, setQ] = useState("");
   const [debouncedQ, setDebouncedQ] = useState("");
   const [filters, setFilters] = useState<AdminUsersFilter>({});
+  // Mobile-only: the filter block collapses behind a toggle (see the filter
+  // row). Desktop ignores this entirely via the `md:flex` classes.
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [deleteTarget, setDeleteTarget] = useState<AdminUser | null>(null);
   const [roleTarget, setRoleTarget] = useState<{ user: AdminUser; role: Role } | null>(null);
@@ -273,8 +276,35 @@ export function UsersTable() {
         </span>
       </div>
 
-      {/* Attribute filters + sort — server-side via GET /v1/admin/users params */}
-      <div className="mb-4 flex flex-wrap items-end gap-x-3 gap-y-2">
+      {/* Attribute filters + sort — server-side via GET /v1/admin/users params.
+          Seven stacked selects pushed the list entirely below the fold on a
+          phone, so on small screens they collapse behind a toggle that carries
+          the active count. Desktop keeps them inline. */}
+      <div className="mb-2 md:hidden">
+        <Button
+          variant="outline"
+          size="sm"
+          className="w-full justify-between"
+          aria-expanded={filtersOpen}
+          onClick={() => { haptic("selection"); setFiltersOpen((o) => !o); }}
+        >
+          <span className="flex items-center gap-2">
+            <Filter className="size-3.5" />
+            {t("admin.users.filters.title")}
+            {activeFilterCount > 0 && (
+              <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">
+                {activeFilterCount}
+              </span>
+            )}
+          </span>
+          <ChevronDown className={cn("size-3.5 transition-transform", filtersOpen && "rotate-180")} />
+        </Button>
+      </div>
+
+      <div className={cn(
+        "mb-4 flex flex-wrap items-end gap-x-3 gap-y-2",
+        filtersOpen ? "flex" : "hidden md:flex",
+      )}>
         <FilterSelect
           id="admin-users-filter-role"
           label={t("admin.users.filters.role")}

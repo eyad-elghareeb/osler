@@ -32,6 +32,9 @@ interface AdminTableProps<T> {
   emptyIcon?: LucideIcon;
   emptyTitle?: string;
   emptyDesc?: string;
+  /** Recovery affordance for the empty state — e.g. "Clear filters" on a
+   *  filtered table, which otherwise reads as "there is no data at all". */
+  emptyActions?: React.ReactNode;
   onSearch?: (q: string) => void;
   onPageChange?: (page: number) => void;
   rowKey: (item: T) => string;
@@ -51,6 +54,7 @@ export function AdminTable<T>({
   emptyIcon,
   emptyTitle,
   emptyDesc,
+  emptyActions,
   onSearch,
   onPageChange,
   rowKey,
@@ -125,6 +129,7 @@ export function AdminTable<T>({
           icon={emptyIcon ?? Search}
           title={emptyTitle ?? t("admin.table.empty")}
           description={emptyDesc}
+          actions={emptyActions}
         />
       ) : (
         <div className="rounded-xl border border-border overflow-hidden overflow-x-auto">
