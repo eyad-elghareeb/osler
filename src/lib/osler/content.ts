@@ -269,6 +269,21 @@ function inferTypeFromFiles(files: string[]): EngineType {
  * config, with the bundled pack used when the remote source is unavailable.
  */
 export async function loadNodeContent(node: ContentTreeNode): Promise<AnyContent> {
+  // Memoised by pack uid, so a pack resolved through one path is not
+  // downloaded again through another. The dashboard's continue-card resolves
+  // the pack body through THIS function, and opening it then goes through
+  // loadContentByUid — which consults the same memo — so the single most common
+  // session flow there is downloaded the pack twice. On a figure-heavy bank
+  // pack that is megabytes thrown away on every dashboard visit.
+  //
+  // Safe against staleness because a publish bumps the content version, and
+  // that drops this memo wholesale (see onContentVersionChange below). The
+  // in-flight map deliberately is NOT reused here: loadContentByUid registers
+  // its own entry before calling this, so sharing the map would make it await
+  // its own promise.
+  const memoized = cacheGet(node.uid);
+  if (memoized) return memoized;
+
   await loadConfig();
   const effectiveType = node.type || inferTypeFromFiles(node.files ?? []);
   const folder = categoryFolder(effectiveType);
@@ -306,7 +321,9 @@ export async function loadNodeContent(node: ContentTreeNode): Promise<AnyContent
     }
   }
 
-  return buildContent(node, merged, effectiveType);
+  const content = buildContent(node, merged, effectiveType);
+  cacheSet(node.uid, content);
+  return content;
 }
 
 /**
