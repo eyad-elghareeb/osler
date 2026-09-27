@@ -57,6 +57,7 @@ import { VIEW_PLACEHOLDER_KEY } from "@/lib/osler/search";
 import type { StringKey } from "@/lib/osler/i18n";
 import { clearShortcutSequence } from "@/lib/osler/shortcuts";
 import { useShortcutListener, usePendingShortcutSequence } from "@/hooks/use-shortcuts";
+import { ShortcutCheatsheet } from "@/components/osler/shortcut-cheatsheet";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { toast } from "@/hooks/use-toast";
@@ -584,6 +585,7 @@ export function AppShell({ children }: AppShellProps) {
       {!isDashboard && !isQbank && <AutoResumeSessionDialog />}
 
       <ShortcutSequenceHint />
+      <ShortcutCheatsheet />
     </div>
   );
 }

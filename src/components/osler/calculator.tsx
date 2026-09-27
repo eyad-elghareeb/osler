@@ -6,6 +6,7 @@ import { Calculator, X, History, Trash2 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { MOTION_SPRING } from "@/lib/osler/motion";
+import { isTextInput } from "@/lib/osler/shortcuts";
 
 interface HistoryEntry {
   expr: string;
@@ -109,6 +110,11 @@ export function CalculatorModal({ onClose }: { onClose: () => void }) {
 
   React.useEffect(() => {
     const cb = (e: KeyboardEvent) => {
+      // The modal floats over the quiz, whose option inputs stay mounted
+      // behind it. Without this guard, typing an answer behind the calculator
+      // (or any field on the page) pressed its buttons: `c` cleared the
+      // equation, digits and `+`/`-` were swallowed into it.
+      if (isTextInput(e.target)) return;
       if (e.key === "Escape") onClose();
       if (/^[0-9.+\-*/]$/.test(e.key)) {
         const btn = ref.current?.querySelector(
