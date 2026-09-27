@@ -683,6 +683,7 @@ export function QBankStudio({
   // shortcut — NotesPanel consumes it via its `createSignal` prop.
   const [notesCreateSeq, setNotesCreateSeq] = React.useState(0);
   const [exitConfirmOpen, setExitConfirmOpen] = React.useState(false);
+  const [finishConfirmOpen, setFinishConfirmOpen] = React.useState(false);
   const [navOpenMobile, setNavOpenMobile] = React.useState(false);
   const [articleTree, setArticleTree] = React.useState<ContentTreeNode[]>([]);
 
@@ -928,6 +929,18 @@ export function QBankStudio({
     }
     setMode("results");
   }, [session?.isReview]);
+
+  // End-of-test confirmation — honors the quiz setting so a stray tap on
+  // the last question can't finish the session. Time-up expiry bypasses it.
+  const requestFinish = React.useCallback(() => {
+    haptic("selection");
+    const s = quizSettingsStore.getSync();
+    if (s.confirmFinish ?? true) {
+      setFinishConfirmOpen(true);
+    } else {
+      endSession();
+    }
+  }, [endSession]);
 
   // Restart the finished session with EXACTLY the question set it contained —
   // same questions, same order, fresh answers/flags/timer. Previously this
@@ -1185,6 +1198,20 @@ export function QBankStudio({
               });
               queueChoiceStat(uid, q.id, idx, q.choices.length);
               force();
+              // Auto-advance: step forward after a beat so the learner sees
+              // the reveal. Pinned to the answered index so a manual
+              // navigation in the meantime doesn't double-skip.
+              if (settings.autoAdvance) {
+                const answeredIdx = session.current;
+                const lastIdx = session.questions.length - 1;
+                window.setTimeout(() => {
+                  setSession((s) => {
+                    if (!s || s.current !== answeredIdx || answeredIdx >= lastIdx) return s;
+                    if (!s.revealed[answeredIdx]) return s;
+                    return { ...s, current: answeredIdx + 1 };
+                  });
+                }, 1200);
+              }
             }
           }}
           onToggleStrikethrough={(idx) => {
@@ -1204,6 +1231,7 @@ export function QBankStudio({
             // Timed exams submit the whole attempt only when they finish.
             if (session.mode === "timed" && !session.isReview) return;
             const q = session.questions[session.current];
+            const answeredIdx = session.current;
             setSession((s) =>
               s
                 ? { ...s, revealed: { ...s.revealed, [s.current]: true } }
@@ -1337,7 +1365,7 @@ export function QBankStudio({
           }
           onNext={() => {
             if (session.current >= session.questions.length - 1) {
-              endSession();
+              requestFinish();
             } else {
               setSession((s) => (s ? { ...s, current: s.current + 1 } : s));
             }
@@ -1375,7 +1403,7 @@ export function QBankStudio({
           }}
           onGoHome={requestExit}
           onSaveAndExit={saveAndExit}
-          onFinish={endSession}
+          onFinish={requestFinish}
           onHighlightAdd={(questionIdx, item) => {
             setSession((s) => {
               if (!s) return s;
@@ -1480,6 +1508,36 @@ export function QBankStudio({
                 <Button onClick={saveAndExit}>
                   {t("qbank.exit.saveLater")}
                 </Button>
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+        <AlertDialog open={finishConfirmOpen} onOpenChange={setFinishConfirmOpen}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>{t("qbank.finishConfirm.title")}</AlertDialogTitle>
+              <AlertDialogDescription>
+                {t("qbank.finishConfirm.body", {
+                  answered: Object.keys(session.answers).length,
+                  total: session.questions.length,
+                })}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter className="flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+              <AlertDialogCancel asChild>
+                <Button variant="ghost">
+                  {t("qbank.finishConfirm.stay")}
+                </Button>
+              </AlertDialogCancel>
+              <AlertDialogAction
+                className={cn(buttonVariants({ variant: "destructive" }))}
+                onClick={() => {
+                  haptic("success");
+                  setFinishConfirmOpen(false);
+                  endSession();
+                }}
+              >
+                {t("qbank.finishConfirm.finish")}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>

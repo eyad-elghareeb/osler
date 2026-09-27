@@ -2697,6 +2697,9 @@ export interface QuizSettings {
   lineHeight: number;
   textAffectsChoices: boolean;
   autoSubmit: boolean;       // tutor mode: auto-reveal on choice select
+  autoAdvance: boolean;      // tutor mode: jump to next question after answering
+  confirmFinish: boolean;    // confirm before ending the test
+  timerWarnSec: number;      // timed-mode danger threshold in seconds
   explanationMode: ExplanationMode;
   questionAlign: QuestionAlign;
 }
@@ -2708,6 +2711,9 @@ export const DEFAULT_QUIZ_SETTINGS: QuizSettings = {
   lineHeight: 1.7,
   textAffectsChoices: true,
   autoSubmit: true,
+  autoAdvance: false,
+  confirmFinish: true,
+  timerWarnSec: 300,
   explanationMode: "split",
   questionAlign: "left",
 };

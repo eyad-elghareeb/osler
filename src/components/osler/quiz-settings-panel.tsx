@@ -326,6 +326,51 @@ export function QuizSettingsPanel({
             </Field>
 
             <Field
+              label={t("qbank.settings.autoAdvance")}
+              description={t("qbank.settings.autoAdvance.desc")}
+              row
+            >
+              <Switch
+                checked={settings.autoAdvance ?? false}
+                onCheckedChange={(v) => update({ autoAdvance: v })}
+              />
+            </Field>
+
+            <Field
+              label={t("qbank.settings.confirmFinish")}
+              description={t("qbank.settings.confirmFinish.desc")}
+              row
+            >
+              <Switch
+                checked={settings.confirmFinish ?? true}
+                onCheckedChange={(v) => update({ confirmFinish: v })}
+              />
+            </Field>
+
+            <Field
+              label={t("qbank.settings.timerWarn")}
+              description={t("qbank.settings.timerWarn.desc")}
+              hint={t("qbank.settings.timerWarn.minutes", { n: Math.round((settings.timerWarnSec ?? 300) / 60) })}
+            >
+              <div className="grid grid-cols-4 gap-2">
+                {[60, 120, 300, 600].map((sec) => (
+                  <button
+                    key={sec}
+                    onClick={() => update({ timerWarnSec: sec })}
+                    className={cn(
+                      "px-2 py-2 rounded-lg border text-xs transition-all tabular-nums",
+                      (settings.timerWarnSec ?? 300) === sec
+                        ? "border-primary bg-primary/5 text-primary"
+                        : "border-border hover:border-primary/40 text-muted-foreground"
+                    )}
+                  >
+                    {t("qbank.settings.timerWarn.minutes", { n: Math.round(sec / 60) })}
+                  </button>
+                ))}
+              </div>
+            </Field>
+
+            <Field
               label={t("qbank.settings.explanationLayout")}
               description={t("qbank.settings.explanationLayout.desc")}
             >

@@ -6,7 +6,7 @@ import { ChevronLeft, ChevronRight, Flag, Check, X, Clock, Pause, Play, Graduati
 import { ENGINE_META } from "@/lib/osler/content";
 import { toast } from "@/hooks/use-toast";
 import type { ContentTreeNode } from "@/lib/osler/types";
-import { sessions, type HighlightItem, type WrittenDraft } from "@/lib/osler/storage";
+import { sessions, quizSettings as quizSettingsStore, type HighlightItem, type WrittenDraft } from "@/lib/osler/storage";
 import { HIGHLIGHT_COLOR_KEYS, ERASER_TOOL } from "@/lib/osler/highlight-palette";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -158,7 +158,8 @@ function QBankTimer({ session, onExpire }: { session: SessionData; onExpire: () 
   }, [paused, timed, remaining]);
 
   const display = timed ? remaining : Math.floor((now - session.startedAt - (session.pausedMs ?? 0)) / 1000);
-  const danger = timed && remaining < 300;
+  const warnSec = quizSettingsStore.getSync().timerWarnSec ?? 300;
+  const danger = timed && remaining < warnSec;
   const label = timed ? t("qbank.session.timeRemaining") : t("qbank.session.elapsed");
 
   return (

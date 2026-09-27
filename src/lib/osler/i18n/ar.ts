@@ -640,6 +640,12 @@ export const ar = {
     "qbank.exit.saveLater": "حفظ والخروج",
     "qbank.exit.discard": "تجاهل",
 
+    /* Finish confirm */
+    "qbank.finishConfirm.title": "إنهاء هذا الاختبار؟",
+    "qbank.finishConfirm.body": "أجبت عن {answered} من {total} سؤالًا. الإنهاء الآن يصحّح الاختبار كما هو.",
+    "qbank.finishConfirm.stay": "مواصلة",
+    "qbank.finishConfirm.finish": "إنهاء الاختبار",
+
     /* ── Tracker tab ─────────────────────────────────────────────────── */
     "qbank.tracker.title": "التتبّع",
     "qbank.tracker.subtitle": "نظرة على دقّتك وقائمة بالأسئلة التي تحتاج مراجعتها.",

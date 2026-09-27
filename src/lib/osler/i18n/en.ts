@@ -639,6 +639,12 @@ export const en = {
     "qbank.exit.saveLater": "Save & exit",
     "qbank.exit.discard": "Discard",
 
+    /* Finish confirm */
+    "qbank.finishConfirm.title": "End this test?",
+    "qbank.finishConfirm.body": "You answered {answered} of {total} questions. Ending now grades the test as-is.",
+    "qbank.finishConfirm.stay": "Keep going",
+    "qbank.finishConfirm.finish": "End test",
+
     /* ── Tracker tab ─────────────────────────────────────────────────── */
     "qbank.tracker.title": "Tracker",
     "qbank.tracker.subtitle": "Insight into your accuracy and a working list of questions to revisit.",
