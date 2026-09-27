@@ -685,6 +685,29 @@ async function idbPutBatch(storeName: string, entries: Array<{ key: string; valu
 const memoryCache = new Map<string, unknown>();
 let cacheHydrated = false;
 
+/** Roll a pack's question records up into its progress summary. Single
+ *  definition for the per-uid, batched and all-packs forms so the counted
+ *  fields cannot drift apart — an empty set yields an explicit zeroed summary
+ *  with a null lastAttempt, and `Math.max()` is never called on an empty list. */
+function summarizeProgress(uid: string, records: QuestionRecord[]): PackProgress {
+  let correct = 0;
+  let flagged = 0;
+  let lastAttempt: number | null = null;
+  for (const r of records) {
+    if (r.correct) correct++;
+    if (r.flagged) flagged++;
+    if (lastAttempt === null || r.timestamp > lastAttempt) lastAttempt = r.timestamp;
+  }
+  return {
+    uid,
+    attempted: records.length,
+    correct,
+    wrong: records.length - correct,
+    flagged,
+    lastAttempt,
+  };
+}
+
 /**
  * Pending IDB write promises. Tracked so we can flush them on page unload,
  * guaranteeing the last in-flight write is durable before the tab closes.
@@ -1169,16 +1192,36 @@ export const storage = {
         records.push(v as QuestionRecord);
       }
     }
-    return {
-      uid,
-      attempted: records.length,
-      correct: records.filter((r) => r.correct).length,
-      wrong: records.filter((r) => !r.correct).length,
-      flagged: records.filter((r) => r.flagged).length,
-      lastAttempt: records.length
-        ? Math.max(...records.map((r) => r.timestamp))
-        : null,
-    };
+    return summarizeProgress(uid, records);
+  },
+
+  /**
+   * Progress for many packs in a single pass over the cache.
+   *
+   * `packProgress(uid)` walks the whole cache — which holds every hydrated
+   * store, not just progress — so calling it once per pack is
+   * O(packs × cacheSize). Grids that render one card per pack turned that into
+   * hundreds of thousands of Map-entry visits per render, and re-ran it on every
+   * progress event. This walks the cache once and answers for all of them:
+   * O(cacheSize + packs). Every requested uid is present in the result, with
+   * zeros when it has no records, so callers never need a fallback.
+   */
+  packProgressForUids(uids: string[]): Map<string, PackProgress> {
+    const wanted = new Set(uids);
+    const byUid = new Map<string, QuestionRecord[]>();
+    if (wanted.size > 0) {
+      for (const [k, v] of memoryCache) {
+        if (!k.startsWith("progress:")) continue;
+        const r = v as QuestionRecord;
+        if (r.deletedAt || !wanted.has(r.uid)) continue;
+        const list = byUid.get(r.uid);
+        if (list) list.push(r);
+        else byUid.set(r.uid, [r]);
+      }
+    }
+    const out = new Map<string, PackProgress>();
+    for (const uid of wanted) out.set(uid, summarizeProgress(uid, byUid.get(uid) ?? []));
+    return out;
   },
 
   allProgress(): PackProgress[] {
@@ -1191,14 +1234,7 @@ export const storage = {
         byUid.set(r.uid, list);
       }
     }
-    return Array.from(byUid.entries()).map(([uid, records]) => ({
-      uid,
-      attempted: records.length,
-      correct: records.filter((r) => r.correct).length,
-      wrong: records.filter((r) => !r.correct).length,
-      flagged: records.filter((r) => r.flagged).length,
-      lastAttempt: Math.max(...records.map((r) => r.timestamp)),
-    }));
+    return Array.from(byUid.entries()).map(([uid, records]) => summarizeProgress(uid, records));
   },
 
   /**

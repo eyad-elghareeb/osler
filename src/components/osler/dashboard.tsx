@@ -208,11 +208,13 @@ export function Dashboard({
 
   const recentPacks = React.useMemo(() => {
     if (!leaves) return [];
+    // One cache pass for every leaf. packProgress walks the whole hydrated
+    // cache, so mapping it per leaf made this O(leaves x cacheSize) — and the
+    // memo is keyed on `stats`, which takes a new identity on every progress
+    // event, so it re-ran on each one.
+    const progress = storage.packProgressForUids(leaves.map((n) => n.uid));
     return leaves
-      .map((node) => ({
-        node,
-        progress: storage.packProgress(node.uid),
-      }))
+      .map((node) => ({ node, progress: progress.get(node.uid)! }))
       .filter((x) => x.progress.attempted > 0)
       .sort(
         (a, b) =>

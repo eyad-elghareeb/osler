@@ -274,17 +274,18 @@ export function ContentTab({
   const folderStats = React.useCallback(
     (node: ContentTreeNode): { packs: number; questions: number; attempted: number; correct: number } => {
       const uids = collectLeafUids(node);
-      let packs = 0;
-      let questions = node.questionCount ?? 0;
+      // One cache pass for the whole subtree, not one per leaf: packProgress
+      // walks every hydrated store, so a folder of 20 packs meant 20 full walks
+      // — and this runs once per row of the root grid and once per level of the
+      // folder nav, on every render.
+      const progress = storage.packProgressForUids(uids);
       let attempted = 0;
       let correct = 0;
-      for (const uid of uids) {
-        packs += 1;
-        const p = storage.packProgress(uid);
+      for (const p of progress.values()) {
         attempted += p.attempted;
         correct += p.correct;
       }
-      return { packs, questions, attempted, correct };
+      return { packs: uids.length, questions: node.questionCount ?? 0, attempted, correct };
     },
     [collectLeafUids],
   );
