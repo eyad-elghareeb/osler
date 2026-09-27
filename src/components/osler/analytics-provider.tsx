@@ -60,7 +60,10 @@ function describeShiftSource(node: unknown): string | null {
   const classes = typeof el.className === "string"
     ? el.className.split(/\s+/).filter((c) => c && !/^(osler-)?(dark|light)$/.test(c)).slice(0, 2)
     : [];
-  return [el.tagName.toLowerCase(), el.id ? `#${el.id}` : "", ...classes.map((c) => `.${c}`)].join("");
+  const selector = [el.tagName.toLowerCase(), el.id ? `#${el.id}` : "", ...classes.map((c) => `.${c}`)].join("");
+  // Telemetry detail is capped downstream, but one pathological element (an id
+  // or class storm) must not eat the whole budget and evict sibling fields.
+  return selector.length > 120 ? selector.slice(0, 120) : selector;
 }
 
 /** The route a web vital belongs to, for attribution.
@@ -157,7 +160,12 @@ export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
           lcpValue = entry.startTime;
           const e = entry as any;
           const selector = describeShiftSource(e.element);
-          const url = typeof e.url === "string" ? e.url : "";
+          // The LCP resource URL is telemetry, not content — but an LCP
+          // candidate can be backed by a data: URI or a long signed URL, and
+          // storing it verbatim lets one bad page stuff megabytes into the
+          // analytics buffer and evict everything else (jsError messages are
+          // already sliced for the same reason).
+          const url = typeof e.url === "string" ? e.url.slice(0, 300) : "";
           lcpDetail = { ...env, ...(selector ? { element: selector } : {}), ...(url ? { url } : {}) };
         }
       });

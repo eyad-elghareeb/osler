@@ -292,6 +292,13 @@ function putBinaryWithProgress<T>(
     };
     xhr.onerror = () => reject(new AdminApiError(500, "Part upload failed — network error"));
     xhr.onabort = () => reject(new AdminApiError(500, "Part upload cancelled"));
+    // A stalled-not-dead connection (mobile radio stall — the common case on
+    // the networks admins tether from) fires neither onerror nor onabort, so
+    // without this the part hangs forever and the retry loop below never
+    // engages: the exact wedged-at-N-of-13 hang the progress UI was built to
+    // make visible. 90s comfortably exceeds an 8 MB part on a poor uplink.
+    xhr.timeout = 90_000;
+    xhr.ontimeout = () => reject(new AdminApiError(504, "Part upload timed out — connection stalled"));
     xhr.send(blob);
   });
 }

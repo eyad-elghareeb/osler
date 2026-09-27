@@ -838,12 +838,3 @@ export async function searchArticles(query: string): Promise<ArticleMeta[]> {
     return hay.includes(q);
   });
 }
-
-export function clearArticleCache(): void {
-  treeCache = null;
-  leafArticleCache = null;
-  listAllArticlesPending = null;
-  articlesCacheGeneration += 1;
-  sidecarCache.clear();
-  articleHtmlCache.clear();
-}

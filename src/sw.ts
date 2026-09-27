@@ -273,9 +273,12 @@ const runtimeCaching: RuntimeCaching[] = [
       const runtimeCache = await caches.open(CONTENT_RUNTIME_CACHE);
 
       let explicit = await contentCache.match(request);
-      if (!explicit) {
-        explicit = await contentCache.match(request, { ignoreSearch: true, ignoreVary: true });
-      }
+      // Exact match only. An older ?v= entry for the same pathname must NOT
+      // satisfy a newer stamp: after a publish the request carries the new
+      // stamp, and serving the superseded bytes as current would have a
+      // student study replaced medical content believing it fresh. On a miss
+      // the versioned/unversioned runtime handler below fetches (online) or
+      // the offline/catch fallbacks serve the best cached copy instead.
       if (explicit) return explicit;
 
       // Fast path when offline: immediately return best cached copy without network delay

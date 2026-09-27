@@ -269,6 +269,10 @@ function inferTypeFromFiles(files: string[]): EngineType {
  * config, with the bundled pack used when the remote source is unavailable.
  */
 export async function loadNodeContent(node: ContentTreeNode): Promise<AnyContent> {
+  // Captured up front: a publish that lands mid-download clears the memo, and
+  // the write at the end must not resurrect pre-publish bytes into it (same
+  // race the articles module guards with its own generation counter).
+  const gen = contentCacheGeneration;
   // Memoised by pack uid, so a pack resolved through one path is not
   // downloaded again through another. The dashboard's continue-card resolves
   // the pack body through THIS function, and opening it then goes through
@@ -322,7 +326,7 @@ export async function loadNodeContent(node: ContentTreeNode): Promise<AnyContent
   }
 
   const content = buildContent(node, merged, effectiveType);
-  cacheSet(node.uid, content);
+  if (gen === contentCacheGeneration) cacheSet(node.uid, content);
   return content;
 }
 
@@ -492,6 +496,12 @@ export async function loadContentForTypes(types: EngineType[]): Promise<{
 const MAX_CACHE_ENTRIES = 50;
 const contentCacheMemo = new Map<string, AnyContent>();
 const pendingContentLoads = new Map<string, Promise<AnyContent>>();
+/** Bumped on every cache invalidation. A load that started before a publish
+ *  must not repopulate the memo with pre-publish bytes after the clear —
+ *  clearing the pending map alone does not stop the in-flight fetch from
+ *  writing on finish (the articles module guards the same race with its own
+ *  generation counter). */
+let contentCacheGeneration = 0;
 
 function cacheGet(uid: string): AnyContent | undefined {
   const value = contentCacheMemo.get(uid);
@@ -538,6 +548,7 @@ function nodeCacheSet(uid: string, node: ContentTreeNode): void {
 
 /** Clear the content cache (call after admin content changes). */
 export function clearContentCache(): void {
+  contentCacheGeneration += 1;
   contentCacheMemo.clear();
   nodeCacheMemo.clear();
   manifestTreeMemo.clear();
@@ -615,9 +626,9 @@ export async function loadContentByUid(uid: string, engineHint?: EngineType): Pr
 
   const load = (async () => {
     const node = await loadNodeByUid(uid, engineHint);
-    const content = await loadNodeContent(node);
-    cacheSet(uid, content);
-    return content;
+    // loadNodeContent populates the memo itself (generation-guarded), so there
+    // is deliberately no second write here.
+    return loadNodeContent(node);
   })();
   pendingContentLoads.set(uid, load);
 

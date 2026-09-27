@@ -365,11 +365,20 @@ export function UploadDialog({
       );
     } catch {}
     let success = 0;
+    // Files that failed, kept in the queue so a retry re-attempts only them.
+    // Previously the whole queue (including successes) stayed staged, so
+    // re-clicking Upload re-uploaded everything — billed R2 ops each time.
+    const failed: typeof unique = [];
     for (const d of unique) {
+      // Small files never report progress (nothing to report in one request),
+      // so seed the bar per file — otherwise a [large, small] queue leaves the
+      // previous file's 100% on screen through the small one's whole upload.
+      setProgress({ name: d.file.name, fraction: 0 });
       try {
         await uploadStagedFile(d, destination, (fraction) => setProgress({ name: d.file.name, fraction }));
         success += 1;
       } catch (err) {
+        failed.push(d);
         toast({
           title: t("admin.content.browser.uploadFailed", { name: d.file.name }),
           description: String(err),
@@ -379,6 +388,9 @@ export function UploadDialog({
     }
     setProgress(null);
     setUploading(false);
+    // The queue now holds only what failed, so a retry is a retry — not a
+    // duplicate upload of the files that already landed.
+    setDropped(failed);
     if (success > 0) {
       toast({
         title: t("admin.content.dropzone.stagedUploaded", { n: success, dest: destinationLabel }),

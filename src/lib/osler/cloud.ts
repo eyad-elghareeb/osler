@@ -1389,7 +1389,14 @@ export function startCloudSync(session: CloudSession): () => void {
           retryCount += 1;
           timer = setTimeout(() => void runSync(false, pendingPokeKinds), backoff);
         } else {
-          timer = setTimeout(() => void runSync(true, pendingPokeKinds), 1_000);
+          // Poke/pull-only cycle: honor a 429 hint here too, then clear it.
+          // The override used to be consumed only by the dirty-push branch, so
+          // a throttled poke-pull retried on a fixed 1s timer (re-hammering the
+          // window the server asked it to leave) while the stale hint leaked
+          // into a later unrelated push cycle.
+          const backoff = retryDelayOverrideMs > 0 ? retryDelayOverrideMs : 1_000;
+          retryDelayOverrideMs = 0;
+          timer = setTimeout(() => void runSync(true, pendingPokeKinds), backoff);
         }
       }
     }
