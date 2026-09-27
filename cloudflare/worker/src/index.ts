@@ -371,6 +371,7 @@ const SHARD_SCHEMA_SQL: Record<"sync" | "telemetry", string[]> = {
   created_at   INTEGER NOT NULL
 )`,
     "CREATE INDEX IF NOT EXISTS analytics_events_type_time ON analytics_events(event_type, created_at DESC)",
+    "CREATE INDEX IF NOT EXISTS analytics_events_type_metric_time ON analytics_events(event_type, metric_name, created_at DESC)",
     "CREATE INDEX IF NOT EXISTS analytics_events_time      ON analytics_events(created_at DESC)",
     "CREATE INDEX IF NOT EXISTS analytics_events_session   ON analytics_events(session_id, created_at DESC)",
     "CREATE INDEX IF NOT EXISTS analytics_events_path      ON analytics_events(path, created_at DESC)",
@@ -3749,10 +3750,10 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
     // is the only one that pays for `detail`.
     const [all, cls] = await Promise.all([
       telemetryDb(env).prepare(
-        "SELECT metric_name, value FROM analytics_events WHERE event_type = 'web_vital' AND value IS NOT NULL AND created_at >= ? LIMIT 10000"
+        "SELECT metric_name, value FROM analytics_events WHERE event_type = 'web_vital' AND value IS NOT NULL AND created_at >= ? ORDER BY created_at DESC LIMIT 10000"
       ).bind(since).all<any>(),
       telemetryDb(env).prepare(
-        "SELECT metric_name, value, path, detail FROM analytics_events WHERE event_type = 'web_vital' AND metric_name = 'CLS' AND value IS NOT NULL AND created_at >= ? LIMIT 10000"
+        "SELECT metric_name, value, path, detail FROM analytics_events WHERE event_type = 'web_vital' AND metric_name = 'CLS' AND value IS NOT NULL AND created_at >= ? ORDER BY created_at DESC LIMIT 10000"
       ).bind(since).all<any>(),
     ]);
     return json({
@@ -3821,9 +3822,10 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
     const since = now() - analyticsRangeMs(url);
     const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") || 20)));
     // Fetch raw (endpoint, value) pairs and aggregate in JS so we can compute
-    // p50/p95 without N+1 queries.
+    // p50/p95 without N+1 queries. ORDER BY keeps the 10k cap a fresh sample
+    // (newest first) instead of an arbitrary storage-order prefix.
     const rows = await telemetryDb(env).prepare(
-      "SELECT metric_name AS endpoint, value FROM analytics_events WHERE event_type = 'api_call' AND value IS NOT NULL AND created_at >= ? LIMIT 10000"
+      "SELECT metric_name AS endpoint, value FROM analytics_events WHERE event_type = 'api_call' AND value IS NOT NULL AND created_at >= ? ORDER BY created_at DESC LIMIT 10000"
     ).bind(since).all<any>();
     const byEndpoint: Record<string, number[]> = {};
     for (const r of (rows.results || [])) {
