@@ -6,11 +6,14 @@ import {
   ArrowLeft,
   ChevronRight,
   ChevronLeft,
+  BookOpen,
   Clock,
   Eye,
   FileText,
   History,
+  Layers,
   Loader2,
+  PlayCircle,
   RotateCcw,
   Trash2,
 } from "lucide-react";
@@ -24,8 +27,14 @@ import {
 import {
   sessions as sessionsStore,
   storage,
+  videoProgress,
+  flashcardReview,
+  articleHighlights,
+  VIDEO_PROGRESS_EVENT,
   type SavedSession,
 } from "@/lib/osler/storage";
+import { listAllVideos, type VideoListItem } from "@/lib/osler/videos";
+import { listAllArticles, type ArticleMeta } from "@/lib/osler/articles";
 import {
   contentToQuestions as poolContentToQuestions,
   filterPoolByProgress,
@@ -100,6 +109,13 @@ export function SessionHistoryView() {
   }, []);
 
   const [packs, setPacks] = React.useState<PackSessionsState | null>(null);
+  // Cross-engine activity — the sessions store is QBank-only, so videos,
+  // flashcard reviews, and article reads get their own lightweight section
+  // below instead of being forced into the pack tree above.
+  const [flashDecks, setFlashDecks] = React.useState<ContentTreeNode[]>([]);
+  const [videos, setVideos] = React.useState<VideoListItem[]>([]);
+  const [articles, setArticles] = React.useState<ArticleMeta[]>([]);
+  const [activityTick, setActivityTick] = React.useState(0);
   React.useEffect(() => {
     let cancelled = false;
     loadCategoryTree("quiz")
@@ -121,6 +137,36 @@ export function SessionHistoryView() {
       });
     return () => {
       cancelled = true;
+    };
+  }, []);
+
+  // Cross-engine joins — metadata only, no leaf content fetched.
+  React.useEffect(() => {
+    let cancelled = false;
+    loadCategoryTree("flashcard")
+      .then((tree) => {
+        if (!cancelled) setFlashDecks(flattenTree(tree));
+      })
+      .catch(() => {});
+    listAllVideos()
+      .then((list) => {
+        if (!cancelled) setVideos(list);
+      })
+      .catch(() => {});
+    listAllArticles()
+      .then((list) => {
+        if (!cancelled) setArticles(list);
+      })
+      .catch(() => {});
+    const bump = () => setActivityTick((n) => n + 1);
+    window.addEventListener("osler-flashcard-changed", bump);
+    window.addEventListener("osler-article-highlights-changed", bump);
+    window.addEventListener(VIDEO_PROGRESS_EVENT, bump);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("osler-flashcard-changed", bump);
+      window.removeEventListener("osler-article-highlights-changed", bump);
+      window.removeEventListener(VIDEO_PROGRESS_EVENT, bump);
     };
   }, []);
 
@@ -240,6 +286,58 @@ export function SessionHistoryView() {
     }
     return tree;
   }, [packs, sessionsByUid, t]);
+
+  // Recent cross-engine activity (top 5 each, newest first).
+  const recentVideos = React.useMemo(() => {
+    if (videos.length === 0) return [];
+    const byId = new Map(videos.map((v) => [v.id, v]));
+    for (const v of videos) {
+      if (v.rawId && v.rawId !== v.id && !byId.has(v.rawId)) byId.set(v.rawId, v);
+    }
+    return Object.entries(videoProgress.all())
+      .filter(([, e]) => e.t > 0)
+      .map(([id, e]) => ({ video: byId.get(id), at: e.updatedAt }))
+      .filter((x): x is { video: VideoListItem; at: number } => !!x.video)
+      .sort((a, b) => b.at - a.at)
+      .slice(0, 5);
+  }, [videos, activityTick]);
+
+  const recentDecks = React.useMemo(() => {
+    if (flashDecks.length === 0) return [];
+    const uids = flashDecks.map((n) => n.uid).sort((a, b) => b.length - a.length);
+    const byUid = new Map(flashDecks.map((n) => [n.uid, n]));
+    const latest = new Map<string, number>();
+    for (const [key, r] of Object.entries(flashcardReview.getAll())) {
+      if (r.deletedAt) continue;
+      const uid = uids.find((u) => key === u || key.startsWith(`${u}:`));
+      if (!uid) continue;
+      latest.set(uid, Math.max(latest.get(uid) ?? 0, r.lastReviewed ?? 0));
+    }
+    return [...latest.entries()]
+      .filter(([, at]) => at > 0)
+      .map(([uid, at]) => ({ node: byUid.get(uid)!, at }))
+      .sort((a, b) => b.at - a.at)
+      .slice(0, 5);
+  }, [flashDecks, activityTick]);
+
+  const recentArticles = React.useMemo(() => {
+    if (articles.length === 0) return [];
+    return articles
+      .map((a) => {
+        const items = articleHighlights.get(a.file);
+        if (items.length === 0) return null;
+        let at = 0;
+        for (const h of items) {
+          const raw = h.updatedAt ?? h.createdAt;
+          const ts = typeof raw === "number" ? raw : Date.parse(String(raw ?? ""));
+          if (Number.isFinite(ts) && (ts as number) > at) at = ts as number;
+        }
+        return at > 0 ? { article: a, at } : null;
+      })
+      .filter((x): x is { article: ArticleMeta; at: number } => x !== null)
+      .sort((a, b) => b.at - a.at)
+      .slice(0, 5);
+  }, [articles, activityTick]);
 
   // Pack whose sessions sheet is currently open.
   const [previewUid, setPreviewUid] = React.useState<string | null>(null);
@@ -462,6 +560,105 @@ export function SessionHistoryView() {
             />
           )}
         </div>
+
+        {/* Cross-engine activity — videos, flashcard decks, articles */}
+        {(recentVideos.length > 0 || recentDecks.length > 0 || recentArticles.length > 0) && (
+          <div>
+            <SectionHeading icon={History}>{t("qbank.history.otherActivity")}</SectionHeading>
+            <div className="space-y-4">
+              {recentVideos.length > 0 && (
+                <div>
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground mb-2">
+                    {t("qbank.history.recentVideos")}
+                  </p>
+                  <div className="space-y-1.5">
+                    {recentVideos.map(({ video, at }) => (
+                      <button
+                        key={video.id}
+                        type="button"
+                        onClick={() => {
+                          haptic("selection");
+                          router.push(`/videos/?video=${encodeURIComponent(video.id)}`);
+                        }}
+                        className="w-full text-start osler-card--default flex items-center gap-3 hover:border-primary/40 transition-colors"
+                      >
+                        <span className="size-8 rounded-lg bg-primary-soft text-primary flex items-center justify-center shrink-0">
+                          <PlayCircle className="size-4" />
+                        </span>
+                        <span className="flex-1 min-w-0">
+                          <span className="block text-sm font-medium truncate">{video.title}</span>
+                          <span className="block text-[11px] text-muted-foreground tabular-nums">
+                            {new Date(at).toLocaleDateString()}
+                          </span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {recentDecks.length > 0 && (
+                <div>
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground mb-2">
+                    {t("qbank.history.recentDecks")}
+                  </p>
+                  <div className="space-y-1.5">
+                    {recentDecks.map(({ node, at }) => (
+                      <button
+                        key={node.uid}
+                        type="button"
+                        onClick={() => {
+                          haptic("selection");
+                          router.push(`/flashcards/?uid=${encodeURIComponent(node.uid)}`);
+                        }}
+                        className="w-full text-start osler-card--default flex items-center gap-3 hover:border-primary/40 transition-colors"
+                      >
+                        <span className="size-8 rounded-lg bg-primary-soft text-primary flex items-center justify-center shrink-0">
+                          <Layers className="size-4" />
+                        </span>
+                        <span className="flex-1 min-w-0">
+                          <span className="block text-sm font-medium truncate">{node.title}</span>
+                          <span className="block text-[11px] text-muted-foreground tabular-nums">
+                            {new Date(at).toLocaleDateString()}
+                          </span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              {recentArticles.length > 0 && (
+                <div>
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground mb-2">
+                    {t("qbank.history.recentArticles")}
+                  </p>
+                  <div className="space-y-1.5">
+                    {recentArticles.map(({ article, at }) => (
+                      <button
+                        key={article.file}
+                        type="button"
+                        onClick={() => {
+                          haptic("selection");
+                          router.push(`/library/?article=${encodeURIComponent(article.file)}`);
+                        }}
+                        className="w-full text-start osler-card--default flex items-center gap-3 hover:border-primary/40 transition-colors"
+                      >
+                        <span className="size-8 rounded-lg bg-primary-soft text-primary flex items-center justify-center shrink-0">
+                          <BookOpen className="size-4" />
+                        </span>
+                        <span className="flex-1 min-w-0">
+                          <span className="block text-sm font-medium truncate">{article.title}</span>
+                          <span className="block text-[11px] text-muted-foreground tabular-nums">
+                            {new Date(at).toLocaleDateString()}
+                          </span>
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Sheet showing every session for a given pack */}
         <SessionsSheet

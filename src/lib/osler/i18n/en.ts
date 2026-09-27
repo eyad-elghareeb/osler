@@ -709,6 +709,10 @@ export const en = {
     "qbank.history.untitledPack": "Untitled pack",
     "qbank.history.orphanGroup": "Other sessions",
     "qbank.history.orphanGroupDesc": "Sessions whose source pack is no longer on disk.",
+    "qbank.history.otherActivity": "Other activity",
+    "qbank.history.recentVideos": "Recently watched",
+    "qbank.history.recentDecks": "Recently reviewed decks",
+    "qbank.history.recentArticles": "Recently read articles",
 
     /* ── Review / retake ─────────────────────────────────────────────── */
     "qbank.review.title": "Review session",

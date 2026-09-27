@@ -710,6 +710,10 @@ export const ar = {
     "qbank.history.untitledPack": "حزمة بدون عنوان",
     "qbank.history.orphanGroup": "جلسات أخرى",
     "qbank.history.orphanGroupDesc": "جلسات لم يعد الملف المصدر لها موجودًا.",
+    "qbank.history.otherActivity": "نشاط آخر",
+    "qbank.history.recentVideos": "شوهدت مؤخرًا",
+    "qbank.history.recentDecks": "رزم روجعت مؤخرًا",
+    "qbank.history.recentArticles": "مقالات قُرئت مؤخرًا",
 
     /* ── Review / retake ─────────────────────────────────────────────── */
     "qbank.review.title": "مراجعة الجلسة",
