@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { FlaskConical, X } from "lucide-react";
+import { FlaskConical, X, Search } from "lucide-react";
 import { usePlatform } from "@/hooks/use-platform";
 import {
   useResizableSidebar,
@@ -11,15 +11,16 @@ import {
 import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
 import { useI18n } from "./i18n-provider";
 import { MOTION_SPRING } from "@/lib/osler/motion";
+import type { StringKey } from "@/lib/osler/i18n";
 
 type LabCategory = "chem" | "hem" | "abg" | "coag" | "other";
 
-const LAB_TABS: { id: LabCategory; label: string }[] = [
-  { id: "chem", label: "Chemistry" },
-  { id: "hem", label: "Hematology" },
-  { id: "abg", label: "ABG" },
-  { id: "coag", label: "Coagulation" },
-  { id: "other", label: "Other" },
+const LAB_TAB_KEYS: { id: LabCategory; key: StringKey }[] = [
+  { id: "chem", key: "lab.cat.chem" as StringKey },
+  { id: "hem", key: "lab.cat.hem" as StringKey },
+  { id: "abg", key: "lab.cat.abg" as StringKey },
+  { id: "coag", key: "lab.cat.coag" as StringKey },
+  { id: "other", key: "lab.cat.other" as StringKey },
 ];
 
 interface LabItem {
@@ -99,7 +100,7 @@ const LABS_BY_CAT: Record<LabCategory, LabItem[]> = {
 
 export function LabValuesSidebar({ open, onClose }: { open?: boolean; onClose: () => void }) {
   const platform = usePlatform();
-  const { rtl } = useI18n();
+  const { t, rtl } = useI18n();
   const resizable = useResizableSidebar({
     storageKey: "osler-lab-values-width",
     defaultWidth: 384,
@@ -108,7 +109,14 @@ export function LabValuesSidebar({ open, onClose }: { open?: boolean; onClose: (
     disabled: platform.isPhone,
   });
   const [tab, setTab] = React.useState<LabCategory>("chem");
-  const labs = LABS_BY_CAT[tab];
+  const [query, setQuery] = React.useState("");
+  const q = query.trim().toLowerCase();
+  const allLabs = LABS_BY_CAT[tab];
+  const labs = q
+    ? allLabs.filter((lab) =>
+        `${lab.name} ${lab.range} ${lab.note}`.toLowerCase().includes(q),
+      )
+    : allLabs;
 
   // ── Swipe-to-dismiss (mirrors Settings NavigationStack pattern) ──────
   // Only meaningful in overlay mode (when `open` is provided). The hook
@@ -130,33 +138,62 @@ export function LabValuesSidebar({ open, onClose }: { open?: boolean; onClose: (
       <div className="h-[calc(3rem+env(safe-area-inset-top,0px))] px-4 flex items-center justify-between border-b border-border bg-card/60 backdrop-blur-md shrink-0 safe-pt">
         <div className="flex items-center gap-2">
           <FlaskConical className="size-4 text-primary" />
-          <h3 className="text-sm font-semibold text-foreground">Lab Values</h3>
+          <h3 className="text-sm font-semibold text-foreground">{t("lab.title")}</h3>
         </div>
         <button
           onClick={onClose}
           className="osler-icon-btn-sm"
+          aria-label={t("common.close")}
         >
           <X className="size-4" />
         </button>
       </div>
 
-      <div className="flex border-b border-border bg-muted/30 shrink-0 overflow-x-auto">
-        {LAB_TABS.map((t) => (
+      <div className="px-3 pt-2 shrink-0">
+        <div className="flex items-center gap-2 rounded-lg border border-border bg-background px-2.5 h-9">
+          <Search className="size-3.5 text-muted-foreground shrink-0" />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={t("lab.searchPlaceholder")}
+            aria-label={t("lab.searchPlaceholder")}
+            className="flex-1 bg-transparent outline-none text-sm placeholder:text-muted-foreground min-w-0"
+          />
+          {query && (
+            <button
+              type="button"
+              onClick={() => setQuery("")}
+              className="flex size-5 items-center justify-center rounded-full bg-muted text-muted-foreground hover:text-foreground shrink-0 transition-colors"
+              aria-label={t("common.close")}
+            >
+              <X className="size-3" />
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="flex border-b border-border bg-muted/30 shrink-0 overflow-x-auto mt-2">
+        {LAB_TAB_KEYS.map((tb) => (
           <button
-            key={t.id}
-            onClick={() => setTab(t.id)}
+            key={tb.id}
+            onClick={() => setTab(tb.id)}
             className={`px-3 py-2 text-[11px] font-semibold uppercase tracking-wider transition-colors border-b-2 whitespace-nowrap ${
-              tab === t.id
+              tab === tb.id
                 ? "border-primary text-primary bg-card"
                 : "border-transparent text-muted-foreground hover:text-foreground"
             }`}
           >
-            {t.label}
+            {t(tb.key)}
           </button>
         ))}
       </div>
 
       <div className="flex-1 overflow-y-auto osler-scroll p-3">
+        {labs.length === 0 ? (
+          <p className="text-xs text-muted-foreground text-center py-8 px-4">
+            {t("lab.noResults", { query })}
+          </p>
+        ) : (
         <div className="space-y-1.5">
           {labs.map((lab) => (
             <div
@@ -177,6 +214,7 @@ export function LabValuesSidebar({ open, onClose }: { open?: boolean; onClose: (
             </div>
           ))}
         </div>
+        )}
       </div>
     </div>
   );

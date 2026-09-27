@@ -1460,6 +1460,19 @@ export const ar = {
 
     /* Calculator */
     "calculator.title": "آلة حاسبة",
+    "calculator.history": "السجل",
+    "calculator.clearHistory": "مسح السجل",
+    "calculator.emptyHistory": "لا حسابات بعد",
+
+    /* Lab values */
+    "lab.title": "القيم المختبرية",
+    "lab.searchPlaceholder": "ابحث في التحاليل…",
+    "lab.noResults": "لا تحاليل تطابق \"{query}\".",
+    "lab.cat.chem": "كيمياء",
+    "lab.cat.hem": "دم",
+    "lab.cat.abg": "غازات الدم",
+    "lab.cat.coag": "تخثر",
+    "lab.cat.other": "أخرى",
 
     /* Content cache */
     "cache.download": "تنزيل للاستخدام دون اتصال",

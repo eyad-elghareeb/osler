@@ -1465,6 +1465,19 @@ export const en = {
 
     /* Calculator */
     "calculator.title": "Calculator",
+    "calculator.history": "History",
+    "calculator.clearHistory": "Clear history",
+    "calculator.emptyHistory": "No calculations yet",
+
+    /* Lab values */
+    "lab.title": "Lab Values",
+    "lab.searchPlaceholder": "Search labs…",
+    "lab.noResults": "No labs match \"{query}\".",
+    "lab.cat.chem": "Chemistry",
+    "lab.cat.hem": "Hematology",
+    "lab.cat.abg": "ABG",
+    "lab.cat.coag": "Coagulation",
+    "lab.cat.other": "Other",
 
     /* Content cache */
     "cache.download": "Download for offline",

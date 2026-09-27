@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Send, RotateCcw, Stethoscope, Clock, Check, X, ChevronLeft, ChevronRight, Home, Activity, Lightbulb, RefreshCw, Loader2, AlertCircle, AlignLeft, Tag, BarChart3, ArrowRight, ArrowLeft, Folder, Play, Phone, PhoneOff, Maximize2 } from "lucide-react";
+import { Send, RotateCcw, Stethoscope, Clock, Check, X, ChevronLeft, ChevronRight, Home, Activity, Lightbulb, RefreshCw, Loader2, AlertCircle, AlignLeft, Tag, BarChart3, ArrowRight, ArrowLeft, Folder, Play, Phone, PhoneOff, Maximize2, FlaskConical } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { loadCategoryTree, loadContentByUid, flattenTree, collectPackUrls, getCachedCategoryTree } from "@/lib/osler/content";
 import { NavigationStack } from "@/components/osler/navigation-stack";
@@ -27,6 +27,7 @@ import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/wa
 import { MAX_TURNS, WARN_TURNS, EXAM_TIME, STORAGE, MAP_STEPS, formatTime, timerState, diffClass, userTurnCount, sanitizeModelText, isPediatric, normalizeStation, buildPatientSysPrompt, buildDataInterpSysPrompt, ExamResult, getApiKey, hasApiKey, getLiveModel, dataImageUrl, askPatient, askExaminer, scoreInterview, scoreDataInterpExam, TranscriptEntry, OscePhase } from "./osce/gemini";
 import { nodeFromPack, buildAchievements, launchConfetti, getSpeakerName, OsceStreamBubble } from "./osce/session-utils";
 import { DataTablesRenderer, DataImagesRenderer, PrintedMaterialsModal, LiveVoiceOverlay } from "./osce/renderers";
+import { LabValuesSidebar } from "./lazy-tools";
 
 
 /* ── Component Props ───────────────────────────────────────────────── */
@@ -132,6 +133,9 @@ function OsceStudioInner({
   // above the transcript — this keeps the chat zone focused on the
   // conversation. The modal itself offers a shortcut into voice mode.
   const [materialsModalOpen, setMaterialsModalOpen] = React.useState(false);
+  // Lab reference inside the OSCE conversation — data-interp stations read
+  // labs, and previously the panel only existed in QBank.
+  const [labOpen, setLabOpen] = React.useState(false);
   // Real-time 0..1 amplitude refs feeding the voice-mode FluidOrb — updated
   // directly from the audio callbacks (mic RMS while listening, playback
   // RMS while speaking) so the orb visibly moves with the conversation
@@ -1918,6 +1922,22 @@ function OsceStudioInner({
               {formatTime(timerRemaining)}
             </span>
           </div>
+          {/* Lab values — same reference panel as QBank, critical for data-interp */}
+          <button
+            onClick={() => setLabOpen((o) => !o)}
+            className={cn(
+              "h-8 px-3 rounded-lg border flex items-center gap-1.5 text-xs font-semibold transition-all shrink-0",
+              labOpen
+                ? "bg-primary text-primary-foreground border-primary"
+                : "border-border bg-card hover:border-primary/40 text-muted-foreground hover:text-foreground"
+            )}
+            title={t("qbank.session.labValues")}
+            aria-label={t("qbank.session.labValues")}
+            aria-pressed={labOpen}
+          >
+            <FlaskConical className="size-3.5" />
+            <span className="hidden sm:inline">{t("qbank.session.labValues")}</span>
+          </button>
           {/* Voice toggle — primary action */}
           <button
             onClick={toggleVoice}
@@ -2456,6 +2476,8 @@ function OsceStudioInner({
             onOpenVoiceMode={openMaterialsInVoiceMode}
           />
         )}
+
+        <LabValuesSidebar open={labOpen} onClose={() => setLabOpen(false)} />
 
         {/* Reset Modal */}
         <AnimatePresence>
