@@ -96,9 +96,22 @@ export function loadBindings(): Record<string, string> {
     if (!raw) return defaultBindings();
     const parsed = JSON.parse(raw) as Record<string, unknown>;
     const merged = defaultBindings();
+    let migrated = false;
     for (const a of SHORTCUT_ACTIONS) {
       const v = parsed[a.id];
-      if (typeof v === "string") merged[a.id] = v;
+      if (typeof v === "string") {
+        // Repair bindings saved by the old capture input, which stored a
+        // literal "ctrl" the matcher doesn't understand (degraded to bare
+        // key). "mod" is Ctrl on Win/Linux, ⌘ on macOS.
+        const fixed = v.replace(/(^|\s)ctrl\+/g, "$1mod+");
+        if (fixed !== v) migrated = true;
+        merged[a.id] = fixed;
+      }
+    }
+    if (migrated) {
+      try {
+        window.localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+      } catch {}
     }
     return merged;
   } catch {
@@ -248,6 +261,11 @@ export function subscribeShortcuts(listener: ShortcutListener): () => void {
 export interface ShortcutMatchOptions {
   ignoreInputs?: boolean;
   allowRepeat?: boolean;
+  /** Only complete actions in these scopes. Out-of-scope matches are
+   *  ignored WITHOUT preventDefault, so a reader never swallows quiz keys
+   *  (arrows/space matched qbank.prev/next/pause and died there instead of
+   *  scrolling). Omit for the legacy match-everything behavior. */
+  scopes?: ShortcutScope | ShortcutScope[];
 }
 
 export function isTextInput(target: EventTarget | null): boolean {
@@ -303,6 +321,13 @@ export function matchShortcut(
     typingSafe = TYPING_SAFE_ACTIONS;
   }
 
+  // Scope gate — resolved once per keystroke, not per candidate.
+  let scopeSet: Set<string> | null = null;
+  if (options.scopes !== undefined) {
+    const list = Array.isArray(options.scopes) ? options.scopes : [options.scopes];
+    scopeSet = new Set(list);
+  }
+
   const now = Date.now();
   if (seqState && now > seqState.deadline) resetSequence();
 
@@ -327,6 +352,10 @@ export function matchShortcut(
 
   for (const actionId of candidates) {
     if (typingSafe && !typingSafe.has(actionId)) continue;
+    if (scopeSet) {
+      const scope = SHORTCUT_ACTIONS.find((a) => a.id === actionId)?.scope;
+      if (!scope || !scopeSet.has(scope)) continue;
+    }
     const binding = bindings[actionId];
     if (!binding) continue;
     const chords = parseBinding(binding);

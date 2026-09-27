@@ -8,6 +8,7 @@ import {
   matchShortcut,
   clearShortcutSequence,
   type ShortcutMatchOptions,
+  type ShortcutScope,
 } from "@/lib/osler/shortcuts";
 
 export function useShortcutBindings(): Record<string, string> {
@@ -26,6 +27,9 @@ export interface ShortcutHandler {
 
 export interface UseShortcutListenerOptions extends ShortcutMatchOptions {
   enabled?: boolean;
+  /** Narrow dispatch to these scopes — out-of-scope matches are ignored
+   *  without preventDefault (see ShortcutMatchOptions.scopes). */
+  scopes?: ShortcutScope | ShortcutScope[];
 }
 
 export function useShortcutListener(
@@ -37,7 +41,7 @@ export function useShortcutListener(
     handlerRef.current = handler;
   });
 
-  const { enabled = true, ignoreInputs = true, allowRepeat = false } = options;
+  const { enabled = true, ignoreInputs = true, allowRepeat = false, scopes } = options;
 
   React.useEffect(() => {
     if (!enabled) return;
@@ -47,7 +51,7 @@ export function useShortcutListener(
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return;
-      const actionId = matchShortcut(e, currentBindings, { ignoreInputs, allowRepeat });
+      const actionId = matchShortcut(e, currentBindings, { ignoreInputs, allowRepeat, scopes });
       if (actionId) {
         e.preventDefault();
         const h = handlerRef.current;
@@ -60,7 +64,7 @@ export function useShortcutListener(
       window.removeEventListener("keydown", onKeyDown);
       unsub();
     };
-  }, [enabled, ignoreInputs, allowRepeat]);
+  }, [enabled, ignoreInputs, allowRepeat, scopes]);
 }
 
 export function useShortcutSequenceReset(active: boolean): void {

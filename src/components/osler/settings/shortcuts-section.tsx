@@ -183,8 +183,9 @@ function KeyCaptureInput({
     if (e.key === "Backspace") { onChange(""); setCapturing(false); return; }
 
     const parts: string[] = [];
-    if (e.metaKey) parts.push("mod");
-    else if (e.ctrlKey) parts.push("ctrl");
+    // The matcher only understands "mod" (Ctrl on Win/Linux, ⌘ on macOS) —
+    // storing a literal "ctrl" degrades to a bare key (see chordMatches).
+    if (e.metaKey || e.ctrlKey) parts.push("mod");
     if (e.altKey) parts.push("alt");
     if (e.shiftKey && !["Shift", "Control", "Alt", "Meta"].includes(e.key)) parts.push("shift");
     const key = e.key;

@@ -1565,7 +1565,7 @@ function VideoPlayerView({
           break;
       }
     },
-    { ignoreInputs: true },
+    { ignoreInputs: true, scopes: "videos" },
   );
 
   return (

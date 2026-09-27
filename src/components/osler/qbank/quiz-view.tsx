@@ -1234,6 +1234,7 @@ export function QuizView({
         if (actionId === "qbank.prev") { e.preventDefault(); goPrev(); }
         else if (actionId === "qbank.next") { e.preventDefault(); goNext(); }
         else if (actionId === "qbank.shortcutsHelp") { e.preventDefault(); setShowShortcuts((s) => !s); }
+        else if (actionId === "qbank.goHome") { e.preventDefault(); onExitRequest(); }
         return;
       }
       // A paused session is a modal state — the overlay owns the screen, so
@@ -1274,6 +1275,13 @@ export function QuizView({
         case "qbank.notes": e.preventDefault(); onToggleNotes(); break;
         case "qbank.notesNew": e.preventDefault(); onNewNote(); break;
         case "qbank.quizSettings": e.preventDefault(); onToggleQuizSettings(); break;
+        case "qbank.calculator": e.preventDefault(); onToggleCalculator(); break;
+        case "qbank.labValues": e.preventDefault(); onToggleLabValues(); break;
+        case "qbank.retry":
+          if (!isExamMode && submitted) { e.preventDefault(); onRetry(); }
+          break;
+        case "qbank.endTest": e.preventDefault(); onFinish(); break;
+        case "qbank.goHome": e.preventDefault(); onExitRequest(); break;
         case "qbank.shortcutsHelp": e.preventDefault(); setShowShortcuts((s) => !s); break;
         case "qbank.answer1": case "qbank.answer2": case "qbank.answer3":
         case "qbank.answer4": case "qbank.answer5": {
@@ -1288,7 +1296,7 @@ export function QuizView({
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [q, isMCQ, submitted, selected, isExamMode, isPausedOrLocked, togglePause, onToggleFlag, goPrev, goNext, onSelect, onSubmit, onToggleAiAssistant, onToggleNotes, onNewNote, onToggleQuizSettings, setTool, readonly, bindings]);
+  }, [q, isMCQ, submitted, selected, isExamMode, isPausedOrLocked, togglePause, onToggleFlag, goPrev, goNext, onSelect, onSubmit, onToggleAiAssistant, onToggleNotes, onNewNote, onToggleQuizSettings, onToggleCalculator, onToggleLabValues, onRetry, onFinish, onExitRequest, setTool, readonly, bindings]);
 
   const currentHighlights = session.highlights?.[session.current] ?? [];
   const strikethroughs = session.strikethroughs[session.current] ?? [];
@@ -2146,6 +2154,12 @@ export function QuizView({
                   ["qbank.notes", null, null, "qbank.session.shortcut.notes"],
                   ["qbank.notesNew", null, null, "qbank.session.shortcut.notesNew"],
                   ["qbank.quizSettings", null, null, "qbank.session.shortcut.settings"],
+                  ["qbank.calculator", null, null, "qbank.session.shortcut.calculator"],
+                  ["qbank.labValues", null, null, "qbank.session.shortcut.labValues"],
+                  ["qbank.retry", null, null, "qbank.session.shortcut.retry"],
+                  ["qbank.pause", null, null, "qbank.session.shortcut.pause"],
+                  ["qbank.endTest", null, null, "qbank.session.shortcut.endTest"],
+                  ["qbank.goHome", null, null, "qbank.session.shortcut.goHome"],
                   ["qbank.shortcutsHelp", null, null, "qbank.session.shortcut.help"],
                 ] as [string, string | null, string | null, StringKey][]).map(
                   ([first, second, third, descKey]) => (

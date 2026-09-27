@@ -227,7 +227,7 @@ export function Library({ initialArticleId, onNavigateBack: propOnNavigateBack }
       haptic("selection");
       setNotesOpen((o) => !o);
     }
-  });
+  }, { scopes: "reader" });
 
   const hlCtrl = useArticleHighlighter({
     source: "library",
