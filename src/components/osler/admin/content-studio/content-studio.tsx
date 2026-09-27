@@ -28,7 +28,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { AlertCircle, RefreshCw, Loader2 } from "lucide-react";
+import { AlertCircle, RefreshCw, Loader2, FolderInput, Copy, UploadCloud, Trash2, X } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import {
@@ -757,6 +757,29 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
       });
   }, [bulkDanger, bulkNodes, actions, selectedNodes]);
 
+  // ── Selection bulk-action bar ─────────────────────────────────────────
+  // Multi-select previously only drove the status-bar count. The floating
+  // bar below turns it into real bulk operations reusing the same actions
+  // as the context menu / detail panel, so large-pack management doesn't
+  // require opening items one by one.
+  const [bulkBusy, setBulkBusy] = React.useState(false);
+  const stagedSelectedCount = React.useMemo(
+    () => selectedNodes.flatMap(collectStagedKeys).length,
+    [selectedNodes],
+  );
+  const bulkDuplicate = React.useCallback(async () => {
+    if (selectedNodes.length === 0 || bulkBusy) return;
+    haptic("light");
+    setBulkBusy(true);
+    try {
+      for (const node of selectedNodes) {
+        await actions.duplicate(node);
+      }
+    } finally {
+      setBulkBusy(false);
+    }
+  }, [selectedNodes, actions, bulkBusy]);
+
   // ── Render: R2 not configured ─────────────────────────────────────────
   if (r2Missing && unifiedTree.length === 0) {
     return (
@@ -892,6 +915,80 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
                   contextActions={contextActions}
                 />
             </div>
+
+            {/* Selection bulk-action bar — floats above the status bar while
+                anything is selected. Same actions as the context menu so
+                behavior can't drift between the two surfaces. */}
+            {selectedIds.size > 0 && (
+              <div className="shrink-0 border-t border-border bg-card/95 px-2 sm:px-3 py-1.5">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className="text-xs font-medium text-primary tabular-nums me-1">
+                    {t("admin.studio.statusBar.selected", { n: String(selectedIds.size) })}
+                  </span>
+                  {capabilities.manageUsers && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-xs"
+                      disabled={bulkBusy}
+                      onClick={() => { haptic("selection"); actions.openMoveDialog(selectedNodes); }}
+                    >
+                      <FolderInput className="me-1 size-3" />
+                      {t("admin.studio.context.move")}
+                    </Button>
+                  )}
+                  {capabilities.manageUsers && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-xs"
+                      disabled={bulkBusy}
+                      onClick={() => void bulkDuplicate()}
+                    >
+                      {bulkBusy ? (
+                        <Loader2 className="me-1 size-3 animate-spin" />
+                      ) : (
+                        <Copy className="me-1 size-3" />
+                      )}
+                      {t("admin.studio.duplicate")}
+                    </Button>
+                  )}
+                  {capabilities.manageUsers && stagedSelectedCount > 0 && (
+                    <Button
+                      size="sm"
+                      className="h-7 text-xs bg-success-soft text-success border border-success/30 hover:bg-success-soft/70"
+                      disabled={bulkBusy || actions.publishingStaged}
+                      onClick={() => { haptic("light"); void actions.publishStaged(selectedNodes); }}
+                    >
+                      <UploadCloud className="me-1 size-3" />
+                      {t("admin.studio.publishStaged")}
+                    </Button>
+                  )}
+                  {capabilities.manageUsers && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-7 text-xs text-destructive border-destructive/30 hover:bg-destructive-soft hover:text-destructive"
+                      disabled={bulkBusy}
+                      onClick={() => { haptic("warning"); actions.openDeleteDialog(selectedNodes); }}
+                    >
+                      <Trash2 className="me-1 size-3" />
+                      {t("admin.studio.batchDelete")}
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 text-xs text-muted-foreground"
+                    onClick={() => { haptic("selection"); setSelectedIds(new Set()); }}
+                    aria-label={t("admin.studio.clearSelection")}
+                  >
+                    <X className="me-1 size-3" />
+                    {t("admin.studio.clearSelection")}
+                  </Button>
+                </div>
+              </div>
+            )}
 
             {/* Status bar */}
             <div className="flex shrink-0 items-center gap-2 border-t border-border bg-card px-2 sm:px-3 py-1.5 text-xs text-muted-foreground">
