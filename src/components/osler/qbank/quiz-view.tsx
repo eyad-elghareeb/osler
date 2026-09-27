@@ -160,6 +160,7 @@ function QBankTimer({ session, onExpire }: { session: SessionData; onExpire: () 
   const display = timed ? remaining : Math.floor((now - session.startedAt - (session.pausedMs ?? 0)) / 1000);
   const warnSec = quizSettingsStore.getSync().timerWarnSec ?? 300;
   const danger = timed && remaining < warnSec;
+
   const label = timed ? t("qbank.session.timeRemaining") : t("qbank.session.elapsed");
 
   return (
@@ -320,6 +321,15 @@ export function QuizView({
   const [mobileTutorTab, setMobileTutorTab] = React.useState<"question" | "answer">("question");
   const [showShortcuts, setShowShortcuts] = React.useState(false);
   const bindings = useShortcutBindings();
+
+  /** "Calculator (Ctrl+B)" — a disabled binding adds nothing to the label. */
+  const withKey = React.useCallback(
+    (label: string, actionId: string) => {
+      const b = bindings[actionId] ?? "";
+      return b.trim() ? `${label} (${describeBinding(b)})` : label;
+    },
+    [bindings],
+  );
 
   // Auto-attached report context: pack identity, question id, a plain-text
   // stem excerpt for the summary line, and the FULL question (same shape the
@@ -1845,10 +1855,12 @@ export function QuizView({
             {!readonly && (
               <>
                 <div className="flex items-center gap-1" data-walkthrough="qbank-tools">
-                  <ToolButton onClick={onToggleCalculator} icon={CalcIcon} active={calculatorOpen} title={t("qbank.session.calculator")} />
-                  <ToolButton onClick={onToggleLabValues} icon={FlaskConical} active={labValuesOpen} title={t("qbank.session.labValues")} />
+                  {/* Tooltips carry the live key, so the binding is visible
+                      where the tool is used instead of only in a help modal. */}
+                  <ToolButton onClick={onToggleCalculator} icon={CalcIcon} active={calculatorOpen} title={withKey(t("qbank.session.calculator"), bindings["qbank.calculator"])} />
+                  <ToolButton onClick={onToggleLabValues} icon={FlaskConical} active={labValuesOpen} title={withKey(t("qbank.session.labValues"), bindings["qbank.labValues"])} />
                   {!isExamMode && (
-                    <ToolButton onClick={onToggleAiAssistant} icon={Sparkles} active={aiAssistantOpen} title={t("qbank.session.aiAssistant")} />
+                    <ToolButton onClick={onToggleAiAssistant} icon={Sparkles} active={aiAssistantOpen} title={withKey(t("qbank.session.aiAssistant"), bindings["qbank.aiAssistant"])} />
                   )}
                   {!isPhone && !isExamMode && (
                     <Popover open={articleSearchOpen} onOpenChange={setArticleSearchOpen}>
@@ -1914,7 +1926,7 @@ export function QuizView({
                   </Button>
                 )}
                 {submitted && session.mode === "tutor" && (
-                  <Button variant="outline" size="sm" onClick={onRetry} className="h-9 rounded-lg" title={t("qbank.session.retryQuestion")}>
+                  <Button variant="outline" size="sm" onClick={onRetry} className="h-9 rounded-lg" title={withKey(t("qbank.session.retryQuestion"), "qbank.retry")}>
                     <RotateCcw className="size-4 me-1" />
                     <span className="hidden sm:inline">{t("qbank.session.retry")}</span>
                   </Button>
@@ -1926,6 +1938,7 @@ export function QuizView({
               size="sm" onClick={goNext} data-walkthrough="qbank-next"
               className="h-9 rounded-lg"
               variant={readonly ? "default" : isLast ? "destructive" : "default"}
+              title={isLast && !readonly ? withKey(t("qbank.session.endTest"), "qbank.endTest") : undefined}
             >
               {readonly ? (
                 <>{isLast ? t("qbank.review.exit") : t("common.next")} <ChevronRight className="size-4 ms-1" /></>
