@@ -287,6 +287,11 @@ export const en = {
     "dash.timeAgo.hours": "{n}h ago",
     "dash.timeAgo.days": "{n}d ago",
 
+    "dash.empty.title": "Start your first session",
+    "dash.empty.subtitle": "Pick a question bank to practice, or browse the library for guided reading. Your recent activity will show up here.",
+    "dash.empty.qbank": "Start QBank",
+    "dash.empty.library": "Browse Library",
+
     "dash.resumeSession": "Resume Session",
     "dash.sessionProgress": "Question {n} of {total}",
     "dash.resumePrompt": "You have an unfinished session. Would you like to resume or dismiss it?",
@@ -1727,6 +1732,9 @@ export const en = {
     "search.group.settings": "Settings",
     "search.group.navigation": "Go to",
     "search.empty": "Start typing to search across the whole site.",
+    "search.recent": "Recent",
+    "search.clear": "Clear",
+    "search.browse": "Browse by type",
     "search.noResults": "No results for \"{query}\".",
     "search.searching": "Searching…",
     "search.countResults": "{n} result(s)",

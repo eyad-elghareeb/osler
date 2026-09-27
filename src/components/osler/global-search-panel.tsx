@@ -87,6 +87,41 @@ export function GlobalSearchPanel({
   const inputRef = React.useRef<HTMLInputElement | null>(null);
   const listRef = React.useRef<HTMLDivElement | null>(null);
   const [activeIdx, setActiveIdx] = React.useState(0);
+  // Recent picks — local-only, max 5. Gives the desktop popover something
+  // useful before the first keystroke (previously hint text only).
+  const [recent, setRecent] = React.useState<SearchResult[]>([]);
+  React.useEffect(() => {
+    try {
+      const raw = localStorage.getItem("osler-search-recent");
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) setRecent(parsed.slice(0, 5));
+      }
+    } catch {}
+  }, []);
+
+  const persistRecent = React.useCallback((item: SearchResult) => {
+    setRecent((prev) => {
+      const next = [item, ...prev.filter((r) => r.id !== item.id)].slice(0, 5);
+      try {
+        localStorage.setItem("osler-search-recent", JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  const handleSelect = React.useCallback((r: SearchResult) => {
+    haptic("selection");
+    persistRecent(r);
+    onSelect(r);
+  }, [onSelect, persistRecent]);
+
+  const clearRecent = React.useCallback(() => {
+    setRecent([]);
+    try {
+      localStorage.removeItem("osler-search-recent");
+    } catch {}
+  }, []);
 
   // Lazy-load the search index on first mount.
   React.useEffect(() => {
@@ -153,10 +188,9 @@ export function GlobalSearchPanel({
       setActiveIdx((i) => Math.max(i - 1, 0));
     } else if (e.key === "Enter") {
       e.preventDefault();
-      const r = flat[activeIdx];
+      const r = flat[activeIdx] ?? (recent.length > 0 && !query ? recent[Math.min(activeIdx, recent.length - 1)] : undefined);
       if (r) {
-        haptic("selection");
-        onSelect(r);
+        handleSelect(r);
       }
     }
   };
@@ -241,13 +275,68 @@ export function GlobalSearchPanel({
             ))}
           </div>
         ) : !query ? (
-          /* Empty-state — on mobile, show quick-access category chips
-             instead of just "start typing" so the sheet is useful on
-             first open even without a query. */
-          <div className="px-2 py-4">
-            <p className="text-xs text-muted-foreground px-2 mb-3">{t("search.globalHint")}</p>
-            {isSheet && (
-              <div className="grid grid-cols-2 gap-2">
+          /* Empty state — quick-access category chips on every form factor
+             (previously mobile-sheet only) plus recent picks, so the panel
+             is useful on first open even without a query. */
+          <div className="px-2 py-4 space-y-4">
+            <p className="text-xs text-muted-foreground px-2">{t("search.globalHint")}</p>
+            {recent.length > 0 && (
+              <div>
+                <div className="flex items-center justify-between px-2 mb-2">
+                  <span className="text-[11px] uppercase tracking-wider text-muted-foreground font-medium">
+                    {t("search.recent")}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={clearRecent}
+                    className="text-[11px] text-muted-foreground hover:text-foreground transition-colors"
+                  >
+                    {t("search.clear")}
+                  </button>
+                </div>
+                <div className="space-y-0.5">
+                  {recent.map((r, i) => {
+                    const Icon = KIND_ICON[r.kind] ?? SearchIcon;
+                    return (
+                      <button
+                        key={r.id}
+                        data-idx={i}
+                        onClick={() => handleSelect(r)}
+                        onMouseEnter={() => {
+                          keyNavRef.current = false;
+                          setActiveIdx(i);
+                        }}
+                        className={cn(
+                          "w-full text-start px-2 rounded-lg transition-colors flex items-center gap-3",
+                          isSheet ? "py-2.5" : "py-2",
+                          i === activeIdx ? "bg-primary/10 text-foreground" : "hover:bg-muted/60",
+                        )}
+                      >
+                        <span className={cn(
+                          "rounded-lg bg-muted/60 flex items-center justify-center shrink-0",
+                          isSheet ? "size-8" : "size-7",
+                        )}>
+                          <Icon className={cn("text-muted-foreground", isSheet ? "size-4" : "size-3.5")} />
+                        </span>
+                        <div className="flex-1 min-w-0">
+                          <div className="text-sm font-medium truncate">{localiseResultTitle(r, t, lang)}</div>
+                          {(r.subtitle || r.meta) && (
+                            <div className="text-xs text-muted-foreground truncate">
+                              {[r.subtitle, r.meta].filter(Boolean).join(" · ")}
+                            </div>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+            <div>
+              <div className="text-[11px] uppercase tracking-wider text-muted-foreground font-medium px-2 mb-2">
+                {t("search.browse")}
+              </div>
+              <div className={cn("grid gap-2", isSheet ? "grid-cols-2" : "grid-cols-2")}>
                 {([
                   { kind: "qbank", icon: ListChecks, label: t("nav.qbank") },
                   { kind: "article", icon: BookOpen, label: t("nav.library") },
@@ -259,7 +348,7 @@ export function GlobalSearchPanel({
                     <button
                       key={cat.kind}
                       type="button"
-                      onClick={() => setQuery(cat.label)}
+                      onClick={() => { haptic("selection"); setQuery(cat.label); }}
                       className="flex items-center gap-2.5 px-3 py-3 rounded-xl border border-border bg-card hover:border-primary/40 hover:bg-primary/5 transition-colors text-sm font-medium"
                     >
                       <span className="size-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
@@ -270,7 +359,7 @@ export function GlobalSearchPanel({
                   );
                 })}
               </div>
-            )}
+            </div>
           </div>
         ) : flat.length === 0 ? (
           <div className="px-3 py-8 text-center text-sm text-muted-foreground">
@@ -305,8 +394,7 @@ export function GlobalSearchPanel({
                             key={r.id}
                             data-idx={idx}
                             onClick={() => {
-                              haptic("selection");
-                              onSelect(r);
+                              handleSelect(r);
                             }}
                             onMouseEnter={() => {
                               keyNavRef.current = false;

@@ -536,7 +536,53 @@ export function Dashboard({
             onOpenArticle={onOpenArticle}
             onOpenVideo={(id) => navigate("videos", { video: id })}
           />
-        ) : null}
+        ) : (
+          <motion.div
+            data-walkthrough="dash-continue"
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ ...MOTION_TRANSITION.slow, delay: 0.05 }}
+            className="osler-surface-hero mb-6 p-5 md:p-6"
+          >
+            <div className="flex items-start justify-between gap-4 flex-wrap">
+              <div className="flex-1 min-w-0">
+                <span className="text-[11px] uppercase tracking-wider text-muted-foreground font-medium flex items-center gap-1.5">
+                  <Sparkles className="size-3" />
+                  {t("dash.continueLearning")}
+                </span>
+                <h2 className="text-lg md:text-xl font-semibold mt-1 mb-1">
+                  {t("dash.empty.title")}
+                </h2>
+                <p className="text-xs text-muted-foreground mb-3 line-clamp-2" dir="auto">
+                  {t("dash.empty.subtitle")}
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                <Button
+                  size="lg"
+                  variant="outline"
+                  onClick={() => {
+                    haptic("selection");
+                    onViewChange("library");
+                  }}
+                >
+                  <BookOpen className="size-4" />
+                  {t("dash.empty.library")}
+                </Button>
+                <Button
+                  size="lg"
+                  onClick={() => {
+                    haptic("selection");
+                    onViewChange("qbank");
+                  }}
+                >
+                  {t("dash.empty.qbank")}
+                  <ArrowRight className={cn("size-4", rtl && "rtl-flip-x")} />
+                </Button>
+              </div>
+            </div>
+          </motion.div>
+        )}
 
         {/* Stat cards */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6" data-walkthrough="dash-stats">

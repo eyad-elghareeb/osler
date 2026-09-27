@@ -288,6 +288,11 @@ export const ar = {
     "dash.timeAgo.hours": "قبل {n} س",
     "dash.timeAgo.days": "قبل {n} ي",
 
+    "dash.empty.title": "ابدأ جلستك الأولى",
+    "dash.empty.subtitle": "اختر بنك أسئلة للتدريب، أو تصفّح المكتبة للقراءة الموجّهة. سيظهر نشاطك الأخير هنا.",
+    "dash.empty.qbank": "ابدأ بنك الأسئلة",
+    "dash.empty.library": "تصفّح المكتبة",
+
     "dash.resumeSession": "استئناف الجلسة",
     "dash.sessionProgress": "السؤال {n} من {total}",
     "dash.resumePrompt": "لديك جلسة غير مكتملة. هل تريد استئنافها أم تجاهلها؟",
@@ -1722,6 +1727,9 @@ export const ar = {
     "search.group.settings": "الإعدادات",
     "search.group.navigation": "انتقل إلى",
     "search.empty": "ابدأ الكتابة للبحث عبر الموقع بالكامل.",
+    "search.recent": "الأخيرة",
+    "search.clear": "مسح",
+    "search.browse": "تصفّح حسب النوع",
     "search.noResults": "لا نتائج لـ \"{query}\".",
     "search.searching": "جارٍ البحث…",
     "search.countResults": "{n} نتيجة",
