@@ -20,6 +20,8 @@ import * as React from "react";
 import { useOslerTheme } from "@/components/osler/theme-provider";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { setAnimationsEnabled } from "@/lib/osler/motion";
+import { haptic } from "@/lib/osler/native";
+import { toast } from "@/hooks/use-toast";
 
 export type AdminLanding = "dashboard" | "content" | "review" | "audit";
 
@@ -88,7 +90,8 @@ interface AdminSettingsContextValue {
   setLanguage: (lang: "en" | "ar") => void;
   /** Toggle dark/light — delegates to OslerThemeProvider. */
   toggleTheme: () => void;
-  update: <K extends keyof AdminSettings>(key: K, value: AdminSettings[K]) => void;
+  /** Persist one preference. Pass `label` to confirm the change with a toast. */
+  update: <K extends keyof AdminSettings>(key: K, value: AdminSettings[K], label?: string) => void;
   reset: () => void;
 }
 
@@ -98,7 +101,7 @@ export function AdminSettingsProvider({ children }: { children: React.ReactNode 
   const [settings, setSettings] = React.useState<AdminSettings>(DEFAULT_SETTINGS);
   const [hydrated, setHydrated] = React.useState(false);
   const { isDark, toggleTheme: mainToggleTheme } = useOslerTheme();
-  const { lang, setLang } = useI18n();
+  const { lang, setLang, t } = useI18n();
 
   // Hydrate from localStorage on mount.
   React.useEffect(() => {
@@ -119,15 +122,21 @@ export function AdminSettingsProvider({ children }: { children: React.ReactNode 
     setAnimationsEnabled(!settings.reducedMotion);
   }, [settings.reducedMotion, hydrated]);
 
+  // Behavior toggles used to persist with no feedback at all, so a change
+  // that looked inert (or a mistap) left no trace. Callers that have a
+  // human label for the field pass one and the change is confirmed; the
+  // sidebar-collapse caller passes none because it is self-evident.
   const update = React.useCallback(
-    <K extends keyof AdminSettings>(key: K, value: AdminSettings[K]) => {
+    <K extends keyof AdminSettings>(key: K, value: AdminSettings[K], label?: string) => {
       setSettings((prev) => {
         const next = { ...prev, [key]: value };
         saveSettings(next);
         return next;
       });
+      haptic("light");
+      if (label) toast({ title: t("admin.settings.savedToast", { name: label }) });
     },
-    [],
+    [t],
   );
 
   const setLanguage = React.useCallback(

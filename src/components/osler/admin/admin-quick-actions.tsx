@@ -7,6 +7,9 @@ import {
   BarChart3,
   ClipboardList,
   FileText,
+  LifeBuoy,
+  Mail,
+  Megaphone,
   ScrollText,
   Settings as SettingsIcon,
   Users,
@@ -33,13 +36,19 @@ interface QuickActionDef {
   descKey: string;
 }
 
+// The three operations sections (tickets, announcements, email) are where an
+// admin's day actually goes, and they were only reachable from the sidebar —
+// a phone admin saw no sign of them at all.
 const ACTIONS: QuickActionDef[] = [
-  { href: "/admin/content",   icon: FileText,       titleKey: "admin.nav.content",   descKey: "admin.dashboard.shortcut.content" },
-  { href: "/admin/review",    icon: ClipboardList,  titleKey: "admin.nav.review",    descKey: "admin.dashboard.shortcut.review" },
-  { href: "/admin/users",     icon: Users,          titleKey: "admin.nav.users",     descKey: "admin.dashboard.shortcut.users" },
-  { href: "/admin/analytics", icon: BarChart3,      titleKey: "admin.nav.analytics", descKey: "admin.dashboard.shortcut.analytics" },
-  { href: "/admin/audit",     icon: ScrollText,     titleKey: "admin.nav.audit",     descKey: "admin.dashboard.shortcut.audit" },
-  { href: "/admin/settings",  icon: SettingsIcon,   titleKey: "admin.settings.title", descKey: "admin.dashboard.shortcut.settings" },
+  { href: "/admin/content",    icon: FileText,      titleKey: "admin.nav.content",     descKey: "admin.dashboard.shortcut.content" },
+  { href: "/admin/review",     icon: ClipboardList, titleKey: "admin.nav.review",      descKey: "admin.dashboard.shortcut.review" },
+  { href: "/admin/tickets",    icon: LifeBuoy,      titleKey: "admin.nav.tickets",     descKey: "admin.dashboard.shortcut.tickets" },
+  { href: "/admin/notifications", icon: Megaphone,  titleKey: "admin.nav.notifications", descKey: "admin.dashboard.shortcut.notifications" },
+  { href: "/admin/users",      icon: Users,         titleKey: "admin.nav.users",       descKey: "admin.dashboard.shortcut.users" },
+  { href: "/admin/email",      icon: Mail,          titleKey: "admin.nav.email",       descKey: "admin.dashboard.shortcut.email" },
+  { href: "/admin/analytics",  icon: BarChart3,     titleKey: "admin.nav.analytics",   descKey: "admin.dashboard.shortcut.analytics" },
+  { href: "/admin/audit",      icon: ScrollText,    titleKey: "admin.nav.audit",       descKey: "admin.dashboard.shortcut.audit" },
+  { href: "/admin/settings",   icon: SettingsIcon,  titleKey: "admin.settings.title",  descKey: "admin.dashboard.shortcut.settings" },
 ];
 
 export function AdminQuickActions() {

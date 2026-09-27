@@ -1998,6 +1998,9 @@ export const en = {
     "admin.dashboard.shortcut.analytics": "Traffic, vitals, errors, engagement",
     "admin.dashboard.shortcut.audit": "Timestamped admin actions",
     "admin.dashboard.shortcut.settings": "Cloud, appearance, preferences",
+    "admin.dashboard.shortcut.tickets": "Triage student support tickets",
+    "admin.dashboard.shortcut.notifications": "Broadcast announcements to students",
+    "admin.dashboard.shortcut.email": "Email provider, delivery log, test send",
 
     "admin.stats.users": "Total Users",
     "admin.stats.sessions": "Active Sessions",
@@ -2185,6 +2188,7 @@ export const en = {
     "admin.search.hint": "Type to jump to any section.",
     "admin.search.noResults": "No matching sections.",
     "admin.search.noUsers": "No users found.",
+    "admin.search.shortcut": "Search admin (pages and users) — press {key}",
     "admin.audit.subtitle": "Immutable trail of every administrative action.",
     "admin.audit.filterBy": "Filter by action",
     "admin.audit.total": "{n} entries",
@@ -2328,6 +2332,7 @@ export const en = {
     "admin.settings.behavior.advanced": "Show advanced metadata",
     "admin.settings.behavior.advancedDesc": "Reveal extra fields (R2 key, internal ids, audit timestamps) in editors.",
     "admin.settings.behavior.pageSize": "Default page size",
+    "admin.settings.savedToast": "{name} updated",
     "admin.settings.behavior.landing": "Default landing page",
 
     "admin.settings.danger.reset": "Reset to defaults",

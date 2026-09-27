@@ -1993,6 +1993,9 @@ export const ar = {
     "admin.dashboard.shortcut.analytics": "الزيارات والأداء والأخطاء والتفاعل",
     "admin.dashboard.shortcut.audit": "الإجراءات الإدارية بطابع زمني",
     "admin.dashboard.shortcut.settings": "السحابة والمظهر والتفضيلات",
+    "admin.dashboard.shortcut.tickets": "فرز تذاكر دعم الطلاب",
+    "admin.dashboard.shortcut.notifications": "بث الإعلانات للطلاب",
+    "admin.dashboard.shortcut.email": "مزوّد البريد وسجل التسليم واختبار الإرسال",
 
     "admin.stats.users": "إجمالي المستخدمين",
     "admin.stats.sessions": "الجلسات النشطة",
@@ -2180,6 +2183,7 @@ export const ar = {
     "admin.search.hint": "اكتب للانتقال إلى أي قسم.",
     "admin.search.noResults": "لا أقسام مطابقة.",
     "admin.search.noUsers": "لا مستخدمون.",
+    "admin.search.shortcut": "ابحث في الإدارة (الصفحات والمستخدمون) — اضغط {key}",
     "admin.audit.subtitle": "سجل دائم لكل إجراء إداري.",
     "admin.audit.filterBy": "تصفية حسب الإجراء",
     "admin.audit.total": "{n} إدخالات",
@@ -2323,6 +2327,7 @@ export const ar = {
     "admin.settings.behavior.advanced": "إظهار الحقول المتقدمة",
     "admin.settings.behavior.advancedDesc": "كشف حقول إضافية (مفتاح R2، المعرّفات الداخلية، طوابع التدقيق) في المحررات.",
     "admin.settings.behavior.pageSize": "حجم الصفحة الافتراضي",
+    "admin.settings.savedToast": "تم تحديث {name}",
     "admin.settings.behavior.landing": "صفحة الهبوط الافتراضية",
 
     "admin.settings.danger.reset": "إعادة التعيين للافتراضي",

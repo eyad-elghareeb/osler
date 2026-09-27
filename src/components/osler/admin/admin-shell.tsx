@@ -50,6 +50,8 @@ import {
 } from "@/components/osler/admin/admin-settings-context";
 import { adminApi, type AdminIdentity } from "@/components/osler/admin/admin-api";
 import { AdminCommandPalette } from "@/components/osler/admin/admin-command-palette";
+import { describeBinding } from "@/lib/osler/shortcuts";
+import { useShortcutBindings } from "@/hooks/use-shortcuts";
 
 interface AdminShellProps {
   children: React.ReactNode;
@@ -85,6 +87,7 @@ export function AdminShell({ children }: AdminShellProps) {
 
 function AdminShellInner({ children }: AdminShellProps) {
   const { t, rtl } = useI18n();
+  const bindings = useShortcutBindings();
   const router = useRouter();
   const pathname = usePathname();
   const { settings, update, theme, toggleTheme } = useAdminSettings();
@@ -357,7 +360,8 @@ function AdminShellInner({ children }: AdminShellProps) {
           {/* Spacer */}
           <div className="flex-1" />
 
-          {/* Global admin search */}
+          {/* Global admin search. The label names the shortcut so the
+              keybinding is discoverable from the only control that opens it. */}
           <Button
             type="button"
             variant="ghost"
@@ -366,8 +370,8 @@ function AdminShellInner({ children }: AdminShellProps) {
               haptic("selection");
               setPaletteOpen(true);
             }}
-            aria-label={t("admin.search.title")}
-            title={t("admin.search.title")}
+            aria-label={t("admin.search.shortcut", { key: describeBinding(bindings["admin.palette"] ?? "") })}
+            title={t("admin.search.shortcut", { key: describeBinding(bindings["admin.palette"] ?? "") })}
             className="shrink-0 hover:bg-muted/60 hover:text-foreground"
           >
             <Search className="size-4" />

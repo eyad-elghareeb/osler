@@ -24,7 +24,8 @@ import { haptic } from "@/lib/osler/native";
 import { useAdminIdentity } from "@/components/osler/admin/admin-context";
 import { APP_VERSION } from "@/lib/osler/version";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
-import { OslerCard, PageHeader } from "@/components/osler/ui-primitives";
+import { OslerCard } from "@/components/osler/ui-primitives";
+import { AdminPageFrame } from "@/components/osler/admin/admin-page-frame";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
@@ -197,16 +198,12 @@ export default function AdminSettingsPage() {
   // ── Desktop: sidebar + content pane ───────────────────────────────
   return (
     <AdminRouteGuard>
-      <div className="osler-page osler-has-scroll">
-        <div className="osler-page__inner--wide">
-          <PageHeader
-            inline
-            inlineIcon={SettingsIcon}
-            title={t("admin.settings.title")}
-            subtitle={t("admin.settings.subtitle")}
-          />
-
-          <div className="grid grid-cols-1 md:grid-cols-[220px_1fr] lg:grid-cols-[260px_1fr] gap-6 mt-6">
+      <AdminPageFrame
+        inlineIcon={SettingsIcon}
+        title={t("admin.settings.title")}
+        subtitle={t("admin.settings.subtitle")}
+      >
+        <div className="grid grid-cols-1 md:grid-cols-[220px_1fr] lg:grid-cols-[260px_1fr] gap-6 mt-6">
             <aside className="md:sticky md:top-0 md:self-start">
               <div className="osler-section-heading">{t("admin.settings.sidebarTitle")}</div>
               <nav className="space-y-0.5">
@@ -249,8 +246,7 @@ export default function AdminSettingsPage() {
               </motion.div>
             </div>
           </div>
-        </div>
-      </div>
+      </AdminPageFrame>
     </AdminRouteGuard>
   );
 }
@@ -275,19 +271,19 @@ function BehaviorSettingsSection() {
           label={t("admin.settings.behavior.reducedMotion")}
           desc={t("admin.settings.behavior.reducedMotionDesc")}
           checked={settings.reducedMotion}
-          onChange={(v) => update("reducedMotion", v)}
+          onChange={(v) => update("reducedMotion", v, t("admin.settings.behavior.reducedMotion"))}
         />
         <ToggleRow
           label={t("admin.settings.behavior.autoSave")}
           desc={t("admin.settings.behavior.autoSaveDesc")}
           checked={settings.autoSaveDrafts}
-          onChange={(v) => update("autoSaveDrafts", v)}
+          onChange={(v) => update("autoSaveDrafts", v, t("admin.settings.behavior.autoSave"))}
         />
         <ToggleRow
           label={t("admin.settings.behavior.advanced")}
           desc={t("admin.settings.behavior.advancedDesc")}
           checked={settings.showAdvancedFields}
-          onChange={(v) => update("showAdvancedFields", v)}
+          onChange={(v) => update("showAdvancedFields", v, t("admin.settings.behavior.advanced"))}
         />
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
           <div>
@@ -296,7 +292,7 @@ function BehaviorSettingsSection() {
             </Label>
             <Select
               value={String(settings.pageSize)}
-              onValueChange={(v) => update("pageSize", Number(v))}
+              onValueChange={(v) => update("pageSize", Number(v), t("admin.settings.behavior.pageSize"))}
             >
               <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
               <SelectContent>
@@ -313,7 +309,7 @@ function BehaviorSettingsSection() {
             </Label>
             <Select
               value={settings.defaultLanding}
-              onValueChange={(v) => update("defaultLanding", v as AdminLanding)}
+              onValueChange={(v) => update("defaultLanding", v as AdminLanding, t("admin.settings.behavior.landing"))}
             >
               <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>
               <SelectContent>
