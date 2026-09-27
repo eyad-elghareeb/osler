@@ -240,6 +240,63 @@ export class AdminApiError extends Error {
   }
 }
 
+// ── Large-file upload ─────────────────────────────────────────────────────────
+
+/** Part size for the multipart path. R2 requires every part except the last to
+ *  be at least 5 MB, so this floor is fixed by the protocol; 8 MB keeps the
+ *  round-trip count low (a 100 MB file is 13 parts) while leaving each request
+ *  an order of magnitude below the server's per-part ceiling. */
+const MULTIPART_PART_BYTES = 8 * 1024 * 1024;
+/** Below this size the single-request JSON path wins: one round trip, no part
+ *  bookkeeping, no base64 expansion worth worrying about. Above it the old path
+ *  cannot work at all — base64 inflates the body by a third and the server caps
+ *  it at 30 MB, so ~22 MB was the hard ceiling and a 100 MB upload was
+ *  impossible rather than merely slow.
+ *
+ *  Exported because callers decide whether to read a file into memory at all:
+ *  above this line the bytes should stay in the File and go out as parts. */
+export const MULTIPART_THRESHOLD_BYTES = 6 * 1024 * 1024;
+/** Parts in flight at once. Enough to hide per-request latency without
+ *  saturating a phone's uplink, where more concurrency just adds retries. */
+const MULTIPART_CONCURRENCY = 3;
+/** A dropped part on a long upload is usually a transient blip, not a bad file,
+ *  so each part gets a couple of retries before the whole upload is failed. */
+const MULTIPART_PART_ATTEMPTS = 3;
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** PUT a binary body, reporting real upload progress and returning the parsed
+ *  JSON response. `fetch` has no upload-progress API, and an 8 MB part on a slow
+ *  link needs to report movement or the button looks hung for the whole part. */
+function putBinaryWithProgress<T>(
+  url: string,
+  blob: Blob,
+  headers: Record<string, string>,
+  onProgress?: (fraction: number) => void,
+): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open("PUT", url);
+    for (const [name, value] of Object.entries(headers)) xhr.setRequestHeader(name, value);
+    if (onProgress && xhr.upload) {
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable && e.total > 0) onProgress(e.loaded / e.total);
+      };
+    }
+    xhr.onload = () => {
+      let data: T & { error?: string };
+      try { data = JSON.parse(xhr.responseText || "{}") as T & { error?: string }; }
+      catch { data = {} as T & { error?: string }; }
+      if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+      else reject(new AdminApiError(xhr.status || 500, data.error ?? `Part upload failed (${xhr.status})`));
+    };
+    xhr.onerror = () => reject(new AdminApiError(500, "Part upload failed — network error"));
+    xhr.onabort = () => reject(new AdminApiError(500, "Part upload cancelled"));
+    xhr.send(blob);
+  });
+}
+
+
 // ── Internal fetch helper ────────────────────────────────────────────────────
 
 async function getApiBase(): Promise<string> {
@@ -434,6 +491,94 @@ export const adminApi = {
    *  `body` is either text or a data URI ("data:image/png;base64,...") for
    *  binary assets. */
   uploadFile:      (key: string, body: string)   => req<{ ok: boolean; key: string }>("/v1/admin/content/upload-file", "POST", { key, body }),
+
+  /** Upload a file, choosing the transport by size.
+   *
+   *  Small files keep the original single-request JSON path — one round trip,
+   *  no part bookkeeping. Larger files switch to R2 multipart, because the
+   *  single-request path base64-encodes the whole file into one JSON body: that
+   *  inflates it by a third, the server caps it at 30 MB, and the platform
+   *  caps the request at 100 MB, so a 100 MB upload was rejected outright
+   *  rather than merely slow.
+   *
+   *  `smallBody` lets a caller supply the text/data-URI form it already knows
+   *  how to produce, so the sub-threshold path keeps its existing encoding
+   *  exactly. `onProgress` receives 0–1 across the whole file. */
+  uploadFileSmart: async (
+    key: string,
+    file: Blob,
+    opts: { onProgress?: (fraction: number) => void; smallBody?: string } = {},
+  ) => {
+    const enabled = await cloudEnabled();
+    if (!enabled) throw new AdminApiError(503, "Cloud features are disabled");
+
+    if (file.size <= MULTIPART_THRESHOLD_BYTES) {
+      const body = opts.smallBody ?? await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(reader.error ?? new Error("Could not read file"));
+        reader.readAsDataURL(file);
+      });
+      return req<{ ok: boolean; key: string }>("/v1/admin/content/upload-file", "POST", { key, body });
+    }
+
+    const base = await getApiBase();
+    const session = readCloudSession();
+    const auth: Record<string, string> = session?.token ? { authorization: `Bearer ${session.token}` } : {};
+    const init = await req<{ uploadId: string; partBytes?: number; minPartBytes?: number }>(
+      "/v1/admin/content/upload-multipart", "POST", { key, size: file.size },
+    );
+    const partSize = Math.max(init.partBytes ?? MULTIPART_PART_BYTES, init.minPartBytes ?? 0);
+    const partCount = Math.max(1, Math.ceil(file.size / partSize));
+    const parts: { partNumber: number; etag: string }[] = [];
+    let sentBytes = 0;
+    let next = 0;
+
+    const uploadPart = async (index: number): Promise<{ partNumber: number; etag: string }> => {
+      const partNumber = index + 1;
+      const start = index * partSize;
+      const end = Math.min(start + partSize, file.size);
+      const chunk = file.slice(start, end);
+      const url = `${base}/v1/admin/content/upload-multipart/part?key=${encodeURIComponent(key)}&uploadId=${encodeURIComponent(init.uploadId)}&partNumber=${partNumber}`;
+      let lastError: unknown;
+      for (let attempt = 1; attempt <= MULTIPART_PART_ATTEMPTS; attempt++) {
+        try {
+          // R2 returns the part's etag, which `complete` requires — a part
+          // cannot be acknowledged without it.
+          return await putBinaryWithProgress<{ partNumber: number; etag: string }>(
+            url, chunk, { ...auth, "content-type": "application/octet-stream" },
+          );
+        } catch (err) {
+          lastError = err;
+          if (attempt < MULTIPART_PART_ATTEMPTS) await sleep(400 * attempt);
+        }
+      }
+      throw lastError;
+    };
+
+    try {
+      await Promise.all(Array.from({ length: Math.min(MULTIPART_CONCURRENCY, partCount) }, async () => {
+        while (true) {
+          const index = next++;
+          if (index >= partCount) return;
+          const start = index * partSize;
+          const end = Math.min(start + partSize, file.size);
+          parts.push(await uploadPart(index));
+          sentBytes += end - start;
+          opts.onProgress?.(Math.min(1, sentBytes / file.size));
+        }
+      }));
+    } catch (err) {
+      // Release the staged parts so a failed 100 MB upload doesn't linger in the
+      // bucket. Best-effort: the original error is what the caller needs.
+      await req("/v1/admin/content/upload-multipart/abort", "POST", { key, uploadId: init.uploadId }).catch(() => {});
+      throw err;
+    }
+
+    await req("/v1/admin/content/upload-multipart/complete", "POST", { key, uploadId: init.uploadId, parts });
+    opts.onProgress?.(1);
+    return { ok: true, key };
+  },
 
   /** List raw R2 keys under content-files/<prefix>. */
   listR2Keys:      (prefix: string, cursor?: string, scope?: "content-files" | "content-staging") =>

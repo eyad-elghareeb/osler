@@ -321,6 +321,10 @@ export interface UploadProgress {
   total: number;
   /** Full folder path they're landing in, e.g. "library/cardiology". */
   dest: string;
+  /** Byte progress (0–1) of the file currently uploading. A single large file
+   *  would otherwise pin the bar at its file-count position for the whole
+   *  transfer, which is indistinguishable from a hang. */
+  fraction?: number;
 }
 
 // ── Format helpers (re-exported so studio files don't import content-tree-pane) ──

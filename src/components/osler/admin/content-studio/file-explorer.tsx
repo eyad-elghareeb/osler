@@ -251,7 +251,14 @@ export function FileExplorer({
         <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-muted">
           <div
             className="h-full rounded-full bg-primary transition-all duration-200"
-            style={{ width: `${(uploadJob.done / Math.max(1, uploadJob.total)) * 100}%` }}
+            // Blended: file-count position, plus whatever fraction of the
+            // current file has landed. Without the second term a single 100 MB
+            // file sits at 0% for its whole transfer and reads as a hang.
+            style={{
+              width: `${(
+                ((uploadJob.done + (uploadJob.fraction ?? 0)) / Math.max(1, uploadJob.total)) * 100
+              ).toFixed(2)}%`,
+            }}
           />
         </div>
       </div>

@@ -6,7 +6,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/hooks/use-toast";
-import { adminApi, type ContentType } from "@/components/osler/admin/admin-api";
+import { adminApi, MULTIPART_THRESHOLD_BYTES, type ContentType } from "@/components/osler/admin/admin-api";
 
 // ── Types ──────────────────────────────────────────────────────────────────
 
@@ -18,8 +18,12 @@ export interface DroppedFile {
   title: string;
   /** Suggested language ("en" or "ar") — derived from path/filename. */
   language: string;
-  /** File body — UTF-8 text for text files, a `data:` URI for binary files. */
-  body: string;
+  /** File body — UTF-8 text for text files, a `data:` URI for small binaries.
+   *  Omitted for binaries above the multipart threshold: reading a 100 MB file
+   *  into a base64 string costs ~133 MB of heap and is thrown away by the
+   *  uploader anyway, since anything that size goes out as raw parts. Use
+   *  `file` for the bytes in that case. */
+  body?: string;
   /** Path relative to the dropped/picked folder root (e.g.
    *  "cardiology/images/x.png"). Set when the file came from a folder;
    *  undefined for plain file drops. */
@@ -253,8 +257,16 @@ export async function filesToDropped(
   const failed: string[] = [];
   for (const file of files) {
     try {
-      const body = await readAsUploadBody(file);
       const rel = relativePaths?.get(file) ?? file.name;
+      // Large binaries keep their bytes in the File. Reading one into a base64
+      // string costs a third more memory than the file itself and the result
+      // is never used — the uploader streams it as parts instead. Text files are
+      // read either way: they are small, and the JSON pre-validation below
+      // needs the string.
+      const isText = isTextFile(file.name);
+      const body = isText || file.size <= MULTIPART_THRESHOLD_BYTES
+        ? await readAsUploadBody(file)
+        : undefined;
       dropped.push({
         file,
         contentType: guessContentType(file.name),
@@ -403,12 +415,18 @@ export function stagedKeyFor(d: DroppedFile, destination: string): string {
  *  "content-staging/qbank/cardiology/images/x.png"). Staged files are not
  *  student-visible until a "Publish" action moves them into content-files/.
  *  Returns the full R2 key that was written. */
-export async function uploadStagedFile(d: DroppedFile, destination: string): Promise<string> {
+export async function uploadStagedFile(
+  d: DroppedFile,
+  destination: string,
+  onProgress?: (fraction: number) => void,
+): Promise<string> {
   const key = stagedKeyFor(d, destination);
 
   // Validate JSON before it reaches R2 so publishing never surfaces
-  // malformed content.
-  if (/\.json$/i.test(key)) {
+  // malformed content. A .json big enough to skip the eager read is past the
+  // point where a hand-authored content file makes sense, so it is left to the
+  // publish-time validation rather than being buffered here just to be parsed.
+  if (/\.json$/i.test(key) && d.body !== undefined) {
     try {
       JSON.parse(d.body);
     } catch (err) {
@@ -416,6 +434,6 @@ export async function uploadStagedFile(d: DroppedFile, destination: string): Pro
     }
   }
 
-  await adminApi.uploadFile(key, d.body);
+  await adminApi.uploadFileSmart(key, d.file, { smallBody: d.body, onProgress });
   return key;
 }

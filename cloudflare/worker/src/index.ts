@@ -47,6 +47,15 @@ import { buildAdminUsersListQuery } from "./admin-users";
 import { supportThreadsWithMessages } from "./support-threads";
 import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-head";
 import { aggregateClsRoutes, aggregateMetrics, aggregateShiftSources, type VitalRow } from "./web-vitals";
+import {
+  contentWriteKeyError,
+  planParts,
+  readBinaryBody,
+  MULTIPART_DEFAULT_PART_BYTES,
+  MULTIPART_MAX_PART_BYTES,
+  MULTIPART_MAX_PARTS,
+  MULTIPART_MIN_PART_BYTES,
+} from "./upload-multipart";
 // Durable Object classes must be reachable from the entry module for the
 // wrangler migration to bind them.
 export { UserSyncHub };
@@ -2073,6 +2082,7 @@ function guessImageContentType(filename: string): string {
 }
 
 const ASSET_FOLDERS = new Set(["images", "assets", "media"]);
+
 /** Library article sidecar metadata (`<article>.meta.json`) — client-merged
  *  over frontmatter; excluded from manifests and the backfill walk. */
 function isArticleMetaFileName(name: string): boolean {
@@ -5511,15 +5521,9 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       const body = await readJsonLarge(request);
       const key = typeof body.key === "string" ? body.key.trim() : "";
       const raw = typeof body.body === "string" ? body.body : "";
-      if (!key || !raw) return json({ error: "key and body required" }, 400, origin, log);
-      if (key.length > 1024) return json({ error: "key too long" }, 400, origin, log);
-      // Only the content keyspaces are writable, and keys must stay inside
-      // them — reject traversal (`..`), backslash paths, and absolute paths so
-      // a bad/malicious key can't create an object outside content-files/.
-      const isContentKey = key.startsWith("content-files/") || key.startsWith("content-staging/") || key.startsWith("content-manifests/");
-      const isSafePath = !key.includes("..") && !key.includes("\\") && !key.startsWith("/");
-      if (!isContentKey || !isSafePath) return json({ error: "Invalid key" }, 400, origin, log);
-      const ext = key.split(".").pop()?.toLowerCase() ?? "";
+      if (!raw) return json({ error: "body required" }, 400, origin, log);
+      const keyError = contentWriteKeyError(key);
+      if (keyError) return json({ error: keyError }, 400, origin, log);
       let content: any; let ct: string;
       if (raw.startsWith("data:")) {
         // Strip any line-wrapping whitespace — atob throws on newlines, and
@@ -5534,10 +5538,96 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
         content = bytes;
         ct = raw.slice(5, raw.indexOf(";")) || "application/octet-stream";
-      } else { content = raw; ct = ext === "json" ? "application/json" : ext === "md" ? "text/markdown; charset=utf-8" : ext === "html" || ext === "htm" ? "text/html; charset=utf-8" : ext === "svg" ? "image/svg+xml" : ext === "png" ? "image/png" : ext === "jpg" || ext === "jpeg" ? "image/jpeg" : ext === "gif" ? "image/gif" : ext === "webp" ? "image/webp" : ext === "avif" ? "image/avif" : ext === "pdf" ? "application/pdf" : "application/octet-stream"; }
+      } else { content = raw; ct = guessImageContentType(key); }
       await env.CONTENT.put(key, content, { httpMetadata: { contentType: ct } });
       return json({ ok: true, key }, 200, origin, log);
     }
+
+    // ── Multipart upload ────────────────────────────────────────────────
+    // The single-request path above cannot carry a large file, and not for one
+    // reason but three stacked: the body is base64, so it inflates by ~33%; it
+    // is then capped at 30 MB by readJsonLarge; and Cloudflare's own
+    // request-body ceiling is 100 MB. A 100 MB upload therefore became a 133 MB
+    // body and could never land at any size — the practical limit was ~22 MB.
+    // R2 multipart splits the object into parts sent as raw binary: no base64
+    // (which also keeps atob() off the Worker's CPU budget), no single request
+    // anywhere near a limit, and the ceiling becomes R2's 5 GB object size.
+    if (path.startsWith("/v1/admin/content/upload-multipart")) {
+      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
+      if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+      const action = path.slice("/v1/admin/content/upload-multipart".length);
+
+      if (action === "" && request.method === "POST") {
+        const body = await readJson(request);
+        const key = typeof body.key === "string" ? body.key.trim() : "";
+        const keyError = contentWriteKeyError(key);
+        if (keyError) return json({ error: keyError }, 400, origin, log);
+        // Refuse an upload that cannot be completed before any part is staged,
+        // rather than letting R2 reject it at `complete` after the whole file
+        // has already been uploaded.
+        const size = Number(body.size);
+        const planError = planParts(size, MULTIPART_DEFAULT_PART_BYTES);
+        if (planError) return json({ error: planError }, 400, origin, log);
+        const created = await env.CONTENT.createMultipartUpload(key, {
+          httpMetadata: { contentType: guessImageContentType(key) },
+        });
+        return json({ ok: true, key, uploadId: created.uploadId, partBytes: MULTIPART_DEFAULT_PART_BYTES, minPartBytes: MULTIPART_MIN_PART_BYTES, maxParts: MULTIPART_MAX_PARTS }, 200, origin, log);
+      }
+
+      if (action === "/part" && request.method === "PUT") {
+        const key = (url.searchParams.get("key") || "").trim();
+        const uploadId = (url.searchParams.get("uploadId") || "").trim();
+        const partNumber = Number(url.searchParams.get("partNumber"));
+        const keyError = contentWriteKeyError(key);
+        if (keyError) return json({ error: keyError }, 400, origin, log);
+        if (!uploadId) return json({ error: "uploadId required" }, 400, origin, log);
+        if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > MULTIPART_MAX_PARTS) {
+          return json({ error: "partNumber must be an integer between 1 and " + MULTIPART_MAX_PARTS }, 400, origin, log);
+        }
+        const bytes = await readBinaryBody(request, MULTIPART_MAX_PART_BYTES);
+        if (bytes.byteLength === 0) return json({ error: "empty part" }, 400, origin, log);
+        const part = await env.CONTENT.resumeMultipartUpload(key, uploadId).uploadPart(partNumber, bytes);
+        return json({ ok: true, partNumber: part.partNumber, etag: part.etag }, 200, origin, log);
+      }
+
+      if (action === "/complete" && request.method === "POST") {
+        const body = await readJson(request);
+        const key = typeof body.key === "string" ? body.key.trim() : "";
+        const uploadId = typeof body.uploadId === "string" ? body.uploadId : "";
+        const keyError = contentWriteKeyError(key);
+        if (keyError) return json({ error: keyError }, 400, origin, log);
+        if (!uploadId) return json({ error: "uploadId required" }, 400, origin, log);
+        const parts = Array.isArray(body.parts) ? body.parts : [];
+        if (parts.length === 0 || parts.length > MULTIPART_MAX_PARTS) {
+          return json({ error: "parts required" }, 400, origin, log);
+        }
+        // R2 rejects the whole completion if any part number/etag is malformed,
+        // and it needs them ordered by part number.
+        const normalized = parts
+          .map((p: any) => ({ partNumber: Number(p?.partNumber), etag: String(p?.etag ?? "") }))
+          .sort((a: any, b: any) => a.partNumber - b.partNumber);
+        if (normalized.some((p: any) => !Number.isInteger(p.partNumber) || p.partNumber < 1 || !p.etag)) {
+          return json({ error: "invalid parts payload" }, 400, origin, log);
+        }
+        await env.CONTENT.resumeMultipartUpload(key, uploadId).complete(normalized);
+        return json({ ok: true, key }, 200, origin, log);
+      }
+
+      if (action === "/abort" && request.method === "POST") {
+        const body = await readJson(request);
+        const key = typeof body.key === "string" ? body.key.trim() : "";
+        const uploadId = typeof body.uploadId === "string" ? body.uploadId : "";
+        const keyError = contentWriteKeyError(key);
+        if (keyError) return json({ error: keyError }, 400, origin, log);
+        if (!uploadId) return json({ error: "uploadId required" }, 400, origin, log);
+        // Aborting is best-effort: the point is to release the staged parts, and
+        // a failure here must not mask the original upload error.
+        try { await env.CONTENT.resumeMultipartUpload(key, uploadId).abort(); } catch { }
+        return json({ ok: true }, 200, origin, log);
+      }
+    }
+
     if (request.method === "GET" && path === "/v1/admin/content/r2-keys") {
       if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
       if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);

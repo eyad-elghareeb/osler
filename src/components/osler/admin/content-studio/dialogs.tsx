@@ -341,6 +341,11 @@ export function UploadDialog({
   const [subpath, setSubpath] = React.useState("");
   const [dropped, setDropped] = React.useState<DroppedFile[]>([]);
   const [uploading, setUploading] = React.useState(false);
+  // Byte progress of the file currently uploading. A large file takes many
+  // part requests, and without this the dialog shows only a spinner for what
+  // may be minutes — indistinguishable from a hang, which is how a failed
+  // 100 MB upload looked in the first place.
+  const [progress, setProgress] = React.useState<{ name: string; fraction: number } | null>(null);
 
   React.useEffect(() => {
     if (!open) setDropped([]);
@@ -362,7 +367,7 @@ export function UploadDialog({
     let success = 0;
     for (const d of unique) {
       try {
-        await uploadStagedFile(d, destination);
+        await uploadStagedFile(d, destination, (fraction) => setProgress({ name: d.file.name, fraction }));
         success += 1;
       } catch (err) {
         toast({
@@ -372,6 +377,7 @@ export function UploadDialog({
         });
       }
     }
+    setProgress(null);
     setUploading(false);
     if (success > 0) {
       toast({
@@ -472,6 +478,20 @@ export function UploadDialog({
             </div>
           )}
           <p className="text-[11px] text-muted-foreground">{t("admin.content.dropzone.hint")}</p>
+          {uploading && progress && (
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
+                <span className="min-w-0 flex-1 truncate font-mono">{progress.name}</span>
+                <span className="tabular-nums">{Math.round(progress.fraction * 100)}%</span>
+              </div>
+              <div className="h-1 overflow-hidden rounded-full bg-muted">
+                <div
+                  className="h-full rounded-full bg-primary transition-all duration-200"
+                  style={{ width: `${(progress.fraction * 100).toFixed(2)}%` }}
+                />
+              </div>
+            </div>
+          )}
         </div>
         <DialogFooter>
           <Button variant="outline" size="sm" onClick={onClose} disabled={uploading}>{t("common.cancel")}</Button>

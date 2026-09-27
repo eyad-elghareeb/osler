@@ -554,7 +554,7 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
     let failed = 0;
     for (const d of unique) {
       try {
-        await uploadStagedFile(d, dest);
+        await uploadStagedFile(d, dest, (fraction) => setUploadJob({ done, total: unique.length, dest, fraction }));
         done += 1;
       } catch {
         failed += 1;

@@ -36,7 +36,7 @@
  *      what the student-side resolver expects.
  */
 
-import { adminApi } from "@/components/osler/admin/admin-api";
+import { adminApi, MULTIPART_THRESHOLD_BYTES } from "@/components/osler/admin/admin-api";
 import { resolvedCloudApiUrlSync } from "@/lib/osler/cloud";
 
 /** Sanitise a filename for safe R2 storage.
@@ -264,24 +264,34 @@ export async function uploadImageForEditor(
   const name = unique ? uniqueImageFilename(active.name) : sanitizeImageFilename(active.name);
   const ref = `images/${name}`;
   const key = computeImageR2Key(name, opts);
-  const dataUri = await fileToDataUri(active);
-
   const targetId = opts.contentId || (opts.r2KeyBase ? opts.r2KeyBase.split("/").pop() : null);
+  // Built on demand. A large image is sent as raw parts, and materialising a
+  // base64 data URI for it would cost a third more heap than the file itself
+  // for a string nobody ends up reading.
+  let dataUri: string | undefined;
+  const dataUriFor = async () => (dataUri ??= await fileToDataUri(active));
   if (targetId) {
     try {
       await adminApi.uploadAsset(targetId, ref, active);
     } catch {
       // Fall back to dataUri upload if needed
-      await adminApi.uploadAsset(targetId, ref, dataUri, active.type);
+      await adminApi.uploadAsset(targetId, ref, await dataUriFor(), active.type);
     }
   } else if (key) {
-    await adminApi.uploadFile(key, dataUri);
+    // Smart transport: anything past the single-request ceiling goes out as
+    // raw parts rather than a base64 data URI, which would inflate the body
+    // past what that endpoint can accept. `smallBody` keeps the existing
+    // data-URI form for ordinary images.
+    const small = active.size <= MULTIPART_THRESHOLD_BYTES ? await dataUriFor() : undefined;
+    await adminApi.uploadFileSmart(key, active, { smallBody: small });
   }
 
   return {
     ref,
     key: key ?? "",
-    dataUri,
+    // Empty for an image too large to inline — it was uploaded as parts and is
+    // referenced by key, not embedded in markdown.
+    dataUri: dataUri ?? "",
     converted: optimized?.converted ?? false,
     originalBytes: optimized?.originalBytes ?? file.size,
     optimizedBytes: optimized?.optimizedBytes ?? file.size,
