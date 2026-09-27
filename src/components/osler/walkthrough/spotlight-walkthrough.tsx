@@ -325,6 +325,18 @@ export function SpotlightWalkthrough({
     return { top: Math.max(16, Math.min(vh - cardHeight - 16, top)), left: Math.max(16, Math.min(vw - cardWidth - 16, left)), placement, cardWidth };
   }, [spotlightRect, currentStep, cardHeight]);
 
+  // Dim-strip geometry as viewport fractions (see the dim-layer note in the
+  // render below). Read in render like cardPosition does — this component only
+  // renders post-mount, so window is safe here.
+  const dimVw = typeof window !== "undefined" ? window.innerWidth : 0;
+  const dimVh = typeof window !== "undefined" ? window.innerHeight : 0;
+  const clamp01 = (n: number) => Math.min(1, Math.max(0, n));
+  const dimTopF = dimVh > 0 ? clamp01(spotlightRect.top / dimVh) : 0;
+  const dimBottomF = dimVh > 0 ? clamp01((dimVh - (spotlightRect.top + spotlightRect.height)) / dimVh) : 0;
+  const dimLeftF = dimVw > 0 ? clamp01(spotlightRect.left / dimVw) : 0;
+  const dimRightF = dimVw > 0 ? clamp01((dimVw - (spotlightRect.left + spotlightRect.width)) / dimVw) : 0;
+  const dimHeightF = dimVh > 0 ? clamp01(spotlightRect.height / dimVh) : 0;
+
   if (!mounted || !open) return null;
 
   const StepIcon = currentStep.mainIcon;
@@ -337,34 +349,44 @@ export function SpotlightWalkthrough({
           transparent (no SVG mask to misalign) and fully click-through.
           The outer container is pointer-events-none; only these strips and
           the card re-enable pointer events, so taps in the hole reach the
-          real button underneath. ── */}
+          real button underneath.
+          ──
+          Geometry rides on transforms (scale/translate), never top/left/
+          width/height: the strips re-measure on a 300ms poll plus scroll,
+          resize and target-resize listeners, so while the page settles
+          underneath (fonts, images, collapse chrome moving the target) the
+          rect updates several times after opening. As layout geometry each
+          update moved the strips and emitted a layout-shift entry (~0.14 CLS
+          on the library tour); as transforms the identical motion is
+          compositor-only and scores zero. Edges coincide mathematically
+          (same rect, same viewport), so no seams. ── */}
       {spotlightRect.found ? (
         <>
           {/* top strip */}
           <div
-            className="absolute z-10 pointer-events-auto bg-background/80"
-            style={{ top: 0, left: 0, right: 0, height: spotlightRect.top }}
+            className="absolute top-0 left-0 right-0 h-full origin-top z-10 pointer-events-auto bg-background/80"
+            style={{ transform: `scaleY(${dimTopF})` }}
             aria-hidden="true"
             onClick={handleBackdropClick}
           />
           {/* bottom strip */}
           <div
-            className="absolute z-10 pointer-events-auto bg-background/80"
-            style={{ top: spotlightRect.top + spotlightRect.height, left: 0, right: 0, bottom: 0 }}
+            className="absolute bottom-0 left-0 right-0 h-full origin-bottom z-10 pointer-events-auto bg-background/80"
+            style={{ transform: `scaleY(${dimBottomF})` }}
             aria-hidden="true"
             onClick={handleBackdropClick}
           />
           {/* left strip */}
           <div
-            className="absolute z-10 pointer-events-auto bg-background/80"
-            style={{ top: spotlightRect.top, height: spotlightRect.height, left: 0, width: spotlightRect.left }}
+            className="absolute top-0 left-0 h-full w-full z-10 pointer-events-auto bg-background/80"
+            style={{ transform: `translateY(${spotlightRect.top}px) scale(${dimLeftF}, ${dimHeightF})`, transformOrigin: "0 0" }}
             aria-hidden="true"
             onClick={handleBackdropClick}
           />
           {/* right strip */}
           <div
-            className="absolute z-10 pointer-events-auto bg-background/80"
-            style={{ top: spotlightRect.top, height: spotlightRect.height, left: spotlightRect.left + spotlightRect.width, right: 0 }}
+            className="absolute top-0 left-0 h-full w-full z-10 pointer-events-auto bg-background/80"
+            style={{ transform: `translate(${spotlightRect.left + spotlightRect.width}px, ${spotlightRect.top}px) scale(${dimRightF}, ${dimHeightF})`, transformOrigin: "0 0" }}
             aria-hidden="true"
             onClick={handleBackdropClick}
           />

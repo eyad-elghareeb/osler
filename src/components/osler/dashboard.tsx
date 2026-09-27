@@ -878,11 +878,18 @@ function ContinueHeroCard({
           <h2 className="text-lg md:text-xl font-semibold mt-1 mb-1">
             {title}
           </h2>
-          {subtitle ? (
-            <p className="text-xs text-muted-foreground mb-3 line-clamp-1" dir="auto">
-              {subtitle}
-            </p>
-          ) : null}
+          {/* Subtitle slot is always reserved at one line. Pack descriptions
+              arrive with continueContent a beat after first paint (see the
+              effect above), and growing the card here pushes the stat grid
+              below it down — a counted layout shift on every dashboard visit
+              for pack users. An empty slot keeps the line box with a nbsp. */}
+          <p
+            className="text-xs text-muted-foreground mb-3 line-clamp-1 min-h-4"
+            dir="auto"
+            {...(subtitle ? {} : { "aria-hidden": true })}
+          >
+            {subtitle ?? " "}
+          </p>
           {item.kind === "pack" ? (
             <div className="flex items-center gap-3 text-xs flex-wrap">
               <span className="text-muted-foreground">
