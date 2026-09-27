@@ -264,6 +264,9 @@ export const en = {
     "dash.continueLearning": "Continue learning",
     "dash.attempted": "{n} attempted",
     "dash.correct": "{n} correct",
+    "dash.reviews": "{n} reviews",
+    "dash.highlights": "{n} highlights",
+    "dash.resumeAt": "Resume at {time}",
     "dash.packsStarted": "Packs Started",
     "dash.attemptedLabel": "Attempted",
     "dash.correctLabel": "Correct",
@@ -1390,6 +1393,7 @@ export const en = {
     "engine.osce": "OSCE",
     "engine.library": "Library",
     "engine.video": "Videos",
+    "engine.mixed": "Mixed QBank",
 
     "lang.ar": "Arabic",
     "lang.en": "English",

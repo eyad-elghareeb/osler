@@ -28,9 +28,16 @@ import {
 } from "@/lib/osler/content";
 import { enabledEngines } from "@/lib/osler/config";
 import type { AnyContent, ContentTreeNode } from "@/lib/osler/types";
-import { storage } from "@/lib/osler/storage";
+import {
+  storage,
+  videoProgress,
+  flashcardReview,
+  articleHighlights,
+  VIDEO_PROGRESS_EVENT,
+  type PackProgress,
+} from "@/lib/osler/storage";
 import { listAllArticles, getCachedAllArticles } from "@/lib/osler/articles";
-import { listAllVideos, getCachedVideoCount } from "@/lib/osler/videos";
+import { listAllVideos, getCachedVideoCount, type VideoListItem } from "@/lib/osler/videos";
 import type { ArticleMeta } from "@/lib/osler/articles";
 import type { OslerView } from "./app-shell";
 import { useI18n } from "./i18n-provider";
@@ -66,6 +73,30 @@ interface DashboardProps {
   onOpenPack?: (item: ContentTreeNode, content?: AnyContent) => void;
   onOpenArticle?: (id: string) => void;
 }
+
+/** Clock label for video resume positions (`4:32`, `1:02:09`). */
+function formatClock(totalSeconds: number): string {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  const m = Math.floor(s / 60);
+  const sec = s % 60;
+  if (m >= 60) {
+    return `${Math.floor(m / 60)}:${String(m % 60).padStart(2, "0")}:${String(sec).padStart(2, "0")}`;
+  }
+  return `${m}:${String(sec).padStart(2, "0")}`;
+}
+
+/**
+ * The single most-recent learning activity across every engine with a
+ * recency signal — QBank answers (`packProgress.lastAttempt`), unfinished
+ * video positions (`videoProgress.updatedAt`), flashcard reviews
+ * (`lastReviewed`), and article highlight touches. The active QBank session
+ * still outranks all of these (handled separately above the card).
+ */
+type ContinueItem =
+  | { kind: "pack"; node: ContentTreeNode; progress: PackProgress; at: number }
+  | { kind: "video"; video: VideoListItem; position: number; duration?: number; at: number }
+  | { kind: "flashcard"; node: ContentTreeNode; reviews: number; at: number }
+  | { kind: "article"; article: ArticleMeta; highlights: number; at: number };
 
 export function Dashboard({
   username: propUsername,
@@ -170,6 +201,11 @@ export function Dashboard({
     }
   }, [leaves, hydrated, walkthroughOpen]);
 
+  // Full content lists for continue-card joins (counts above derive from
+  // these; declared here so the continue memo below can read them).
+  const [videos, setVideos] = React.useState<VideoListItem[]>([]);
+  const [allArticles, setAllArticles] = React.useState<ArticleMeta[]>([]);
+
   const recentPacks = React.useMemo(() => {
     if (!leaves) return [];
     return leaves
@@ -185,10 +221,118 @@ export function Dashboard({
       .slice(0, 4);
   }, [leaves, stats]);
 
-  const continuePack = recentPacks[0];
+  const recentTopPack = recentPacks[0];
+
+  // Cross-engine activity tick — video positions, flashcard reviews, and
+  // article highlights dispatch their own events (not osler-progress-changed),
+  // so the continue card below re-evaluates when any of them land.
+  const [activityTick, setActivityTick] = React.useState(0);
+  React.useEffect(() => {
+    const bump = () => setActivityTick((n) => n + 1);
+    window.addEventListener(VIDEO_PROGRESS_EVENT, bump);
+    window.addEventListener("osler-flashcard-changed", bump);
+    window.addEventListener("osler-article-highlights-changed", bump);
+    return () => {
+      window.removeEventListener(VIDEO_PROGRESS_EVENT, bump);
+      window.removeEventListener("osler-flashcard-changed", bump);
+      window.removeEventListener("osler-article-highlights-changed", bump);
+    };
+  }, []);
+
+  // Most-recent activity across engines. QBank packs come from the existing
+  // recentPacks above; videos/flashcards/articles join their own progress
+  // stores against loaded content so renamed/deleted content can't surface
+  // a ghost entry.
+  const continueItem: ContinueItem | undefined = React.useMemo(() => {
+    const candidates: ContinueItem[] = [];
+    if (recentTopPack?.progress.lastAttempt) {
+      candidates.push({
+        kind: "pack",
+        node: recentTopPack.node,
+        progress: recentTopPack.progress,
+        at: recentTopPack.progress.lastAttempt,
+      });
+    }
+    // Videos: most recently touched unfinished position.
+    if (videos.length > 0) {
+      const byId = new Map<string, VideoListItem>();
+      for (const v of videos) {
+        byId.set(v.id, v);
+        if (v.rawId && v.rawId !== v.id && !byId.has(v.rawId)) byId.set(v.rawId, v);
+      }
+      let best: { video: VideoListItem; position: number; duration?: number; at: number } | null = null;
+      for (const [id, e] of Object.entries(videoProgress.all())) {
+        if (!(e.t > 0)) continue;
+        const video = byId.get(id);
+        if (!video) continue;
+        if (!best || e.updatedAt > best.at) {
+          best = {
+            video,
+            position: e.t,
+            ...(typeof e.d === "number" && e.d > 0 ? { duration: e.d } : {}),
+            at: e.updatedAt,
+          };
+        }
+      }
+      if (best) {
+        candidates.push({ kind: "video", video: best.video, position: best.position, duration: best.duration, at: best.at });
+      }
+    }
+    // Flashcards: latest SM-2 review per deck (records are keyed
+    // `<deckUid>:<cardId>`; longest uid wins so `deck` never shadows `deck-2`).
+    if (leaves) {
+      const deckUids = leaves
+        .filter((n) => n.type === "flashcard")
+        .map((n) => n.uid)
+        .sort((a, b) => b.length - a.length);
+      if (deckUids.length > 0) {
+        const decks = new Map(leaves.filter((n) => n.type === "flashcard").map((n) => [n.uid, n]));
+        const latest = new Map<string, { at: number; reviews: number }>();
+        for (const [key, r] of Object.entries(flashcardReview.getAll())) {
+          if (r.deletedAt) continue;
+          const uid = deckUids.find((u) => key === u || key.startsWith(`${u}:`));
+          if (!uid) continue;
+          const cur = latest.get(uid) ?? { at: 0, reviews: 0 };
+          cur.at = Math.max(cur.at, r.lastReviewed ?? 0);
+          cur.reviews += r.reviewCount ?? 0;
+          latest.set(uid, cur);
+        }
+        for (const [uid, info] of latest) {
+          const node = decks.get(uid);
+          if (node && info.at > 0) {
+            candidates.push({ kind: "flashcard", node, reviews: info.reviews, at: info.at });
+          }
+        }
+      }
+    }
+    // Articles: latest highlight touch per article (highlighting = active
+    // reading; highlights are keyed by article file path).
+    if (allArticles.length > 0) {
+      let best: { article: ArticleMeta; highlights: number; at: number } | null = null;
+      for (const a of allArticles) {
+        const items = articleHighlights.get(a.file);
+        if (items.length === 0) continue;
+        let at = 0;
+        for (const h of items) {
+          const raw = h.updatedAt ?? h.createdAt;
+          const ts = typeof raw === "number" ? raw : Date.parse(String(raw ?? ""));
+          if (Number.isFinite(ts) && (ts as number) > at) at = ts as number;
+        }
+        if (at > 0 && (!best || at > best.at)) best = { article: a, highlights: items.length, at };
+      }
+      if (best) {
+        candidates.push({ kind: "article", article: best.article, highlights: best.highlights, at: best.at });
+      }
+    }
+    candidates.sort((a, b) => b.at - a.at);
+    return candidates[0];
+  }, [recentTopPack, videos, leaves, allArticles, activityTick]);
 
   // Lazily load just the continue pack's data so the hero card can show its
-  // description without forcing the whole tree's JSON to hydrate.
+  // description without forcing the whole tree's JSON to hydrate. Only the
+  // QBank-pack kind needs leaf content (videos/flashcards/articles carry
+  // everything the card shows in their metadata + progress stores).
+  const continuePack = continueItem?.kind === "pack" ? continueItem : null;
   const [continueContent, setContinueContent] = React.useState<AnyContent | null>(null);
   React.useEffect(() => {
     let cancelled = false;
@@ -226,6 +370,7 @@ export function Dashboard({
       try {
         const all = await listAllArticles();
         setArticleCount(all.length);
+        setAllArticles(all);
         // Featured cards are metadata-only previews — no HTML/sidecar fetch,
         // so the dashboard never fires the {.meta.json} lookup that otherwise
         // spams the console with 404s for articles without a sidecar.
@@ -244,7 +389,10 @@ export function Dashboard({
 
   const loadVideosData = React.useCallback(() => {
     listAllVideos()
-      .then((videos) => setVideoCount(videos.length))
+      .then((list) => {
+        setVideos(list);
+        setVideoCount(list.length);
+      })
       .catch(() => {});
   }, []);
 
@@ -379,54 +527,15 @@ export function Dashboard({
               </Button>
             </div>
           </motion.button>
-        ) : continuePack ? (
-          <motion.div
-            data-walkthrough="dash-continue"
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ ...MOTION_TRANSITION.slow, delay: 0.05 }}
-            className="osler-surface-hero mb-6 p-5 md:p-6"
-          >
-            <div className="flex items-start justify-between gap-4 flex-wrap">
-              <div className="flex-1 min-w-0">
-                <span className="text-[11px] uppercase tracking-wider text-muted-foreground font-medium flex items-center gap-1.5">
-                  <Activity className="size-3" />
-                  {t("dash.continueLearning")}
-                </span>
-                <h2 className="text-lg md:text-xl font-semibold mt-1 mb-1">
-                  {continuePack.node.title}
-                </h2>
-                <p className="text-xs text-muted-foreground mb-3 line-clamp-1">
-                  {continueContent?.meta.description}
-                </p>
-                <div className="flex items-center gap-3 text-xs flex-wrap">
-                  <span className="text-muted-foreground">
-                    {t("dash.attempted", { n: continuePack.progress.attempted })}
-                  </span>
-                  <span className="text-success">
-                    {t("dash.correct", { n: continuePack.progress.correct })}
-                  </span>
-                  <span className="text-muted-foreground">·</span>
-                  <span className="flex items-center gap-1 text-muted-foreground">
-                    <Clock className="size-3" />
-                    {continuePack.progress.lastAttempt
-                      ? new Date(
-                          continuePack.progress.lastAttempt
-                        ).toLocaleDateString()
-                      : ""}
-                  </span>
-                </div>
-              </div>
-              <Button
-                size="lg"
-                onClick={() => onOpenPack?.(continuePack.node, continueContent ?? undefined)}
-                className="shrink-0"
-              >
-                {t("common.resume")}
-                <ArrowRight className={cn("size-4", rtl && "rtl-flip-x")} />
-              </Button>
-            </div>
-          </motion.div>
+        ) : continueItem ? (
+          <ContinueHeroCard
+            item={continueItem}
+            content={continueContent}
+            timeAgo={timeAgo}
+            onOpenPack={onOpenPack}
+            onOpenArticle={onOpenArticle}
+            onOpenVideo={(id) => navigate("videos", { video: id })}
+          />
         ) : null}
 
         {/* Stat cards */}
@@ -633,6 +742,147 @@ export function Dashboard({
       </div>
 
     </div>
+  );
+}
+
+/**
+ * Hero "continue" card for one cross-engine activity item. The QBank-pack
+ * branch keeps the previous card's content (description + attempted /
+ * correct + date) with the engine label added so every kind reads the same;
+ * video / flashcard / article branches reuse the same shell with their own
+ * icon, subtitle, and resume target. The player / hub owns resuming (the
+ * videos hub seeks from the saved position on open).
+ */
+function ContinueHeroCard({
+  item,
+  content,
+  timeAgo,
+  onOpenPack,
+  onOpenArticle,
+  onOpenVideo,
+}: {
+  item: ContinueItem;
+  content: AnyContent | null;
+  timeAgo: (ts: number) => string;
+  onOpenPack: (node: ContentTreeNode, content?: AnyContent) => void;
+  onOpenArticle: (id: string) => void;
+  onOpenVideo: (id: string) => void;
+}) {
+  const { t, rtl } = useI18n();
+  const Icon =
+    item.kind === "video"
+      ? PlayCircle
+      : item.kind === "flashcard"
+        ? Layers
+        : item.kind === "article"
+          ? BookOpen
+          : Activity;
+  const engineKey =
+    item.kind === "pack"
+      ? item.node.type
+      : item.kind === "article"
+        ? "library"
+        : item.kind;
+  const title =
+    item.kind === "pack" || item.kind === "flashcard"
+      ? item.node.title
+      : item.kind === "video"
+        ? item.video.title
+        : item.article.title;
+  // Authored duration stands in when the player hasn't recorded the real one yet.
+  const videoTotal =
+    item.kind === "video" ? (item.duration && item.duration > 0 ? item.duration : item.video.duration) : undefined;
+  const subtitle =
+    item.kind === "pack"
+      ? content?.meta.description
+      : item.kind === "video"
+        ? `${t("dash.resumeAt", { time: formatClock(item.position) })}${videoTotal && videoTotal > 0 ? ` / ${formatClock(videoTotal)}` : ""}`
+        : item.kind === "flashcard"
+          ? t("dash.reviews", { n: item.reviews })
+          : t("dash.highlights", { n: item.highlights });
+  const videoPct =
+    item.kind === "video" && videoTotal && videoTotal > 0
+      ? Math.min(100, Math.round((item.position / videoTotal) * 100))
+      : null;
+  const handleResume =
+    item.kind === "pack"
+      ? () => onOpenPack(item.node, content ?? undefined)
+      : item.kind === "video"
+        ? () => onOpenVideo(item.video.id)
+        : item.kind === "flashcard"
+          ? () => onOpenPack(item.node)
+          : () => onOpenArticle(item.article.file);
+
+  return (
+    <motion.div
+      data-walkthrough="dash-continue"
+      initial={{ opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ ...MOTION_TRANSITION.slow, delay: 0.05 }}
+      className="osler-surface-hero mb-6 p-5 md:p-6"
+    >
+      <div className="flex items-start justify-between gap-4 flex-wrap">
+        <div className="flex-1 min-w-0">
+          <span className="text-[11px] uppercase tracking-wider text-muted-foreground font-medium flex items-center gap-1.5">
+            <Icon className="size-3" />
+            {t("dash.continueLearning")}
+          </span>
+          <h2 className="text-lg md:text-xl font-semibold mt-1 mb-1">
+            {title}
+          </h2>
+          {subtitle ? (
+            <p className="text-xs text-muted-foreground mb-3 line-clamp-1" dir="auto">
+              {subtitle}
+            </p>
+          ) : null}
+          {item.kind === "pack" ? (
+            <div className="flex items-center gap-3 text-xs flex-wrap">
+              <span className="text-muted-foreground">
+                {t("dash.attempted", { n: item.progress.attempted })}
+              </span>
+              <span className="text-success">
+                {t("dash.correct", { n: item.progress.correct })}
+              </span>
+              <span className="text-muted-foreground">·</span>
+              <span className="text-muted-foreground">{t(`engine.${item.node.type}` as any)}</span>
+              <span className="text-muted-foreground">·</span>
+              <span className="flex items-center gap-1 text-muted-foreground">
+                <Clock className="size-3" />
+                {item.progress.lastAttempt
+                  ? new Date(item.progress.lastAttempt).toLocaleDateString()
+                  : ""}
+              </span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-3 text-xs flex-wrap">
+              <span className="text-muted-foreground">{t(`engine.${engineKey}` as any)}</span>
+              <span className="text-muted-foreground">·</span>
+              <span className="flex items-center gap-1 text-muted-foreground">
+                <Clock className="size-3" />
+                {timeAgo(item.at)}
+              </span>
+            </div>
+          )}
+          {videoPct !== null && (
+            <div className="mt-3 flex items-center gap-3">
+              <div className="flex-1 h-1.5 rounded-full bg-muted/60 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-primary transition-all duration-200"
+                  style={{ width: `${videoPct}%` }}
+                />
+              </div>
+              <span className="text-[11px] text-muted-foreground tabular-nums whitespace-nowrap">
+                {videoPct}%
+              </span>
+            </div>
+          )}
+        </div>
+        <Button size="lg" onClick={handleResume} className="shrink-0">
+          {t("common.resume")}
+          <ArrowRight className={cn("size-4", rtl && "rtl-flip-x")} />
+        </Button>
+      </div>
+    </motion.div>
   );
 }
 

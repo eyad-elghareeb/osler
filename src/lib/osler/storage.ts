@@ -362,6 +362,21 @@ export const videoProgress = {
     return getCached<VideoProgressEntry>(VIDEO_PROGRESS_STORE, id);
   },
 
+  /** Every saved resume position (device-local). Powers the dashboard
+   *  continue card — finished videos clear their entry in the player, so
+   *  the remaining entries are all genuinely resumable. */
+  all(): Record<string, VideoProgressEntry> {
+    const out: Record<string, VideoProgressEntry> = {};
+    for (const [k, v] of memoryCache) {
+      if (!k.startsWith(`${VIDEO_PROGRESS_STORE}:`)) continue;
+      const e = v as VideoProgressEntry;
+      if (e && typeof e === "object" && typeof e.t === "number" && typeof e.updatedAt === "number") {
+        out[k.replace(`${VIDEO_PROGRESS_STORE}:`, "")] = e;
+      }
+    }
+    return out;
+  },
+
   /** Record a position; pass non-positive `t` to drop a stale entry. */
   async save(id: string, t: number, d?: number): Promise<void> {
     if (!isSafeImportKey(id) || !Number.isFinite(t) || t < 0) return;

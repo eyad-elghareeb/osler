@@ -265,6 +265,9 @@ export const ar = {
     "dash.continueLearning": "متابعة المذاكرة",
     "dash.attempted": "{n} محاولة",
     "dash.correct": "{n} صحيحة",
+    "dash.reviews": "{n} مراجعات",
+    "dash.highlights": "{n} تمييزات",
+    "dash.resumeAt": "الاستئناف عند {time}",
     "dash.packsStarted": "الحزم المبدوءة",
     "dash.attemptedLabel": "المحاولات",
     "dash.correctLabel": "الصحيحة",
@@ -1385,6 +1388,7 @@ export const ar = {
     "engine.osce": "OSCE",
     "engine.library": "مكتبة",
     "engine.video": "فيديوهات",
+    "engine.mixed": "بنك مختلط",
 
     "lang.ar": "العربية",
     "lang.en": "الإنجليزية",
