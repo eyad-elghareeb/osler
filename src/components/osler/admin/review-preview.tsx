@@ -59,6 +59,11 @@ export type ReviewPreviewTarget =
 
 const MAX_PREVIEW_CHARS = 500_000;
 
+/** Data-URI bodies larger than this never decode for preview — the `atob`
+ *  alone would freeze the tab (~19MB of bytes for 25M chars). The "too large"
+ *  hint renders instead, reusing the existing text-path copy. */
+const BINARY_PREVIEW_MAX_CHARS = 25_000_000;
+
 export function ReviewPreview({
   target,
   onSelectFile,
@@ -123,6 +128,11 @@ export function ReviewPreview({
     const finishDataBody = (text: string | null | undefined) => {
       if (!alive) return;
       if (text && isEpubDataUri(text)) {
+        if (text.length > BINARY_PREVIEW_MAX_CHARS) {
+          setBody(null);
+          setTruncated(true);
+          return;
+        }
         const raw = dataUriToBytes(text);
         if (raw) {
           objUrl = URL.createObjectURL(new Blob([raw as unknown as BlobPart], { type: "application/epub+zip" }));

@@ -79,6 +79,42 @@ export function dataUriToBytes(body: string): Uint8Array | null {
   }
 }
 
+/**
+ * Approximate decoded byte length of a base64 data URI without decoding it.
+ * Lets callers enforce size guards without paying for a multi-megabyte
+ * `atob` first.
+ */
+export function dataUriApproxBytes(body: string): number {
+  const comma = body.indexOf(",");
+  if (comma < 0) return 0;
+  const b64len = body.length - comma - 1;
+  const padding = body.endsWith("==") ? 2 : body.endsWith("=") ? 1 : 0;
+  return Math.max(0, Math.floor((b64len * 3) / 4) - padding);
+}
+
+/**
+ * Decode only the first `byteCount` bytes of a base64 data URI. Null when
+ * the body isn't a base64 data URI. Type-sniffing (magic checks) must go
+ * through here — never a full `dataUriToBytes` decode that materializes
+ * megabytes just to inspect 4 bytes.
+ */
+function dataUriHeadBytes(body: string, byteCount: number): Uint8Array | null {
+  if (!body.startsWith("data:")) return null;
+  const comma = body.indexOf(",");
+  if (comma < 0 || !body.slice(0, comma).includes(";base64")) return null;
+  // 4 base64 chars → 3 bytes; slice a little extra, then truncate.
+  const needChars = Math.ceil(byteCount / 3) * 4 + 4;
+  const head = body.slice(comma + 1, comma + 1 + needChars).replace(/\s+/g, "");
+  if (!head) return null;
+  try {
+    const binary = atob(head);
+    const out = new Uint8Array(Math.min(byteCount, binary.length));
+    for (let i = 0; i < out.length; i++) out[i] = binary.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
 /** True when bytes look like a ZIP archive (EPUBs are ZIPs: `PK\x03\x04`). */
 export function hasZipMagic(bytes: ArrayBuffer | Uint8Array): boolean {
   const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
@@ -101,8 +137,10 @@ export function hasPdfMagic(bytes: ArrayBuffer | Uint8Array): boolean {
 export function isEpubDataUri(body: string): boolean {
   if (body.startsWith("data:application/epub")) return true;
   if (!body.startsWith("data:application/octet-stream;base64,")) return false;
-  const bytes = dataUriToBytes(body);
-  return bytes !== null && hasZipMagic(bytes);
+  // Header-only magic check — a full dataUriToBytes decode here materializes
+  // the whole archive (100MB+ base64 → 75MB+ bytes) just to inspect 4 bytes.
+  const head = dataUriHeadBytes(body, 4);
+  return head !== null && head.length >= 4 && hasZipMagic(head);
 }
 
 /** True when a staged body is a PDF artifact. */

@@ -127,16 +127,23 @@ export function LibraryArticleEditor({ value, onChange, readOnly, r2KeyBase, raw
 
   // Store content type in the value object so content-editor.tsx can read it
   const currentBody = typeof value === "string" ? rawValue : (value?.body ?? "");
-  // Legacy octet-stream EPUB bodies need a magic check (base64 decode), so
-  // memoize — never decode megabytes on every render.
+  // Legacy octet-stream EPUB bodies need a magic check (header-only base64
+  // decode), so memoize — never decode megabytes on every render.
   const isEpubBody = React.useMemo(() => isEpubDataUri(currentBody), [currentBody]);
 
+  // Binary bodies (`data:` URIs) are single multi-megabyte lines — running
+  // splitFrontmatter's line split over them copies the whole archive for a
+  // metadata parse that can never match. Skip it; sizes come from rawValue.
+  const isBinaryBody = rawValue.startsWith("data:");
+  const fmSplit = React.useMemo(
+    () => (isBinaryBody ? { fields: {}, body: "" } : splitFrontmatter(rawValue)),
+    [rawValue, isBinaryBody],
+  );
   // Markdown articles keep their metadata OUT of the editable surface: the
   // frontmatter block is parsed off and shown as form fields instead, merged
   // with the sidecar `.meta.json` (sidecar wins per-field).
-  const fmSplit = React.useMemo(() => splitFrontmatter(rawValue), [rawValue]);
   const [metaDraft, setMetaDraft] = React.useState<ArticleMetaDraft>(() =>
-    metaDraftFrom(splitFrontmatter(rawValue).fields, meta),
+    metaDraftFrom(isBinaryBody ? {} : splitFrontmatter(rawValue).fields, meta),
   );
   // Re-seed when the parent loads a different article's sidecar (the identity
   // of `meta` changes on every load; keystrokes never change it).
@@ -188,19 +195,22 @@ export function LibraryArticleEditor({ value, onChange, readOnly, r2KeyBase, raw
       const buf = await file.arrayBuffer();
       if (!hasZipMagic(buf)) throw new Error("Not an EPUB file");
       const dataUri = arrayBufferToDataUri(buf, EPUB_MIME);
-      // Best-effort OPF parse so the metadata panel can be one click.
+      // Stage the bytes FIRST so the UI unfreezes immediately — the OPF
+      // word-count pass below unzips + decodes every spine section and can
+      // take seconds on a full-length book. It only feeds the one-click
+      // metadata offer, so it must never block the upload itself.
       // readEpubMeta never mutates the buffer, so no clone is needed.
-      let parsed: EpubMeta | null = null;
-      try {
-        parsed = await readEpubMeta(buf);
-      } catch {
-        parsed = null;
-      }
-      setEpubMeta(parsed ? { fileName: file.name, meta: parsed } : null);
       setContentType("epub");
       update(dataUri, "epub");
       haptic("success");
       toast({ title: `Loaded ${file.name}` });
+      // Best-effort OPF parse so the metadata panel can be one click.
+      try {
+        const parsed = await readEpubMeta(buf);
+        setEpubMeta({ fileName: file.name, meta: parsed });
+      } catch {
+        setEpubMeta(null);
+      }
     } catch (err) {
       haptic("error");
       toast({ title: `Failed to read EPUB: ${String(err)}`, variant: "destructive" });
@@ -224,8 +234,10 @@ export function LibraryArticleEditor({ value, onChange, readOnly, r2KeyBase, raw
 
   const words = contentType === "md" && fmSplit.body.trim()
     ? fmSplit.body.trim().split(/\s+/).length : 0;
-  const chars = fmSplit.body.length;
-  const lines = fmSplit.body.split("\n").length;
+  // Binary bodies skip the frontmatter split above, so measure the staged
+  // body directly (same value fmSplit.body would carry for a data: URI).
+  const chars = isBinaryBody ? rawValue.length : fmSplit.body.length;
+  const lines = isBinaryBody ? 1 : fmSplit.body.split("\n").length;
 
   return (
     <div className="space-y-2 h-full flex flex-col">

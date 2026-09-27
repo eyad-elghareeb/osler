@@ -445,6 +445,10 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
     if (validationErrors !== null) setValidationErrors(null);
     if (isRawMode) return; // no autosave in raw mode (would be confusing without explicit save)
     if (!settings.autoSaveDrafts) return;
+    // Binary artifacts (EPUB/PDF data URIs) are multi-megabyte base64 — a
+    // debounced autosave would re-POST the whole archive as JSON on every
+    // edit tick. They persist on explicit Save only.
+    if (value.startsWith("data:")) return;
     if (debounceRef.current) clearTimeout(debounceRef.current);
     debounceRef.current = setTimeout(() => autoSave(), 2500);
   }
@@ -453,6 +457,9 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
     if (!canEdit || !obj || !id) return;
     if (savingRef.current) return; // a manual save is in flight and writes the latest body
     if (!dirty) return;            // nothing unsaved — a manual save already persisted it
+    // Defense in depth: a debounce scheduled before a binary upload landed
+    // must not POST megabytes of base64.
+    if (bodyRef.current.startsWith("data:")) return;
     flushFormBody();
     try {
       await adminApi.saveDraft(id, bodyRef.current);
@@ -644,6 +651,14 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
     setValidating(true);
     setShowValidation(true);
     try {
+      // Binary artifacts (EPUB/PDF data URIs) have no JSON/markdown shape to
+      // validate — and POSTing megabytes of base64 to the validator just to
+      // hear "not JSON" would stall the UI. Report them valid locally.
+      if (bodyRef.current.startsWith("data:")) {
+        setValidationErrors([]);
+        toast({ title: t("admin.content.valid") });
+        return;
+      }
       let res: { errors: string[] };
       if (isRawMode) {
         // No content_object — use the standalone validator. Infer
