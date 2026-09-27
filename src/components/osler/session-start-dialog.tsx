@@ -141,7 +141,15 @@ export function SessionStartDialog({
 
   const totalQuestions = chapters.length > 0 ? activeQuestions.length : countQuestions(content);
   const passageCount = content.type === "bank" || content.type === "mixed" ? (content as BankContent).passages?.length ?? 0 : 0;
-  const progress = storageProgress(item.uid, totalQuestions);
+  // Memoised: the dialog holds countInput and timerMinutes state, so every
+  // keystroke in the session-size field re-rendered it, and this read walks the
+  // whole hydrated cache AND copies + filters the entire session list. The
+  // values only depend on the pack and its size, neither of which changes while
+  // the dialog is open.
+  const progress = React.useMemo(
+    () => storageProgress(item.uid, totalQuestions),
+    [item.uid, totalQuestions],
+  );
   const description = content.meta.description?.startsWith("Content pack:")
     ? t("qbank.launch.subtitle", { title: item.title })
     : content.meta.description ?? t("qbank.launch.subtitle", { title: item.title });

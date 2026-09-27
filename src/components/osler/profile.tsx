@@ -620,6 +620,15 @@ const PerformanceInsights = React.memo(function PerformanceInsights({ metrics }:
     };
   }, [metrics, t]);
 
+  // Stable identity for the study-time sparkline. Mapping byDay inline produced
+  // a fresh array on every render, so SparkTrend's React.memo never hit and the
+  // chart re-rendered whenever the parent passed a new `metrics` — which is on
+  // every storage write, since the parent's memo is keyed on `progress`.
+  const studyMinutesByDay = React.useMemo(
+    () => metrics.byDay.map((d) => d.minutes),
+    [metrics],
+  );
+
   return (
     <CollapsibleSection id="insights" icon={LineChart} title={t("profile.insights.title")}>
       {metrics.totalAttempted === 0 ? (
@@ -679,7 +688,7 @@ const PerformanceInsights = React.memo(function PerformanceInsights({ metrics }:
               playOnceKey="profile-tile-study-time"
               trend={
                 metrics.byDay.some((d) => d.minutes > 0) ? (
-                  <SparkTrend data={metrics.byDay.map((d) => d.minutes)} tone="neutral" />
+                  <SparkTrend data={studyMinutesByDay} tone="neutral" />
                 ) : undefined
               }
             />

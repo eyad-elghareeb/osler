@@ -92,6 +92,19 @@ import { RECENT_SESSION_PREVIEW_COUNT, TestMode, SessionData, PackEntry, formatT
 
 
 
+/** Delta formatters for SparkTrend, hoisted to module scope.
+ *
+ *  SparkTrend is React.memo'd, and these were inline arrows at each call site,
+ *  so every TrackerTab render produced three fresh function identities and the
+ *  memo never hit — re-rendering the charts on progress ticks that changed
+ *  nothing about them. */
+const percentDeltaFormatter = (first: number, last: number) => `${defaultSparkDelta(first, last)}%`;
+const durationDeltaFormatter = (first: number, last: number) => {
+  const diff = last - first;
+  const sign = diff > 0 ? "+" : diff < 0 ? "\u2212" : "";
+  return `${sign}${formatMs(Math.abs(diff))}`;
+};
+
 export function TrackerTab({
   data,
   sessions: sessionList,
@@ -236,32 +249,38 @@ export function TrackerTab({
     return { avgTimeMs, firstTryAcc, timedCount: timed.length };
   }, [force]);
 
-  // Per-session accuracy, oldest → newest, for the last 10 completed
-  // sessions in this tracker — feeds the accuracy tile's <SparkTrend>.
-  // Sorted defensively rather than assuming `sessionList`'s incoming order.
-  const accuracyTrend = React.useMemo(() => {
-    return sessionList
+  // The last 10 completed sessions with answers, oldest → newest. All three
+  // sparklines below filtered, sorted and sliced the same list, so it is
+  // derived once here instead of three times over every session a student has.
+  // Sorted defensively rather than assuming `sessionList`'s incoming order;
+  // `filter` returns a fresh array, so the sort cannot mutate the prop.
+  const recentTrendSessions = React.useMemo(
+    () => sessionList
       .filter((s) => !!s.completedAt && s.answeredCount > 0)
       .sort((a, b) => (a.completedAt ?? 0) - (b.completedAt ?? 0))
-      .slice(-10)
-      .map((s) => Math.round((s.correctCount / s.answeredCount) * 100));
-  }, [sessionList]);
+      .slice(-10),
+    [sessionList],
+  );
+
+  // Per-session accuracy, oldest → newest, for the last 10 completed
+  // sessions in this tracker — feeds the accuracy tile's <SparkTrend>.
+  const accuracyTrend = React.useMemo(
+    () => recentTrendSessions.map((s) => Math.round((s.correctCount / s.answeredCount) * 100)),
+    [recentTrendSessions],
+  );
 
   // Per-session average question time (ms), oldest → newest, last 10 —
   // feeds the avg-time tile's <SparkTrend>. Falls back to 0 for sessions
   // with no captured questionTimes (the SparkTrend filters non-finite
   // values, so a 0 just becomes a flat baseline point).
-  const avgTimeTrend = React.useMemo(() => {
-    return sessionList
-      .filter((s) => !!s.completedAt && s.answeredCount > 0)
-      .sort((a, b) => (a.completedAt ?? 0) - (b.completedAt ?? 0))
-      .slice(-10)
-      .map((s) => {
-        const times = s.questionTimes ? Object.values(s.questionTimes) : [];
-        if (times.length === 0) return 0;
-        return Math.round(times.reduce((sum, t) => sum + t, 0) / times.length);
-      });
-  }, [sessionList]);
+  const avgTimeTrend = React.useMemo(
+    () => recentTrendSessions.map((s) => {
+      const times = s.questionTimes ? Object.values(s.questionTimes) : [];
+      if (times.length === 0) return 0;
+      return Math.round(times.reduce((sum, t) => sum + t, 0) / times.length);
+    }),
+    [recentTrendSessions],
+  );
 
   // Per-session first-try accuracy (%), oldest → newest, last 10 — feeds
   // the first-try tile's <SparkTrend>. A session's first-try rate is the
@@ -270,13 +289,13 @@ export function TrackerTab({
   // the true first-try flag lives on the question records, but for a per-
   // session trend this is a good proxy that matches the accuracy tile's
   // computation method.
-  const firstTryTrend = React.useMemo(() => {
-    return sessionList
-      .filter((s) => !!s.completedAt && s.answeredCount > 0)
-      .sort((a, b) => (a.completedAt ?? 0) - (b.completedAt ?? 0))
-      .slice(-10)
-      .map((s) => Math.round((s.correctCount / s.answeredCount) * 100));
-  }, [sessionList]);
+  //
+  // That identity is exact, so this binds the accuracy array rather than
+  // re-deriving the same numbers with a second full pass. It stays a separate
+  // binding on purpose: it is a different metric that only *happens* to share
+  // the proxy today, so switching this tile to the real first-try flag should
+  // not require touching the accuracy tile's data.
+  const firstTryTrend = accuracyTrend;
 
   // Recent sessions preview — `sessions.list()` is already sorted newest-first,
   // so a simple slice gives us the last N. The full list lives on the
@@ -800,7 +819,7 @@ export function TrackerTab({
                     data={accuracyTrend}
                     tone="auto"
                     showDelta
-                    deltaFormatter={(first, last) => `${defaultSparkDelta(first, last)}%`}
+                    deltaFormatter={percentDeltaFormatter}
                   />
                 ) : undefined
               }
@@ -818,11 +837,7 @@ export function TrackerTab({
                       data={avgTimeTrend}
                       tone="auto"
                       showDelta
-                      deltaFormatter={(first, last) => {
-                        const diff = last - first;
-                        const sign = diff > 0 ? "+" : diff < 0 ? "\u2212" : "";
-                        return `${sign}${formatMs(Math.abs(diff))}`;
-                      }}
+                      deltaFormatter={durationDeltaFormatter}
                     />
                   ) : undefined
                 }
@@ -840,7 +855,7 @@ export function TrackerTab({
                       data={firstTryTrend}
                       tone="auto"
                       showDelta
-                      deltaFormatter={(first, last) => `${defaultSparkDelta(first, last)}%`}
+                      deltaFormatter={percentDeltaFormatter}
                     />
                   ) : undefined
                 }
