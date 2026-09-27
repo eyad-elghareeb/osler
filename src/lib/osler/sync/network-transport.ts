@@ -1,7 +1,12 @@
-import { Peer } from "peerjs";
+// Type-only: PeerJS and the MQTT client are loaded at their point of use below.
+// Both libraries are only needed once a student opens the network sync panel,
+// but the sync barrel re-exports this transport, so a static value import here
+// pulled both into the module graph of every consumer of `@/lib/osler/sync` —
+// including the app shell, which sits on the landing route's critical path.
+import type { Peer } from "peerjs";
+import type * as Paho from "paho-mqtt";
 import * as SyncProtocol from "./sync-protocol";
 import { buildExportPayload, mergePayloadIntoStorage } from "./sync-helpers";
-import * as Paho from "paho-mqtt";
 
 /* ── Types ──────────────────────────────────────────────────────────── */
 
@@ -149,6 +154,7 @@ export class NetworkTransport {
   }
 
   private async startPeerJS(): Promise<void> {
+    const { Peer } = await import("peerjs");
     return new Promise<void>((resolve, reject) => {
       this.callbacks.onStatusChanged("connecting", "Connecting to PeerJS...");
 
@@ -475,7 +481,8 @@ export class NetworkTransport {
   /* ── MQTT discovery ────────────────────────────────────────────────── */
 
   private async connectMQTT(): Promise<void> {
-    const client = new Paho.Client("broker.emqx.io", 8084, "/mqtt", `osler-${this.localPeerId}-${Date.now()}`) as unknown as Record<string, unknown>;
+    const paho = await import("paho-mqtt");
+    const client = new paho.Client("broker.emqx.io", 8084, "/mqtt", `osler-${this.localPeerId}-${Date.now()}`) as unknown as Record<string, unknown>;
 
     return new Promise<void>((resolve, reject) => {
       client.onConnectionLost = () => { this.discovering = false; };
