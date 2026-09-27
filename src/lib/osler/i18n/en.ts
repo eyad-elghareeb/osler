@@ -3365,6 +3365,7 @@ export const en = {
     "admin.analytics.error.unavailableTitle": "Analytics unavailable",
     "admin.analytics.expandAll": "Expand all",
     "admin.analytics.collapseAll": "Collapse all",
+    "admin.analytics.lazyHint": "Every section loads its data when you open it — nothing is fetched until you ask.",
 
     // Collapsible section headers
     "admin.analytics.section.cloudflare": "Cloudflare Free Tier & Quotas",

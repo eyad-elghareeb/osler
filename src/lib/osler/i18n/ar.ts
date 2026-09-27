@@ -3361,6 +3361,7 @@ export const ar = {
     "admin.analytics.error.unavailableTitle": "التحليلات غير متاحة",
     "admin.analytics.expandAll": "توسيع الكل",
     "admin.analytics.collapseAll": "طي الكل",
+    "admin.analytics.lazyHint": "كل قسم يحمّل بياناته عند فتحه — لا يتم جلب أي شيء حتى تطلبه.",
 
     // Collapsible section headers
     "admin.analytics.section.cloudflare": "حصص وحدود Cloudflare المجانية",

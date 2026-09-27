@@ -99,11 +99,14 @@ export function AnalyticsDashboard() {
   const [data, setData] = useState<AnalyticsState>(EMPTY_STATE);
   const [refreshing, setRefreshing] = useState(false);
   // Sections fetch lazily on first expand, so a page visit costs only the
-  // telemetry it actually shows. "volume" and "cloudflare" start open: they
-  // hold the at-a-glance health numbers, and a page where every row is a
-  // closed disclosure reads as empty rather than as "collapsed on purpose".
+  // telemetry it actually shows — and an analytics page is a page people open
+  // to check ONE thing, not all seven. Two sections auto-opening (a
+  // Cloudflare quota call + an hour of traffic) on every visit is bandwidth
+  // and reading nobody asked for, so everything starts closed. The section
+  // headers carry the headline number once loaded, so a collapsed row still
+  // answers "is anything wrong" without expanding.
   const [openSections, setOpenSections] = useState<Set<SectionId>>(
-    () => new Set<SectionId>(["cloudflare", "volume"]),
+    () => new Set<SectionId>(),
   );
   // Sections with a request in flight (drives per-panel skeletons).
   const [pending, setPending] = useState<Set<SectionId>>(new Set());
@@ -295,7 +298,12 @@ export function AnalyticsDashboard() {
     <div className="space-y-3">
       {/* Intro + controls */}
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <p className="text-sm text-muted-foreground max-w-xl">{t("admin.analytics.intro")}</p>
+        <div className="min-w-0 space-y-1">
+          <p className="text-sm text-muted-foreground max-w-xl">{t("admin.analytics.intro")}</p>
+          {/* All sections start closed, which would otherwise read as a broken
+              or empty page. Say why nothing is loaded yet. */}
+          <p className="text-xs text-muted-foreground/80">{t("admin.analytics.lazyHint")}</p>
+        </div>
         <div className="flex items-center gap-2 flex-wrap">
           <Button
             variant="ghost"
