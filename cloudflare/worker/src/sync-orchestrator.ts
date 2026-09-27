@@ -101,3 +101,58 @@ export function packKindSegments(
   for (let n = segments.length + 1; n <= existingSegmentCount; n++) deleteKinds.push(segmentKind(base, n));
   return { segments, deleteKinds };
 }
+
+/**
+ * Project the user's total stored raw bytes after a push.
+ *
+ * The quota panel must show what is actually on disk, so the arithmetic has
+ * three parts:
+ *
+ *  - rows whose logical kind is NOT in the push body: counted at face value;
+ *  - rows the same request DELETES (retired kinds): counted nowhere, because
+ *    they will be gone;
+ *  - rows whose kind IS in the push body: excluded from the baseline, because
+ *    `changedKinds` supplies their new size — EXCEPT for a kind whose merge
+ *    turned out to be a no-op. No write follows such a kind, and its stored
+ *    bytes are still very much real, so its current size is added back.
+ *
+ * That last clause is the whole reason this is a function: a "Sync Now" pushes
+ * every kind, and without it a push that changed nothing reported ~0 used
+ * bytes — the client's storage bar emptied itself on a successful sync.
+ */
+export function projectUserStorageBytes(opts: {
+  /** `kind`/`raw_bytes` of every row the user currently has. */
+  rows: ReadonlyArray<{ kind?: string | null; raw_bytes?: number | null }>;
+  /** Logical kinds present in the push body. */
+  pushedKinds: ReadonlySet<string>;
+  /** Physical kinds this request deletes outright. */
+  retiredKinds: ReadonlySet<string>;
+  /** The new size of each kind that actually got written. */
+  changedKindBytes: ReadonlyMap<string, number>;
+}): number {
+  const storedByKind = new Map<string, number>();
+  for (const row of opts.rows) {
+    const kind = baseKindOfRow(row?.kind ?? "");
+    storedByKind.set(kind, (storedByKind.get(kind) ?? 0) + (Number(row?.raw_bytes) || 0));
+  }
+
+  let total = 0;
+  for (const row of opts.rows) {
+    const physicalKind = row?.kind ?? "";
+    const base = baseKindOfRow(physicalKind);
+    const bytes = Number(row?.raw_bytes) || 0;
+    if (opts.retiredKinds.has(physicalKind) || opts.retiredKinds.has(base)) continue;
+    if (opts.pushedKinds.has(base)) continue; // supplied by changedKindBytes, or by the caller's no-op fallback
+    total += bytes;
+  }
+
+  for (const [kind, bytes] of opts.changedKindBytes) total += bytes;
+
+  // A pushed kind with no write behind it keeps occupying its current rows.
+  for (const kind of opts.pushedKinds) {
+    if (opts.changedKindBytes.has(kind)) continue;
+    total += storedByKind.get(kind) ?? 0;
+  }
+
+  return total;
+}

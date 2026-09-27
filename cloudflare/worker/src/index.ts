@@ -37,7 +37,7 @@
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 import { SYNC_KINDS, RETIRED_SYNC_KINDS, mergeKind, gzipString, gunzipBytes, gunzipBytesBounded, base64ToBytes, MAX_DOCUMENT_BYTES, MAX_STORED_PAYLOAD_BYTES } from "./sync-docs";
-import { SEGMENTED_KINDS, splitSegmentKind, baseKindOfRow, packKindSegments } from "./sync-orchestrator";
+import { SEGMENTED_KINDS, splitSegmentKind, baseKindOfRow, packKindSegments, projectUserStorageBytes } from "./sync-orchestrator";
 import { sendEmail, passwordResetEmail, verifyEmail, emailProviderReady, emailProviderName, testEmail } from "./email";
 import { handleMcpRequest, listApiTokens, mintApiToken, revokeApiToken } from "./mcp";
 import { handleAuthorizeGet, handleAuthorizePost, handleProtectedResource, handleRegister, handleServerMetadata, handleToken, type McpOAuthHost } from "./mcp/oauth";
@@ -7684,23 +7684,18 @@ export default {
         ]);
         const currentByKind = new Map<string, { records: Record<string, any>; updatedAt: number }>();
         kindsToSync.forEach((kind, i) => { currentByKind.set(kind, currentDocs[i]); });
+        const retiredSet = new Set<string>(RETIRED_SYNC_KINDS);
         // Retired kinds (RETIRED_SYNC_KINDS): legacy per-kind docs are dead
         // weight now that session-bound data rides inside the sessions doc.
         // Drop the rows lazily — the sizeRows scan above already knows whether
         // they exist — so they stop counting against the user's storage budget.
-        const retiredSet = new Set<string>(RETIRED_SYNC_KINDS);
         const retiredCleanup = (sizeRows.results || []).some((row) => retiredSet.has(row?.kind ?? ""))
           ? [syncDb(env, syncShard).prepare("DELETE FROM progress_documents WHERE user_id = ? AND kind IN ('highlights', 'writtenDrafts')").bind(session.user.id)]
           : [];
-        // Per-user storage budget: start from the raw bytes of stored rows NOT
-        // being rewritten in this request, then add each merged doc's size.
-        // Segment rows fold into their logical kind, so a pushed kind drops
-        // ALL of its segment rows from the baseline.
-        let projectedBytes = (sizeRows.results || []).reduce((sum, row) => {
-          const kind = row?.kind ?? "";
-          // Retired rows are deleted by this same request — don't count them.
-          return sum + (bodyKinds.has(baseKindOfRow(kind)) || retiredSet.has(kind) ? 0 : (Number(row?.raw_bytes) || 0));
-        }, 0);
+        // Per-user storage budget. Rows being rewritten this request are left
+        // out of the baseline and `changedKindBytes` supplies their new size;
+        // a pushed kind that turned out to be a no-op keeps its current size.
+        const changedKindBytes = new Map<string, number>();
         for (const kind of kindsToSync) {
           const local = body[kind].records;
           if (!local || typeof local !== "object" || Array.isArray(local)) return json({ error: "Invalid progress document" }, 400, origin, log);
@@ -7716,7 +7711,15 @@ export default {
           const merged = mergeKind(current.records, local, kind);
           // Skip the write entirely when nothing changed — avoids burning a D1
           // write (and bumping updated_at) on every no-op push.
-          if (!merged.changed) { response[kind] = { records: current.records, updatedAt: current.updatedAt }; continue; }
+          if (!merged.changed) {
+            // The stored row still exists and still occupies space — it was
+            // removed from the baseline because its kind is in the push body,
+            // and no write follows, so the projection below adds its real
+            // bytes back. Omitting it here reported ~0 used bytes after a
+            // "Sync Now" that changed nothing, emptying the client's bar.
+            response[kind] = { records: current.records, updatedAt: current.updatedAt };
+            continue;
+          }
           const updatedAt = now();
           response[kind] = { records: merged.records, updatedAt };
           // One poke per LOGICAL kind — segmentation is invisible to the
@@ -7741,7 +7744,7 @@ export default {
               const storedBytes = encoder.encode(compressedB64).length;
               if (storedBytes > MAX_STORED_PAYLOAD_BYTES) return json({ error: "Progress document is too large to store" }, 400, origin, log);
               const segmentBytes = encoder.encode(segment.json).length;
-              projectedBytes += segmentBytes;
+              changedKindBytes.set(kind, (changedKindBytes.get(kind) ?? 0) + segmentBytes);
               statements.push(syncDb(env, syncShard).prepare("INSERT INTO progress_documents (user_id, kind, payload, compressed, raw_bytes, record_count, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?) ON CONFLICT(user_id, kind) DO UPDATE SET payload = excluded.payload, compressed = 1, raw_bytes = excluded.raw_bytes, record_count = excluded.record_count, updated_at = excluded.updated_at").bind(session.user.id, segment.kind, compressedB64, segmentBytes, Object.keys(segment.records).length, updatedAt));
             }
           } else {
@@ -7754,11 +7757,22 @@ export default {
             const compressedB64 = await gzipString(merged.json);
             const storedBytes = encoder.encode(compressedB64).length;
             if (storedBytes > MAX_STORED_PAYLOAD_BYTES) return json({ error: "Progress document is too large to store" }, 400, origin, log);
-            projectedBytes += mergedBytes;
+            changedKindBytes.set(kind, (changedKindBytes.get(kind) ?? 0) + mergedBytes);
             statements.push(syncDb(env, syncShard).prepare("INSERT INTO progress_documents (user_id, kind, payload, compressed, raw_bytes, record_count, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?) ON CONFLICT(user_id, kind) DO UPDATE SET payload = excluded.payload, compressed = 1, raw_bytes = excluded.raw_bytes, record_count = excluded.record_count, updated_at = excluded.updated_at").bind(session.user.id, kind, compressedB64, mergedBytes, Object.keys(merged.records).length, updatedAt));
           }
-          if (projectedBytes > MAX_USER_STORAGE_BYTES) return json({ error: "Sync storage limit exceeded (25MB per user). Remove old progress to free space.", limit: MAX_USER_STORAGE_BYTES }, 413, origin, log);
         }
+        // One authoritative total, computed AFTER every kind is known — the
+        // old running sum was checked per kind against a baseline that
+        // excluded all pushed kinds, so a multi-kind push under-counted by
+        // every kind it had not reached yet. Nothing is written before this
+        // check, so a 413 still leaves the pool untouched.
+        const projectedBytes = projectUserStorageBytes({
+          rows: sizeRows.results || [],
+          pushedKinds: bodyKinds,
+          retiredKinds: retiredSet,
+          changedKindBytes,
+        });
+        if (projectedBytes > MAX_USER_STORAGE_BYTES) return json({ error: "Sync storage limit exceeded (25MB per user). Remove old progress to free space.", limit: MAX_USER_STORAGE_BYTES }, 413, origin, log);
         if (statements.length || retiredCleanup.length) {
           await syncDb(env, syncShard).batch([...statements, ...retiredCleanup]);
           // Fire-and-forget poke: the user's other connected devices pull

@@ -166,12 +166,15 @@ export function AuditLogTable() {
 
   return (
     <div className="space-y-4">
-      {/* Filter row. `grid` with auto-fit tracks, not a wrapping flex row: the
-          previous five controls overflowed a 360px phone viewport with the
-          export button pushed off-screen. */}
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(9rem,1fr))] items-center gap-2">
+      {/* Filter row. Explicit responsive columns rather than auto-fit tracks:
+          the auto-fit version paired `w-56` / `w-auto` controls with a 9rem
+          minimum track, so on a wide screen the search box and the two date
+          inputs rendered wider than their own column and visually collided
+          with the next control. Everything here is `w-full` inside a track
+          that is sized to hold it. */}
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-[13rem_minmax(0,1fr)_auto_auto_auto] lg:items-center">
         <Select value={action} onValueChange={(v) => { setAction(v); resetPage(); }}>
-          <SelectTrigger id="audit-filter" className="w-full sm:w-48">
+          <SelectTrigger id="audit-filter" className="w-full">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -183,7 +186,7 @@ export function AuditLogTable() {
           </SelectContent>
         </Select>
         <form
-          className="flex items-center gap-1.5"
+          className="min-w-0"
           onSubmit={(e) => {
             e.preventDefault();
             haptic("selection");
@@ -198,7 +201,7 @@ export function AuditLogTable() {
               onChange={(e) => setQuery(e.target.value)}
               placeholder={t("admin.audit.searchPlaceholder")}
               aria-label={t("admin.audit.searchPlaceholder")}
-              className="w-48 sm:w-56 ps-8 pe-7 h-9"
+              className="w-full ps-8 pe-7 h-9"
             />
             {query && (
               <button
@@ -223,7 +226,7 @@ export function AuditLogTable() {
           onChange={(e) => { setFrom(e.target.value); resetPage(); }}
           aria-label={t("admin.audit.from")}
           title={t("admin.audit.from")}
-          className="w-auto h-9"
+          className="w-full h-9"
         />
         <Input
           type="date"
@@ -232,12 +235,12 @@ export function AuditLogTable() {
           onChange={(e) => { setTo(e.target.value); resetPage(); }}
           aria-label={t("admin.audit.to")}
           title={t("admin.audit.to")}
-          className="w-auto h-9"
+          className="w-full h-9"
         />
         <Button
           size="sm"
           variant="outline"
-          className="h-9"
+          className="h-9 w-full lg:w-auto"
           disabled={exporting || total === 0}
           onClick={() => void exportCsv()}
         >
@@ -248,7 +251,7 @@ export function AuditLogTable() {
           )}
           {t("admin.audit.export")}
         </Button>
-        <span className="text-sm text-muted-foreground whitespace-nowrap sm:col-span-2 lg:col-span-1 lg:ms-auto">
+        <span className="text-sm text-muted-foreground whitespace-nowrap lg:ms-auto">
           {t("admin.audit.total", { n: String(total) })}
         </span>
       </div>
