@@ -254,10 +254,28 @@ async function getApiBase(): Promise<string> {
   throw new AdminApiError(503, "Cloud backend is not configured");
 }
 
+/** In-flight GET dedupe: concurrent identical reads share one fetch so a
+ *  re-mount storm (analytics sections, studio trees) never hits D1 twice for
+ *  the same URL. Mutations and bodied requests bypass it. */
+const inflightGets = new Map<string, Promise<unknown>>();
+
 async function req<T>(path: string, method: string = "GET", body?: unknown): Promise<T> {
   const enabled = await cloudEnabled();
   if (!enabled) throw new AdminApiError(503, "Cloud features are disabled");
 
+  if (method === "GET" && body === undefined) {
+    const pending = inflightGets.get(path);
+    if (pending) return pending as Promise<T>;
+    const run = reqInner<T>(path, method, body).finally(() => {
+      if (inflightGets.get(path) === run) inflightGets.delete(path);
+    });
+    inflightGets.set(path, run);
+    return run;
+  }
+  return reqInner<T>(path, method, body);
+}
+
+async function reqInner<T>(path: string, method: string = "GET", body?: unknown): Promise<T> {
   const base = await getApiBase();
   const session = readCloudSession();
   const headers: Record<string, string> = { "content-type": "application/json" };
@@ -290,19 +308,24 @@ async function reqBinary(path: string): Promise<Blob> {
   return res.blob();
 }
 
-/** Fetch every content_object matching a status, paging through the worker's
- *  per-request limit until `total` is reached. The unified studio/browser
- *  trees must render all managed objects, not just the first page. */
+/** Fetch every content_object matching a status. The first page reveals the
+ *  total; remaining pages fan out 4-at-a-time instead of walking sequentially,
+ *  so a thousand-object catalog loads in ~total/4 round trips of latency. */
 async function listAllContent(status: string = "all"): Promise<ContentObject[]> {
-  const all: ContentObject[] = [];
   const limit = 100;
-  let page = 1;
-  for (;;) {
-    const res = await req<{ items: ContentObject[]; total: number }>(`/v1/admin/content?status=${status}&page=${page}&limit=${limit}`);
-    const items = res.items || [];
-    all.push(...items);
-    if (all.length >= res.total || items.length === 0) break;
-    page += 1;
+  const first = await req<{ items: ContentObject[]; total: number }>(`/v1/admin/content?status=${status}&page=1&limit=${limit}`);
+  const all: ContentObject[] = [...(first.items || [])];
+  const total = first.total || 0;
+  if (all.length >= total || (first.items || []).length === 0) return all;
+  const pages: number[] = [];
+  for (let page = 2; all.length + pages.length * limit < total; page++) pages.push(page);
+  for (let i = 0; i < pages.length; i += 4) {
+    const batch = await Promise.all(
+      pages.slice(i, i + 4).map((page) =>
+        req<{ items: ContentObject[]; total: number }>(`/v1/admin/content?status=${status}&page=${page}&limit=${limit}`),
+      ),
+    );
+    for (const res of batch) all.push(...(res.items || []));
   }
   return all;
 }

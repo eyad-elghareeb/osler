@@ -619,7 +619,12 @@ export function startNotificationsSync(): void {
   };
   window.addEventListener("focus", check);
   document.addEventListener("visibilitychange", check);
-  window.setInterval(() => void refreshNotifications(), 5 * 60 * 1000);
+  // A hidden tab has no user to notify — skip the 5-minute poll there so
+  // background tabs never spend API calls / R2 reads on announcements,
+  // settings, and tickets. Foreground + focus/visibility coverage stays.
+  window.setInterval(() => {
+    if (document.visibilityState === "visible") void refreshNotifications();
+  }, 5 * 60 * 1000);
   onContentVersionChange(() => {
     void refreshNotifications();
   });
