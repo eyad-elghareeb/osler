@@ -2,15 +2,39 @@
 
 import * as React from "react";
 import { motion } from "framer-motion";
-import { Calculator, X } from "lucide-react";
+import { Calculator, X, History, Trash2 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { haptic } from "@/lib/osler/native";
 import { MOTION_SPRING } from "@/lib/osler/motion";
 
+interface HistoryEntry {
+  expr: string;
+  result: string;
+  at: number;
+}
+
+const HISTORY_KEY = "osler-calculator-history";
+const HISTORY_MAX = 20;
+
+function loadHistory(): HistoryEntry[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed.slice(0, HISTORY_MAX) : [];
+  } catch {
+    return [];
+  }
+}
+
+// Pointer-based drag (mouse + touch). The header is the handle; movement is
+// tracked on window so fast flicks don't lose the gesture. Clamped to the
+// viewport so the panel can't be thrown off-screen on small phones.
 function useDrag(initialPos?: { x: number; y: number }) {
   const [pos, setPos] = React.useState(initialPos ?? null);
-  const dragRef = React.useRef({ startX: 0, startY: 0, posX: 0, posY: 0 });
+  const dragRef = React.useRef({ startX: 0, startY: 0, posX: 0, posY: 0, id: -1 });
 
-  const onMouseDown = (e: React.MouseEvent) => {
+  const onPointerDown = (e: React.PointerEvent) => {
     const target = e.currentTarget as HTMLElement;
     const rect = target.getBoundingClientRect();
     dragRef.current = {
@@ -18,33 +42,70 @@ function useDrag(initialPos?: { x: number; y: number }) {
       startY: e.clientY,
       posX: rect.left,
       posY: rect.top,
+      id: e.pointerId,
     };
+    try {
+      target.setPointerCapture(e.pointerId);
+    } catch {}
 
-    const handleMove = (ev: MouseEvent) => {
+    const handleMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== dragRef.current.id) return;
+      const w = window.innerWidth - 272;
+      const h = window.innerHeight - 320;
       setPos({
-        x: dragRef.current.posX + (ev.clientX - dragRef.current.startX),
-        y: dragRef.current.posY + (ev.clientY - dragRef.current.startY),
+        x: Math.min(Math.max(0, dragRef.current.posX + (ev.clientX - dragRef.current.startX)), Math.max(0, w)),
+        y: Math.min(Math.max(0, dragRef.current.posY + (ev.clientY - dragRef.current.startY)), Math.max(0, h)),
       });
     };
 
-    const handleUp = () => {
-      window.removeEventListener("mousemove", handleMove);
-      window.removeEventListener("mouseup", handleUp);
+    const handleUp = (ev: PointerEvent) => {
+      if (ev.pointerId !== dragRef.current.id) return;
+      window.removeEventListener("pointermove", handleMove);
+      window.removeEventListener("pointerup", handleUp);
+      window.removeEventListener("pointercancel", handleUp);
     };
 
-    window.addEventListener("mousemove", handleMove);
-    window.addEventListener("mouseup", handleUp);
+    window.addEventListener("pointermove", handleMove);
+    window.addEventListener("pointerup", handleUp);
+    window.addEventListener("pointercancel", handleUp);
   };
 
-  return { pos, onMouseDown };
+  return { pos, onPointerDown };
 }
 
 export function CalculatorModal({ onClose }: { onClose: () => void }) {
   const { t } = useI18n();
   const [display, setDisplay] = React.useState("0");
   const [equation, setEquation] = React.useState("");
+  const [history, setHistory] = React.useState<HistoryEntry[]>(loadHistory);
+  const [tapeOpen, setTapeOpen] = React.useState(false);
   const ref = React.useRef<HTMLDivElement>(null);
-  const { pos, onMouseDown } = useDrag();
+  const { pos, onPointerDown } = useDrag();
+
+  const pushHistory = React.useCallback((expr: string, result: string) => {
+    if (!expr || result === "Error") return;
+    setHistory((prev) => {
+      const next = [{ expr, result, at: Date.now() }, ...prev].slice(0, HISTORY_MAX);
+      try {
+        localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  const clearHistory = React.useCallback(() => {
+    haptic("light");
+    setHistory([]);
+    try {
+      localStorage.removeItem(HISTORY_KEY);
+    } catch {}
+  }, []);
+
+  const reuse = React.useCallback((entry: HistoryEntry) => {
+    haptic("selection");
+    setEquation(entry.result);
+    setDisplay(entry.result);
+  }, []);
 
   React.useEffect(() => {
     const cb = (e: KeyboardEvent) => {
@@ -110,7 +171,10 @@ export function CalculatorModal({ onClose }: { onClose: () => void }) {
       return;
     }
     if (key === "=") {
-      const result = compute(equation || display);
+      const src = equation || display;
+      const result = compute(src);
+      pushHistory(src, result);
+      haptic(result === "Error" ? "error" : "light");
       setDisplay(result);
       setEquation(result === "Error" ? "" : result);
       return;
@@ -145,19 +209,31 @@ export function CalculatorModal({ onClose }: { onClose: () => void }) {
       style={pos ? { left: pos.x, top: pos.y } : { right: 16, bottom: 80 }}
     >
       <div
-        className="px-3 py-2 border-b border-border flex items-center justify-between bg-primary text-primary-foreground cursor-grab active:cursor-grabbing"
-        onMouseDown={onMouseDown}
+        className="px-3 py-2 border-b border-border flex items-center justify-between bg-primary text-primary-foreground cursor-grab active:cursor-grabbing touch-none select-none"
+        onPointerDown={onPointerDown}
       >
         <div className="flex items-center gap-1.5">
           <Calculator className="size-3.5" />
           <span className="text-xs font-semibold">{t("calculator.title")}</span>
         </div>
-        <button
-          onClick={onClose}
-          className="size-6 rounded-md hover:bg-primary-foreground/15 flex items-center justify-center"
-        >
-          <X className="size-3.5" />
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            onClick={() => { haptic("selection"); setTapeOpen((o) => !o); }}
+            className="size-6 rounded-md hover:bg-primary-foreground/15 flex items-center justify-center"
+            aria-label={t("calculator.history")}
+            aria-pressed={tapeOpen}
+            title={t("calculator.history")}
+          >
+            <History className="size-3.5" />
+          </button>
+          <button
+            onClick={onClose}
+            className="size-6 rounded-md hover:bg-primary-foreground/15 flex items-center justify-center"
+            aria-label={t("common.close")}
+          >
+            <X className="size-3.5" />
+          </button>
+        </div>
       </div>
       <div className="p-2.5">
         <div className="bg-muted rounded-lg p-2 mb-2 text-right">
@@ -168,6 +244,43 @@ export function CalculatorModal({ onClose }: { onClose: () => void }) {
             {display}
           </div>
         </div>
+        {tapeOpen && (
+          <div className="mb-2 rounded-lg border border-border overflow-hidden">
+            <div className="flex items-center justify-between px-2 py-1 border-b border-border bg-muted/40">
+              <span className="text-[11px] font-semibold text-muted-foreground">{t("calculator.history")}</span>
+              {history.length > 0 && (
+                <button
+                  onClick={clearHistory}
+                  className="flex items-center gap-1 text-[11px] text-muted-foreground hover:text-destructive transition-colors"
+                  aria-label={t("calculator.clearHistory")}
+                >
+                  <Trash2 className="size-3" />
+                  {t("calculator.clearHistory")}
+                </button>
+              )}
+            </div>
+            <div className="max-h-28 overflow-y-auto osler-scroll">
+              {history.length === 0 ? (
+                <p className="text-[11px] text-muted-foreground text-center py-3 px-2">
+                  {t("calculator.emptyHistory")}
+                </p>
+              ) : (
+                history.map((h, i) => (
+                  <button
+                    key={`${h.at}-${i}`}
+                    type="button"
+                    onClick={() => reuse(h)}
+                    className="w-full text-end px-2 py-1.5 hover:bg-muted/60 transition-colors border-b border-border/50 last:border-0"
+                    title={h.expr}
+                  >
+                    <div className="text-[11px] text-muted-foreground tabular-nums truncate" dir="ltr">{h.expr}</div>
+                    <div className="text-xs font-semibold tabular-nums truncate" dir="ltr">= {h.result}</div>
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        )}
         <div className="grid grid-cols-4 gap-1">
           {buttons.flat().map((b) => {
             const isOp = ["/", "*", "-", "+", "="].includes(b);
