@@ -115,6 +115,15 @@ export function SpotlightWalkthrough({
   // skip timer so each step skips at most once.
   const skippedRef = React.useRef(-1);
 
+  // Viewport size as state, so rotation/resize re-lays-out the strips and
+  // the card even when the target rect itself is unchanged (the rect
+  // change-guard below would otherwise swallow the resize and leave stale
+  // coverage). Exact-change guard: a scroll listener must never cause a
+  // re-render per frame, and resizes that change nothing render nothing.
+  const [viewport, setViewport] = React.useState(() =>
+    typeof window !== "undefined" ? { w: window.innerWidth, h: window.innerHeight } : { w: 0, h: 0 },
+  );
+
   React.useEffect(() => { setMounted(true); }, []);
 
   React.useEffect(() => {
@@ -175,7 +184,13 @@ export function SpotlightWalkthrough({
     const t1 = setTimeout(updateTargetRect, 60);
     const t2 = setTimeout(updateTargetRect, 250);
     const onUpdate = () => updateTargetRect();
+    const onViewport = () => {
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      setViewport((prev) => (prev.w === w && prev.h === h ? prev : { w, h }));
+    };
     window.addEventListener("resize", onUpdate, { passive: true });
+    window.addEventListener("resize", onViewport, { passive: true });
     window.addEventListener("scroll", onUpdate, { passive: true, capture: true });
     // Steps whose UI is mounted by an async action (dialog navigation,
     // panel open) have no scroll/resize event to announce their target —
@@ -197,6 +212,7 @@ export function SpotlightWalkthrough({
       clearTimeout(t2);
       clearInterval(poll);
       window.removeEventListener("resize", onUpdate);
+      window.removeEventListener("resize", onViewport);
       window.removeEventListener("scroll", onUpdate, { capture: true });
       obs?.disconnect();
     };
@@ -288,8 +304,8 @@ export function SpotlightWalkthrough({
   // ── Card placement ───────────────────────────────────────────────────────
   const cardPosition = React.useMemo(() => {
     if (typeof window === "undefined") return { top: 0, left: 0, placement: "bottom" as const, cardWidth: 320 };
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
+    const vw = viewport.w;
+    const vh = viewport.h;
     const cardWidth = Math.min(340, vw - 32);
     const gap = 14;
 
@@ -323,13 +339,13 @@ export function SpotlightWalkthrough({
     else { top = spotlightRect.top + spotlightRect.height / 2 - cardHeight / 2; left = spotlightRect.left - cardWidth - gap; }
 
     return { top: Math.max(16, Math.min(vh - cardHeight - 16, top)), left: Math.max(16, Math.min(vw - cardWidth - 16, left)), placement, cardWidth };
-  }, [spotlightRect, currentStep, cardHeight]);
+  }, [spotlightRect, currentStep, cardHeight, viewport]);
 
   // Dim-strip geometry as viewport fractions (see the dim-layer note in the
-  // render below). Read in render like cardPosition does — this component only
-  // renders post-mount, so window is safe here.
-  const dimVw = typeof window !== "undefined" ? window.innerWidth : 0;
-  const dimVh = typeof window !== "undefined" ? window.innerHeight : 0;
+  // render below). Driven by viewport state — not a render-time window read —
+  // so rotation/resize re-lays-out even when the target rect is unchanged.
+  const dimVw = viewport.w;
+  const dimVh = viewport.h;
   const clamp01 = (n: number) => Math.min(1, Math.max(0, n));
   const dimTopF = dimVh > 0 ? clamp01(spotlightRect.top / dimVh) : 0;
   const dimBottomF = dimVh > 0 ? clamp01((dimVh - (spotlightRect.top + spotlightRect.height)) / dimVh) : 0;
