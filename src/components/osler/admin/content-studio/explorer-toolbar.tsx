@@ -102,11 +102,14 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
         className={railOpen ? "text-primary bg-primary/10" : "text-muted-foreground"}
       />
 
-      {/* Nav buttons */}
-      <div className="hidden sm:flex items-center gap-0.5">
-        <IconActionButton icon={ChevronLeft} label={t("admin.studio.back")} disabled={!canGoBack} onClick={onBack} size="iconSm" />
+      {/* Nav buttons. Back/Up stay visible on phones — they are the only way
+          out of a deep folder once the breadcrumb row has scrolled away.
+          Forward stays desktop-only (history back is what a phone user
+          actually wants, and the row has to stay compact). */}
+      <div className="flex items-center gap-0.5">
+        <IconActionButton icon={ChevronLeft} label={t("admin.studio.back")} disabled={!canGoBack} onClick={onBack} size="iconSm" className="sm:hidden" />
         <IconActionButton icon={ArrowUp} label={t("admin.studio.up")} disabled={!canGoUp} onClick={onUp} size="iconSm" />
-        <IconActionButton icon={ChevronRight} label={t("admin.studio.forward")} disabled={!canGoForward} onClick={onForward} size="iconSm" />
+        <IconActionButton icon={ChevronRight} label={t("admin.studio.forward")} disabled={!canGoForward} onClick={onForward} size="iconSm" className="hidden sm:inline-flex" />
       </div>
 
       {/* Breadcrumbs */}

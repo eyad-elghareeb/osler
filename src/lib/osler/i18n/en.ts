@@ -2618,6 +2618,7 @@ export const en = {
     "admin.review.stagedEmpty": "No staged uploads",
     "admin.review.stagedEmptyDesc": "Files uploaded to the staging area (content-staging/) appear here until they're published to students.",
     "admin.review.stagedRoot": "(category root)",
+    "admin.review.preview": "Preview",
     "admin.review.stagedFilesCount": "{n} file(s) · {size}",
     "admin.review.publish": "Publish",
     "admin.review.discard": "Discard",

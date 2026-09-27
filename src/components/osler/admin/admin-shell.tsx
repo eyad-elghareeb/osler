@@ -475,9 +475,10 @@ function AdminShellInner({ children }: AdminShellProps) {
           />
         </aside>
 
-        {/* Mobile nav sheet */}
+        {/* Mobile nav sheet — the side follows the reading direction so the
+            drawer opens from the inline-start edge like every other overlay. */}
         <Sheet open={mobileNavOpen} onOpenChange={setMobileNavOpen}>
-          <SheetContent side="left" className="w-72 p-0">
+          <SheetContent side={rtl ? "right" : "left"} className="w-72 p-0">
             <SheetHeader className="sr-only">
               <SheetTitle>{t("admin.shell.brandAdmin")}</SheetTitle>
             </SheetHeader>
@@ -512,6 +513,16 @@ function AdminShellInner({ children }: AdminShellProps) {
                   // zero-rect element on phones.
                   tintScope="mobile"
                 />
+              </div>
+              {/* Back to the student app — the desktop header's Home link is
+                  hidden below sm, so phones had no visible way out. */}
+              <div className="shrink-0 border-t border-border p-3">
+                <Button asChild variant="outline" size="sm" className="w-full justify-start" onClick={() => setMobileNavOpen(false)}>
+                  <Link href="/">
+                    <Home className="size-4 me-2" />
+                    {t("admin.shell.backToApp")}
+                  </Link>
+                </Button>
               </div>
             </div>
           </SheetContent>

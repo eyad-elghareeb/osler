@@ -811,6 +811,11 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
 
   return (
     <div className="flex h-full min-h-0 flex-col">
+      {/* The studio is the one admin hub with no AdminPageFrame, so it has no
+          visible h1. Give screen readers the page identity without adding a
+          visual header above the toolbar. */}
+      <h1 className="sr-only">{t("admin.nav.content")}</h1>
+
       {/* Review feedback loop. Without this, a content author has no signal
           that a verdict exists on anything they submitted. The panel owns its
           own chrome and renders nothing when their work is all clear. */}

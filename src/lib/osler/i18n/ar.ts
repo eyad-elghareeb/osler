@@ -2613,6 +2613,7 @@ export const ar = {
     "admin.review.stagedEmpty": "لا توجد ملفات مخزّنة",
     "admin.review.stagedEmptyDesc": "تظهر هنا الملفات المرفوعة إلى منطقة التخزين المؤقت (content-staging/) حتى تُنشر للطلاب.",
     "admin.review.stagedRoot": "(جذر الفئة)",
+    "admin.review.preview": "معاينة",
     "admin.review.stagedFilesCount": "{n} ملف · {size}",
     "admin.review.publish": "نشر",
     "admin.review.discard": "تجاهل",

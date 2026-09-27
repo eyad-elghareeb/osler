@@ -8,6 +8,9 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  Sheet, SheetContent, SheetHeader, SheetTitle,
+} from "@/components/ui/sheet";
+import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
@@ -109,6 +112,8 @@ export function ReviewQueue() {
   // fires straight off a button anymore. Reject already had this; publish
   // and discard didn't.
   const [stagedConfirm, setStagedConfirm] = useState<{ kind: "publish" | "discard"; dirs: string[]; files: number } | null>(null);
+  // Phone presentation of the preview (see openPreview).
+  const [mobilePreview, setMobilePreview] = useState<ReviewPreviewTarget | null>(null);
   // Counted at click time (event handler, not render) so the dialog never
   // re-derives it during render.
   function confirmStaged(kind: "publish" | "discard", dirs: string[]) {
@@ -144,7 +149,7 @@ export function ReviewQueue() {
           const next = Math.min(focusIdx + 1, sortedItems.length - 1);
           setFocusIdx(next);
           const item = sortedItems[next];
-          if (item) setPreview({ kind: "pending", item });
+          if (item) openPreview({ kind: "pending", item });
           break;
         }
         case "admin.reviewPrev": {
@@ -153,7 +158,7 @@ export function ReviewQueue() {
           const next = Math.max(focusIdx - 1, 0);
           setFocusIdx(next);
           const item = sortedItems[next];
-          if (item) setPreview({ kind: "pending", item });
+          if (item) openPreview({ kind: "pending", item });
           break;
         }
         case "admin.reviewOpen": {
@@ -470,6 +475,15 @@ export function ReviewQueue() {
     setPreview({ kind: "stagedGroup", group, fileKey: group.keys[0]?.key ?? "" });
   }
 
+  /** Below lg the preview column sits under a list that can be a hundred rows
+   *  tall, so a tap scrolled the reviewer past everything to see it. On
+   *  phones it becomes a dismissible sheet instead. */
+  function openPreview(target: ReviewPreviewTarget) {
+    haptic("selection");
+    if (typeof window !== "undefined" && window.innerWidth >= 1024) setPreview(target);
+    else setMobilePreview(target);
+  }
+
   // Stale-while-revalidate: the full spinner shows until BOTH first
   // payloads land. Gating on the pending list alone flashes the half-built
   // queue (staged section spinner) for one frame before the empty state
@@ -627,7 +641,7 @@ export function ReviewQueue() {
                   {/* Meta — click to preview */}
                   <button
                     type="button"
-                    onClick={() => setPreview({ kind: "pending", item })}
+                    onClick={() => openPreview({ kind: "pending", item })}
                     className="min-w-0 flex-1 text-start"
                     aria-label={t("admin.review.previewItem", { title: item.title ?? item.id })}
                   >
@@ -855,8 +869,9 @@ export function ReviewQueue() {
         </section>
       </div>
 
-      {/* Preview panel */}
-      <div className="min-w-0">
+      {/* Preview panel — inline beside the queue from lg up; below that the
+          same component renders inside a sheet (see mobilePreview). */}
+      <div className="hidden lg:block min-w-0">
         <div className="lg:sticky lg:top-6">
           <ReviewPreview
             target={preview}
@@ -864,6 +879,20 @@ export function ReviewQueue() {
           />
         </div>
       </div>
+
+      <Sheet open={mobilePreview !== null} onOpenChange={(o) => { if (!o) setMobilePreview(null); }}>
+        <SheetContent side="bottom" className="h-[85vh] p-0 flex flex-col">
+          <SheetHeader className="sr-only">
+            <SheetTitle>{t("admin.review.preview")}</SheetTitle>
+          </SheetHeader>
+          <div className="min-h-0 flex-1 overflow-y-auto osler-scroll-y">
+            <ReviewPreview
+              target={mobilePreview}
+              onSelectFile={(group, key) => setMobilePreview({ kind: "stagedGroup", group, fileKey: key })}
+            />
+          </div>
+        </SheetContent>
+      </Sheet>
 
       {/* Bulk reject reason dialog */}
       <AlertDialog open={rejectTargets !== null} onOpenChange={(o) => { if (!o) setRejectTargets(null); }}>
