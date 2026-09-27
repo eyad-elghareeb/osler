@@ -6724,10 +6724,6 @@ export default {
       // the browser allows the Pages site to read the body. The default
       // SECURITY_HEADERS has CORP=same-origin, which would block these reads.
       if (request.method === "GET" && url.pathname.startsWith("/v1/content/")) {
-        // Public but billed: every miss costs a Worker request + an R2 read.
-        // 240/min/IP is far above real study traffic, while capping the
-        // blast radius of cache-busting junk requests on the free tier.
-        if (!rateLimit(ip, "content")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         let contentPath = url.pathname.slice("/v1/content/".length).replace(/\/{2,}/g, "/");
         // Paths can carry percent-encoded characters (folder names with spaces,
         // e.g. "Cardiology AR" → "Cardiology%20AR"). Decode BEFORE validating so
@@ -6795,6 +6791,17 @@ export default {
             if (cached) return stampServerTiming(cached, log.startedAt, "HIT", origin);
           } catch {}
         }
+        // Rate limit sits AFTER the cache lookup, not before it. An exam hall
+        // behind one NAT is one IP, and the previous placement charged every
+        // request to that IP's budget — so 50 students loading the same 10 packs
+        // blew past 240/min on pure edge hits and started 429ing each other at
+        // the exact moment the cache was doing its job. A hit costs no R2 read
+        // and no billable subrequest, so it should not be metered at all. What is
+        // metered is the expensive case: a miss, which is one R2 read per
+        // distinct object — and a class asking for the same content generates
+        // few distinct keys. Abuse is still capped, because each 429-budgeted
+        // miss is a real billable read.
+        if (!rateLimit(ip, "content")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         // Range seeks only need the object SIZE, not its body — a HEAD serves
         // it without transferring bytes. The old path did a full GET (body
         // transfer billed) followed by a second ranged GET: 2 reads per seek.
@@ -6997,13 +7004,6 @@ export default {
 
       // ── Public content manifests (R2-backed) ──
       if (request.method === "GET" && url.pathname.startsWith("/v1/content-manifests/")) {
-        // Same bucket as the content route: unversioned manifests (fresh boots
-        // whose version poll hasn't resolved yet — see manifestUrl()) get a
-        // SHORT edge TTL instead of bypassing the cache, or an exam-start
-        // herd is N students × 5 categories of uncached R2 reads.
-        // 240/min/IP is far above real study traffic; versioned hits dominate
-        // and stay far below it.
-        if (!rateLimit(ip, "content")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         const versioned = url.searchParams.has("v");
         // Normalized key: versioned keeps `?v=`, unversioned strips the query
         // so junk `?x=` can't fragment the cache.
@@ -7020,6 +7020,12 @@ export default {
           // origin instead of replaying the populating request's.
           if (cached) return stampServerTiming(cached, log.startedAt, "HIT", origin);
         } catch {}
+        // After the lookup, for the same reason as the content route: a class
+        // behind one NAT mounting the same 5 category manifests generates
+        // hundreds of edge hits in seconds, and charging those to one IP's
+        // budget 429s the whole room while the cache is working. Meter the miss
+        // — one R2 read per distinct manifest — not the hit.
+        if (!rateLimit(ip, "content")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         let manifestPath = url.pathname.slice("/v1/content-manifests/".length).replace(/\/{2,}/g, "/");
         if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
         try { manifestPath = decodeURIComponent(manifestPath); } catch { return json({ error: "Not found" }, 404, origin, log); }
