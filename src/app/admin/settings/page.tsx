@@ -445,7 +445,7 @@ function ToggleRow({
         <div className="text-sm font-medium">{label}</div>
         <div className="text-xs text-muted-foreground">{desc}</div>
       </div>
-      <Switch checked={checked} onCheckedChange={onChange} className="mt-0.5" />
+      <Switch checked={checked} onCheckedChange={onChange} aria-label={label} className="mt-0.5" />
     </div>
   );
 }

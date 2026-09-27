@@ -67,6 +67,7 @@ export function AdminTable<T>({
             <Search className="absolute start-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground" />
             <Input
               placeholder={placeholder ?? t("admin.table.search")}
+              aria-label={placeholder ?? t("admin.table.search")}
               value={search ?? ""}
               onChange={(e) => onSearch?.(e.target.value)}
               className="ps-9"
@@ -179,6 +180,7 @@ export function AdminTable<T>({
             size="iconSm"
             onClick={() => onPageChange?.(Math.max(1, page - 1))}
             disabled={page === 1}
+            aria-label={t("common.previous")}
           >
             <ChevronLeft className={cn("size-4", rtl && "rtl-flip-x")} />
           </Button>
@@ -190,6 +192,7 @@ export function AdminTable<T>({
             size="iconSm"
             onClick={() => onPageChange?.(Math.min(totalPages, page + 1))}
             disabled={page === totalPages}
+            aria-label={t("common.next")}
           >
             <ChevronRight className={cn("size-4", rtl && "rtl-flip-x")} />
           </Button>

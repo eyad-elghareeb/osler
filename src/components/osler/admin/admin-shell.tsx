@@ -395,7 +395,8 @@ function AdminShellInner({ children }: AdminShellProps) {
             variant="ghost"
             size="icon"
             onClick={handleThemeToggle}
-            aria-label={t("admin.settings.theme.desc")}
+            aria-label={t("admin.shell.toggleTheme")}
+            title={t("admin.shell.toggleTheme")}
             className="shrink-0 hover:bg-muted/60 hover:text-foreground"
           >
             {theme === "dark" ? (
@@ -412,7 +413,7 @@ function AdminShellInner({ children }: AdminShellProps) {
                 variant="ghost"
                 size="sm"
                 className="h-9 shrink-0 px-2 hover:bg-muted/60 hover:text-foreground"
-                aria-label={identity.user.displayName}
+                aria-label={t("admin.shell.accountMenu", { name: identity.user.displayName })}
               >
                 <div className="size-7 rounded-full bg-gradient-to-br from-primary/80 to-primary/40 flex items-center justify-center text-xs font-semibold text-primary-foreground">
                   {identity.user.displayName.slice(0, 2).toUpperCase()}

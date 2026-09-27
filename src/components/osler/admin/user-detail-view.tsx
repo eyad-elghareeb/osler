@@ -16,6 +16,8 @@ import {
   ScrollText,
   KeyRound,
   Trash2,
+  Check,
+  RefreshCw,
   ChevronDown,
   MailCheck,
   Loader2,
@@ -112,6 +114,8 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
   const [resetting, setResetting] = React.useState(false);
   const [deleteOpen, setDeleteOpen] = React.useState(false);
   const [deleting, setDeleting] = React.useState(false);
+  const [roleConfirm, setRoleConfirm] = React.useState<string | null>(null);
+  const [reloadSeq, setReloadSeq] = React.useState(0);
   const [verifying, setVerifying] = React.useState(false);
 
   async function toggleEmailVerification() {
@@ -132,13 +136,15 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
 
   async function changeRole(role: string) {
     if (!user || role === user.role) return;
-    haptic("light");
+    haptic("selection");
     try {
       const updated = await adminApi.updateUser(user.id, { role });
       setUser((prev) => (prev ? { ...prev, role: updated.role } : prev));
       toast({ title: t("admin.users.changeRole"), description: `${updated.displayName} → ${t(`admin.users.roles.${role}` as any)}` });
     } catch {
       toast({ title: t("admin.toast.failedUpdateRole"), variant: "destructive" });
+    } finally {
+      setRoleConfirm(null);
     }
   }
 
@@ -187,7 +193,7 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
       .then(setUser)
       .catch(() => setError(t("admin.userDetail.loadFailed")))
       .finally(() => setLoading(false));
-  }, [userId, t]);
+  }, [userId, t, reloadSeq]);
 
   function handleProgressOpenChange(open: boolean) {
     haptic("selection");
@@ -262,9 +268,15 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
         title={t("admin.userDetail.loadFailed")}
         description={error}
         actions={
-          <Button variant="outline" onClick={() => router.push("/admin/users")}>
-            {t("admin.userDetail.actions.viewInList")}
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="default" size="sm" onClick={() => { haptic("selection"); setReloadSeq((n) => n + 1); }}>
+              <RefreshCw className="me-1.5 size-3.5" />
+              {t("common.refresh")}
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => router.push("/admin/users")}>
+              {t("admin.userDetail.actions.viewInList")}
+            </Button>
+          </div>
         }
       />
     );
@@ -286,8 +298,8 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
 
   const roles: Record<string, string> = {
     student: "bg-muted text-muted-foreground border-border",
-    content_admin: "bg-warning/15 text-warning border-warning/30",
-    admin: "bg-primary/15 text-primary border-primary/30",
+    content_admin: "bg-warning-soft text-warning border-warning/30",
+    admin: "bg-primary-soft text-primary border-primary/30",
   };
 
 
@@ -612,10 +624,10 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
                 <DropdownMenuItem
                   key={r}
                   disabled={user.role === r}
-                  onClick={() => changeRole(r)}
+                  onClick={() => { haptic("selection"); setRoleConfirm(r); }}
                 >
                   {t(`admin.users.roles.${r}` as any)}
-                  {user.role === r && <span className="ms-auto text-[11px] text-muted-foreground">✓</span>}
+                  {user.role === r && <Check className="ms-auto size-3.5 text-muted-foreground" aria-hidden />}
                 </DropdownMenuItem>
               ))}
             </DropdownMenuContent>
@@ -703,6 +715,31 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
               {deleting ? t("common.loading") : t("admin.users.deleteUser")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Role change confirmation */}
+      <AlertDialog open={roleConfirm !== null} onOpenChange={(o) => !o && setRoleConfirm(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("admin.users.confirmRoleTitle")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("admin.users.confirmRoleBody", {
+                name: user.displayName,
+                role: roleConfirm ? t(`admin.users.roles.${roleConfirm}` as any) : "",
+              })}
+              {roleConfirm === "admin" && ` ${t("admin.users.confirmRoleAdminWarn")}`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => roleConfirm && void changeRole(roleConfirm)}
+              className={roleConfirm === "admin" ? "bg-destructive text-destructive-foreground hover:bg-destructive/90" : undefined}
+            >
+              {t("admin.users.confirmRoleAction")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

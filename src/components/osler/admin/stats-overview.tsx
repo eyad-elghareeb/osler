@@ -2,9 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Users, Activity, FileText, ClipboardList, type LucideIcon } from "lucide-react";
+import { Users, Activity, FileText, ClipboardList, RefreshCw, type LucideIcon } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { EmptyState, StatTile, MetricBar } from "@/components/osler/ui-primitives";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { haptic } from "@/lib/osler/native";
 import { adminApi, type AdminStats } from "@/components/osler/admin/admin-api";
@@ -24,6 +25,7 @@ export function StatsOverview() {
   const router = useRouter();
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [error, setError] = useState(false);
+  const [reloadSeq, setReloadSeq] = useState(0);
 
   function go(href: string) {
     haptic("selection");
@@ -31,10 +33,12 @@ export function StatsOverview() {
   }
 
   useEffect(() => {
+    setError(false);
+    setStats(null);
     adminApi.stats()
       .then(setStats)
       .catch(() => setError(true));
-  }, []);
+  }, [reloadSeq]);
 
   if (error) {
     return (
@@ -42,6 +46,12 @@ export function StatsOverview() {
         icon={Activity}
         title={t("admin.stats.loadFailed")}
         description={t("admin.stats.loadFailedDesc")}
+        actions={
+          <Button size="sm" variant="outline" onClick={() => { haptic("selection"); setReloadSeq((n) => n + 1); }}>
+            <RefreshCw className="me-1.5 size-3.5" />
+            {t("common.refresh")}
+          </Button>
+        }
       />
     );
   }

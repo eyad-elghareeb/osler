@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Download, ScrollText, Search, X } from "lucide-react";
+import { Download, Loader2, ScrollText, Search, X } from "lucide-react";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
@@ -16,17 +16,17 @@ import { useAdminSettings } from "@/components/osler/admin/admin-settings-contex
 import { useToast } from "@/hooks/use-toast";
 
 const ACTION_COLORS: Record<string, string> = {
-  change_role:      "bg-primary/15 text-primary border-primary/30",
-  delete_user:      "bg-destructive/15 text-destructive border-destructive/30",
-  reset_password:   "bg-warning/15 text-warning border-warning/30",
-  revoke_sessions:  "bg-warning/15 text-warning border-warning/30",
+  change_role:      "bg-primary-soft text-primary border-primary/30",
+  delete_user:      "bg-destructive-soft text-destructive border-destructive/30",
+  reset_password:   "bg-warning-soft text-warning border-warning/30",
+  revoke_sessions:  "bg-warning-soft text-warning border-warning/30",
   create_content:   "bg-muted text-muted-foreground border-border",
-  submit_content:   "bg-warning/15 text-warning border-warning/30",
-  approve:          "bg-success/15 text-success border-success/30",
-  reject:           "bg-destructive/15 text-destructive border-destructive/30",
-  publish_direct:   "bg-success/15 text-success border-success/30",
+  submit_content:   "bg-warning-soft text-warning border-warning/30",
+  approve:          "bg-success-soft text-success border-success/30",
+  reject:           "bg-destructive-soft text-destructive border-destructive/30",
+  publish_direct:   "bg-success-soft text-success border-success/30",
   unpublish:        "bg-muted text-muted-foreground border-border",
-  delete_content:   "bg-destructive/15 text-destructive border-destructive/30",
+  delete_content:   "bg-destructive-soft text-destructive border-destructive/30",
 };
 
 const ACTION_FILTERS: { value: string; labelKey: string }[] = [
@@ -145,7 +145,7 @@ export function AuditLogTable() {
       URL.revokeObjectURL(url);
       toast({ title: t("admin.audit.exported", { n: String(rows.length) }) });
     } catch {
-      toast({ title: t("admin.toast.failedLoadAuditLog"), variant: "destructive" });
+      toast({ title: t("admin.audit.exportFailed"), variant: "destructive" });
     } finally {
       setExporting(false);
     }
@@ -193,7 +193,7 @@ export function AuditLogTable() {
                   resetPage();
                 }}
                 className="absolute end-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
-                aria-label={t("common.close")}
+                aria-label={t("admin.audit.clearSearch")}
               >
                 <X className="size-3.5" />
               </button>
@@ -225,7 +225,11 @@ export function AuditLogTable() {
           disabled={exporting || total === 0}
           onClick={() => void exportCsv()}
         >
-          <Download className="me-1.5 size-3.5" />
+          {exporting ? (
+            <Loader2 className="me-1.5 size-3.5 animate-spin" />
+          ) : (
+            <Download className="me-1.5 size-3.5" />
+          )}
           {t("admin.audit.export")}
         </Button>
         <span className="text-sm text-muted-foreground whitespace-nowrap ms-auto">

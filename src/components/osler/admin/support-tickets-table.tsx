@@ -113,7 +113,7 @@ function TicketRow({ ticket, threadCount, onOpen }: {
   return (
     <button
       onClick={() => { haptic("light"); onOpen(ticket); }}
-      aria-label={t("admin.tickets.open")}
+      aria-label={`${t("admin.tickets.open")}: ${ticket.subject}`}
       title={ticket.subject}
       className="group w-full flex items-center gap-3 rounded-lg border border-border bg-card px-3 py-2 text-start transition-colors hover:border-primary/40 hover:bg-primary/[0.02] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
     >

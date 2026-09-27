@@ -1,17 +1,21 @@
 "use client";
 
 import * as React from "react";
-import { BellRing, Loader2, Megaphone, Send, Trash2, UserSearch } from "lucide-react";
+import { BellRing, Loader2, Megaphone, RefreshCw, Send, Trash2, UserSearch } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { EmptyState, SectionHeading } from "@/components/osler/ui-primitives";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
-import { adminApi, type AdminUser } from "@/components/osler/admin/admin-api";
+import { adminApi, AdminApiError, type AdminUser } from "@/components/osler/admin/admin-api";
 import {
   ANNOUNCEMENTS_R2_KEY,
   NOTIF_SETTINGS_R2_KEY,
@@ -31,9 +35,11 @@ async function readAnnouncements(): Promise<Announcement[]> {
     return (doc.announcements as Announcement[]).filter(
       (a) => a && typeof a.id === "string" && typeof a.title === "string",
     );
-  } catch {
-    // Missing file (never published) reads as empty, never a failure.
-    return [];
+  } catch (err) {
+    // Missing file (never published) reads as empty, never a failure —
+    // anything else is a real load error the caller must surface.
+    if (err instanceof AdminApiError && err.status === 404) return [];
+    throw err;
   }
 }
 
@@ -54,6 +60,8 @@ export function NotificationsAdmin() {
   const [bodyAr, setBodyAr] = React.useState("");
   const [publishing, setPublishing] = React.useState(false);
   const [deletingId, setDeletingId] = React.useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = React.useState<Announcement | null>(null);
+  const [loadError, setLoadError] = React.useState(false);
   // Optional single-user target (username). Blank = broadcast to everyone.
   // The match must resolve to a real user before publishing so a typo can't
   // send the announcement into the void.
@@ -67,9 +75,13 @@ export function NotificationsAdmin() {
 
   const load = React.useCallback(() => {
     setItems(null);
+    setLoadError(false);
     readAnnouncements()
       .then((list) => setItems([...list].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))))
-      .catch(() => setItems([]));
+      .catch(() => {
+        setItems([]);
+        setLoadError(true);
+      });
     adminApi
       .getR2Content(NOTIF_SETTINGS_R2_KEY)
       .then((r) => {
@@ -320,11 +332,23 @@ export function NotificationsAdmin() {
         <div className="py-16 flex items-center justify-center">
           <Loader2 className="size-6 animate-spin text-muted-foreground" />
         </div>
+      ) : loadError ? (
+        <EmptyState
+          icon={Megaphone}
+          title={t("admin.notif.loadFailed")}
+          description={t("admin.notif.loadFailedDesc")}
+          actions={
+            <Button size="sm" variant="outline" onClick={() => { haptic("selection"); load(); }}>
+              <RefreshCw className="me-1.5 size-3.5" />
+              {t("common.refresh")}
+            </Button>
+          }
+        />
       ) : items.length === 0 ? (
         <EmptyState
           icon={Megaphone}
           title={t("admin.notif.empty")}
-          description={t("admin.notif.hint")}
+          description={t("admin.notif.emptyDesc")}
         />
       ) : (
         <div className="space-y-2">
@@ -361,7 +385,7 @@ export function NotificationsAdmin() {
               <Button
                 variant="ghost"
                 size="iconSm"
-                onClick={() => void remove(a.id)}
+                onClick={() => { haptic("selection"); setDeleteTarget(a); }}
                 disabled={deletingId === a.id}
                 aria-label={t("admin.notif.delete")}
                 title={t("admin.notif.delete")}
@@ -377,6 +401,34 @@ export function NotificationsAdmin() {
           ))}
         </div>
       )}
+
+      <AlertDialog open={deleteTarget !== null} onOpenChange={(o) => { if (!o && !deletingId) setDeleteTarget(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("admin.notif.confirmDeleteTitle")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {deleteTarget ? (lang === "ar" && deleteTarget.titleAr ? deleteTarget.titleAr : deleteTarget.title) : ""}
+              {" — "}
+              {t("admin.notif.confirmDeleteBody")}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (!deleteTarget) return;
+                const id = deleteTarget.id;
+                setDeleteTarget(null);
+                void remove(id);
+              }}
+              disabled={deletingId !== null}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              {t("admin.notif.confirmDeleteAction")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

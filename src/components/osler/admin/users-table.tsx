@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Search, ChevronLeft, ChevronRight, KeyRound, Eye, MoreVertical, ShieldCheck, Trash2, UserRound, Loader2, X } from "lucide-react";
+import { Search, ChevronLeft, ChevronRight, Check, KeyRound, Eye, MoreVertical, ShieldCheck, Trash2, UserRound, Loader2, X } from "lucide-react";
 import { motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -32,8 +32,8 @@ import { useToast } from "@/hooks/use-toast";
 type Role = "student" | "content_admin" | "admin";
 
 const ROLE_COLOR: Record<Role, string> = {
-  admin: "bg-primary/15 text-primary border-primary/30",
-  content_admin: "bg-warning/15 text-warning border-warning/30",
+  admin: "bg-primary-soft text-primary border-primary/30",
+  content_admin: "bg-warning-soft text-warning border-warning/30",
   student: "bg-muted text-muted-foreground border-border",
 };
 
@@ -150,6 +150,7 @@ export function UsersTable() {
   const [filters, setFilters] = useState<AdminUsersFilter>({});
   const [loading, setLoading] = useState(true);
   const [deleteTarget, setDeleteTarget] = useState<AdminUser | null>(null);
+  const [roleTarget, setRoleTarget] = useState<{ user: AdminUser; role: Role } | null>(null);
   const [resetTarget, setResetTarget] = useState<AdminUser | null>(null);
   const [newPassword, setNewPassword] = useState("");
   const [resetting, setResetting] = useState(false);
@@ -199,13 +200,15 @@ export function UsersTable() {
   useEffect(() => { load(); }, [load]);
 
   async function changeRole(user: AdminUser, role: Role) {
-    haptic("light");
+    haptic("selection");
     try {
       const updated = await adminApi.updateUser(user.id, { role });
       setUsers((prev) => prev.map((u) => u.id === updated.id ? updated : u));
       toast({ title: t("admin.users.changeRole"), description: `${user.displayName} → ${t(`admin.users.roles.${role}` as any)}` });
     } catch {
       toast({ title: t("admin.toast.failedUpdateRole"), variant: "destructive" });
+    } finally {
+      setRoleTarget(null);
     }
   }
 
@@ -427,11 +430,11 @@ export function UsersTable() {
                         <DropdownMenuItem
                           key={r}
                           disabled={user.role === r}
-                          onClick={() => changeRole(user, r)}
+                          onClick={() => { haptic("selection"); setRoleTarget({ user, role: r }); }}
                         >
                           <ShieldCheck className="me-2 size-3.5" />
                           {t(`admin.users.roles.${r}` as any)}
-                          {user.role === r && <span className="ms-auto text-[11px] text-muted-foreground">✓</span>}
+                          {user.role === r && <Check className="ms-auto size-3.5 text-muted-foreground" aria-hidden />}
                         </DropdownMenuItem>
                       ))}
                       <DropdownMenuSeparator />
@@ -557,6 +560,32 @@ export function UsersTable() {
             <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
             <AlertDialogAction onClick={confirmDelete} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
               {t("admin.users.deleteUser")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Role change confirmation — privilege grants are one click away in
+          the row menu, so they confirm like every other consequential act. */}
+      <AlertDialog open={!!roleTarget} onOpenChange={(o) => !o && setRoleTarget(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("admin.users.confirmRoleTitle")}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t("admin.users.confirmRoleBody", {
+                name: roleTarget?.user.displayName ?? "",
+                role: roleTarget ? t(`admin.users.roles.${roleTarget.role}` as any) : "",
+              })}
+              {roleTarget?.role === "admin" && ` ${t("admin.users.confirmRoleAdminWarn")}`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => roleTarget && void changeRole(roleTarget.user, roleTarget.role)}
+              className={roleTarget?.role === "admin" ? "bg-destructive text-destructive-foreground hover:bg-destructive/90" : undefined}
+            >
+              {t("admin.users.confirmRoleAction")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

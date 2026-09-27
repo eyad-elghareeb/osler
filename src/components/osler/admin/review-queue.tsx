@@ -101,6 +101,20 @@ export function ReviewQueue() {
   const [rejectTargets, setRejectTargets] = useState<string[] | null>(null);
   const [rejectReason, setRejectReason] = useState("");
 
+  // Staged publish/discard confirmation — both are consequential (one ships
+  // files to every student, the other permanently deletes them), so neither
+  // fires straight off a button anymore. Reject already had this; publish
+  // and discard didn't.
+  const [stagedConfirm, setStagedConfirm] = useState<{ kind: "publish" | "discard"; dirs: string[]; files: number } | null>(null);
+  // Counted at click time (event handler, not render) so the dialog never
+  // re-derives it during render.
+  function confirmStaged(kind: "publish" | "discard", dirs: string[]) {
+    haptic("selection");
+    let files = 0;
+    for (const g of groupsForDirs(dirs)) files += g.keys.length;
+    setStagedConfirm({ kind, dirs, files });
+  }
+
   const load = useCallback(() => {
     setLoading(true);
     adminApi.pendingQueue()
@@ -644,7 +658,7 @@ export function ReviewQueue() {
                     size="sm"
                     className="bg-success-soft text-success border border-success/30 hover:bg-success-soft/70"
                     disabled={busy || selectedStaged.size === 0}
-                    onClick={() => publishMany([...selectedStaged])}
+                    onClick={() => confirmStaged("publish", [...selectedStaged])}
                   >
                     <CheckCircle2 className="me-1.5 size-3.5" />
                     {t("admin.review.publishSelected")}
@@ -654,7 +668,7 @@ export function ReviewQueue() {
                     variant="outline"
                     className="text-destructive border-destructive/30 hover:bg-destructive-soft hover:text-destructive"
                     disabled={busy || selectedStaged.size === 0}
-                    onClick={() => discardMany([...selectedStaged])}
+                    onClick={() => confirmStaged("discard", [...selectedStaged])}
                   >
                     <XCircle className="me-1.5 size-3.5" />
                     {t("admin.review.discardSelected")}
@@ -664,7 +678,7 @@ export function ReviewQueue() {
                     size="sm"
                     className="bg-success-soft text-success border border-success/30 hover:bg-success-soft/70"
                     disabled={busy || stagedGroups.length === 0}
-                    onClick={() => publishMany(stagedGroups.map((g) => g.dir))}
+                    onClick={() => confirmStaged("publish", stagedGroups.map((g) => g.dir))}
                   >
                     <CheckCircle2 className="me-1.5 size-3.5" />
                     {t("admin.review.publishAll")}
@@ -674,7 +688,7 @@ export function ReviewQueue() {
                     variant="outline"
                     className="text-destructive border-destructive/30 hover:bg-destructive-soft hover:text-destructive"
                     disabled={busy || stagedGroups.length === 0}
-                    onClick={() => discardMany(stagedGroups.map((g) => g.dir))}
+                    onClick={() => confirmStaged("discard", stagedGroups.map((g) => g.dir))}
                   >
                     <XCircle className="me-1.5 size-3.5" />
                     {t("admin.review.discardAll")}
@@ -736,7 +750,7 @@ export function ReviewQueue() {
                         size="sm"
                         className="bg-success-soft text-success border border-success/30 hover:bg-success-soft/70"
                         disabled={busy}
-                        onClick={() => publishMany([group.dir])}
+                        onClick={() => confirmStaged("publish", [group.dir])}
                       >
                         {progress?.kind === "publish" && progress.currentDir === group.dir ? (
                           <Loader2 className="me-1.5 size-3.5 animate-spin" />
@@ -750,7 +764,7 @@ export function ReviewQueue() {
                         size="sm"
                         className="text-destructive border-destructive/30 hover:bg-destructive-soft hover:text-destructive"
                         disabled={busy}
-                        onClick={() => discardMany([group.dir])}
+                        onClick={() => confirmStaged("discard", [group.dir])}
                       >
                         {progress?.kind === "discard" && progress.currentDir === group.dir ? (
                           <Loader2 className="me-1.5 size-3.5 animate-spin" />
@@ -802,6 +816,39 @@ export function ReviewQueue() {
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
               {t("admin.review.confirmReject")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      {/* Staged publish/discard confirmation dialog */}
+      <AlertDialog open={stagedConfirm !== null} onOpenChange={(o) => { if (!o && !busy) setStagedConfirm(null); }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {stagedConfirm?.kind === "discard"
+                ? t("admin.review.confirmStagedDiscardTitle")
+                : t("admin.review.confirmStagedPublishTitle")}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {stagedConfirm?.kind === "discard"
+                ? t("admin.review.confirmStagedDiscardBody", { files: String(stagedConfirm?.files ?? 0), folders: String(stagedConfirm?.dirs.length ?? 0) })
+                : t("admin.review.confirmStagedPublishBody", { files: String(stagedConfirm?.files ?? 0), folders: String(stagedConfirm?.dirs.length ?? 0) })}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (!stagedConfirm) return;
+                const { kind, dirs } = stagedConfirm;
+                setStagedConfirm(null);
+                if (kind === "publish") void publishMany(dirs);
+                else void discardMany(dirs);
+              }}
+              disabled={busy}
+              className={stagedConfirm?.kind === "discard" ? "bg-destructive text-destructive-foreground hover:bg-destructive/90" : undefined}
+            >
+              {stagedConfirm?.kind === "discard" ? t("admin.review.confirmDiscardAction") : t("admin.review.confirmPublishAction")}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
