@@ -223,9 +223,34 @@ export function Library({ initialArticleId, onNavigateBack: propOnNavigateBack }
   const isMobile = useIsMobile();
 
   useShortcutListener((actionId) => {
-    if (actionId === "reader.notes") {
-      haptic("selection");
-      setNotesOpen((o) => !o);
+    switch (actionId) {
+      case "reader.notes":
+        haptic("selection");
+        setNotesOpen((o) => !o);
+        break;
+      case "reader.close":
+        if (activeFile) {
+          haptic("selection");
+          setActiveFile(null);
+        }
+        break;
+      case "reader.bookmark":
+        if (activeFile) {
+          haptic("selection");
+          toggleBookmark(activeFile);
+        }
+        break;
+      case "reader.zoomIn":
+        haptic("selection");
+        setDisplay((d) => ({ ...d, zoom: Math.min(140, d.zoom + 10) }));
+        break;
+      case "reader.zoomOut":
+        haptic("selection");
+        setDisplay((d) => ({ ...d, zoom: Math.max(80, d.zoom - 10) }));
+        break;
+      case "reader.zoomReset":
+        setDisplay((d) => ({ ...d, zoom: 100 }));
+        break;
     }
   }, { scopes: "reader" });
 

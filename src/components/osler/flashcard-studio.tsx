@@ -36,6 +36,7 @@ import { flashcardReview, storage } from "@/lib/osler/storage";
 import { useContentTree } from "@/hooks/use-content-tree";
 import { useShortcutBindings } from "@/hooks/use-shortcuts";
 import { isTextInput } from "@/lib/osler/shortcuts";
+import { matchSingleChordBinding } from "@/components/osler/qbank/shared";
 import { VerticalSnapGallery } from "./vertical-snap-gallery";
 import { MOTION_TRANSITION, MOTION_SPRING } from "@/lib/osler/motion";
 
@@ -598,21 +599,26 @@ function FlashcardStudioInner({
     if (mode !== "study") return;
     const handler = (e: KeyboardEvent) => {
       if (e.defaultPrevented || isTextInput(e.target)) return;
-      const key = e.key.toLowerCase();
-      if (key === " ") { e.preventDefault(); flipCard(); return; }
-      if (key === "escape") { e.preventDefault(); closeStudy(); return; }
-      if (key === "arrowleft") { e.preventDefault(); prevCard(); return; }
-      if (key === "arrowright") { e.preventDefault(); nextCard(); return; }
-      if (key === "r" && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); restartDeck(); return; }
-      if (!flipped) return;
-      if (key === "1") { e.preventDefault(); rateCard("again"); }
-      else if (key === "2") { e.preventDefault(); rateCard("hard"); }
-      else if (key === "3") { e.preventDefault(); rateCard("good"); }
-      else if (key === "4") { e.preventDefault(); rateCard("easy"); }
+      const actionId = matchSingleChordBinding(e, bindings, "flashcard");
+      if (!actionId) return;
+      switch (actionId) {
+        case "flashcard.flip": e.preventDefault(); flipCard(); return;
+        case "flashcard.exit": e.preventDefault(); closeStudy(); return;
+        case "flashcard.prev": e.preventDefault(); prevCard(); return;
+        case "flashcard.next": e.preventDefault(); nextCard(); return;
+        case "flashcard.restart": e.preventDefault(); restartDeck(); return;
+        case "flashcard.again": case "flashcard.hard": case "flashcard.good": case "flashcard.easy": {
+          if (!flipped) return;
+          e.preventDefault();
+          rateCard(actionId === "flashcard.again" ? "again" : actionId === "flashcard.hard" ? "hard" : actionId === "flashcard.good" ? "good" : "easy");
+          return;
+        }
+        default: return;
+      }
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [mode, flipped, cardIndex, isFlipping, currentCard, sessionCards, currentDeck]);
+  }, [mode, flipped, cardIndex, isFlipping, currentCard, sessionCards, currentDeck, bindings]);
 
   // Vertical snap navigation — handled by the reusable VerticalSnapGallery
   // component. The gallery renders prev/current/next cards driven by a

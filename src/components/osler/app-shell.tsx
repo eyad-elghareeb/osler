@@ -55,7 +55,8 @@ import { SwipeableSheetContent } from "./ui-primitives";
 import type { SearchResult } from "@/lib/osler/search";
 import { VIEW_PLACEHOLDER_KEY } from "@/lib/osler/search";
 import type { StringKey } from "@/lib/osler/i18n";
-import { isTextInput } from "@/lib/osler/shortcuts";
+import { clearShortcutSequence } from "@/lib/osler/shortcuts";
+import { useShortcutListener } from "@/hooks/use-shortcuts";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { toast } from "@/hooks/use-toast";
@@ -289,18 +290,38 @@ export function AppShell({ children }: AppShellProps) {
 
   React.useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        // Let Ctrl+K reach the markdown editor (bold) and other inputs —
-        // the search toggle only responds outside text fields.
-        if (isTextInput(e.target)) return;
-        e.preventDefault();
-        setSearchOpen((s) => !s);
-      }
       if (e.key === "Escape") setSearchOpen(false);
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }, []);
+
+  // Global shortcuts — resolved against the user's configured bindings so
+  // Settings → Keyboard remaps actually work (the old hardcoded Ctrl+K
+  // ignored them). Scoped to "global" so view keys are never swallowed here.
+  useShortcutListener((actionId) => {
+    switch (actionId) {
+      case "global.search":
+        haptic("selection");
+        setSearchOpen((s) => !s);
+        break;
+      case "global.theme":
+        haptic("selection");
+        toggleTheme();
+        break;
+      case "global.dashboard": navigate("dashboard"); break;
+      case "global.library": navigate("library"); break;
+      case "global.qbank": navigate("qbank"); break;
+      case "global.flashcards": navigate("flashcards"); break;
+      case "global.settings": navigate("settings"); break;
+      case "global.profile": navigate("profile"); break;
+    }
+  }, { scopes: "global" });
+
+  // A stale `g` prefix must not survive navigation.
+  React.useEffect(() => {
+    clearShortcutSequence();
+  }, [view]);
 
   const handleSearchSelect = React.useCallback(async (r: SearchResult) => {
     setSearchOpen(false);
