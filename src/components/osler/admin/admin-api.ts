@@ -557,6 +557,13 @@ export const adminApi = {
           );
         } catch (err) {
           lastError = err;
+          const status = err instanceof AdminApiError ? err.status : 0;
+          // A 4xx (other than 429) is a verdict, not a blip: the part will
+          // never succeed, so retrying it three times only burns upload
+          // budget and delays the real error surfacing. 5xx, 429 and network
+          // failures ride the backoff below.
+          const retryable = status === 0 || status === 429 || status >= 500;
+          if (!retryable || attempt === MULTIPART_PART_ATTEMPTS) throw err;
           if (attempt < MULTIPART_PART_ATTEMPTS) await sleep(400 * attempt);
         }
       }

@@ -123,7 +123,7 @@ export function Profile({
       return {};
     }
   });
-  const [, force] = React.useReducer((x) => x + 1, 0);
+  const [refreshTick, force] = React.useReducer((x) => x + 1, 0);
 
   React.useEffect(() => {
     const update = () => setProgress(storage.allProgress());
@@ -180,12 +180,25 @@ export function Profile({
     // second subscription just for this derived series.
   }, [progress]);
 
-  const sessionsCompleted = sessions.list().filter((s) => !!s.completedAt).length;
-  const flashcardsReviewed = Object.values(flashcardReview.getAll()).reduce(
-    (sum, r) => sum + (r.reviewCount ?? 0),
-    0,
+  // These four each walk a whole store (session list copy+sort, full review-
+  // cache scan+materialization, notes scan, streak day-collection over the
+  // cache) and used to run bare in the render body — on EVERY render, while
+  // four subscriptions force renders on every store event. Memoized on the
+  // progress snapshot plus the subscription tick, so unrelated renders
+  // (navigation, modals, walkthrough) reuse the values.
+  const sessionsCompleted = React.useMemo(
+    () => sessions.list().filter((s) => !!s.completedAt).length,
+    [progress, refreshTick],
   );
-  const notesCount = notesStore.countLive();
+  const flashcardsReviewed = React.useMemo(
+    () => Object.values(flashcardReview.getAll()).reduce(
+      (sum, r) => sum + (r.reviewCount ?? 0),
+      0,
+    ),
+    [progress, refreshTick],
+  );
+  const notesCount = React.useMemo(() => notesStore.countLive(), [progress, refreshTick]);
+  const currentStreak = React.useMemo(() => streak.compute().current, [progress, refreshTick]);
 
   const achievementStats: AchievementStats = {
     attempted: attemptedTotal,
@@ -195,7 +208,7 @@ export function Profile({
     sessionsCompleted,
     flashcardsReviewed,
     notesCount,
-    currentStreak: streak.compute().current,
+    currentStreak,
   };
   const earned = evaluateAchievements(achievementStats);
   const earnedKey = earned.join(",");

@@ -154,6 +154,11 @@ export function Dashboard({
     };
   });
   const [hydrated, setHydrated] = React.useState(storage.isHydrated());
+  // Monotonic revision bumped on every progress event. recentPacks below must
+  // recompute on progress changes, but keying it on the `stats` object (a new
+  // identity per event) is what forced the recompute through object identity
+  // rather than intent — a number says what it means.
+  const [progressRev, setProgressRev] = React.useState(0);
 
   React.useEffect(() => {
     const unsubHydrated = storage.onHydrated(() => setHydrated(true));
@@ -168,6 +173,7 @@ export function Dashboard({
         correct: all.reduce((a, b) => a + b.correct, 0),
         packs: all.length,
       });
+      setProgressRev((r) => r + 1);
     };
     update();
     const unsub = storage.subscribe(update);
@@ -210,8 +216,8 @@ export function Dashboard({
     if (!leaves) return [];
     // One cache pass for every leaf. packProgress walks the whole hydrated
     // cache, so mapping it per leaf made this O(leaves x cacheSize) — and the
-    // memo is keyed on `stats`, which takes a new identity on every progress
-    // event, so it re-ran on each one.
+    // memo is keyed on the progress revision, so it recomputes exactly when
+    // progress changes and never on unrelated renders.
     const progress = storage.packProgressForUids(leaves.map((n) => n.uid));
     return leaves
       .map((node) => ({ node, progress: progress.get(node.uid)! }))
@@ -221,7 +227,7 @@ export function Dashboard({
           (b.progress.lastAttempt ?? 0) - (a.progress.lastAttempt ?? 0)
       )
       .slice(0, 4);
-  }, [leaves, stats]);
+  }, [leaves, progressRev]);
 
   const recentTopPack = recentPacks[0];
 

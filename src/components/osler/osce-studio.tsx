@@ -1199,6 +1199,12 @@ function OsceStudioInner({
   }, []);
 
   /** Per-folder rollup: total leaf packs and total stations across all leaves. */
+  // Indexed by uid: the per-leaf find() inside the loop made this
+  // O(leaves × packs) per call, and it runs during render.
+  const packByUid = React.useMemo(
+    () => new Map(allPacks.map((p) => [p.node.uid, p])),
+    [allPacks],
+  );
   const folderStats = React.useCallback(
     (node: ContentTreeNode): { packs: number; stations: number } => {
       const uids = collectLeafUids(node);
@@ -1206,7 +1212,7 @@ function OsceStudioInner({
       let stations = 0;
       for (const uid of uids) {
         packs += 1;
-        const leaf = allPacks.find((p) => p.node.uid === uid);
+        const leaf = packByUid.get(uid);
         const content = leaf?.content;
         const nodeStationCount =
           content?.stations?.length
@@ -1217,7 +1223,7 @@ function OsceStudioInner({
       }
       return { packs, stations };
     },
-    [collectLeafUids, allPacks],
+    [collectLeafUids, packByUid],
   );
 
   /** Render a single OSCE leaf pack as a clickable card. Shared by the root

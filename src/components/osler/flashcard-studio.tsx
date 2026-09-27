@@ -23,8 +23,9 @@ import {
   GraduationCap,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { ENGINE_META, getEngineMeta, loadContentByUid, collectPackUrls } from "@/lib/osler/content";
+import { ENGINE_META, getEngineMeta, loadContentByUid, collectPackUrls, collectLeafUids, flattenTree } from "@/lib/osler/content";
 import type {
+  AnyContent,
   FlashcardContent,
   FlashcardSubdeck,
   ContentTreeNode,
@@ -70,6 +71,39 @@ interface FlashcardStudioProps {
  *  knows (start a deck, flip the card). */
 interface WalkthroughActionBridge {
   current: ((action: string) => void) | null;
+}
+
+/** Due-card counts for every node in the given trees, computed in ONE review-
+ *  cache pass. The naive version calls nodeDueCount per rendered deck, and
+ *  each call walks the whole hydrated cache — O(decks × cache) per render.
+ *  This walks each deck's cards once against a single snapshot instead, and
+ *  re-subscribes to review writes so studying updates the grid without a
+ *  content reload. Cards resolve through leafContent (populated by the
+ *  content-tree warm pass); decks whose bodies haven't landed yet read 0
+ *  until they do, exactly like the per-node version. */
+function useDeckDueCounts(
+  roots: ContentTreeNode[],
+  leafContent: Map<string, AnyContent>,
+): Map<string, number> {
+  const [reviewTick, setReviewTick] = React.useState(0);
+  React.useEffect(
+    () => flashcardReview.subscribe(() => setReviewTick((t) => t + 1)),
+    [],
+  );
+  return React.useMemo(() => {
+    const all: ContentTreeNode[] = roots.flatMap((n) => [n, ...flattenTree(n.items)]);
+    return flashcardReview.dueCounts(
+      all.map((node) => ({
+        uid: node.uid,
+        cardIds: collectLeafUids(node).flatMap((uid) => {
+          const c = leafContent.get(uid);
+          return c?.type === "flashcard"
+            ? (c as FlashcardContent).cards.map((card) => card.id)
+            : [];
+        }),
+      })),
+    );
+  }, [roots, leafContent, reviewTick]);
 }
 
 export function FlashcardStudio(props: FlashcardStudioProps = {}) {
@@ -343,6 +377,11 @@ function FlashcardStudioInner({
   } = useContentTree({ types: ["flashcard"] });
 
   const tree = trees.flashcard ?? [];
+
+  // One batched due-count pass for the whole tree (see useDeckDueCounts) —
+  // the deck grid, the subdecks header and every child row read from this
+  // map instead of each walking the review cache.
+  const dueByUid = useDeckDueCounts(tree, leafContent);
 
   // Universal content-language filter (Settings → Language): root leaves are
   // filtered by lang; branches stay intact so the user can still drill in.
@@ -952,8 +991,10 @@ function FlashcardStudioInner({
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4" data-walkthrough="flash-decks">
             {filteredTree.map((node, idx) => {
               const isBranch = node.items.length > 0;
-              const totalCards = mergeCards(collectLeafUids(node)).length;
-              const dueCount = nodeDueCount(node);
+              // Counts from the manifest (no card allocation) and the batched
+              // due map (one cache pass for the whole tree, not one per deck).
+              const totalCards = nodeCardCount(node);
+              const dueCount = dueByUid.get(node.uid) ?? 0;
               const pct = totalCards > 0
                 ? Math.round(((totalCards - dueCount) / totalCards) * 100)
                 : 0;
@@ -1307,9 +1348,8 @@ function FlashcardStudioInner({
   /* ── Subdecks view ───────────────────────────────────────────────── */
   if (mode === "subdecks" && currentDeck) {
     const childNodes = currentDeck.items ?? [];
-    const allCards = mergeCards(collectLeafUids(currentDeck));
-    const totalCards = allCards.length;
-    const totalDue = nodeDueCount(currentDeck);
+    const totalCards = nodeCardCount(currentDeck);
+    const totalDue = dueByUid.get(currentDeck.uid) ?? 0;
 
     // Wrap the subdecks view in NavigationStack so the user can swipe
     // back to the decks list — same iOS-style gesture as Settings. The
@@ -1369,7 +1409,7 @@ function FlashcardStudioInner({
               {childNodes.map((child) => {
                 const isBranch = child.items.length > 0;
                 const count = nodeCardCount(child);
-                const dueCount = nodeDueCount(child);
+                const dueCount = dueByUid.get(child.uid) ?? 0;
                 return (
                   <button
                     key={child.uid}

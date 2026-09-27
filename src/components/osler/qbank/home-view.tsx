@@ -154,8 +154,18 @@ export function HomeView({
     return () => window.removeEventListener("osler-content-invalidated", handler);
   }, [loadTreeData]);
 
+  // Ref mirror of the loaded pack bodies, so loadPack below doesn't depend on
+  // `data` itself: with `data` in its dep array, opening any one pack gave
+  // every memo'd PackCard a new onLoadPack and re-rendered the whole grid
+  // (each doing a full progress-cache scan). The ref keeps the lookup without
+  // the identity churn.
+  const loadedContentRef = React.useRef<Map<string, AnyContent | null>>(new Map());
+  React.useEffect(() => {
+    loadedContentRef.current = new Map((data?.items ?? []).map((entry) => [entry.node.uid, entry.content]));
+  }, [data]);
+
   const loadPack = React.useCallback(async (node: ContentTreeNode): Promise<AnyContent | null> => {
-    const cached = data?.items.find((entry) => entry.node.uid === node.uid)?.content;
+    const cached = loadedContentRef.current.get(node.uid);
     if (cached) return cached;
     try {
       const content = await loadContentByUid(node.uid, node.type as EngineType);
@@ -173,7 +183,7 @@ export function HomeView({
       }
       return null;
     }
-  }, [data, t, toast]);
+  }, [t, toast]);
 
   React.useEffect(() => {
     const update = () => setSavedSessions(sessions.list());

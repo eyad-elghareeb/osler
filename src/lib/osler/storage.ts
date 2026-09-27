@@ -2097,6 +2097,24 @@ export const flashcardReview = {
     });
   },
 
+  /** Due counts for many decks in ONE cache pass. The per-deck getCardsDue
+   *  above walks the whole hydrated cache each call, so a grid that calls it
+   *  per deck pays O(decks × cache) — this pays O(cache + cards) total. */
+  dueCounts(decks: Array<{ uid: string; cardIds: string[] }>): Map<string, number> {
+    const reviews = flashcardReview.getAll();
+    const now = Date.now();
+    const out = new Map<string, number>();
+    for (const { uid, cardIds } of decks) {
+      let due = 0;
+      for (const id of cardIds) {
+        const r = reviews[flashcardKey(uid, id)];
+        if (!r || r.dueDate <= now) due++;
+      }
+      out.set(uid, due);
+    }
+    return out;
+  },
+
   recordReview(
     deckUid: string,
     cardId: string,

@@ -713,6 +713,7 @@ export const ar = {
     "qbank.history.noSessionsDesc": "الجلسات التي تكملها في استوديو بنك الأسئلة ستُجمّع هنا حسب ملفها المصدر.",
     "qbank.history.sessionsForPack": "جلسات {title}",
     "qbank.history.sessionCount": "{n} جلسات",
+    "qbank.history.showMoreSessions": "عرض المزيد ({n})",
     "qbank.history.lastAttempt": "آخر محاولة",
     "qbank.history.untitledPack": "حزمة بدون عنوان",
     "qbank.history.orphanGroup": "جلسات أخرى",

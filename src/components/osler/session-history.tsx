@@ -731,6 +731,12 @@ function SessionsSheet({
   onDelete,
 }: SessionsSheetProps) {
   const { t, rtl } = useI18n();
+  // Cap the initial render: a heavy pack can hold hundreds of saved sessions
+  // and every row is a full action card. Page in 30 at a time instead of
+  // mounting them all — the count label above still reports the total.
+  const SESSION_SHEET_PAGE = 30;
+  const [visibleCount, setVisibleCount] = React.useState(SESSION_SHEET_PAGE);
+  React.useEffect(() => { setVisibleCount(SESSION_SHEET_PAGE); }, [pack?.uid]);
   // Keep the last non-null pack around so the sheet stays populated while
   // its exit animation plays.
   const snapshot = React.useRef<{ pack: { uid: string; title: string; type: EngineType }; sessions: SavedSession[] } | null>(null);
@@ -741,6 +747,8 @@ function SessionsSheet({
   if (!shown) return null;
   const shownPack = shown.pack;
   const shownSessions = shown.sessions;
+  const visibleSessions = shownSessions.slice(0, visibleCount);
+  const remainingSessions = shownSessions.length - visibleSessions.length;
   const meta = ENGINE_META[shownPack.type] ?? ENGINE_META.quiz;
 
   return (
@@ -769,7 +777,7 @@ function SessionsSheet({
             {shownSessions.length === 0 ? (
               <EmptyState icon={History} title={t("qbank.history.noSessions")} />
             ) : (
-              shownSessions.map((s) => (
+              visibleSessions.map((s) => (
                 <SessionRow
                   key={s.id}
                   session={s}
@@ -780,6 +788,18 @@ function SessionsSheet({
                   onDelete={() => onDelete(s.id)}
                 />
               ))
+            )}
+            {remainingSessions > 0 && (
+              <Button
+                variant="outline"
+                className="w-full"
+                onClick={() => {
+                  haptic("light");
+                  setVisibleCount((c) => c + SESSION_SHEET_PAGE);
+                }}
+              >
+                {t("qbank.history.showMoreSessions", { n: remainingSessions })}
+              </Button>
             )}
           </div>
         </ScrollArea>

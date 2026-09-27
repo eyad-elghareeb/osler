@@ -149,25 +149,29 @@ export function ResultsView({
   }, []);
 
   const total = session.questions.length;
-  const answeredCount = Object.keys(session.answers).filter(
-    (k) => session.answers[+k] !== undefined
-  ).length;
-  const correctCount = session.questions.filter(
-    (q, i) => session.revealed[i] && session.answers[i] === q.correct
-  ).length;
-  // For non-MCQ, count rubric/rating-based correct
-  const nonMcqCorrect = session.questions.filter((q, i) => {
-    if (q.correct >= 0) return false;
-    if (!session.revealed[i]) return false;
-    if (session.engine === "flashcard" && !q.rubric?.length) return session.ratings[q.id] === "easy";
+  // One pass: the four separate filter/count walks below used to traverse the
+  // session once each. Conditions preserved verbatim — correctCount
+  // deliberately has no q.correct >= 0 guard (a revealed non-MCQ whose stored
+  // answer equals its correct marker counts), matching the old filters.
+  let answeredCount = 0;
+  let correctCount = 0;
+  let nonMcqCorrect = 0;
+  session.questions.forEach((q, i) => {
+    if (session.answers[i] !== undefined) answeredCount++;
+    if (!session.revealed[i]) return;
+    if (session.answers[i] === q.correct) correctCount++;
+    if (q.correct >= 0) return;
+    if (session.engine === "flashcard" && !q.rubric?.length) {
+      if (session.ratings[q.id] === "easy") nonMcqCorrect++;
+      return;
+    }
     // Per-question: if the question has a rubric, use rubric-based scoring
     // (handles mixed sessions where written questions coexist with other types).
     if (q.rubric && q.rubric.length > 0) {
       const rubric = session.rubricState[q.id] ?? [];
-      return rubric.filter(Boolean).length / q.rubric.length >= 0.6;
+      if (rubric.filter(Boolean).length / q.rubric.length >= 0.6) nonMcqCorrect++;
     }
-    return false;
-  }).length;
+  });
   const totalCorrect = correctCount + nonMcqCorrect;
   const incorrectCount = answeredCount - correctCount;
   const flaggedCount = Object.values(session.flagged).filter(Boolean).length;

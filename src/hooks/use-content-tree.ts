@@ -86,29 +86,36 @@ export function useContentTree(options?: UseContentTreeOptions): UseContentTreeR
         nextTrees[type] = loaded[i];
       });
       setTrees(nextTrees);
-      // Manifest-first: the hub paints from the manifest immediately; the
-      // leaf content below is warmed in the background so due counts, stats
-      // and card data populate progressively instead of blocking first paint.
+      // Manifest-first: the hub paints from the manifest immediately; leaf
+      // bodies resolve in ONE batched state update rather than one setState
+      // per leaf, so N packs cost one re-render (and one items-memo rebuild)
+      // instead of N. Slightly less progressive than per-leaf setState, but
+      // each render re-derives due counts and stats — N renders of those
+      // costs more than waiting for the slowest pack in the batch.
       setLoading(false);
 
       const leaves = engineTypes.flatMap((type) =>
         flattenTree(nextTrees[type] ?? [])
       );
-      for (const leaf of leaves) {
-        loadContentByUid(leaf.uid, leaf.type)
-          .then((content) => {
-            if (cancelled) return;
-            setLeafContent((prev) => {
-              if (prev.has(leaf.uid)) return prev;
-              const next = new Map(prev);
-              next.set(leaf.uid, content);
-              return next;
-            });
-          })
-          .catch(() => {
-            // Leave unset — ensureLoaded() retries on demand.
-          });
-      }
+      const settled = await Promise.all(
+        leaves.map((leaf) =>
+          loadContentByUid(leaf.uid, leaf.type).then(
+            (content) => ({ uid: leaf.uid, content }) as const,
+            () => null,
+          ),
+        ),
+      );
+      if (cancelled) return;
+      setLeafContent((prev) => {
+        let next: Map<string, AnyContent> | null = null;
+        for (const entry of settled) {
+          if (entry && !prev.has(entry.uid)) {
+            if (!next) next = new Map(prev);
+            next.set(entry.uid, entry.content);
+          }
+        }
+        return next ?? prev;
+      });
     };
 
     run().catch(() => {
@@ -130,7 +137,10 @@ export function useContentTree(options?: UseContentTreeOptions): UseContentTreeR
     return list;
   }, [trees, leafContent]);
 
-  function mergeCards(uids: string[]): FlashcardContent["cards"] {
+  // Stable identities: these are consumed in render bodies and effect deps
+  // downstream, and a fresh function identity per render would re-fire every
+  // consumer effect and defeat every downstream memo.
+  const mergeCards = React.useCallback((uids: string[]): FlashcardContent["cards"] => {
     const allCards: FlashcardContent["cards"] = [];
     for (const uid of uids) {
       const content = leafContent.get(uid);
@@ -139,16 +149,16 @@ export function useContentTree(options?: UseContentTreeOptions): UseContentTreeR
       }
     }
     return allCards;
-  }
+  }, [leafContent]);
 
-  function nodeCardCount(node: ContentTreeNode): number {
+  const nodeCardCount = React.useCallback((node: ContentTreeNode): number => {
     // Manifest itemCount is authoritative for counts and avoids waiting on
     // card content — falls back to content-derived count once loaded.
     if (typeof node.itemCount === "number" && node.itemCount > 0) return node.itemCount;
     return mergeCards(collectLeafUids(node)).length;
-  }
+  }, [mergeCards]);
 
-  function nodeDueCount(node: ContentTreeNode): number {
+  const nodeDueCount = React.useCallback((node: ContentTreeNode): number => {
     const uids = collectLeafUids(node);
     let sum = 0;
     for (const uid of uids) {
@@ -159,9 +169,9 @@ export function useContentTree(options?: UseContentTreeOptions): UseContentTreeR
       }
     }
     return sum;
-  }
+  }, [leafContent]);
 
-  async function ensureLoaded(node: ContentTreeNode): Promise<void> {
+  const ensureLoaded = React.useCallback(async (node: ContentTreeNode): Promise<void> => {
     const leaves = flattenTree([node]);
 
     await Promise.all(
@@ -180,9 +190,9 @@ export function useContentTree(options?: UseContentTreeOptions): UseContentTreeR
         }
       })
     );
-  }
+  }, [leafContent]);
 
-  return {
+  return React.useMemo<UseContentTreeResult>(() => ({
     trees,
     items,
     leafContent,
@@ -193,5 +203,5 @@ export function useContentTree(options?: UseContentTreeOptions): UseContentTreeR
     nodeCardCount,
     nodeDueCount,
     flattenTree,
-  };
+  }), [trees, items, leafContent, loading, ensureLoaded, mergeCards, nodeCardCount, nodeDueCount]);
 }

@@ -712,6 +712,7 @@ export const en = {
     "qbank.history.noSessionsDesc": "Sessions you complete in the Q-Bank Studio will be grouped here by their source file.",
     "qbank.history.sessionsForPack": "Sessions for {title}",
     "qbank.history.sessionCount": "{n} sessions",
+    "qbank.history.showMoreSessions": "Show more ({n})",
     "qbank.history.lastAttempt": "Last attempt",
     "qbank.history.untitledPack": "Untitled pack",
     "qbank.history.orphanGroup": "Other sessions",
