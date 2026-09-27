@@ -178,6 +178,8 @@ export function clearSidecarCache(sidePath?: string): void {
 export function clearArticlesCache(): void {
   treeCache = null;
   leafArticleCache = null;
+  listAllArticlesPending = null;
+  articlesCacheGeneration += 1;
   sidecarCache.clear();
   articleHtmlCache.clear();
 }
@@ -191,6 +193,13 @@ export interface Article extends ArticleMeta {
 
 let treeCache: ContentTreeNode[] | null = null;
 let leafArticleCache: Map<string, ArticleMeta[]> | null = null;
+/** In-flight `listAllArticles()` walk, shared so concurrent callers await one
+ *  download pass instead of each starting their own. */
+let listAllArticlesPending: Promise<ArticleMeta[]> | null = null;
+/** Bumped on every cache invalidation. A walk that started before a publish must
+ *  not repopulate the cache with pre-publish metadata after the clear — clearing
+ *  the promise reference alone does not stop the walk from assigning on finish. */
+let articlesCacheGeneration = 0;
 
 function parseFrontmatter(md: string): { meta: Record<string, unknown>; body: string } {
   const lines = md.split("\n");
@@ -664,15 +673,34 @@ export async function listAllArticles(): Promise<ArticleMeta[]> {
   if (leafArticleCache) {
     return Array.from(leafArticleCache.values()).flat();
   }
-  leafArticleCache = new Map();
-  const leaves = await listLeafNodes();
-  const all: ArticleMeta[] = [];
-  for (const leaf of leaves) {
-    const metas = await loadLeafMeta(leaf);
-    leafArticleCache.set(leaf.uid, metas);
-    all.push(...metas);
-  }
-  return all;
+  // Built into a local map and published only once complete, with the in-flight
+  // promise shared. The previous version assigned the shared cache *before* the
+  // loop, so a second caller arriving mid-walk saw a non-null cache holding
+  // zero or few leaves and returned that truncated list as final — the dashboard
+  // then rendered a permanently incomplete "featured" row, and
+  // loadNodeArticles(), which checks `leafArticleCache.has(uid)` per node, found
+  // the not-yet-reached leaves missing and re-downloaded those article bodies in
+  // full. Two callers landing together is not hypothetical: the dashboard, the
+  // library hub, the search index and the idle prefetcher all request this.
+  listAllArticlesPending ??= (async () => {
+    const generation = articlesCacheGeneration;
+    const built = new Map<string, ArticleMeta[]>();
+    const leaves = await listLeafNodes();
+    const all: ArticleMeta[] = [];
+    for (const leaf of leaves) {
+      const metas = await loadLeafMeta(leaf);
+      // Set unconditionally, including for an empty result: `has(uid)` is how
+      // loadNodeArticles knows a node was already walked, so omitting empties
+      // would make it re-fetch that node's bodies on every call.
+      built.set(leaf.uid, metas);
+      all.push(...metas);
+    }
+    // A publish landed mid-walk: the caller still gets the list it asked for,
+    // but the result must not become the cache the next reader sees.
+    if (generation === articlesCacheGeneration) leafArticleCache = built;
+    return all;
+  })().finally(() => { listAllArticlesPending = null; });
+  return listAllArticlesPending;
 }
 
 /** Synchronous getter for articles already loaded into memory. */
@@ -814,6 +842,8 @@ export async function searchArticles(query: string): Promise<ArticleMeta[]> {
 export function clearArticleCache(): void {
   treeCache = null;
   leafArticleCache = null;
+  listAllArticlesPending = null;
+  articlesCacheGeneration += 1;
   sidecarCache.clear();
   articleHtmlCache.clear();
 }
