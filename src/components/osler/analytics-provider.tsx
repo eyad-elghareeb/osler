@@ -439,7 +439,14 @@ export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
         const sampleMs = serverMs != null && cache !== "HIT" ? serverMs : clientMs;
         analytics.apiCall(endpoint, sampleMs, {
           status: res?.status ?? 0,
-          ...(serverMs != null ? { serverMs, clientMs, ...(cache ? { cache } : {}) } : {}),
+          ...(serverMs != null ? { serverMs, clientMs } : {}),
+          // Cache state is recorded independently of Server-Timing, and must be.
+          // An edge HIT is served without the worker running at all, so it
+          // carries no Server-Timing header — folding `cache` into the serverMs
+          // branch silently dropped exactly the responses that prove the edge
+          // is absorbing traffic, which is the number that decides whether the
+          // site survives exam load.
+          ...(cache ? { cache } : {}),
           ...(err ? { error: err?.name || "NetworkError" } : {}),
         });
       };
