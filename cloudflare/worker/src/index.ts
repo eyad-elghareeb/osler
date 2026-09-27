@@ -2183,6 +2183,19 @@ const ANNOUNCEMENTS_EDGE_TTL_MS = 60_000;
  *  content-version.ts), and a publish evicts the entry outright, so this only
  *  has to outlast a burst of polls, never a real staleness window. */
 const CONTENT_VERSION_EDGE_TTL_MS = 30_000;
+/** Edge TTL for unversioned pack JSON/md (no `?v=`). Fresh boots fetch these
+ *  before the version poll resolves, so an exam-start herd is N students of
+ *  uncached R2 reads. 60s of staleness is invisible (versioned clients are
+ *  unaffected) and turns the herd into one R2 read per URL per PoP per minute. */
+const UNVERSIONED_JSON_EDGE_TTL_MS = 60_000;
+/** Edge TTL for unversioned manifests (same boot-window story, shorter: a
+ *  publish must surface quickly on the next hub load). */
+const MANIFEST_UNVERSIONED_EDGE_TTL_MS = 30_000;
+/** Negative-cache TTL for content/manifest 404s. Cache-busting junk paths
+ *  currently bill one R2 read per request; a short edge-held 404 caps that
+ *  to one read per URL per PoP per window while staying invisible after a
+ *  real publish lands (worst case 30s of stale 404 on a brand-new file). */
+const CONTENT_NOT_FOUND_EDGE_TTL_S = 30;
 let memoryCachedContentVersion: { version: string | null; cachedAt: number } | null = null;
 
 async function readContentVersion(env: Env): Promise<string | null> {
@@ -6610,18 +6623,37 @@ export default {
         // enough that a refresh loop hits the edge, short enough that a new
         // broadcast is visible within a minute.
         const isAnnouncements = r2Key === ANNOUNCEMENTS_R2_KEY;
-        const useEdgeCache = cacheable || versionedJson || isAnnouncements;
+        // Unversioned pack JSON/md (fresh boots whose version poll hasn't
+        // resolved) join a SHORT edge TTL instead of bypassing the cache
+        // entirely — otherwise an exam-start herd is N students × per-request
+        // R2 reads. 60s of staleness is invisible next to the 180s client
+        // poll cadence, and versioned (`?v=`) clients are unaffected.
+        const unversionedJson = !versionedJson && (ext === "json" || ext === "md");
+        const useEdgeCache = cacheable || versionedJson || isAnnouncements || unversionedJson;
+        // Normalized cache key: the full request URL fragments the edge on
+        // any query variance (trackers, junk `?x=`). Assets key on path
+        // alone; versioned JSON keeps its `?v=` (the immutability marker);
+        // announcements + unversioned JSON strip the query entirely.
+        const contentCacheKey = new Request(
+          versionedJson
+            ? `${url.origin}${url.pathname}?v=${encodeURIComponent(url.searchParams.get("v") ?? "")}`
+            : `${url.origin}${url.pathname}`,
+          { method: "GET" },
+        );
         // A Range request must never be answered from (or populate) the edge
         // cache: the cache key carries no Range, so a cached full body would
         // wrongly satisfy a partial request and vice versa.
         const rangeHeader = request.headers.get("range");
         const isRangeRequest = rangeHeader != null;
+        // Conditional requests: a repeat fetch with a matching ETag costs a
+        // metadata read but transfers no body.
+        const ifNoneMatch = request.headers.get("if-none-match");
         // Edge-cache lookup first — an immutable asset served from cache bills
         // neither a Worker subrequest nor an R2 read. Cache hits skip the R2
         // round-trip entirely, protecting the free-tier request budget.
         if (useEdgeCache && !isRangeRequest) {
           try {
-            const cached = await caches.default.match(new Request(request.url, { method: "GET" }));
+            const cached = await caches.default.match(contentCacheKey);
             // A hit is the whole point of the cache: no R2 read, no billable
             // subrequest, sub-millisecond handler. Labelled so the client can
             // tell an edge hit apart from a genuinely slow origin read.
@@ -6629,30 +6661,114 @@ export default {
             if (cached) return stampServerTiming(cached, log.startedAt, "HIT", origin);
           } catch {}
         }
-        const obj = await env.CONTENT.get(r2Key);
-        if (!obj) return json({ error: "Not found" }, 404, origin, log);
-        const objectSize = obj.size;
-        // ── HTTP Range (media seeking) ──────────────────────────────
-        // Video/audio playback issues `Range: bytes=` requests to seek;
-        // without 206 support browsers cannot seek and some refuse to play
-        // remote files at all. (Cache bypass/skip is handled by
-        // isRangeRequest above.)
-        const range = rangeHeader ? parseHttpRange(rangeHeader, objectSize) : null;
-        if (range === "unsatisfiable") {
-          return new Response("Range Not Satisfiable", {
-            status: 416,
-            headers: {
-              "content-range": `bytes */${objectSize}`,
-              "accept-ranges": "bytes",
-              ...cors(origin),
-              ...SECURITY_HEADERS,
-              "cross-origin-resource-policy": "cross-origin",
-            } as any,
-          });
+        // Range seeks only need the object SIZE, not its body — a HEAD serves
+        // it without transferring bytes. The old path did a full GET (body
+        // transfer billed) followed by a second ranged GET: 2 reads per seek.
+        if (isRangeRequest) {
+          const head = await env.CONTENT.head(r2Key);
+          if (!head) {
+            const nf = json({ error: "Not found" }, 404, origin, log);
+            try {
+              const neg = new Response(nf.body, {
+                status: 404,
+                headers: { ...Object.fromEntries(nf.headers.entries()), "cache-control": `public, max-age=${CONTENT_NOT_FOUND_EDGE_TTL_S}` } as any,
+              });
+              ctx.waitUntil(caches.default.put(contentCacheKey, neg.clone()).catch(() => {}));
+            } catch {}
+            return stampServerTiming(nf, log.startedAt, "MISS", origin);
+          }
+          const objectSize = head.size;
+          const headEtag = (head as unknown as { etag?: unknown }).etag;
+          const etagHeader = typeof headEtag === "string" && headEtag ? (headEtag.startsWith('"') ? headEtag : `"${headEtag}"`) : null;
+          if (etagHeader && ifNoneMatch && (ifNoneMatch.trim() === "*" || ifNoneMatch.split(",").map((s) => s.trim()).includes(etagHeader))) {
+            return stampServerTiming(
+              new Response(null, {
+                status: 304,
+                headers: { etag: etagHeader, "cache-control": cacheable ? "public, max-age=86400, immutable" : `public, max-age=${UNVERSIONED_JSON_EDGE_TTL_MS / 1000}`, ...cors(origin), ...SECURITY_HEADERS } as any,
+              }),
+              log.startedAt, "MISS", origin,
+            );
+          }
+          const range = rangeHeader ? parseHttpRange(rangeHeader, objectSize) : null;
+          if (range === "unsatisfiable") {
+            return new Response("Range Not Satisfiable", {
+              status: 416,
+              headers: {
+                "content-range": `bytes */${objectSize}`,
+                "accept-ranges": "bytes",
+                ...(etagHeader ? { etag: etagHeader } : {}),
+                ...cors(origin),
+                ...SECURITY_HEADERS,
+                "cross-origin-resource-policy": "cross-origin",
+              } as any,
+            });
+          }
+          // Malformed/multi-range → full 200 below (one GET); satisfiable →
+          // one ranged GET. Either way a single R2 read, never two.
+          const bodyObj = range ? await env.CONTENT.get(r2Key, { range: { offset: range.start, length: range.end - range.start + 1 } }) : await env.CONTENT.get(r2Key);
+          if (!bodyObj) return json({ error: "Not found" }, 404, origin, log);
+          const rangeContentType =
+            ext === "json" ? "application/json" : ext === "md" ? "text/markdown; charset=utf-8"
+            : ext === "html" || ext === "htm" ? "text/html; charset=utf-8" : ext === "pdf" ? "application/pdf"
+            : ext === "svg" ? "image/svg+xml" : ext === "png" ? "image/png"
+            : ext === "jpg" || ext === "jpeg" ? "image/jpeg" : ext === "gif" ? "image/gif"
+            : ext === "webp" ? "image/webp" : ext === "avif" ? "image/avif"
+            : ext === "bmp" ? "image/bmp" : ext === "ico" ? "image/x-icon"
+            : ext === "mp3" || ext === "m4a" ? "audio/mpeg" : ext === "mp4" ? "video/mp4"
+            : ext === "webm" ? "video/webm" : ext === "m4v" ? "video/x-m4v" : ext === "mov" ? "video/quicktime"
+            : ext === "m3u8" ? "application/vnd.apple.mpegurl" : ext === "epub" ? "application/epub+zip"
+            : ext === "css" ? "text/css" : ext === "js" ? "application/javascript"
+            : "application/octet-stream";
+          const forceRangeDownload = ["html", "htm", "svg", "js", "mjs", "xml", "xhtml"].includes(ext);
+          const rangeHeaders: Record<string, string> = {
+            "content-type": rangeContentType,
+            "cache-control": cacheable
+              ? "public, max-age=86400, immutable"
+              : versionedJson
+                ? "public, max-age=31536000, immutable"
+                : isAnnouncements
+                  ? `public, max-age=${ANNOUNCEMENTS_EDGE_TTL_MS / 1000}`
+                  : `public, max-age=${UNVERSIONED_JSON_EDGE_TTL_MS / 1000}, s-maxage=${UNVERSIONED_JSON_EDGE_TTL_MS / 1000}, stale-while-revalidate=300`,
+            "accept-ranges": "bytes",
+            ...(etagHeader ? { etag: etagHeader } : {}),
+            ...(forceRangeDownload ? { "content-disposition": `attachment; filename="${contentPath.split("/").pop()?.replace(/[^\w.-]/g, "_") || "download"}"` } : {}),
+            ...(range
+              ? {
+                  "content-range": `bytes ${range.start}-${range.end}/${objectSize}`,
+                  "content-length": String(range.end - range.start + 1),
+                }
+              : {}),
+            ...cors(origin),
+            ...SECURITY_HEADERS,
+            "cross-origin-resource-policy": "cross-origin",
+          };
+          return stampServerTiming(new Response(bodyObj.body, { status: range ? 206 : 200, headers: rangeHeaders as any }), log.startedAt, "BYPASS");
         }
-        const rangedObj = range ? await env.CONTENT.get(r2Key, { range: { offset: range.start, length: range.end - range.start + 1 } }) : null;
-        if (range && !rangedObj) return json({ error: "Not found" }, 404, origin, log);
-        const bodyObj = rangedObj ?? obj;
+        const obj = await env.CONTENT.get(r2Key);
+        if (!obj) {
+          const nf = json({ error: "Not found" }, 404, origin, log);
+          try {
+            const neg = new Response(nf.body, {
+              status: 404,
+              headers: { ...Object.fromEntries(nf.headers.entries()), "cache-control": `public, max-age=${CONTENT_NOT_FOUND_EDGE_TTL_S}` } as any,
+            });
+            ctx.waitUntil(caches.default.put(contentCacheKey, neg.clone()).catch(() => {}));
+          } catch {}
+          return stampServerTiming(nf, log.startedAt, "MISS", origin);
+        }
+        const objEtag = (obj as unknown as { etag?: unknown }).etag;
+        const objEtagHeader = typeof objEtag === "string" && objEtag ? (objEtag.startsWith('"') ? objEtag : `"${objEtag}"`) : null;
+        if (objEtagHeader && ifNoneMatch && (ifNoneMatch.trim() === "*" || ifNoneMatch.split(",").map((s) => s.trim()).includes(objEtagHeader))) {
+          return stampServerTiming(
+            new Response(null, {
+              status: 304,
+              headers: { etag: objEtagHeader, "cache-control": cacheable ? "public, max-age=86400, immutable" : versionedJson ? "public, max-age=31536000, immutable" : `public, max-age=${UNVERSIONED_JSON_EDGE_TTL_MS / 1000}`, ...cors(origin), ...SECURITY_HEADERS } as any,
+            }),
+            log.startedAt, "MISS", origin,
+          );
+        }
+        // Non-range path only: Range requests returned above, so `range` is
+        // always null here and every response below is a cacheable full 200.
         const contentType =
           ext === "json" ? "application/json" : ext === "md" ? "text/markdown; charset=utf-8"
           : ext === "html" || ext === "htm" ? "text/html; charset=utf-8" : ext === "pdf" ? "application/pdf"
@@ -6677,42 +6793,37 @@ export default {
             ? "public, max-age=31536000, immutable"
             : isAnnouncements
               ? `public, max-age=${ANNOUNCEMENTS_EDGE_TTL_MS / 1000}`
-              : "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400";
+              : `public, max-age=${UNVERSIONED_JSON_EDGE_TTL_MS / 1000}, s-maxage=${UNVERSIONED_JSON_EDGE_TTL_MS / 1000}, stale-while-revalidate=300`;
         const contentHeaders: Record<string, string> = {
           "content-type": contentType,
           "cache-control": cacheControl,
           // Advertise seeking support on full responses so players issue
           // Range requests with confidence instead of downloading whole files.
           "accept-ranges": "bytes",
+          ...(objEtagHeader ? { etag: objEtagHeader } : {}),
           ...(forceDownload ? { "content-disposition": `attachment; filename="${contentPath.split("/").pop()?.replace(/[^\w.-]/g, "_") || "download"}"` } : {}),
-          ...(range
-            ? {
-                "content-range": `bytes ${range.start}-${range.end}/${objectSize}`,
-                "content-length": String(range.end - range.start + 1),
-              }
-            : {}),
           ...cors(origin),
           ...SECURITY_HEADERS,
           // Override CORP so the Pages site (different origin) can read this.
           "cross-origin-resource-policy": "cross-origin",
         };
-        const response = new Response(bodyObj.body, { status: range ? 206 : 200, headers: contentHeaders as any });
-        // Cache immutable assets and versioned pack files at the Cloudflare
-        // edge. Workers responses are NOT auto-cached from cache-control
-        // headers alone; without an explicit Cache API put, every pack fetch
-        // bills a Worker request + an R2 read, which can exhaust the
-        // free-tier 100k requests/day under classroom load.
-        // Partial (206) responses are never cached — see isRangeRequest above.
-        if (useEdgeCache && !range) {
-          const req = new Request(request.url, { method: "GET" });
+        const response = new Response(obj.body, { status: 200, headers: contentHeaders as any });
+        // Cache immutable assets, versioned pack files, announcements, and
+        // unversioned pack JSON (short TTL) at the Cloudflare edge. Workers
+        // responses are NOT auto-cached from cache-control headers alone;
+        // without an explicit Cache API put, every pack fetch bills a Worker
+        // request + an R2 read, which can exhaust the free-tier 100k
+        // requests/day under classroom load. Keyed on the NORMALIZED key
+        // above so query variance can't fragment the cache.
+        if (useEdgeCache) {
           // Edge-cache population is post-response work. Waiting here adds a
           // second network/storage operation to every cold asset request even
           // though the caller can already consume the R2 stream.
           // `.clone()` is taken synchronously, before the returned copy is
           // stamped, so the cached entry never carries a stale duration.
-          ctx.waitUntil(caches.default.put(req, response.clone()).catch(() => {}));
+          ctx.waitUntil(caches.default.put(contentCacheKey, response.clone()).catch(() => {}));
         }
-        return stampServerTiming(response, log.startedAt, useEdgeCache && !range ? "MISS" : "BYPASS");
+        return stampServerTiming(response, log.startedAt, "MISS");
       }
 
       // ── Public content version stamp (drives client manifest cache-busting) ──
@@ -6753,22 +6864,28 @@ export default {
       // ── Public content manifests (R2-backed) ──
       if (request.method === "GET" && url.pathname.startsWith("/v1/content-manifests/")) {
         // Same bucket as the content route: unversioned manifests (fresh boots
-        // whose version poll hasn't resolved yet — see manifestUrl()) are
-        // uncached R2 reads, so without this they are a billed-read amplifier.
+        // whose version poll hasn't resolved yet — see manifestUrl()) get a
+        // SHORT edge TTL instead of bypassing the cache, or an exam-start
+        // herd is N students × 5 categories of uncached R2 reads.
         // 240/min/IP is far above real study traffic; versioned hits dominate
         // and stay far below it.
         if (!rateLimit(ip, "content")) return json({ error: "Too many requests" }, 429, origin, log);
         const versioned = url.searchParams.has("v");
-        const cacheReq = new Request(request.url, { method: "GET" });
-        if (versioned) {
-          try {
-            const cached = await caches.default.match(cacheReq);
-            // Stamped like every other edge HIT: the client tells origin reads
-            // apart from cache reads, and ACAO is rebuilt for this request's
-            // origin instead of replaying the populating request's.
-            if (cached) return stampServerTiming(cached, log.startedAt, "HIT", origin);
-          } catch {}
-        }
+        // Normalized key: versioned keeps `?v=`, unversioned strips the query
+        // so junk `?x=` can't fragment the cache.
+        const manifestCacheKey = new Request(
+          versioned
+            ? `${url.origin}${url.pathname}?v=${encodeURIComponent(url.searchParams.get("v") ?? "")}`
+            : `${url.origin}${url.pathname}`,
+          { method: "GET" },
+        );
+        try {
+          const cached = await caches.default.match(manifestCacheKey);
+          // Stamped like every other edge HIT: the client tells origin reads
+          // apart from cache reads, and ACAO is rebuilt for this request's
+          // origin instead of replaying the populating request's.
+          if (cached) return stampServerTiming(cached, log.startedAt, "HIT", origin);
+        } catch {}
         let manifestPath = url.pathname.slice("/v1/content-manifests/".length).replace(/\/{2,}/g, "/");
         if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
         try { manifestPath = decodeURIComponent(manifestPath); } catch { return json({ error: "Not found" }, 404, origin, log); }
@@ -6778,24 +6895,45 @@ export default {
         if (manifestPath.includes("..") || manifestPath.includes("\\")) return json({ error: "Not found" }, 404, origin, log);
         const r2Key = `content-manifests/${manifestPath}`;
         const obj = await env.CONTENT.get(r2Key);
-        if (!obj) return json({ error: "Not found" }, 404, origin, log);
+        if (!obj) {
+          const nf = json({ error: "Not found" }, 404, origin, log);
+          try {
+            const neg = new Response(nf.body, {
+              status: 404,
+              headers: { ...Object.fromEntries(nf.headers.entries()), "cache-control": `public, max-age=${CONTENT_NOT_FOUND_EDGE_TTL_S}` } as any,
+            });
+            ctx.waitUntil(caches.default.put(manifestCacheKey, neg.clone()).catch(() => {}));
+          } catch {}
+          return stampServerTiming(nf, log.startedAt, "MISS", origin);
+        }
+        const objManifestEtag = (obj as unknown as { etag?: unknown }).etag;
+        const manifestEtagHeader = typeof objManifestEtag === "string" && objManifestEtag ? (objManifestEtag.startsWith('"') ? objManifestEtag : `"${objManifestEtag}"`) : null;
+        const manifestIfNoneMatch = request.headers.get("if-none-match");
+        if (manifestEtagHeader && manifestIfNoneMatch && (manifestIfNoneMatch.trim() === "*" || manifestIfNoneMatch.split(",").map((s) => s.trim()).includes(manifestEtagHeader))) {
+          return stampServerTiming(
+            new Response(null, {
+              status: 304,
+              headers: { etag: manifestEtagHeader, "cache-control": versioned ? "public, max-age=31536000, immutable" : `public, max-age=${MANIFEST_UNVERSIONED_EDGE_TTL_MS / 1000}`, ...cors(origin), ...SECURITY_HEADERS } as any,
+            }),
+            log.startedAt, "MISS", origin,
+          );
+        }
         const manifestHeaders: Record<string, string> = {
           "content-type": "application/json",
           "cache-control": versioned
             ? "public, max-age=31536000, immutable"
-            : "no-cache, no-store, must-revalidate",
+            : `public, max-age=${MANIFEST_UNVERSIONED_EDGE_TTL_MS / 1000}, s-maxage=${MANIFEST_UNVERSIONED_EDGE_TTL_MS / 1000}, stale-while-revalidate=60`,
+          ...(manifestEtagHeader ? { etag: manifestEtagHeader } : {}),
           ...cors(origin),
           ...SECURITY_HEADERS,
           "cross-origin-resource-policy": "cross-origin",
         };
         const response = new Response(obj.body, { status: 200, headers: manifestHeaders as any });
-        if (versioned) {
-          // Versioned manifests are immutable; populate the edge cache after
-          // returning the R2 response so cold loads do not pay cache-write
-          // latency on the critical path.
-          ctx.waitUntil(caches.default.put(cacheReq, response.clone()).catch(() => {}));
-        }
-        return response;
+        // Both versioned (immutable) and unversioned (short TTL) manifests
+        // populate the edge cache after returning the R2 response so cold
+        // loads do not pay cache-write latency on the critical path.
+        ctx.waitUntil(caches.default.put(manifestCacheKey, response.clone()).catch(() => {}));
+        return stampServerTiming(response, log.startedAt, "MISS", origin);
       }
 
       // ── Google OAuth ──
