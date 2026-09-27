@@ -302,25 +302,16 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
     admin: "bg-primary-soft text-primary border-primary/30",
   };
 
-
-
   return (
     <div className="space-y-6">
-      {/* Back button + title */}
+      {/* Identity row. The back link lives in the page frame's breadcrumb
+          trail now, so a second arrow here was two controls for one action. */}
       <div className="flex items-center gap-3">
-        <Button
-          variant="ghost"
-          size="icon"
-          onClick={() => { haptic("light"); router.push("/admin/users"); }}
-          aria-label={t("admin.userDetail.actions.viewInList")}
-        >
-          <ArrowLeft className="size-4" />
-        </Button>
-        <div>
-          <h2 className="text-lg font-semibold">{user.displayName}</h2>
-          <p className="text-sm text-muted-foreground">@{user.username}</p>
+        <div className="min-w-0">
+          <h2 className="text-lg font-semibold truncate">{user.displayName}</h2>
+          <p className="text-sm text-muted-foreground truncate">@{user.username}</p>
         </div>
-        <Badge className={cn("ms-auto", roles[user.role] ?? roles.student)}>
+        <Badge className={cn("ms-auto shrink-0", roles[user.role] ?? roles.student)}>
           {t(`admin.users.roles.${user.role}` as any)}
         </Badge>
       </div>

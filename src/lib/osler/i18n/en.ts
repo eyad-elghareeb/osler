@@ -1991,6 +1991,7 @@ export const en = {
     "admin.dashboard.analytics.viewAll": "View all",
 "admin.dashboard.analytics.load": "Load analytics",
 "admin.dashboard.analytics.loadHint": "Analytics data isn't fetched from the server until you ask for it — tap to load the last 24 hours of activity.",
+  "admin.dashboard.analytics.loadFailed": "Couldn't load analytics — usually a temporary server issue. Try again.",
     "admin.dashboard.quickActions": "Quick actions",
     "admin.dashboard.shortcut.content": "Browse, upload and edit packs",
     "admin.dashboard.shortcut.review": "Approve pending submissions",
@@ -3367,6 +3368,7 @@ export const en = {
     "admin.analytics.section.content.desc": "Synced study progress, pack completions, and learner adoption metrics.",
     "admin.analytics.section.qstats": "MCQ Answer Data",
     "admin.analytics.section.qstats.desc": "How much MCQ answer data has been collected across packs.",
+    "admin.analytics.section.rangeIndependent": "All-time — not affected by the range filter.",
     "admin.analytics.section.ai": "AI Adoption",
     "admin.analytics.section.ai.desc": "Gemini key coverage, saved models, and proxied AI usage — counts only, no key material.",
 

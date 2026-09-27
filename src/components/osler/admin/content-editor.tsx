@@ -814,9 +814,12 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
             setUnsavedBackOpen(true);
             return;
           }
-          router.back();
+          // Deep-linked edits (?id= from a ticket or search) may have no admin
+          // history to go back to — fall back to the studio.
+          if (typeof window !== "undefined" && window.history.length > 1) router.back();
+          else router.push("/admin/content");
         }}>
-          <ArrowLeft className="size-3.5" />
+          <ArrowLeft className="size-3.5 rtl-flip-x" />
         </Button>
         <div className="flex-1 min-w-0">
           <span className="font-semibold text-sm truncate">

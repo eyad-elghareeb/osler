@@ -98,10 +98,13 @@ export function AnalyticsDashboard() {
   const [range, setRange] = useState<AnalyticsRange>("24h");
   const [data, setData] = useState<AnalyticsState>(EMPTY_STATE);
   const [refreshing, setRefreshing] = useState(false);
-  // All sections start collapsed — expanding one fetches only its own data
-  // (per-section lazy loading), so a page visit costs zero telemetry reads
-  // until a section is actually opened.
-  const [openSections, setOpenSections] = useState<Set<SectionId>>(new Set());
+  // Sections fetch lazily on first expand, so a page visit costs only the
+  // telemetry it actually shows. "volume" and "cloudflare" start open: they
+  // hold the at-a-glance health numbers, and a page where every row is a
+  // closed disclosure reads as empty rather than as "collapsed on purpose".
+  const [openSections, setOpenSections] = useState<Set<SectionId>>(
+    () => new Set<SectionId>(["cloudflare", "volume"]),
+  );
   // Sections with a request in flight (drives per-panel skeletons).
   const [pending, setPending] = useState<Set<SectionId>>(new Set());
   // Sections that failed — their panels render data/empty states, not spinners.
@@ -117,7 +120,17 @@ export function AnalyticsDashboard() {
   const rangeRef = useRef(range);
   rangeRef.current = range;
 
+  // "Expand all" is only worth offering when something is still closed.
   const allExpanded = openSections.size === SECTIONS.length;
+
+  /**
+   * Static sections (Cloudflare quotas, content engagement, question stats)
+   * are fetched once and never refetched when the range filter changes —
+   * their data isn't time-windowed. Say so in the header instead of letting
+   * the range control look broken for those rows.
+   */
+  const rangeIndependent = (id: SectionId) =>
+    STATIC_SECTIONS.has(id) ? t("admin.analytics.section.rangeIndependent") : null;
 
   const toggleSection = useCallback((id: SectionId) => {
     setOpenSections((prev) => {
@@ -308,7 +321,7 @@ export function AnalyticsDashboard() {
         icon={Cloud}
         iconColor="var(--color-info)"
         title={t("admin.analytics.section.cloudflare")}
-        description={t("admin.analytics.section.cloudflare.desc")}
+        description={rangeIndependent("cloudflare")}
         badge={cfBadge}
         open={openSections.has("cloudflare")}
         onToggle={() => toggleSection("cloudflare")}
@@ -426,7 +439,7 @@ export function AnalyticsDashboard() {
         icon={BookOpen}
         iconColor="var(--color-chart-2)"
         title={t("admin.analytics.section.content")}
-        description={t("admin.analytics.section.content.desc")}
+        description={rangeIndependent("content")}
         badge={
           data.content ? (
             <Badge variant="outline" className="text-[11px] font-medium border bg-muted text-muted-foreground border-border">
@@ -449,7 +462,7 @@ export function AnalyticsDashboard() {
         icon={HelpCircle}
         iconColor="var(--color-chart-3)"
         title={t("admin.analytics.section.qstats")}
-        description={t("admin.analytics.section.qstats.desc")}
+        description={rangeIndependent("qstats")}
         badge={
           data.qstatsPacks ? (
             <Badge variant="outline" className="text-[11px] font-medium border bg-muted text-muted-foreground border-border">

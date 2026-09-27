@@ -35,6 +35,13 @@ function AdminUsersView() {
           title={t("admin.userDetail.title")}
           subtitle={t("admin.userDetail.subtitle")}
           inlineIcon={User}
+          // The detail view is a deep link (?id=), so it needs to say where
+          // it came from — otherwise the only way back is the browser's
+          // history, which a shared URL doesn't have.
+          breadcrumbs={[
+            { label: t("admin.nav.users"), href: "/admin/users" },
+            { label: t("admin.userDetail.title") },
+          ]}
         >
           <UserDetailView userId={id} />
         </AdminPageFrame>

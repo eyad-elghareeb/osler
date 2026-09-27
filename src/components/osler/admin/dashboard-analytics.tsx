@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Activity, AlertTriangle, ArrowRight, BarChart2, Eye, Server, Users } from "lucide-react";
+import { Activity, AlertTriangle, ArrowRight, BarChart2, Eye, RefreshCw, Server, Users } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import {
@@ -24,9 +24,9 @@ import {
  * DashboardAnalyticsPreview — compact 24h analytics digest for the admin
  * dashboard. Mirrors the series→color mapping of the full analytics page
  * (indexes into --chart-1..5) so a series means the same color on both
- * surfaces. Silently renders nothing when the analytics backend is
- * unavailable (e.g. 503 in local dev) — the dashboard keeps its other
- * sections.
+ * surfaces. When the analytics backend is unavailable (e.g. 503 in local
+ * dev) the card keeps its frame and explains itself with a retry, rather
+ * than disappearing and leaving a hole in the dashboard.
  */
 
 // Subset of the analytics page's five series — the three that matter at a
@@ -55,6 +55,7 @@ export function DashboardAnalyticsPreview() {
   const [overview, setOverview] = useState<AnalyticsOverview | null>(null);
   const [timeseries, setTimeseries] = useState<AnalyticsTimeseries | null>(null);
   const [failed, setFailed] = useState(false);
+  const [reloadSeq, setReloadSeq] = useState(0);
 
   useEffect(() => {
     if (!enabled) return;
@@ -67,7 +68,7 @@ export function DashboardAnalyticsPreview() {
       })
       .catch(() => { if (alive) setFailed(true); });
     return () => { alive = false; };
-  }, [enabled]);
+  }, [enabled, reloadSeq]);
 
   // Live ticker: refresh only the visitors-now number, never the curve.
   useEffect(() => {
@@ -85,7 +86,35 @@ export function DashboardAnalyticsPreview() {
     return () => { alive = false; clearInterval(id); };
   }, [enabled, failed]);
 
-  if (failed) return null;
+  // A failed fetch used to render nothing, so the card silently vanished and
+  // the dashboard looked like a shorter page. Keep the frame and say why, with
+  // a retry — an admin can't tell "no traffic" from "the request failed".
+  if (failed) {
+    return (
+      <ChartCard
+        title={
+          <span className="flex items-center gap-2">
+            <Activity className="size-4 text-primary" />
+            {t("admin.dashboard.analytics.title")}
+          </span>
+        }
+        subtitle={t("admin.dashboard.analytics.desc")}
+        actions={
+          <Button variant="ghost" size="sm" onClick={() => { haptic("selection"); setFailed(false); setOverview(null); setReloadSeq((n) => n + 1); }}>
+            <RefreshCw className="size-3.5 me-1.5" />
+            {t("common.refresh")}
+          </Button>
+        }
+      >
+        <div className="py-10 flex flex-col items-center gap-3 text-center">
+          <div className="size-12 rounded-full bg-destructive-soft flex items-center justify-center">
+            <AlertTriangle className="size-5 text-destructive" />
+          </div>
+          <p className="text-sm text-muted-foreground max-w-sm">{t("admin.dashboard.analytics.loadFailed")}</p>
+        </div>
+      </ChartCard>
+    );
+  }
 
   if (!enabled) {
     return (

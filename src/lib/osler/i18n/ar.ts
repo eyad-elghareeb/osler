@@ -1986,6 +1986,7 @@ export const ar = {
     "admin.dashboard.analytics.viewAll": "عرض الكل",
 "admin.dashboard.analytics.load": "تحميل التحليلات",
 "admin.dashboard.analytics.loadHint": "لا تُجلب بيانات التحليلات من الخادم إلا عند الطلب — انقر لتحميل نشاط آخر 24 ساعة.",
+  "admin.dashboard.analytics.loadFailed": "تعذّر تحميل التحليلات — غالبًا مشكلة مؤقتة في الخادم. حاول مجددًا.",
     "admin.dashboard.quickActions": "إجراءات سريعة",
     "admin.dashboard.shortcut.content": "تصفّح الحزم وارفعها وحرّرها",
     "admin.dashboard.shortcut.review": "اعتماد المساهمات المعلّقة",
@@ -3362,6 +3363,7 @@ export const ar = {
     "admin.analytics.section.content.desc": "التقدم الدراسي المتزامن وإنجاز الحزم ومعدلات تفاعل الطلاب.",
     "admin.analytics.section.qstats": "بيانات إجابات الأسئلة",
     "admin.analytics.section.qstats.desc": "حجم بيانات الإجابات المجمّعة عبر الحزم.",
+    "admin.analytics.section.rangeIndependent": "لكل الفترات — لا يتأثر بمرشّح المدى.",
     "admin.analytics.section.ai": "تبنّي الذكاء الاصطناعي",
     "admin.analytics.section.ai.desc": "تغطية مفاتيح Gemini والنماذج المحفوظة واستخدام الذكاء الاصطناعي — إحصاءات فقط.",
 
