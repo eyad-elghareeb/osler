@@ -92,7 +92,14 @@ const RATE_LIMIT_MAX: Record<string, number> = {
   "ip:global": 600,
   "content": 240,
   "admin": 600,
-  "sync": 30,
+  // Sync steady-state is one HEAD per reconcile plus occasional pushes — a
+  // per-IP bucket starves an exam hall behind one NAT (30/min shared by the
+  // whole room), while barely slowing a distributed attacker (per-isolate
+  // buckets). So sync is keyed BOTH ways: a generous per-USER budget for
+  // legitimate devices, plus a loose per-IP ceiling for abuse. See the
+  // GET/PUT /v1/sync handlers.
+  "sync_user": 60,
+  "sync_ip": 600,
   // Realtime sync pokes: one mint per (re)connect plus the upgrade itself.
   // Legit reconnects are rare (page reloads, network switches); 30/min per IP
   // still covers a classroom behind one NAT recovering from a Wi-Fi blip
@@ -792,7 +799,7 @@ const SECURITY_HEADERS: Record<string, string> = {
  * on every json() response with no per-route wiring. Do not "clean up" a call
  * site by dropping the logger: the response would silently lose both headers.
  */
-function json(body: unknown, status = 200, origin = "", options: { cacheControl?: string; csp?: string; requestId?: string; startedAt?: number } = {}): Response {
+function json(body: unknown, status = 200, origin = "", options: { cacheControl?: string; csp?: string; requestId?: string; startedAt?: number; retryAfterSec?: number } = {}): Response {
   const headers: Record<string, string> = {
     ...SECURITY_HEADERS,
     "content-type": "application/json; charset=utf-8",
@@ -801,6 +808,9 @@ function json(body: unknown, status = 200, origin = "", options: { cacheControl?
   };
   if (options.csp) headers["content-security-policy"] = options.csp;
   if (options.requestId) headers["x-request-id"] = options.requestId;
+  // Lets well-behaved clients back off with jitter instead of hammering a
+  // hot bucket for the rest of the window (exam-herd 429 storms).
+  if (options.retryAfterSec != null) headers["retry-after"] = String(Math.max(1, Math.floor(options.retryAfterSec)));
   return stampServerTiming(
     new Response(JSON.stringify(body), { status, headers }),
     options.startedAt,
@@ -871,6 +881,21 @@ function rateLimit(ip: string, bucket: string): boolean {
   if (!entry || entry.expiresAt < t) entry = { count: 0, expiresAt: t + RATE_LIMIT_WINDOW_MS };
   entry.count += 1;
   RATE_LIMIT_BUCKETS.set(bucketKey, entry);
+  if (RATE_LIMIT_BUCKETS.size > 2000) pruneRateLimitBuckets(t);
+  return entry.count <= (RATE_LIMIT_MAX[bucket] ?? 60);
+}
+
+/** Per-USER rate limit for authenticated routes. Same window/prune as
+ *  rateLimit, but keyed on the user id so a NAT-shared exam hall can't
+ *  starve itself: one student's burst never consumes another's budget.
+ *  The caller should still apply a loose per-IP check for abuse. */
+function rateLimitUser(userId: string, bucket: string): boolean {
+  const key = `user:${bucket}:${userId}`;
+  const t = now();
+  let entry = RATE_LIMIT_BUCKETS.get(key);
+  if (!entry || entry.expiresAt < t) entry = { count: 0, expiresAt: t + RATE_LIMIT_WINDOW_MS };
+  entry.count += 1;
+  RATE_LIMIT_BUCKETS.set(key, entry);
   if (RATE_LIMIT_BUCKETS.size > 2000) pruneRateLimitBuckets(t);
   return entry.count <= (RATE_LIMIT_MAX[bucket] ?? 60);
 }
@@ -6593,7 +6618,7 @@ export default {
         // Public but billed: every miss costs a Worker request + an R2 read.
         // 240/min/IP is far above real study traffic, while capping the
         // blast radius of cache-busting junk requests on the free tier.
-        if (!rateLimit(ip, "content")) return json({ error: "Too many requests" }, 429, origin, log);
+        if (!rateLimit(ip, "content")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         let contentPath = url.pathname.slice("/v1/content/".length).replace(/\/{2,}/g, "/");
         // Paths can carry percent-encoded characters (folder names with spaces,
         // e.g. "Cardiology AR" → "Cardiology%20AR"). Decode BEFORE validating so
@@ -6869,7 +6894,7 @@ export default {
         // herd is N students × 5 categories of uncached R2 reads.
         // 240/min/IP is far above real study traffic; versioned hits dominate
         // and stay far below it.
-        if (!rateLimit(ip, "content")) return json({ error: "Too many requests" }, 429, origin, log);
+        if (!rateLimit(ip, "content")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         const versioned = url.searchParams.has("v");
         // Normalized key: versioned keeps `?v=`, unversioned strips the query
         // so junk `?x=` can't fragment the cache.
@@ -7783,7 +7808,12 @@ export default {
 
       // ── Sync ──
       if (request.method === "GET" && url.pathname === "/v1/sync") {
-        if (!rateLimit(ip, "sync")) return json({ error: "Too many requests" }, 429, origin, log);
+        // Per-user budget first (one student's burst never eats the room's),
+        // loose per-IP ceiling second (abuse). Both 429s carry Retry-After so
+        // reconciling clients back off instead of re-hammering the window.
+        if (!rateLimitUser(session.user.id, "sync_user") || !rateLimit(ip, "sync_ip")) {
+          return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        }
         const syncShard = userSyncShard(session.user);
         const isHead = url.searchParams.get("head") === "true" || url.searchParams.get("head") === "1";
         if (isHead) {
@@ -7806,7 +7836,9 @@ export default {
         }, 200, origin, log);
       }
       if (request.method === "PUT" && url.pathname === "/v1/sync") {
-        if (!rateLimit(ip, "sync")) return json({ error: "Too many requests" }, 429, origin, log);
+        if (!rateLimitUser(session.user.id, "sync_user") || !rateLimit(ip, "sync_ip")) {
+          return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        }
         const syncShard = userSyncShard(session.user);
         await ensureShardSchema(env, "sync", syncShard);
         const body = await readJsonBody(request, MAX_GZIP_BODY_BYTES); const statements: any[] = []; const changedKinds: string[] = []; const response: Record<string, any> = {};
