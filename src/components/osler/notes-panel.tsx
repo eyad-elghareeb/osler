@@ -626,8 +626,9 @@ export function NotesPanel({
   /* ── Inner content (shared between sidebar and embedded variants) ── */
   const inner = (
     <div className="flex flex-col h-full bg-card text-foreground">
-      {/* Header */}
-      <div className="flex items-center gap-3 px-4 md:px-6 py-3 border-b border-border bg-card shrink-0">
+      {/* Header — px-4 matches the toolbar below so the icon/title
+          left edge lines up with the list controls (no md:px-6 step). */}
+      <div className="flex items-center gap-3 px-4 py-3 border-b border-border bg-card shrink-0">
         <div className="size-9 rounded-full bg-primary/15 text-primary flex items-center justify-center">
           <NotebookPen className="size-4" />
         </div>
@@ -1001,7 +1002,7 @@ function ListView({
             className="h-9 rounded-lg shrink-0"
             title={t("qbank.notes.new")}
           >
-            <Plus className="size-3.5 mr-1" />
+            <Plus className="size-3.5 me-1" />
             <span className="hidden sm:inline">{t("qbank.notes.new")}</span>
           </Button>
           <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">
