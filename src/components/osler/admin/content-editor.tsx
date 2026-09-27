@@ -75,9 +75,16 @@ import {
   BankEditor,
   MixedEditor,
 } from "@/components/osler/admin/editors/structured-editors";
-import { r2KeyToWorkerUrl } from "@/components/osler/admin/editors/image-upload";
+import { r2KeyToWorkerUrl, formatBytes } from "@/components/osler/admin/editors/image-upload";
+// Small shell (the heavy epubjs reader inside is dynamically imported), so a
+// static import keeps prop types exact without growing the initial bundle.
+import { ArtifactEditor, type ArtifactKind } from "@/components/osler/admin/editors/structured/artifact-editor";
 import {
   arrayBufferToDataUri,
+  dataUriApproxBytes,
+  dataUriToBytes,
+  hasPdfMagic,
+  hasZipMagic,
   isEpubDataUri,
   EPUB_MIME,
   PDF_MIME,
@@ -89,9 +96,12 @@ function isBinaryArtifactKey(key: string): boolean {
   return lower.endsWith(".pdf") || lower.endsWith(".epub");
 }
 
-function binaryMimeForKey(key: string): string {
-  return key.toLowerCase().endsWith(".pdf") ? PDF_MIME : EPUB_MIME;
-}
+/** Draft bodies larger than this never materialize for preview — the one-time
+ *  base64 decode alone would freeze the tab. Metadata stays editable. */
+const DRAFT_PREVIEW_MAX_BYTES = 40_000_000;
+
+/** Explicit Replace uploads larger than this are refused before reading. */
+const ARTIFACT_REPLACE_MAX_BYTES = 100 * 1024 * 1024;
 
 const STATUS_COLOR: Record<string, string> = {
   draft: "text-muted-foreground",
@@ -147,6 +157,21 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
   const [showValidation, setShowValidation] = React.useState(false);
   const [mode, setMode] = React.useState<EditorMode>("form");
   const [artifactContentType, setArtifactContentType] = React.useState<"md" | "pdf" | "html" | "epub">("md");
+  /**
+   * Binary artifact mode (EPUB/PDF): the archive bytes are NEVER held in
+   * editor state. The reader streams from `previewUrl` (a parent-owned blob
+   * URL, revoked on navigation/replace), metadata edits persist only the
+   * sidecar, and Replace uploads straight to storage. This is what keeps a
+   * 100MB book from freezing the tab on open.
+   */
+  const [binaryArtifact, setBinaryArtifact] = React.useState<ArtifactKind | null>(null);
+  const [previewUrl, setPreviewUrl] = React.useState<string | null>(null);
+  const [previewSize, setPreviewSize] = React.useState<number | null>(null);
+  const [previewLoading, setPreviewLoading] = React.useState(false);
+  const [previewTooLarge, setPreviewTooLarge] = React.useState(false);
+  const [previewFailed, setPreviewFailed] = React.useState(false);
+  const [replacing, setReplacing] = React.useState(false);
+  const previewUrlRef = React.useRef<string | null>(null);
   const [adopting, setAdopting] = React.useState(false);
   /**
    * Article sidecar metadata (library .md only). Lives OUTSIDE the markdown
@@ -254,10 +279,52 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
     }
   }
 
+  // ── Binary artifact preview (EPUB/PDF) ───────────────────────────────
+  // The archive bytes are NEVER held in editor state — the reader streams
+  // from a parent-owned blob URL that is revoked on navigation/replace.
+
+  /** Drop the current preview blob URL, if any. */
+  function clearPreview() {
+    if (previewUrlRef.current) {
+      URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = null;
+    }
+    setPreviewUrl(null);
+    setPreviewSize(null);
+    setPreviewTooLarge(false);
+    setPreviewFailed(false);
+  }
+
+  /** Adopt a preview blob (takes ownership of its URL lifecycle). */
+  function adoptPreviewBlob(blob: Blob) {
+    clearPreview();
+    previewUrlRef.current = URL.createObjectURL(blob);
+    setPreviewUrl(previewUrlRef.current);
+    setPreviewSize(blob.size);
+  }
+
+  /** Fetch an R2 key's bytes as a Blob (staging via admin, public via worker). */
+  async function fetchKeyBlob(r2Key: string): Promise<Blob> {
+    if (r2Key.startsWith("content-staging/")) return adminApi.getR2Binary(r2Key);
+    const url = r2KeyToWorkerUrl(r2Key);
+    if (!url) throw new Error("Cloud not configured");
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`${res.status}`);
+    return res.blob();
+  }
+
+  // Revoke the preview URL on unmount (navigation re-runs the load effect,
+  // which clears it via clearPreview below).
+  React.useEffect(() => () => {
+    if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+  }, []);
+
   // ── Load body ──
   React.useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    setBinaryArtifact(null);
+    clearPreview();
     (async () => {
       try {
         if (isRawMode && rawR2Key) {
@@ -281,28 +348,32 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
               if (!cancelled && text) setArticleMeta(JSON.parse(text));
             } catch {}
           };
-          // Binary artifacts (EPUB/PDF) must be fetched as bytes and staged
-          // as data URIs — `res.text()` UTF-8-decodes the archive into
-          // mojibake, and saving that back silently corrupts the book.
-          const loadBinaryBody = async (): Promise<string> => {
-            const mime = binaryMimeForKey(rawR2Key);
-            if (rawR2Key.startsWith("content-staging/")) {
-              const blob = await adminApi.getR2Binary(rawR2Key);
-              return arrayBufferToDataUri(await blob.arrayBuffer(), mime);
-            }
-            const binUrl = r2KeyToWorkerUrl(rawR2Key);
-            if (!binUrl) throw new Error("Cloud not configured");
-            const binRes = await fetch(binUrl);
-            if (!binRes.ok) throw new Error(`${binRes.status}`);
-            return arrayBufferToDataUri(await binRes.arrayBuffer(), mime);
-          };
+          // Binary artifacts (EPUB/PDF) enter artifact mode — the archive is
+          // never read into editor state (`res.text()` would UTF-8-decode it
+          // into mojibake, and base64 staging would freeze the tab). EPUBs
+          // preview from a blob URL like the client reader; PDFs show a
+          // placeholder. Only the sidecar metadata is editable.
           if (isBinaryArtifactKey(rawR2Key)) {
-            const dataUri = await loadBinaryBody();
-            if (cancelled) return;
-            bodyRef.current = dataUri;
-            setBody(dataUri);
-            inferModeFromBody(dataUri, parsedRef.current, rawR2Key);
+            const kind: ArtifactKind = rawR2Key.toLowerCase().endsWith(".pdf") ? "pdf" : "epub";
+            setBinaryArtifact(kind);
+            setArtifactContentType(kind);
+            setMode("form");
+            bodyRef.current = "";
+            setBody("");
             await loadSidecar();
+            if (cancelled) return;
+            if (kind === "epub") {
+              setPreviewLoading(true);
+              try {
+                const blob = await fetchKeyBlob(rawR2Key);
+                if (cancelled) return;
+                adoptPreviewBlob(blob);
+              } catch {
+                if (!cancelled) setPreviewFailed(true);
+              } finally {
+                if (!cancelled) setPreviewLoading(false);
+              }
+            }
             return;
           }
           if (rawR2Key.startsWith("content-staging/")) {
@@ -337,6 +408,64 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
           if (cancelled) return;
           setObj(c);
           const text = c.body ?? "{}";
+          // Managed binary artifacts (EPUB/PDF drafts store the archive as a
+          // data URI) enter artifact mode: the string is never retained in
+          // editor state — only the sidecar is editable.
+          if (c.content_type === "library" && text.startsWith("data:")) {
+            const kind: ArtifactKind = text.startsWith("data:application/pdf") ? "pdf" : "epub";
+            setBinaryArtifact(kind);
+            setArtifactContentType(kind);
+            setMode("form");
+            bodyRef.current = "";
+            setBody("");
+            try {
+              let sideText: string | null = null;
+              try {
+                sideText = await (await adminApi.getAssetBlob(id, "assets/meta.json")).text();
+              } catch {}
+              if (!sideText && c.published_r2_key) {
+                const pubUrl = r2KeyToWorkerUrl(sidecarKeyForR2Key(c.published_r2_key));
+                if (pubUrl) {
+                  const res = await fetch(pubUrl);
+                  if (res.ok) sideText = await res.text();
+                }
+              }
+              if (!cancelled && sideText) setArticleMeta(JSON.parse(sideText));
+            } catch {}
+            if (cancelled) return;
+            if (kind === "epub") {
+              // One-time draft decode for books with no published copy. The
+              // string is dropped as soon as the blob URL exists, and books
+              // past the cap skip preview entirely (metadata stays editable).
+              const decodeDraft = () => {
+                if (dataUriApproxBytes(text) > DRAFT_PREVIEW_MAX_BYTES) {
+                  setPreviewTooLarge(true);
+                  return;
+                }
+                const raw = dataUriToBytes(text);
+                if (raw) adoptPreviewBlob(new Blob([raw as unknown as BlobPart], { type: EPUB_MIME }));
+                else setPreviewFailed(true);
+              };
+              setPreviewLoading(true);
+              try {
+                // The published copy previews as a blob (no base64 at all).
+                if (c.published_r2_key) {
+                  try {
+                    const blob = await fetchKeyBlob(c.published_r2_key);
+                    if (cancelled) return;
+                    adoptPreviewBlob(blob);
+                  } catch {
+                    if (!cancelled) decodeDraft();
+                  }
+                } else {
+                  decodeDraft();
+                }
+              } finally {
+                if (!cancelled) setPreviewLoading(false);
+              }
+            }
+            return;
+          }
           bodyRef.current = text;
           setBody(text);
           if (c.content_type !== "library") computeParse(text);
@@ -457,9 +586,10 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
     if (!canEdit || !obj || !id) return;
     if (savingRef.current) return; // a manual save is in flight and writes the latest body
     if (!dirty) return;            // nothing unsaved — a manual save already persisted it
-    // Defense in depth: a debounce scheduled before a binary upload landed
-    // must not POST megabytes of base64.
-    if (bodyRef.current.startsWith("data:")) return;
+    // Binary artifacts persist metadata only, on explicit Save (or the
+    // metadata-only autosave below) — a body POST here would push an empty
+    // sentinel over the stored archive.
+    if (binaryArtifact || bodyRef.current.startsWith("data:")) return;
     flushFormBody();
     try {
       await adminApi.saveDraft(id, bodyRef.current);
@@ -468,6 +598,16 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
     } catch {}
   }
 
+  /** Metadata-only autosave for binary artifacts (tiny sidecar JSON — safe). */
+  async function autoSaveMetadata() {
+    if (!canEdit || !binaryArtifact) return;
+    if (savingRef.current) return;
+    if (!dirty) return;
+    try {
+      await persistArticleMeta();
+      setLastSavedAt(Date.now());
+    } catch {}
+  }
   /**
    * Persist the sidecar metadata alongside the body. Raw mode writes the
    * `.meta.json` next to the article file; managed mode writes the draft
@@ -497,6 +637,22 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
     if (!canEdit) return;
     haptic("light");
     if (debounceRef.current) { clearTimeout(debounceRef.current); debounceRef.current = null; }
+    // Binary artifacts persist the sidecar only — there is no body in editor
+    // state, and POSTing the empty sentinel would wipe the stored archive.
+    if (binaryArtifact) {
+      setSaving(true);
+      try {
+        await persistArticleMeta();
+        setDirty(false);
+        setLastSavedAt(Date.now());
+        toast({ title: t("admin.content.saved") });
+      } catch {
+        toast({ title: t("admin.toast.saveFailed"), variant: "destructive" });
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
     setSaving(true);
     savingRef.current = true;
     flushFormBody();
@@ -588,9 +744,11 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
       // Route to the managed editor. `adopt` reads the last-saved body from
       // R2, so push any unsaved edits into the (new or existing) managed
       // draft — otherwise they'd be lost on re-adopt of an already-managed
-      // file, or stale after a fresh adopt.
+      // file, or stale after a fresh adopt. Binary artifacts hold no body in
+      // editor state, so there is nothing to push (and the empty sentinel
+      // must never be written over the stored archive).
       flushFormBody();
-      if (dirty) await adminApi.saveDraft(res.id, bodyRef.current).catch(() => {});
+      if (dirty && !binaryArtifact) await adminApi.saveDraft(res.id, bodyRef.current).catch(() => {});
       router.replace(`/admin/content?id=${encodeURIComponent(res.id)}`);
     } catch (err: any) {
       toast({ title: t("admin.toast.adoptFailed", { error: String(err?.message ?? err) }), variant: "destructive" });
@@ -603,8 +761,12 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
     if (!id || !canEdit) return;
     haptic("light");
     flushFormBody();
-    await adminApi.saveDraft(id, bodyRef.current).catch(() => {});
-    await persistArticleMeta();
+    // Binary artifacts hold no body — persist the sidecar only.
+    if (binaryArtifact) await persistArticleMeta();
+    else {
+      await adminApi.saveDraft(id, bodyRef.current).catch(() => {});
+      await persistArticleMeta();
+    }
     try {
       const res = await adminApi.submitForReview(id);
       setObj((o) => (o ? { ...o, status: res.status as any } : o));
@@ -620,8 +782,13 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
     if (!id || !canEdit) return;
     haptic("light");
     flushFormBody();
-    await adminApi.saveDraft(id, bodyRef.current).catch(() => {});
-    await persistArticleMeta();
+    // Binary artifacts hold no body — persist the sidecar only, then publish
+    // the stored draft as-is.
+    if (binaryArtifact) await persistArticleMeta();
+    else {
+      await adminApi.saveDraft(id, bodyRef.current).catch(() => {});
+      await persistArticleMeta();
+    }
     try {
       const res = await adminApi.publishDirect(id, targetPath ? { targetPath } : {});
       // Mirror the sidecar next to the freshly published article so the
@@ -645,16 +812,61 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
     }
   }
 
+  /** Persist a replacement archive straight to storage (never editor state). */
+  async function replaceArtifact(file: File) {
+    const kind = binaryArtifact;
+    if (!kind || !canEdit || replacing) return;
+    haptic("light");
+    if (file.size > ARTIFACT_REPLACE_MAX_BYTES) {
+      haptic("error");
+      toast({
+        title: t("admin.content.editor.artifactTooLarge", { size: formatBytes(ARTIFACT_REPLACE_MAX_BYTES) }),
+        variant: "destructive",
+      });
+      return;
+    }
+    setReplacing(true);
+    try {
+      // Single ArrayBuffer read + chunked base64 — the btoa-spread form
+      // throws a RangeError past ~100k arguments on real-world books.
+      const buf = await file.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      const valid = kind === "pdf" ? hasPdfMagic(bytes) : hasZipMagic(bytes);
+      if (!valid) throw new Error("bad-magic");
+      const dataUri = arrayBufferToDataUri(buf, kind === "pdf" ? PDF_MIME : EPUB_MIME);
+      if (isRawMode && rawR2Key) {
+        await adminApi.uploadFile(rawR2Key, dataUri);
+      } else if (id) {
+        await adminApi.saveDraft(id, dataUri);
+      } else {
+        throw new Error("Nothing to save");
+      }
+      // Refresh the reader from the same bytes — no second read, no state.
+      if (kind === "epub") {
+        adoptPreviewBlob(new Blob([buf], { type: EPUB_MIME }));
+      } else {
+        setPreviewSize(file.size);
+      }
+      setDirty(false);
+      haptic("success");
+      toast({ title: t("admin.content.editor.artifactLoaded", { name: file.name }) });
+    } catch {
+      haptic("error");
+      toast({ title: t("admin.content.editor.artifactInvalid", { kind: kind.toUpperCase() }), variant: "destructive" });
+    } finally {
+      setReplacing(false);
+    }
+  }
+
   async function runValidation() {
     if (!obj && !isRawMode) return;
     flushFormBody();
     setValidating(true);
     setShowValidation(true);
     try {
-      // Binary artifacts (EPUB/PDF data URIs) have no JSON/markdown shape to
-      // validate — and POSTing megabytes of base64 to the validator just to
-      // hear "not JSON" would stall the UI. Report them valid locally.
-      if (bodyRef.current.startsWith("data:")) {
+      // Binary artifacts hold no validatable body — only the sidecar is
+      // editable, and it needs no schema check. Report valid locally.
+      if (binaryArtifact || bodyRef.current.startsWith("data:")) {
         setValidationErrors([]);
         toast({ title: t("admin.content.valid") });
         return;
@@ -741,6 +953,19 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
 
   function handleFormChange(next: any) {
     if (isReadOnly) return;
+    // Binary artifacts emit sidecar-only updates ({ body: "", meta }) — the
+    // body sentinel must never reach handleBodyChange, or Save would push it
+    // over the stored archive.
+    if (binaryArtifact) {
+      if (typeof next === "object" && next !== null && "meta" in next) setArticleMeta(next.meta ?? null);
+      setDirty(true);
+      if (validationErrors !== null) setValidationErrors(null);
+      if (settings.autoSaveDrafts) {
+        if (debounceRef.current) clearTimeout(debounceRef.current);
+        debounceRef.current = setTimeout(() => void autoSaveMetadata(), 2500);
+      }
+      return;
+    }
     if (isLibrary) {
       // next can be a string (legacy) or { body, contentType, meta? } —
       // `meta` carries the sidecar metadata for markdown articles.
@@ -872,10 +1097,13 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
               icons below sm so the toolbar fits a phone. */}
           {isRawMode && (
             <>
+              {/* No body to validate in artifact mode — only the sidecar. */}
+              {!binaryArtifact && (
               <Button variant="outline" size="xs" onClick={runValidation} disabled={validating} title={t("admin.content.editor.validate")}>
                 {validating ? <Loader2 className="size-3 sm:me-1 animate-spin" /> : <ShieldCheck className="size-3 sm:me-1" />}
                 <span className="hidden sm:inline">{t("admin.content.editor.validate")}</span>
               </Button>
+              )}
               {canEdit && <Button variant="outline" size="xs" onClick={saveDraft} disabled={saving || !dirty}>
                 {saving ? <Loader2 className="size-3 sm:me-1 animate-spin" /> : <Save className="size-3 sm:me-1" />}
                 <span className="hidden sm:inline">{t("admin.content.saveDraft")}</span>
@@ -891,10 +1119,13 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
           {/* Managed mode: full workflow buttons */}
           {!isRawMode && !isPending && (
             <>
+              {/* No body to validate in artifact mode — only the sidecar. */}
+              {!binaryArtifact && (
               <Button variant="outline" size="xs" onClick={runValidation} disabled={validating} title={t("admin.content.editor.validate")}>
                 {validating ? <Loader2 className="size-3 sm:me-1 animate-spin" /> : <ShieldCheck className="size-3 sm:me-1" />}
                 <span className="hidden sm:inline">{t("admin.content.editor.validate")}</span>
               </Button>
+              )}
               {canEdit && <Button variant="outline" size="xs" onClick={saveDraft} disabled={saving} title={t("admin.content.saveDraft")}>
                 {saving ? <Loader2 className="size-3 sm:me-1 animate-spin" /> : <Save className="size-3 sm:me-1" />}
                 <span className="hidden sm:inline">{t("admin.content.saveDraft")}</span>
@@ -1081,7 +1312,7 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
               </div>
               <div className="min-w-0">
                 <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.editor.rawSize")}</dt>
-                <dd className="mt-0.5 font-mono">{body.length.toLocaleString()} chars</dd>
+                <dd className="mt-0.5 font-mono">{binaryArtifact ? (previewSize != null ? formatBytes(previewSize) : "—") : `${body.length.toLocaleString()} chars`}</dd>
               </div>
             </>
           )}
@@ -1175,7 +1406,7 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
             <div className="font-semibold uppercase tracking-wider text-muted-foreground mb-1">
               {t("admin.content.editor.rawSize")}
             </div>
-            <span className="font-mono text-xs">{body.length.toLocaleString()} chars</span>
+            <span className="font-mono text-xs">{binaryArtifact ? (previewSize != null ? formatBytes(previewSize) : "—") : `${body.length.toLocaleString()} chars`}</span>
           </div>
           {capabilities.manageContent && (
             <div className="border-t border-border pt-3 mt-2">
@@ -1198,7 +1429,26 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
               "flex-1",
               isLibrary ? "min-h-0 p-3 sm:p-4 flex flex-col overflow-hidden" : "overflow-y-auto osler-scroll-y p-3 sm:p-4"
             )}>
-              {isLibrary ? (
+              {binaryArtifact ? (
+                <ArtifactEditor
+                  kind={binaryArtifact}
+                  previewUrl={previewUrl}
+                  previewLoading={previewLoading}
+                  previewTooLarge={previewTooLarge}
+                  previewFailed={previewFailed}
+                  previewKey={isRawMode ? `admin-artifact:${rawR2Key}` : `admin-artifact:${id}`}
+                  title={
+                    isRawMode
+                      ? (rawR2Key ?? "").split("/").pop() ?? t("admin.content.untitled")
+                      : (obj?.title ?? t("admin.content.untitled"))
+                  }
+                  meta={articleMeta}
+                  onChange={handleFormChange}
+                  onReplace={replaceArtifact}
+                  replacing={replacing}
+                  readOnly={isReadOnly}
+                />
+              ) : isLibrary ? (
                 <LibraryArticleEditor
                   value={body}
                   onChange={handleFormChange}

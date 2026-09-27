@@ -2457,6 +2457,13 @@ export const ar = {
     "admin.content.editor.epubWords": "{n} كلمة",
     "admin.content.editor.epubUseMeta": "استخدام بيانات الكتاب",
     "admin.content.editor.epubMetaApplied": "تم تطبيق بيانات الكتاب — راجع واحفظ",
+    "admin.content.editor.replacePdf": "استبدال PDF",
+    "admin.content.editor.artifactNote":
+      "يبقى ملف الكتاب في التخزين — لا يُحمَّل في المحرر أبدًا. تصفحه أدناه كقارئ؛ «استبدال» يبدّل الملف و«حفظ» يخزن البيانات الوصفية.",
+    "admin.content.editor.artifactLoaded": "تم تحميل {name}",
+    "admin.content.editor.artifactInvalid": "ملف {kind} غير صالح",
+    "admin.content.editor.artifactTooLarge": "الملف كبير جدًا — الحد الأقصى {size}",
+    "admin.content.editor.artifactTooLargePreview": "كبير جدًا للمعاينة — تحرير البيانات فقط",
 
     // Content browser
     "admin.content.tab.cloud": "العناصر السحابية",

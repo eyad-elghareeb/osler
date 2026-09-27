@@ -3,7 +3,7 @@
 import * as React from "react";
 import dynamic from "next/dynamic";
 import { motion } from "framer-motion";
-import { ChevronUp, ChevronDown, ChevronRight, ChevronsDown, ChevronsUp, Plus, Trash2, ImagePlus, GripVertical, Upload, Eye, Loader2, Copy, CopyPlus, ClipboardPaste, MoreHorizontal, X } from "lucide-react";
+import { ChevronUp, ChevronDown, ChevronRight, ChevronsDown, ChevronsUp, Plus, Trash2, ImagePlus, GripVertical, Upload, Eye, Loader2, Copy, CopyPlus, ClipboardPaste, MoreHorizontal, X, Tags } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
@@ -17,6 +17,7 @@ import { useToast } from "@/hooks/use-toast";
 import { ImageLightbox } from "@/components/osler/admin/image-lightbox";
 import { uploadImageForEditor, resolveImageForPreview, isImageFile, formatBytes } from "@/components/osler/admin/editors/image-upload";
 import { BlocksPanel } from "@/components/osler/admin/editors/blocks-panel";
+import { AnimatedDisclosure } from "@/components/osler/ui-primitives";
 import { reidItem, useItemClipboard, freshId, type ItemKind } from "@/components/osler/admin/editors/item-clipboard";
 
 
@@ -985,6 +986,147 @@ export function TagListField({
         )}
       </div>
     </Field>
+  );
+}
+
+// ── Article sidecar metadata ─────────────────────────────────────────────
+// Library article metadata lives OUTSIDE the body — persisted as
+// `<article>.meta.json` (raw / published) or the object's `assets/meta.json`
+// draft asset (managed). Both the markdown editor and the binary artifact
+// editor share this form; only the body surface differs.
+
+export interface ArticleMetaDraft {
+  title: string;
+  specialty: string;
+  system: string;
+  readTimeMin: string;
+  tags: string[];
+  lang: "en" | "ar";
+}
+
+export const EMPTY_META_DRAFT: ArticleMetaDraft = {
+  title: "",
+  specialty: "",
+  system: "",
+  readTimeMin: "",
+  tags: [],
+  lang: "en",
+};
+
+export function metaDraftFrom(fields: Record<string, unknown>, sidecar: Record<string, unknown> | null | undefined): ArticleMetaDraft {
+  const pick = (key: string) => String(sidecar?.[key] ?? fields[key] ?? "").trim();
+  const rt = sidecar?.readTimeMin ?? fields.readTimeMin;
+  return {
+    title: pick("title"),
+    specialty: pick("specialty"),
+    system: pick("system"),
+    readTimeMin: Number.isFinite(Number(rt)) && Number(rt) > 0 ? String(Number(rt)) : "",
+    tags: Array.isArray(sidecar?.tags)
+      ? (sidecar!.tags as unknown[]).map(String)
+      : Array.isArray(fields.tags)
+        ? (fields.tags as unknown[]).map(String)
+        : [],
+    lang: pick("lang") === "ar" ? "ar" : "en",
+  };
+}
+
+/** Strip empty fields so the sidecar only carries what the admin set. */
+export function cleanMetaDraft(m: ArticleMetaDraft): Record<string, unknown> {
+  const out: Record<string, unknown> = { lang: m.lang };
+  if (m.title.trim()) out.title = m.title.trim();
+  if (m.specialty.trim()) out.specialty = m.specialty.trim();
+  if (m.system.trim()) out.system = m.system.trim();
+  const rt = Number(m.readTimeMin);
+  if (Number.isFinite(rt) && rt > 0) out.readTimeMin = Math.round(rt);
+  if (m.tags.length > 0) out.tags = m.tags;
+  return out;
+}
+
+export function ArticleMetaForm({
+  draft,
+  onPatch,
+  readOnly,
+  defaultOpen,
+}: {
+  draft: ArticleMetaDraft;
+  onPatch: (patch: Partial<ArticleMetaDraft>) => void;
+  readOnly?: boolean;
+  defaultOpen?: boolean;
+}) {
+  const { t } = useI18n();
+  return (
+    <AnimatedDisclosure icon={Tags} label={t("admin.content.editor.metaTitle")} defaultOpen={defaultOpen}>
+      <p className="text-[11px] text-muted-foreground leading-relaxed">
+        {t("admin.content.editor.metaHint")}
+      </p>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-3 gap-y-2.5">
+        <Field label={t("admin.content.editor.metaTitleField")}>
+          <Input
+            value={draft.title}
+            onChange={(e) => onPatch({ title: e.target.value })}
+            readOnly={readOnly}
+            className="h-8 text-sm bg-background"
+          />
+        </Field>
+        <Field label={t("admin.content.editor.metaSpecialty")}>
+          <Input
+            value={draft.specialty}
+            onChange={(e) => onPatch({ specialty: e.target.value })}
+            readOnly={readOnly}
+            className="h-8 text-sm bg-background"
+          />
+        </Field>
+        <Field label={t("admin.content.editor.metaSystem")}>
+          <Input
+            value={draft.system}
+            onChange={(e) => onPatch({ system: e.target.value })}
+            readOnly={readOnly}
+            className="h-8 text-sm bg-background"
+          />
+        </Field>
+        <Field label={t("admin.content.editor.metaReadTime")}>
+          <Input
+            type="number"
+            min={1}
+            value={draft.readTimeMin}
+            onChange={(e) => onPatch({ readTimeMin: e.target.value })}
+            readOnly={readOnly}
+            className="h-8 text-sm bg-background tabular-nums"
+          />
+        </Field>
+        <Field label={t("admin.content.language")}>
+          <div className="flex items-center gap-1.5 h-8">
+            {(["en", "ar"] as const).map((lg) => (
+              <button
+                key={lg}
+                type="button"
+                disabled={readOnly}
+                onClick={() => {
+                  haptic("selection");
+                  onPatch({ lang: lg });
+                }}
+                className={cn(
+                  "px-3 h-8 rounded-lg text-xs font-medium transition-colors border",
+                  draft.lang === lg
+                    ? "bg-primary/10 text-primary border-primary/30"
+                    : "text-muted-foreground border-border hover:text-foreground hover:bg-muted/60",
+                  lg === "ar" && "font-[var(--font-cairo)]",
+                )}
+              >
+                {lg === "en" ? "English" : "العربية"}
+              </button>
+            ))}
+          </div>
+        </Field>
+        <TagListField
+          label={t("admin.content.editor.metaTags")}
+          tags={draft.tags}
+          onChange={(tags) => onPatch({ tags })}
+          readOnly={readOnly}
+          placeholder={t("admin.content.editor.metaTagPlaceholder")}
+        />
+      </div>
+    </AnimatedDisclosure>
   );
 }
 

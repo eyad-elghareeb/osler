@@ -2461,6 +2461,13 @@ export const en = {
     "admin.content.editor.epubWords": "{n} words",
     "admin.content.editor.epubUseMeta": "Use book metadata",
     "admin.content.editor.epubMetaApplied": "Book metadata applied — review and save",
+    "admin.content.editor.replacePdf": "Replace PDF",
+    "admin.content.editor.artifactNote":
+      "The book file stays in storage — it is never loaded into the editor. Browse it below like a reader; Replace swaps the file and Save stores the metadata.",
+    "admin.content.editor.artifactLoaded": "Loaded {name}",
+    "admin.content.editor.artifactInvalid": "Not a valid {kind} file",
+    "admin.content.editor.artifactTooLarge": "File too large — max {size}",
+    "admin.content.editor.artifactTooLargePreview": "Too large to preview — metadata editing only",
 
     // Content browser
     "admin.content.tab.cloud": "Cloud Objects",
