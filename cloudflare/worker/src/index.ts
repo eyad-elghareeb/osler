@@ -5116,22 +5116,42 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
     const page = Math.max(1, Number(url.searchParams.get("page") || 1));
     const action = (url.searchParams.get("action") || "").trim();
+    // Actor/target search + date range. `q` matches actor username, actor
+    // display name, target id, and action via LIKE; `from`/`to` are ms-epoch
+    // bounds on created_at (same unit the audit writer stores).
+    const q = (url.searchParams.get("q") || "").trim().slice(0, 100);
+    const fromRaw = Number(url.searchParams.get("from") || 0);
+    const toRaw = Number(url.searchParams.get("to") || 0);
+    const from = Number.isFinite(fromRaw) && fromRaw > 0 ? Math.floor(fromRaw) : 0;
+    const to = Number.isFinite(toRaw) && toRaw > 0 ? Math.floor(toRaw) : 0;
     // Page size is client-selectable (Admin Settings → Behavior). Defaults to
     // the previous hardcoded 50 so existing links are unchanged.
     const limit = clampPageSize(url.searchParams.get("limit"), 50);
     const offset = (page - 1) * limit;
-    let rows: any, total: any;
+    const conds: string[] = [];
+    const args: (string | number)[] = [];
     if (action) {
-      [rows, total] = await Promise.all([
-        env.DB.prepare("SELECT a.*, u.username as actor_username, u.display_name as actor_display_name FROM admin_audit a LEFT JOIN users u ON u.id = a.actor_id WHERE a.action = ? ORDER BY a.created_at DESC LIMIT ? OFFSET ?").bind(action, limit, offset).all(),
-        env.DB.prepare("SELECT COUNT(*) as n FROM admin_audit WHERE action = ?").bind(action).first(),
-      ]);
-    } else {
-      [rows, total] = await Promise.all([
-        env.DB.prepare("SELECT a.*, u.username as actor_username, u.display_name as actor_display_name FROM admin_audit a LEFT JOIN users u ON u.id = a.actor_id ORDER BY a.created_at DESC LIMIT ? OFFSET ?").bind(limit, offset).all(),
-        env.DB.prepare("SELECT COUNT(*) as n FROM admin_audit").first(),
-      ]);
+      conds.push("a.action = ?");
+      args.push(action);
     }
+    if (q) {
+      const like = `%${escapeLike(q)}%`;
+      conds.push("(u.username LIKE ? ESCAPE '\\' OR u.display_name LIKE ? ESCAPE '\\' OR a.target_id LIKE ? ESCAPE '\\' OR a.action LIKE ? ESCAPE '\\')");
+      args.push(like, like, like, like);
+    }
+    if (from > 0) {
+      conds.push("a.created_at >= ?");
+      args.push(from);
+    }
+    if (to > 0) {
+      conds.push("a.created_at <= ?");
+      args.push(to);
+    }
+    const where = conds.length > 0 ? `WHERE ${conds.join(" AND ")}` : "";
+    const [rows, total] = await Promise.all([
+      env.DB.prepare(`SELECT a.*, u.username as actor_username, u.display_name as actor_display_name FROM admin_audit a LEFT JOIN users u ON u.id = a.actor_id ${where} ORDER BY a.created_at DESC LIMIT ? OFFSET ?`).bind(...args, limit, offset).all(),
+      env.DB.prepare(`SELECT COUNT(*) as n FROM admin_audit a LEFT JOIN users u ON u.id = a.actor_id ${where}`).bind(...args).first(),
+    ]);
     return json({ items: (rows.results || []).map((r: any) => ({ id: r.id, actorId: r.actor_id, actorUsername: r.actor_username ?? null, actorDisplayName: r.actor_display_name ?? null, action: r.action, targetId: r.target_id ?? null, detail: r.detail ? JSON.parse(r.detail) : null, createdAt: r.created_at })), total: (total as any)?.n ?? 0, page, limit }, 200, origin, log);
   }
 

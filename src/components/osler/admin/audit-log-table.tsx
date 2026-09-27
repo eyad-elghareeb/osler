@@ -1,11 +1,14 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { ScrollText } from "lucide-react";
+import { Download, ScrollText, Search, X } from "lucide-react";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
 import { adminApi, type AdminAuditEntry } from "@/components/osler/admin/admin-api";
 import { AdminTable } from "@/components/osler/admin/admin-table";
@@ -58,7 +61,12 @@ export function AuditLogTable() {
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [action, setAction] = useState<string>("all");
+  const [query, setQuery] = useState("");
+  const [appliedQuery, setAppliedQuery] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
   const [loading, setLoading] = useState(true);
+  const [exporting, setExporting] = useState(false);
   // Page size is an admin preference; the Worker clamps it server-side too.
   // Changing it on a later page would strand the view, so jump back to 1.
   // Guard a hand-edited localStorage value (0/negative/NaN) like users-table.
@@ -68,19 +76,86 @@ export function AuditLogTable() {
 
   const load = useCallback(() => {
     setLoading(true);
-    adminApi.auditLog(page, action === "all" ? undefined : action, pageSize)
+    const filters: { q?: string; from?: number; to?: number } = {};
+    if (appliedQuery.trim()) filters.q = appliedQuery.trim();
+    // <input type="date"> yields YYYY-MM-DD — expand to full-day ms bounds.
+    if (from) {
+      const ms = Date.parse(`${from}T00:00:00`);
+      if (Number.isFinite(ms)) filters.from = ms;
+    }
+    if (to) {
+      const ms = Date.parse(`${to}T23:59:59.999`);
+      if (Number.isFinite(ms)) filters.to = ms;
+    }
+    adminApi.auditLog(page, action === "all" ? undefined : action, pageSize, filters)
       .then((r) => { setEntries(r.items); setTotal(r.total); })
       .catch(() => toast({ title: t("admin.toast.failedLoadAuditLog"), variant: "destructive" }))
       .finally(() => setLoading(false));
-  }, [page, action, pageSize]);
+  }, [page, action, appliedQuery, from, to, pageSize]);
 
   useEffect(() => { load(); }, [load]);
 
+  const resetPage = useCallback(() => setPage(1), []);
+
+  const exportCsv = useCallback(async () => {
+    if (exporting) return;
+    haptic("light");
+    setExporting(true);
+    try {
+      const filters: { q?: string; from?: number; to?: number } = {};
+      if (appliedQuery.trim()) filters.q = appliedQuery.trim();
+      if (from) {
+        const ms = Date.parse(`${from}T00:00:00`);
+        if (Number.isFinite(ms)) filters.from = ms;
+      }
+      if (to) {
+        const ms = Date.parse(`${to}T23:59:59.999`);
+        if (Number.isFinite(ms)) filters.to = ms;
+      }
+      // Walk every page under the current filters (capped) so the CSV
+      // matches the filtered table, not just the visible page.
+      const rows: AdminAuditEntry[] = [];
+      const per = 100;
+      let p = 1;
+      for (;;) {
+        const r = await adminApi.auditLog(p, action === "all" ? undefined : action, per, filters);
+        rows.push(...r.items);
+        if (rows.length >= r.total || r.items.length === 0 || rows.length >= 2000) break;
+        p += 1;
+      }
+      const esc = (v: unknown) => `"${String(v ?? "").replaceAll('"', '""')}"`;
+      const lines = ["when,actor,action,target,detail"];
+      for (const e of rows) {
+        lines.push(
+          [
+            new Date(e.createdAt).toISOString(),
+            e.actorUsername ?? e.actorDisplayName ?? "",
+            e.action,
+            e.targetId ?? "",
+            e.detail ? JSON.stringify(e.detail) : "",
+          ].map(esc).join(","),
+        );
+      }
+      const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `osler-audit-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast({ title: t("admin.audit.exported", { n: String(rows.length) }) });
+    } catch {
+      toast({ title: t("admin.toast.failedLoadAuditLog"), variant: "destructive" });
+    } finally {
+      setExporting(false);
+    }
+  }, [exporting, appliedQuery, from, to, action, toast, t]);
+
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <Select value={action} onValueChange={(v) => { setAction(v); setPage(1); }}>
-          <SelectTrigger id="audit-filter" className="w-full sm:w-56">
+      <div className="flex flex-wrap items-center gap-2">
+        <Select value={action} onValueChange={(v) => { setAction(v); resetPage(); }}>
+          <SelectTrigger id="audit-filter" className="w-full sm:w-48">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -91,7 +166,69 @@ export function AuditLogTable() {
             ))}
           </SelectContent>
         </Select>
-        <span className="text-sm text-muted-foreground whitespace-nowrap">
+        <form
+          className="flex items-center gap-1.5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            haptic("selection");
+            setAppliedQuery(query);
+            resetPage();
+          }}
+        >
+          <div className="relative">
+            <Search className="absolute start-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+            <Input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={t("admin.audit.searchPlaceholder")}
+              aria-label={t("admin.audit.searchPlaceholder")}
+              className="w-48 sm:w-56 ps-8 pe-7 h-9"
+            />
+            {query && (
+              <button
+                type="button"
+                onClick={() => {
+                  setQuery("");
+                  setAppliedQuery("");
+                  resetPage();
+                }}
+                className="absolute end-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                aria-label={t("common.close")}
+              >
+                <X className="size-3.5" />
+              </button>
+            )}
+          </div>
+        </form>
+        <Input
+          type="date"
+          value={from}
+          max={to || undefined}
+          onChange={(e) => { setFrom(e.target.value); resetPage(); }}
+          aria-label={t("admin.audit.from")}
+          title={t("admin.audit.from")}
+          className="w-auto h-9"
+        />
+        <Input
+          type="date"
+          value={to}
+          min={from || undefined}
+          onChange={(e) => { setTo(e.target.value); resetPage(); }}
+          aria-label={t("admin.audit.to")}
+          title={t("admin.audit.to")}
+          className="w-auto h-9"
+        />
+        <Button
+          size="sm"
+          variant="outline"
+          className="h-9"
+          disabled={exporting || total === 0}
+          onClick={() => void exportCsv()}
+        >
+          <Download className="me-1.5 size-3.5" />
+          {t("admin.audit.export")}
+        </Button>
+        <span className="text-sm text-muted-foreground whitespace-nowrap ms-auto">
           {t("admin.audit.total", { n: String(total) })}
         </span>
       </div>
@@ -150,7 +287,19 @@ export function AuditLogTable() {
             label: t("admin.audit.col.detail"),
             hideOnMobile: true,
             render: (entry) =>
-              entry.detail ? (
+              entry.detail && typeof entry.detail === "object" ? (
+                <div
+                  className="max-w-[14rem] space-y-0.5 text-xs"
+                  title={JSON.stringify(entry.detail)}
+                >
+                  {Object.entries(entry.detail as Record<string, unknown>).slice(0, 3).map(([k, v]) => (
+                    <div key={k} className="flex gap-1.5 min-w-0">
+                      <span className="text-muted-foreground shrink-0 font-mono">{k}:</span>
+                      <span className="truncate font-mono">{String(v ?? "—")}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : entry.detail ? (
                 <code className="block max-w-[12rem] overflow-x-auto rounded bg-muted/60 px-2 py-1 font-mono text-xs">
                   {JSON.stringify(entry.detail)}
                 </code>

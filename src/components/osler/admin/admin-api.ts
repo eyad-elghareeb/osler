@@ -357,9 +357,17 @@ export const adminApi = {
   // Stats (admin only)
   stats:           ()                            => req<AdminStats>("/v1/admin/stats"),
 
-  // Audit log (admin only)
-  auditLog:        (page: number, action?: string, limit?: number) =>
-                                                  req<AdminAuditPage>(`/v1/admin/audit?page=${page}${limit ? `&limit=${limit}` : ""}${action ? `&action=${encodeURIComponent(action)}` : ""}`),
+  // Audit log (admin only). `q` matches actor username/display name,
+  // target id, and action; `from`/`to` are ms-epoch bounds on created_at.
+  auditLog:        (page: number, action?: string, limit?: number, filters?: { q?: string; from?: number; to?: number }) => {
+                                                    const params = new URLSearchParams({ page: String(page) });
+                                                    if (limit) params.set("limit", String(limit));
+                                                    if (action) params.set("action", action);
+                                                    if (filters?.q) params.set("q", filters.q);
+                                                    if (filters?.from) params.set("from", String(filters.from));
+                                                    if (filters?.to) params.set("to", String(filters.to));
+                                                    return req<AdminAuditPage>(`/v1/admin/audit?${params.toString()}`);
+                                                  },
 
   // User management (admin only)
   users:           (page: number, q: string, f: AdminUsersFilter = {}, limit?: number) => req<AdminUsersPage>(buildUsersQuery(page, q, f, limit)),
