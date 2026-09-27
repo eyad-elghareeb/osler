@@ -10,7 +10,7 @@ import { ContentCacheButton } from "@/components/osler/content-cache-button";
 import { haptic } from "@/lib/osler/native";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { NavigationStack } from "@/components/osler/navigation-stack";
-import { EmptyState, ComingSoonState, HubSkeleton, MetricBar } from "@/components/osler/ui-primitives";
+import { EmptyState, ComingSoonState, SkeletonCard, MetricBar } from "@/components/osler/ui-primitives";
 import { PackEntry, ENGINE_ICONS, countQuestions, setLastFolderUid } from "./shared";
 import { routeFor } from "@/lib/osler/navigation";
 import { ctxLinkAttrs } from "@/lib/osler/deep-link";
@@ -161,8 +161,10 @@ export const PackCard = React.memo(function PackCard({
         </p>
       )}
 
-      {/* Footer: completion bar or start prompt */}
-      <div className="flex items-center justify-between gap-3">
+      {/* Footer: completion bar or start prompt. min-h reserves the taller
+          progress branch so hydrating progress post-paint never grows the
+          card (storage rehydration lands after first paint). */}
+      <div className="flex items-center justify-between gap-3 min-h-7">
         {packProgress.attempted > 0 ? (
           <div className="flex-1 min-w-0">
             <div className="flex items-center justify-between text-xs mb-1">
@@ -306,8 +308,18 @@ export function ContentTab({
   );
 
   if (!data) {
+    // Skeleton mirrors the decks grid below exactly — same container, same
+    // grid, no header/stat rows (the hub header lives in home-view and the
+    // decks view has no stats). A generic HubSkeleton here used to paint a
+    // header + stat row that vanished on load, shifting the whole grid.
     return (
-      <HubSkeleton statCount={3} cardCount={6} />
+      <div className="max-w-5xl mx-auto px-4 md:px-6 lg:px-8 py-6 md:py-8">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {Array.from({ length: 6 }).map((_, i) => (
+            <SkeletonCard key={i} lines={2} />
+          ))}
+        </div>
+      </div>
     );
   }
 
@@ -385,8 +397,9 @@ export function ContentTab({
                   </p>
 
                   {/* Footer: progress bar when started, or "Start" prompt.
-                      Matches PackCard's footer exactly. */}
-                  <div className="flex items-center justify-between gap-3">
+                      Matches PackCard's footer exactly, including its
+                      reserved min-h so progress hydration never shifts it. */}
+                  <div className="flex items-center justify-between gap-3 min-h-7">
                     {fs.attempted > 0 ? (
                       <div className="flex-1 min-w-0">
                         <div className="flex items-center justify-between text-xs mb-1">
@@ -511,7 +524,7 @@ export function ContentTab({
                         </span>
                       )}
                     </p>
-                    <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center justify-between gap-3 min-h-7">
                       {cfs.attempted > 0 ? (
                         <div className="flex-1 min-w-0">
                           <div className="flex items-center justify-between text-xs mb-1">

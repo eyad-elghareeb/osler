@@ -160,6 +160,7 @@ export function ContentImageFigure({
 }) {
   const { openLightbox } = useLightbox();
   const [loadError, setLoadError] = React.useState(false);
+  const [loaded, setLoaded] = React.useState(false);
   const src = resolveContentAsset(img.src, category, path);
 
   return (
@@ -170,18 +171,24 @@ export function ContentImageFigure({
           <span className="text-[11px] opacity-70 mt-0.5">{img.alt || "Image could not be loaded"}</span>
         </div>
       ) : (
-        <img
-          src={src}
-          alt={img.alt ?? ""}
-          loading="lazy"
-          decoding="async"
-          onError={() => setLoadError(true)}
-          onClick={(e) => {
-            e.stopPropagation();
-            openLightbox(src, img.alt ?? "");
-          }}
-          className={cn(className, "cursor-zoom-in")}
-        />
+        // Reserved min-h until decode: without it the stem/choices below
+        // jump when a late image pops in (no width/height metadata ships
+        // with pack images, so aspect-ratio reservation isn't possible).
+        <div className={cn(!loaded && "min-h-24 grid place-items-center rounded-lg bg-muted/30")}>
+          <img
+            src={src}
+            alt={img.alt ?? ""}
+            loading="lazy"
+            decoding="async"
+            onLoad={() => setLoaded(true)}
+            onError={() => setLoadError(true)}
+            onClick={(e) => {
+              e.stopPropagation();
+              openLightbox(src, img.alt ?? "");
+            }}
+            className={cn(className, "cursor-zoom-in")}
+          />
+        </div>
       )}
       {img.caption && (
         <figcaption className="text-center text-xs text-muted-foreground mt-1.5">
