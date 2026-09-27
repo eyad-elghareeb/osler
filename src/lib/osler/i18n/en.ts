@@ -3049,6 +3049,8 @@ export const en = {
     "admin.studio.myWorkAwaiting": "Waiting on a reviewer.",
     "admin.studio.myWorkNoReason": "Returned without a note — ask a reviewer what to change.",
     "admin.studio.myWorkOverflow": "+{count} more — use the status filter in the toolbar.",
+    "admin.studio.myWorkDecided": "Recently approved",
+    "admin.studio.myWorkApproved": "Approved — live for students.",
     "admin.studio.untitled": "Untitled",
     "admin.studio.studentPath": "Student path",
     "admin.studio.studentPathDraft": "Not published yet",

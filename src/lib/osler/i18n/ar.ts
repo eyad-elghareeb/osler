@@ -3044,6 +3044,8 @@ export const ar = {
     "admin.studio.myWorkAwaiting": "بانتظار مراجعة أحد المراجعين.",
     "admin.studio.myWorkNoReason": "أُعيدت دون ملاحظة — اسأل المراجع عمّا يجب تغييره.",
     "admin.studio.myWorkOverflow": "+{count} أخرى — استخدم مرشّح الحالة في شريط الأدوات.",
+    "admin.studio.myWorkDecided": "عُتمدت مؤخرًا",
+    "admin.studio.myWorkApproved": "اعتُمدت — متاحة للطلاب.",
     "admin.studio.untitled": "بلا عنوان",
     "admin.studio.studentPath": "مسار الطالب",
     "admin.studio.studentPathDraft": "لم يُنشر بعد",

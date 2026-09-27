@@ -24,7 +24,7 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
-import { AlertCircle, ChevronRight, Clock, Inbox, Send } from "lucide-react";
+import { AlertCircle, CheckCircle2, ChevronRight, Clock, Inbox, Send } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
@@ -72,9 +72,25 @@ export function MyWorkPanel({
 
   const rejected = pending.filter((o) => o.status === "rejected");
   const awaiting = pending.filter((o) => o.status === "pending");
-  // Hide entirely when there is nothing to do. A panel that renders "all
-  // clear" every day trains people to stop reading it.
-  if (pending.length === 0) return null;
+
+  // Recently published own work — without this, an author whose
+  // submissions all shipped sees the panel vanish with no confirmation
+  // anything ever landed. Read-only verdict visibility for content_admins
+  // who never see the Review queue. (Approving publishes directly, so
+  // "published" is the approved state.)
+  const decided = React.useMemo(
+    () =>
+      mine
+        .filter((o) => o.status === "published")
+        .slice()
+        .sort((a, b) => (b.updated_at ?? 0) - (a.updated_at ?? 0))
+        .slice(0, 3),
+    [mine],
+  );
+
+  // Hide entirely when there is nothing to do and nothing recently decided.
+  // A panel that renders "all clear" every day trains people to stop reading it.
+  if (pending.length === 0 && decided.length === 0) return null;
 
   const shown = pending.slice(0, MAX_ROWS);
   const overflow = pending.length - shown.length;
@@ -88,7 +104,11 @@ export function MyWorkPanel({
       aria-label={t("admin.studio.myWork")}
       className={cn(
         "mx-3 mb-2.5 shrink-0 rounded-xl border bg-card sm:mx-4",
-        rejected.length > 0 ? "border-destructive/30" : "border-warning/30",
+        rejected.length > 0
+          ? "border-destructive/30"
+          : pending.length > 0
+            ? "border-warning/30"
+            : "border-success/30",
       )}
     >
       <button
@@ -103,10 +123,20 @@ export function MyWorkPanel({
         <span
           className={cn(
             "flex size-7 shrink-0 items-center justify-center rounded-lg",
-            rejected.length > 0 ? "bg-destructive-soft text-destructive" : "bg-warning-soft text-warning",
+            rejected.length > 0
+              ? "bg-destructive-soft text-destructive"
+              : pending.length > 0
+                ? "bg-warning-soft text-warning"
+                : "bg-success-soft text-success",
           )}
         >
-          {rejected.length > 0 ? <AlertCircle className="size-4" /> : <Clock className="size-4" />}
+          {rejected.length > 0 ? (
+            <AlertCircle className="size-4" />
+          ) : pending.length > 0 ? (
+            <Clock className="size-4" />
+          ) : (
+            <CheckCircle2 className="size-4" />
+          )}
         </span>
         <span className="min-w-0 flex-1">
           <span className="block text-sm font-semibold">{t("admin.studio.myWork")}</span>
@@ -118,6 +148,11 @@ export function MyWorkPanel({
             )}
             {rejected.length > 0 && awaiting.length > 0 && " · "}
             {awaiting.length > 0 && t("admin.studio.myWorkPending", { count: String(awaiting.length) })}
+            {pending.length === 0 && decided.length > 0 && (
+              <span className="text-success">
+                {t("admin.studio.myWorkDecided")}
+              </span>
+            )}
           </span>
         </span>
         <motion.span
@@ -191,6 +226,44 @@ export function MyWorkPanel({
               {overflow > 0 && (
                 <li className="px-4 py-2.5 text-xs text-muted-foreground">
                   {t("admin.studio.myWorkOverflow", { count: String(overflow) })}
+                </li>
+              )}
+              {decided.length > 0 && (
+                <li className="border-t border-border bg-success-soft/40">
+                  <p className="px-4 pt-2.5 text-[11px] font-semibold uppercase tracking-wider text-success">
+                    {t("admin.studio.myWorkDecided")}
+                  </p>
+                  <ul>
+                    {decided.map((o) => (
+                      <li key={o.id}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            haptic("light");
+                            router.push(`/admin/content?id=${encodeURIComponent(o.id)}`);
+                          }}
+                          className="group flex w-full items-start gap-3 px-4 py-2.5 text-start transition-colors hover:bg-muted/40"
+                        >
+                          <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md bg-success-soft text-success">
+                            <CheckCircle2 className="size-3.5" />
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="flex flex-wrap items-baseline gap-x-2">
+                              <span className="truncate text-sm font-medium group-hover:text-primary">
+                                {o.title || t("admin.studio.untitled")}
+                              </span>
+                              <span className="text-[11px] text-muted-foreground">
+                                {categoryLabel(o, t)}
+                              </span>
+                            </span>
+                            <span className="mt-0.5 block text-xs text-muted-foreground">
+                              {t("admin.studio.myWorkApproved")}
+                            </span>
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
                 </li>
               )}
             </ul>
