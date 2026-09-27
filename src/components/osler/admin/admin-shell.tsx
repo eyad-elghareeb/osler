@@ -21,6 +21,7 @@ import {
   Home,
   BarChart3,
   Mail,
+  Search,
 } from "lucide-react";
 import { AdminAccessDenied } from "./admin-route-guard";
 import {
@@ -48,6 +49,7 @@ import {
   useAdminSettings,
 } from "@/components/osler/admin/admin-settings-context";
 import { adminApi, type AdminIdentity } from "@/components/osler/admin/admin-api";
+import { AdminCommandPalette } from "@/components/osler/admin/admin-command-palette";
 
 interface AdminShellProps {
   children: React.ReactNode;
@@ -92,6 +94,7 @@ function AdminShellInner({ children }: AdminShellProps) {
   const [pendingCount, setPendingCount] = React.useState(0);
   const [openTicketCount, setOpenTicketCount] = React.useState(0);
   const [mobileNavOpen, setMobileNavOpen] = React.useState(false);
+  const [paletteOpen, setPaletteOpen] = React.useState(false);
 
   // Load (or reload) the admin identity from the saved cloud session. Sets
   // the identity whenever /v1/admin/me succeeds — even for roles without
@@ -208,11 +211,25 @@ function AdminShellInner({ children }: AdminShellProps) {
   const isCAdmin = identity?.user.role === "content_admin";
   const canAccess = isAdmin || isCAdmin;
 
-  // The MCP OAuth consent page is a decision point, not admin work: it
-  // renders bare — no sidebar, header, or badges — just the authorization
-  // card (or the sign-in prompt when logged out). Providers stay mounted so
-  // the page keeps its identity context and theme.
+  // Global admin search — Ctrl/⌘K jumps to any section or user. The
+  // studio's own Ctrl+K (ContentSearchModal) keeps working inside Content;
+  // this one is shell-level so Tickets/Users/Audit are reachable from
+  // anywhere. Skipped on the bare OAuth consent route.
   const isAuthorizeRoute = (pathname ?? "").replace(/\/$/, "") === "/admin/mcp-authorize";
+  React.useEffect(() => {
+    if (isAuthorizeRoute) return;
+    const cb = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && (e.key === "k" || e.key === "K")) {
+        const target = e.target as HTMLElement | null;
+        if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) return;
+        e.preventDefault();
+        haptic("selection");
+        setPaletteOpen((o) => !o);
+      }
+    };
+    window.addEventListener("keydown", cb);
+    return () => window.removeEventListener("keydown", cb);
+  }, [isAuthorizeRoute]);
 
   // ── Render: loading
   if (loading) {
@@ -339,6 +356,22 @@ function AdminShellInner({ children }: AdminShellProps) {
 
           {/* Spacer */}
           <div className="flex-1" />
+
+          {/* Global admin search */}
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            onClick={() => {
+              haptic("selection");
+              setPaletteOpen(true);
+            }}
+            aria-label={t("admin.search.title")}
+            title={t("admin.search.title")}
+            className="shrink-0 hover:bg-muted/60 hover:text-foreground"
+          >
+            <Search className="size-4" />
+          </Button>
 
           {/* Back to app */}
           <Button
@@ -501,6 +534,8 @@ function AdminShellInner({ children }: AdminShellProps) {
           </AdminProvider>
         </main>
       </div>
+
+      <AdminCommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} isAdmin={isAdmin} />
     </div>
   );
 }

@@ -1,12 +1,26 @@
 "use client";
 
-import type { LucideIcon } from "lucide-react";
+import * as React from "react";
+import Link from "next/link";
+import { ChevronRight } from "lucide-react";
 import { PageHeader } from "@/components/osler/ui-primitives";
+import { haptic } from "@/lib/osler/native";
+import { cn } from "@/lib/utils";
+import type { LucideIcon } from "lucide-react";
+
+export interface AdminBreadcrumb {
+  label: string;
+  href?: string;
+}
 
 interface AdminPageFrameProps {
   title: string;
   subtitle?: string;
   inlineIcon?: LucideIcon;
+  /** Breadcrumb trail above the header — last item is the current page. */
+  breadcrumbs?: AdminBreadcrumb[];
+  /** Right-aligned header actions (buttons, badges). */
+  actions?: React.ReactNode;
   children: React.ReactNode;
 }
 
@@ -14,16 +28,46 @@ export function AdminPageFrame({
   title,
   subtitle,
   inlineIcon,
+  breadcrumbs,
+  actions,
   children,
 }: AdminPageFrameProps) {
   return (
     <div className="osler-page">
       <div className="osler-page__inner--wide">
+        {breadcrumbs && breadcrumbs.length > 0 && (
+          <nav aria-label="Breadcrumb" className="mb-2">
+            <ol className="flex items-center gap-1 text-xs text-muted-foreground flex-wrap">
+              {breadcrumbs.map((crumb, i) => {
+                const last = i === breadcrumbs.length - 1;
+                return (
+                  <li key={i} className="flex items-center gap-1 min-w-0">
+                    {i > 0 && <ChevronRight className="size-3 shrink-0 rtl-flip-x" />}
+                    {crumb.href && !last ? (
+                      <Link
+                        href={crumb.href}
+                        onClick={() => haptic("selection")}
+                        className="hover:text-foreground transition-colors truncate"
+                      >
+                        {crumb.label}
+                      </Link>
+                    ) : (
+                      <span className={cn("truncate", last && "text-foreground font-medium")} aria-current={last ? "page" : undefined}>
+                        {crumb.label}
+                      </span>
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+          </nav>
+        )}
         <PageHeader
           inline={!!inlineIcon}
           inlineIcon={inlineIcon}
           title={title}
           subtitle={subtitle}
+          actions={actions}
         />
         {children}
       </div>
