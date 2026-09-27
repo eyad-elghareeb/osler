@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Mail, Send, RefreshCw, CheckCircle2, XCircle, AlertTriangle, Clock } from "lucide-react";
+import { Mail, Send, RefreshCw, CheckCircle2, XCircle, AlertTriangle, ChevronLeft, ChevronRight, Clock } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { LoadingState, EmptyState, StatTile } from "@/components/osler/ui-primitives";
 import { Button } from "@/components/ui/button";
@@ -27,6 +27,9 @@ export function EmailAdmin() {
   // Explicit test recipient (e.g. a mail-tester.com diagnostic address).
   // Blank falls back to the acting admin's own address server-side.
   const [testTo, setTestTo] = useState("");
+  // Delivery-log pagination (client-side — the overview payload is one call).
+  const [logPageIdx, setLogPageIdx] = useState(0);
+  const LOG_PAGE_SIZE = 25;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -39,6 +42,9 @@ export function EmailAdmin() {
       setLoading(false);
     }
   }, []);
+
+  // A fresh payload can shrink the log out from under the current page.
+  useEffect(() => { setLogPageIdx(0); }, [data]);
 
   useEffect(() => {
     void load();
@@ -85,6 +91,9 @@ export function EmailAdmin() {
       />
     );
   }
+
+  const logTotalPages = Math.max(1, Math.ceil(data.log.length / LOG_PAGE_SIZE));
+  const logPage = data.log.slice(logPageIdx * LOG_PAGE_SIZE, (logPageIdx + 1) * LOG_PAGE_SIZE);
 
   const modeLabel =
     data.provider.mode === "binding"
@@ -189,40 +198,72 @@ export function EmailAdmin() {
         {data.log.length === 0 ? (
           <p className="text-sm text-muted-foreground py-8 text-center">{t("admin.email.logEmpty")}</p>
         ) : (
-          <div className="overflow-x-auto rounded-lg border border-border">
-            <table className="osler-table w-full text-xs">
-              <thead>
-                <tr>
-                  <th className="font-medium">{t("admin.email.col.when")}</th>
-                  <th className="font-medium">{t("admin.email.col.to")}</th>
-                  <th className="font-medium">{t("admin.email.col.subject")}</th>
-                  <th className="font-medium">{t("admin.email.col.provider")}</th>
-                  <th className="font-medium">{t("admin.email.col.status")}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.log.map((entry, i) => (
-                  <tr key={`${entry.createdAt}-${i}`} className="hover:bg-muted/30">
-                    <td className="text-muted-foreground whitespace-nowrap">{fmtTime(entry.createdAt)}</td>
-                    <td className="font-mono text-[11px] max-w-[220px] truncate">{entry.to}</td>
-                    <td className="max-w-[240px] truncate">{entry.subject}</td>
-                    <td className="font-mono text-[11px] text-muted-foreground">{entry.provider}</td>
-                    <td>
-                      {entry.status === "sent" ? (
-                        <span className="inline-flex items-center gap-1 text-success">
-                          <CheckCircle2 className="size-3.5" /> {t("admin.email.status.sent")}
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 text-destructive" title={entry.error ?? undefined}>
-                          <XCircle className="size-3.5" /> {t("admin.email.status.failed")}
-                        </span>
-                      )}
-                    </td>
+          <>
+            {/* The log is the one unbounded list in admin — a year of sends
+                rendered every row at once. Page it client-side; the newest
+                entries are the ones an admin opens this page for. */}
+            <div className="overflow-x-auto rounded-lg border border-border">
+              <table className="osler-table w-full text-xs">
+                <thead>
+                  <tr>
+                    <th className="font-medium">{t("admin.email.col.when")}</th>
+                    <th className="font-medium">{t("admin.email.col.to")}</th>
+                    <th className="font-medium">{t("admin.email.col.subject")}</th>
+                    <th className="font-medium">{t("admin.email.col.provider")}</th>
+                    <th className="font-medium">{t("admin.email.col.status")}</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {logPage.map((entry, i) => (
+                    <tr key={`${entry.createdAt}-${i}`} className="hover:bg-muted/30">
+                      <td className="text-muted-foreground whitespace-nowrap">{fmtTime(entry.createdAt)}</td>
+                      <td className="font-mono text-[11px] max-w-[220px] truncate">{entry.to}</td>
+                      <td className="max-w-[240px] truncate">{entry.subject}</td>
+                      <td className="font-mono text-[11px] text-muted-foreground">{entry.provider}</td>
+                      <td>
+                        {entry.status === "sent" ? (
+                          <span className="inline-flex items-center gap-1 text-success">
+                            <CheckCircle2 className="size-3.5" /> {t("admin.email.status.sent")}
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 text-destructive" title={entry.error ?? undefined}>
+                            <XCircle className="size-3.5" /> {t("admin.email.status.failed")}
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {logTotalPages > 1 && (
+              <div className="mt-3 flex items-center justify-between gap-2">
+                <span className="text-xs text-muted-foreground">
+                  {t("admin.email.logPage", { page: String(logPageIdx + 1), total: String(logTotalPages) })}
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <Button
+                    variant="outline"
+                    size="iconSm"
+                    disabled={logPageIdx === 0}
+                    aria-label={t("common.previous")}
+                    onClick={() => { haptic("selection"); setLogPageIdx((p) => Math.max(0, p - 1)); }}
+                  >
+                    <ChevronLeft className="size-4 rtl-flip-x" />
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="iconSm"
+                    disabled={logPageIdx >= logTotalPages - 1}
+                    aria-label={t("common.next")}
+                    onClick={() => { haptic("selection"); setLogPageIdx((p) => Math.min(logTotalPages - 1, p + 1)); }}
+                  >
+                    <ChevronRight className="size-4 rtl-flip-x" />
+                  </Button>
+                </div>
+              </div>
+            )}
+          </>
         )}
         <p className="mt-3 text-[11px] text-muted-foreground">{t("admin.email.privacyNote")}</p>
       </div>

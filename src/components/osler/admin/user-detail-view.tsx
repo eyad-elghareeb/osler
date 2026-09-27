@@ -116,6 +116,10 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
   const [deleting, setDeleting] = React.useState(false);
   const [roleConfirm, setRoleConfirm] = React.useState<string | null>(null);
   const [reloadSeq, setReloadSeq] = React.useState(0);
+  // Lazy-section fetch failures, kept apart from "empty" so the panels can
+  // say so and offer a retry.
+  const [progressError, setProgressError] = React.useState(false);
+  const [sessionsError, setSessionsError] = React.useState(false);
   const [verifying, setVerifying] = React.useState(false);
 
   async function toggleEmailVerification() {
@@ -189,6 +193,8 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
     setSessionsLoaded(false);
     setSessionsOpen(false);
     setContentOpen(false);
+    setProgressError(false);
+    setSessionsError(false);
     adminApi.getUser(userId)
       .then(setUser)
       .catch(() => setError(t("admin.userDetail.loadFailed")))
@@ -202,7 +208,10 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
       setProgressLoading(true);
       adminApi.getUserProgress(userId)
         .then(setProgress)
-        .catch(() => setProgress(null))
+        // A failed fetch used to resolve to `null`, which renders as "no
+        // progress recorded" — indistinguishable from a real zero. Track the
+        // failure so the panel can offer a retry.
+        .catch(() => setProgressError(true))
         .finally(() => setProgressLoading(false));
     }
   }
@@ -217,7 +226,7 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
           setSessions(r.sessions);
           setSessionsLoaded(true);
         })
-        .catch(() => setSessionsLoaded(false))
+        .catch(() => setSessionsError(true))
         .finally(() => setSessionsLoading(false));
     }
   }
@@ -439,6 +448,18 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
       >
         {progressLoading ? (
           <LoadingState label={t("admin.table.loading")} />
+        ) : progressError ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-sm text-destructive flex-1 min-w-0">{t("admin.userDetail.progress.loadFailed")}</p>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => { haptic("selection"); setProgress(null); setProgressError(false); handleProgressOpenChange(true); }}
+            >
+              <RefreshCw className="me-1.5 size-3.5" />
+              {t("common.retry")}
+            </Button>
+          </div>
         ) : progress ? (
           <>
             {/* Compact summary — the per-area grid below already carries the
@@ -509,6 +530,18 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
       >
         {sessionsLoading ? (
           <LoadingState label={t("admin.table.loading")} />
+        ) : sessionsError ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-sm text-destructive flex-1 min-w-0">{t("admin.userDetail.sessions.loadFailed")}</p>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => { haptic("selection"); setSessionsError(false); handleSessionsOpenChange(true); }}
+            >
+              <RefreshCw className="me-1.5 size-3.5" />
+              {t("common.retry")}
+            </Button>
+          </div>
         ) : sessions.length === 0 ? (
           <p className="text-sm text-muted-foreground">{t("admin.userDetail.sessions.empty")}</p>
         ) : (
