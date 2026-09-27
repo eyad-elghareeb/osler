@@ -63,6 +63,22 @@ function describeShiftSource(node: unknown): string | null {
   return [el.tagName.toLowerCase(), el.id ? `#${el.id}` : "", ...classes.map((c) => `.${c}`)].join("");
 }
 
+/** The route a web vital belongs to, for attribution.
+ *
+ * The tracked `clsWindowPath` ref is seeded from `usePathname()`, which is
+ * `null` on a static export until the router hydrates — and on routes that
+ * never resolve a pathname it stays that way, so every vitals sample from
+ * those sessions was filed with a NULL path. Measured over 7 days, 122 of
+ * 146 LCP samples (84%) had no path at all, which made the per-screen
+ * breakdown useless precisely on the metric that needed work. The browser
+ * always knows the current URL, so fall back to it and only give up when
+ * there is genuinely no document (SSR/prerender). */
+function resolveVitalPath(tracked: string | null): string | undefined {
+  if (tracked) return tracked;
+  if (typeof location !== "undefined" && location.pathname) return location.pathname;
+  return undefined;
+}
+
 export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   // Track whether we've already emitted the initial page_view so subsequent
@@ -126,11 +142,23 @@ export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
     // LCP — Largest Contentful Paint. Fires multiple times; we keep the
     // latest value and report it when the page becomes hidden (the
     // canonical reporting point per web.dev guidance).
+    //
+    // The element is recorded alongside the number. LCP averaged 3.2s over
+    // 7 days while TTFB averaged 0.49s, so the document was arriving fast
+    // and something painted late — but a bare millisecond figure can't say
+    // whether that was a hero image, a text block or a skeleton, so the
+    // optimisation target was guesswork. Structure only, never text: the
+    // LCP element can be a question stem.
     let lcpValue: number | null = null;
+    let lcpDetail: Record<string, unknown> | undefined;
     try {
       const lcpObs = new PerformanceObserver((list) => {
         for (const entry of list.getEntries()) {
           lcpValue = entry.startTime;
+          const e = entry as any;
+          const selector = describeShiftSource(e.element);
+          const url = typeof e.url === "string" ? e.url : "";
+          lcpDetail = { ...env, ...(selector ? { element: selector } : {}), ...(url ? { url } : {}) };
         }
       });
       lcpObs.observe({ type: "largest-contentful-paint", buffered: true });
@@ -159,7 +187,7 @@ export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
         // noise and drop the cause. Sorting on flush (not per entry) keeps the
         // observer itself cheap.
         clsSources.length ? { sources: [...clsSources].sort((a, b) => b.value - a.value).slice(0, 3) } : undefined,
-        clsWindowPath.current ?? undefined,
+        resolveVitalPath(clsWindowPath.current),
       );
       clsValue = 0;
       clsSources.length = 0;
@@ -215,7 +243,7 @@ export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
       const fcpObs = new PerformanceObserver((list) => {
         for (const entry of list.getEntries()) {
           if (entry.name === "first-contentful-paint") {
-            analytics.webVital("FCP", entry.startTime, env, clsWindowPath.current ?? undefined);
+            analytics.webVital("FCP", entry.startTime, env, resolveVitalPath(clsWindowPath.current));
           }
         }
       });
@@ -229,7 +257,7 @@ export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
         for (const entry of list.getEntries()) {
           if (entry.entryType === "navigation") {
             const ttfb = (entry as PerformanceNavigationTiming).responseStart;
-            if (ttfb > 0) analytics.webVital("TTFB", ttfb, env, clsWindowPath.current ?? undefined);
+            if (ttfb > 0) analytics.webVital("TTFB", ttfb, env, resolveVitalPath(clsWindowPath.current));
           }
         }
       });
@@ -242,12 +270,12 @@ export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
     const onVisibility = () => {
       if (document.visibilityState === "hidden") {
         if (lcpValue != null) {
-          analytics.webVital("LCP", lcpValue, env, clsWindowPath.current ?? undefined);
+          analytics.webVital("LCP", lcpValue, lcpDetail, resolveVitalPath(clsWindowPath.current));
           lcpValue = null;
         }
         flushClsWindow();
         if (inpValue != null) {
-          analytics.webVital("INP", inpValue, env, clsWindowPath.current ?? undefined);
+          analytics.webVital("INP", inpValue, env, resolveVitalPath(clsWindowPath.current));
           inpValue = null;
         }
         // Also flush the buffer on hide — startAnalytics() already binds
