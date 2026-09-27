@@ -1,6 +1,6 @@
 import type { StringKey } from "@/lib/osler/i18n";
 
-export type ShortcutScope = "global" | "qbank" | "flashcard" | "reader" | "videos";
+export type ShortcutScope = "global" | "qbank" | "flashcard" | "reader" | "videos" | "admin";
 
 export interface ShortcutAction {
   id: string;
@@ -79,6 +79,13 @@ export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = [
   action("videos.speedUp", "videos", "]"),
   action("videos.speedDown", "videos", "["),
   action("videos.speedReset", "videos", "\\"),
+  action("admin.palette", "admin", "mod+k"),
+  action("admin.save", "admin", "mod+s"),
+  action("admin.reviewNext", "admin", "j"),
+  action("admin.reviewPrev", "admin", "k"),
+  action("admin.reviewApprove", "admin", "a"),
+  action("admin.reviewReject", "admin", "x"),
+  action("admin.reviewOpen", "admin", "enter"),
 ];
 
 const STORAGE_KEY = "osler_shortcuts_v1";
@@ -296,13 +303,40 @@ interface SequenceState {
   matched: ParsedChord[];
   candidates: Set<string>;
   deadline: number;
+  /** Listeners that don't pass a scope share one key; a scoped listener
+   *  gets its own slot, so a half-typed `g` in a quiz can't be consumed by
+   *  (or block) the global nav sequence. */
+  slot: string;
 }
 
 let seqState: SequenceState | null = null;
-const SEQ_TIMEOUT_MS = 800;
+const seqBySlot = new Map<string, SequenceState>();
 
-function resetSequence(): void {
-  seqState = null;
+/** 1s: long enough to press the second chord deliberately, short enough that
+ *  a stale prefix doesn't fire minutes later. */
+const SEQ_TIMEOUT_MS = 1000;
+
+function slotKey(options: ShortcutMatchOptions): string {
+  if (options.scopes === undefined) return "*";
+  return (Array.isArray(options.scopes) ? options.scopes : [options.scopes]).slice().sort().join("+");
+}
+
+function readSeq(slot: string): SequenceState | null {
+  const own = seqBySlot.get(slot);
+  if (own) return own;
+  if (slot === "*") return seqState;
+  return null;
+}
+
+function writeSeq(next: SequenceState, slot: string): void {
+  if (slot === "*") seqState = next;
+  seqBySlot.set(slot, next);
+  notifySeqListeners();
+}
+
+function resetSequence(slot = "*"): void {
+  if (slot === "*") seqState = null;
+  if (seqBySlot.delete(slot)) notifySeqListeners();
 }
 
 export function matchShortcut(
@@ -328,15 +362,17 @@ export function matchShortcut(
     scopeSet = new Set(list);
   }
 
+  const slot = slotKey(options);
+  const existing = readSeq(slot);
   const now = Date.now();
-  if (seqState && now > seqState.deadline) resetSequence();
+  if (existing && now > existing.deadline) resetSequence(slot);
 
   let candidates: Set<string>;
   let matchedSoFar: ParsedChord[];
 
-  if (seqState) {
-    candidates = seqState.candidates;
-    matchedSoFar = seqState.matched;
+  if (existing && now <= existing.deadline) {
+    candidates = existing.candidates;
+    matchedSoFar = existing.matched;
   } else {
     candidates = new Set<string>();
     matchedSoFar = [];
@@ -372,7 +408,7 @@ export function matchShortcut(
   }
 
   if (completed) {
-    resetSequence();
+    resetSequence(slot);
     return completed;
   }
 
@@ -383,16 +419,59 @@ export function matchShortcut(
       alt: e.altKey,
       key: normalizeKey(e.key),
     };
-    seqState = {
-      matched: [...matchedSoFar, nextChordMatched],
-      candidates: stillAlive,
-      deadline: now + SEQ_TIMEOUT_MS,
-    };
+    writeSeq(
+      {
+        matched: [...matchedSoFar, nextChordMatched],
+        candidates: stillAlive,
+        deadline: now + SEQ_TIMEOUT_MS,
+        slot,
+      },
+      slot,
+    );
     return null;
   }
 
-  resetSequence();
+  resetSequence(slot);
   return null;
+}
+
+type SeqListener = (pending: string | null) => void;
+const seqListeners = new Set<SeqListener>();
+
+function notifySeqListeners(): void {
+  if (typeof window === "undefined" || seqListeners.size === 0) return;
+  const next: string[] = [];
+  for (const st of seqBySlot.values()) {
+    if (st.matched.length === 0) continue;
+    next.push(st.matched.map((c) => describeParsedChord(c)).join(" then "));
+  }
+  if (seqState && seqState.slot === "*") {
+    next.push(seqState.matched.map((c) => describeParsedChord(c)).join(" then "));
+  }
+  const label = next.length > 0 ? next.join(" · ") : null;
+  for (const l of seqListeners) l(label);
+}
+
+function describeParsedChord(c: ParsedChord): string {
+  const parts: string[] = [];
+  if (c.mod) parts.push(isMacPlatform() ? "⌘" : "Ctrl");
+  if (c.shift) parts.push(isMacPlatform() ? "⇧" : "Shift");
+  if (c.alt) parts.push(isMacPlatform() ? "⌥" : "Alt");
+  parts.push(prettyKey(c.key));
+  return parts.join(isMacPlatform() ? "" : "+");
+}
+
+function isMacPlatform(): boolean {
+  return PLATFORM_MAC;
+}
+
+/** Subscribe to the in-flight multi-chord prefix so a UI can show it. */
+export function subscribeShortcutSequence(listener: SeqListener): () => void {
+  if (typeof window === "undefined") return () => {};
+  seqListeners.add(listener);
+  return () => {
+    seqListeners.delete(listener);
+  };
 }
 
 /**
@@ -442,5 +521,6 @@ export function findConflicts(
 }
 
 export function clearShortcutSequence(): void {
+  seqBySlot.clear();
   resetSequence();
 }

@@ -49,6 +49,8 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { useAdminSettings } from "@/components/osler/admin/admin-settings-context";
 import { useAdminIdentity } from "@/components/osler/admin/admin-context";
 import { haptic } from "@/lib/osler/native";
+import { useShortcutBindings } from "@/hooks/use-shortcuts";
+import { matchSingleChordBinding } from "@/components/osler/qbank/shared";
 import { cn } from "@/lib/utils";
 import { LoadingState, SegmentedControl } from "@/components/osler/ui-primitives";
 import { LoadFailedState } from "@/components/osler/admin/load-failed-state";
@@ -515,17 +517,17 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
     }
   }
 
-  // ── Ctrl/Cmd+S keyboard shortcut ──
+  // ── Ctrl/Cmd+S (registry action admin.save) ──
+  const shortcutBindings = useShortcutBindings();
   React.useEffect(() => {
     function handler(e: KeyboardEvent) {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
-        e.preventDefault();
-        if (!saving && canEdit) saveDraft();
-      }
+      if (matchSingleChordBinding(e, shortcutBindings, "admin") !== "admin.save") return;
+      e.preventDefault();
+      if (!saving && canEdit) void saveDraft();
     }
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [saving, body, isRawMode, rawR2Key, id, canEdit]);
+  }, [saving, body, isRawMode, rawR2Key, id, canEdit, shortcutBindings]);
 
   /** Best-effort manifest rebuild for the category a published key belongs
    *  to — keeps student-facing manifests in sync after editor-side deletes

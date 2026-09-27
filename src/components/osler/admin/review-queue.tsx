@@ -14,6 +14,9 @@ import {
 import { useI18n } from "@/components/osler/i18n-provider";
 import type { StringKey } from "@/lib/osler/i18n";
 import { haptic } from "@/lib/osler/native";
+import { isTextInput, describeBinding } from "@/lib/osler/shortcuts";
+import { useShortcutBindings } from "@/hooks/use-shortcuts";
+import { matchSingleChordBinding } from "@/components/osler/qbank/shared";
 import { EmptyState, LoadingState, SectionHeading } from "@/components/osler/ui-primitives";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { adminApi, type ContentObject } from "@/components/osler/admin/admin-api";
@@ -114,6 +117,72 @@ export function ReviewQueue() {
     for (const g of groupsForDirs(dirs)) files += g.keys.length;
     setStagedConfirm({ kind, dirs, files });
   }
+
+  // Keyboard triage (admin.reviewNext/Prev/Approve/Reject/Open) — the
+  // highest-volume keyboard loop in admin was mouse-only. j/k moves a focus
+  // through the sorted queue (and previews it), Enter opens the diff,
+  // a approves and x rejects the selection (or the focused row when nothing
+  // is selected). Resolved against the user's bindings like every scope.
+  const bindings = useShortcutBindings();
+  const [focusIdx, setFocusIdx] = useState(0);
+  useEffect(() => {
+    setFocusIdx((i) => Math.min(i, Math.max(0, sortedItems.length - 1)));
+  }, [sortedItems.length]);
+  useEffect(() => {
+    if (sortedItems.length === 0) return;
+    const handler = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || isTextInput(e.target)) return;
+      if (busy || rejectTargets || stagedConfirm) return;
+      const actionId = matchSingleChordBinding(e, bindings, "admin");
+      if (!actionId) return;
+      const focusItem = sortedItems[Math.min(focusIdx, sortedItems.length - 1)];
+      const targets = selectedPending.size > 0 ? [...selectedPending] : focusItem ? [focusItem.id] : [];
+      switch (actionId) {
+        case "admin.reviewNext": {
+          e.preventDefault();
+          haptic("selection");
+          const next = Math.min(focusIdx + 1, sortedItems.length - 1);
+          setFocusIdx(next);
+          const item = sortedItems[next];
+          if (item) setPreview({ kind: "pending", item });
+          break;
+        }
+        case "admin.reviewPrev": {
+          e.preventDefault();
+          haptic("selection");
+          const next = Math.max(focusIdx - 1, 0);
+          setFocusIdx(next);
+          const item = sortedItems[next];
+          if (item) setPreview({ kind: "pending", item });
+          break;
+        }
+        case "admin.reviewOpen": {
+          if (!focusItem) return;
+          e.preventDefault();
+          haptic("selection");
+          router.push(`/admin/review?id=${encodeURIComponent(focusItem.id)}`);
+          break;
+        }
+        case "admin.reviewApprove": {
+          if (targets.length === 0) return;
+          e.preventDefault();
+          void approveMany(targets);
+          break;
+        }
+        case "admin.reviewReject": {
+          if (targets.length === 0) return;
+          e.preventDefault();
+          haptic("selection");
+          setRejectTargets(targets);
+          break;
+        }
+        default:
+          return;
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }, [sortedItems, focusIdx, selectedPending, busy, rejectTargets, stagedConfirm, bindings, router, approveMany]);
 
   const load = useCallback(() => {
     setLoading(true);
@@ -522,6 +591,9 @@ export function ReviewQueue() {
 
             {sortedItems.map((item, i) => {
               const active = preview?.kind === "pending" && preview.item.id === item.id;
+              // Keyboard focus ring — the j/k triage cursor, distinct from
+              // `active` (the mouse-driven preview selection).
+              const focused = i === Math.min(focusIdx, sortedItems.length - 1);
               // Stagger only the first paint: replaying the cascade on every
               // list change (approve/remove re-renders) is motion noise, and
               // on long queues it visibly ripples on each action.
@@ -542,13 +614,14 @@ export function ReviewQueue() {
                   className={cn(
                     "rounded-xl border bg-card p-4 flex items-start gap-3 transition-colors",
                     active ? "border-primary/40 ring-1 ring-primary/20" : "border-border",
+                    focused && "outline outline-2 outline-offset-2 outline-primary/40",
                   )}
                 >
                   <Checkbox
                     className="mt-0.5"
                     checked={selectedPending.has(item.id)}
                     onCheckedChange={() => togglePending(item.id)}
-                    aria-label={`${t("admin.review.selectAll")} ${item.title ?? item.id}`}
+                    aria-label={t("admin.review.selectOne", { title: item.title ?? item.id })}
                   />
 
                   {/* Meta — click to preview */}

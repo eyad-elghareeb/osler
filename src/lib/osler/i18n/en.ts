@@ -1207,6 +1207,9 @@ export const en = {
     "settings.shortcuts.scope.videos": "Video Player",
     "settings.shortcuts.scope.videosDesc":
       "Available when watching a video (next, prev, fullscreen, mute).",
+    "settings.shortcuts.scope.admin": "Admin",
+    "settings.shortcuts.scope.adminDesc":
+      "Available in the admin panel (command palette, editor save, review triage).",
     "settings.shortcuts.tipsTitle": "Tips",
     "settings.shortcuts.tips": [
       "Multi-key sequences (e.g. G then D for Dashboard) are supported — record both chords back-to-back.",
@@ -1329,6 +1332,20 @@ export const en = {
     "settings.shortcuts.action.videos.speedDown.desc": "Decrease playback speed by 0.1× (down to 0.25×).",
     "settings.shortcuts.action.videos.speedReset": "Reset speed",
     "settings.shortcuts.action.videos.speedReset.desc": "Reset playback speed to 1×.",
+    "settings.shortcuts.action.admin.palette": "Admin search",
+    "settings.shortcuts.action.admin.palette.desc": "Open the admin command palette (sections and users).",
+    "settings.shortcuts.action.admin.save": "Save draft",
+    "settings.shortcuts.action.admin.save.desc": "Save the open content draft in the admin editor.",
+    "settings.shortcuts.action.admin.reviewNext": "Next submission",
+    "settings.shortcuts.action.admin.reviewNext.desc": "Move to the next submission in the review queue.",
+    "settings.shortcuts.action.admin.reviewPrev": "Previous submission",
+    "settings.shortcuts.action.admin.reviewPrev.desc": "Move to the previous submission in the review queue.",
+    "settings.shortcuts.action.admin.reviewApprove": "Approve submission",
+    "settings.shortcuts.action.admin.reviewApprove.desc": "Approve the selected (or focused) submissions.",
+    "settings.shortcuts.action.admin.reviewReject": "Reject submission",
+    "settings.shortcuts.action.admin.reviewReject.desc": "Open the reject dialog for the selected (or focused) submissions.",
+    "settings.shortcuts.action.admin.reviewOpen": "Open submission",
+    "settings.shortcuts.action.admin.reviewOpen.desc": "Open the focused submission diff.",
 
     "settings.theme.title": "Theme",
     "settings.theme.dark": "Dark",
@@ -2605,6 +2622,7 @@ export const en = {
     "admin.review.publish": "Publish",
     "admin.review.discard": "Discard",
     "admin.review.selectAll": "Select all",
+    "admin.review.selectOne": "Select {title}",
     "admin.review.selectedCount": "{n} selected",
     "admin.review.approveSelected": "Approve selected",
     "admin.review.rejectSelected": "Reject selected",

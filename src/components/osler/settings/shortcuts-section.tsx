@@ -49,9 +49,10 @@ export function ShortcutsSettingsSection() {
     flashcard: { label: t("settings.shortcuts.scope.flashcard"), description: t("settings.shortcuts.scope.flashcardDesc") },
     reader: { label: t("settings.shortcuts.scope.reader"), description: t("settings.shortcuts.scope.readerDesc") },
     videos: { label: t("settings.shortcuts.scope.videos"), description: t("settings.shortcuts.scope.videosDesc") },
+    admin: { label: t("settings.shortcuts.scope.admin"), description: t("settings.shortcuts.scope.adminDesc") },
   };
 
-  const scopes: ShortcutScope[] = ["global", "qbank", "flashcard", "reader", "videos"];
+  const scopes: ShortcutScope[] = ["global", "qbank", "flashcard", "reader", "videos", "admin"];
 
   return (
     <div className="space-y-6">

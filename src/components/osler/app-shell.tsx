@@ -56,7 +56,7 @@ import type { SearchResult } from "@/lib/osler/search";
 import { VIEW_PLACEHOLDER_KEY } from "@/lib/osler/search";
 import type { StringKey } from "@/lib/osler/i18n";
 import { clearShortcutSequence } from "@/lib/osler/shortcuts";
-import { useShortcutListener } from "@/hooks/use-shortcuts";
+import { useShortcutListener, usePendingShortcutSequence } from "@/hooks/use-shortcuts";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { toast } from "@/hooks/use-toast";
@@ -582,6 +582,27 @@ export function AppShell({ children }: AppShellProps) {
           (library, flashcards, osce, videos, profile, settings, learn) the
           auto-pop fires so the user is reminded of their unfinished session. */}
       {!isDashboard && !isQbank && <AutoResumeSessionDialog />}
+
+      <ShortcutSequenceHint />
+    </div>
+  );
+}
+
+/** Shows the half-typed multi-chord prefix (the `g` in "g then d") so a
+ *  sequence key never looks like it did nothing. Fades itself out. */
+function ShortcutSequenceHint() {
+  const pending = usePendingShortcutSequence();
+  if (!pending) return null;
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="pointer-events-none fixed bottom-24 start-1/2 z-50 -translate-x-1/2 rtl:translate-x-1/2 sm:bottom-8"
+    >
+      <kbd className="inline-flex items-center gap-1 rounded-lg border border-border bg-card/95 px-2.5 py-1.5 font-mono text-xs font-medium text-foreground shadow-e2 backdrop-blur-sm">
+        {pending}
+        <span className="text-muted-foreground">…</span>
+      </kbd>
     </div>
   );
 }

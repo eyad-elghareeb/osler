@@ -6,7 +6,7 @@ import {
   defaultBindings,
   subscribeShortcuts,
   matchShortcut,
-  clearShortcutSequence,
+  subscribeShortcutSequence,
   type ShortcutMatchOptions,
   type ShortcutScope,
 } from "@/lib/osler/shortcuts";
@@ -67,9 +67,10 @@ export function useShortcutListener(
   }, [enabled, ignoreInputs, allowRepeat, scopes]);
 }
 
-export function useShortcutSequenceReset(active: boolean): void {
-  React.useEffect(() => {
-    if (active) return;
-    clearShortcutSequence();
-  }, [active]);
+/** The in-flight multi-chord prefix (e.g. "G"), or null. Renders as a hint
+ *  so a half-typed sequence never looks like a dead keypress. */
+export function usePendingShortcutSequence(): string | null {
+  const [label, setLabel] = React.useState<string | null>(null);
+  React.useEffect(() => subscribeShortcutSequence(setLabel), []);
+  return label;
 }

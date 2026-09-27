@@ -31,6 +31,8 @@ import { useRouter } from "next/navigation";
 import { AlertCircle, RefreshCw, Loader2, FolderInput, Copy, UploadCloud, Trash2, X } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
+import { useShortcutBindings } from "@/hooks/use-shortcuts";
+import { matchSingleChordBinding } from "@/components/osler/qbank/shared";
 import {
   ResizableHandle,
   ResizablePanel,
@@ -574,6 +576,7 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
   }
 
   // ── Global Keyboard Shortcuts ─────────────────────────────────────────
+  const studioBindings = useShortcutBindings();
   React.useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
       const activeEl = document.activeElement;
@@ -584,8 +587,10 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
         (activeEl as HTMLElement).isContentEditable
       );
 
-      // Ctrl+K / Cmd+K -> Search Modal (available anywhere)
-      if ((e.ctrlKey || e.metaKey) && (e.key === "k" || e.key === "K")) {
+      // admin.palette (Ctrl+K / ⌘K by default) -> Search Modal. Resolved
+      // against the user's bindings so the shortcut is remappable like the
+      // rest of the app; the studio's own search surface is what opens.
+      if (matchSingleChordBinding(e, studioBindings, "admin") === "admin.palette") {
         e.preventDefault();
         setSearchModalOpen(true);
         return;
@@ -681,7 +686,7 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [actions, activeFolder, selectedNodes, setViewMode, capabilities.manageUsers]);
+  }, [actions, activeFolder, selectedNodes, setViewMode, capabilities.manageUsers, studioBindings]);
 
   // ── Context menu actions (wire the hook into the explorer's shape) ────
   // Irreversible bulk operations confirm first (see `bulkDanger` above).
