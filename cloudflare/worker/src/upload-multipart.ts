@@ -107,6 +107,27 @@ export function completePartsError(
   return null;
 }
 
+/** Decide how a direct R2 content write reaches students.
+ *
+ *  Pure routing so it can be unit tested; the routes own the R2 calls.
+ *  - content-staging/ is invisible until published: nothing to do.
+ *  - content-manifests/ is operator-owned bytes: preserve them exactly and
+ *    just move the version, so versioned clients refetch instead of sitting
+ *    on the year-immutable cached copy. (Regenerating here would derive the
+ *    manifest from content-files/ and clobber the hand edit.)
+ *  - content-files/ under a known category: regenerate that category's
+ *    manifest (which embeds a version bump). Unknown category: bump anyway
+ *    so changed pack bytes still move every cache. */
+export function manifestPropagationForKey(key: string): { regenCategory: string | null; bump: boolean } {
+  if (key.startsWith("content-staging/")) return { regenCategory: null, bump: false };
+  if (key.startsWith("content-manifests/")) return { regenCategory: null, bump: true };
+  if (key.startsWith("content-files/")) {
+    const cat = key.slice("content-files/".length).split("/")[0];
+    return { regenCategory: cat || null, bump: true };
+  }
+  return { regenCategory: null, bump: false };
+}
+
 /** How a file of `totalBytes` splits into parts of `partSize`.
  *
  *  Returns an error message, or null when the upload is representable. Two

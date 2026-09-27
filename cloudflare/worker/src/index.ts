@@ -52,6 +52,7 @@ import {
   planParts,
   readBinaryBody,
   completePartsError,
+  manifestPropagationForKey,
   MAX_UPLOAD_BYTES,
   MAX_INFLIGHT_UPLOADS,
   UPLOAD_EXPIRY_MS,
@@ -5054,6 +5055,28 @@ async function repointPublishedKeys(
   }
 }
 
+/** Propagate a direct R2 content write (upload-file, multipart complete,
+ *  r2-key delete) to students. Without this an overwritten pack sits behind
+ *  its old ?v= stamp on immutable edge cache entries forever — the version
+ *  only moves when something regenerates a manifest or bumps it, and none
+ *  of the direct-write paths did either. Best-effort by design: propagation
+ *  must never fail the write itself. */
+async function propagateContentWrite(env: Env, key: string): Promise<void> {
+  const { regenCategory, bump } = manifestPropagationForKey(key);
+  if (!regenCategory && !bump) return;
+  try {
+    if (regenCategory && (regenCategory in CATEGORY_TYPE_MAP)) {
+      const manifest = await regenerateManifestForCategory(env, regenCategory);
+      if (manifest) return; // regen embeds a version bump
+    }
+  } catch (e) {
+    console.error("content propagation regen failed:", key, e);
+  }
+  if (bump) {
+    try { await bumpContentVersion(env); } catch (e) { console.error("content propagation bump failed:", key, e); }
+  }
+}
+
 async function handleAdmin(request: Request, env: Env, session: Session, url: URL, origin: string, log: Logger): Promise<Response | null> {
   const path = url.pathname;
 
@@ -5566,6 +5589,9 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         ct = raw.slice(5, raw.indexOf(";")) || "application/octet-stream";
       } else { content = raw; ct = guessImageContentType(key); }
       await env.CONTENT.put(key, content, { httpMetadata: { contentType: ct } });
+      // An overwritten pack must move the content version — otherwise it sits
+      // behind its old ?v= stamp on immutable edge entries indefinitely.
+      await propagateContentWrite(env, key);
       return json({ ok: true, key }, 200, origin, log);
     }
 
@@ -5736,6 +5762,9 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
           return json({ error: "could not complete upload" }, 500, origin, log);
         }
         await deleteTracking();
+        // Same staleness contract as the single-request path: the assembled
+        // bytes must move the content version.
+        await propagateContentWrite(env, key);
         return json({ ok: true, key }, 200, origin, log);
       }
 
@@ -5783,12 +5812,11 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       if (!key) return json({ error: "key required" }, 400, origin, log);
       if (!key.startsWith("content-files/") && !key.startsWith("content-manifests/") && !key.startsWith("content-staging/")) return json({ error: "Only content-files/, content-staging/ and content-manifests/ keys" }, 400, origin, log);
       await env.CONTENT.delete(key);
-      if (key.startsWith("content-files/")) {
-        const cat = key.slice("content-files/".length).split("/")[0];
-        if (cat && cat in CATEGORY_TYPE_MAP) {
-          try { await regenerateManifestForCategory(env, cat); } catch (e) { console.error("manifest regen failed:", e); }
-        }
-      }
+      // Deletes propagate like writes: a removed pack must move the version
+      // (and refresh the manifest) or clients keep serving it from cache.
+      // Manifest-key deletes bump without regenerating, preserving the
+      // operator's bytes while still moving every cache.
+      await propagateContentWrite(env, key);
       await auditLog(env, session.user.id, "delete_r2_key", null, { key }, log);
       return json({ ok: true }, 200, origin, log);
     }

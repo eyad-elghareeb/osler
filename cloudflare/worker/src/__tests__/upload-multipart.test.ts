@@ -4,6 +4,7 @@ import {
   planParts,
   readBinaryBody,
   completePartsError,
+  manifestPropagationForKey,
   MAX_UPLOAD_BYTES,
   MULTIPART_DEFAULT_PART_BYTES,
   MULTIPART_MAX_PARTS,
@@ -86,6 +87,32 @@ describe("planParts", () => {
     // 8.5 MB is a whole number of bytes; the guard is about a fractional size,
     // which would produce part boundaries that are not byte offsets.
     expect(planParts(100 * MB, 8 * MB + 0.5)).toBe("invalid part size");
+  });
+});
+
+describe("manifestPropagationForKey", () => {
+  it("does nothing for staging keys (invisible until published)", () => {
+    expect(manifestPropagationForKey("content-staging/qbank/cardio/q.json")).toEqual({ regenCategory: null, bump: false });
+  });
+
+  it("bumps without regenerating for operator-owned manifest bytes", () => {
+    // Regenerating here would derive the manifest from content-files/ and
+    // clobber the hand edit — the version move alone is what unpins clients
+    // from the immutable cached copy.
+    expect(manifestPropagationForKey("content-manifests/qbank/manifest.json")).toEqual({ regenCategory: null, bump: true });
+  });
+
+  it("regenerates (which embeds a bump) for pack and asset writes", () => {
+    expect(manifestPropagationForKey("content-files/qbank/cardio/questions.json")).toEqual({ regenCategory: "qbank", bump: true });
+    expect(manifestPropagationForKey("content-files/library/cardio/images/fig.png")).toEqual({ regenCategory: "library", bump: true });
+  });
+
+  it("still bumps for content-files keys outside any category", () => {
+    expect(manifestPropagationForKey("content-files/stray.json")).toEqual({ regenCategory: "stray.json", bump: true });
+  });
+
+  it("does nothing for keys no writer should produce", () => {
+    expect(manifestPropagationForKey("other/key.json")).toEqual({ regenCategory: null, bump: false });
   });
 });
 
