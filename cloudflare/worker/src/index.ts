@@ -5559,7 +5559,8 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       const action = path.slice("/v1/admin/content/upload-multipart".length);
 
       if (action === "" && request.method === "POST") {
-        const body = await readJson(request);
+        let body: any;
+        try { body = await readJson(request); } catch { return json({ error: "Invalid JSON body" }, 400, origin, log); }
         const key = typeof body.key === "string" ? body.key.trim() : "";
         const keyError = contentWriteKeyError(key);
         if (keyError) return json({ error: keyError }, 400, origin, log);
@@ -5577,7 +5578,10 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
 
       if (action === "/part" && request.method === "PUT") {
         const key = (url.searchParams.get("key") || "").trim();
-        const uploadId = (url.searchParams.get("uploadId") || "").trim();
+        // uploadId travels in the query (it is not secret — knowledge of it
+        // without an admin session is useless), with an x-upload-id header
+        // accepted as well so it never has to appear in access logs.
+        const uploadId = (url.searchParams.get("uploadId") || request.headers.get("x-upload-id") || "").trim();
         const partNumber = Number(url.searchParams.get("partNumber"));
         const keyError = contentWriteKeyError(key);
         if (keyError) return json({ error: keyError }, 400, origin, log);
@@ -5585,23 +5589,28 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         if (!Number.isInteger(partNumber) || partNumber < 1 || partNumber > MULTIPART_MAX_PARTS) {
           return json({ error: "partNumber must be an integer between 1 and " + MULTIPART_MAX_PARTS }, 400, origin, log);
         }
-        const bytes = await readBinaryBody(request, MULTIPART_MAX_PART_BYTES);
+        let bytes: Uint8Array;
+        try {
+          bytes = await readBinaryBody(request, MULTIPART_MAX_PART_BYTES);
+        } catch {
+          return json({ error: "Part body exceeds the per-request limit" }, 413, origin, log);
+        }
         if (bytes.byteLength === 0) return json({ error: "empty part" }, 400, origin, log);
         const part = await env.CONTENT.resumeMultipartUpload(key, uploadId).uploadPart(partNumber, bytes);
         return json({ ok: true, partNumber: part.partNumber, etag: part.etag }, 200, origin, log);
       }
 
       if (action === "/complete" && request.method === "POST") {
-        const body = await readJson(request);
+        let body: any;
+        try { body = await readJson(request); } catch { return json({ error: "Invalid JSON body" }, 400, origin, log); }
         const key = typeof body.key === "string" ? body.key.trim() : "";
         const uploadId = typeof body.uploadId === "string" ? body.uploadId : "";
         const keyError = contentWriteKeyError(key);
         if (keyError) return json({ error: keyError }, 400, origin, log);
         if (!uploadId) return json({ error: "uploadId required" }, 400, origin, log);
         const parts = Array.isArray(body.parts) ? body.parts : [];
-        if (parts.length === 0 || parts.length > MULTIPART_MAX_PARTS) {
-          return json({ error: "parts required" }, 400, origin, log);
-        }
+        if (parts.length === 0) return json({ error: "at least one part is required" }, 400, origin, log);
+        if (parts.length > MULTIPART_MAX_PARTS) return json({ error: "too many parts" }, 400, origin, log);
         // R2 rejects the whole completion if any part number/etag is malformed,
         // and it needs them ordered by part number.
         const normalized = parts
@@ -5615,7 +5624,8 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       }
 
       if (action === "/abort" && request.method === "POST") {
-        const body = await readJson(request);
+        let body: any;
+        try { body = await readJson(request); } catch { return json({ error: "Invalid JSON body" }, 400, origin, log); }
         const key = typeof body.key === "string" ? body.key.trim() : "";
         const uploadId = typeof body.uploadId === "string" ? body.uploadId : "";
         const keyError = contentWriteKeyError(key);
@@ -5626,6 +5636,10 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         try { await env.CONTENT.resumeMultipartUpload(key, uploadId).abort(); } catch { }
         return json({ ok: true }, 200, origin, log);
       }
+
+      // Unknown action or method under /upload-multipart/*: explicit 404
+      // rather than falling through to the generic handler.
+      return json({ error: "Not found" }, 404, origin, log);
     }
 
     if (request.method === "GET" && path === "/v1/admin/content/r2-keys") {
@@ -6845,7 +6859,8 @@ export default {
             });
           }
           // Malformed/multi-range → full 200 below (one GET); satisfiable →
-          // one ranged GET. Either way a single R2 read, never two.
+          // one ranged GET on top of the HEAD that fetched the size above, so
+          // a seek is two R2 operations, not one. Billed accordingly.
           const bodyObj = range ? await env.CONTENT.get(r2Key, { range: { offset: range.start, length: range.end - range.start + 1 } }) : await env.CONTENT.get(r2Key);
           if (!bodyObj) return json({ error: "Not found" }, 404, origin, log);
           const rangeContentType =
@@ -7004,6 +7019,17 @@ export default {
 
       // ── Public content manifests (R2-backed) ──
       if (request.method === "GET" && url.pathname.startsWith("/v1/content-manifests/")) {
+        // Validate the path BEFORE the cache lookup and the rate limit: junk
+        // paths should burn neither shared cache keyspace nor the caller's own
+        // budget. (The content route already orders validation before its
+        // limit; this matches it.)
+        let manifestPath = url.pathname.slice("/v1/content-manifests/".length).replace(/\/{2,}/g, "/");
+        if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+        try { manifestPath = decodeURIComponent(manifestPath); } catch { return json({ error: "Not found" }, 404, origin, log); }
+        const category = manifestPath.split("/")[0];
+        const knownFile = /^manifest\.json$/i.test(manifestPath.split("/").slice(1).join("/"));
+        if (!manifestPath || !category || !knownFile || !(category in CATEGORY_TYPE_MAP)) return json({ error: "Not found" }, 404, origin, log);
+        if (manifestPath.includes("..") || manifestPath.includes("\\")) return json({ error: "Not found" }, 404, origin, log);
         const versioned = url.searchParams.has("v");
         // Normalized key: versioned keeps `?v=`, unversioned strips the query
         // so junk `?x=` can't fragment the cache.
@@ -7026,13 +7052,6 @@ export default {
         // budget 429s the whole room while the cache is working. Meter the miss
         // — one R2 read per distinct manifest — not the hit.
         if (!rateLimit(ip, "content")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
-        let manifestPath = url.pathname.slice("/v1/content-manifests/".length).replace(/\/{2,}/g, "/");
-        if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
-        try { manifestPath = decodeURIComponent(manifestPath); } catch { return json({ error: "Not found" }, 404, origin, log); }
-        const category = manifestPath.split("/")[0];
-        const knownFile = /^manifest\.json$/i.test(manifestPath.split("/").slice(1).join("/"));
-        if (!manifestPath || !category || !knownFile || !(category in CATEGORY_TYPE_MAP)) return json({ error: "Not found" }, 404, origin, log);
-        if (manifestPath.includes("..") || manifestPath.includes("\\")) return json({ error: "Not found" }, 404, origin, log);
         const r2Key = `content-manifests/${manifestPath}`;
         const obj = await env.CONTENT.get(r2Key);
         if (!obj) {

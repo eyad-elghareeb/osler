@@ -21,16 +21,19 @@ export function contentWriteKeyError(key: string): string | null {
   if (key.length > 1024) return "key too long";
   // Only the content keyspaces are writable, and keys must stay inside them —
   // reject traversal (`..`), backslash paths, and absolute paths so a bad or
-  // malicious key can't create an object outside content-files/.
+  // malicious key can't create an object outside content-files/. Control
+  // characters are rejected too: such a key is creatable yet never cleanly
+  // servable, matching the read path's stance.
   const isContentKey = key.startsWith("content-files/") || key.startsWith("content-staging/") || key.startsWith("content-manifests/");
-  const isSafePath = !key.includes("..") && !key.includes("\\") && !key.startsWith("/");
+  const isSafePath = !key.includes("..") && !key.includes("\\") && !key.startsWith("/") && !/[\u0000-\u001f\u007f]/.test(key);
   if (!isContentKey || !isSafePath) return "Invalid key";
   return null;
 }
 
-/** R2 requires every part except the last to be at least 5 MB (the S3 rule —
- *  `complete` rejects a short non-final part), and an upload may carry at most
- *  10,000 parts. */
+/** R2 requires every part except the last to be at least 5 MB, and an upload
+ *  may carry at most 10,000 parts (verified against the R2 multipart limits,
+ *  Sep 2026 — the 1,000 figure that floats around is the listParts page
+ *  size, not the parts ceiling). `complete` rejects a short non-final part. */
 export const MULTIPART_MIN_PART_BYTES = 5 * 1024 * 1024;
 export const MULTIPART_MAX_PARTS = 10_000;
 /** Per-request ceiling for one part. Not an R2 limit — this only stops a single
@@ -52,7 +55,7 @@ export const MULTIPART_DEFAULT_PART_BYTES = 8 * 1024 * 1024;
  *  last invalid. */
 export function planParts(totalBytes: number, partSize: number): string | null {
   if (!Number.isFinite(totalBytes) || totalBytes < 0) return "invalid size";
-  if (!Number.isInteger(partSize) || partSize < MULTIPART_MIN_PART_BYTES) return "part size too small";
+  if (!Number.isInteger(partSize) || partSize < MULTIPART_MIN_PART_BYTES) return "invalid part size";
   if (totalBytes === 0) return "empty file";
   if (Math.ceil(totalBytes / partSize) > MULTIPART_MAX_PARTS) return "too many parts";
   return null;

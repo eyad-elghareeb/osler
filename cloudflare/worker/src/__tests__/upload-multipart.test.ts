@@ -32,6 +32,11 @@ describe("contentWriteKeyError", () => {
     expect(contentWriteKeyError("/content-files/a.json")).toBe("Invalid key");
   });
 
+  it("rejects control characters (creatable yet never cleanly servable)", () => {
+    expect(contentWriteKeyError("content-files/a\u000ab.json")).toBe("Invalid key");
+    expect(contentWriteKeyError("content-files/a\u007fb.json")).toBe("Invalid key");
+  });
+
   it("rejects an over-long key", () => {
     expect(contentWriteKeyError("content-files/" + "a".repeat(1024))).toBe("key too long");
   });
@@ -53,8 +58,8 @@ describe("planParts", () => {
   it("rejects a part size below the protocol floor", () => {
     // R2 rejects a non-final part under 5 MB, so accepting one here would only
     // move the failure to `complete`, after the whole file was uploaded.
-    expect(planParts(100 * MB, 1024)).toBe("part size too small");
-    expect(planParts(100 * MB, MULTIPART_MIN_PART_BYTES - 1)).toBe("part size too small");
+    expect(planParts(100 * MB, 1024)).toBe("invalid part size");
+    expect(planParts(100 * MB, MULTIPART_MIN_PART_BYTES - 1)).toBe("invalid part size");
   });
 
   it("accepts exactly the 5 MB floor", () => {
@@ -78,7 +83,7 @@ describe("planParts", () => {
   it("rejects a non-integer part size", () => {
     // 8.5 MB is a whole number of bytes; the guard is about a fractional size,
     // which would produce part boundaries that are not byte offsets.
-    expect(planParts(100 * MB, 8 * MB + 0.5)).toBe("part size too small");
+    expect(planParts(100 * MB, 8 * MB + 0.5)).toBe("invalid part size");
   });
 });
 
