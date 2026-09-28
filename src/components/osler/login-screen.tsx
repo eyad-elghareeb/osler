@@ -111,6 +111,13 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
   const [turnstileToken, setTurnstileToken] = React.useState("");
   const turnstileRef = React.useRef<HTMLDivElement>(null);
   const turnstileWidgetId = React.useRef("");
+  // True while a #cloudAuth ticket is being consumed (set from the initial
+  // hash — the provider clears it via navigation on success or the error
+  // event on failure). Covers the form so a half-signed-in user can't
+  // double-submit the password form mid-consume.
+  const [googleBusy, setGoogleBusy] = React.useState(
+    () => typeof window !== "undefined" && window.location.hash.startsWith("#cloudAuth"),
+  );
 
   // Guest dialog — display-name picker with its own Turnstile gate.
   const [guestDialogOpen, setGuestDialogOpen] = React.useState(false);
@@ -323,7 +330,13 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
   React.useEffect(() => {
     const onAuthError = (e: Event) => {
       const kind = (e as CustomEvent).detail;
-      setCloudError(t(kind === "email_claimed" ? "login.googleEmailClaimed" : "login.googleError"));
+      setGoogleBusy(false);
+      setCloudError(
+        kind === "email_claimed" ? t("login.googleEmailClaimed")
+        : kind === "expired" ? t("login.googleExpired")
+        : kind === "offline" ? t("login.errOffline")
+        : t("login.googleError"),
+      );
       haptic("error");
     };
     window.addEventListener("osler-cloud-auth-error", onAuthError);
@@ -361,6 +374,14 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
       if (widgetId && window.turnstile) window.turnstile.remove(widgetId);
     };
   }, [cloudActive]);
+
+  // Safety: never trap the user behind the signing-in overlay — if neither
+  // success (navigation unmounts us) nor the error event arrives, drop it.
+  React.useEffect(() => {
+    if (!googleBusy) return;
+    const id = window.setTimeout(() => setGoogleBusy(false), 30_000);
+    return () => window.clearTimeout(id);
+  }, [googleBusy]);
 
   // Cooldown ticker — alive only while a cooldown runs. nowTick is
   // intentionally out of the dep array: the interval drives re-renders, and
@@ -503,6 +524,14 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
 
   return (
     <main className="h-dvh flex items-center justify-center p-4 bg-background safe-py relative overflow-y-auto">
+      {/* Ticket-consume cover: z-40 sits below the shadcn dialog overlay
+          (z-50) so the account-conflict prompt still renders above it. */}
+      {googleBusy && (
+        <div role="status" aria-live="polite" className="fixed inset-0 z-40 flex flex-col items-center justify-center gap-3 bg-background/80 backdrop-blur-sm safe-py">
+          <Loader2 className="size-6 animate-spin text-muted-foreground" />
+          <p className="text-sm text-muted-foreground">{t("login.googleSigningIn")}</p>
+        </div>
+      )}
       {/* Ambient primary glow — one focal element per viewport per the
        * design-library-roadmap. Sits behind the card, never competes with
        * the form's text contrast. */}

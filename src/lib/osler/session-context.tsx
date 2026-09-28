@@ -4,6 +4,7 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import {
   CLOUD_SYNC_PREF_EVENT,
+  CloudApiError,
   cloudEnabled,
   clearCloudSession,
   consumeGoogleLogin,
@@ -332,8 +333,15 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
         // Clean up the URL.
         history.replaceState(null, "", window.location.pathname + window.location.search);
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (cancelled) return;
+        // Classify so the form can say something useful: a burned/expired
+        // ticket (400) means "try again", a fetch TypeError means offline.
+        // The query param stays the generic `google` for compat with fresh
+        // loads; the event carries the specific kind to the live form.
+        let kind = "google";
+        if (error instanceof TypeError) kind = "offline";
+        else if (error instanceof CloudApiError && error.status === 400) kind = "expired";
         try {
           const url = new URL(window.location.href);
           url.searchParams.set("cloudAuthError", "google");
@@ -342,7 +350,7 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
           // ignore
         }
         try {
-          window.dispatchEvent(new CustomEvent("osler-cloud-auth-error", { detail: "google" }));
+          window.dispatchEvent(new CustomEvent("osler-cloud-auth-error", { detail: kind }));
         } catch {
           // ignore
         }

@@ -197,7 +197,9 @@ export const en = {
     "login.usernameTaken": "This username is already taken.",
     "login.google": "Continue with Google",
     "login.googleError": "Google sign-in failed. Please try again.",
-    "login.googleEmailClaimed": "This email is already linked to a password account that has not been verified. Sign in with that account's password, or verify the email first.",
+    "login.googleExpired": "This Google sign-in link has expired. Please try again.",
+    "login.googleSigningIn": "Signing you in with Google…",
+    "login.googleEmailClaimed": "This email belongs to a password account that hasn't been verified yet. Use Resend verification below to verify it first, then try Google again.",
     "login.noEmailWarning": "Without an email address, password recovery will be unavailable.",
     "login.sessionExpired": "Your session has expired or was signed out on another device. Please sign in again to continue syncing your progress.",
 

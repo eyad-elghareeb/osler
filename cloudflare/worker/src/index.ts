@@ -7261,14 +7261,25 @@ export default {
 
       // ── Google OAuth ──
       if (request.method === "GET" && url.pathname === "/v1/auth/google/start") {
-        if (!googleReady(env)) return json({ error: "Google sign-in is not configured" }, 503, origin, log);
+        const returnTo = url.searchParams.get("returnTo") || "";
+        let validatedReturnTo: URL | null = null;
+        try { validatedReturnTo = new URL(returnTo); } catch { validatedReturnTo = null; }
+        // Stranding JSON on the Worker origin leaves the user mid-sign-in
+        // with no way back — when returnTo is valid, send them home with an
+        // error flag instead. Only an unusable returnTo keeps the JSON.
+        const startFail = (status: number, error: string): Response => {
+          if (validatedReturnTo && validatedReturnTo.origin === env.ALLOWED_ORIGIN) {
+            const rt = returnTo.replace(/\/$/, "");
+            return Response.redirect(`${rt}${rt.includes("?") ? "&" : "/?"}cloudAuthError=google`, 302);
+          }
+          return json({ error }, status, origin, log);
+        };
+        if (!googleReady(env)) return startFail(503, "Google sign-in is not configured");
         // Each call inserts an oauth_states row - a D1 WRITE. Unthrottled, an
         // attacker could exhaust the free-tier daily write quota in hours,
         // taking down login/sync/audit for the whole instance.
-        if (!rateLimit(ip, "auth:google:start")) return json({ error: "Too many attempts" }, 429, origin, log);
-        const returnTo = url.searchParams.get("returnTo") || "";
-        let validatedReturnTo: URL;
-        try { validatedReturnTo = new URL(returnTo); } catch { return json({ error: "Invalid return URL" }, 400, origin, log); }
+        if (!rateLimit(ip, "auth:google:start")) return startFail(429, "Too many attempts");
+        if (!validatedReturnTo) return json({ error: "Invalid return URL" }, 400, origin, log);
         if (validatedReturnTo.origin !== env.ALLOWED_ORIGIN) return json({ error: "Invalid return URL" }, 400, origin, log);
         const state = `${id()}${id()}`;
         const nonce = `${id()}${id()}`;
