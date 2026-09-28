@@ -297,7 +297,7 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
           status={metrics.d1Writes.status}
           icon={Database}
           extraInfo={
-            <div className="mt-3 pt-2.5 border-t border-border/60 text-[11px] text-muted-foreground space-y-1">
+            <div className="mt-3 pt-2.5 border-t border-border text-[11px] text-muted-foreground space-y-1">
               <div className="flex justify-between gap-2">
                 <span className="min-w-0">{t("admin.analytics.cf.analyticsCap")}:</span>
                 <span className="font-medium tabular-nums text-foreground text-end shrink-0">
@@ -337,7 +337,7 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
           status={metrics.d1Storage.status}
           icon={HardDrive}
           extraInfo={
-            <div className="mt-3 pt-2.5 border-t border-border/60 flex justify-between gap-2 text-[11px] text-muted-foreground">
+            <div className="mt-3 pt-2.5 border-t border-border flex justify-between gap-2 text-[11px] text-muted-foreground">
               <span className="min-w-0 truncate">{t("admin.analytics.cf.totalRows", { count: data.totalD1Rows.toLocaleString() })}</span>
               <span className="font-medium text-foreground shrink-0">{formatBytes(data.totalD1EstimatedBytes)}</span>
             </div>
@@ -355,7 +355,7 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
           status={metrics.r2Storage.status}
           icon={Layers}
           extraInfo={
-            <div className="mt-3 pt-2.5 border-t border-border/60 text-[11px] text-muted-foreground space-y-1">
+            <div className="mt-3 pt-2.5 border-t border-border text-[11px] text-muted-foreground space-y-1">
               <div className="flex justify-between gap-2">
                 <span className="min-w-0">{t("admin.analytics.cf.r2ClassA")}:</span>
                 <span className="font-medium tabular-nums text-foreground text-end shrink-0">
@@ -384,7 +384,7 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
           icon={Cpu}
           badgeText={cpuLive ? undefined : t("admin.analytics.cf.p95badge", { ms: data.executionLatency.p95 ?? "—" })}
           extraInfo={
-            <div className="mt-3 pt-2.5 border-t border-border/60 text-[11px] text-muted-foreground space-y-1">
+            <div className="mt-3 pt-2.5 border-t border-border text-[11px] text-muted-foreground space-y-1">
               <div className="flex justify-between gap-2">
                 <span className="min-w-0">{t("admin.analytics.cf.latencySpread")}</span>
                 <span className="font-medium tabular-nums text-foreground text-end shrink-0">
@@ -419,7 +419,9 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
           </div>
           <div className="max-h-64 overflow-auto rounded-lg border border-border">
             <table className="w-full min-w-[600px] text-xs">
-              <thead className="bg-muted/50 text-muted-foreground sticky top-0 border-b border-border">
+              {/* Opaque thead: this table scrolls under a sticky header, so a
+                  translucent bg lets rows bleed through the column labels. */}
+              <thead className="bg-muted text-muted-foreground sticky top-0 border-b border-border">
                 <tr>
                   <th className="py-2 px-3 text-start font-medium">{t("admin.analytics.cf.col.table")}</th>
                   <th className="py-2 px-3 text-start font-medium">{t("admin.analytics.cf.col.shard")}</th>
@@ -453,7 +455,7 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
               </div>
               <div className="overflow-x-auto osler-scroll-x rounded-lg border border-border">
               <table className="w-full min-w-[460px] text-xs">
-                <thead className="bg-muted/50 text-muted-foreground border-b border-border">
+                <thead className="bg-muted text-muted-foreground border-b border-border">
                   <tr>
                     <th className="py-1.5 px-3 text-start font-medium">{t("admin.analytics.cf.col.database")}</th>
                     <th className="py-1.5 px-3 text-start font-medium">{t("admin.analytics.cf.col.role")}</th>
@@ -502,7 +504,9 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
           </div>
           <div className="max-h-64 overflow-auto rounded-lg border border-border">
             <table className="w-full min-w-[460px] text-xs">
-              <thead className="bg-muted/50 text-muted-foreground sticky top-0 border-b border-border">
+              {/* Opaque thead: sticky + translucent bg showed scrolled rows
+                  through the header (column labels overlapping body text). */}
+              <thead className="bg-muted text-muted-foreground sticky top-0 border-b border-border">
                 <tr>
                   <th className="py-2 px-3 text-start font-medium">{t("admin.analytics.cf.col.defense")}</th>
                   <th className="py-2 px-3 text-start font-medium">{t("admin.analytics.cf.col.threshold")}</th>
