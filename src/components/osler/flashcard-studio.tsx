@@ -23,7 +23,7 @@ import {
   GraduationCap,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { ENGINE_META, getEngineMeta, loadContentByUid, collectPackUrls, collectLeafUids, flattenTree } from "@/lib/osler/content";
+import { ENGINE_META, getEngineMeta, loadContentByUid, collectPackUrls, collectLeafUids, flattenTree, findNodeByUid } from "@/lib/osler/content";
 import type {
   AnyContent,
   FlashcardContent,
@@ -55,7 +55,7 @@ import { useOslerRouter, routeFor } from "@/lib/osler/navigation";
 import { ctxLinkAttrs } from "@/lib/osler/deep-link";
 import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/walkthrough";
 
-type ViewMode = "decks" | "subdecks" | "study" | "complete";
+type ViewMode = "decks" | "study" | "complete";
 
 interface FlashcardStudioProps {
   uid?: string | null;
@@ -394,6 +394,16 @@ function FlashcardStudioInner({
 
   const [mode, setMode] = React.useState<ViewMode>("decks");
 
+  // Deep-nesting drill path: uids from the root down to the open folder
+  // (mirrors the QBank Content tab's selectedFolders and the Videos hub's
+  // folderUidPath). Each entry renders its own NavigationStack layer, so
+  // folders nest to any depth and swipe-back pops exactly one level. Uids
+  // re-resolve against the latest tree so reloads never serve stale nodes.
+  const [folderUidPath, setFolderUidPath] = React.useState<string[]>([]);
+  // The node a study session runs against (leaf deck or branch folder —
+  // branches aggregate every descendant leaf, like video playlists).
+  const [studyNodeUid, setStudyNodeUid] = React.useState<string | null>(null);
+
   /* Validate a deep-linked deck so the studio stays mounted on a bad uid */
   const [deepLinkError, setDeepLinkError] = React.useState(false);
   React.useEffect(() => {
@@ -431,8 +441,6 @@ function FlashcardStudioInner({
     return () => setImmersiveMode(false);
   }, [mode]);
 
-  const [deckIndex, setDeckIndex] = React.useState(0);
-  const [activeSubdeckId, setActiveSubdeckId] = React.useState<string | null>(null);
   const [cardIndex, setCardIndex] = React.useState(0);
   const [flipped, setFlipped] = React.useState(false);
   const [isFlipping, setIsFlipping] = React.useState(false);
@@ -443,12 +451,14 @@ function FlashcardStudioInner({
   >([]);
   const [stats, setStats] = React.useState({ new: 0, due: 0, total: 0 });
 
-  // Swipe-back gesture to navigate to Learn hub (disabled during study/complete modes)
+  // Swipe-back gesture to navigate to Learn hub — disabled while studying,
+  // on the results screen, or while a folder subpage is open (the
+  // NavigationStack owns the drag there and pops one level per swipe).
   const swipeDismissProps = useSwipeBackDismiss({
     onDismiss: () => onNavigateBack?.(),
     direction: "horizontal",
     rtl,
-    disabled: mode === "study" || mode === "complete",
+    disabled: mode === "study" || mode === "complete" || folderUidPath.length > 0,
   });
 
   // Compute stats from leafContent
@@ -478,31 +488,86 @@ function FlashcardStudioInner({
     if (!walkthroughActions) return;
     walkthroughActions.current = (action: string) => {
       if (action === "open-sample-deck") {
-        const leaf = filteredTree.find((node) => node.items.length === 0);
-        const idx = leaf ? tree.findIndex((n) => n.uid === leaf.uid) : -1;
-        if (idx >= 0) void startDeck(idx);
+        const leaf = flattenTree(filteredTree).find((node) => node.items.length === 0)
+          ?? flattenTree(tree).find((node) => node.items.length === 0);
+        if (leaf) void startNode(leaf);
       } else if (action === "flip-sample-card" && mode === "study") {
         setFlipped(true);
       }
     };
   });
 
-  const currentDeck = tree[deckIndex];
-  const currentSubdecks = React.useMemo(() => {
-    if (!currentDeck) return [];
-    return currentDeck.items ?? [];
-  }, [currentDeck]);
-
-  // The active deck's cards, expanded into study cards (cloze cards split
-  // into one reviewable unit per cloze index).
-  const currentDeckCards = React.useMemo<StudyCard[]>(() => {
-    if (!currentDeck) return [];
-    if (activeSubdeckId) {
-      const subdeck = currentDeck.items.find((c) => c.uid === activeSubdeckId);
-      if (subdeck) return expandCards(mergeCards(collectLeafUids(subdeck)));
+  // The drill-down folders (root → open folder), re-resolved against the
+  // latest tree. Levels whose nodes vanished (admin removed a folder) are
+  // pruned so a stale uid can never render an empty page.
+  const pathNodes = React.useMemo(
+    () =>
+      folderUidPath
+        .map((uid) => findNodeByUid(tree, uid))
+        .filter((n): n is ContentTreeNode => n !== null),
+    [folderUidPath, tree],
+  );
+  React.useEffect(() => {
+    if (pathNodes.length !== folderUidPath.length) {
+      setFolderUidPath(pathNodes.map((n) => n.uid));
     }
-    return expandCards(mergeCards(collectLeafUids(currentDeck)));
-  }, [currentDeck, activeSubdeckId, leafContent]);
+    if (studyNodeUid && !findNodeByUid(tree, studyNodeUid)) {
+      // Pack deleted mid-session (admin publish) — drop the session rather
+      // than stranding the UI in study mode with no node to study.
+      setStudyNodeUid(null);
+      setMode("decks");
+    }
+  }, [pathNodes, folderUidPath.length, tree, studyNodeUid]);
+
+  // Children visible under the content-language filter. Branches stay
+  // intact so the user can always drill in; leaf packs filter by lang.
+  const visibleChildren = React.useCallback(
+    (node: ContentTreeNode): ContentTreeNode[] => {
+      if (contentFilter === "all") return node.items;
+      return node.items.filter(
+        (child) => child.items.length > 0 || (child.lang ?? "en") === contentFilter,
+      );
+    },
+    [contentFilter],
+  );
+
+  function pushFolder(node: ContentTreeNode) {
+    haptic("selection");
+    setFolderUidPath((p) => (p[p.length - 1] === node.uid ? p : [...p, node.uid]));
+  }
+
+  function popFolder(depth?: number) {
+    haptic("selection");
+    setFolderUidPath((p) => p.slice(0, depth ?? -1));
+  }
+
+  // The node the active session studies (leaf deck or branch folder —
+  // branches aggregate every descendant leaf). Resolved live so a publish
+  // that lands mid-session never studies a stale node object.
+  const studyNode = studyNodeUid ? findNodeByUid(tree, studyNodeUid) : null;
+
+  /** Ancestor chain (root → node) for breadcrumb trails. Null on no match. */
+  function folderChain(uid: string): ContentTreeNode[] | null {
+    const walk = (nodes: ContentTreeNode[], trail: ContentTreeNode[]): ContentTreeNode[] | null => {
+      for (const node of nodes) {
+        if (node.uid === uid) return [...trail, node];
+        if (node.items.length > 0) {
+          const found = walk(node.items, [...trail, node]);
+          if (found) return found;
+        }
+      }
+      return null;
+    };
+    return walk(tree, []);
+  }
+  const studyTrail = studyNodeUid ? folderChain(studyNodeUid) ?? [] : [];
+
+  // The study node's cards, expanded into reviewable units (cloze cards
+  // split into one unit per cloze index).
+  const currentDeckCards = React.useMemo<StudyCard[]>(() => {
+    if (!studyNode) return [];
+    return expandCards(mergeCards(collectLeafUids(studyNode)));
+  }, [studyNode, mergeCards]);
 
   // Map each card id to its source pack path so image / audio assets can be
   // resolved relative to the folder the card was authored in. Built by walking
@@ -567,28 +632,12 @@ function FlashcardStudioInner({
     setMode("study");
   }
 
-  async function startDeck(deckIdx: number) {
-    setDeckIndex(deckIdx);
-    setActiveSubdeckId(null);
-    const node = tree[deckIdx];
-    if (!node) return;
+  async function startNode(node: ContentTreeNode) {
     await ensureLoaded(node);
     const cards = mergeCards(collectLeafUids(node));
     if (cards.length === 0) return;
+    setStudyNodeUid(node.uid);
     startSession(cards, node.uid);
-  }
-
-  async function startSubdeck(deckIdx: number, subdeckUid: string) {
-    setDeckIndex(deckIdx);
-    setActiveSubdeckId(subdeckUid);
-    const node = tree[deckIdx];
-    if (!node) return;
-    const child = node.items.find((c) => c.uid === subdeckUid);
-    if (!child) return;
-    await ensureLoaded(child);
-    const cards = mergeCards(collectLeafUids(child));
-    if (cards.length === 0) return;
-    startSession(cards, child.uid);
   }
 
   function flipCard() {
@@ -600,9 +649,9 @@ function FlashcardStudioInner({
   }
 
   function rateCard(rating: "again" | "hard" | "good" | "easy") {
-    if (!currentDeck || !currentCard) return;
+    if (!studyNode || !currentCard) return;
     haptic(rating === "again" ? "light" : "selection");
-    flashcardReview.recordReview(currentDeck.uid, currentCard.reviewId, rating);
+    flashcardReview.recordReview(studyNode.uid, currentCard.reviewId, rating);
     setSessionResults((prev) => [
       ...prev,
       { cardId: currentCard.reviewId, rating },
@@ -662,7 +711,7 @@ function FlashcardStudioInner({
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [mode, flipped, cardIndex, isFlipping, currentCard, sessionCards, currentDeck, bindings]);
+  }, [mode, flipped, cardIndex, isFlipping, currentCard, sessionCards, studyNode, bindings]);
 
   // Vertical snap navigation — handled by the reusable VerticalSnapGallery
   // component. The gallery renders prev/current/next cards driven by a
@@ -674,12 +723,8 @@ function FlashcardStudioInner({
   const canSwipe = mode === "study";
 
   function restartDeck() {
-    if (!currentDeck) return;
-    if (activeSubdeckId) {
-      void startSubdeck(deckIndex, activeSubdeckId);
-    } else {
-      void startDeck(deckIndex);
-    }
+    if (!studyNode) return;
+    void startNode(studyNode);
   }
 
   // Render an image list for a card face.
@@ -823,17 +868,11 @@ function FlashcardStudioInner({
     );
   };
 
-  async function openSubdecks(deckIdx: number) {
-    setDeckIndex(deckIdx);
-    setMode("subdecks");
-    const node = tree[deckIdx];
-    if (node) await ensureLoaded(node);
-  }
-
   function backToDecks() {
     haptic("selection");
     setMode("decks");
-    setActiveSubdeckId(null);
+    setStudyNodeUid(null);
+    setFolderUidPath([]);
     setCardIndex(0);
     setFlipped(false);
     setIsFlipping(false);
@@ -841,10 +880,12 @@ function FlashcardStudioInner({
     setSessionResults([]);
   }
 
+  // Closing a session returns to the folder it started from (the drill
+  // path is preserved) — only the session state is cleared.
   function closeStudy() {
     haptic("selection");
     setMode("decks");
-    setActiveSubdeckId(null);
+    setStudyNodeUid(null);
     setCardIndex(0);
     setFlipped(false);
     setIsFlipping(false);
@@ -852,12 +893,12 @@ function FlashcardStudioInner({
     setSessionResults([]);
   }
 
-  async function exportToAnki() {
-    if (!currentDeck) return;
-    await ensureLoaded(currentDeck);
+  /** Export a folder (or leaf deck) to Anki TSV — branches aggregate. */
+  async function exportToAnki(node: ContentTreeNode) {
+    await ensureLoaded(node);
     haptic("success");
-    const cards = mergeCards(collectLeafUids(currentDeck));
-    const title = currentDeck.title;
+    const cards = mergeCards(collectLeafUids(node));
+    const title = node.title;
     const deckName = title.replace(/::/g, "-").trim() || "Osler";
     const slug = title.replace(/\s+/g, "-").toLowerCase() || "deck";
 
@@ -1016,16 +1057,16 @@ function FlashcardStudioInner({
                   tabIndex={0}
                   onClick={() => {
                     if (isBranch) {
-                      void openSubdecks(idx);
+                      pushFolder(node);
                     } else {
-                      void startDeck(idx);
+                      void startNode(node);
                     }
                   }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
-                      if (isBranch) void openSubdecks(idx);
-                      else void startDeck(idx);
+                      if (isBranch) pushFolder(node);
+                      else void startNode(node);
                     }
                   }}
                   {...(isBranch ? {} : ctxLinkAttrs(routeFor("flashcards", { uid: node.uid }), node.title))}
@@ -1113,7 +1154,7 @@ function FlashcardStudioInner({
     );
   }
 
-  if (mode === "complete" && currentDeck) {
+  if (mode === "complete" && studyNode) {
     return (
       <div className="h-full overflow-y-auto osler-scroll">
         <div className="max-w-lg mx-auto px-4 py-16 text-center">
@@ -1128,10 +1169,7 @@ function FlashcardStudioInner({
 
           <h2 className="text-2xl font-bold tracking-tight mb-2">{t("flash.session.completeTitle")}</h2>
           <p className="text-sm text-muted-foreground mb-8">
-            {t("flash.session.reviewedIn", { count: doneCount, deck: currentDeck.title })}
-            {activeSubdeckId && currentDeck.items.find((c) => c.uid === activeSubdeckId)
-              ? ` :: ${currentDeck.items.find((c) => c.uid === activeSubdeckId)!.title}`
-              : ""}
+            {t("flash.session.reviewedIn", { count: doneCount, deck: studyTrail.map((n) => n.title).join(" :: ") || studyNode.title })}
           </p>
 
           <div className="grid grid-cols-3 gap-3 mb-8">
@@ -1167,7 +1205,7 @@ function FlashcardStudioInner({
   }
 
   /* ── Study view (full-screen) ────────────────────────────────────── */
-  if (mode === "study" && currentDeck && currentCard) {
+  if (mode === "study" && studyNode && currentCard) {
     return (
       <div className="fixed inset-0 z-50 bg-background flex flex-col safe-pb safe-px">
         {/* Outer owns side + bottom insets only: the header grows its own
@@ -1187,15 +1225,11 @@ function FlashcardStudioInner({
 
           <div className="h-5 w-px bg-border/60 hidden sm:block" />
 
-          <div className="hidden sm:flex items-center gap-2 text-xs text-muted-foreground">
-            <BookOpen className="size-3.5" />
-            <span className="font-medium text-foreground">{currentDeck.title}</span>
-            {activeSubdeckId && currentDeck.items.find((c) => c.uid === activeSubdeckId) && (
-              <>
-                <span className="opacity-50">&middot;</span>
-                <span>{currentDeck.items.find((c) => c.uid === activeSubdeckId)!.title}</span>
-              </>
-            )}
+          <div className="hidden sm:flex items-center gap-2 text-xs text-muted-foreground min-w-0">
+            <BookOpen className="size-3.5 shrink-0" />
+            <span className="font-medium text-foreground truncate">
+              {studyTrail.map((n) => n.title).join(" / ") || studyNode.title}
+            </span>
           </div>
 
           <div className="flex-1" />
@@ -1350,136 +1384,139 @@ function FlashcardStudioInner({
     );
   }
 
-  /* ── Subdecks view ───────────────────────────────────────────────── */
-  if (mode === "subdecks" && currentDeck) {
-    const childNodes = currentDeck.items ?? [];
-    const totalCards = nodeCardCount(currentDeck);
-    const totalDue = dueByUid.get(currentDeck.uid) ?? 0;
-
-    // Wrap the subdecks view in NavigationStack so the user can swipe
-    // back to the decks list — same iOS-style gesture as Settings. The
-    // home layer (decks grid) is rendered underneath and dims to 65%
-    // opacity while the subdecks subpage is on top, exactly like the
-    // Settings → sub-section push animation.
+  /* ── Folder pages (one NavigationStack layer per folder depth) ── */
+  // Mirrors the QBank Content tab: each drilled folder renders its own keyed
+  // layer (key = folder uid), so drilling deeper pushes a new slide-in layer
+  // and swiping back pops exactly one level, revealing the parent folder
+  // underneath. Branch rows drill deeper; leaf decks start a session.
+  const renderFolderPage = (folder: ContentTreeNode, depth: number) => {
+    const children = visibleChildren(folder);
+    const totalCards = nodeCardCount(folder);
+    const totalDue = dueByUid.get(folder.uid) ?? 0;
+    const backLabel = depth > 0
+      ? (pathNodes[depth - 1]?.title ?? t("flash.home.allDecks"))
+      : t("flash.home.allDecks");
+    const packUrls = collectPackUrls(folder);
     return (
+      <div key={folder.uid} className="max-w-5xl mx-auto px-4 md:px-8 py-8">
+        {/* Header */}
+        <div className="mb-6">
+          <button
+            onClick={() => popFolder(depth)}
+            className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors mb-3"
+          >
+            <ArrowLeft className="size-3.5" />
+            {backLabel}
+          </button>
+          <div className="flex items-center gap-2 text-xs text-muted-foreground mb-1">
+            <Layers className="size-3.5" />
+            <span>{ENGINE_META.flashcard.label}</span>
+          </div>
+          <h1 className="text-2xl md:text-3xl font-bold tracking-tight mb-1">
+            {folder.title}
+          </h1>
+          <p className="text-sm text-muted-foreground">
+            {t("flash.dueToday", { due: totalDue, total: totalCards })}
+          </p>
+        </div>
+
+        {/* Study All + Export + Offline buttons */}
+        <div className="flex items-center gap-2 mb-6">
+          <button
+            onClick={() => void startNode(folder)}
+            className="h-10 px-4 rounded-xl bg-primary text-primary-foreground font-medium text-sm hover:bg-primary/90 transition-colors flex items-center gap-2"
+          >
+            <GraduationCap className="size-4" />
+            {t("flash.home.studyAll")}
+          </button>
+          <button
+            onClick={() => void exportToAnki(folder)}
+            className="h-10 px-4 rounded-xl border border-border text-foreground font-medium text-sm hover:bg-muted/60 transition-colors flex items-center gap-2"
+          >
+            <Download className="size-4" />
+            {t("flash.exportAnki")}
+          </button>
+          <ContentCacheButton packId={folder.uid} urls={packUrls} />
+        </div>
+
+        {/* Child deck grid */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          {children.map((child) => {
+            const isBranch = child.items.length > 0;
+            const count = nodeCardCount(child);
+            const dueCount = dueByUid.get(child.uid) ?? 0;
+            return (
+              <button
+                key={child.uid}
+                onClick={() => {
+                  if (isBranch) {
+                    pushFolder(child);
+                  } else {
+                    void startNode(child);
+                  }
+                }}
+                {...(!isBranch ? ctxLinkAttrs(routeFor("flashcards", { uid: child.uid }), child.title) : {})}
+                className="osler-fade-in text-left bg-card border border-border rounded-xl p-5 hover:border-primary/40 hover:shadow-e2 hover:bg-primary/[0.02] transition-colors group"
+              >
+                <div className="flex items-center gap-3 mb-3">
+                  <div
+                    className="size-11 rounded-xl flex items-center justify-center shrink-0"
+                    style={{
+                      backgroundColor: `color-mix(in oklch, ${FLASHCARD_COLOR} 15%, transparent)`,
+                      color: FLASHCARD_COLOR,
+                    }}
+                  >
+                    {isBranch ? <Folder className="size-5" /> : <Layers className="size-5" />}
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="font-semibold truncate">{child.title}</h3>
+                    <p className="text-xs text-muted-foreground">
+                      {isBranch
+                        ? t("flash.home.subdecks", { n: child.items.length })
+                        : t("flash.home.cards", { n: count })}
+                    </p>
+                  </div>
+                  <ChevronRight className="size-4 text-muted-foreground/40 group-hover:text-muted-foreground transition-colors ml-auto shrink-0" />
+                </div>
+                {child.description && (
+                  <p className="text-xs text-muted-foreground/70 line-clamp-2 mb-3">
+                    {child.description}
+                  </p>
+                )}
+                {dueCount > 0 && (
+                  <div className="flex items-center gap-1.5">
+                    <span className="inline-flex items-center gap-1 text-xs font-medium text-warning bg-warning/10 px-2 py-0.5 rounded-full">
+                      <Clock className="size-3" />
+                      {t("flash.dueCount", { count: dueCount })}
+                    </span>
+                  </div>
+                )}
+                {dueCount === 0 && count > 0 && (
+                  <span className="text-xs text-muted-foreground/50">{t("flash.allReviewed")}</span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    );
+  };
+
+  /* ── Decks view (grid + folder stack) ───────────────────────────────── */
+  // The home layer (decks grid) renders underneath; one pushed layer per
+  // folder depth slides in on drill-down and pops on swipe-back — the same
+  // iOS-style stack as Settings and the QBank Content tab.
+  return (
+    <motion.div {...swipeDismissProps} className="h-full">
       <NavigationStack
         className="h-full"
         homeClassName=""
         subpageClassName="osler-page"
         rtl={rtl}
         home={renderDecksView()}
-        subpage={
-          <div className="max-w-5xl mx-auto px-4 md:px-8 py-8">
-            {/* Header */}
-            <div className="mb-6">
-              <button
-                onClick={backToDecks}
-                className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors mb-3"
-              >
-                <ArrowLeft className="size-3.5" />
-                {t("flash.home.allDecks")}
-              </button>
-              <div className="flex items-center gap-2 text-xs text-muted-foreground mb-1">
-                <Layers className="size-3.5" />
-                <span>{ENGINE_META.flashcard.label}</span>
-              </div>
-              <h1 className="text-2xl md:text-3xl font-bold tracking-tight mb-1">
-                {currentDeck.title}
-              </h1>
-              <p className="text-sm text-muted-foreground">
-                {t("flash.dueToday", { due: totalDue, total: totalCards })}
-              </p>
-            </div>
-
-            {/* Study All + Export buttons */}
-            <div className="flex items-center gap-2 mb-6">
-              <button
-                onClick={() => void startDeck(deckIndex)}
-                className="h-10 px-4 rounded-xl bg-primary text-primary-foreground font-medium text-sm hover:bg-primary/90 transition-colors flex items-center gap-2"
-              >
-                <GraduationCap className="size-4" />
-                {t("flash.home.studyAll")}
-              </button>
-<button
-                    onClick={() => void exportToAnki()}
-                className="h-10 px-4 rounded-xl border border-border text-foreground font-medium text-sm hover:bg-muted/60 transition-colors flex items-center gap-2"
-              >
-                <Download className="size-4" />
-                {t("flash.exportAnki")}
-              </button>
-            </div>
-
-            {/* Child deck grid */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {childNodes.map((child) => {
-                const isBranch = child.items.length > 0;
-                const count = nodeCardCount(child);
-                const dueCount = dueByUid.get(child.uid) ?? 0;
-                return (
-                  <button
-                    key={child.uid}
-                    onClick={() => {
-                      if (isBranch) {
-                        /* drill deeper — open this branch in subdecks view */
-                        const idx = tree.indexOf(currentDeck); // won't work for nested
-                        void startDeck(deckIndex); // start session with merged cards for now
-                      } else {
-                        void startSubdeck(deckIndex, child.uid);
-                      }
-                    }}
-                    className="osler-fade-in text-left bg-card border border-border rounded-xl p-5 hover:border-primary/40 hover:shadow-e2 hover:bg-primary/[0.02] transition-colors group"
-                  >
-                    <div className="flex items-center gap-3 mb-3">
-                      <div
-                        className="size-11 rounded-xl flex items-center justify-center shrink-0"
-                        style={{
-                          backgroundColor: `color-mix(in oklch, ${FLASHCARD_COLOR} 15%, transparent)`,
-                          color: FLASHCARD_COLOR,
-                        }}
-                      >
-                        {isBranch ? <Folder className="size-5" /> : <Layers className="size-5" />}
-                      </div>
-                      <div className="min-w-0">
-                        <h3 className="font-semibold truncate">{child.title}</h3>
-                        <p className="text-xs text-muted-foreground">
-                          {isBranch
-                            ? t("flash.home.subdecks", { n: child.items.length })
-                            : t("flash.home.cards", { n: count })}
-                        </p>
-                      </div>
-                      <ChevronRight className="size-4 text-muted-foreground/40 group-hover:text-muted-foreground transition-colors ml-auto shrink-0" />
-                    </div>
-                    {child.description && (
-                      <p className="text-xs text-muted-foreground/70 line-clamp-2 mb-3">
-                        {child.description}
-                      </p>
-                    )}
-                    {dueCount > 0 && (
-                      <div className="flex items-center gap-1.5">
-                        <span className="inline-flex items-center gap-1 text-xs font-medium text-warning bg-warning/10 px-2 py-0.5 rounded-full">
-                          <Clock className="size-3" />
-                          {t("flash.dueCount", { count: dueCount })}
-                        </span>
-                      </div>
-                    )}
-                    {dueCount === 0 && count > 0 && (
-                      <span className="text-xs text-muted-foreground/50">{t("flash.allReviewed")}</span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        }
-        onBack={backToDecks}
+        subpage={pathNodes.map((folder, depth) => renderFolderPage(folder, depth))}
+        onBack={() => popFolder()}
       />
-    );
-  }
-
-  /* ── Decks view (grid) ───────────────────────────────────────────── */
-  return (
-    <motion.div {...swipeDismissProps} className="h-full">
-      {renderDecksView()}
     </motion.div>
   );
 }
