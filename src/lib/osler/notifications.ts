@@ -381,25 +381,52 @@ async function snapshotPackRoster(): Promise<PackRoster | null> {
  *  logs each one as a console error). */
 let announcementsMissingUntil = 0;
 const ANNOUNCEMENTS_MISSING_COOLDOWN_MS = 10 * 60 * 1000;
+/** Client-side freshness for the broadcast file: the worker serves it with
+ *  `max-age=60` plus a 60s edge TTL, so a minute of staleness is invisible
+ *  by design. Throttle to the same window — a focus/visibility storm (every
+ *  alt-tab) must not become N network round trips. */
+const ANNOUNCEMENTS_FETCH_THROTTLE_MS = 60_000;
+let announcementsLastFetchAt = 0;
+let announcementsLastEtag: string | null = null;
+let announcementsLastBody: Announcement[] | null = null;
 export async function fetchAnnouncements(): Promise<Announcement[]> {  const apiUrl = resolvedApiUrl();
   if (!apiUrl || typeof fetch === "undefined") return [];
   if (Date.now() < announcementsMissingUntil) return [];
+  // Fresh in-memory copy: serve it without touching the network at all.
+  if (announcementsLastBody && Date.now() - announcementsLastFetchAt < ANNOUNCEMENTS_FETCH_THROTTLE_MS) {
+    return announcementsLastBody;
+  }
   try {
     const rel = ANNOUNCEMENTS_R2_KEY.replace(/^content-files\//, "");
-    const res = await fetch(`${apiUrl}/v1/content/${rel}`, { cache: "no-store" });
+    // Default cache mode (not `no-store`): repeats inside the worker's
+    // 60s max-age come from the browser HTTP cache with zero network, and
+    // revalidation past that sends If-None-Match — the worker answers 304
+    // with no body when the broadcast hasn't changed.
+    const res = await fetch(`${apiUrl}/v1/content/${rel}`, {
+      headers: announcementsLastEtag ? { "If-None-Match": announcementsLastEtag } : undefined,
+    });
+    if (res.status === 304 && announcementsLastBody) {
+      announcementsLastFetchAt = Date.now();
+      return announcementsLastBody;
+    }
     if (res.status === 404) {
       announcementsMissingUntil = Date.now() + ANNOUNCEMENTS_MISSING_COOLDOWN_MS;
       return [];
     }
-    if (!res.ok) return [];
+    if (!res.ok) return announcementsLastBody ?? [];
     announcementsMissingUntil = 0;
+    const etag = res.headers.get("etag");
+    if (etag) announcementsLastEtag = etag;
     const doc = (await res.json()) as { announcements?: unknown };
-    if (!Array.isArray(doc.announcements)) return [];
-    return (doc.announcements as Announcement[]).filter(
+    if (!Array.isArray(doc.announcements)) return announcementsLastBody ?? [];
+    const body = (doc.announcements as Announcement[]).filter(
       (a) => a && typeof a.id === "string" && typeof a.title === "string",
     );
+    announcementsLastBody = body;
+    announcementsLastFetchAt = Date.now();
+    return body;
   } catch {
-    return [];
+    return announcementsLastBody ?? [];
   }
 }
 

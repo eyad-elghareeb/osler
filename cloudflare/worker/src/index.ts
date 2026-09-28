@@ -841,6 +841,7 @@ function cors(origin: string): Record<string, string> {
     "authorization",
     "content-type",
     "content-encoding",
+    "if-none-match",
     "if-unmodified-since",
     "x-osler-realtime-conn",
     "x-support-token",
@@ -850,7 +851,7 @@ function cors(origin: string): Record<string, string> {
     "access-control-allow-origin": origin,
     "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
     "access-control-allow-headers": allowHeaders,
-    "access-control-expose-headers": "x-request-id, content-encoding, content-type, server-timing, x-osler-cache, retry-after",
+    "access-control-expose-headers": "x-request-id, content-encoding, content-type, etag, server-timing, x-osler-cache, retry-after",
     "access-control-max-age": "86400",
     vary: "Origin",
   };
