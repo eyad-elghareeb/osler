@@ -627,7 +627,7 @@ export function ItemRow({
                   <Button
                     size="iconXs"
                     variant="ghost"
-                    className="text-destructive hover:text-destructive"
+                    className="text-destructive hover:text-destructive hover:bg-destructive/10"
                     onClick={onRemove}
                     aria-label={t("common.remove")}
                   >
@@ -905,7 +905,7 @@ export function CompactRow({
               <Button
                 size="iconSm"
                 variant="ghost"
-                className="text-destructive hover:text-destructive"
+                className="text-destructive hover:text-destructive hover:bg-destructive/10"
                 onClick={onRemove}
                 aria-label={t("common.remove")}
               >
@@ -1297,7 +1297,7 @@ export function ImageListField({
               <Button
                 size="iconSm"
                 variant="ghost"
-                className="text-destructive hover:text-destructive"
+                className="text-destructive hover:text-destructive hover:bg-destructive/10"
                 onClick={() => commit(arr.filter((_, idx) => idx !== i))}
               >
                 <Trash2 className="size-3.5" />
@@ -1427,7 +1427,7 @@ export function StringListField({
               <Button
                 size="iconSm"
                 variant="ghost"
-                className="text-destructive hover:text-destructive"
+                className="text-destructive hover:text-destructive hover:bg-destructive/10"
                 onClick={() => onChange(items.filter((_, idx) => idx !== i))}
               >
                 <Trash2 className="size-3.5" />

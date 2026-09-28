@@ -27,7 +27,7 @@ import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { OslerCard } from "@/components/osler/ui-primitives";
 import { AdminPageFrame } from "@/components/osler/admin/admin-page-frame";
 import { cn } from "@/lib/utils";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -371,6 +371,7 @@ function DangerZoneSection() {
           <AlertDialogFooter>
             <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
             <AlertDialogAction
+              className={cn(buttonVariants({ variant: "destructive" }))}
               onClick={() => {
                 haptic("warning");
                 reset();

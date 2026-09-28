@@ -276,7 +276,7 @@ export function ChoicesEditor({
               <Button
                 size="iconSm"
                 variant="ghost"
-                className="text-destructive hover:text-destructive"
+                className="text-destructive hover:text-destructive hover:bg-destructive/10"
                 onClick={() => removeChoice(i)}
               >
                 <Trash2 className="size-3.5" />

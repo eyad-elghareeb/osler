@@ -502,7 +502,7 @@ export function DataTablesField({
               <Button
                 size="iconSm"
                 variant="ghost"
-                className="text-destructive hover:text-destructive shrink-0"
+                className="text-destructive hover:text-destructive hover:bg-destructive/10 shrink-0"
                 onClick={() => removeTable(i)}
               >
                 <Trash2 className="size-3.5" />
@@ -536,7 +536,7 @@ export function DataTablesField({
                 <Button
                   size="iconSm"
                   variant="ghost"
-                  className="text-destructive hover:text-destructive shrink-0"
+                  className="text-destructive hover:text-destructive hover:bg-destructive/10 shrink-0"
                   onClick={() => removeRow(i, ri)}
                 >
                   <X className="size-3.5" />
@@ -701,7 +701,7 @@ export function DataImagesField({
               <Button
                 size="iconSm"
                 variant="ghost"
-                className="text-destructive hover:text-destructive"
+                className="text-destructive hover:text-destructive hover:bg-destructive/10"
                 onClick={() => commit(arr.filter((_, idx) => idx !== i))}
               >
                 <Trash2 className="size-3.5" />

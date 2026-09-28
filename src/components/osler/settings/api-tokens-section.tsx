@@ -7,7 +7,7 @@ import { haptic } from "@/lib/osler/native";
 import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { OslerCard, EmptyState, AnimatedDisclosure } from "@/components/osler/ui-primitives";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
@@ -279,7 +279,7 @@ export function ApiTokensSection() {
                   {status !== "revoked" && status !== "expired" && (
                     <AlertDialog>
                       <AlertDialogTrigger asChild>
-                        <Button type="button" variant="ghost" size="iconSm" className="text-destructive hover:text-destructive shrink-0 ms-2" aria-label={t("admin.tokens.revoke")}>
+                        <Button type="button" variant="ghost" size="iconSm" className="text-destructive hover:text-destructive hover:bg-destructive/10 shrink-0 ms-2" aria-label={t("admin.tokens.revoke")}>
                           <Trash2 className={cn("size-3.5", rtl && "rtl-flip-x")} />
                         </Button>
                       </AlertDialogTrigger>
@@ -290,7 +290,7 @@ export function ApiTokensSection() {
                         </AlertDialogHeader>
                         <AlertDialogFooter>
                           <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
-                          <AlertDialogAction onClick={() => revoke(tok.id)}>{t("admin.tokens.revoke")}</AlertDialogAction>
+                          <AlertDialogAction onClick={() => revoke(tok.id)} className={cn(buttonVariants({ variant: "destructive" }))}>{t("admin.tokens.revoke")}</AlertDialogAction>
                         </AlertDialogFooter>
                       </AlertDialogContent>
                     </AlertDialog>

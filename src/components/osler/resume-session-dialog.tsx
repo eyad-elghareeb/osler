@@ -242,7 +242,7 @@ export function ResumeSessionDialog({ open, onOpenChange }: ResumeSessionDialogP
           <Button
             variant="ghost"
             size="sm"
-            className="text-destructive hover:text-destructive self-start sm:self-auto"
+            className="text-destructive hover:text-destructive hover:bg-destructive/10 self-start sm:self-auto"
             onClick={handleDiscard}
           >
             <Trash2 className="size-3.5 ms-1.5" />

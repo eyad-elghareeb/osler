@@ -184,7 +184,7 @@ function BatchSummary({
             <Button
               size="xs"
               variant="outline"
-              className="justify-start text-destructive hover:text-destructive"
+              className="justify-start text-destructive hover:text-destructive hover:bg-destructive/10 hover:border-destructive/40"
               onClick={() => onDiscardStaged(nodes)}
               disabled={busy}
             >
@@ -212,7 +212,7 @@ function BatchSummary({
           </Button>
         )}
         {canManage && (
-          <Button size="xs" variant="outline" className="justify-start text-destructive hover:text-destructive" onClick={() => onDelete(nodes)} disabled={busy}>
+          <Button size="xs" variant="outline" className="justify-start text-destructive hover:text-destructive hover:bg-destructive/10 hover:border-destructive/40" onClick={() => onDelete(nodes)} disabled={busy}>
             <Trash2 className="me-1.5 size-3" /> {t("admin.studio.batchDelete")}
           </Button>
         )}
@@ -319,7 +319,7 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
               <Button
                 size="xs"
                 variant="outline"
-                className="col-span-2 text-destructive hover:text-destructive"
+                className="col-span-2 text-destructive hover:text-destructive hover:bg-destructive/10 hover:border-destructive/40"
                 onClick={() => props.onDiscardStaged(node)}
                 disabled={busy}
               >
@@ -388,7 +388,7 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
             </Button>
           )}
           {canManage && (
-            <Button size="xs" variant="outline" className="text-destructive hover:text-destructive" onClick={() => props.onDelete(node)}>
+            <Button size="xs" variant="outline" className="text-destructive hover:text-destructive hover:bg-destructive/10 hover:border-destructive/40" onClick={() => props.onDelete(node)}>
               <Trash2 className="me-1 size-3" /> {t("admin.studio.delete")}
             </Button>
           )}
@@ -460,7 +460,7 @@ function FolderDetail({ node, canManage, busy, onRename, onDelete, onMove, onPub
           <Button
             size="xs"
             variant="outline"
-            className="text-destructive hover:text-destructive"
+            className="text-destructive hover:text-destructive hover:bg-destructive/10 hover:border-destructive/40"
             onClick={() => onDelete?.(node)}
             disabled={busy}
           >
