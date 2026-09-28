@@ -806,6 +806,8 @@ export const en = {
     "flash.session.timeGood": "10 min",
     "flash.session.timeEasy": "4 d",
     "flash.session.reviewedIn": "You reviewed {count} cards in {deck}",
+    "flash.session.deckRemoved": "Deck removed",
+    "flash.session.deckRemovedDesc": "This deck was removed while you were studying it.",
     "flash.exitTooltip": "Exit study session (Esc)",
     "flash.exit": "Exit",
     "flash.prevCardTooltip": "Previous card (←)",

@@ -35,6 +35,7 @@ import type {
 import { renderRichText, resolveContentAsset } from "@/lib/osler/richtext";
 import { flashcardReview, storage } from "@/lib/osler/storage";
 import { useContentTree } from "@/hooks/use-content-tree";
+import { useToast } from "@/hooks/use-toast";
 import { useShortcutBindings } from "@/hooks/use-shortcuts";
 import { isTextInput } from "@/lib/osler/shortcuts";
 import { matchSingleChordBinding } from "@/components/osler/qbank/shared";
@@ -366,6 +367,7 @@ function FlashcardStudioInner({
   const onNavigateBack = propOnNavigateBack || (() => navigate("learn"));
 
   const { t, rtl, contentFilter } = useI18n();
+  const { toast } = useToast();
   const {
     trees,
     leafContent,
@@ -513,11 +515,16 @@ function FlashcardStudioInner({
     }
     if (studyNodeUid && !findNodeByUid(tree, studyNodeUid)) {
       // Pack deleted mid-session (admin publish) — drop the session rather
-      // than stranding the UI in study mode with no node to study.
+      // than stranding the UI in study mode with no node to study. Toast
+      // only when a session was actually in flight, so a stale uid left
+      // behind on the hub never pops a message on its own.
+      if (mode !== "decks") {
+        toast({ title: t("flash.session.deckRemoved"), description: t("flash.session.deckRemovedDesc") });
+      }
       setStudyNodeUid(null);
       setMode("decks");
     }
-  }, [pathNodes, folderUidPath.length, tree, studyNodeUid]);
+  }, [pathNodes, folderUidPath.length, tree, studyNodeUid, mode, toast, t]);
 
   // Children visible under the content-language filter. Branches stay
   // intact so the user can always drill in; leaf packs filter by lang.

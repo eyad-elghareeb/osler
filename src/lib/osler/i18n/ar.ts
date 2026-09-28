@@ -807,6 +807,8 @@ export const ar = {
     "flash.session.timeGood": "10 د",
     "flash.session.timeEasy": "4 ي",
     "flash.session.reviewedIn": "راجعت {count} بطاقات في {deck}",
+    "flash.session.deckRemoved": "تمت إزالة المجموعة",
+    "flash.session.deckRemovedDesc": "أُزيلت هذه المجموعة أثناء مذاكرتك لها.",
     "flash.exitTooltip": "إنهاء جلسة المذاكرة (Esc)",
     "flash.exit": "خروج",
     "flash.prevCardTooltip": "البطاقة السابقة (←)",
