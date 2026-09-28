@@ -23,6 +23,7 @@ import {
   CheckCircle2,
   Minus,
   Plus,
+  RotateCcw,
 } from "lucide-react";
 import "plyr/dist/plyr.css";
 import {
@@ -53,6 +54,7 @@ import {
   DropdownMenuSeparator,
 } from "@/components/ui/dropdown-menu";
 import { setImmersiveMode } from "./immersive-mode";
+import { useToast } from "@/hooks/use-toast";
 import { useShortcutListener } from "@/hooks/use-shortcuts";
 import { useI18n } from "./i18n-provider";
 import { HubSkeleton, EmptyState, ComingSoonState, PageHeader, SectionHeading, MetricBar } from "./ui-primitives";
@@ -180,6 +182,10 @@ export function VideosStudio({
   const [folderUidPath, setFolderUidPath] = React.useState<string[]>([]);
   const [folderVideos, setFolderVideos] = React.useState<VideoListItem[]>([]);
   const [folderLoading, setFolderLoading] = React.useState(false);
+  // True when the last tree fetch failed — the hub must read as "load
+  // failed" (toast + retry) rather than "no content".
+  const [treeError, setTreeError] = React.useState(false);
+  const { toast } = useToast();
   // Sort ("more options" layer). Content search lives in the global
   // search bar (AppShell → GlobalSearchPanel), not per-view.
   const [sortMode, setSortMode] = React.useState<"default" | "longest" | "shortest" | "title">("default");
@@ -208,6 +214,8 @@ export function VideosStudio({
 
   /* ── Load tree (manifest) only — folder videos load on demand ── */
   const loadTreeData = React.useCallback(() => {
+    setTreeLoading(true);
+    setTreeError(false);
     (async () => {
       try {
         const treeData = await loadVideoTree();
@@ -225,11 +233,13 @@ export function VideosStudio({
         });
       } catch (e) {
         console.error("Failed to load videos tree:", e);
+        setTreeError(true);
+        toast({ title: t("videos.loadFailed"), variant: "destructive" });
       } finally {
         setTreeLoading(false);
       }
     })();
-  }, []);
+  }, [toast, t]);
 
   React.useEffect(() => {
     loadTreeData();
@@ -665,7 +675,21 @@ export function VideosStudio({
       />
       <div className="mt-4">
         {tree.length === 0 ? (
-          <ComingSoonState icon={VideoIcon} />
+          treeError ? (
+            <EmptyState
+              icon={VideoIcon}
+              title={t("videos.loadFailed")}
+              description={t("videos.loadFailedDesc")}
+              actions={
+                <Button variant="outline" onClick={() => { haptic("selection"); loadTreeData(); }}>
+                  <RotateCcw className="size-4 me-1.5" />
+                  {t("common.retry")}
+                </Button>
+              }
+            />
+          ) : (
+            <ComingSoonState icon={VideoIcon} />
+          )
         ) : filteredRoots.length === 0 ? (
           <EmptyState icon={Folder} title={t("videos.empty")} description={t("videos.emptyDesc")} />
         ) : (

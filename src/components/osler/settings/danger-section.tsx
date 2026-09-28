@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { storage } from "@/lib/osler/storage";
 import { clearWalkthroughCompleted, type TourId } from "@/components/osler/walkthrough";
 import { useOslerRouter } from "@/lib/osler/navigation";
+import { toast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
 import { useI18n } from "@/components/osler/i18n-provider";
 
@@ -29,6 +30,8 @@ export function DangerZoneSection() {
   const [resetAllText, setResetAllText] = React.useState("");
   const [resetting, setResetting] = React.useState(false);
   const [resetError, setResetError] = React.useState("");
+  const [clearing, setClearing] = React.useState(false);
+  const [clearError, setClearError] = React.useState("");
 
   React.useEffect(() => {
     const update = () => setProgressCount(storage.allProgress().length);
@@ -42,10 +45,21 @@ export function DangerZoneSection() {
   }, []);
 
   const handleClearProgress = () => {
-    if (typeof window !== "undefined") {
+    if (typeof window === "undefined") return;
+    setClearing(true);
+    setClearError("");
+    haptic("warning");
+    try {
       storage.clearAll();
       setProgressCount(0);
       setConfirmClear(false);
+      haptic("success");
+      toast({ title: t("settings.danger.clearedAll") });
+    } catch (err) {
+      setClearError(t("settings.danger.clearFailed", { error: (err as Error).message }));
+      haptic("error");
+    } finally {
+      setClearing(false);
     }
   };
 
@@ -133,15 +147,20 @@ export function DangerZoneSection() {
           {t("settings.danger.clearAll")}
         </Button>
       ) : (
+        <>
         <div className="flex items-center gap-2">
           <span className="text-xs text-destructive font-medium">{t("settings.danger.confirm")}</span>
-          <Button size="sm" variant="destructive" className="h-7 text-xs" onClick={handleClearProgress}>
+          <Button size="sm" variant="destructive" className="h-7 text-xs" onClick={handleClearProgress} disabled={clearing} loading={clearing}>
             {t("settings.danger.confirmYes")}
           </Button>
           <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => setConfirmClear(false)}>
             {t("common.cancel")}
           </Button>
         </div>
+        {clearError && (
+          <p className="text-xs text-destructive mt-2">{clearError}</p>
+        )}
+        </>
       )}
 
       {/* Hard reset — wipes every local store and bookmark. Distinct from

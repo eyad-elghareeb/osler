@@ -27,6 +27,7 @@ import {
   Link2,
   ChevronLeft,
   List,
+  RotateCcw,
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import { resilientImport } from "@/lib/osler/dynamic-import";
@@ -185,6 +186,10 @@ export function Library({ initialArticleId, onNavigateBack: propOnNavigateBack }
 
   const [tree, setTree] = React.useState<ContentTreeNode[]>([]);
   const [allArticles, setAllArticles] = React.useState<ArticleMeta[]>([]);
+  // True when the last tree/metadata fetch failed — the hub must read as
+  // "load failed" (toast + retry) rather than "no content".
+  const [treeError, setTreeError] = React.useState(false);
+  const { toast } = useToast();
   const [activeFile, setActiveFile] = React.useState<string | null>(
     initialArticleId ?? null
   );
@@ -312,16 +317,25 @@ export function Library({ initialArticleId, onNavigateBack: propOnNavigateBack }
   // Paint the folder tree from the manifest immediately; article metadata
   // (titles, read times) enriches the file list in the background.
   const loadLibraryData = React.useCallback(() => {
+    setTreeError(false);
     loadArticleTree()
       .then((treeData) => {
         setTree(treeData);
         setAllArticles(articlesFromManifestTree(treeData));
       })
-      .catch((e) => console.error("Failed to load article tree:", e));
+      .catch((e) => {
+        console.error("Failed to load article tree:", e);
+        setTreeError(true);
+        toast({ title: t("library.loadFailed"), variant: "destructive" });
+      });
     listAllArticles()
       .then(setAllArticles)
-      .catch((e) => console.error("Failed to load article metadata:", e));
-  }, []);
+      .catch((e) => {
+        console.error("Failed to load article metadata:", e);
+        setTreeError(true);
+        toast({ title: t("library.loadFailed"), variant: "destructive" });
+      });
+  }, [toast, t]);
 
   React.useEffect(() => {
     loadLibraryData();
@@ -422,7 +436,7 @@ export function Library({ initialArticleId, onNavigateBack: propOnNavigateBack }
     haptic("light");
     setReportOpen(true);
   }, []);
-  const { toast } = useToast();
+  // (`toast` is declared with the tree state at the top of the component.)
 
   // Share / copy link — canonical deep link so the URL opens this exact
   // article (`/library?article=…`). Web Share falls back to the clipboard
@@ -618,6 +632,8 @@ export function Library({ initialArticleId, onNavigateBack: propOnNavigateBack }
           bookmarks={bookmarks}
           bookmarkedArticles={bookmarkedArticles}
           activeFile={activeFile}
+          treeError={treeError}
+          onRetry={loadLibraryData}
           onOpenArticle={openArticleByFile}
           onToggleBookmark={toggleBookmark}
         />
@@ -739,6 +755,8 @@ export function Library({ initialArticleId, onNavigateBack: propOnNavigateBack }
                 bookmarkedArticles={bookmarkedArticles}
                 fullScreen={!activeFile}
                 onClose={activeFile ? () => setSidebarOpen(false) : undefined}
+                treeError={treeError}
+                onRetry={loadLibraryData}
               />
             </motion.div>
           </motion.div>
@@ -757,6 +775,8 @@ export function Library({ initialArticleId, onNavigateBack: propOnNavigateBack }
           sidebarTab={sidebarTab}
           onTabChange={setSidebarTab}
           bookmarkedArticles={bookmarkedArticles}
+          treeError={treeError}
+          onRetry={loadLibraryData}
         />
       </aside>
 
@@ -913,6 +933,8 @@ function MobileHub({
   bookmarks,
   bookmarkedArticles,
   activeFile,
+  treeError,
+  onRetry,
   onOpenArticle,
   onToggleBookmark,
 }: {
@@ -921,6 +943,8 @@ function MobileHub({
   bookmarks: Set<string>;
   bookmarkedArticles: ArticleMeta[];
   activeFile: string | null;
+  treeError: boolean;
+  onRetry: () => void;
   onOpenArticle: (file: string) => void;
   onToggleBookmark: (file: string) => void;
 }) {
@@ -1004,7 +1028,21 @@ function MobileHub({
             </div>
           )
         ) : allArticles.length === 0 ? (
-          <ComingSoonState icon={BookOpen} className="py-16" />
+          treeError ? (
+            <SharedEmptyState
+              icon={BookOpen}
+              title={t("library.loadFailed")}
+              description={t("library.loadFailedDesc")}
+              actions={
+                <Button variant="outline" size="sm" onClick={() => { haptic("selection"); onRetry(); }}>
+                  <RotateCcw className="size-3.5 me-1.5" />
+                  {t("common.retry")}
+                </Button>
+              }
+            />
+          ) : (
+            <ComingSoonState icon={BookOpen} className="py-16" />
+          )
         ) : tree.length === 0 ? (
           <div className="space-y-1 mt-2.5">
             {allArticles.map((a) => (
@@ -1551,6 +1589,8 @@ function SidebarContent({
   bookmarkedArticles,
   fullScreen,
   onClose,
+  treeError,
+  onRetry,
 }: {
   tree: ContentTreeNode[];
   articleCount: number;
@@ -1564,6 +1604,8 @@ function SidebarContent({
   bookmarkedArticles: ArticleMeta[];
   fullScreen?: boolean;
   onClose?: () => void;
+  treeError: boolean;
+  onRetry: () => void;
 }) {
   const { t } = useI18n();
   return (
@@ -1618,6 +1660,20 @@ function SidebarContent({
       </div>
 
       <div className="flex-1 overflow-y-auto osler-scroll p-2 space-y-0.5 osler-tabbar-pad md:pb-2" data-walkthrough="library-tree">
+        {treeError && (
+          <div className="mx-0 mt-0 mb-1.5 rounded-lg border border-destructive/30 bg-destructive-soft px-3 py-2.5 text-center">
+            <p className="text-xs font-medium text-destructive">{t("library.loadFailed")}</p>
+            <Button
+              size="sm"
+              variant="outline"
+              className="mt-2 h-7 text-xs"
+              onClick={() => { haptic("selection"); onRetry(); }}
+            >
+              <RotateCcw className="size-3.5 me-1.5" />
+              {t("common.retry")}
+            </Button>
+          </div>
+        )}
         {sidebarTab === "bookmarks" && bookmarkedArticles.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-10 text-center">
             <BookmarkX className="size-8 text-muted-foreground/40 mb-2" />
