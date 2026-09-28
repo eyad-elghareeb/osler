@@ -1631,7 +1631,7 @@ function SidebarContent({
             {bookmarkedArticles.map((a) => (
               <button
                 key={a.file}
-                onClick={() => onOpenArticle(a.file)}
+                onClick={() => { haptic("light"); onOpenArticle(a.file); }}
                 {...ctxLinkAttrs(routeFor("library", { article: a.file }), a.title)}
                 className={cn(
                   "w-full flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm transition-colors text-left",
@@ -1649,7 +1649,7 @@ function SidebarContent({
           <FolderTreeNav
             tree={tree}
             selected={activeFile}
-            onSelect={(node) => onOpenArticle(node.uid)}
+            onSelect={(node) => { haptic("light"); onOpenArticle(node.uid); }}
           />
         )}
       </div>

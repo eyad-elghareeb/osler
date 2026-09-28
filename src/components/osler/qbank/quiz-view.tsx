@@ -531,6 +531,20 @@ export function QuizView({
     haptic("light");
     onTogglePause();
   }, [onTogglePause]);
+  // Same shared-entry-point treatment for the three highest-frequency
+  // session actions: tap and keyboard shortcut must feel identical.
+  const selectWithHaptic = React.useCallback((idx: number) => {
+    haptic("light");
+    onSelect(idx);
+  }, [onSelect]);
+  const submitWithHaptic = React.useCallback(() => {
+    haptic("success");
+    onSubmit();
+  }, [onSubmit]);
+  const flagWithHaptic = React.useCallback(() => {
+    haptic("selection");
+    onToggleFlag();
+  }, [onToggleFlag]);
 
   // Horizontal swipe-to-tab — mobile 2-page (split) mode only. Lets the
   // user swipe sideways between the "Question" and "Explanation" tabs
@@ -774,7 +788,7 @@ export function QuizView({
                       longPressFired.current = false;
                       return;
                     }
-                    onSelect(idx);
+                    selectWithHaptic(idx);
                   }}
                   onContextMenu={(e) => {
                     if (!interactive) return;
@@ -1259,7 +1273,7 @@ export function QuizView({
       if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.altKey && !submitted && !isExamMode) {
         if (isMCQ ? selected !== undefined : true) {
           e.preventDefault();
-          onSubmit();
+          submitWithHaptic();
         }
         return;
       }
@@ -1267,11 +1281,11 @@ export function QuizView({
         case "qbank.prev": e.preventDefault(); goPrev(); break;
         case "qbank.next": e.preventDefault(); goNext(); break;
         case "qbank.pause": e.preventDefault(); togglePause(); break;
-        case "qbank.flag": e.preventDefault(); onToggleFlag(); break;
+        case "qbank.flag": e.preventDefault(); flagWithHaptic(); break;
         case "qbank.submit":
           if (!isExamMode && !submitted && (isMCQ ? selected !== undefined : true)) {
             e.preventDefault();
-            onSubmit();
+            submitWithHaptic();
           }
           break;
         case "qbank.aiAssistant":
@@ -1297,7 +1311,7 @@ export function QuizView({
         case "qbank.answer4": case "qbank.answer5": {
           if (isMCQ && !submitted) {
             const idx = parseInt(actionId.slice(-1), 10) - 1;
-            if (idx < q.choices.length) { e.preventDefault(); onSelect(idx); }
+            if (idx < q.choices.length) { e.preventDefault(); selectWithHaptic(idx); }
           }
           break;
         }
@@ -1306,7 +1320,7 @@ export function QuizView({
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [q, isMCQ, submitted, selected, isExamMode, isPausedOrLocked, togglePause, onToggleFlag, goPrev, goNext, onSelect, onSubmit, onToggleAiAssistant, onToggleNotes, onNewNote, onToggleQuizSettings, onToggleCalculator, onToggleLabValues, onRetry, onFinish, onExitRequest, setTool, readonly, bindings]);
+  }, [q, isMCQ, submitted, selected, isExamMode, isPausedOrLocked, togglePause, flagWithHaptic, goPrev, goNext, selectWithHaptic, submitWithHaptic, onToggleAiAssistant, onToggleNotes, onNewNote, onToggleQuizSettings, onToggleCalculator, onToggleLabValues, onRetry, onFinish, onExitRequest, setTool, readonly, bindings]);
 
   const currentHighlights = session.highlights?.[session.current] ?? [];
   const strikethroughs = session.strikethroughs[session.current] ?? [];
@@ -1893,7 +1907,7 @@ export function QuizView({
                 <div className="h-5 w-px bg-border mx-1 hidden sm:block" aria-hidden="true" />
 
                 <Button
-                  variant="outline" size="sm" onClick={onToggleFlag}
+                  variant="outline" size="sm" onClick={flagWithHaptic}
                   data-walkthrough="qbank-flag"
                   className={`h-9 rounded-lg ${session.flagged[session.current] ? "border-warning bg-warning-soft text-warning hover:bg-warning-soft hover:text-warning hover:border-warning" : ""}`}
                   title={session.flagged[session.current] ? t("qbank.session.unflagQuestion") : t("qbank.session.flagForReview")}
@@ -1916,12 +1930,12 @@ export function QuizView({
                 <div className="h-5 w-px bg-border mx-1 hidden sm:block" aria-hidden="true" />
 
                 {!isExamMode && !submitted && isMCQ && (
-                  <Button size="sm" onClick={onSubmit} disabled={selected === undefined} className="h-9 rounded-lg">
+                  <Button size="sm" onClick={submitWithHaptic} disabled={selected === undefined} className="h-9 rounded-lg">
                     {t("qbank.session.submitAnswer")}
                   </Button>
                 )}
                 {!isExamMode && !submitted && !isMCQ && !qIsWritten && (
-                  <Button size="sm" onClick={onSubmit} className="h-9 rounded-lg">
+                  <Button size="sm" onClick={submitWithHaptic} className="h-9 rounded-lg">
                     {session.engine === "flashcard" ? t("qbank.session.revealAnswer") : t("qbank.session.submitSelfGrade")}
                   </Button>
                 )}
@@ -1970,7 +1984,7 @@ export function QuizView({
               <>
                 <Button
                   variant="outline" size="icon"
-                  onClick={onToggleFlag}
+                  onClick={flagWithHaptic}
                   data-walkthrough="qbank-flag"
                   className={`size-10 rounded-lg shrink-0 osler-touch-target ${session.flagged[session.current] ? "border-warning bg-warning-soft text-warning hover:bg-warning-soft hover:text-warning hover:border-warning" : ""}`}
                   title={session.flagged[session.current] ? t("qbank.session.unflagShort") : t("qbank.session.flag")}
@@ -2092,7 +2106,7 @@ export function QuizView({
               </Button>
             ) : !isExamMode && !submitted && isMCQ ? (
               <Button
-                size="sm" onClick={onSubmit} disabled={selected === undefined}
+                size="sm" onClick={submitWithHaptic} disabled={selected === undefined}
                 data-walkthrough="qbank-next"
                 className="flex-1 h-10 rounded-lg osler-touch-target"
               >
@@ -2100,7 +2114,7 @@ export function QuizView({
               </Button>
             ) : !isExamMode && !submitted && !isMCQ && !qIsWritten ? (
               <Button
-                size="sm" onClick={onSubmit}
+                size="sm" onClick={submitWithHaptic}
                 data-walkthrough="qbank-next"
                 className="flex-1 h-10 rounded-lg osler-touch-target"
               >

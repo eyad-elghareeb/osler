@@ -478,7 +478,8 @@ export function Dashboard({
             initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ ...MOTION_TRANSITION.slow, delay: 0.05 }}
-            onClick={() => setResumeDialogOpen(true)}
+            onClick={() => { haptic("selection"); setResumeDialogOpen(true); }}
+            whileTap={{ scale: 0.99 }}
             className="osler-surface-hero mb-6 p-5 md:p-6 text-start w-full hover:shadow-e2 transition-shadow"
           >
             <div className="flex items-start justify-between gap-4 flex-wrap">

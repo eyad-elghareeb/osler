@@ -21,6 +21,7 @@ import { type OrbState } from "thinking-orbs";
 import FluidOrb from "@/components/ui/fluid-orb";
 import { AiMarkdown } from "@/components/osler/ai-markdown";
 import { MOTION_TRANSITION, MOTION_SPRING } from "@/lib/osler/motion";
+import { haptic } from "@/lib/osler/native";
 import { useOslerRouter, routeFor } from "@/lib/osler/navigation";
 import { ctxLinkAttrs } from "@/lib/osler/deep-link";
 import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/walkthrough";
@@ -902,6 +903,7 @@ function OsceStudioInner({
   function toggleVoice() {
     if (!hasApiKey()) { setError("Set a Gemini API key in Settings first."); return; }
     const next = !voiceOn;
+    haptic("selection");
     setVoiceOn(next);
     // Opening voice also opens the full-screen overlay (ChatGPT-voice-style).
     // Closing voice dismisses the overlay and ends the call.
@@ -931,6 +933,7 @@ function OsceStudioInner({
 
   /** End the Live call completely — closes the WebSocket, mic, and overlay. */
   function endVoiceCall() {
+    haptic("light");
     setVoiceOn(false);
     setVoiceOverlayOpen(false);
     localStorage.setItem(STORAGE.voiceOn, "false");
@@ -1122,6 +1125,7 @@ function OsceStudioInner({
   /* ── Phase: Select (Scenario Picker) ──────────────────────── */
 
   async function selectPack(pack: { node: ContentTreeNode; content: OsceContent | null }) {
+    haptic("selection");
     let content = pack.content;
     // Guard: branch nodes (folders with sub-packs but no direct data files)
     // can't be loaded as a single pack. This shouldn't happen now that the
@@ -1788,6 +1792,7 @@ function OsceStudioInner({
       // The student cut the professor off by typing their answer — interrupt
       // the live speech and commit the professor's partial statement first.
       if (voiceOn && voicePhaseRef.current === "speaking") interruptSpeaking();
+      haptic("light");
       setInputText("");
       setSending(true);
       setError(null);
@@ -1850,6 +1855,7 @@ function OsceStudioInner({
         return;
       }
       if (!activeCase) return;
+      haptic("selection");
       stopTimer();
       if (abortRef.current) abortRef.current.abort();
       setThinking(true);
@@ -1863,8 +1869,10 @@ function OsceStudioInner({
         clearSession();
         setResult(r);
         setPhase("debrief");
+        haptic("success");
         if (r.score >= 80) setTimeout(launchConfetti, 400);
       } catch (err: unknown) {
+        haptic("error");
         setError(err instanceof Error ? err.message : "Feedback failed");
       } finally {
         setThinking(false);

@@ -551,6 +551,7 @@ function FlashcardStudioInner({
     : false;
 
   function startSession(cards: Flashcard[], uid: string) {
+    haptic("selection");
     const studyCards = expandCards(cards);
     const cardIds = studyCards.map((c) => c.reviewId);
     const dueIds = flashcardReview.getCardsDue(uid, cardIds);
@@ -592,6 +593,7 @@ function FlashcardStudioInner({
 
   function flipCard() {
     if (isFlipping) return;
+    haptic("light");
     setIsFlipping(true);
     setFlipped((f) => !f);
     setTimeout(() => setIsFlipping(false), 350);
@@ -599,6 +601,7 @@ function FlashcardStudioInner({
 
   function rateCard(rating: "again" | "hard" | "good" | "easy") {
     if (!currentDeck || !currentCard) return;
+    haptic(rating === "again" ? "light" : "selection");
     flashcardReview.recordReview(currentDeck.uid, currentCard.reviewId, rating);
     setSessionResults((prev) => [
       ...prev,
@@ -616,6 +619,7 @@ function FlashcardStudioInner({
 
   function nextCard() {
     if (cardIndex < sessionCards.length - 1) {
+      haptic("selection");
       setNavDir("next");
       setCardIndex((i) => i + 1);
       setFlipped(false);
@@ -625,6 +629,7 @@ function FlashcardStudioInner({
 
   function prevCard() {
     if (cardIndex > 0) {
+      haptic("selection");
       setNavDir("prev");
       setCardIndex((i) => i - 1);
       setFlipped(false);
@@ -826,6 +831,7 @@ function FlashcardStudioInner({
   }
 
   function backToDecks() {
+    haptic("selection");
     setMode("decks");
     setActiveSubdeckId(null);
     setCardIndex(0);
@@ -836,6 +842,7 @@ function FlashcardStudioInner({
   }
 
   function closeStudy() {
+    haptic("selection");
     setMode("decks");
     setActiveSubdeckId(null);
     setCardIndex(0);

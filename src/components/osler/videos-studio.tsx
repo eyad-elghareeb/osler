@@ -2030,7 +2030,7 @@ function PlayerSpeedControl({
     >
       <button
         type="button"
-        onClick={() => onStep(-SPEED_STEP)}
+        onClick={() => { haptic("selection"); onStep(-SPEED_STEP); }}
         disabled={disabled}
         aria-label={t("videos.speedDown")}
         title={t("videos.speedDown")}
@@ -2040,7 +2040,7 @@ function PlayerSpeedControl({
       </button>
       <button
         type="button"
-        onClick={onReset}
+        onClick={() => { haptic("light"); onReset(); }}
         disabled={disabled}
         aria-label={t("videos.speedReset")}
         title={t("videos.speedReset")}
@@ -2050,7 +2050,7 @@ function PlayerSpeedControl({
       </button>
       <button
         type="button"
-        onClick={() => onStep(SPEED_STEP)}
+        onClick={() => { haptic("selection"); onStep(SPEED_STEP); }}
         disabled={disabled}
         aria-label={t("videos.speedUp")}
         title={t("videos.speedUp")}
@@ -2072,7 +2072,7 @@ function PlayerSpeedControl({
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" aria-label={t("videos.speed")}>
           {presets.map((preset) => (
-            <DropdownMenuItem key={preset} onClick={() => onPreset(preset)}>
+            <DropdownMenuItem key={preset} onClick={() => { haptic("selection"); onPreset(preset); }}>
               {fmtRate(preset)}
               {Math.abs(preset - rate) < 0.001 && <Check className="size-3.5 ms-auto" />}
             </DropdownMenuItem>
