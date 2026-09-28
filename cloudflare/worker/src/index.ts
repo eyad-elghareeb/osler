@@ -92,6 +92,9 @@ const MAX_USER_STORAGE_BYTES = 25_600_000;
 const MAX_GZIP_BODY_BYTES = 27_000_000;
 const OAUTH_TTL_MS = 10 * 60 * 1000;
 const HANDOFF_TTL_MS = 5 * 60 * 1000;
+// Leeway for clock skew between Google's certs/token timestamps and the
+// Worker's clock when validating `exp` on the Google id_token.
+const GOOGLE_CLOCK_SKEW_MS = 60 * 1000;
 
 const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_BUCKETS = new Map<string, { count: number; expiresAt: number }>();
@@ -1468,7 +1471,9 @@ async function verifyGoogleIdToken(token: string, env: Env, nonce: string): Prom
   const key = await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
   const verified = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", key, unb64url(encodedSignature), encoder.encode(`${encodedHeader}.${encodedPayload}`));
   const audience = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
-  if (!verified || !audience.includes(env.GOOGLE_CLIENT_ID) || !["accounts.google.com", "https://accounts.google.com"].includes(claims.iss) || Number(claims.exp) * 1000 <= now() || claims.nonce !== nonce || !claims.email_verified || !claims.sub || !validEmail(claims.email)) {
+  // `exp` gets a skew leeway (a token minted seconds before the exchange must
+  // not die mid-callback), and a missing/non-numeric `exp` fails closed.
+  if (!verified || !audience.includes(env.GOOGLE_CLIENT_ID) || !["accounts.google.com", "https://accounts.google.com"].includes(claims.iss) || !(Number(claims.exp) * 1000 > now() - GOOGLE_CLOCK_SKEW_MS) || claims.nonce !== nonce || !claims.email_verified || !claims.sub || !validEmail(claims.email)) {
     throw new Error("Google identity could not be verified");
   }
   return claims;
@@ -1508,11 +1513,18 @@ async function googleUser(env: Env, claims: any): Promise<UserRow | null> {
       await env.DB.prepare("INSERT INTO users (id, username, email, display_name, password_hash, password_salt, has_password, sync_shard, created_at, updated_at, email_verified_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)")
         .bind(userId, await availableGoogleUsername(env, claims.email), claims.email.toLowerCase(), String(claims.name || claims.email.split("@")[0]).slice(0, 80), generatedPassword.hash, generatedPassword.salt, syncShardForUserId(userId), now(), now(), now()).run();
     } catch {
-      // Lost the race: an account now exists for this email (email is UNIQUE).
-      // Fail closed rather than link onto it or half-create a user.
-      return null;
+      // Lost the race: a concurrent Google callback just created the
+      // account for this email (email is UNIQUE). Re-read the winner and
+      // apply the same linking guard — a Google-created row is our own
+      // race and proceeds; anything else still fails closed.
+      const winner = await env.DB.prepare("SELECT * FROM users WHERE email = ? COLLATE NOCASE").bind(claims.email.toLowerCase()).first<UserRow>();
+      if (!winner) return null;
+      if (Number(winner.has_password ?? 1) === 1 && !winner.email_verified_at) return null;
+      user = winner;
     }
-    user = (await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(userId).first<UserRow>())!;
+    if (!user) {
+      user = (await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(userId).first<UserRow>())!;
+    }
   }
   try {
     await env.DB.prepare("INSERT INTO auth_identities (provider, provider_subject, user_id, provider_email, created_at) VALUES ('google', ?, ?, ?, ?)")
@@ -7270,22 +7282,55 @@ export default {
         const code = url.searchParams.get("code");
         const authState = await env.DB.prepare("SELECT * FROM oauth_states WHERE state = ? AND expires_at > ?").bind(stateValue, now()).first<any>();
         if (authState) await env.DB.prepare("DELETE FROM oauth_states WHERE state = ?").bind(stateValue).run();
-        if (!authState || !code || !googleReady(env)) return Response.redirect(`${env.ALLOWED_ORIGIN}/?cloudAuthError=google`, 302);
-        // return_to may itself carry a query (e.g. /login?next=/admin/email
-        // from the admin panel) — append with & then, not /?.
-        const rtHasQuery = authState.return_to.includes("?");
-        const rtBase = authState.return_to.replace(/\/$/, "");
-        const form = new URLSearchParams({ code, client_id: env.GOOGLE_CLIENT_ID || "", client_secret: env.GOOGLE_CLIENT_SECRET || "", redirect_uri: workerCallback(env), grant_type: "authorization_code" });
-        const response = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: form });
-        if (!response.ok) return Response.redirect(`${rtBase}${rtHasQuery ? "&" : "/?"}cloudAuthError=google`, 302);
-        const tokenResponse: any = await response.json();
-        const claims = await verifyGoogleIdToken(tokenResponse.id_token, env, authState.nonce);
-        const user = await googleUser(env, claims);
-        if (!user) return Response.redirect(`${rtBase}${rtHasQuery ? "&" : "/?"}cloudAuthError=email_claimed`, 302);
-        const ticket = await createAuthHandoff(env, user.id);
-        // Ticket travels in the URL fragment, not the query — fragments are
-        // never sent to servers (no access logs, no Referer leakage).
-        return Response.redirect(`${rtBase}${rtHasQuery ? "" : "/"}#cloudAuth=${encodeURIComponent(ticket)}`, 302);
+        // Every failure below redirects back to the app's login screen with a
+        // machine-readable error — never a bare 500/JSON on the Worker origin,
+        // which would strand the user mid-sign-in with no way back. Prefer the
+        // stored return_to (already origin-pinned at /start time); fall back
+        // to /login when the state itself is missing or expired.
+        const googleFail = (code: "google" | "email_claimed"): Response => {
+          const rt = typeof authState?.return_to === "string" ? authState.return_to : "";
+          if (rt) {
+            const rtHasQuery = rt.includes("?");
+            const rtBase = rt.replace(/\/$/, "");
+            return Response.redirect(`${rtBase}${rtHasQuery ? "&" : "/?"}cloudAuthError=${code}`, 302);
+          }
+          return Response.redirect(`${env.ALLOWED_ORIGIN.replace(/\/$/, "")}/login?cloudAuthError=${code}`, 302);
+        };
+        try {
+          // Google sends ?error=access_denied when the user cancels consent.
+          const googleError = url.searchParams.get("error");
+          if (googleError) {
+            log.info("google consent denied", { error: googleError });
+            return googleFail("google");
+          }
+          if (!authState || !code || !googleReady(env)) {
+            log.info("google callback missing state/code", { hasState: !!authState, hasCode: !!code });
+            return googleFail("google");
+          }
+          // return_to may itself carry a query (e.g. /login?next=/admin/email
+          // from the admin panel) — append with & then, not /?.
+          const form = new URLSearchParams({ code, client_id: env.GOOGLE_CLIENT_ID || "", client_secret: env.GOOGLE_CLIENT_SECRET || "", redirect_uri: workerCallback(env), grant_type: "authorization_code" });
+          const response = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: form });
+          if (!response.ok) {
+            log.info("google token exchange failed", { status: response.status });
+            return googleFail("google");
+          }
+          const tokenResponse: any = await response.json();
+          const claims = await verifyGoogleIdToken(tokenResponse.id_token, env, authState.nonce);
+          const user = await googleUser(env, claims);
+          if (!user) return googleFail("email_claimed");
+          const ticket = await createAuthHandoff(env, user.id);
+          // Ticket travels in the URL fragment, not the query — fragments are
+          // never sent to servers (no access logs, no Referer leakage).
+          const rtHasQuery = authState.return_to.includes("?");
+          const rtBase = authState.return_to.replace(/\/$/, "");
+          return Response.redirect(`${rtBase}${rtHasQuery ? "" : "/"}#cloudAuth=${encodeURIComponent(ticket)}`, 302);
+        } catch (error: any) {
+          // Certs fetch failure, id_token verification throw, D1 error — all
+          // land here instead of a 500 on the Worker origin.
+          log.info("google callback failed", { error: String(error?.message || error) });
+          return googleFail("google");
+        }
       }
       if (request.method === "POST" && url.pathname === "/v1/auth/google/consume") {
         if (!rateLimit(ip, "auth:google:consume")) return json({ error: "Too many attempts" }, 429, origin, log);
@@ -7293,9 +7338,16 @@ export default {
         const ticket = typeof body.ticket === "string" ? body.ticket : "";
         const handoff = ticket && await env.DB.prepare("SELECT * FROM auth_handoffs WHERE ticket_hash = ? AND used_at IS NULL AND expires_at > ?").bind(await sha256(ticket), now()).first<any>();
         if (!handoff) return json({ error: "This sign-in link is invalid or expired" }, 400, origin, log);
-        await env.DB.prepare("UPDATE auth_handoffs SET used_at = ? WHERE id = ?").bind(now(), handoff.id).run();
         const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(handoff.user_id).first<any>();
-        return json(await issueSessionWithRefresh(user, env, request.headers.get("user-agent")), 200, origin, log);
+        if (!user) return json({ error: "This sign-in link is invalid or expired" }, 400, origin, log);
+        // Mint the session BEFORE burning the ticket: a transient D1 failure
+        // during issuance must leave the ticket retryable instead of forcing
+        // the user back through Google. The conditional update keeps replay
+        // protection — a raced duplicate spends zero rows and gets a 400.
+        const session = await issueSessionWithRefresh(user, env, request.headers.get("user-agent"));
+        const spent = await env.DB.prepare("UPDATE auth_handoffs SET used_at = ? WHERE id = ? AND used_at IS NULL").bind(now(), handoff.id).run();
+        if ((spent.meta?.changes ?? 0) === 0) return json({ error: "This sign-in link is invalid or expired" }, 400, origin, log);
+        return json(session, 200, origin, log);
       }
 
       // ── Username availability ──
