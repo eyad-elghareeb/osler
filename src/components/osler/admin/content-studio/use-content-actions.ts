@@ -55,6 +55,22 @@ function errText(err: unknown): string {
   return raw.replace(/^AdminApiError:\s*/, "").trim() || "unknown error";
 }
 
+/** Retry a bounded-run request up to 3 attempts with linear backoff. A single
+ *  transient 5xx/timeout mid-folder must not abort a 20-run publish loop and
+ *  discard the progress already banked — the loop resumes from `pending`. */
+async function callWithRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
+  let last: unknown;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await fn();
+    } catch (e) {
+      last = e;
+      if (i < attempts - 1) await new Promise((r) => setTimeout(r, 1000 * (i + 1)));
+    }
+  }
+  throw last;
+}
+
 /** Extensions whose bytes survive the text round-trip that duplication uses.
  *  Text-but-unlisted formats (svg, xml) are included deliberately: refusing
  *  them with a message about "images, PDF, EPUB" was misleading. */
@@ -952,20 +968,53 @@ export function useContentActions({
     try {
       let published = 0;
       let failed = 0;
-      let remaining = keys.length;
       let staleManifest = false;
-      for (let run = 0; run < 50; run++) {
-        const res = await adminApi.publishStaged(keys);
+      // The worker moves only the head of the list it is sent
+      // (MAX_PUBLISH_PER_RUN) and reports the rest as `remaining` — so every
+      // run must send only the keys still pending. Re-sending the full list
+      // re-processed the same head forever (already-moved keys skip silently)
+      // and published exactly one batch per manual publish, which is why
+      // large folders needed repeated "publish all staged" clicks to finish.
+      let pending = [...new Set(keys)];
+      const toDst = (staged: string) => staged.startsWith("content-staging/")
+        ? `content-files/${staged.slice("content-staging/".length)}`
+        : staged;
+      for (let run = 0; run < 50 && pending.length > 0; run++) {
+        const before = pending.length;
+        const dstToStaged = new Map(pending.map((k) => [toDst(k), k]));
+        const res = await callWithRetry(() => adminApi.publishStaged(pending));
         published += res.published.length;
+        // Drop every key with a known outcome so the next run advances to
+        // fresh keys: moved keys via the dst→staged mapping, refused/missing
+        // keys via the explicit lists newer workers return.
+        const finished = new Set<string>();
+        for (const dst of res.published) {
+          const staged = dstToStaged.get(dst);
+          if (staged) finished.add(staged);
+        }
         // The Worker counts a key it refused (e.g. a bad first path segment)
         // as `failed` and leaves it staged, but `published` can be 0 while
         // `complete` stays false forever. The old loop broke on the empty
         // array and then toasted "Published 0 file(s)" as if it had worked.
-        if (res.failed > 0) failed += res.failed;
+        if (Array.isArray(res.failedKeys)) {
+          for (const k of res.failedKeys) finished.add(k);
+          failed += res.failedKeys.length;
+        } else if (res.failed > 0) {
+          // Old worker without per-key lists: the same refused keys are
+          // re-reported every run they fall in, so summing would count one
+          // bad key N times — take the max instead.
+          failed = Math.max(failed, res.failed);
+        }
+        if (Array.isArray(res.skippedKeys)) {
+          for (const k of res.skippedKeys) finished.add(k);
+        }
+        pending = pending.filter((k) => !finished.has(k));
         if (res.manifestStale) staleManifest = true;
-        remaining = res.remaining;
-        if (res.complete || res.remaining === 0) break;
-        if (res.published.length === 0) break;
+        if (res.complete || res.remaining === 0 || pending.length === 0) break;
+        // No forward progress (nothing moved, pending didn't shrink): the
+        // remaining keys are stuck against this worker — stop instead of
+        // burning the other 40+ runs on the same head.
+        if (res.published.length === 0 && pending.length >= before) break;
       }
       if (published === 0) {
         toast({
@@ -982,6 +1031,9 @@ export function useContentActions({
       // Hitting the run cap without the Worker reporting completion means the
       // folder is only partly published, and the manifest reflects only the
       // runs that did complete. Say so instead of reporting a clean success.
+      // `pending` is authoritative for what's left — the Worker's `remaining`
+      // is relative to each run's sent list.
+      const remaining = pending.length;
       const truncated = remaining > 0 && failed === 0;
       haptic(failed > 0 || truncated || staleManifest ? "warning" : "success");
       toast({
@@ -1028,13 +1080,20 @@ export function useContentActions({
     setPublishingStaged(true);
     try {
       let deleted = 0;
-      let remaining = keys.length;
-      for (let run = 0; run < 50; run++) {
-        const res = await adminApi.discardStaged(keys);
-        deleted += res.deleted;
-        remaining = res.remaining;
-        if (res.complete || res.remaining === 0 || res.deleted === 0) break;
+      // Same head-of-list batching as publish-staged: the worker deletes the
+      // first MAX_DISCARD_PER_RUN of the sent list in order (deletes are
+      // idempotent), so each run sends only what is still pending — otherwise
+      // every run re-counted the same head and `remaining` never moved.
+      let pending = [...new Set(keys)];
+      for (let run = 0; run < 50 && pending.length > 0; run++) {
+        const res = await callWithRetry(() => adminApi.discardStaged(pending));
+        const n = Math.min(res.deleted, pending.length);
+        deleted += n;
+        pending = pending.slice(n);
+        if (res.complete || res.remaining === 0 || pending.length === 0) break;
+        if (res.deleted === 0) break;
       }
+      const remaining = pending.length;
       // A zero-delete run means the keys were already gone. Reporting that as
       // a green "Discarded 0 file(s)" success, then reloading the whole tree,
       // read as a no-op button. Say what happened instead.

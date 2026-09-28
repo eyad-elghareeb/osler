@@ -61,6 +61,11 @@ import {
   MULTIPART_MAX_PARTS,
   MULTIPART_MIN_PART_BYTES,
 } from "./upload-multipart";
+import {
+  isStagedKey,
+  dedupeStagedKeys,
+  publishStagedBatch,
+} from "./publish-staged";
 // Durable Object classes must be reachable from the entry module for the
 // wrangler migration to bind them.
 export { UserSyncHub };
@@ -5865,49 +5870,19 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       const body = await readJson(request);
-      const keys = Array.isArray(body.keys) ? body.keys.filter((k: any): k is string => typeof k === "string" && k.startsWith("content-staging/") && !k.includes("..") && !k.includes("\\")) : [];
+      const keys = Array.isArray(body.keys) ? body.keys.filter(isStagedKey) : [];
       if (!keys.length) return json({ error: "keys required" }, 400, origin, log);
-      // Dedupe (a folder's staged children can be collected more than once)
-      // and skip folder placeholders that carry no student-facing content.
-      const unique = [...new Set(keys)].filter((k): k is string => typeof k === "string" && !k.endsWith("/") && !k.endsWith("/.keep"));
-      // Each key costs 3 subrequests (get, put, delete) and Workers Free caps
-      // subrequests at 50 per invocation — bound the batch and report the
-      // remainder so the admin UI can re-invoke.
-      const MAX_PUBLISH_PER_RUN = 14;
-      const categories = new Set<string>();
-      const published: string[] = [];
-      let failed = 0;
-      for (const key of unique.slice(0, MAX_PUBLISH_PER_RUN)) {
-        const rel = key.slice("content-staging/".length);
-        const cat = rel.split("/")[0];
-        // Guard against staged keys whose top-level segment isn't a content
-        // category — regenerating a manifest for a bogus category would
-        // create a junk manifest the student app may end up fetching.
-        if (!cat || !(cat in CATEGORY_TYPE_MAP)) { failed += 1; continue; }
-        try {
-          const src = await env.CONTENT.get(key);
-          if (!src) continue;
-          const buf = await src.arrayBuffer();
-          const ct = guessImageContentType(rel);
-          const dstKey = `content-files/${rel}`;
-          await env.CONTENT.put(dstKey, buf, { httpMetadata: { contentType: ct } });
-          await env.CONTENT.delete(key);
-          published.push(dstKey);
-          categories.add(cat);
-        } catch (e) {
-          // A single failed copy must not abort the whole batch — the staged
-          // key stays in place so the admin can retry or discard it.
-          failed += 1;
-          console.error("publish-staged copy failed:", key, e);
-        }
-      }
+      const outcome = await publishStagedBatch(env.CONTENT, keys, {
+        isCategory: (cat) => cat in CATEGORY_TYPE_MAP,
+        contentTypeFor: (rel) => guessImageContentType(rel),
+        onError: (key, e) => console.error("publish-staged copy failed:", key, e),
+      });
       let manifestStale = false;
-      for (const cat of categories) {
+      for (const cat of outcome.categories) {
         try { await regenerateManifestForCategory(env, cat); } catch (e) { console.error("manifest regen failed:", e); manifestStale = true; }
       }
-      const remainingKeys = Math.max(0, unique.length - MAX_PUBLISH_PER_RUN);
-      await auditLog(env, session.user.id, "publish_staged", null, { keys: unique.length, published: published.length, failed }, log);
-      return json({ ok: true, published, remaining: remainingKeys, complete: remainingKeys === 0 && failed === 0, manifestStale }, 200, origin, log);
+      await auditLog(env, session.user.id, "publish_staged", null, { keys: dedupeStagedKeys(keys).length, published: outcome.published.length, failed: outcome.failed }, log);
+      return json({ ok: true, published: outcome.published, remaining: outcome.remaining, complete: outcome.complete, failed: outcome.failed, failedKeys: outcome.failedKeys, skippedKeys: outcome.skippedKeys, manifestStale }, 200, origin, log);
     }
     if (request.method === "POST" && path === "/v1/admin/content/discard-staged") {
       if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
