@@ -185,6 +185,11 @@ export function VideosStudio({
   // True when the last tree fetch failed — the hub must read as "load
   // failed" (toast + retry) rather than "no content".
   const [treeError, setTreeError] = React.useState(false);
+  // Mirrors whether the hub has any tree to show. Background refreshes
+  // (an admin publish fires osler-content-invalidated → loadTreeData)
+  // must stay silent when the hub is already populated — see below.
+  // Seeded from the same cache as `tree` so a warm revisit starts honest.
+  const treeEmptyRef = React.useRef((getCachedCategoryTree("video") ?? []).length === 0);
   const { toast } = useToast();
   // Sort ("more options" layer). Content search lives in the global
   // search bar (AppShell → GlobalSearchPanel), not per-view.
@@ -220,6 +225,7 @@ export function VideosStudio({
       try {
         const treeData = await loadVideoTree();
         setTree(treeData);
+        treeEmptyRef.current = treeData.length === 0;
         // Drop drill-down levels whose nodes vanished (admin removed a folder).
         setFolderUidPath((curr) => {
           const pruned = curr.filter((uid) => findNodeByUid(treeData, uid) !== null);
@@ -234,7 +240,12 @@ export function VideosStudio({
       } catch (e) {
         console.error("Failed to load videos tree:", e);
         setTreeError(true);
-        toast({ title: t("videos.loadFailed"), variant: "destructive" });
+        // Silent when the hub is already populated: a failed background
+        // refresh (e.g. an offline blip mid-playback) must not pop an
+        // error toast over the playing video.
+        if (treeEmptyRef.current) {
+          toast({ title: t("videos.loadFailed"), variant: "destructive" });
+        }
       } finally {
         setTreeLoading(false);
       }
@@ -447,7 +458,12 @@ export function VideosStudio({
   );
 
   /* ── Render: Hub loading skeleton (initial tree fetch only) ── */
-  if (treeLoading) {
+  // Never for a background refresh or while watching: the player overlay
+  // is part of this component's tree, so a skeleton early-return would
+  // destroy the YouTube/Plyr instance and restart the video whenever an
+  // admin publishes mid-watch. While watching, the hub behind the overlay
+  // refreshes silently; while browsing, the populated grid stays put.
+  if (treeLoading && tree.length === 0 && !activeVideo) {
     return <HubSkeleton statCount={0} cardCount={6} />;
   }
 
