@@ -48,6 +48,7 @@ import { Button } from "@/components/ui/button";
 import {
   MOTION_TRANSITION,
   MOTION_SPRING,
+  disclosureVariants,
   easeOut,
   fadeUp,
   staggerContainer,
@@ -1052,10 +1053,10 @@ export function AnimatedDisclosure({
         {open && (
           <motion.div
             key="content"
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: "auto" }}
-            exit={{ opacity: 0, height: 0 }}
-            transition={MOTION_TRANSITION.normal}
+            variants={disclosureVariants}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
             className="overflow-hidden"
           >
             <div className="mt-3 pt-3 border-t border-border">{children}</div>

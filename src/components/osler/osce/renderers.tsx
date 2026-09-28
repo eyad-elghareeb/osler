@@ -464,7 +464,7 @@ export function LiveVoiceOverlay({
             <motion.div
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -8 }}
+              exit={{ opacity: 0, y: 8 }}
               className="w-full max-w-2xl space-y-2 min-h-[3rem] flex flex-col justify-center"
             >
               {/* Professor's last full utterance — or the in-flight partial

@@ -90,6 +90,9 @@ export function useCountUp(
     let rafId: number;
     let observer: IntersectionObserver | null = null;
 
+    // rAF exemption (motion audit): a numeric data-viz tween, not UI chrome —
+    // per-frame setState is the mechanism, gated by IntersectionObserver +
+    // reduced-motion above. Not subject to the ≤0.3s UI-motion budget.
     const tick = (now: number) => {
       if (startTime === null) startTime = now;
       const elapsed = now - startTime;

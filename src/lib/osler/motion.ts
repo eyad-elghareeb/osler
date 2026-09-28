@@ -230,11 +230,7 @@ export const listItemEnter: Variants = {
 /** Tab indicator — used by `<SegmentedControl>` and pill tabs.
  * Pair with `layoutId` on the moving element so Framer animates the
  * shared-layout transition between two positions. */
-export const tabIndicator: Transition = {
-  type: "spring",
-  stiffness: 380,
-  damping: 30,
-};
+export const tabIndicator: Transition = MOTION_SPRING.snappy;
 
 /** Disclosure / accordion open — animates height + opacity together.
  * Apply to the inner content wrapper of an expandable section. */

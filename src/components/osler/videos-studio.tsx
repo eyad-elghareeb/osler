@@ -64,7 +64,7 @@ import {
   haptic,
 } from "@/lib/osler/native";
 import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
-import { staggerContainer, fadeUp } from "@/lib/osler/motion";
+import { staggerContainer, fadeUp, MOTION_TRANSITION } from "@/lib/osler/motion";
 
 /* ── Constants ─────────────────────────────────────────────────────── */
 
@@ -1689,8 +1689,8 @@ function VideoPlayerView({
                   key={pinnedFlash.key}
                   initial={{ opacity: 0, scale: 0.8 }}
                   animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.9 }}
-                  transition={{ duration: 0.22 }}
+                  exit={{ opacity: 0, scale: 0.8 }}
+                  transition={MOTION_TRANSITION.base}
                   className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center"
                   aria-hidden
                 >

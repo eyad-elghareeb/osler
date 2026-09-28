@@ -1244,7 +1244,7 @@ function OsceStudioInner({
         key={node.uid}
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ ...MOTION_TRANSITION.quick, delay: idx * 0.04 }}
+        transition={{ ...MOTION_TRANSITION.quick, delay: Math.min(idx * 0.04, 0.24) }}
         className="h-full"
       >
         <div
@@ -1314,7 +1314,7 @@ function OsceStudioInner({
         key={node.uid}
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ ...MOTION_TRANSITION.quick, delay: idx * 0.04 }}
+        transition={{ ...MOTION_TRANSITION.quick, delay: Math.min(idx * 0.04, 0.24) }}
         className="h-full"
       >
         <button

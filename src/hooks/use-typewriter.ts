@@ -54,6 +54,9 @@ export function useTypewriter(target: string, enabled: boolean): string {
       setShownLen(shownLenRef.current);
       if (shownLenRef.current < total) raf = requestAnimationFrame(tick);
     };
+    // rAF exemption (motion audit): a typing reveal loop, not UI chrome —
+    // reduced-motion is handled by the caller via `reduce`. Not subject to
+    // the ≤0.3s UI-motion budget.
     raf = requestAnimationFrame(tick);
     return () => {
       cancelled = true;

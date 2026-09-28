@@ -1195,7 +1195,7 @@ function MermaidTemplateGallery({ onPickPreset, onStartBlank, onClose }: Mermaid
                 type="button"
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ ...MOTION_TRANSITION.quick, delay: idx * 0.05 }}
+                transition={{ ...MOTION_TRANSITION.quick, delay: Math.min(idx * 0.05, 0.24) }}
                 onClick={() => (card.id === blankId ? onStartBlank() : onPickPreset(card.id as (typeof PRESETS)[number]["id"]))}
                 className="group flex flex-col items-start gap-2.5 p-4 rounded-xl border border-border bg-card text-start hover:border-primary/40 hover:shadow-e2 transition-all"
               >

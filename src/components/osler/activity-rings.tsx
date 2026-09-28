@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion } from "framer-motion";
+import { motion, useReducedMotion } from "framer-motion";
 import { cn } from "@/lib/utils";
 
 export interface ActivityRingData {
@@ -39,6 +39,10 @@ export function ActivityRings({
   onClick,
 }: ActivityRingsProps) {
   const center = size / 2;
+  // Data-viz exemption to the ≤0.3s UI-motion budget: the 0.9s sweep is the
+  // ring's reading (Apple Fitness cadence), not chrome. Reduced-motion users
+  // get the settled state instantly instead.
+  const reduceMotion = useReducedMotion();
 
   return (
     <div
@@ -99,7 +103,7 @@ export function ActivityRings({
                 strokeWidth={strokeWidth}
                 strokeLinecap="round"
                 strokeDasharray={circumference}
-                initial={{ strokeDashoffset: circumference }}
+                initial={reduceMotion ? false : { strokeDashoffset: circumference }}
                 animate={{ strokeDashoffset }}
                 transition={{ duration: 0.9, ease: [0.16, 1, 0.3, 1], delay: idx * 0.1 }}
               />
@@ -116,7 +120,7 @@ export function ActivityRings({
                   strokeLinecap="round"
                   strokeDasharray={circumference}
                   filter="url(#ring-shadow)"
-                  initial={{ strokeDashoffset: circumference }}
+                  initial={reduceMotion ? false : { strokeDashoffset: circumference }}
                   animate={{ strokeDashoffset: overDashoffset }}
                   transition={{ duration: 0.9, ease: [0.16, 1, 0.3, 1], delay: 0.2 + idx * 0.1 }}
                 />
