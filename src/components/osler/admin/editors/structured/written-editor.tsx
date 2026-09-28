@@ -142,7 +142,7 @@ export function WrittenEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, 
                 onChange={(e) => patchPrompt(i, { rubric: e.target.value.split("\n").filter(Boolean) })}
                 readOnly={readOnly}
                 rows={3}
-                placeholder="One rubric item per line…"
+                placeholder={t("admin.structured.rubricLinesExample")}
               />
             </Field>
             <TagListField
@@ -273,7 +273,7 @@ export function WrittenChildrenEditor({
   r2KeyBase={r2KeyBase}
   rawR2Key={rawR2Key}
   className="min-h-[120px]"
-  placeholder="Sub-question"
+  placeholder={t("admin.structured.subquestionExample")}
 />
           <MilkdownEditor
   value={c.modelAnswer ?? ""}
@@ -282,7 +282,7 @@ export function WrittenChildrenEditor({
   r2KeyBase={r2KeyBase}
   rawR2Key={rawR2Key}
   className="min-h-[120px]"
-  placeholder="Model answer"
+  placeholder={t("admin.structured.modelAnswerExample")}
 />
         </ItemRow>
       ))}

@@ -35,6 +35,8 @@ export const ar = {
     "common.close": "إغلاق",
     "common.confirm": "تأكيد",
     "common.dismiss": "تجاهل",
+    "common.decrease": "تقليل",
+    "common.increase": "زيادة",
     "common.loading": "جارٍ التحميل…",
     "common.refresh": "تحديث",
     "common.retry": "إعادة المحاولة",
@@ -71,6 +73,7 @@ export const ar = {
     "nav.signOut": "تسجيل الخروج",
     "nav.localSession": "جلسة محلية",
     "nav.notifications": "الإشعارات",
+    "nav.primary": "التنقل الرئيسي",
 
     /* ── Notification center ── */
     "notif.title": "الإشعارات",
@@ -833,6 +836,10 @@ export const ar = {
 
     "osce.session.yourTask": "مهمتك",
     "osce.session.clinicalScenario": "السيناريو السريري",
+    "osce.session.virtualPatient": "مريض افتراضي",
+    "osce.session.dataInterp": "تفسير البيانات",
+    "osce.session.patient": "المريض",
+    "osce.session.patientMeta": "{age} سنة · {gender}",
     "osce.session.timeLimit": "الحد الزمني",
     "osce.session.maxTurns": "أقصى عدد جولات",
     "osce.session.examiner": "الممتحن",
@@ -1039,6 +1046,7 @@ export const ar = {
 
     "profile.title": "الملف الشخصي",
     "profile.user": "مستخدم",
+    "profile.activityTimeline": "مخطط زمني لنشاط المذاكرة",
     "profile.activeLearner": "متعلّم نشط",
     "profile.newHere": "جديد هنا",
     "profile.questionsAnswered": "{n} سؤال تمت الإجابة عنه",
@@ -2230,6 +2238,7 @@ export const ar = {
     "admin.shell.brandAdmin": "الإدارة",
     "admin.shell.backToApp": "العودة للتطبيق",
     "admin.shell.menu": "القائمة",
+    "admin.shell.breadcrumb": "مسار التنقل",
     "admin.shell.navSection.work": "مساحة العمل",
     "admin.shell.navSection.system": "النظام",
     "admin.shell.navSection.account": "الحساب",
@@ -2807,6 +2816,18 @@ export const ar = {
     "admin.structured.tagsRelated": "الوسوم (ذات صلة)",
     "admin.structured.thumbnailPreview": "معاينة الصورة المصغرة",
     "admin.structured.youtubeHint": "معرف فيديو YouTube أو الرابط",
+    "admin.structured.specialtyExample": "طب القلب",
+    "admin.structured.patientFirstLine": "الجملة الأولى للمريض…",
+    "admin.structured.vignetteExample": "يُعطى الطالب هذه الحالة السريرية…",
+    "admin.structured.questionExample": "سؤال",
+    "admin.structured.answerExample": "إجابة",
+    "admin.structured.rubricExample": "معيار التقييم",
+    "admin.structured.rubricLinesExample": "معيار واحد في كل سطر…",
+    "admin.structured.subquestionExample": "سؤال فرعي",
+    "admin.structured.modelAnswerExample": "إجابة نموذجية",
+    "admin.structured.videoTitleExample": "تفسير تخطيط القلب",
+    "admin.structured.chapterTitleExample": "اضطرابات النظم",
+    "admin.structured.questionTextHint": "نص السؤال — يدعم **عريض**، *مائل*، `شيفرة`، و ![وصف](image.png)",
 
     // ── محرر Mermaid (منشئ المخططات المرئي) ──────────────────────────────
     "admin.mermaid.flowBuilder": "منشئ المخططات",

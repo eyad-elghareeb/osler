@@ -996,7 +996,7 @@ const ProfileStreakSection = React.memo(function ProfileStreakSection() {
             viewBox={`0 0 ${chartW} ${chartH}`}
             className="w-full overflow-visible"
             style={{ height: chartH }}
-            aria-label="Study activity timeline graph"
+            aria-label={t("profile.activityTimeline")}
           >
             <defs>
               <linearGradient id="profile-bar-active" x1="0" y1="0" x2="0" y2="1">

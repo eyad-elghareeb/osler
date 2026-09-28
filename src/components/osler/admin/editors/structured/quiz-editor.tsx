@@ -121,7 +121,7 @@ export function QuizEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, hid
   r2KeyBase={r2KeyBase}
   rawR2Key={rawR2Key}
   className="min-h-[120px]"
-  placeholder="Question text — supports **bold**, *italic*, `code`, and ![alt](image.png)"
+  placeholder={t("admin.structured.questionTextHint")}
 />
             </Field>
             <ChoicesEditor

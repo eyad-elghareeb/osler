@@ -35,6 +35,8 @@ export const en = {
     "common.close": "Close",
     "common.confirm": "Confirm",
     "common.dismiss": "Dismiss",
+    "common.decrease": "Decrease",
+    "common.increase": "Increase",
     "common.loading": "Loading…",
     "common.refresh": "Refresh",
     "common.retry": "Retry",
@@ -71,6 +73,7 @@ export const en = {
     "nav.signOut": "Sign out",
     "nav.localSession": "Local session",
     "nav.notifications": "Notifications",
+    "nav.primary": "Primary navigation",
 
     /* ── Notification center ── */
     "notif.title": "Notifications",
@@ -832,6 +835,10 @@ export const en = {
 
     "osce.session.yourTask": "Your Task",
     "osce.session.clinicalScenario": "Clinical Scenario",
+    "osce.session.virtualPatient": "Virtual Patient",
+    "osce.session.dataInterp": "Data Interpretation",
+    "osce.session.patient": "Patient",
+    "osce.session.patientMeta": "{age} years old · {gender}",
     "osce.session.timeLimit": "Time limit",
     "osce.session.maxTurns": "Max turns",
     "osce.session.examiner": "Examiner",
@@ -1038,6 +1045,7 @@ export const en = {
 
     "profile.title": "Profile",
     "profile.user": "User",
+    "profile.activityTimeline": "Study activity timeline graph",
     "profile.activeLearner": "Active learner",
     "profile.newHere": "New here",
     "profile.questionsAnswered": "{n} questions answered",
@@ -2234,6 +2242,7 @@ export const en = {
     "admin.shell.brandAdmin": "Admin",
     "admin.shell.backToApp": "Back to app",
     "admin.shell.menu": "Menu",
+    "admin.shell.breadcrumb": "Breadcrumb",
     "admin.shell.navSection.work": "Workspace",
     "admin.shell.navSection.system": "System",
     "admin.shell.navSection.account": "Account",
@@ -2811,6 +2820,18 @@ export const en = {
     "admin.structured.tagsRelated": "Tags (related)",
     "admin.structured.thumbnailPreview": "Thumbnail preview",
     "admin.structured.youtubeHint": "YouTube video ID or URL",
+    "admin.structured.specialtyExample": "Cardiology",
+    "admin.structured.patientFirstLine": "Patient's first line…",
+    "admin.structured.vignetteExample": "The student is handed this clinical vignette…",
+    "admin.structured.questionExample": "Question",
+    "admin.structured.answerExample": "Answer",
+    "admin.structured.rubricExample": "Rubric",
+    "admin.structured.rubricLinesExample": "One rubric item per line…",
+    "admin.structured.subquestionExample": "Sub-question",
+    "admin.structured.modelAnswerExample": "Model answer",
+    "admin.structured.videoTitleExample": "ECG Interpretation",
+    "admin.structured.chapterTitleExample": "Arrhythmias",
+    "admin.structured.questionTextHint": "Question text — supports **bold**, *italic*, `code`, and ![alt](image.png)",
 
     // ── Mermaid editor (visual flow builder) ─────────────────────────────
     "admin.mermaid.flowBuilder": "Flow Builder",

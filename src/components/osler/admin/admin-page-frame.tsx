@@ -4,6 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { ChevronRight } from "lucide-react";
 import { PageHeader } from "@/components/osler/ui-primitives";
+import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
 import type { LucideIcon } from "lucide-react";
@@ -32,11 +33,12 @@ export function AdminPageFrame({
   actions,
   children,
 }: AdminPageFrameProps) {
+  const { t } = useI18n();
   return (
     <div className="osler-page">
       <div className="osler-page__inner--wide">
         {breadcrumbs && breadcrumbs.length > 0 && (
-          <nav aria-label="Breadcrumb" className="mb-2">
+          <nav aria-label={t("admin.shell.breadcrumb")} className="mb-2">
             <ol className="flex items-center gap-1 text-xs text-muted-foreground flex-wrap">
               {breadcrumbs.map((crumb, i) => {
                 const last = i === breadcrumbs.length - 1;

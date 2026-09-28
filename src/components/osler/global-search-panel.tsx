@@ -244,7 +244,7 @@ export function GlobalSearchPanel({
               type="button"
               onClick={() => setQuery("")}
               className="flex size-5 items-center justify-center rounded-full bg-muted text-muted-foreground hover:bg-muted-foreground/20 hover:text-foreground shrink-0 transition-colors"
-              aria-label="Clear"
+              aria-label={t("search.clear")}
             >
               <X className="size-3" />
             </button>

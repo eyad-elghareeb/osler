@@ -588,6 +588,7 @@ function Stepper({
   onDec: () => void;
   onInc: () => void;
 }) {
+  const { t } = useI18n();
   const display = format ? format(value) : String(value);
   return (
     <div className="flex items-center gap-2">
@@ -595,7 +596,7 @@ function Stepper({
         onClick={onDec}
         disabled={value <= min}
         className="size-8 rounded-md border border-border bg-card flex items-center justify-center text-muted-foreground hover:text-foreground hover:border-primary/40 transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
-        aria-label="Decrease"
+        aria-label={t("common.decrease")}
       >
         <Minus className="size-3.5" />
       </button>
@@ -606,7 +607,7 @@ function Stepper({
         onClick={onInc}
         disabled={value >= max}
         className="size-8 rounded-md border border-border bg-card flex items-center justify-center text-muted-foreground hover:text-foreground hover:border-primary/40 transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
-        aria-label="Increase"
+        aria-label={t("common.increase")}
       >
         <Plus className="size-3.5" />
       </button>

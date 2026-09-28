@@ -85,7 +85,7 @@ export function MobileTabBar({ view: propView, onViewChange }: MobileTabBarProps
         immersive && "hidden"
       )}
       role="tablist"
-      aria-label="Primary"
+      aria-label={t("nav.primary")}
     >
       {TABS.map((tab) => {
         const Icon = tab.id === "profile" ? ProfileIcon : tab.icon;

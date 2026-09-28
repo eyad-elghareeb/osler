@@ -1576,7 +1576,7 @@ function SidebarContent({
               <button
                 onClick={onClose}
                 className="size-8 -mr-1 rounded-md flex items-center justify-center text-muted-foreground hover:bg-muted/60 transition-colors"
-                aria-label="Close"
+                aria-label={t("common.close")}
               >
                 <ChevronRight className="size-4" />
               </button>

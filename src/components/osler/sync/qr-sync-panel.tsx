@@ -235,7 +235,7 @@ export function PeerLinkQrPanel({
                 <button
                   onClick={() => setScanResult(null)}
                   className="text-muted-foreground hover:text-foreground shrink-0"
-                  aria-label="Dismiss"
+                  aria-label={t("common.dismiss")}
                 >
                   <X className="size-3" />
                 </button>

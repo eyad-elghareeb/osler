@@ -1610,7 +1610,7 @@ function OsceStudioInner({
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap mb-1">
                     <span className="text-[11px] uppercase tracking-wider text-muted-foreground font-medium">
-                      {isDataInterp ? "Data Interpretation" : "Virtual Patient"}
+                      {isDataInterp ? t("osce.session.dataInterp") : t("osce.session.virtualPatient")}
                     </span>
                     <span className={cn("text-[11px] font-semibold px-2 py-0.5 rounded-full border", diffClass(activeCase.difficulty))}>
                       {activeCase.difficulty}
@@ -1625,14 +1625,14 @@ function OsceStudioInner({
             {/* Patient info */}
             {!isDataInterp && (
               <div className="bg-card border border-border rounded-xl p-4 mb-4">
-                <p className="text-[11px] uppercase tracking-wider text-muted-foreground font-medium mb-2">Patient</p>
+                <p className="text-[11px] uppercase tracking-wider text-muted-foreground font-medium mb-2">{t("osce.session.patient")}</p>
                 <div className="flex items-center gap-3">
                   <div className="size-10 rounded-full bg-primary/10 border border-primary/20 flex items-center justify-center text-primary font-bold text-sm shrink-0">
                     {p.name[0]}
                   </div>
                   <div>
                     <div className="font-semibold text-sm">{p.name}</div>
-                    <div className="text-xs text-muted-foreground">{p.age} years old · {p.gender}</div>
+                    <div className="text-xs text-muted-foreground">{t("osce.session.patientMeta", { age: p.age, gender: p.gender })}</div>
                   </div>
                 </div>
               </div>

@@ -147,7 +147,7 @@ export function OsceEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key }: S
                   value={s.specialty ?? ""}
                   onChange={(e) => patchStation(i, { specialty: e.target.value })}
                   readOnly={readOnly}
-                  placeholder="Cardiology"
+                  placeholder={t("admin.structured.specialtyExample")}
                 />
               </Field>
               <Field label="Difficulty">
@@ -253,7 +253,7 @@ export function OsceEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key }: S
   r2KeyBase={r2KeyBase}
   rawR2Key={rawR2Key}
   className="min-h-[120px]"
-  placeholder="Patient's first line"
+  placeholder={t("admin.structured.patientFirstLine")}
 />
             </Field>
 
@@ -270,7 +270,7 @@ export function OsceEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key }: S
                     r2KeyBase={r2KeyBase}
                     rawR2Key={rawR2Key}
                     className="min-h-[120px]"
-                    placeholder="The student is handed this clinical vignette…"
+                    placeholder={t("admin.structured.vignetteExample")}
                   />
                 </Field>
                 <DataTablesField
@@ -430,7 +430,7 @@ export function OsceQuestionsEditor({
   r2KeyBase={r2KeyBase}
   rawR2Key={rawR2Key}
   className="min-h-[120px]"
-  placeholder="Question"
+  placeholder={t("admin.structured.questionExample")}
 />
           <MilkdownEditor
   value={q.answer ?? ""}
@@ -439,14 +439,14 @@ export function OsceQuestionsEditor({
   r2KeyBase={r2KeyBase}
   rawR2Key={rawR2Key}
   className="min-h-[120px]"
-  placeholder="Answer"
+  placeholder={t("admin.structured.answerExample")}
 />
           <Textarea
             value={q.rubric ?? ""}
             onChange={(e) => patch(i, { rubric: e.target.value })}
             readOnly={readOnly}
             rows={2}
-            placeholder="Rubric"
+            placeholder={t("admin.structured.rubricExample")}
           />
         </ItemRow>
       )))}

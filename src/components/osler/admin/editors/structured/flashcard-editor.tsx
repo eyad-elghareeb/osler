@@ -311,7 +311,7 @@ export function FlashcardEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key
                     disabled={readOnly}
                   >
                     <SelectTrigger>
-                      <SelectValue placeholder="None" />
+                      <SelectValue placeholder={t("common.none")} />
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="">{t("common.none")}</SelectItem>

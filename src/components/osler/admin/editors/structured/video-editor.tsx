@@ -154,7 +154,7 @@ export function VideoEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key }: 
                     value={v.specialty ?? ""}
                     onChange={(e) => patchVideo(i, { specialty: e.target.value })}
                     readOnly={readOnly}
-                    placeholder="Cardiology"
+                    placeholder={t("admin.structured.specialtyExample")}
                   />
                 </Field>
                 <Field label="Topic">
@@ -162,7 +162,7 @@ export function VideoEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key }: 
                     value={v.topic ?? ""}
                     onChange={(e) => patchVideo(i, { topic: e.target.value })}
                     readOnly={readOnly}
-                    placeholder="ECG Interpretation"
+                    placeholder={t("admin.structured.videoTitleExample")}
                   />
                 </Field>
               </div>

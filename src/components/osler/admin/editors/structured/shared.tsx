@@ -1539,7 +1539,7 @@ export function ChaptersEditor({ value, onChange, readOnly }: StructuredEditorPr
                   value={c.title ?? ""}
                   onChange={(e) => patchChapter(i, { title: e.target.value })}
                   readOnly={readOnly}
-                  placeholder="Arrhythmias"
+                  placeholder={t("admin.structured.chapterTitleExample")}
                 />
               </Field>
               <Field label={t("admin.structured.chapterDescription")}>

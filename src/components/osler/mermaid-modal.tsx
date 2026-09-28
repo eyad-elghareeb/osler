@@ -107,14 +107,14 @@ export function MermaidModal({ svg, title, onClose }: MermaidModalProps) {
             onClick={zoomOut}
             disabled={scale <= 0.3}
             className="size-9 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors disabled:opacity-30"
-            title="Zoom out"
+            title={t("library.zoomOut")}
           >
             <ZoomOut className="size-4" />
           </button>
           <button
             onClick={resetView}
             className="text-xs font-mono tabular-nums px-2 h-9 rounded-lg hover:bg-muted text-muted-foreground min-w-[3rem]"
-            title="Reset view"
+            title={t("library.zoomReset")}
           >
             {Math.round(scale * 100)}%
           </button>
@@ -122,7 +122,7 @@ export function MermaidModal({ svg, title, onClose }: MermaidModalProps) {
             onClick={zoomIn}
             disabled={scale >= 5}
             className="size-9 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors disabled:opacity-30"
-            title="Zoom in"
+            title={t("library.zoomIn")}
           >
             <ZoomIn className="size-4" />
           </button>
