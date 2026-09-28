@@ -30,6 +30,7 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { LoadingState } from "@/components/osler/ui-primitives";
 import type { StringKey } from "@/lib/osler/i18n";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
@@ -557,9 +558,7 @@ export function SupportTicketsTable() {
       </div>
 
       {loading ? (
-        <div className="py-16 flex items-center justify-center">
-          <Loader2 className="size-6 animate-spin text-muted-foreground" />
-        </div>
+        <LoadingState />
       ) : tickets.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-16 text-center gap-3">
           <div className="osler-empty__icon"><LifeBuoy className="size-6" /></div>

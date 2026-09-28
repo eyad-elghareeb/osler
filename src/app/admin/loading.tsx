@@ -10,5 +10,8 @@ import { HubSkeleton } from "@/components/osler/ui-primitives";
  * another `.osler-page` here would create a second scroll region.
  */
 export default function AdminLoading() {
-  return <HubSkeleton statCount={0} cardCount={3} header={false} bare />;
+  // Route/chunk level: paint immediately (delayMs 0). The 120ms flash
+  // suppression is only for inner refetches — here a skeleton was
+  // explicitly requested, so blank would read as broken.
+  return <HubSkeleton statCount={0} cardCount={3} header={false} bare delayMs={0} />;
 }

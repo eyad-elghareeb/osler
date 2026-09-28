@@ -1182,7 +1182,7 @@ export function HubSkeleton({
   const Frame = bare ? React.Fragment : "div";
   return (
     <Frame {...(bare ? {} : { className: cn("osler-page", className) })}>
-      <div className={bare ? undefined : "osler-page__inner--wide"}>
+      <div className={bare ? className : "osler-page__inner--wide"}>
         {header && (
           <div className="mb-6 md:mb-8">
             <Skeleton className="h-3 w-24 mb-2" />
@@ -1191,25 +1191,31 @@ export function HubSkeleton({
           </div>
         )}
         {hero && (
-          <Skeleton className="h-36 w-full rounded-xl mb-6 min-h-[144px]" />
+          <Skeleton className="h-36 w-full rounded-xl mb-6" />
         )}
-        <div className={cn("grid gap-3 mb-6", statCols)}>
-          {Array.from({ length: statCount }).map((_, i) => (
-            <div key={i} className="osler-stat-tile min-h-[82px] flex flex-col justify-between">
-              <div className="flex items-center justify-between mb-2">
-                <Skeleton className="h-3 w-3/4 max-w-16" />
-                <Skeleton className="size-4 rounded shrink-0" />
+        {statCount > 0 && (
+          <div className={cn("grid gap-3 mb-6", statCols)}>
+            {Array.from({ length: statCount }).map((_, i) => (
+              <div key={i} className="osler-stat-tile flex flex-col justify-between">
+                <div className="flex items-center justify-between mb-2">
+                  <Skeleton className="h-3 w-3/4 max-w-16" />
+                  <Skeleton className="size-4 rounded shrink-0" />
+                </div>
+                <Skeleton className="h-7 w-1/2 max-w-20" />
               </div>
-              <Skeleton className="h-7 w-1/2 max-w-20" />
+            ))}
+          </div>
+        )}
+        {cardCount > 0 && (
+          <>
+            <Skeleton className="h-4 w-32 mb-3" />
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {Array.from({ length: cardCount }).map((_, i) => (
+                <SkeletonCard key={i} lines={2} />
+              ))}
             </div>
-          ))}
-        </div>
-        <Skeleton className="h-4 w-32 mb-3" />
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {Array.from({ length: cardCount }).map((_, i) => (
-            <SkeletonCard key={i} lines={2} />
-          ))}
-        </div>
+          </>
+        )}
       </div>
     </Frame>
   );
