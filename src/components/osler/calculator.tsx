@@ -225,7 +225,7 @@ export function CalculatorModal({ onClose }: { onClose: () => void }) {
         <div className="flex items-center gap-1">
           <button
             onClick={() => { haptic("selection"); setTapeOpen((o) => !o); }}
-            className="size-6 rounded-md hover:bg-primary-foreground/15 flex items-center justify-center"
+            className="size-7 rounded-lg hover:bg-primary-foreground/15 active:bg-primary-foreground/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-foreground/60 flex items-center justify-center transition-colors"
             aria-label={t("calculator.history")}
             aria-pressed={tapeOpen}
             title={t("calculator.history")}
@@ -234,7 +234,7 @@ export function CalculatorModal({ onClose }: { onClose: () => void }) {
           </button>
           <button
             onClick={onClose}
-            className="size-6 rounded-md hover:bg-primary-foreground/15 flex items-center justify-center"
+            className="size-7 rounded-lg hover:bg-primary-foreground/15 active:bg-primary-foreground/25 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-foreground/60 flex items-center justify-center transition-colors"
             aria-label={t("common.close")}
           >
             <X className="size-3.5" />

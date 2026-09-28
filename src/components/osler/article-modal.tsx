@@ -273,8 +273,9 @@ export function FloatingArticleModal({
             <header className="shrink-0 border-b border-border bg-card backdrop-blur-sm px-4 py-2.5 flex items-center gap-3">
               <button
                 onClick={() => setShowSidebar((s) => !s)}
-                className="size-8 rounded-md hover:bg-muted flex items-center justify-center shrink-0"
+                className="size-8 rounded-lg hover:bg-muted active:bg-muted/80 flex items-center justify-center shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
                 title={t("article.toggleList")}
+                aria-label={t("article.toggleList")}
               >
                 <BookOpen className="size-4" />
               </button>
@@ -304,12 +305,13 @@ export function FloatingArticleModal({
                 <button
                   onClick={toggleBookmark}
                   className={cn(
-                    "size-8 rounded-md flex items-center justify-center transition-colors shrink-0",
+                    "size-8 rounded-lg flex items-center justify-center transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95",
                     activeId && bookmarks.has(activeId)
                       ? "text-primary bg-primary/10 hover:bg-primary/15"
-                      : "text-muted-foreground hover:bg-muted"
+                      : "text-muted-foreground hover:bg-muted active:bg-muted/80"
                   )}
                   title={activeId && bookmarks.has(activeId) ? t("article.bookmarkRemove") : t("article.bookmarkAdd")}
+                  aria-label={activeId && bookmarks.has(activeId) ? t("article.bookmarkRemove") : t("article.bookmarkAdd")}
                 >
                   {activeId && bookmarks.has(activeId) ? (
                     <BookmarkCheck className="size-4" />
@@ -319,8 +321,9 @@ export function FloatingArticleModal({
                 </button>
                 <button
                   onClick={onClose}
-                  className="size-8 rounded-md hover:bg-muted flex items-center justify-center shrink-0"
+                  className="size-8 rounded-lg hover:bg-muted active:bg-muted/80 flex items-center justify-center shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
                   title={t("common.close")}
+                  aria-label={t("common.close")}
                 >
                   <X className="size-4" />
                 </button>

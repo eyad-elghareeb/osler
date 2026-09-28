@@ -1295,7 +1295,7 @@ function MobileReader({
         <div className="flex items-center gap-2 px-3 h-12">
           <button
             onClick={onBack}
-            className="size-9 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors -ml-1"
+            className="size-9 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60 active:bg-muted/80 transition-colors -ml-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
             aria-label={t("library.backToLibrary")}
           >
             <ArrowLeft className="size-5" />

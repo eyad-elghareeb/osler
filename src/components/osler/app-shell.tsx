@@ -872,7 +872,7 @@ function MobileScrollAwayBar({
             onClick={() => haptic("selection")}
             aria-label={t("nav.adminPanel")}
             title={t("nav.adminPanel")}
-            className="flex items-center justify-center size-8 rounded-md border border-border bg-muted/40 hover:bg-muted/60 transition-colors shrink-0"
+            className="flex items-center justify-center size-8 rounded-lg border border-border bg-muted/40 hover:bg-muted/60 active:bg-muted/80 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
           >
             <ShieldCheck className="size-3.5 text-primary" />
           </Link>

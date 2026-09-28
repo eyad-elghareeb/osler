@@ -594,7 +594,7 @@ export function VideosStudio({
                 <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent opacity-90" />
                 <div className="absolute inset-0 flex items-center justify-center">
                   <div
-                    className="size-12 rounded-full flex items-center justify-center backdrop-blur-sm bg-black/40 border border-white/30 text-white group-hover:scale-110 group-hover:bg-black/60 transition-all"
+                    className="size-12 rounded-full flex items-center justify-center backdrop-blur-sm bg-black/60 border border-white/30 text-white group-hover:scale-110 transition-all"
                   >
                     <Play className="size-5 ms-0.5" fill="currentColor" />
                   </div>
@@ -2013,7 +2013,8 @@ function PlayerSpeedControl({
 }) {
   const { t } = useI18n();
   const stepClass = cn(
-    "size-7 rounded flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors",
+    "size-7 rounded flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60 active:bg-muted/80 transition-colors",
+    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
     "disabled:pointer-events-none disabled:opacity-50",
   );
   return (
@@ -2043,7 +2044,7 @@ function PlayerSpeedControl({
         disabled={disabled}
         aria-label={t("videos.speedReset")}
         title={t("videos.speedReset")}
-        className="min-w-11 px-1 h-7 rounded text-xs font-bold tabular-nums text-foreground hover:bg-muted/60 transition-colors disabled:pointer-events-none disabled:opacity-50"
+        className="min-w-11 px-1 h-7 rounded text-xs font-bold tabular-nums text-foreground hover:bg-muted/60 active:bg-muted/80 transition-colors disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
       >
         {fmtRate(rate)}
       </button>
@@ -2064,7 +2065,7 @@ function PlayerSpeedControl({
             disabled={disabled}
             aria-label={t("videos.speedPresets")}
             title={t("videos.speedPresets")}
-            className={cn(stepClass, "size-6")}
+            className={cn(stepClass)}
           >
             <ChevronDown className="size-3.5" />
           </button>

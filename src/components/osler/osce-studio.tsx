@@ -1902,7 +1902,7 @@ function OsceStudioInner({
         <header className="flex items-center gap-2 px-3 md:px-4 py-2.5 bg-card/60 backdrop-blur-md border-b border-border shrink-0 safe-pt">
           <button
             onClick={() => { stopTimer(); setPhase("lobby"); }}
-            className="size-8 rounded-lg hover:bg-muted/60 flex items-center justify-center shrink-0 transition-colors"
+            className="size-8 rounded-lg hover:bg-muted/60 active:bg-muted/80 flex items-center justify-center shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
             title={t("osce.session.backToLobby")}
             aria-label={t("osce.session.backToLobby")}
           >
@@ -1910,7 +1910,7 @@ function OsceStudioInner({
           </button>
           <div className="flex-1 min-w-0">
             <div className="text-sm font-semibold truncate">
-              {isDataInterp ? activeCase.examiner?.name || "Examiner" : activeCase.title}
+              {isDataInterp ? activeCase.examiner?.name || t("osce.home.examiner") : activeCase.title}
             </div>
             <div className="text-[11px] text-muted-foreground truncate">{activeCase.specialty}</div>
           </div>

@@ -106,8 +106,9 @@ export function MermaidModal({ svg, title, onClose }: MermaidModalProps) {
           <button
             onClick={zoomOut}
             disabled={scale <= 0.3}
-            className="size-9 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors disabled:opacity-30"
+            className="size-9 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60 active:bg-muted/80 transition-colors disabled:opacity-30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
             title={t("library.zoomOut")}
+            aria-label={t("library.zoomOut")}
           >
             <ZoomOut className="size-4" />
           </button>
@@ -121,8 +122,9 @@ export function MermaidModal({ svg, title, onClose }: MermaidModalProps) {
           <button
             onClick={zoomIn}
             disabled={scale >= 5}
-            className="size-9 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors disabled:opacity-30"
+            className="size-9 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60 active:bg-muted/80 transition-colors disabled:opacity-30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
             title={t("library.zoomIn")}
+            aria-label={t("library.zoomIn")}
           >
             <ZoomIn className="size-4" />
           </button>

@@ -418,17 +418,20 @@ export function AiAssistant({
         <div className="flex items-center gap-1">
           <button
             onClick={() => setShowSettings(!showSettings)}
-            className={`size-7 rounded-lg flex items-center justify-center transition-colors ${
-              showSettings ? "bg-primary/15 text-primary" : "hover:bg-muted text-muted-foreground"
+            className={`size-7 rounded-lg flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95 ${
+              showSettings ? "bg-primary/15 text-primary" : "hover:bg-muted active:bg-muted/80 text-muted-foreground"
             }`}
             title={t("ai.settings")}
+            aria-label={t("ai.settings")}
           >
             <Settings className="size-3.5" />
           </button>
           {onClose && (
             <button
               onClick={onClose}
-              className="size-7 rounded-lg hover:bg-muted flex items-center justify-center transition-colors"
+              className="size-7 rounded-lg hover:bg-muted active:bg-muted/80 flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
+              title={t("common.close")}
+              aria-label={t("common.close")}
             >
               <X className="size-4" />
             </button>

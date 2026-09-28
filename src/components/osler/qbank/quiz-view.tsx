@@ -1593,10 +1593,10 @@ export function QuizView({
                     </div>
                   )}
                   <div className={cn("flex flex-col sm:flex-row gap-2 sm:justify-center", !isExamMode && "mt-6")}>
-                    <Button onClick={togglePause} variant="default" className="rounded-xl">
+                    <Button onClick={togglePause} variant="default">
                       <Play className="size-4 me-2" /> {t("qbank.home.resumeTest")}
                     </Button>
-                    <Button onClick={() => { haptic("warning"); onSaveAndExit(); }} variant="outline" className="rounded-xl">
+                    <Button onClick={() => { haptic("warning"); onSaveAndExit(); }} variant="outline">
                       <LogOut className="size-4 me-2" /> {t("qbank.home.saveAndExit")}
                     </Button>
                   </div>

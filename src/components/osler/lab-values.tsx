@@ -291,10 +291,10 @@ export function LabValuesSidebar({ open, onClose }: { open?: boolean; onClose: (
                       type="button"
                       onClick={() => { haptic("selection"); setLabUnit(lab.name, i); }}
                       aria-pressed={uIdx === i}
-                      className={`px-1.5 py-0.5 rounded text-[10px] font-semibold tabular-nums border transition-colors ${
+                      className={`px-1.5 py-0.5 rounded-md text-[11px] font-semibold tabular-nums border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
                         uIdx === i
                           ? "border-primary bg-primary/10 text-primary"
-                          : "border-border text-muted-foreground hover:text-foreground hover:border-primary/40"
+                          : "border-border text-muted-foreground hover:text-foreground hover:border-primary/40 active:bg-muted/60"
                       }`}
                     >
                       {u.label}

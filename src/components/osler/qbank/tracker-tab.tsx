@@ -784,7 +784,7 @@ export function TrackerTab({
             variant="outline"
             size="sm"
             onClick={() => setTrackerPdfOpen(true)}
-            className="rounded-xl shrink-0"
+            className="shrink-0"
           >
             <FileText className="size-4 me-1.5" /> {t("pdf.exportReport")}
           </Button>

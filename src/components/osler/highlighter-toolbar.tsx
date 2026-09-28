@@ -164,7 +164,7 @@ export function HighlighterToolbar({
                   type="button"
                   onClick={() => handleColorPick(key)}
                   className={cn(
-                    "size-6 sm:size-6.5 rounded-md transition-all flex items-center justify-center shrink-0",
+                    "size-7 rounded-lg transition-all flex items-center justify-center shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95",
                     isSelected
                       ? "scale-105 ring-2 ring-foreground/80 ring-offset-1 ring-offset-popover"
                       : "hover:scale-110 ring-1 ring-border/60",
@@ -175,7 +175,7 @@ export function HighlighterToolbar({
                   aria-pressed={isSelected}
                 >
                   {isSelected && (
-                    <Check className="size-3 text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.6)]" />
+                    <Check className="size-3 text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.9)]" />
                   )}
                 </button>
               );
@@ -189,10 +189,10 @@ export function HighlighterToolbar({
             type="button"
             onClick={handleEraserPick}
             className={cn(
-              "size-6 sm:size-6.5 rounded-md flex items-center justify-center transition-colors shrink-0",
+              "size-7 rounded-lg flex items-center justify-center transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95",
               isEraser
                 ? "bg-destructive/20 text-destructive ring-1 ring-inset ring-destructive/40"
-                : "text-muted-foreground hover:text-destructive hover:bg-destructive/10",
+                : "text-muted-foreground hover:text-destructive hover:bg-destructive/10 active:bg-destructive/20",
             )}
             title={t("highlighter.eraser")}
             aria-label={t("highlighter.eraserLabel")}
@@ -206,7 +206,7 @@ export function HighlighterToolbar({
             <button
               type="button"
               onClick={handleTurnOff}
-              className="size-6 sm:size-6.5 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors shrink-0"
+              className="size-7 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted active:bg-muted/80 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
               title={t("highlighter.turnOff")}
               aria-label={t("highlighter.turnOff")}
             >
@@ -227,7 +227,7 @@ export function HighlighterToolbar({
               <button
                 type="button"
                 onClick={() => setConfirmOpen(true)}
-                className="size-6 sm:size-6.5 rounded-md flex items-center justify-center text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors shrink-0"
+                className="size-7 rounded-lg flex items-center justify-center text-muted-foreground hover:text-destructive hover:bg-destructive/10 active:bg-destructive/20 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
                 title={t("highlighter.clearAllLabel")}
                 aria-label={t("highlighter.clearAllLabel")}
               >

@@ -1145,20 +1145,14 @@ function FlashcardStudioInner({
           </div>
 
           <div className="flex flex-col gap-2">
-            <button
-              onClick={restartDeck}
-              className="w-full h-11 rounded-xl bg-primary text-primary-foreground font-medium hover:bg-primary/90 transition-colors flex items-center justify-center gap-2"
-            >
+            <Button size="lg" onClick={restartDeck} className="w-full">
               <RotateCcw className="size-4" />
               {t("flash.home.studyAgain")}
-            </button>
-            <button
-              onClick={backToDecks}
-              className="w-full h-11 rounded-xl border border-border text-foreground font-medium hover:bg-muted/60 transition-colors flex items-center justify-center gap-2"
-            >
+            </Button>
+            <Button size="lg" variant="outline" onClick={backToDecks} className="w-full">
               <Layers className="size-4" />
               {t("flash.home.allDecks")}
-            </button>
+            </Button>
           </div>
         </div>
       </div>
@@ -1176,8 +1170,9 @@ function FlashcardStudioInner({
         <header className="h-[calc(3rem+env(safe-area-inset-top,0px))] flex items-center px-2 sm:px-4 gap-2 shrink-0 border-b border-border bg-card/60 backdrop-blur-md safe-pt">
           <button
             onClick={closeStudy}
-            className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors osler-touch-target"
+            className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground active:text-foreground transition-colors osler-touch-target rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
             title={t("flash.exitTooltip")}
+            aria-label={t("flash.exitTooltip")}
           >
             <XIcon className="size-4" />
             <span className="hidden sm:inline">{t("flash.exit")}</span>
@@ -1204,12 +1199,13 @@ function FlashcardStudioInner({
               onClick={prevCard}
               disabled={cardIndex === 0}
               className={cn(
-                "size-7 rounded-md flex items-center justify-center transition-colors",
+                "size-7 rounded-md flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
                 cardIndex === 0
                   ? "text-muted-foreground/30 cursor-not-allowed"
-                  : "text-muted-foreground hover:text-foreground hover:bg-muted/60",
+                  : "text-muted-foreground hover:text-foreground hover:bg-muted/60 active:bg-muted/80",
               )}
               title={t("flash.prevCardTooltip")}
+              aria-label={t("flash.prevCardTooltip")}
             >
               <ChevronLeft className="size-4" />
             </button>
@@ -1220,12 +1216,13 @@ function FlashcardStudioInner({
               onClick={nextCard}
               disabled={cardIndex >= sessionCards.length - 1}
               className={cn(
-                "size-7 rounded-md flex items-center justify-center transition-colors",
+                "size-7 rounded-md flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
                 cardIndex >= sessionCards.length - 1
                   ? "text-muted-foreground/30 cursor-not-allowed"
-                  : "text-muted-foreground hover:text-foreground hover:bg-muted/60",
+                  : "text-muted-foreground hover:text-foreground hover:bg-muted/60 active:bg-muted/80",
               )}
               title={t("flash.nextCardTooltip")}
+              aria-label={t("flash.nextCardTooltip")}
             >
               <ChevronRight className="size-4" />
             </button>
@@ -1233,8 +1230,9 @@ function FlashcardStudioInner({
 
           <button
             onClick={restartDeck}
-            className="hidden sm:flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors ml-1"
+            className="hidden sm:flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground active:text-foreground transition-colors ml-1 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
             title={t("flash.restartTooltip")}
+            aria-label={t("flash.restartTooltip")}
           >
             <RotateCcw className="size-3.5" />
             <span>{t("flash.restart")}</span>
