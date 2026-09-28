@@ -14,7 +14,7 @@
 import * as React from "react";
 import { AlertTriangle } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -88,7 +88,7 @@ export function BulkConfirmDialog({
               onConfirm();
             }}
             disabled={busy}
-            className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            className={buttonVariants({ variant: "destructive" })}
           >
             {t(`admin.studio.confirm.proceed.${danger}` as never)}
           </AlertDialogAction>

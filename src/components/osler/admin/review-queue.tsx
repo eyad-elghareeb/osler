@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ClipboardList, CheckCircle2, XCircle, UploadCloud, FolderOpen, Loader2, ArrowUpDown, Pencil } from "lucide-react";
 import { motion } from "framer-motion";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
@@ -939,7 +939,7 @@ export function ReviewQueue() {
             <AlertDialogAction
               onClick={() => rejectTargets && rejectMany(rejectTargets, rejectReason)}
               disabled={busy}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              className={buttonVariants({ variant: "destructive" })}
             >
               {t("admin.review.confirmReject")}
             </AlertDialogAction>
@@ -972,7 +972,7 @@ export function ReviewQueue() {
                 else void discardMany(dirs);
               }}
               disabled={busy}
-              className={stagedConfirm?.kind === "discard" ? "bg-destructive text-destructive-foreground hover:bg-destructive/90" : undefined}
+              className={stagedConfirm?.kind === "discard" ? buttonVariants({ variant: "destructive" }) : undefined}
             >
               {stagedConfirm?.kind === "discard" ? t("admin.review.confirmDiscardAction") : t("admin.review.confirmPublishAction")}
             </AlertDialogAction>

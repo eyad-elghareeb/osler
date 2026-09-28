@@ -5,7 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Search, ChevronLeft, ChevronRight, ChevronDown, Check, Filter, KeyRound, Eye, MoreVertical, ShieldCheck, Trash2, UserRound, Loader2, X } from "lucide-react";
 import { motion } from "framer-motion";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
@@ -588,7 +588,7 @@ export function UsersTable() {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
-            <AlertDialogAction onClick={confirmDelete} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
+            <AlertDialogAction onClick={confirmDelete} className={buttonVariants({ variant: "destructive" })}>
               {t("admin.users.deleteUser")}
             </AlertDialogAction>
           </AlertDialogFooter>
@@ -613,7 +613,7 @@ export function UsersTable() {
             <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => roleTarget && void changeRole(roleTarget.user, roleTarget.role)}
-              className={roleTarget?.role === "admin" ? "bg-destructive text-destructive-foreground hover:bg-destructive/90" : undefined}
+              className={roleTarget?.role === "admin" ? buttonVariants({ variant: "destructive" }) : undefined}
             >
               {t("admin.users.confirmRoleAction")}
             </AlertDialogAction>

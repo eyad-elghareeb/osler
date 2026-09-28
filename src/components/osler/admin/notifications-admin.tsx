@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { BellRing, Loader2, Megaphone, RefreshCw, Send, Trash2, UserSearch } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
@@ -422,7 +422,7 @@ export function NotificationsAdmin() {
                 void remove(id);
               }}
               disabled={deletingId !== null}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              className={buttonVariants({ variant: "destructive" })}
             >
               {t("admin.notif.confirmDeleteAction")}
             </AlertDialogAction>

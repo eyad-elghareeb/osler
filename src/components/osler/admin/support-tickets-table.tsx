@@ -21,7 +21,7 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
@@ -476,7 +476,7 @@ function TicketDetailDialog({ ticket, thread, onClose, onUpdated, onDeleted }: {
               <AlertDialogAction
                 onClick={(e) => { e.preventDefault(); deleteTicket(); }}
                 disabled={deleting}
-                className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                className={buttonVariants({ variant: "destructive" })}
               >
                 {deleting ? <Loader2 className="size-4 animate-spin" /> : <Trash2 className="size-4" />}
                 {t("admin.tickets.delete")}

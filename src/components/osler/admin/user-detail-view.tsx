@@ -32,7 +32,7 @@ import {
   Settings2,
   type LucideIcon,
 } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -682,7 +682,7 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
             <AlertDialogAction
               onClick={handleClearKey}
               disabled={clearing}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              className={buttonVariants({ variant: "destructive" })}
             >
               {clearing ? t("common.loading") : t("admin.userDetail.gemini.clearKey")}
             </AlertDialogAction>
@@ -736,7 +736,7 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
             <AlertDialogAction
               onClick={confirmDelete}
               disabled={deleting}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              className={buttonVariants({ variant: "destructive" })}
             >
               {deleting ? t("common.loading") : t("admin.users.deleteUser")}
             </AlertDialogAction>
@@ -761,7 +761,7 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
             <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => roleConfirm && void changeRole(roleConfirm)}
-              className={roleConfirm === "admin" ? "bg-destructive text-destructive-foreground hover:bg-destructive/90" : undefined}
+              className={roleConfirm === "admin" ? buttonVariants({ variant: "destructive" }) : undefined}
             >
               {t("admin.users.confirmRoleAction")}
             </AlertDialogAction>

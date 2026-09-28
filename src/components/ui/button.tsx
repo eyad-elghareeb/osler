@@ -13,8 +13,13 @@ const buttonVariants = cva(
         default:
           // Premium primary: subtle elevation at rest, refined hover lift.
           "bg-primary text-primary-foreground shadow-e1 hover:bg-primary-hover hover:shadow-e2 active:shadow-e1 active:translate-y-px",
+        // Dark: the `dark:bg-destructive/60` wash drops the fill below what the
+        // near-black `--destructive-foreground` needs (measured 4.18:1 on the
+        // dark card, under AA), so the label goes white (4.77:1). White — not
+        // a theme token — is the correct label on saturated red in every
+        // theme, same as shadcn's own destructive recipe.
         destructive:
-          "bg-destructive text-destructive-foreground shadow-e1 hover:bg-destructive/90 hover:shadow-e2 active:shadow-e1 active:translate-y-px focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40 dark:bg-destructive/60",
+          "bg-destructive text-destructive-foreground shadow-e1 hover:bg-destructive/90 hover:shadow-e2 active:shadow-e1 active:translate-y-px focus-visible:ring-destructive/20 dark:focus-visible:ring-destructive/40 dark:bg-destructive/60 dark:text-white",
         outline:
           "border border-border-strong bg-background shadow-e1 hover:bg-accent hover:text-accent-foreground hover:border-primary/40 dark:bg-input/30 dark:border-input dark:hover:bg-input/50",
         secondary:
