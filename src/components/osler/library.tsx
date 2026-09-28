@@ -189,6 +189,11 @@ export function Library({ initialArticleId, onNavigateBack: propOnNavigateBack }
   // True when the last tree/metadata fetch failed — the hub must read as
   // "load failed" (toast + retry) rather than "no content".
   const [treeError, setTreeError] = React.useState(false);
+  // Mirrors whether the hub has any tree to show. Background refreshes
+  // (an admin publish fires osler-content-invalidated → loadLibraryData)
+  // must stay silent when the hub is already populated — a failed refresh
+  // while reading must not pop an error toast over the article.
+  const treeEmptyRef = React.useRef(true);
   const { toast } = useToast();
   const [activeFile, setActiveFile] = React.useState<string | null>(
     initialArticleId ?? null
@@ -321,19 +326,24 @@ export function Library({ initialArticleId, onNavigateBack: propOnNavigateBack }
     loadArticleTree()
       .then((treeData) => {
         setTree(treeData);
+        treeEmptyRef.current = treeData.length === 0;
         setAllArticles(articlesFromManifestTree(treeData));
       })
       .catch((e) => {
         console.error("Failed to load article tree:", e);
         setTreeError(true);
-        toast({ title: t("library.loadFailed"), variant: "destructive" });
+        if (treeEmptyRef.current) {
+          toast({ title: t("library.loadFailed"), variant: "destructive" });
+        }
       });
     listAllArticles()
       .then(setAllArticles)
       .catch((e) => {
         console.error("Failed to load article metadata:", e);
         setTreeError(true);
-        toast({ title: t("library.loadFailed"), variant: "destructive" });
+        if (treeEmptyRef.current) {
+          toast({ title: t("library.loadFailed"), variant: "destructive" });
+        }
       });
   }, [toast, t]);
 
