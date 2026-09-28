@@ -32,6 +32,17 @@ export function SyncModal({
     onClose();
   };
 
+  // Bespoke overlay (not shadcn Dialog), so Esc doesn't come for free —
+  // match the calculator modal's keydown contract.
+  React.useEffect(() => {
+    if (!open) return;
+    const cb = (e: KeyboardEvent) => {
+      if (e.key === "Escape") handleClose();
+    };
+    window.addEventListener("keydown", cb);
+    return () => window.removeEventListener("keydown", cb);
+  }, [open, onClose]);
+
   const handleOpenSettings = () => {
     haptic("selection");
     onOpenSettings();
@@ -68,7 +79,7 @@ export function SyncModal({
               </div>
               <button
                 onClick={handleClose}
-                className="size-7 rounded-lg hover:bg-muted flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors shrink-0"
+                className="size-7 rounded-lg hover:bg-muted active:bg-muted/80 flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
                 aria-label={t("common.cancel")}
               >
                 <X className="size-4" />

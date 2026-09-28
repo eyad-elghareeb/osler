@@ -981,22 +981,24 @@ function MobileHub({
         <div className="flex items-center gap-2 max-w-xl mx-auto">
           <button
             onClick={() => selectFilter("all")}
+            aria-pressed={filter === "all"}
             className={cn(
-              "px-3 py-1 rounded-full text-xs font-medium transition-colors",
+              "px-3 py-1 rounded-full text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
               filter === "all"
                 ? "bg-primary text-primary-foreground"
-                : "bg-muted/60 text-muted-foreground hover:text-foreground"
+                : "bg-muted/60 text-muted-foreground hover:text-foreground active:bg-muted"
             )}
           >
             {t("library.all")} ({allArticles.length})
           </button>
           <button
             onClick={() => selectFilter("bookmarked")}
+            aria-pressed={filter === "bookmarked"}
             className={cn(
-              "px-3 py-1 rounded-full text-xs font-medium transition-colors",
+              "px-3 py-1 rounded-full text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
               filter === "bookmarked"
                 ? "bg-primary text-primary-foreground"
-                : "bg-muted/60 text-muted-foreground hover:text-foreground"
+                : "bg-muted/60 text-muted-foreground hover:text-foreground active:bg-muted"
             )}
           >
             <BookmarkCheck className="size-3 inline me-1 -mt-0.5" />
@@ -1617,7 +1619,7 @@ function SidebarContent({
             {onClose && (
               <button
                 onClick={onClose}
-                className="size-8 -mr-1 rounded-md flex items-center justify-center text-muted-foreground hover:bg-muted/60 transition-colors"
+                className="size-8 -mr-1 rounded-lg flex items-center justify-center text-muted-foreground hover:bg-muted/60 active:bg-muted/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
                 aria-label={t("common.close")}
               >
                 <ChevronRight className="size-4" />
@@ -1634,24 +1636,28 @@ function SidebarContent({
             <button
               onClick={() => onTabChange("toc")}
               className={cn(
-                "size-7 rounded-md flex items-center justify-center transition-colors",
+                "size-7 rounded-md flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
                 sidebarTab === "toc"
                   ? "bg-primary/15 text-primary"
-                  : "text-muted-foreground hover:bg-muted/60"
+                  : "text-muted-foreground hover:bg-muted/60 active:bg-muted/80"
               )}
               title={t("library.tableOfContents")}
+              aria-label={t("library.tableOfContents")}
+              aria-pressed={sidebarTab === "toc"}
             >
               <List className="size-3.5" />
             </button>
             <button
               onClick={() => onTabChange("bookmarks")}
               className={cn(
-                "size-7 rounded-md flex items-center justify-center transition-colors",
+                "size-7 rounded-md flex items-center justify-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
                 sidebarTab === "bookmarks"
                   ? "bg-primary/15 text-primary"
-                  : "text-muted-foreground hover:bg-muted/60"
+                  : "text-muted-foreground hover:bg-muted/60 active:bg-muted/80"
               )}
               title={t("library.bookmarks")}
+              aria-label={t("library.bookmarks")}
+              aria-pressed={sidebarTab === "bookmarks"}
             >
               <Bookmark className="size-3.5" />
             </button>
@@ -1690,8 +1696,8 @@ function SidebarContent({
                 onClick={() => { haptic("light"); onOpenArticle(a.file); }}
                 {...ctxLinkAttrs(routeFor("library", { article: a.file }), a.title)}
                 className={cn(
-                  "w-full flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm transition-colors text-left",
-                  "hover:bg-muted/60",
+                  "w-full flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm transition-colors text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+                  "hover:bg-muted/60 active:bg-muted/80",
                   a.file === activeFile && "bg-primary/10 text-foreground font-medium"
                 )}
               >
@@ -1746,7 +1752,7 @@ function StepperButton({
       type="button"
       onClick={onClick}
       disabled={disabled}
-      className="size-7 rounded-md bg-muted hover:bg-muted/70 disabled:opacity-40 flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors"
+      className="size-7 rounded-md bg-muted hover:bg-muted/70 active:bg-muted/60 disabled:opacity-40 flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
       aria-label={label}
       title={label}
     >
