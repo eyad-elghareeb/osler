@@ -82,6 +82,7 @@ function LoginContent() {
     if (typeof window === "undefined") return false;
     const params = new URLSearchParams(window.location.search);
     if (params.get("reset") || params.get("verify")) return false;
+    if (params.get("cloudAuthError")) return false;
     if (window.location.hash.startsWith("#cloudAuth")) return false;
     return !isOnboardingComplete();
   });

@@ -192,13 +192,25 @@ export function RouteGuard({ children }: { children: React.ReactNode }) {
           // — the login screen reads these from the search string.
           if (resetToken) loginUrl.searchParams.set("reset", resetToken);
           if (verifyToken) loginUrl.searchParams.set("verify", verifyToken);
-          const nextPath = `${pathname}${search.replace(/[?&](reset|verify)=[^&#]*/g, "")}`;
+          const nextPath = `${pathname}${search.replace(/[?&](reset|verify|cloudAuthError)=[^&#]*/g, "")}`;
           loginUrl.searchParams.set("next", nextPath || "/");
         } else {
-          loginUrl.searchParams.set("next", `${pathname}${search}`);
+          const nextPath = `${pathname}${search}`.replace(/[?&]cloudAuthError=[^&#]*/g, "");
+          loginUrl.searchParams.set("next", nextPath || "/");
         }
       }
-      router.replace(`${loginUrl.pathname}${loginUrl.search}`);
+      // A Google failure redirect (?cloudAuthError=) aimed at / lands here
+      // before any session exists — hoist it to the top level so the login
+      // form can display it instead of burying it inside `next`.
+      const pendingAuthError = params.get("cloudAuthError");
+      if (pendingAuthError === "google" || pendingAuthError === "email_claimed") {
+        loginUrl.searchParams.set("cloudAuthError", pendingAuthError);
+      }
+      // A Google ticket fragment (#cloudAuth=) aimed at / must survive the
+      // hop to /login — dropping it would burn the single-use ticket unseen
+      // and strand the user on the form with no session and no error.
+      const ticketHash = window.location.hash || "";
+      router.replace(`${loginUrl.pathname}${loginUrl.search}${ticketHash.startsWith("#cloudAuth") ? ticketHash : ""}`);
     }
   }, [loading, isCloudEnabled, hasSession, pathname, router]);
 

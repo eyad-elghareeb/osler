@@ -394,8 +394,12 @@ export function startGoogleLogin(returnTo?: string): void {
   }
   const returnUrl = dest;
   // Cross-origin hop to the Worker (which 302s to Google) — router.push can't leave the app origin.
+  const apiUrl = config.cloud.apiUrl?.replace(/\/$/, "");
+  // Guarded: with no configured API URL a location.assign would navigate to a
+  // same-origin /v1/... path that doesn't exist (a dead 404 mid-sign-in).
+  if (!apiUrl) return;
   // eslint-disable-next-line @next/next/no-location-assign-relative-destination
-  window.location.assign(`${config.cloud.apiUrl.replace(/\/$/, "")}/v1/auth/google/start?returnTo=${encodeURIComponent(returnUrl)}`);
+  window.location.assign(`${apiUrl}/v1/auth/google/start?returnTo=${encodeURIComponent(returnUrl)}`);
 }
 
 export async function consumeGoogleLogin(ticket: string): Promise<CloudSession> {

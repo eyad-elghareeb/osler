@@ -245,9 +245,20 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
       if (cancelled) return;
       setCloudActive(enabled);
       if (enabled) {
-        void cloudGoogleEnabled().then((gEnabled) => {
-          if (!cancelled) setCloudGoogleActive(gEnabled);
-        }).catch(() => {});
+        // An explicit `false` from /v1/health means "not configured" and is
+        // trusted immediately; a network throw is transient and retried twice
+        // so a blip doesn't hide the Google button for the whole visit.
+        let attempts = 0;
+        const check = () => {
+          void cloudGoogleEnabled().then((gEnabled) => {
+            if (!cancelled) setCloudGoogleActive(gEnabled);
+          }).catch(() => {
+            if (cancelled) return;
+            if (++attempts < 3) window.setTimeout(check, 1000);
+            else setCloudGoogleActive(false);
+          });
+        };
+        check();
       }
     });
     const params = new URLSearchParams(window.location.search);
@@ -305,6 +316,19 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
     }
     return () => { cancelled = true; };
   }, [t, cloudAuthError]);
+
+  // Late Google-ticket failures: the session provider consumes #cloudAuth
+  // AFTER this screen mounted, so its query-param write can't reach the
+  // effect above — this event carries the failure to the live form instead.
+  React.useEffect(() => {
+    const onAuthError = (e: Event) => {
+      const kind = (e as CustomEvent).detail;
+      setCloudError(t(kind === "email_claimed" ? "login.googleEmailClaimed" : "login.googleError"));
+      haptic("error");
+    };
+    window.addEventListener("osler-cloud-auth-error", onAuthError);
+    return () => window.removeEventListener("osler-cloud-auth-error", onAuthError);
+  }, [t]);
 
   React.useEffect(() => {
     const sitekey = cloudActive ? getConfig().cloud.turnstileSiteKey : undefined;

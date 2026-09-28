@@ -305,12 +305,23 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
 
   // Handle Google Auth ticket flow (#cloudAuth=<ticket> — fragment, not query,
   // so the ticket never reaches server logs or the Referer header).
+  //
+  // Failure path: the consume runs AFTER the login screen mounted, so a bare
+  // history.replaceState would never re-trigger its error display (Next's
+  // useSearchParams doesn't update on replaceState). The
+  // `osler-cloud-auth-error` event carries the failure to the mounted form
+  // directly; the query param is still set for fresh loads / deep links.
+  const consumedTicketRef = React.useRef<string | null>(null);
   React.useEffect(() => {
     if (typeof window === "undefined") return;
     const hash = window.location.hash;
     const match = hash.match(/^#cloudAuth=([^&]+)/);
     if (!match) return;
     const ticket = decodeURIComponent(match[1]);
+    // Guard against double-consume on remount — tickets are single-use, so a
+    // second POST would 400 and overwrite a success with a phantom error.
+    if (consumedTicketRef.current === ticket) return;
+    consumedTicketRef.current = ticket;
 
     let cancelled = false;
     void consumeGoogleLogin(ticket)
@@ -323,9 +334,18 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
       })
       .catch(() => {
         if (cancelled) return;
-        const url = new URL(window.location.href);
-        url.searchParams.set("cloudAuthError", "google");
-        history.replaceState(null, "", `${url.pathname}?${url.searchParams.toString()}`);
+        try {
+          const url = new URL(window.location.href);
+          url.searchParams.set("cloudAuthError", "google");
+          history.replaceState(null, "", `${url.pathname}?${url.searchParams.toString()}`);
+        } catch {
+          // ignore
+        }
+        try {
+          window.dispatchEvent(new CustomEvent("osler-cloud-auth-error", { detail: "google" }));
+        } catch {
+          // ignore
+        }
       });
 
     return () => {
