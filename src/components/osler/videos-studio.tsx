@@ -277,6 +277,11 @@ export function VideosStudio({
   // switches can't overwrite the grid with the wrong folder's videos.
   // At the root ([] path) no videos load — the root shows folder cards only.
   const folderReqRef = React.useRef(0);
+  // Last folder uid whose videos loaded successfully. A failed *background*
+  // refresh (admin publish, offline blip) for the already-open folder keeps
+  // the stale grid instead of wiping it to an empty state; a folder that
+  // never loaded still clears so a new folder never shows another's videos.
+  const loadedFolderRef = React.useRef<string | null>(null);
   React.useEffect(() => {
     if (!currentUid) {
       setFolderVideos([]);
@@ -302,11 +307,12 @@ export function VideosStudio({
         } else {
           setFolderVideos(all);
         }
+        loadedFolderRef.current = currentUid;
       })
       .catch((e) => {
         if (folderReqRef.current !== req) return;
         console.error("Failed to load folder videos:", e);
-        setFolderVideos([]);
+        if (loadedFolderRef.current !== currentUid) setFolderVideos([]);
       })
       .finally(() => {
         if (folderReqRef.current !== req) return;
