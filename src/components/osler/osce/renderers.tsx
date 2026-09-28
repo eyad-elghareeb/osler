@@ -32,7 +32,7 @@ export function DataTablesRenderer({ tables }: { tables?: OsceDataTable[] }) {
           {tables.map((t, i) => (
             <div key={i} className="bg-muted/20 border border-border rounded-lg p-3 overflow-x-auto">
               {t.title && (
-                <div className="text-[11px] font-bold text-primary uppercase tracking-wider mb-1.5">{t.title}</div>
+                <div className="text-[11px] font-bold text-primary-bright uppercase tracking-wider mb-1.5">{t.title}</div>
               )}
               <table className="w-full text-[11px]">
                 {t.headers && t.headers.length > 0 && (
@@ -96,7 +96,7 @@ export function DataImagesRenderer({
             return (
               <div key={i} className="bg-muted/20 border border-border rounded-lg overflow-hidden">
                 {im.title && (
-                  <div className="text-[11px] font-bold text-primary uppercase tracking-wider px-3 pt-3">{im.title}</div>
+                  <div className="text-[11px] font-bold text-primary-bright uppercase tracking-wider px-3 pt-3">{im.title}</div>
                 )}
                 <button
                   className="w-full cursor-pointer text-left"

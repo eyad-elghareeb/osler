@@ -267,7 +267,7 @@ export function AdminCommandPalette({
                               isActive ? "bg-primary/10 text-foreground" : "hover:bg-muted/60",
                             )}
                           >
-                            <span className="size-7 rounded-full bg-gradient-to-br from-primary/80 to-primary/40 flex items-center justify-center text-[10px] font-semibold text-primary-foreground shrink-0">
+                            <span className="size-7 rounded-full bg-gradient-to-br from-primary/80 to-primary/40 flex items-center justify-center text-xs font-semibold text-primary-foreground shrink-0">
                               {(u.displayName || u.username).slice(0, 2).toUpperCase()}
                             </span>
                             <span className="flex-1 min-w-0">

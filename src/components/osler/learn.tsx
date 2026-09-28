@@ -289,7 +289,7 @@ function ModuleCard({
             <span className="text-[11px] text-muted-foreground tabular-nums">
               {count === null ? "—" : t(`learn.count.${def.id}`, { n: count })}
             </span>
-            <span className="inline-flex items-center gap-1 text-xs font-medium text-primary group-hover:gap-1.5 transition-all">
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-primary-bright group-hover:gap-1.5 transition-all">
               {t("learn.open")}
               <ArrowRight
                 className={cn("size-3.5", rtl && "rtl-flip-x")}

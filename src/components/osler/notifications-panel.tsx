@@ -271,12 +271,12 @@ function NotificationRow({
             <span className="flex items-center gap-2 flex-wrap">
               <span className="text-sm font-semibold truncate">{title}</span>
               {item.ticketStatus && (
-                <Badge variant="outline" className={cn("text-[10px] px-1.5 py-0 h-4 font-normal", STATUS_BADGE_CLASS[item.ticketStatus])}>
+                <Badge variant="outline" className={cn("text-[11px] px-1.5 py-0 h-4 font-normal", STATUS_BADGE_CLASS[item.ticketStatus])}>
                   {t(TICKET_STATUS_I18N[item.ticketStatus])}
                 </Badge>
               )}
               {item.targetUsername && (
-                <Badge variant="outline" className="text-[10px] px-1.5 py-0 h-4 font-normal bg-info-soft text-info border-info/30">
+                <Badge variant="outline" className="text-[11px] px-1.5 py-0 h-4 font-normal bg-info-soft text-info border-info/30">
                   {t("notif.justForYou")}
                 </Badge>
               )}

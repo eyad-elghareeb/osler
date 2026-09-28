@@ -1046,7 +1046,7 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
   return (
     <div className="flex h-full flex-col">
       {/* Top bar */}
-      <div className="flex h-11 shrink-0 items-center gap-1.5 border-b border-border bg-card/60 px-3 sm:px-4 backdrop-blur-md safe-pt">
+      <div className="flex h-12 shrink-0 items-center gap-1.5 border-b border-border bg-card/60 px-3 sm:px-4 backdrop-blur-md safe-pt">
         <Button variant="ghost" size="iconXs" aria-label={t("common.back")} title={t("common.back")} onClick={() => {
           if (dirty) {
             // Defer the navigation to the confirmation modal so the user

@@ -81,7 +81,7 @@ export function GoalStep() {
           <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
             {t("onboarding.goal.selectTarget")}
           </label>
-          <span className="text-xs font-bold text-primary tabular-nums">
+          <span className="text-xs font-bold text-primary-bright tabular-nums">
             {selectedTarget} {t("onboarding.goal.perDay")}
           </span>
         </div>
@@ -123,7 +123,7 @@ export function GoalStep() {
             }}
             className={cn(
               "text-xs font-medium underline underline-offset-4 hover:text-foreground transition-colors",
-              isCustom ? "text-primary font-semibold" : "text-muted-foreground"
+              isCustom ? "text-primary-bright font-semibold" : "text-muted-foreground"
             )}
           >
             {t("onboarding.goal.targetCustom")}

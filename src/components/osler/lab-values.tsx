@@ -273,13 +273,13 @@ export function LabValuesSidebar({ open, onClose }: { open?: boolean; onClose: (
             return (
             <div
               key={lab.name}
-              className="rounded-lg border border-border bg-card px-3 py-2 hover:border-primary/30 transition-colors"
+              className="rounded-xl border border-border bg-card px-3 py-2 hover:border-primary/30 transition-colors"
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-foreground">
                   {lab.name}
                 </span>
-                <span className="text-[11px] font-semibold text-primary tabular-nums shrink-0" dir="ltr">
+                <span className="text-[11px] font-semibold text-primary-bright tabular-nums shrink-0" dir="ltr">
                   {shown}
                 </span>
               </div>
