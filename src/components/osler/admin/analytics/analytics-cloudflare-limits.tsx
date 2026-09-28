@@ -201,7 +201,7 @@ export function AnalyticsCloudflareLimitsPanel({ data, loading }: AnalyticsCloud
 
         <div className="flex items-center gap-2 text-xs text-muted-foreground bg-background/80 px-3 py-1.5 rounded-lg border border-border max-w-full">
           <Clock className="size-3.5 text-primary shrink-0" />
-          <span className="truncate">{t("admin.analytics.cf.resetIn", { time: formatCountdown(msToReset) })}</span>
+          <span className="truncate tabular-nums font-mono">{t("admin.analytics.cf.resetIn", { time: formatCountdown(msToReset) })}</span>
         </div>
       </div>
 

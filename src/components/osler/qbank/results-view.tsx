@@ -287,7 +287,7 @@ export function ResultsView({
                 <span
                   ref={scoreCount.ref as React.RefObject<HTMLSpanElement>}
                   className={cn(
-                    "text-5xl font-bold tabular-nums",
+                    "text-5xl font-bold tracking-tight tabular-nums",
                     pct >= 70
                       ? "text-success"
                       : pct >= 50
@@ -324,7 +324,7 @@ export function ResultsView({
               <div className="text-xs uppercase tracking-wider text-muted-foreground mb-1">
                 {t("qbank.home.percentileRank")}
               </div>
-              <div className="text-5xl font-bold tabular-nums text-primary">
+              <div className="text-5xl font-bold tracking-tight tabular-nums text-primary-bright">
                 <span ref={percentileCount.ref as React.RefObject<HTMLSpanElement>}>{percentileCount.display}</span>
                 <span className="text-2xl font-normal text-muted-foreground">{t("qbank.home.percentileSuffix")}</span>
               </div>

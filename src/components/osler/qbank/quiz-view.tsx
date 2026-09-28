@@ -1591,7 +1591,7 @@ export function QuizView({
                   <div className="size-16 rounded-full bg-warning/15 border-2 border-warning/30 flex items-center justify-center mx-auto mb-4">
                     <Pause className="size-7 text-warning" />
                   </div>
-                  <h3 className="text-xl font-semibold text-foreground">{t("qbank.home.testPaused")}</h3>
+                  <h3 className="text-xl font-semibold tracking-tight text-foreground">{t("qbank.home.testPaused")}</h3>
                   <p className="text-sm text-muted-foreground mt-2">
                     {t("qbank.home.testPausedDesc")}
                   </p>

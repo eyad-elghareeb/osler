@@ -2159,7 +2159,7 @@ function OsceStudioInner({
                 compact header button stands in for the sidebar card and
                 opens the same modal. */}
             {isDataInterp && isMobile && (
-              <div className="shrink-0 border-b border-border bg-card/60 backdrop-blur-md px-3 py-2">
+              <div className="shrink-0 border-b border-border bg-card px-3 py-2">
                 <button
                   onClick={() => setMaterialsModalOpen(true)}
                   className="w-full flex items-center justify-between text-xs font-semibold"
@@ -2181,7 +2181,7 @@ function OsceStudioInner({
             <div ref={scrollRef} className="flex-1 overflow-y-auto px-3 md:px-6 py-4 space-y-4 osler-scroll flex flex-col">
               {transcript.length === 0 && (
                 <div className="flex flex-col items-center justify-center h-full text-center gap-3 py-16 text-muted-foreground">
-                  <div className="size-14 rounded-2xl bg-primary/5 border border-primary/10 flex items-center justify-center">
+                  <div className="size-14 rounded-full bg-primary/5 border border-primary/10 flex items-center justify-center">
                     <Stethoscope className="size-6 text-primary/50" />
                   </div>
                   <div className="space-y-1">
@@ -2616,11 +2616,11 @@ function OsceStudioInner({
               />
               <div className="flex items-center gap-5 flex-wrap">
                 <div className="size-20 rounded-full border-2 border-primary/30 bg-primary/10 flex flex-col items-center justify-center shrink-0">
-                  <div className="text-2xl font-bold text-primary leading-none">{result.score}</div>
+                  <div className="text-2xl font-bold tracking-tight tabular-nums text-primary-bright leading-none">{result.score}</div>
                   <div className="text-[11px] text-muted-foreground mt-0.5">/ 100</div>
                 </div>
                 <div className="flex-1 min-w-[160px]">
-                  <div className="text-lg font-bold mb-1">{band}</div>
+                  <div className="text-lg font-bold tracking-tight mb-1">{band}</div>
                   <div className="flex items-center gap-1.5 flex-wrap">
                     <span className={cn(
                       "text-xs font-semibold px-2 py-0.5 rounded-full border",

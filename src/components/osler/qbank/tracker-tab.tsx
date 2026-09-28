@@ -776,7 +776,7 @@ export function TrackerTab({
       {/* Header */}
       <div className="flex items-start justify-between gap-3">
         <div>
-          <h2 className="text-xl font-semibold text-foreground">{t("qbank.tracker.title")}</h2>
+          <h2 className="text-xl font-semibold tracking-tight text-foreground">{t("qbank.tracker.title")}</h2>
           <p className="text-sm text-muted-foreground mt-1">{t("qbank.tracker.subtitle")}</p>
         </div>
         {overall.attempted > 0 && (

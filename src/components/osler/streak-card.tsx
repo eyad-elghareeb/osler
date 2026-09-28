@@ -176,7 +176,7 @@ function FlameCounter({ count, active }: { count: number; active: boolean }) {
     <div className="flex items-center gap-3">
       <div
         className={cn(
-          "size-13 rounded-2xl flex items-center justify-center shrink-0 border",
+          "size-13 rounded-xl flex items-center justify-center shrink-0 border",
           active
             ? "bg-warning/15 border-warning/40 text-warning shadow-[0_0_20px_oklch(var(--warning)/0.25)]"
             : "bg-muted/40 border-border text-muted-foreground/40"

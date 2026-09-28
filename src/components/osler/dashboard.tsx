@@ -488,11 +488,11 @@ export function Dashboard({
                   <Activity className="size-3" />
                   {t("dash.continueLearning")}
                 </span>
-                <h2 className="text-lg md:text-xl font-semibold mt-1 mb-1">
+                <h2 className="text-lg md:text-xl font-semibold tracking-tight mt-1 mb-1">
                   {activeSession.itemTitle}
                 </h2>
                 <div className="flex items-center gap-3 text-xs flex-wrap">
-                  <span className="text-muted-foreground">
+                  <span className="text-muted-foreground tabular-nums">
                     {t("dash.sessionProgress", {
                       n: activeSession.current + 1,
                       total: activeSession.total,
@@ -559,7 +559,7 @@ export function Dashboard({
                   <Sparkles className="size-3" />
                   {t("dash.continueLearning")}
                 </span>
-                <h2 className="text-lg md:text-xl font-semibold mt-1 mb-1">
+                <h2 className="text-lg md:text-xl font-semibold tracking-tight mt-1 mb-1">
                   {t("dash.empty.title")}
                 </h2>
                 <p className="text-xs text-muted-foreground mb-3 line-clamp-2" dir="auto">
@@ -882,7 +882,7 @@ function ContinueHeroCard({
             <Icon className="size-3" />
             {t("dash.continueLearning")}
           </span>
-          <h2 className="text-lg md:text-xl font-semibold mt-1 mb-1">
+          <h2 className="text-lg md:text-xl font-semibold tracking-tight mt-1 mb-1">
             {title}
           </h2>
           {/* Subtitle slot is always reserved at one line. Pack descriptions

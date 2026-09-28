@@ -1126,7 +1126,7 @@ function FlashcardStudioInner({
             <Brain className="size-9 text-success" />
           </motion.div>
 
-          <h2 className="text-2xl font-bold mb-2">{t("flash.session.completeTitle")}</h2>
+          <h2 className="text-2xl font-bold tracking-tight mb-2">{t("flash.session.completeTitle")}</h2>
           <p className="text-sm text-muted-foreground mb-8">
             {t("flash.session.reviewedIn", { count: doneCount, deck: currentDeck.title })}
             {activeSubdeckId && currentDeck.items.find((c) => c.uid === activeSubdeckId)
@@ -1136,15 +1136,15 @@ function FlashcardStudioInner({
 
           <div className="grid grid-cols-3 gap-3 mb-8">
             <div className="bg-card border border-border rounded-xl p-4">
-              <div className="text-2xl font-bold text-foreground">{doneCount}</div>
+              <div className="text-2xl font-bold tracking-tight tabular-nums text-foreground">{doneCount}</div>
               <div className="text-[11px] text-muted-foreground mt-1">{t("flash.session.reviewed")}</div>
             </div>
             <div className="bg-card border border-border rounded-xl p-4">
-              <div className="text-2xl font-bold text-success">{accuracy}%</div>
+              <div className="text-2xl font-bold tracking-tight tabular-nums text-success">{accuracy}%</div>
               <div className="text-[11px] text-muted-foreground mt-1">{t("flash.session.accuracy")}</div>
             </div>
             <div className="bg-card border border-border rounded-xl p-4">
-              <div className="text-2xl font-bold text-warning">
+              <div className="text-2xl font-bold tracking-tight tabular-nums text-warning">
                 {sessionResults.filter((r) => r.rating === "again").length}
               </div>
               <div className="text-[11px] text-muted-foreground mt-1">{t("flash.session.rateAgain")}</div>

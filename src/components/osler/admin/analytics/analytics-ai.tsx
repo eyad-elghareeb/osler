@@ -39,7 +39,7 @@ export function AnalyticsAiPanel({ data, loading }: AnalyticsAiPanelProps) {
           {/* Key adoption hero */}
           <div>
             <div className="flex items-baseline gap-2">
-              <span className="text-2xl font-bold tabular-nums">
+              <span className="text-2xl font-bold tracking-tight tabular-nums">
                 {data.keys.pct.toLocaleString(undefined, { maximumFractionDigits: 1 })}%
               </span>
               <span className="text-xs text-muted-foreground">
@@ -70,7 +70,7 @@ export function AnalyticsAiPanel({ data, loading }: AnalyticsAiPanelProps) {
               ] as const
             ).map((s) => (
               <div key={s.label} className="rounded-xl border border-border p-3">
-                <div className="text-xl font-bold tabular-nums">
+                <div className="text-xl font-bold tracking-tight tabular-nums">
                   {typeof s.value === "number" ? s.value.toLocaleString() : s.value}
                 </div>
                 <div className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground mt-0.5">
