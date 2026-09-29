@@ -225,8 +225,8 @@ const ANALYTICS_DAILY_WRITE_CAP = 25_000;
 // Per-day sub-cap for `js_error` rows, counted on its own daily counter.
 // Errors are the one event type whose volume is driven by a DEFECT rather than
 // by user activity: one message thrown on every render, or one rejected
-// promise on every navigation, emits a row per occurrence. They are also the
-// most expensive to read back — `/v1/admin/analytics/errors` groups by
+// promise on every navigation, emits a row per occurrence. They are also the most
+// expensive to read back — `/v1/admin/analytics/errors` groups by
 // json_extract(detail,'$.message'), a per-row function result no index can
 // serve, so every stored error is a full blob read on each dashboard load.
 // A genuine rare error still lands well inside this budget (it is the top of
@@ -246,6 +246,12 @@ const QBANK_STATS_ID_MAX_LEN = 160;
 // small self-hosted instance, where the default would hide all data).
 const QBANK_STATS_DEFAULT_MIN_SAMPLE = 5;
 const QBANK_STATS_DAILY_WRITE_CAP = 25_000;
+
+/** Minimum gap between `sessions.last_seen_at` heartbeats for one session.
+ *  D1 bills the ROW written, not the query, so batching these would save
+ *  nothing — only a longer interval does. See the heartbeat in `requireUser`
+ *  for the full write-budget argument. */
+const SESSION_BEAT_INTERVAL_MS = 5 * 60 * 1000;
 
 /** Resolve the effective student-facing minimum sample from the environment.
  *  Invalid/absent values fall back to the privacy-safe default of 5. */
@@ -1168,15 +1174,25 @@ async function requireUser(request: Request, env: Env, ctx?: ExecutionContext): 
   const row = await env.DB.prepare("SELECT s.id as _sid, s.last_seen_at as _last_seen, u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.id = ? AND s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > ?")
     .bind(claims.sid, await sha256(token), now()).first<Record<string, unknown>>();
   if (!row) return null;
-  // Throttled "last seen" heartbeat backing the session/device manager:
-  // at most one UPDATE per session per minute regardless of request volume.
+  // Throttled "last seen" heartbeat backing the session/device manager.
   // Advisory only, so it rides `waitUntil` instead of the critical path — a
   // D1 write the response never needed to wait for. A beat lost to a dying
   // isolate only leaves last_seen_at stale until the next request, which
   // re-triggers it; without a context (tests, internal callers) it awaits as
   // before.
+  //
+  // The interval is SESSION_BEAT_INTERVAL_MS and it is a D1 row-write budget
+  // decision, not a freshness one. Every authenticated request costs at most
+  // one UPDATE, so the daily write count is bounded by
+  // (sessions × 86,400 / interval) — at one minute, 200 students studying 8h
+  // spent ~59,000 rows/day on this alone, more than all of analytics, and D1's
+  // 100,000 rows/day is ACCOUNT-WIDE (and hard-fails queries since 2026-09-01
+  // rather than degrading). Nothing reads this column at minute resolution: the
+  // device manager renders it as a human "last active" time and orders devices
+  // by it, and the token-refresh path that extends `expires_at` never consults
+  // it. Five minutes keeps that UI honest and cuts the write 5x.
   const lastSeen = Number(row._last_seen ?? 0);
-  if (!lastSeen || now() - lastSeen > 60_000) {
+  if (!lastSeen || now() - lastSeen > SESSION_BEAT_INTERVAL_MS) {
     const beat = env.DB.prepare("UPDATE sessions SET last_seen_at = ? WHERE id = ?").bind(now(), claims.sid).run();
     if (ctx) ctx.waitUntil(beat.catch(() => undefined));
     else await beat;
