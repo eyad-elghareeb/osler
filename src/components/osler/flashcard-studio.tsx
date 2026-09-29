@@ -889,7 +889,7 @@ function FlashcardStudioInner({
             <img
               src={resolveContentAsset(img.src, "flashcard", packPath)}
               alt={img.alt ?? ""}
-              className="max-h-[38vh] min-h-24 max-w-full rounded-lg border border-border object-contain bg-muted/40"
+              className="max-h-[42vh] min-h-24 max-w-full rounded-lg border border-border object-contain bg-muted/40"
               loading="lazy"
               decoding="async"
             />
@@ -945,7 +945,13 @@ function FlashcardStudioInner({
                 {t("flash.cloze")}
               </div>
             </div>
-            <div className="flex-1 min-h-0 flex flex-col items-center justify-center p-4 sm:p-8 overflow-y-auto osler-scroll">
+            {/* Scroll container: plain flex-col + an inner `m-auto` wrapper
+                below. `justify-center` on a scrollable flex clips the top of
+                tall content (the revealed answer + extra push the main text
+                out of reach); `m-auto` centers short cards identically while
+                letting tall ones scroll from the very top. */}
+            <div className="flex-1 min-h-0 flex flex-col overflow-y-auto osler-scroll">
+              <div className="m-auto w-full max-w-3xl flex flex-col items-center px-4 sm:px-8 py-6">
               {renderImages(frontImages, packPath)}
               {/* Keyed by reveal state so the deletion morphs with a gentle
                   lift each flip; the swap itself is instant (no exit wait),
@@ -955,7 +961,7 @@ function FlashcardStudioInner({
                 initial={{ opacity: 0, y: 8, scale: 0.99 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 transition={MOTION_TRANSITION.fast}
-                className="text-base sm:text-xl leading-relaxed max-w-2xl osler-prose text-center"
+                className="text-lg sm:text-2xl leading-relaxed max-w-3xl osler-prose text-center"
                 dir={contentDir}
                 lang={contentLang}
                 dangerouslySetInnerHTML={{ __html: html }}
@@ -965,11 +971,11 @@ function FlashcardStudioInner({
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ ...MOTION_TRANSITION.base, delay: 0.1 }}
-                  className="mt-5 pt-4 border-t border-border w-full max-w-2xl"
+                  className="mt-5 pt-4 border-t border-border w-full max-w-3xl"
                 >
                   {card.extra && (
                     <div
-                      className="text-sm leading-relaxed text-muted-foreground osler-prose text-center"
+                      className="text-sm sm:text-base leading-relaxed text-muted-foreground osler-prose text-center"
                       dir={contentDir}
                       lang={contentLang}
                       dangerouslySetInnerHTML={{ __html: renderCardMarkdown(card.extra, packPath) }}
@@ -983,6 +989,7 @@ function FlashcardStudioInner({
                   {t("flash.tapToReveal")}
                 </div>
               )}
+              </div>
             </div>
           </div>
         </div>
@@ -1004,14 +1011,14 @@ function FlashcardStudioInner({
               {t("flash.question")}
             </div>
             <div
-              className="text-xs sm:text-sm leading-snug max-w-lg osler-prose text-muted-foreground line-clamp-3"
+              className="text-xs sm:text-sm leading-snug max-w-3xl osler-prose text-muted-foreground line-clamp-3"
               dir={dirForContent(cardLangById.get(card.id))}
               lang={cardLangById.get(card.id) ?? undefined}
               dangerouslySetInnerHTML={{ __html: renderCardMarkdown(card.front ?? "", packPath) }}
             />
           </div>
           <motion.div
-            className="flex-1 min-h-0 flex flex-col items-center justify-center p-4 sm:p-6 bg-[color-mix(in_oklch,var(--primary)_4%,var(--card))] rounded-b-xl overflow-y-auto osler-scroll"
+            className="flex-1 min-h-0 flex flex-col overflow-y-auto osler-scroll bg-[color-mix(in_oklch,var(--primary)_4%,var(--card))] rounded-b-xl"
             animate={{
               opacity: isFlipped ? 1 : 0.35,
               y: isFlipped ? 0 : 10,
@@ -1023,12 +1030,13 @@ function FlashcardStudioInner({
                 : MOTION_TRANSITION.fast
             }
           >
+            <div className="m-auto w-full max-w-3xl flex flex-col items-center px-4 sm:px-6 py-5">
             <div className="text-[11px] uppercase tracking-wider text-muted-foreground mb-2 flex items-center gap-1.5">
               <Sparkles className="size-3" />
               {t("flash.answer")}
             </div>
             <motion.div
-              className="text-sm sm:text-base leading-relaxed max-w-lg osler-prose text-center"
+              className="text-base sm:text-lg leading-relaxed max-w-3xl osler-prose text-center"
               dir={dirForContent(cardLangById.get(card.id))}
               lang={cardLangById.get(card.id) ?? undefined}
               dangerouslySetInnerHTML={{ __html: renderCardMarkdown(card.back ?? "", packPath) }}
@@ -1040,12 +1048,13 @@ function FlashcardStudioInner({
               }
             />
             {renderImages(backImages, packPath)}
+            </div>
           </motion.div>
         </div>
         {/* Front cover — content dissolves, then the empty shell collapses
             upward to reveal the answer rising underneath. */}
         <motion.div
-          className="absolute inset-0 flex flex-col items-center justify-center p-6 sm:p-10 bg-card rounded-xl overflow-y-auto osler-scroll"
+          className="absolute inset-0 flex flex-col overflow-y-auto osler-scroll bg-card rounded-xl"
           style={{ originY: 0 }}
           animate={{
             scaleY: isFlipped ? 0 : 1,
@@ -1058,7 +1067,7 @@ function FlashcardStudioInner({
           }
         >
           <motion.div
-            className="flex flex-col items-center justify-center flex-1 w-full min-h-0"
+            className="m-auto flex w-full flex-col items-center px-6 sm:px-10 py-8"
             animate={{ opacity: isFlipped ? 0 : 1, y: isFlipped ? -10 : 0 }}
             transition={
               isFlipped
@@ -1072,14 +1081,14 @@ function FlashcardStudioInner({
             </div>
             {renderImages(frontImages, packPath)}
             <div
-              className="text-lg sm:text-xl leading-relaxed max-w-lg osler-prose text-center"
+              className="text-xl sm:text-2xl leading-relaxed max-w-3xl osler-prose text-center"
               dir={dirForContent(cardLangById.get(card.id))}
               lang={cardLangById.get(card.id) ?? undefined}
               dangerouslySetInnerHTML={{ __html: renderCardMarkdown(card.front ?? "", packPath) }}
             />
           </motion.div>
           <motion.div
-            className="mt-auto pt-6 text-xs text-muted-foreground/60"
+            className="shrink-0 w-full px-6 pb-6 pt-2 text-center text-xs text-muted-foreground/60"
             animate={{ opacity: isFlipped ? 0 : 1 }}
             transition={
               isFlipped
@@ -1613,8 +1622,8 @@ function FlashcardStudioInner({
             className="w-full h-full"
             cardClassName="w-full h-full"
             renderItem={(card, idx, _interactive) => (
-              <div className="w-full h-full flex items-center justify-center p-4 sm:p-8 pb-28">
-                <div className="w-full max-w-2xl aspect-[16/10]">
+              <div className="w-full h-full flex items-center justify-center p-4 sm:p-6 pb-28">
+                <div className="w-full max-w-4xl self-stretch">
                   {renderFlashcardFace(card, idx === cardIndex ? flipped : false)}
                 </div>
               </div>
