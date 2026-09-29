@@ -60,7 +60,7 @@ import { setImmersiveMode } from "./immersive-mode";
 import { useI18n } from "./i18n-provider";
 import { dirForContent } from "@/lib/osler/i18n";
 import { ContentCacheButton } from "./content-cache-button";
-import { EmptyState, ComingSoonState, StatTile, MetricBar, ChartCard } from "./ui-primitives";
+import { EmptyState, ComingSoonState, StatTile, MetricBar, ChartCard, HubSkeleton } from "./ui-primitives";
 import { NavigationStack } from "./navigation-stack";
 import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
 import { useOslerRouter, routeFor } from "@/lib/osler/navigation";
@@ -462,6 +462,7 @@ function FlashcardStudioInner({
   const {
     trees,
     leafContent,
+    loading,
     collectLeafUids,
     mergeCards,
     nodeCardCount,
@@ -1229,7 +1230,15 @@ function FlashcardStudioInner({
    * "decks"`) and as the `home` layer underneath the subdecks subpage in
    * NavigationStack. Reading component state directly avoids prop drilling.
    */
-  const renderDecksView = () => (
+  const renderDecksView = () => {
+    // Cold load: paint a structural skeleton that mirrors the hub layout
+    // (header + 4 stat tiles + mastery card + deck grid) instead of the
+    // centered ComingSoonState — the empty→hub swap was a full-page layout
+    // shift (measured 0.235 CLS on /flashcards).
+    if (loading && tree.length === 0) {
+      return <HubSkeleton statCount={4} cardCount={6} />;
+    }
+    return (
     <div className="osler-page">
       <div className="osler-page__inner">
         {/* Header */}
@@ -1309,11 +1318,16 @@ function FlashcardStudioInner({
               <div className="text-[11px] text-muted-foreground">{t("flash.home.reviewsToday")}</div>
             </div>
           </div>
-          {(stats.basic > 0 || stats.cloze > 0) && (
-            <p className="mt-2 text-[11px] text-muted-foreground text-center">
-              {t("flash.home.basicCloze", { basic: stats.basic, cloze: stats.cloze })}
-            </p>
-          )}
+          {/* Reserve one line so hydrating basic/cloze counts post-paint
+              never pushes the deck grid down (CLS). */}
+          <p className={cn(
+            "mt-2 text-[11px] text-center min-h-4",
+            stats.basic > 0 || stats.cloze > 0 ? "text-muted-foreground" : "invisible",
+          )} aria-hidden={stats.basic === 0 && stats.cloze === 0}>
+            {stats.basic > 0 || stats.cloze > 0
+              ? t("flash.home.basicCloze", { basic: stats.basic, cloze: stats.cloze })
+              : " "}
+          </p>
         </ChartCard>
 
         {/* Deck grid */}
@@ -1422,7 +1436,8 @@ function FlashcardStudioInner({
         )}
       </div>
     </div>
-  );
+    );
+  };
 
   /* ── Complete view ──────────────────────────────────────────────── */
   if (deepLinkError && uid) {
