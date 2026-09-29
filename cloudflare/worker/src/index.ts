@@ -942,7 +942,7 @@ function rateLimit(ip: string, bucket: string): boolean {
   if (!entry || entry.expiresAt < t) entry = { count: 0, expiresAt: t + RATE_LIMIT_WINDOW_MS };
   entry.count += 1;
   RATE_LIMIT_BUCKETS.set(bucketKey, entry);
-  if (RATE_LIMIT_BUCKETS.size > 2000) pruneRateLimitBuckets(t);
+  if (RATE_LIMIT_BUCKETS.size > RATE_LIMIT_MAX_ENTRIES) pruneRateLimitBuckets(t);
   return entry.count <= (RATE_LIMIT_MAX[bucket] ?? 60);
 }
 
@@ -957,7 +957,7 @@ function rateLimitUser(userId: string, bucket: string): boolean {
   if (!entry || entry.expiresAt < t) entry = { count: 0, expiresAt: t + RATE_LIMIT_WINDOW_MS };
   entry.count += 1;
   RATE_LIMIT_BUCKETS.set(key, entry);
-  if (RATE_LIMIT_BUCKETS.size > 2000) pruneRateLimitBuckets(t);
+  if (RATE_LIMIT_BUCKETS.size > RATE_LIMIT_MAX_ENTRIES) pruneRateLimitBuckets(t);
   return entry.count <= (RATE_LIMIT_MAX[bucket] ?? 60);
 }
 
