@@ -8,7 +8,6 @@ import {
   Check,
   X,
   Clock,
-  BarChart3,
   Sparkles,
   Brain,
   Zap,
@@ -21,6 +20,11 @@ import {
   Download,
   X as XIcon,
   GraduationCap,
+  Target,
+  TrendingUp,
+  CalendarCheck,
+  LayoutGrid,
+  Info,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { ENGINE_META, getEngineMeta, loadContentByUid, collectPackUrls, collectLeafUids, flattenTree, findNodeByUid } from "@/lib/osler/content";
@@ -49,7 +53,7 @@ import { setImmersiveMode } from "./immersive-mode";
 import { useI18n } from "./i18n-provider";
 import { dirForContent } from "@/lib/osler/i18n";
 import { ContentCacheButton } from "./content-cache-button";
-import { EmptyState, ComingSoonState } from "./ui-primitives";
+import { EmptyState, ComingSoonState, StatTile, MetricBar } from "./ui-primitives";
 import { NavigationStack } from "./navigation-stack";
 import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
 import { useOslerRouter, routeFor } from "@/lib/osler/navigation";
@@ -153,12 +157,27 @@ function renderCardMarkdown(text: string, packPath: string): string {
   return renderRichText(text ?? "", "flashcard", packPath);
 }
 
-/** Normalize the `image` / `backImage` field (single or array) to an array. */
+/** Normalize the `image` / `backImage` field to an array of image objects.
+ *  Accepts the canonical `{ src }` shape plus legacy string forms (`"ecg.png"`
+ *  or `["a.png", { src: "b.png" }]`) that older packs and API payloads still
+ *  carry — without this a bare string lands in `renderImages` as an object
+ *  with `src === undefined` and the face renders a broken `<img>`. Entries
+ *  without a usable `src` are dropped. */
 function asImageList(
-  field: FlashcardImage | FlashcardImage[] | undefined,
+  field: unknown,
 ): FlashcardImage[] {
   if (!field) return [];
-  return Array.isArray(field) ? field : [field];
+  const raw = Array.isArray(field) ? field : [field];
+  const out: FlashcardImage[] = [];
+  for (const entry of raw) {
+    if (typeof entry === "string") {
+      if (entry.trim()) out.push({ src: entry });
+    } else if (entry && typeof entry === "object") {
+      const src = (entry as FlashcardImage).src;
+      if (typeof src === "string" && src.trim()) out.push(entry as FlashcardImage);
+    }
+  }
+  return out;
 }
 
 /* ── Anki export helpers ──────────────────────────────────────────────── */
@@ -264,14 +283,31 @@ function downloadTextFile(filename: string, content: string, mime: string) {
 
 /* ── Cloze handling ───────────────────────────────────────────────────── */
 
+/**
+ * Global cloze matcher (used with `exec` / `String.replace`, both of which
+ * reset `lastIndex` themselves). Never use this instance with `.test()` —
+ * a shared global regex is stateful and every other `.test()` call starts
+ * from the previous match's end, silently misclassifying every second cloze
+ * card as basic (blank front/back, images "missing"). Detection uses the
+ * stateless {@link CLOZE_DETECT_RE} below instead.
+ */
 const CLOZE_RE = /\{\{c(\d+)::(.*?)(?:::(.*?))?\}\}/g;
+
+/** Stateless cloze detector — no `/g`, so no `lastIndex` to go stale. */
+const CLOZE_DETECT_RE = /\{\{c\d+::/;
+
+/** True when the card is a cloze card (explicit type or cloze markup). */
+function isClozeCard(card: Flashcard): boolean {
+  return card.type === "cloze" || (!!card.text && CLOZE_DETECT_RE.test(card.text));
+}
 
 /** Collect the distinct cloze indices present in a source string. */
 function clozeIndices(text: string): number[] {
   const set = new Set<number>();
+  // Fresh global instance per call — no shared lastIndex to reset.
+  const re = /\{\{c(\d+)::(.*?)(?:::(.*?))?\}\}/g;
   let m: RegExpExecArray | null;
-  CLOZE_RE.lastIndex = 0;
-  while ((m = CLOZE_RE.exec(text)) !== null) {
+  while ((m = re.exec(text)) !== null) {
     set.add(parseInt(m[1], 10));
   }
   return Array.from(set).sort((a, b) => a - b);
@@ -334,8 +370,7 @@ interface StudyCard {
 function expandCards(cards: Flashcard[]): StudyCard[] {
   const out: StudyCard[] = [];
   for (const card of cards) {
-    const isCloze = card.type === "cloze" || (!!card.text && CLOZE_RE.test(card.text));
-    if (isCloze && card.text) {
+    if (isClozeCard(card) && card.text) {
       const indices = clozeIndices(card.text);
       if (indices.length === 0) {
         out.push({ reviewId: card.id, card, clozeIdx: null });
@@ -451,7 +486,18 @@ function FlashcardStudioInner({
   const [sessionResults, setSessionResults] = React.useState<
     { cardId: string; rating: "again" | "hard" | "good" | "easy" }[]
   >([]);
-  const [stats, setStats] = React.useState({ new: 0, due: 0, total: 0 });
+  const [stats, setStats] = React.useState({
+    new: 0,
+    due: 0,
+    total: 0,
+    decks: 0,
+    reviewed: 0,
+    mastery: 0,
+    retention: null as number | null,
+    reviewsToday: 0,
+    basic: 0,
+    cloze: 0,
+  });
 
   // Swipe-back gesture to navigate to Learn hub — disabled while studying,
   // on the results screen, or while a folder subpage is open (the
@@ -463,21 +509,53 @@ function FlashcardStudioInner({
     disabled: mode === "study" || mode === "complete" || folderUidPath.length > 0,
   });
 
-  // Compute stats from leafContent
+  // Compute dashboard stats from leafContent in one pass. `new` counts cards
+  // never reviewed (no record or a reset tombstone) — not `total - due`,
+  // which conflates fresh cards with reviewed-but-not-due ones. Retention
+  // and reviews-today read the global review log once, not per deck.
   React.useEffect(() => {
     const compute = () => {
-      let newC = 0, dueC = 0, totalC = 0;
+      const reviews = flashcardReview.getAll();
+      const now = Date.now();
+      const startOfToday = new Date();
+      startOfToday.setHours(0, 0, 0, 0);
+      const todayStart = startOfToday.getTime();
+      let totalReviewCount = 0;
+      let totalCorrectCount = 0;
+      let reviewsToday = 0;
+      for (const r of Object.values(reviews)) {
+        if (!r || r.deletedAt) continue;
+        totalReviewCount += r.reviewCount ?? 0;
+        totalCorrectCount += r.correctCount ?? 0;
+        if ((r.lastReviewed ?? 0) >= todayStart) reviewsToday += 1;
+      }
+      let newC = 0, dueC = 0, totalC = 0, basicC = 0, clozeC = 0, decksC = 0;
       for (const [uid, content] of leafContent) {
         if (content.type !== "flashcard") continue;
+        decksC += 1;
         const fc = content as FlashcardContent;
         const studyCards = expandCards(fc.cards);
-        totalC += studyCards.length;
-        const cardIds = studyCards.map((c) => c.reviewId);
-        const dueIds = flashcardReview.getCardsDue(uid, cardIds);
-        dueC += dueIds.length;
+        for (const sc of studyCards) {
+          totalC += 1;
+          if (sc.clozeIdx === null) basicC += 1;
+          else clozeC += 1;
+          const r = reviews[`${uid}:${sc.reviewId}`];
+          if (!r || r.deletedAt) newC += 1;
+          if (!r || r.deletedAt || r.dueDate <= now) dueC += 1;
+        }
       }
-      newC = totalC - dueC;
-      setStats({ new: newC, due: dueC, total: totalC });
+      setStats({
+        new: newC,
+        due: dueC,
+        total: totalC,
+        decks: decksC,
+        reviewed: totalC - newC,
+        mastery: totalC > 0 ? Math.round(((totalC - dueC) / totalC) * 100) : 0,
+        retention: totalReviewCount > 0 ? Math.round((totalCorrectCount / totalReviewCount) * 100) : null,
+        reviewsToday,
+        basic: basicC,
+        cloze: clozeC,
+      });
     };
     compute();
     return flashcardReview.subscribe(compute);
@@ -734,18 +812,23 @@ function FlashcardStudioInner({
     void startNode(studyNode);
   }
 
-  // Render an image list for a card face.
+  // Render an image list for a card face. Entries are pre-normalized by
+  // asImageList, but the guard below keeps a malformed authoring payload
+  // from rendering a broken <img src={undefined}> that hides the whole face.
   const renderImages = (images: FlashcardImage[], packPath: string) => {
     if (images.length === 0) return null;
     return (
       <div className="flex flex-wrap items-center justify-center gap-3 my-3 w-full">
-        {images.map((img, i) => (
+        {images.map((img, i) => {
+          if (!img || typeof img.src !== "string" || !img.src.trim()) return null;
+          return (
           <figure key={i} className="flex flex-col items-center max-w-full">
             <img
               src={resolveContentAsset(img.src, "flashcard", packPath)}
               alt={img.alt ?? ""}
               className="max-h-[38vh] max-w-full rounded-lg border border-border object-contain"
               loading="lazy"
+              decoding="async"
             />
             {img.caption && (
               <figcaption className="mt-1 text-xs text-muted-foreground text-center">
@@ -753,7 +836,8 @@ function FlashcardStudioInner({
               </figcaption>
             )}
           </figure>
-        ))}
+          );
+        })}
       </div>
     );
   };
@@ -778,8 +862,13 @@ function FlashcardStudioInner({
     const backImages = asImageList(card.backImage);
 
     // ── Cloze card ──────────────────────────────────────────────────
+    // Structured images live outside the cloze `text` (front `image` +
+    // answer-side `backImage`), so both faces render them explicitly — the
+    // question stimulus must be visible BEFORE the reveal, not only after.
     if (clozeIdx !== null && card.text) {
       const html = renderCloze(card.text, clozeIdx, isFlipped, packPath);
+      const contentDir = dirForContent(cardLangById.get(card.id));
+      const contentLang = cardLangById.get(card.id) ?? undefined;
       return (
         <div className="relative w-full h-full overflow-hidden rounded-xl border border-border shadow-e3 bg-card">
           <div className="absolute inset-0 flex flex-col">
@@ -793,12 +882,16 @@ function FlashcardStudioInner({
               {renderImages(frontImages, packPath)}
               <div
                 className="text-base sm:text-xl leading-relaxed max-w-2xl osler-prose text-center"
+                dir={contentDir}
+                lang={contentLang}
                 dangerouslySetInnerHTML={{ __html: html }}
               />
               {isFlipped && card.extra && (
                 <div className="mt-5 pt-4 border-t border-border w-full max-w-2xl">
                   <div
                     className="text-sm leading-relaxed text-muted-foreground osler-prose text-center"
+                    dir={contentDir}
+                    lang={contentLang}
                     dangerouslySetInnerHTML={{ __html: renderCardMarkdown(card.extra, packPath) }}
                   />
                 </div>
@@ -924,8 +1017,7 @@ function FlashcardStudioInner({
         .map((tg) => tg.replace(/\s+/g, "-"))
         .join(" ");
 
-      const isCloze =
-        card.type === "cloze" || (!!card.text && /\{\{c\d+::/.test(card.text));
+      const isCloze = isClozeCard(card);
 
       if (isCloze && card.text) {
         // Cloze note type: Text + Extra fields. Braces are preserved so Anki
@@ -976,6 +1068,7 @@ function FlashcardStudioInner({
     if (basicRows.length === 0 && clozeRows.length === 0) {
       downloadTextFile(`${slug}-anki-basic.txt`, header("Basic", "Front\tBack\tTags"), "text/plain;charset=utf-8");
     }
+    toast({ title: t("flash.anki.exported"), description: t("flash.anki.textOnly") });
   }
 
   const doneCount = sessionResults.length;
@@ -1008,29 +1101,72 @@ function FlashcardStudioInner({
           </p>
         </div>
 
-        {/* Stat bar */}
-        <div className="grid grid-cols-3 gap-3 mb-6" data-walkthrough="flash-stats">
-          <div className="osler-stat-tile--compact">
-            <div className="flex items-center gap-2 text-xs text-muted-foreground mb-1">
-              <Clock className="size-3.5" />
-              {t("flash.home.due")}
+        {/* Stat dashboard — counts plus mastery / retention / today */}
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-3" data-walkthrough="flash-stats">
+          <StatTile
+            compact
+            label={t("flash.home.due")}
+            value={<span className="tabular-nums">{stats.due}</span>}
+            icon={Clock}
+            color="warning"
+          />
+          <StatTile
+            compact
+            label={t("flash.home.new")}
+            value={<span className="tabular-nums">{stats.new}</span>}
+            icon={Sparkles}
+            color="info"
+          />
+          <StatTile
+            compact
+            label={t("flash.home.total")}
+            value={<span className="tabular-nums">{stats.total}</span>}
+            icon={Brain}
+            color="primary"
+          />
+          <StatTile
+            compact
+            label={t("flash.home.decks")}
+            value={<span className="tabular-nums">{stats.decks}</span>}
+            icon={LayoutGrid}
+            color="primary"
+          />
+        </div>
+
+        <div className="osler-card--default mb-6">
+          <div className="flex items-center justify-between gap-2 mb-2">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+              <Target className="size-3.5" />
+              {t("flash.home.mastery")}
             </div>
-            <div className="osler-stat-tile__value">{stats.due}</div>
+            <div className="text-sm font-bold tabular-nums">{stats.mastery}%</div>
           </div>
-          <div className="osler-stat-tile--compact">
-            <div className="flex items-center gap-2 text-xs text-muted-foreground mb-1">
-              <BarChart3 className="size-3.5" />
-              {t("flash.home.new")}
+          <MetricBar value={stats.mastery} color="success" label={t("flash.home.mastery")} />
+          <div className="mt-3 grid grid-cols-3 gap-2 text-center">
+            <div className="rounded-lg bg-muted/40 px-2 py-2">
+              <div className="text-sm font-bold tabular-nums">{stats.reviewed}</div>
+              <div className="text-[11px] text-muted-foreground">{t("flash.home.reviewed")}</div>
             </div>
-            <div className="osler-stat-tile__value">{stats.new}</div>
-          </div>
-          <div className="osler-stat-tile--compact">
-            <div className="flex items-center gap-2 text-xs text-muted-foreground mb-1">
-              <Brain className="size-3.5" />
-              {t("flash.home.total")}
+            <div className="rounded-lg bg-muted/40 px-2 py-2">
+              <div className="flex items-center justify-center gap-1 text-sm font-bold tabular-nums">
+                <TrendingUp className="size-3.5 text-success" />
+                {stats.retention !== null ? `${stats.retention}%` : "—"}
+              </div>
+              <div className="text-[11px] text-muted-foreground">{t("flash.home.retention")}</div>
             </div>
-            <div className="osler-stat-tile__value">{stats.total}</div>
+            <div className="rounded-lg bg-muted/40 px-2 py-2">
+              <div className="flex items-center justify-center gap-1 text-sm font-bold tabular-nums">
+                <CalendarCheck className="size-3.5 text-info" />
+                {stats.reviewsToday}
+              </div>
+              <div className="text-[11px] text-muted-foreground">{t("flash.home.reviewsToday")}</div>
+            </div>
           </div>
+          {(stats.basic > 0 || stats.cloze > 0) && (
+            <p className="mt-2 text-[11px] text-muted-foreground text-center">
+              {t("flash.home.basicCloze", { basic: stats.basic, cloze: stats.cloze })}
+            </p>
+          )}
         </div>
 
         {/* Deck grid */}
@@ -1299,8 +1435,10 @@ function FlashcardStudioInner({
             The gallery fills the ENTIRE flex-1 area so the user can start
             a drag from anywhere — including the empty space above/below
             the card. Each page centers its card visually; the surrounding
-            empty space is part of the snap interaction zone. */}
-        <div className="flex-1 min-h-0 bg-card" data-walkthrough="flash-card">
+            empty space is part of the snap interaction zone. The rating bar
+            below is an absolute overlay (not in the flex flow) so revealing
+            the answer never resizes this area or shifts the card. */}
+        <div className="flex-1 min-h-0 bg-card relative" data-walkthrough="flash-card">
           <VerticalSnapGallery
             items={currentDeckCards}
             currentIndex={cardIndex}
@@ -1313,7 +1451,7 @@ function FlashcardStudioInner({
             className="w-full h-full"
             cardClassName="w-full h-full"
             renderItem={(card, idx, _interactive) => (
-              <div className="w-full h-full flex items-center justify-center p-4 sm:p-8">
+              <div className="w-full h-full flex items-center justify-center p-4 sm:p-8 pb-28">
                 <div className="w-full max-w-2xl aspect-[16/10]">
                   {renderFlashcardFace(card, idx === cardIndex ? flipped : false)}
                 </div>
@@ -1322,7 +1460,9 @@ function FlashcardStudioInner({
           />
         </div>
 
-        {/* Rating buttons */}
+        {/* Rating buttons — absolute overlay pinned to the bottom of the
+            study surface. Overlay (not flex) placement keeps the card area
+            at a constant height, so flipping never shifts the card. */}
         <AnimatePresence>
           {flipped && (
             <motion.div
@@ -1330,7 +1470,7 @@ function FlashcardStudioInner({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 16 }}
               transition={MOTION_TRANSITION.fast}
-              className="shrink-0 border-t border-border bg-card px-4 py-3 sm:py-3"
+              className="absolute bottom-0 inset-x-0 z-20 border-t border-border bg-card/95 backdrop-blur-md px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))]"
               data-walkthrough="flash-rate"
             >
               <div className="max-w-lg mx-auto">
@@ -1428,7 +1568,7 @@ function FlashcardStudioInner({
         </div>
 
         {/* Study All + Export + Offline buttons */}
-        <div className="flex items-center gap-2 mb-6">
+        <div className="flex flex-wrap items-center gap-2 mb-3">
           <button
             onClick={() => void startNode(folder)}
             className="h-10 px-4 rounded-xl bg-primary text-primary-foreground font-medium text-sm hover:bg-primary/90 transition-colors flex items-center gap-2"
@@ -1444,6 +1584,23 @@ function FlashcardStudioInner({
             {t("flash.exportAnki")}
           </button>
           <ContentCacheButton packId={folder.uid} urls={packUrls} />
+        </div>
+
+        {/* Anki export scope note — the .txt carries text fields only; media
+            stays in the pack's images/ folder and must be copied by hand. */}
+        <div className="mb-6 rounded-xl border border-border bg-card p-4">
+          <div className="flex items-start gap-2.5">
+            <Info className="size-4 shrink-0 mt-0.5 text-info" aria-hidden />
+            <div className="min-w-0">
+              <p className="text-xs font-semibold">{t("flash.anki.title")}</p>
+              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                {t("flash.anki.textOnly")}
+              </p>
+              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                {t("flash.anki.howTo")}
+              </p>
+            </div>
+          </div>
         </div>
 
         {/* Child deck grid */}
