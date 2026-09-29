@@ -831,6 +831,7 @@ export const en = {
     "flash.anki.howTo": "To import: open Anki Desktop → File → Import, pick the downloaded .txt file, and confirm the note type (Basic for front/back, Cloze for fill-in-the-blank) and the target deck. The file headers already set the separator, HTML, and column mapping.",
     "flash.anki.exported": "Anki file downloaded",
     "flash.anki.empty": "Nothing to export — this folder has no cards yet",
+    "flash.anki.confirmFor": "Export “{title}” and everything inside it to a tab-separated file for Anki import.",
     "flash.allReviewed": "All reviewed",
     "flash.dueCount": "{count} due",
     "flash.totalCount": "{count} total",

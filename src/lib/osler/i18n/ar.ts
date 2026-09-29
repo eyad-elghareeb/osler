@@ -832,6 +832,7 @@ export const ar = {
     "flash.anki.howTo": "للاستيراد: افتح Anki على سطح المكتب ← ملف ← استيراد، واختر ملف .txt الذي تم تنزيله، ثم أكّد نوع الملاحظة (Basic للوجه/الظهر وCloze لملء الفراغ) والرزمة المستهدفة. ترويسات الملف تضبط الفاصل وHTML وتعيين الأعمدة مسبقًا.",
     "flash.anki.exported": "تم تنزيل ملف Anki",
     "flash.anki.empty": "لا يوجد ما يُصدَّر — لا يحتوي هذا المجلد على بطاقات بعد",
+    "flash.anki.confirmFor": "صدّر «{title}» وكل ما بداخلها إلى ملف مفصول بعلامات الجدولة لاستيراده في Anki.",
     "flash.allReviewed": "تمت مراجعة الكل",
     "flash.dueCount": "{count} مستحقة",
     "flash.totalCount": "{count} إجمالي",

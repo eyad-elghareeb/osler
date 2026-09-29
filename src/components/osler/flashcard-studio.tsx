@@ -47,6 +47,14 @@ import { MOTION_TRANSITION, MOTION_SPRING } from "@/lib/osler/motion";
 
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { haptic } from "@/lib/osler/native";
 import { setImmersiveMode } from "./immersive-mode";
 import { useI18n } from "./i18n-provider";
@@ -78,6 +86,59 @@ interface FlashcardStudioProps {
  *  knows (start a deck, flip the card). */
 interface WalkthroughActionBridge {
   current: ((action: string) => void) | null;
+}
+
+/** Confirm-before-export dialog for Anki TSV. Exporting used to start the
+ *  download immediately while a permanent info card below the buttons
+ *  explained the text-only scope — the card ate vertical space on every
+ *  folder page whether or not the user ever exports. The explanation now
+ *  lives in this dialog, shown only when the Export button is tapped. */
+function AnkiExportDialog({
+  node,
+  exporting,
+  onClose,
+  onConfirm,
+}: {
+  node: ContentTreeNode | null;
+  exporting: boolean;
+  onClose: () => void;
+  onConfirm: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <Dialog open={node !== null} onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{t("flash.anki.title")}</DialogTitle>
+          {node && (
+            <DialogDescription>
+              {t("flash.anki.confirmFor", { title: node.title })}
+            </DialogDescription>
+          )}
+        </DialogHeader>
+        <div className="flex items-start gap-2.5 rounded-xl border border-border bg-card p-4">
+          <Info className="size-4 shrink-0 mt-0.5 text-info" aria-hidden />
+          <div className="min-w-0">
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              {t("flash.anki.textOnly")}
+            </p>
+            <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+              {t("flash.anki.howTo")}
+            </p>
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose} disabled={exporting}>
+            {t("common.cancel")}
+          </Button>
+          <Button onClick={onConfirm} loading={exporting}>
+            <Download className="size-4" />
+            {t("flash.exportAnki")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
 }
 
 /** Due-card counts for every node in the given trees, computed in ONE review-
@@ -438,6 +499,10 @@ function FlashcardStudioInner({
   // The node a study session runs against (leaf deck or branch folder —
   // branches aggregate every descendant leaf, like video playlists).
   const [studyNodeUid, setStudyNodeUid] = React.useState<string | null>(null);
+  // Folder pending Anki export confirmation (the export dialog). Null means
+  // closed; set by the folder page's Export button.
+  const [ankiNode, setAnkiNode] = React.useState<ContentTreeNode | null>(null);
+  const [ankiExporting, setAnkiExporting] = React.useState(false);
 
   /* Validate a deep-linked deck so the studio stays mounted on a bad uid */
   const [deepLinkError, setDeepLinkError] = React.useState(false);
@@ -1137,6 +1202,20 @@ function FlashcardStudioInner({
     toast({ title: t("flash.anki.exported"), description: t("flash.anki.textOnly") });
   }
 
+  /** Run the pending Anki export from the confirm dialog, with a spinner on
+   *  the Export button while card bodies load and files generate. */
+  async function confirmAnkiExport() {
+    const node = ankiNode;
+    if (!node || ankiExporting) return;
+    setAnkiExporting(true);
+    try {
+      await exportToAnki(node);
+    } finally {
+      setAnkiExporting(false);
+      setAnkiNode(null);
+    }
+  }
+
   const doneCount = sessionResults.length;
   const totalCount = sessionCards.length;
   const correctCount = sessionResults.filter(
@@ -1654,30 +1733,16 @@ function FlashcardStudioInner({
             {t("flash.home.studyAll")}
           </button>
           <button
-            onClick={() => void exportToAnki(folder)}
+            onClick={() => {
+              haptic("selection");
+              setAnkiNode(folder);
+            }}
             className="h-10 px-4 rounded-xl border border-border text-foreground font-medium text-sm hover:bg-muted/60 transition-colors flex items-center gap-2"
           >
             <Download className="size-4" />
             {t("flash.exportAnki")}
           </button>
           <ContentCacheButton packId={folder.uid} urls={packUrls} />
-        </div>
-
-        {/* Anki export scope note — the .txt carries text fields only; media
-            stays in the pack's images/ folder and must be copied by hand. */}
-        <div className="mb-6 rounded-xl border border-border bg-card p-4">
-          <div className="flex items-start gap-2.5">
-            <Info className="size-4 shrink-0 mt-0.5 text-info" aria-hidden />
-            <div className="min-w-0">
-              <p className="text-xs font-semibold">{t("flash.anki.title")}</p>
-              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                {t("flash.anki.textOnly")}
-              </p>
-              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                {t("flash.anki.howTo")}
-              </p>
-            </div>
-          </div>
         </div>
 
         {/* Child deck grid */}
@@ -1757,6 +1822,12 @@ function FlashcardStudioInner({
         home={renderDecksView()}
         subpage={pathNodes.map((folder, depth) => renderFolderPage(folder, depth))}
         onBack={() => popFolder()}
+      />
+      <AnkiExportDialog
+        node={ankiNode}
+        exporting={ankiExporting}
+        onClose={() => setAnkiNode(null)}
+        onConfirm={() => void confirmAnkiExport()}
       />
     </motion.div>
   );
