@@ -82,7 +82,7 @@ export function renderRichText(
       const altAttr = escapeAttr(alt ?? "");
       // decoding="async" keeps image decode off the critical path so long
       // question/article bodies don't hitch mid-scroll when images settle.
-      imgTokens.push(`<img src="${finalSrc}" alt="${altAttr}" loading="lazy" decoding="async" class="max-h-96 w-auto rounded-lg mx-auto my-2 cursor-zoom-in">`);
+      imgTokens.push(`<img src="${finalSrc}" alt="${altAttr}" loading="lazy" decoding="async" class="max-h-96 w-auto min-h-24 rounded-lg mx-auto my-2 cursor-zoom-in bg-muted/40">`);
       return `\u0000IMG${imgTokens.length - 1}\u0000`;
     },
   );
@@ -96,7 +96,7 @@ export function renderRichText(
       const finalSrc = escapeAttr(imageSrc ? imageSrc(resolved) : resolved);
       const altMatch = `${before} ${after}`.match(/alt=["']([^"']*)["']/i);
       const altAttr = escapeAttr(altMatch ? altMatch[1] : "");
-      imgTokens.push(`<img src="${finalSrc}" alt="${altAttr}" loading="lazy" decoding="async" class="max-h-96 w-auto rounded-lg mx-auto my-2 cursor-zoom-in">`);
+      imgTokens.push(`<img src="${finalSrc}" alt="${altAttr}" loading="lazy" decoding="async" class="max-h-96 w-auto min-h-24 rounded-lg mx-auto my-2 cursor-zoom-in bg-muted/40">`);
       return `\u0000IMG${imgTokens.length - 1}\u0000`;
     },
   );

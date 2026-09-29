@@ -889,7 +889,7 @@ function FlashcardStudioInner({
             <img
               src={resolveContentAsset(img.src, "flashcard", packPath)}
               alt={img.alt ?? ""}
-              className="max-h-[38vh] max-w-full rounded-lg border border-border object-contain"
+              className="max-h-[38vh] min-h-24 max-w-full rounded-lg border border-border object-contain bg-muted/40"
               loading="lazy"
               decoding="async"
             />
