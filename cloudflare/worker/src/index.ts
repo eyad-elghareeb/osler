@@ -143,11 +143,17 @@ const RATE_LIMIT_MAX: Record<string, number> = {
   // GET/PUT /v1/sync handlers.
   "sync_user": 60,
   "sync_ip": 600,
-  // Realtime sync pokes: one mint per (re)connect plus the upgrade itself.
-  // Legit reconnects are rare (page reloads, network switches); 30/min per IP
-  // still covers a classroom behind one NAT recovering from a Wi-Fi blip
-  // while capping a hostile client's connect-loop burn.
-  "realtime": 30,
+  // Realtime sync pokes: one ticket mint per (re)connect plus the upgrade
+  // itself, so steady state is ~2 requests per reconnect. The old 30/min
+  // comment claimed a classroom was covered, but it is per-IP: when a Wi-Fi
+  // blip or an AP reboot drops a 200-student room's sockets at once, every
+  // client reconnects inside the same few seconds and the 31st onward was
+  // 429'd — so a shared-NAT blip turned into a room-wide sync outage that had
+  // to be waited out, with the socket upgrade being the one route that cannot
+  // gracefully degrade (the client falls back to polling, but the ticket mint
+  // it needs to even try is what got refused). 600/min covers a full-room
+  // simultaneous reconnect storm with headroom and still caps a connect loop.
+  "realtime": 600,
   "search": 30,
   // Per-MCP-token budget, checked in addition to the shared per-IP "admin"
   // bucket below. The IP bucket alone means every agent token that happens
