@@ -43,6 +43,7 @@ import { handleMcpRequest, listApiTokens, mintApiToken, revokeApiToken } from ".
 import { handleAuthorizeGet, handleAuthorizePost, handleProtectedResource, handleRegister, handleServerMetadata, handleToken, type McpOAuthHost } from "./mcp/oauth";
 import { UserSyncHub, mintRealtimeTicket, verifyRealtimeTicket, REALTIME_TICKET_TTL_MS } from "./realtime-hub";
 import { parseHttpRange } from "./http-range";
+import { getObjectMeta, setObjectMeta } from "./media-meta";
 import { buildAdminUsersListQuery } from "./admin-users";
 import { supportThreadsWithMessages } from "./support-threads";
 import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-head";
@@ -6959,21 +6960,38 @@ export default {
         // it without transferring bytes. The old path did a full GET (body
         // transfer billed) followed by a second ranged GET: 2 reads per seek.
         if (isRangeRequest) {
-          const head = await env.CONTENT.head(r2Key);
-          if (!head) {
-            const nf = json({ error: "Not found" }, 404, origin, log);
-            try {
-              const neg = new Response(nf.body, {
-                status: 404,
-                headers: { ...Object.fromEntries(nf.headers.entries()), "cache-control": `public, max-age=${CONTENT_NOT_FOUND_EDGE_TTL_S}` } as any,
-              });
-              ctx.waitUntil(caches.default.put(contentCacheKey, neg.clone()).catch(() => {}));
-            } catch {}
-            return stampServerTiming(nf, log.startedAt, "MISS", origin);
+          // A seek needs the object SIZE to build `Content-Range`, which costs a
+          // metadata read on its own — so the naive path bills TWO R2 operations
+          // per seek (head + ranged get). Size and etag for a content key are
+          // immutable for the life of a playback session (a publish writes a new
+          // key, it does not mutate an existing object), so a short per-isolate
+          // cache removes the duplicate head: the first seek in an isolate reads
+          // metadata once, every later seek reuses it, and `If-None-Match` can
+          // 304 without touching R2 at all. See media-meta.ts.
+          const cachedMeta = getObjectMeta(r2Key, Date.now());
+          let objectSize: number;
+          let etagHeader: string | null;
+          if (cachedMeta) {
+            objectSize = cachedMeta.size;
+            etagHeader = cachedMeta.etag;
+          } else {
+            const head = await env.CONTENT.head(r2Key);
+            if (!head) {
+              const nf = json({ error: "Not found" }, 404, origin, log);
+              try {
+                const neg = new Response(nf.body, {
+                  status: 404,
+                  headers: { ...Object.fromEntries(nf.headers.entries()), "cache-control": `public, max-age=${CONTENT_NOT_FOUND_EDGE_TTL_S}` } as any,
+                });
+                ctx.waitUntil(caches.default.put(contentCacheKey, neg.clone()).catch(() => {}));
+              } catch {}
+              return stampServerTiming(nf, log.startedAt, "MISS", origin);
+            }
+            objectSize = head.size;
+            const headEtag = (head as unknown as { etag?: unknown }).etag;
+            etagHeader = typeof headEtag === "string" && headEtag ? (headEtag.startsWith('"') ? headEtag : `"${headEtag}"`) : null;
+            setObjectMeta(r2Key, objectSize, etagHeader, Date.now());
           }
-          const objectSize = head.size;
-          const headEtag = (head as unknown as { etag?: unknown }).etag;
-          const etagHeader = typeof headEtag === "string" && headEtag ? (headEtag.startsWith('"') ? headEtag : `"${headEtag}"`) : null;
           if (etagHeader && ifNoneMatch && (ifNoneMatch.trim() === "*" || ifNoneMatch.split(",").map((s) => s.trim()).includes(etagHeader))) {
             return stampServerTiming(
               new Response(null, {
@@ -6998,8 +7016,9 @@ export default {
             });
           }
           // Malformed/multi-range → full 200 below (one GET); satisfiable →
-          // one ranged GET on top of the HEAD that fetched the size above, so
-          // a seek is two R2 operations, not one. Billed accordingly.
+          // one ranged GET for the bytes. The size that framed the range came
+          // from the metadata cache above, so this is a SINGLE R2 operation on
+          // every seek but the first one an isolate serves for this key.
           const bodyObj = range ? await env.CONTENT.get(r2Key, { range: { offset: range.start, length: range.end - range.start + 1 } }) : await env.CONTENT.get(r2Key);
           if (!bodyObj) return json({ error: "Not found" }, 404, origin, log);
           const rangeContentType =
