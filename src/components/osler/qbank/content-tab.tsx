@@ -154,12 +154,16 @@ export const PackCard = React.memo(function PackCard({
         <ContentCacheButton packId={node.uid} urls={packUrls} />
       </div>
 
-      {/* Description */}
-      {(content?.meta.description ?? node.description) && (
-        <p className="text-xs text-muted-foreground/80 line-clamp-2 leading-relaxed">
-          {content?.meta.description ?? node.description}
-        </p>
-      )}
+      {/* Description — always reserve two lines so late leaf-content
+          hydration never grows the card and shifts the grid (CLS). */}
+      <p className={cn(
+        "text-xs leading-relaxed line-clamp-2 min-h-8",
+        (content?.meta.description ?? node.description)
+          ? "text-muted-foreground/80"
+          : "invisible",
+      )} aria-hidden={!(content?.meta.description ?? node.description)}>
+        {(content?.meta.description ?? node.description) ?? " "}
+      </p>
 
       {/* Footer: completion bar or start prompt. min-h reserves the taller
           progress branch so hydrating progress post-paint never grows the
