@@ -112,8 +112,28 @@ const RATE_LIMIT_MAX: Record<string, number> = {
   "auth:google:consume": 12,
   "auth:refresh": 30,
   "guest": 12,
-  "ip:global": 600,
+  // Per-IP ceiling across every bucket. This is a CRIME backstop, not a
+  // capacity control: it exists so one client cannot fan out across all
+  // buckets at once and bypass each individual limit. Sized for the shared-NAT
+  // case — a university or hospital where an entire 200-student cohort leaves
+  // through ONE egress IP. At the old 600/min a 200-seat room was 429'd
+  // wholesale roughly 3 requests per student per minute, so the limiter was
+  // the thing failing under load rather than protecting against it. 6000/min
+  // still caps a single hostile client (the real protection is the per-bucket
+  // limits, the D1 login lockout, and Turnstile) while letting a full
+  // lecture-hall-sized room work normally.
+  "ip:global": 6000,
   "content": 240,
+  // Media Range requests (video seeking). Deliberately separate from
+  // `content` and far more generous: one lecture issues dozens of ranges
+  // (initial probe + one per seek + re-probes after every stall), and an
+  // exam cohort on one campus NAT shares the IP bucket, so sharing the 240/min
+  // `content` budget made students 429 each other's video mid-playback. Ranges
+  // are bounded byte reads off a key already in flight, not cold metadata
+  // lookups, so the ceiling here is sized to stop a seek loop, not to ration
+  // normal playback. 1200/min covers ~4 concurrent 4K streams per student in
+  // a 200-seat room and still caps a deliberate hammering loop.
+  "media": 1200,
   "admin": 600,
   // Sync steady-state is one HEAD per reconcile plus occasional pushes — a
   // per-IP bucket starves an exam hall behind one NAT (30/min shared by the
@@ -925,26 +945,39 @@ function rateLimitUser(userId: string, bucket: string): boolean {
   return entry.count <= (RATE_LIMIT_MAX[bucket] ?? 60);
 }
 
-/** Cheap bounded sweep for the in-memory rate-limit table. The old prune
- *  sorted the ENTIRE map (O(n log n)) on every request once the table grew
- *  past 2000 entries — under a burst that serialized each request. We instead
- *  delete up to 200 already-expired buckets (a linear scan, no allocation),
- *  then fall back to evicting the oldest-inserted buckets — Map preserves
- *  insertion order, which approximates age closely enough for rate limiting. */
+/** Entry ceiling for the in-memory rate-limit table, plus the cheap bounded
+ * sweep that keeps it there. (The original sweep sorted the ENTIRE map —
+ * O(n log n) — on every request once the table grew past its ceiling, which
+ * serialized requests under exactly the burst it was meant to smooth over;
+ * it now deletes already-expired buckets in a linear scan with no allocation,
+ * falling back to evicting oldest-inserted keys since Map preserves insertion
+ * order.)
+ *
+ * Sized for the shared-NAT target, not for one user. Every authenticated
+ * request mints up to THREE entries for one person (ip:global, the route
+ * bucket, and a per-user bucket), so a 200-student room behind a single
+ * egress IP generates ~600 live entries from the IP and route buckets alone,
+ * plus per-user keys. At the old 2000 the table crossed its ceiling on
+ * essentially every burst, and the oldest-first fallback then deleted windows
+ * that were still INSIDE their 60s, which silently disables rate limiting
+ * precisely when a burst is happening. 20000 entries costs a few MB at worst
+ * and lets a large cohort's windows expire on their own terms. */
+const RATE_LIMIT_MAX_ENTRIES = 20_000;
+
 function pruneRateLimitBuckets(t: number): void {
-  if (RATE_LIMIT_BUCKETS.size <= 2000) return;
+  if (RATE_LIMIT_BUCKETS.size <= RATE_LIMIT_MAX_ENTRIES) return;
   let removed = 0;
   for (const [key, entry] of RATE_LIMIT_BUCKETS) {
     if (entry.expiresAt < t) {
       RATE_LIMIT_BUCKETS.delete(key);
       removed += 1;
-      if (removed >= 200) break;
+      if (removed >= 2000) break;
     }
   }
-  if (RATE_LIMIT_BUCKETS.size > 2000) {
+  if (RATE_LIMIT_BUCKETS.size > RATE_LIMIT_MAX_ENTRIES) {
     let i = 0;
     for (const key of RATE_LIMIT_BUCKETS.keys()) {
-      if (i >= 200) break;
+      if (i >= 2000) break;
       RATE_LIMIT_BUCKETS.delete(key);
       i += 1;
     }
@@ -6955,10 +6988,22 @@ export default {
         // distinct object — and a class asking for the same content generates
         // few distinct keys. Abuse is still capped, because each 429-budgeted
         // miss is a real billable read.
-        if (!rateLimit(ip, "content")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
-        // Range seeks only need the object SIZE, not its body — a HEAD serves
-        // it without transferring bytes. The old path did a full GET (body
-        // transfer billed) followed by a second ranged GET: 2 reads per seek.
+        // Media ranges get their OWN budget rather than sharing the `content`
+        // one. A single lecture is a request storm — Chrome's initial probe,
+        // one request per seek, a re-probe after every stall, and parallel
+        // connections pulling ahead of the playhead — so one student's video
+        // can spend 30-60 of the shared 240/min before they have opened a pack.
+        // Under a 200-student cohort on one campus NAT that is mutual starvation
+        // of a *cacheable* read, and 429ing a video mid-lecture is the worst
+        // possible failure. Ranges are also a much cheaper operation than the
+        // pack-JSON misses `content` meters: bounded bytes off one key that is
+        // already in flight, versus a fresh metadata read on a cold object.
+        // A generous dedicated ceiling still bounds a hostile seek loop.
+        if (isRangeRequest) {
+          if (!rateLimit(ip, "media")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        } else if (!rateLimit(ip, "content")) {
+          return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        }
         if (isRangeRequest) {
           // A seek needs the object SIZE to build `Content-Range`, which costs a
           // metadata read on its own — so the naive path bills TWO R2 operations
