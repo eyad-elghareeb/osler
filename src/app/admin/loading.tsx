@@ -1,17 +1,17 @@
 "use client";
 
-import { HubSkeleton } from "@/components/osler/ui-primitives";
+import { LoadingState } from "@/components/osler/ui-primitives";
 
 /**
  * Streaming fallback for admin routes that don't render their own header.
  *
- * `bare` because `AdminShell` already provides the scroll container and the
- * routes that wrap this in `AdminPageFrame` paint their own header — nesting
- * another `.osler-page` here would create a second scroll region.
+ * A centered spinner — the previous HubSkeleton mimicked a student hub
+ * (header + stat tiles + cards) that never matches any admin page, so it
+ * read as broken layout rather than loading.
  */
 export default function AdminLoading() {
   // Route/chunk level: paint immediately (delayMs 0). The 120ms flash
-  // suppression is only for inner refetches — here a skeleton was
+  // suppression is only for inner refetches — here a loading state was
   // explicitly requested, so blank would read as broken.
-  return <HubSkeleton statCount={0} cardCount={3} header={false} bare delayMs={0} />;
+  return <LoadingState size="lg" delayMs={0} />;
 }
