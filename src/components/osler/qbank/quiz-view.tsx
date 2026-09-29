@@ -1391,7 +1391,10 @@ export function QuizView({
     : 0;
 
   return (
-    <div className="fixed inset-0 z-50 bg-background flex flex-col safe-px">
+    // Long-press is owned by the choices (strikethrough): opt out of the
+    // global content menu's synthesized touch long-press so one hold can't
+    // fire both. Desktop right-click is unaffected (the choice claims it).
+    <div className="fixed inset-0 z-50 bg-background flex flex-col safe-px" data-suppress-ctx-longpress>
       {/* Outer owns only the landscape insets: the header grows its own
           height by the top inset and the bottom action bar pads its own
           bottom inset, so a full safe-screen here would double-count both

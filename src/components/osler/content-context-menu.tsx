@@ -181,6 +181,12 @@ export function ContentContextMenu() {
       if (e.touches.length !== 1) return;
       const target = e.target as HTMLElement | null;
       if (shouldKeepNativeMenu(target) || !target?.closest("main")) return;
+      // Quiz sessions own the long-press gesture (option strikethrough) —
+      // a competing menu on the same hold would cover the choice and eat
+      // the next tap via the click-swallow. Desktop right-click there still
+      // reaches the choice's own onContextMenu (it preventDefaults, so this
+      // menu stands down via defaultPrevented).
+      if (target?.closest?.("[data-suppress-ctx-longpress]")) return;
       startX = e.touches[0].clientX;
       startY = e.touches[0].clientY;
       timer = window.setTimeout(() => {

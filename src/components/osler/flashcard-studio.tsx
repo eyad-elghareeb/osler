@@ -950,7 +950,7 @@ function FlashcardStudioInner({
                 tall content (the revealed answer + extra push the main text
                 out of reach); `m-auto` centers short cards identically while
                 letting tall ones scroll from the very top. */}
-            <div className="flex-1 min-h-0 flex flex-col overflow-y-auto osler-scroll">
+            <div className="flex-1 min-h-0 flex flex-col overflow-y-auto overscroll-contain osler-scroll">
               <div className="m-auto w-full max-w-3xl flex flex-col items-center px-4 sm:px-8 py-6">
               {renderImages(frontImages, packPath)}
               {/* Keyed by reveal state so the deletion morphs with a gentle
@@ -1018,7 +1018,7 @@ function FlashcardStudioInner({
             />
           </div>
           <motion.div
-            className="flex-1 min-h-0 flex flex-col overflow-y-auto osler-scroll bg-[color-mix(in_oklch,var(--primary)_4%,var(--card))] rounded-b-xl"
+            className="flex-1 min-h-0 flex flex-col overflow-y-auto overscroll-contain osler-scroll bg-[color-mix(in_oklch,var(--primary)_4%,var(--card))] rounded-b-xl"
             animate={{
               opacity: isFlipped ? 1 : 0.35,
               y: isFlipped ? 0 : 10,
@@ -1054,8 +1054,9 @@ function FlashcardStudioInner({
         {/* Front cover — content dissolves, then the empty shell collapses
             upward to reveal the answer rising underneath. */}
         <motion.div
-          className="absolute inset-0 flex flex-col overflow-y-auto osler-scroll bg-card rounded-xl"
-          style={{ originY: 0 }}
+          className="absolute inset-0 flex flex-col overflow-y-auto overscroll-contain osler-scroll bg-card rounded-xl"
+          style={{ originY: 0, pointerEvents: isFlipped ? "none" : "auto" }}
+          aria-hidden={isFlipped}
           animate={{
             scaleY: isFlipped ? 0 : 1,
             opacity: isFlipped ? 0 : 1,
@@ -1608,7 +1609,9 @@ function FlashcardStudioInner({
             the card. Each page centers its card visually; the surrounding
             empty space is part of the snap interaction zone. The rating bar
             below is an absolute overlay (not in the flex flow) so revealing
-            the answer never resizes this area or shifts the card. */}
+            the answer never resizes this area or shifts the card. The page
+            bottom padding reserves room for that overlay (~132px mobile /
+            ~158px desktop) so it never covers card content. */}
         <div className="flex-1 min-h-0 bg-card relative" data-walkthrough="flash-card">
           <VerticalSnapGallery
             items={currentDeckCards}
@@ -1622,7 +1625,7 @@ function FlashcardStudioInner({
             className="w-full h-full"
             cardClassName="w-full h-full"
             renderItem={(card, idx, _interactive) => (
-              <div className="w-full h-full flex items-center justify-center p-4 sm:p-6 pb-28">
+              <div className="w-full h-full flex items-center justify-center p-4 sm:p-6 pb-36 sm:pb-44">
                 <div className="w-full max-w-4xl self-stretch">
                   {renderFlashcardFace(card, idx === cardIndex ? flipped : false)}
                 </div>
