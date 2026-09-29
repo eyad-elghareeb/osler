@@ -3499,20 +3499,23 @@ function percentile(sortedAsc: number[], p: number): number | null {
 const CONTENT_ANALYTICS_EDGE_TTL_S = 300;
 const ADMIN_ANALYTICS_EDGE_TTL_S = 60;
 
-async function serveCachedAdminJson(
+async function matchCachedAdminJson(request: Request, origin: string, log: Logger): Promise<Response | null> {
+  try {
+    const hit = await caches.default.match(new Request(request.url, { method: "GET" }));
+    if (hit) return stampServerTiming(hit, log.startedAt, "HIT", origin);
+  } catch {}
+  return null;
+}
+
+/** Store an aggregate payload in the edge cache and return it MISS-stamped. */
+function putCachedAdminJson(
   request: Request,
   ctx: ExecutionContext,
   origin: string,
   log: Logger,
   ttlSeconds: number,
-  producer: () => Promise<unknown>,
-): Promise<Response> {
-  const key = new Request(request.url, { method: "GET" });
-  try {
-    const hit = await caches.default.match(key);
-    if (hit) return stampServerTiming(hit, log.startedAt, "HIT", origin);
-  } catch {}
-  const data = await producer();
+  data: unknown,
+): Response {
   const fresh = json(data, 200, origin, log);
   try {
     const storable = new Response(fresh.body, {
@@ -3521,11 +3524,23 @@ async function serveCachedAdminJson(
     });
     // Clone synchronously: the cached entry must never carry this request's
     // Server-Timing duration (same discipline as the content path).
-    ctx.waitUntil(caches.default.put(key, storable.clone()).catch(() => {}));
+    ctx.waitUntil(caches.default.put(new Request(request.url, { method: "GET" }), storable.clone()).catch(() => {}));
     return stampServerTiming(storable, log.startedAt, "MISS", origin);
   } catch {
     return fresh;
   }
+}
+
+async function serveCachedAdminJson(
+  request: Request,
+  ctx: ExecutionContext,
+  origin: string,
+  log: Logger,
+  ttlSeconds: number,
+  producer: () => Promise<unknown>,
+): Promise<Response> {
+  return (await matchCachedAdminJson(request, origin, log))
+    ?? putCachedAdminJson(request, ctx, origin, log, ttlSeconds, await producer());
 }
 
 /* ── Content analytics ─────────────────────────────────────────────────
@@ -4527,6 +4542,11 @@ async function r2BucketBytes(env: Env): Promise<number | null> {
 
 /* ── Cloudflare Free Tier Analytics & Quota Limits ── */
   if (request.method === "GET" && path === "/v1/admin/analytics/cloudflare-limits") {
+    // 15 parallel COUNTs + a 5000-row scan + an R2 bucket walk per load, and
+    // the admin dashboard polls on a timer — share one compute per POP for
+    // 60s. "Today" counters stay fresh enough at that cadence.
+    const limitsHit = await matchCachedAdminJson(request, origin, log);
+    if (limitsHit) return limitsHit;
     const t = now();
     const d = new Date(t);
     const startOfToday = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
@@ -4801,7 +4821,7 @@ async function r2BucketBytes(env: Env): Promise<number | null> {
     } as const;
     const isLiveConnected = Object.values(sources).some((s) => s === "live");
 
-    return json({
+    const payload = {
       status: overallStatus,
       resetAt: startOfTomorrow,
       timeToResetMs,
@@ -4849,7 +4869,8 @@ async function r2BucketBytes(env: Env): Promise<number | null> {
         { name: "Automated Data Pruning Crons", threshold: "30-day analytics / 90-day qstats", status: "active", protectedQuota: "D1 Storage & Row Budgets" },
         { name: "Client PII & Token Redaction", threshold: "6 scrub regexes", status: "active", protectedQuota: "Telemetry Privacy" },
       ],
-    }, 200, origin, log);
+    };
+    return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, payload);
   }
 
   return null;
