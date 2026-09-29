@@ -166,6 +166,8 @@ export interface VerticalSnapGalleryProps<T> {
   /**
    * Minimum drag distance in px before a snap commits. Default 80 — feels
    * like Reels/TikTok. Lower = more sensitive (e.g. 50 for flashcards).
+   * Judged on finger travel from the grab point, so slow deliberate pushes
+   * commit while short/parked releases glide home.
    */
   threshold?: number;
   /**
@@ -415,6 +417,12 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
   // plus raw accumulated pixels (finger-energy for the light-flick nudge).
   const wheelBaseRef = React.useRef(0);
   const wheelFreshRef = React.useRef(0);
+  // swipeY at pointer-down: the threshold commit below judges finger travel
+  // FROM THE GRAB POINT (snapDy minus this), never the rebased presentation
+  // offset — so a grab that merely holds a killed snap mid-flight, or a
+  // scroll-then-snap gesture whose scroll phase moved the finger a long way
+  // through content, judges only what the snap phase itself did.
+  const grabSwipeYRef = React.useRef(0);
   const clearWheelSettle = React.useCallback(() => {
     if (wheelSettleRef.current) {
       clearTimeout(wheelSettleRef.current);
@@ -519,7 +527,9 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
   //                                                // where we're GOING
   //   intent  = clamp(target − alreadyHave, −1, +1)   // at most one NEW
   //   page per settle; continuing extends committed, reversing restarts
-  //   from the display.
+  //   from the display. When rounding grants nothing, a light flick (fast)
+  //   or a push past `threshold` (any speed, judged from the grab point)
+  //   still earns one page — slow scrolls must turn pages too.
   // Runs on a static frame (input already ended) so the parent catch-up
   // burst never overlaps motion.
   const settleOffset = React.useCallback(
@@ -542,24 +552,34 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       const have = committedRef.current - baseD;
       const releaseVPxPerSec = releaseV * 1000;
       const step = o.stageHeight || (typeof window !== "undefined" ? window.innerHeight : 600);
+      // Fresh gestures judge position with momentum projection (flicks throw
+      // the page). Stale gestures (dt > maxDuration) skip the projection — a
+      // parked release must not fling — and judge by position alone.
+      const fresh = dt <= o.maxDuration;
+      const settleVelocity = fresh ? releaseVPxPerSec : 0;
       const posNow = (disp - baseD) + -snapDy / step;
-      const target = Math.round(posNow + -projectMomentum(releaseVPxPerSec) / step);
+      const target = Math.round(posNow + (fresh ? -projectMomentum(releaseVPxPerSec) / step : 0));
       let intent = Math.max(-1, Math.min(1, target - have));
 
-      if (dt > o.maxDuration) {
-        // Slow old drag earns nothing new — just complete the outstanding
-        // remainder, if any, else glide home.
-        completeJourney(releaseVPxPerSec);
-        return;
-      }
-
-      // Light-flick bridge: a short, fast nudge below rounding still earns
-      // its page. The velocity bar sits just under the old 0.5: the trace
-      // shows real flicks reading exactly 0.50 against a strict `> 0.5`,
-      // failing coin-flip identical gestures. Noise (<0.3px/ms, <10px
-      // travel) still falls well short of both bars.
-      if (intent === 0 && Math.abs(releaseV) > o.velocityThreshold && Math.abs(freshDyPx) > 24) {
-        intent = releaseV < 0 ? 1 : -1;
+      if (intent === 0) {
+        if (fresh && Math.abs(releaseV) > o.velocityThreshold && Math.abs(freshDyPx) > 24) {
+          // Light-flick bridge: a short, fast nudge below rounding still earns
+          // its page. The velocity bar sits just under the old 0.5: the trace
+          // shows real flicks reading exactly 0.50 against a strict `> 0.5`,
+          // failing coin-flip identical gestures. Noise (<0.3px/ms, <10px
+          // travel) still falls well short of both bars.
+          intent = releaseV < 0 ? 1 : -1;
+        } else {
+          // Threshold commit: a deliberate push past `threshold` earns its
+          // page even when slow or fully stopped. Without this, reading-pace
+          // scrolls — scroll-then-snap edge pushes are slow by nature — could
+          // never turn the page and always glided home; only flicks worked.
+          // Judged from the grab point (see grabSwipeYRef), so parked grabs
+          // and content-scroll phases never count as a push.
+          const travel = snapDy - grabSwipeYRef.current;
+          if (travel <= -o.threshold) intent = 1;
+          else if (travel >= o.threshold) intent = -1;
+        }
       }
       if (intent !== 0) {
         let cand = -1;
@@ -585,7 +605,7 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
           }
         }
       }
-      completeJourney(releaseVPxPerSec);
+      completeJourney(settleVelocity);
     },
     [flushParent, completeJourney],
   );
@@ -655,6 +675,7 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       // Anchor this gesture's origin: settle math measures position from
       // here, never from the rebased presentation offset.
       gestureBaseRef.current = displayMirrorRef.current;
+      grabSwipeYRef.current = swipeY.get();
       tracking = true;
       axisLocked = null;
       scrollMode = false;
