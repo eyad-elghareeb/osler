@@ -8,6 +8,7 @@ import {
   packKindSegments,
   segmentKind,
   splitSegmentKind,
+  unchangedSegmentKinds,
 } from "../sync-orchestrator";
 
 const encoder = new TextEncoder();
@@ -83,5 +84,51 @@ describe("sync orchestrator: packing", () => {
     const { segments, deleteKinds } = packKindSegments("qbank", {}, 2);
     expect(segments).toHaveLength(0);
     expect(deleteKinds).toEqual(["qbank:1", "qbank:2"]);
+  });
+});
+
+describe("sync orchestrator: unchanged segments", () => {
+  const storedOf = (segments: Array<{ kind: string; json: string }>) =>
+    new Map(segments.map((s) => [s.kind, s.json] as [string, string]));
+
+  it("marks every segment unchanged when storage matches the new pack", () => {
+    const { segments } = packKindSegments("qbank", { a: { v: 1 }, b: { v: 2 } });
+    expect(unchangedSegmentKinds(segments, storedOf(segments))).toEqual(new Set(["qbank:1"]));
+  });
+
+  it("marks only the differing segment as changed", () => {
+    const before = packKindSegments("qbank", { a: { v: 1 }, b: { v: 2 } }).segments;
+    const after = packKindSegments("qbank", { a: { v: 1 }, b: { v: 3 } }).segments;
+    expect(after).toHaveLength(1);
+    expect(unchangedSegmentKinds(after, storedOf(before))).toEqual(new Set());
+  });
+
+  it("keeps prefix segments byte-identical when records are appended", () => {
+    // The premise the write-skipping relies on: merge appends new keys, so
+    // repacking only extends the tail. Build a multi-segment pack, then grow
+    // it — every segment but the last must survive untouched.
+    const records: Record<string, unknown> = {};
+    for (let i = 0; i < 40; i++) records[`question-${i}`] = { pad: "x".repeat(100_000) };
+    const before = packKindSegments("qbank", records).segments;
+    expect(before.length).toBeGreaterThan(1);
+    const grown: Record<string, unknown> = { ...records, "question-new": { v: 1 } };
+    const after = packKindSegments("qbank", grown).segments;
+    const unchanged = unchangedSegmentKinds(after, storedOf(before));
+    for (let i = 0; i < before.length - 1; i++) {
+      expect(unchanged.has(before[i].kind)).toBe(true);
+    }
+  });
+
+  it("rewrites segments missing from storage and ignores surplus stored rows", () => {
+    const { segments } = packKindSegments("qbank", { a: { v: 1 } });
+    // Nothing stored: everything is new.
+    expect(unchangedSegmentKinds(segments, new Map())).toEqual(new Set());
+    // A stored row beyond the new layout (shrink tail) never marks anything.
+    const stored = new Map([["qbank:1", segments[0].json], ["qbank:2", "{}"]]);
+    expect(unchangedSegmentKinds(segments, stored)).toEqual(new Set(["qbank:1"]));
+  });
+
+  it("returns an empty set for an empty pack", () => {
+    expect(unchangedSegmentKinds([], new Map([["qbank:1", "{}"]]))).toEqual(new Set());
   });
 });

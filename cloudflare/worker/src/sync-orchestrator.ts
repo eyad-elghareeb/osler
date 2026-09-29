@@ -103,6 +103,37 @@ export function packKindSegments(
 }
 
 /**
+ * Which freshly-packed segments are already stored byte-for-byte, so the
+ * caller can skip their gzip + write.
+ *
+ * `storedJsonByKind` maps physical segment row → the row's CURRENT raw JSON
+ * (gunzipped by the caller). Comparison is plain string equality on the
+ * segment JSON: packing is prefix-stable — merge preserves stored key order
+ * and appends new keys (see mergeBy in sync-docs.ts), and packKindSegments is
+ * deterministic — so an appended record leaves every earlier segment
+ * byte-identical, and those segments skip.
+ *
+ * Two properties make this safe rather than merely likely:
+ *  - comparison is against STORED bytes, never a recomputed layout. A stored
+ *    row from a legacy layout (or record moves across a boundary) simply
+ *    compares unequal and is rewritten, exactly as today.
+ *  - a missed skip only costs a write (today's behavior); a false skip is
+ *    unrepresentable, because only equal strings are skipped.
+ * Corrupt/unreadable stored rows are absent from the map, so they always
+ * rewrite — the full-rewrite self-healing is preserved.
+ */
+export function unchangedSegmentKinds(
+  newSegments: readonly KindSegment[],
+  storedJsonByKind: ReadonlyMap<string, string>,
+): Set<string> {
+  const unchanged = new Set<string>();
+  for (const seg of newSegments) {
+    if (storedJsonByKind.get(seg.kind) === seg.json) unchanged.add(seg.kind);
+  }
+  return unchanged;
+}
+
+/**
  * Project the user's total stored raw bytes after a push.
  *
  * The quota panel must show what is actually on disk, so the arithmetic has

@@ -37,7 +37,7 @@
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 import { SYNC_KINDS, RETIRED_SYNC_KINDS, mergeKind, gzipString, gunzipBytes, gunzipBytesBounded, base64ToBytes, MAX_DOCUMENT_BYTES, MAX_STORED_PAYLOAD_BYTES } from "./sync-docs";
-import { SEGMENTED_KINDS, splitSegmentKind, baseKindOfRow, packKindSegments, projectUserStorageBytes } from "./sync-orchestrator";
+import { SEGMENTED_KINDS, splitSegmentKind, baseKindOfRow, packKindSegments, projectUserStorageBytes, unchangedSegmentKinds } from "./sync-orchestrator";
 import { sendEmail, passwordResetEmail, verifyEmail, emailProviderReady, emailProviderName, testEmail } from "./email";
 import { handleMcpRequest, listApiTokens, mintApiToken, revokeApiToken } from "./mcp";
 import { handleAuthorizeGet, handleAuthorizePost, handleProtectedResource, handleRegister, handleServerMetadata, handleToken, type McpOAuthHost } from "./mcp/oauth";
@@ -8499,24 +8499,48 @@ export default {
           changedKinds.push(kind);
           if (SEGMENTED_KINDS.has(kind)) {
             // Orchestrator write path: repack the merged kind into sequential
-            // segments (a new one starts at 85% occupancy), rewrite them all
-            // in this batch, and drop the previous layout — stale segment
-            // rows plus the pre-segmentation plain row would otherwise keep
-            // serving (and being double-counted) forever.
-            const existingSegmentCount = (sizeRows.results || []).filter((row) => splitSegmentKind(row?.kind ?? "")?.base === kind).length;
+            // segments (a new one starts at 85% occupancy) and write only
+            // what changed. Byte-identical segments skip their gzip + write
+            // (see unchangedSegmentKinds); surplus rows from a shrunken
+            // layout plus the pre-segmentation plain row are deleted, so
+            // stale rows can neither serve nor double-count.
+            const rowKinds = (sizeRows.results || []).map((row) => row?.kind ?? "");
+            const existingSegmentCount = rowKinds.filter((k) => splitSegmentKind(k)?.base === kind).length;
+            const hasLegacyPlain = rowKinds.includes(kind);
             const { segments, deleteKinds } = packKindSegments(kind, merged.records, existingSegmentCount);
-            for (const stale of [kind, ...deleteKinds]) {
+            // One point-range SELECT for this kind's stored segment payloads.
+            // Row READS come from the abundant 5M/day budget; every skipped
+            // segment below saves a gzip plus a DELETE+INSERT pair from the
+            // binding 100k/day WRITE budget.
+            const storedJson = new Map<string, string>();
+            try {
+              const storedRows = await syncDb(env, syncShard).prepare(
+                "SELECT kind, payload, compressed FROM progress_documents WHERE user_id = ? AND (kind = ? OR kind LIKE ?)"
+              ).bind(session.user.id, kind, `${kind}${":"}%`).all<{ kind: string; payload: string; compressed: number }>();
+              for (const row of storedRows.results || []) {
+                if (splitSegmentKind(row.kind)?.base !== kind) continue;
+                try {
+                  storedJson.set(row.kind, row.compressed ? await gunzipBytes(base64ToBytes(row.payload)) : row.payload);
+                } catch { /* unreadable → absent → always rewritten (self-heal) */ }
+              }
+            } catch { /* stored comparison unavailable → rewrite all, as before */ }
+            const unchanged = unchangedSegmentKinds(segments, storedJson);
+            for (const stale of deleteKinds) {
               statements.push(syncDb(env, syncShard).prepare("DELETE FROM progress_documents WHERE user_id = ? AND kind = ?").bind(session.user.id, stale));
             }
+            if (hasLegacyPlain) {
+              statements.push(syncDb(env, syncShard).prepare("DELETE FROM progress_documents WHERE user_id = ? AND kind = ?").bind(session.user.id, kind));
+            }
             for (const segment of segments) {
+              const segmentBytes = encoder.encode(segment.json).length;
+              changedKindBytes.set(kind, (changedKindBytes.get(kind) ?? 0) + segmentBytes);
+              if (unchanged.has(segment.kind)) continue;
               // Store gzip-compressed to save D1 space (~5-8x); raw_bytes
               // tracks the uncompressed JSON so the per-user budget is
               // enforced on real content, not compressed size.
               const compressedB64 = await gzipString(segment.json);
               const storedBytes = encoder.encode(compressedB64).length;
               if (storedBytes > MAX_STORED_PAYLOAD_BYTES) return json({ error: "Progress document is too large to store" }, 400, origin, log);
-              const segmentBytes = encoder.encode(segment.json).length;
-              changedKindBytes.set(kind, (changedKindBytes.get(kind) ?? 0) + segmentBytes);
               statements.push(syncDb(env, syncShard).prepare("INSERT INTO progress_documents (user_id, kind, payload, compressed, raw_bytes, record_count, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?) ON CONFLICT(user_id, kind) DO UPDATE SET payload = excluded.payload, compressed = 1, raw_bytes = excluded.raw_bytes, record_count = excluded.record_count, updated_at = excluded.updated_at").bind(session.user.id, segment.kind, compressedB64, segmentBytes, Object.keys(segment.records).length, updatedAt));
             }
           } else {
