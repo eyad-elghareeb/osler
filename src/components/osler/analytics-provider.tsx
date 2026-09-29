@@ -342,6 +342,15 @@ export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
       ) {
         return;
       }
+      // Benign framework/browser notices, not defects. React 19 surfaces
+      // "Skipping view transition because skipTransition() was called" as an
+      // ErrorEvent when a startViewTransition is superseded — expected during
+      // fast navigation, and `view-transitions.ts` already treats every such
+      // skip as a normal path. Keep it out of js_error so the panel keeps
+      // meaning "something broke".
+      if (event.message.includes("skipTransition() was called")) {
+        return;
+      }
       analytics.jsError(event.message || "(unknown error)", {
         filename: event.filename?.split("/").slice(-2).join("/"),
         lineno: event.lineno,
@@ -356,6 +365,9 @@ export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
       else if (reason && typeof reason === "object" && "message" in reason) {
         message = String((reason as any).message);
       }
+      // Same benign view-transition skip as onError — it can surface as a
+      // rejection too when a superseded transition drops its `finished`.
+      if (message.includes("skipTransition() was called")) return;
       analytics.jsError(message, {
         type: reason?.name || "PromiseRejection",
       });
