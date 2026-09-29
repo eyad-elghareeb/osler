@@ -27,17 +27,16 @@ import {
   Info,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { ENGINE_META, getEngineMeta, loadContentByUid, collectPackUrls, collectLeafUids, flattenTree, findNodeByUid } from "@/lib/osler/content";
+import { ENGINE_META, loadContentByUid, collectPackUrls, collectLeafUids, flattenTree, findNodeByUid } from "@/lib/osler/content";
 import type {
   AnyContent,
   FlashcardContent,
-  FlashcardSubdeck,
   ContentTreeNode,
   Flashcard,
   FlashcardImage,
 } from "@/lib/osler/types";
 import { renderRichText, resolveContentAsset } from "@/lib/osler/richtext";
-import { flashcardReview, storage } from "@/lib/osler/storage";
+import { flashcardReview } from "@/lib/osler/storage";
 import { useContentTree } from "@/hooks/use-content-tree";
 import { useToast } from "@/hooks/use-toast";
 import { useShortcutBindings } from "@/hooks/use-shortcuts";
@@ -53,7 +52,7 @@ import { setImmersiveMode } from "./immersive-mode";
 import { useI18n } from "./i18n-provider";
 import { dirForContent } from "@/lib/osler/i18n";
 import { ContentCacheButton } from "./content-cache-button";
-import { EmptyState, ComingSoonState, StatTile, MetricBar } from "./ui-primitives";
+import { EmptyState, ComingSoonState, StatTile, MetricBar, ChartCard } from "./ui-primitives";
 import { NavigationStack } from "./navigation-stack";
 import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
 import { useOslerRouter, routeFor } from "@/lib/osler/navigation";
@@ -61,6 +60,9 @@ import { ctxLinkAttrs } from "@/lib/osler/deep-link";
 import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/walkthrough";
 
 type ViewMode = "decks" | "study" | "complete";
+
+/** Stable empty node list (see the `tree` binding below). */
+const EMPTY_NODES: ContentTreeNode[] = [];
 
 interface FlashcardStudioProps {
   uid?: string | null;
@@ -283,17 +285,10 @@ function downloadTextFile(filename: string, content: string, mime: string) {
 
 /* ── Cloze handling ───────────────────────────────────────────────────── */
 
-/**
- * Global cloze matcher (used with `exec` / `String.replace`, both of which
- * reset `lastIndex` themselves). Never use this instance with `.test()` —
- * a shared global regex is stateful and every other `.test()` call starts
- * from the previous match's end, silently misclassifying every second cloze
- * card as basic (blank front/back, images "missing"). Detection uses the
- * stateless {@link CLOZE_DETECT_RE} below instead.
- */
-const CLOZE_RE = /\{\{c(\d+)::(.*?)(?:::(.*?))?\}\}/g;
-
-/** Stateless cloze detector — no `/g`, so no `lastIndex` to go stale. */
+/** Stateless cloze detector — no `/g`, so no `lastIndex` to go stale. A
+ *  shared global instance must never be used with `.test()` here: it
+ *  resumes from the previous match's end and silently misclassifies every
+ *  second cloze card as basic (blank front/back, images "missing"). */
 const CLOZE_DETECT_RE = /\{\{c\d+::/;
 
 /** True when the card is a cloze card (explicit type or cloze markup). */
@@ -413,7 +408,10 @@ function FlashcardStudioInner({
     ensureLoaded,
   } = useContentTree({ types: ["flashcard"] });
 
-  const tree = trees.flashcard ?? [];
+  // Shared stable empty so `tree` keeps its identity when the flashcard
+  // manifest hasn't loaded yet — otherwise `?? []` mints a new array every
+  // render and any effect depending on `tree` re-runs in a loop.
+  const tree = trees.flashcard ?? EMPTY_NODES;
 
   // One batched due-count pass for the whole tree (see useDeckDueCounts) —
   // the deck grid, the subdecks header and every child row read from this
@@ -529,10 +527,9 @@ function FlashcardStudioInner({
         totalCorrectCount += r.correctCount ?? 0;
         if ((r.lastReviewed ?? 0) >= todayStart) reviewsToday += 1;
       }
-      let newC = 0, dueC = 0, totalC = 0, basicC = 0, clozeC = 0, decksC = 0;
+      let newC = 0, dueC = 0, totalC = 0, basicC = 0, clozeC = 0;
       for (const [uid, content] of leafContent) {
         if (content.type !== "flashcard") continue;
-        decksC += 1;
         const fc = content as FlashcardContent;
         const studyCards = expandCards(fc.cards);
         for (const sc of studyCards) {
@@ -548,7 +545,7 @@ function FlashcardStudioInner({
         new: newC,
         due: dueC,
         total: totalC,
-        decks: decksC,
+        decks: flattenTree(tree).filter((n) => n.items.length === 0).length,
         reviewed: totalC - newC,
         mastery: totalC > 0 ? Math.round(((totalC - dueC) / totalC) * 100) : 0,
         retention: totalReviewCount > 0 ? Math.round((totalCorrectCount / totalReviewCount) * 100) : null,
@@ -559,7 +556,7 @@ function FlashcardStudioInner({
     };
     compute();
     return flashcardReview.subscribe(compute);
-  }, [leafContent]);
+  }, [leafContent, tree]);
 
   // Walkthrough action bridge — the tour dialog lives in the wrapper (stable
   // across deck/study mode changes) while the mode state lives here; re-bound
@@ -865,8 +862,12 @@ function FlashcardStudioInner({
     // Structured images live outside the cloze `text` (front `image` +
     // answer-side `backImage`), so both faces render them explicitly — the
     // question stimulus must be visible BEFORE the reveal, not only after.
-    if (clozeIdx !== null && card.text) {
-      const html = renderCloze(card.text, clozeIdx, isFlipped, packPath);
+    // A cloze-typed card whose text carries no valid deletion falls back to
+    // plain markdown so it never renders a blank face.
+    if (card.text && (clozeIdx !== null || isClozeCard(card))) {
+      const html = clozeIdx !== null
+        ? renderCloze(card.text, clozeIdx, isFlipped, packPath)
+        : renderCardMarkdown(card.text, packPath);
       const contentDir = dirForContent(cardLangById.get(card.id));
       const contentLang = cardLangById.get(card.id) ?? undefined;
       return (
@@ -880,23 +881,37 @@ function FlashcardStudioInner({
             </div>
             <div className="flex-1 min-h-0 flex flex-col items-center justify-center p-4 sm:p-8 overflow-y-auto osler-scroll">
               {renderImages(frontImages, packPath)}
-              <div
+              {/* Keyed by reveal state so the deletion morphs with a gentle
+                  lift each flip; the swap itself is instant (no exit wait),
+                  only the entrance animates. Transform-only: no reflow. */}
+              <motion.div
+                key={isFlipped ? "revealed" : "hidden"}
+                initial={{ opacity: 0, y: 8, scale: 0.99 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                transition={MOTION_TRANSITION.fast}
                 className="text-base sm:text-xl leading-relaxed max-w-2xl osler-prose text-center"
                 dir={contentDir}
                 lang={contentLang}
                 dangerouslySetInnerHTML={{ __html: html }}
               />
-              {isFlipped && card.extra && (
-                <div className="mt-5 pt-4 border-t border-border w-full max-w-2xl">
-                  <div
-                    className="text-sm leading-relaxed text-muted-foreground osler-prose text-center"
-                    dir={contentDir}
-                    lang={contentLang}
-                    dangerouslySetInnerHTML={{ __html: renderCardMarkdown(card.extra, packPath) }}
-                  />
-                </div>
+              {isFlipped && (card.extra || backImages.length > 0) && (
+                <motion.div
+                  initial={{ opacity: 0, y: 10 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ ...MOTION_TRANSITION.base, delay: 0.1 }}
+                  className="mt-5 pt-4 border-t border-border w-full max-w-2xl"
+                >
+                  {card.extra && (
+                    <div
+                      className="text-sm leading-relaxed text-muted-foreground osler-prose text-center"
+                      dir={contentDir}
+                      lang={contentLang}
+                      dangerouslySetInnerHTML={{ __html: renderCardMarkdown(card.extra, packPath) }}
+                    />
+                  )}
+                  {renderImages(backImages, packPath)}
+                </motion.div>
               )}
-              {isFlipped && renderImages(backImages, packPath)}
               {!isFlipped && (
                 <div className="mt-6 text-xs text-muted-foreground/60">
                   {t("flash.tapToReveal")}
@@ -909,6 +924,10 @@ function FlashcardStudioInner({
     }
 
     // ── Basic card ──────────────────────────────────────────────────
+    // Reveal choreography (still a shrink-to-reveal, no 3D): the question
+    // content dissolves first so text never visibly squash-stretches, the
+    // empty cover then collapses upward, and the answer rises in staggered
+    // underneath. All transform/opacity-only — the card box never reflows.
     return (
       <div className="relative w-full h-full overflow-hidden rounded-xl border border-border shadow-e3">
         {/* Back layer — full-card answer with a small question echo at top. */}
@@ -925,21 +944,40 @@ function FlashcardStudioInner({
               dangerouslySetInnerHTML={{ __html: renderCardMarkdown(card.front ?? "", packPath) }}
             />
           </div>
-          <div className="flex-1 min-h-0 flex flex-col items-center justify-center p-4 sm:p-6 bg-[color-mix(in_oklch,var(--primary)_4%,var(--card))] rounded-b-xl overflow-y-auto osler-scroll">
+          <motion.div
+            className="flex-1 min-h-0 flex flex-col items-center justify-center p-4 sm:p-6 bg-[color-mix(in_oklch,var(--primary)_4%,var(--card))] rounded-b-xl overflow-y-auto osler-scroll"
+            animate={{
+              opacity: isFlipped ? 1 : 0.35,
+              y: isFlipped ? 0 : 10,
+              scale: isFlipped ? 1 : 0.98,
+            }}
+            transition={
+              isFlipped
+                ? { ...MOTION_TRANSITION.base, delay: 0.16 }
+                : MOTION_TRANSITION.fast
+            }
+          >
             <div className="text-[11px] uppercase tracking-wider text-muted-foreground mb-2 flex items-center gap-1.5">
               <Sparkles className="size-3" />
               {t("flash.answer")}
             </div>
-            <div
+            <motion.div
               className="text-sm sm:text-base leading-relaxed max-w-lg osler-prose text-center"
               dir={dirForContent(cardLangById.get(card.id))}
               lang={cardLangById.get(card.id) ?? undefined}
               dangerouslySetInnerHTML={{ __html: renderCardMarkdown(card.back ?? "", packPath) }}
+              animate={{ opacity: isFlipped ? 1 : 0, y: isFlipped ? 0 : 6 }}
+              transition={
+                isFlipped
+                  ? { ...MOTION_TRANSITION.base, delay: 0.22 }
+                  : MOTION_TRANSITION.fast
+              }
             />
             {renderImages(backImages, packPath)}
-          </div>
+          </motion.div>
         </div>
-        {/* Front cover — shrinks vertically to reveal the back. */}
+        {/* Front cover — content dissolves, then the empty shell collapses
+            upward to reveal the answer rising underneath. */}
         <motion.div
           className="absolute inset-0 flex flex-col items-center justify-center p-6 sm:p-10 bg-card rounded-xl overflow-y-auto osler-scroll"
           style={{ originY: 0 }}
@@ -947,22 +985,44 @@ function FlashcardStudioInner({
             scaleY: isFlipped ? 0 : 1,
             opacity: isFlipped ? 0 : 1,
           }}
-          transition={MOTION_TRANSITION.slow}
+          transition={
+            isFlipped
+              ? { ...MOTION_TRANSITION.slow, delay: 0.08 }
+              : MOTION_TRANSITION.slow
+          }
         >
-          <div className="text-[11px] uppercase tracking-wider text-muted-foreground mb-4 flex items-center gap-1.5">
-            <Lightbulb className="size-3" />
-            {t("flash.question")}
-          </div>
-          {renderImages(frontImages, packPath)}
-          <div
-            className="text-lg sm:text-xl leading-relaxed max-w-lg osler-prose text-center"
-            dir={dirForContent(cardLangById.get(card.id))}
-            lang={cardLangById.get(card.id) ?? undefined}
-            dangerouslySetInnerHTML={{ __html: renderCardMarkdown(card.front ?? "", packPath) }}
-          />
-          <div className="mt-auto pt-6 text-xs text-muted-foreground/60">
+          <motion.div
+            className="flex flex-col items-center justify-center flex-1 w-full min-h-0"
+            animate={{ opacity: isFlipped ? 0 : 1, y: isFlipped ? -10 : 0 }}
+            transition={
+              isFlipped
+                ? MOTION_TRANSITION.fast
+                : { ...MOTION_TRANSITION.base, delay: 0.15 }
+            }
+          >
+            <div className="text-[11px] uppercase tracking-wider text-muted-foreground mb-4 flex items-center gap-1.5">
+              <Lightbulb className="size-3" />
+              {t("flash.question")}
+            </div>
+            {renderImages(frontImages, packPath)}
+            <div
+              className="text-lg sm:text-xl leading-relaxed max-w-lg osler-prose text-center"
+              dir={dirForContent(cardLangById.get(card.id))}
+              lang={cardLangById.get(card.id) ?? undefined}
+              dangerouslySetInnerHTML={{ __html: renderCardMarkdown(card.front ?? "", packPath) }}
+            />
+          </motion.div>
+          <motion.div
+            className="mt-auto pt-6 text-xs text-muted-foreground/60"
+            animate={{ opacity: isFlipped ? 0 : 1 }}
+            transition={
+              isFlipped
+                ? MOTION_TRANSITION.fast
+                : { ...MOTION_TRANSITION.base, delay: 0.15 }
+            }
+          >
             {t("flash.tapToReveal")}
-          </div>
+          </motion.div>
         </motion.div>
       </div>
     );
@@ -996,11 +1056,21 @@ function FlashcardStudioInner({
   /** Export a folder (or leaf deck) to Anki TSV — branches aggregate. */
   async function exportToAnki(node: ContentTreeNode) {
     await ensureLoaded(node);
-    haptic("success");
+    haptic("selection");
     const cards = mergeCards(collectLeafUids(node));
+    // Empty folders export nothing — say so instead of downloading a
+    // header-only file behind a success toast.
+    if (cards.length === 0) {
+      haptic("warning");
+      toast({ title: t("flash.anki.empty") });
+      return;
+    }
+    haptic("success");
     const title = node.title;
     const deckName = title.replace(/::/g, "-").trim() || "Osler";
-    const slug = title.replace(/\s+/g, "-").toLowerCase() || "deck";
+    // Strip characters that break downloads on Windows/macOS (`/` `:` `?`
+    // …) plus trailing dots/spaces, which Windows silently mangles.
+    const slug = title.replace(/\s+/g, "-").toLowerCase().replace(/[<>:"/\\|?*\u0000-\u001F]+/g, "").replace(/[. ]+$/g, "") || "deck";
 
     // Anki imports one note type per file, so basic and cloze rows are kept
     // in separate buckets and written to separate files when both exist.
@@ -1063,10 +1133,6 @@ function FlashcardStudioInner({
         header("Cloze", "Text\tExtra\tTags") + clozeRows.join("\n"),
         "text/plain;charset=utf-8",
       );
-    }
-    // Nothing to export (empty deck) — still give feedback via a no-op file.
-    if (basicRows.length === 0 && clozeRows.length === 0) {
-      downloadTextFile(`${slug}-anki-basic.txt`, header("Basic", "Front\tBack\tTags"), "text/plain;charset=utf-8");
     }
     toast({ title: t("flash.anki.exported"), description: t("flash.anki.textOnly") });
   }
@@ -1133,14 +1199,16 @@ function FlashcardStudioInner({
           />
         </div>
 
-        <div className="osler-card--default mb-6">
-          <div className="flex items-center justify-between gap-2 mb-2">
-            <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+        <ChartCard
+          className="mb-6"
+          title={
+            <span className="flex items-center gap-1.5">
               <Target className="size-3.5" />
               {t("flash.home.mastery")}
-            </div>
-            <div className="text-sm font-bold tabular-nums">{stats.mastery}%</div>
-          </div>
+            </span>
+          }
+          actions={<span className="text-sm font-bold tabular-nums">{stats.mastery}%</span>}
+        >
           <MetricBar value={stats.mastery} color="success" label={t("flash.home.mastery")} />
           <div className="mt-3 grid grid-cols-3 gap-2 text-center">
             <div className="rounded-lg bg-muted/40 px-2 py-2">
@@ -1167,7 +1235,7 @@ function FlashcardStudioInner({
               {t("flash.home.basicCloze", { basic: stats.basic, cloze: stats.cloze })}
             </p>
           )}
-        </div>
+        </ChartCard>
 
         {/* Deck grid */}
         {tree.length === 0 ? (
@@ -1462,7 +1530,9 @@ function FlashcardStudioInner({
 
         {/* Rating buttons — absolute overlay pinned to the bottom of the
             study surface. Overlay (not flex) placement keeps the card area
-            at a constant height, so flipping never shifts the card. */}
+            at a constant height, so flipping never shifts the card.
+            Notch insets ride on a style prop (not competing padding
+            utilities) so the resting `px-4 pt-3` always survives. */}
         <AnimatePresence>
           {flipped && (
             <motion.div
@@ -1470,7 +1540,12 @@ function FlashcardStudioInner({
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 16 }}
               transition={MOTION_TRANSITION.fast}
-              className="absolute bottom-0 inset-x-0 z-20 border-t border-border bg-card/95 backdrop-blur-md px-4 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))]"
+              className="absolute bottom-0 inset-x-0 z-20 border-t border-border bg-card/95 backdrop-blur-md px-4 pt-3"
+              style={{
+                paddingBottom: "calc(0.75rem + env(safe-area-inset-bottom, 0px))",
+                paddingLeft: "max(1rem, env(safe-area-inset-left, 0px))",
+                paddingRight: "max(1rem, env(safe-area-inset-right, 0px))",
+              }}
               data-walkthrough="flash-rate"
             >
               <div className="max-w-lg mx-auto">
@@ -1515,7 +1590,9 @@ function FlashcardStudioInner({
                     onRate={rateCard}
                   />
                 </div>
-                <div className="flex items-center justify-center gap-2 mt-2 text-[11px] text-muted-foreground/40">
+                {/* Keyboard hints are desktop-only — on touch they add
+                    overlay height for shortcuts that don't exist there. */}
+                <div className="hidden sm:flex items-center justify-center gap-2 mt-2 text-[11px] text-muted-foreground/40">
                   <span><kbd className="px-1 py-0.5 rounded border border-border text-[11px]">1</kbd> {t("flash.session.rateAgain")}</span>
                   <span><kbd className="px-1 py-0.5 rounded border border-border text-[11px]">2</kbd> {t("flash.session.rateHard")}</span>
                   <span><kbd className="px-1 py-0.5 rounded border border-border text-[11px]">3</kbd> {t("flash.session.rateGood")}</span>
