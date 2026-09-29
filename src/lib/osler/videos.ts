@@ -144,13 +144,18 @@ let cachedAllVideosList: VideoListItem[] | null = null;
 export async function listAllVideos(): Promise<VideoListItem[]> {
   if (cachedAllVideosList) return cachedAllVideosList;
   const leaves = await listVideoLeafNodes();
+  // Parallel fan-out: the serial for-await loop paid N x RTT (one
+  // videos.json round trip per leaf), which is what pushed video endpoints
+  // to 1-3s p95 on real networks. Per-leaf results are cached in
+  // loadNodeVideos, so parallel fetches are safe and idempotent.
+  const perLeaf = await Promise.all(leaves.map((leaf) => loadNodeVideos(leaf)));
   const all: VideoListItem[] = [];
-  for (const leaf of leaves) {
-    const videos = await loadNodeVideos(leaf);
+  perLeaf.forEach((videos, i) => {
+    const leaf = leaves[i];
     for (const v of videos) {
       all.push(withVideoNode(v, leaf));
     }
-  }
+  });
   cachedAllVideosList = all;
   return all;
 }
