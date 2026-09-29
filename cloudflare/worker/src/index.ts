@@ -3145,11 +3145,10 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
     return json({ error: "Request body too large" }, 413, origin, log);
   }
 
-  // Global daily write cap — protects the D1 free-tier write quota (100K
-  // rows/day account-wide) from being exhausted by analytics alone.
-  if (!(await dailyWriteCountOk(env, "analytics", ANALYTICS_DAILY_WRITE_CAP))) {
-    return json({ error: "Analytics daily write cap reached" }, 429, origin, log);
-  }
+  // NOTE: the daily write cap is deliberately NOT enforced as an early blanket
+  // 429 here. It used to be, before the body was parsed, which made presence
+  // pings and real measurements die together — see the ping-dropping logic at
+  // the end of this function, which spends the budget on measurements first.
 
   const body = await readJson(request);
   const events = Array.isArray(body?.events) ? body.events : null;
@@ -3168,6 +3167,7 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
   const t = now();
   const stmts: D1PreparedStatement[] = [];
   let accepted = 0;
+  let pings = 0;
 
   for (const ev of events) {
     if (!ev || typeof ev !== "object") continue;
@@ -3198,9 +3198,44 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
       ).bind(id(), clientSessionId, eventType, path, metricName, value, detail, browser, device, connection, clientTs)
     );
     accepted += 1;
+    if (eventType === "ping") pings += 1;
   }
 
   if (stmts.length === 0) return json({ ok: true, accepted: 0 }, 200, origin, log);
+
+  // Under daily-cap pressure, drop PRESENCE PINGS before anything else.
+  //
+  // A ping carries one bit — "a tab was open in the last 5 minutes" — and the
+  // "visitors now" panel degrades gracefully to an undercount when they are
+  // sparse. Every other event type is a measurement that cannot be
+  // reconstructed later: a dropped web_vital or api_call is a permanently lost
+  // data point in the exact panels used to diagnose regressions.
+  //
+  // This matters at cohort scale. The client pings once per 2 minutes per
+  // VISIBLE tab, so 200 students over an 8-hour day is ~48k ping rows on its
+  // own — roughly twice ANALYTICS_DAILY_WRITE_CAP. With the old early blanket
+  // 429 the budget filled with presence noise and then refused every batch
+  // that also carried real events, taking the performance data down with it
+  // exactly when a big cohort made it worth collecting. Spending the budget on
+  // measurements first keeps the diagnostics intact and costs only the
+  // liveness count.
+  let dropped = 0;
+  if (!(await dailyWriteCountOk(env, "analytics", ANALYTICS_DAILY_WRITE_CAP))) {
+    if (pings === 0) {
+      // Budget gone and nothing cheap to shed. Refuse the writes — the cap
+      // exists to protect the D1 free-tier row budget, and D1 started
+      // hard-failing queries on limit breach in Sep 2026.
+      return json({ error: "Analytics daily write cap reached" }, 429, origin, log);
+    }
+    dropped = pings;
+    // Ping statements are appended in arrival order, so they are the tail:
+    // drop the last `pings` entries rather than re-parsing the sanitized
+    // events array.
+    stmts.splice(accepted - pings, pings);
+    accepted -= pings;
+    if (accepted === 0) return json({ ok: true, accepted: 0, droppedPings: dropped }, 200, origin, log);
+  }
+
   // Bump today's write counter in the same batch — no extra round-trip, and
   // the daily cap guard stays a 1-row point read.
   stmts.push(dailyCounterBumpStmt(env, "analytics", accepted));
@@ -3211,7 +3246,7 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
     log.error("analytics ingest failed", { error: error.message, count: stmts.length });
     return json({ error: "Failed to store analytics events" }, 500, origin, log);
   }
-  return json({ ok: true, accepted }, 200, origin, log);
+  return json({ ok: true, accepted, droppedPings: dropped }, 200, origin, log);
 }
 
 /* ── QBank choice stats ──
