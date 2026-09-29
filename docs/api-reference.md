@@ -3075,7 +3075,7 @@ D1-expensive — run them from the desktop admin app rather than a loop of
 
 | Method | Path | Auth | Purpose |
 | --- | --- | --- | --- |
-| `GET` | `/v1/admin/tickets?page=&status=&limit=` | `admin` | List support tickets. `status` accepts `all`, `open`, `resolved`; `limit` is clamped to 1–100 (default 25). The response also carries `openCount` for the nav badge. |
+| `GET` | `/v1/admin/tickets?page=&status=&limit=` | `admin` | List support tickets. `status` accepts `all`, `active` (open + in progress), `open`, `in_progress`, `resolved`; `limit` is clamped to 1–100 (default 25). The response also carries `openCount` for the nav badge. |
 | `GET` | `/v1/admin/tickets/:id/thread` | `admin` | The ticket plus its message thread. Follow-ups carry `threadId`; the table groups them under the root. |
 | `PATCH` | `/v1/admin/tickets/:id` | `admin` | Update `status`, post a `reply`, or both. Send `expectedVersion` for an optimistic lock — a stale value is rejected rather than clobbering a concurrent reply. |
 | `DELETE` | `/v1/admin/tickets/:id` | `admin` | Soft-delete a ticket. `openCount` excludes deleted rows. |

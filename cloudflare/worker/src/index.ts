@@ -5454,14 +5454,17 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       const statusParam = url.searchParams.get("status") || "";
       const limit = clampPageSize(url.searchParams.get("limit"), 25);
       const offset = (page - 1) * limit;
-      const where = TICKET_STATUSES.has(statusParam) ? "WHERE t.status = ? AND t.deleted_at IS NULL" : "WHERE t.deleted_at IS NULL";
-      const binds: unknown[] = TICKET_STATUSES.has(statusParam) ? [statusParam] : [];
+      const activeOnly = statusParam === "active";
+      const where = activeOnly
+        ? "WHERE t.status IN ('open', 'in_progress') AND t.deleted_at IS NULL"
+        : TICKET_STATUSES.has(statusParam) ? "WHERE t.status = ? AND t.deleted_at IS NULL" : "WHERE t.deleted_at IS NULL";
+      const binds: unknown[] = !activeOnly && TICKET_STATUSES.has(statusParam) ? [statusParam] : [];
       const [rows, total, openCount] = await Promise.all([
         env.DB.prepare(
           `SELECT t.*, u.username AS acct_username, u.display_name AS acct_display_name, u.email AS acct_email, u.role AS acct_role, u.created_at AS acct_created_at
            FROM support_tickets t LEFT JOIN users u ON u.id = t.user_id ${where} ORDER BY t.created_at DESC LIMIT ? OFFSET ?`
         ).bind(...binds, limit, offset).all(),
-        env.DB.prepare(`SELECT COUNT(*) as n FROM support_tickets WHERE deleted_at IS NULL ${TICKET_STATUSES.has(statusParam) ? "AND status = ?" : ""}`).bind(...binds).first(),
+        env.DB.prepare(`SELECT COUNT(*) as n FROM support_tickets WHERE deleted_at IS NULL ${activeOnly ? "AND status IN ('open', 'in_progress')" : TICKET_STATUSES.has(statusParam) ? "AND status = ?" : ""}`).bind(...binds).first(),
         env.DB.prepare("SELECT COUNT(*) as n FROM support_tickets WHERE status = 'open' AND deleted_at IS NULL").first(),
       ]);
       return json({

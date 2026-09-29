@@ -3694,6 +3694,7 @@ export const ar = {
     "support.chat.send": "إرسال",
     "support.chat.conversation": "المحادثة",
     "admin.tickets.subtitle": "مشاكل أبلغ عنها المستخدمون من الإعدادات وأسئلة بنك الأسئلة ومقالات المكتبة.",
+    "admin.tickets.filterActive": "النشطة (مفتوحة + قيد المعالجة)",
     "admin.tickets.total": "{n} إجمالي · {open} مفتوحة",
     "admin.tickets.empty": "لا توجد تذاكر تطابق هذا الفلتر.",
     "admin.tickets.loadFailed": "تعذر تحميل تذاكر الدعم",

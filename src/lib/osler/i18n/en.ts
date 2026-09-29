@@ -3698,6 +3698,7 @@ export const en = {
     "support.chat.send": "Send",
     "support.chat.conversation": "Conversation",
     "admin.tickets.subtitle": "Problems reported by users from Settings, QBank questions and Library articles.",
+    "admin.tickets.filterActive": "Active (open + in progress)",
     "admin.tickets.total": "{n} total · {open} open",
     "admin.tickets.empty": "No support tickets match this filter.",
     "admin.tickets.loadFailed": "Could not load support tickets",

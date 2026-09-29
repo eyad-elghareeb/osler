@@ -497,7 +497,7 @@ export function SupportTicketsTable() {
   const [total, setTotal] = useState(0);
   const [openCount, setOpenCount] = useState(0);
   const [page, setPage] = useState(1);
-  const [filter, setFilter] = useState<TicketStatusFilter>("all");
+  const [filter, setFilter] = useState<TicketStatusFilter>("active");
   const [loading, setLoading] = useState(true);
   const [activeTicketId, setActiveTicketId] = useState<string | null>(null);
   // Page size is an admin preference; the Worker clamps it server-side too.
@@ -545,6 +545,7 @@ export function SupportTicketsTable() {
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
+            <SelectItem value="active">{t("admin.tickets.filterActive")}</SelectItem>
             <SelectItem value="all">{t("common.all")}</SelectItem>
             {(Object.keys(TICKET_STATUS_I18N) as AdminSupportTicket["status"][]).map((s) => (
               <SelectItem key={s} value={s}>{t(TICKET_STATUS_I18N[s])}</SelectItem>

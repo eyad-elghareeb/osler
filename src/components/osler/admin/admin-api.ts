@@ -185,7 +185,7 @@ export interface AdminSupportTicket {
   userInfo?: TicketUserInfo | null;
 }
 
-export type TicketStatusFilter = "all" | AdminSupportTicket["status"];
+export type TicketStatusFilter = "all" | "active" | AdminSupportTicket["status"];
 
 export interface AdminTicketPage {
   items: AdminSupportTicket[];
