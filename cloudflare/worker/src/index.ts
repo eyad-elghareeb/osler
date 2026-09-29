@@ -178,6 +178,16 @@ const RATE_LIMIT_MAX: Record<string, number> = {
   // background loop — a handful per minute is far above legitimate usage.
   "ticket": 5,
   "ticket_user": 5,
+  // Ticket READS are a different shape from writes and previously shared the
+  // 5/min `ticket` bucket. That made a background poll expensive and
+  // shared-NAT hostile: `listMyTickets()` runs on every notifications refresh
+  // (5-minute interval, every focus/visibility change, and every content
+  // publish), so a student alt-tabbing between a pack and a PDF burned the
+  // filing budget, and on a campus NAT one student's polling could 429
+  // another's ticket history. Reads are one indexed page query per poll, so
+  // they get their own generous bucket while `ticket` stays a tight cap on
+  // the write path where abuse actually costs money (a support-queue flood).
+  "ticket_read": 120,
 };
 
 const MAX_SESSIONS_PER_USER = 12;
@@ -7814,29 +7824,35 @@ export default {
         return handleSupportTicketCreate(request, env, ticketSession, origin, log);
       }
       if (request.method === "GET" && url.pathname === "/v1/support/tickets") {
+        if (!rateLimit(ip, "ticket_read")) return json({ error: "Too many requests" }, 429, origin, log);
         const session = await requireUser(request, env, ctx);
         if (!session) return json({ error: "Authentication required" }, 401, origin, log);
         return handleSupportTicketsMine(env, session, origin, log);
       }
       if (request.method === "GET" && url.pathname === "/v1/support/threads") {
-        if (!rateLimit(ip, "ticket")) return json({ error: "Too many requests" }, 429, origin, log);
+        if (!rateLimit(ip, "ticket_read")) return json({ error: "Too many requests" }, 429, origin, log);
         const ticketSession = await requireUser(request, env, ctx).catch(() => null);
         return handleSupportThreadsList(request, env, ticketSession, origin, log);
       }
+      // POST /v1/support/threads is the GUEST read path (the body carries
+      // per-thread access tokens, which is why it is a POST and not a GET) —
+      // it lists, it does not create, so it shares the read budget. The only
+      // route that actually writes is POST /v1/support/tickets above.
       if (request.method === "POST" && url.pathname === "/v1/support/threads") {
-        if (!rateLimit(ip, "ticket")) return json({ error: "Too many requests" }, 429, origin, log);
+        if (!rateLimit(ip, "ticket_read")) return json({ error: "Too many requests" }, 429, origin, log);
         const ticketSession = await requireUser(request, env, ctx).catch(() => null);
         return handleSupportThreadsList(request, env, ticketSession, origin, log);
       }
       if (request.method === "GET" && url.pathname.startsWith("/v1/support/threads/")) {
-        if (!rateLimit(ip, "ticket")) return json({ error: "Too many requests" }, 429, origin, log);
+        if (!rateLimit(ip, "ticket_read")) return json({ error: "Too many requests" }, 429, origin, log);
         const ticketSession = await requireUser(request, env, ctx).catch(() => null);
         const threadId = decodeURIComponent(url.pathname.slice("/v1/support/threads/".length));
         if (!threadId || threadId.length > 64) return json({ error: "Invalid thread" }, 400, origin, log);
         return handleSupportThreadGet(request, env, ticketSession, threadId, request.headers.get("x-support-token") ?? undefined, origin, log);
       }
+      // Status-by-ids is a read (guest receipt verification), not a write.
       if (request.method === "POST" && url.pathname === "/v1/support/tickets/status") {
-        if (!rateLimit(ip, "ticket")) return json({ error: "Too many requests" }, 429, origin, log);
+        if (!rateLimit(ip, "ticket_read")) return json({ error: "Too many requests" }, 429, origin, log);
         const ticketSession = await requireUser(request, env, ctx).catch(() => null);
         return handleSupportTicketsStatus(request, env, ticketSession, origin, log);
       }
