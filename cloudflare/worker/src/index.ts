@@ -42,6 +42,7 @@ import { sendEmail, passwordResetEmail, verifyEmail, emailProviderReady, emailPr
 import { handleMcpRequest, listApiTokens, mintApiToken, revokeApiToken } from "./mcp";
 import { handleAuthorizeGet, handleAuthorizePost, handleProtectedResource, handleRegister, handleServerMetadata, handleToken, type McpOAuthHost } from "./mcp/oauth";
 import { UserSyncHub, mintRealtimeTicket, verifyRealtimeTicket, REALTIME_TICKET_TTL_MS } from "./realtime-hub";
+import { planShed, type ShedCandidate } from "./analytics-shed";
 import { parseHttpRange } from "./http-range";
 import { getObjectMeta, setObjectMeta } from "./media-meta";
 import { buildAdminUsersListQuery } from "./admin-users";
@@ -220,6 +221,18 @@ const ANALYTICS_MAX_DETAIL_BYTES = 512;
 // the write budget for auth, sync, and content, which are the flows users
 // actually notice.
 const ANALYTICS_DAILY_WRITE_CAP = 25_000;
+
+// Per-day sub-cap for `js_error` rows, counted on its own daily counter.
+// Errors are the one event type whose volume is driven by a DEFECT rather than
+// by user activity: one message thrown on every render, or one rejected
+// promise on every navigation, emits a row per occurrence. They are also the
+// most expensive to read back — `/v1/admin/analytics/errors` groups by
+// json_extract(detail,'$.message'), a per-row function result no index can
+// serve, so every stored error is a full blob read on each dashboard load.
+// A genuine rare error still lands well inside this budget (it is the top of
+// the panel, not the tail), so the cap costs fidelity only for a message that
+// has already been reported thousands of times.
+const ANALYTICS_JS_ERROR_DAILY_WRITE_CAP = 2_000;
 
 // Per-question choice stats ("62% of users chose B") — pre-aggregated counters
 // in question_choice_stats, one upsert row per answered question per finished
@@ -3165,9 +3178,8 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
   // back to a user. The client is expected to send a rotated per-tab id.
   const clientSessionId = sanitizeAnalyticsString(body?.sessionId, 64) || id();
   const t = now();
-  const stmts: D1PreparedStatement[] = [];
-  let accepted = 0;
-  let pings = 0;
+  const candidates: ShedCandidate<D1PreparedStatement>[] = [];
+  let jsErrorCount = 0;
 
   for (const ev of events) {
     if (!ev || typeof ev !== "object") continue;
@@ -3192,61 +3204,54 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
       ? Math.min(t, Math.max(t - 60 * 60 * 1000, (ev as any).ts as number))
       : t;
 
-    stmts.push(
-      telemetryDb(env).prepare(
+    candidates.push({
+      item: telemetryDb(env).prepare(
         "INSERT INTO analytics_events (id, session_id, event_type, path, metric_name, value, detail, browser, device, connection, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-      ).bind(id(), clientSessionId, eventType, path, metricName, value, detail, browser, device, connection, clientTs)
-    );
-    accepted += 1;
-    if (eventType === "ping") pings += 1;
+      ).bind(id(), clientSessionId, eventType, path, metricName, value, detail, browser, device, connection, clientTs),
+      cls: eventType === "ping" || eventType === "js_error" ? eventType : null,
+    });
+    if (eventType === "js_error") jsErrorCount += 1;
   }
 
-  if (stmts.length === 0) return json({ ok: true, accepted: 0 }, 200, origin, log);
+  if (candidates.length === 0) return json({ ok: true, accepted: 0 }, 200, origin, log);
 
-  // Under daily-cap pressure, drop PRESENCE PINGS before anything else.
-  //
-  // A ping carries one bit — "a tab was open in the last 5 minutes" — and the
-  // "visitors now" panel degrades gracefully to an undercount when they are
-  // sparse. Every other event type is a measurement that cannot be
-  // reconstructed later: a dropped web_vital or api_call is a permanently lost
-  // data point in the exact panels used to diagnose regressions.
-  //
-  // This matters at cohort scale. The client pings once per 2 minutes per
-  // VISIBLE tab, so 200 students over an 8-hour day is ~48k ping rows on its
-  // own — roughly twice ANALYTICS_DAILY_WRITE_CAP. With the old early blanket
-  // 429 the budget filled with presence noise and then refused every batch
-  // that also carried real events, taking the performance data down with it
-  // exactly when a big cohort made it worth collecting. Spending the budget on
-  // measurements first keeps the diagnostics intact and costs only the
-  // liveness count.
-  let dropped = 0;
-  if (!(await dailyWriteCountOk(env, "analytics", ANALYTICS_DAILY_WRITE_CAP))) {
-    if (pings === 0) {
+  // Shed cheapest-information-first so a scarce budget is spent on the panels
+  // that actually diagnose regressions. See analytics-shed.ts for the ordering
+  // and why arrival order made a positional splice wrong.
+  const analyticsAtCap = !(await dailyWriteCountOk(env, "analytics", ANALYTICS_DAILY_WRITE_CAP));
+  const jsErrorAtCap = !(await dailyWriteCountOk(env, "analytics_js_error", ANALYTICS_JS_ERROR_DAILY_WRITE_CAP));
+  const { kept: stmts, droppedPings, droppedJsErrors } = planShed(candidates, { analyticsAtCap, jsErrorAtCap });
+
+  if (stmts.length === 0) {
+    if (analyticsAtCap) {
       // Budget gone and nothing cheap to shed. Refuse the writes — the cap
       // exists to protect the D1 free-tier row budget, and D1 started
       // hard-failing queries on limit breach in Sep 2026.
       return json({ error: "Analytics daily write cap reached" }, 429, origin, log);
     }
-    dropped = pings;
-    // Ping statements are appended in arrival order, so they are the tail:
-    // drop the last `pings` entries rather than re-parsing the sanitized
-    // events array.
-    stmts.splice(accepted - pings, pings);
-    accepted -= pings;
-    if (accepted === 0) return json({ ok: true, accepted: 0, droppedPings: dropped }, 200, origin, log);
+    return json({ ok: true, accepted: 0, droppedPings, droppedJsErrors }, 200, origin, log);
   }
 
-  // Bump today's write counter in the same batch — no extra round-trip, and
-  // the daily cap guard stays a 1-row point read.
-  stmts.push(dailyCounterBumpStmt(env, "analytics", accepted));
+  // Rows that actually reach D1 — `candidates` counted everything that parsed,
+  // shed classes may since have been dropped.
+  const written = stmts.length;
+  // Ping and js_error are disjoint classes, so the js_error rows written are
+  // its count minus whatever the sub-cap shed.
+  const jsErrorWritten = jsErrorCount - droppedJsErrors;
+  // Bump today's write counters in the same batch — no extra round-trip, and
+  // the daily cap guards stay 1-row point reads. The js_error sub-cap needs its
+  // own counter or shedding errors would silently starve the main budget.
+  stmts.push(dailyCounterBumpStmt(env, "analytics", written));
+  if (jsErrorWritten > 0) stmts.push(dailyCounterBumpStmt(env, "analytics_js_error", jsErrorWritten));
   try {
     await telemetryDb(env).batch(stmts);
-    bumpCachedDailyCounter("analytics", accepted);
+    bumpCachedDailyCounter("analytics", written);
+    if (jsErrorWritten > 0) bumpCachedDailyCounter("analytics_js_error", jsErrorWritten);
   } catch (error: any) {
     log.error("analytics ingest failed", { error: error.message, count: stmts.length });
     return json({ error: "Failed to store analytics events" }, 500, origin, log);
   }
-  return json({ ok: true, accepted, droppedPings: dropped }, 200, origin, log);
+  return json({ ok: true, accepted: written, droppedPings, droppedJsErrors }, 200, origin, log);
 }
 
 /* ── QBank choice stats ──
