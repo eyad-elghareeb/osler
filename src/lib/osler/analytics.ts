@@ -355,6 +355,13 @@ export const analytics = {
       detail: { message: scrubPiiClient(message.slice(0, 500)), ...detail },
     }),
   apiCall: (endpoint: string, durationMs: number, detail?: Record<string, unknown>) => {
+    // Drop frozen-tab artifacts: without a Server-Timing serverMs the sample
+    // is the client clock, and a backgrounded tab freezes timers — resume
+    // reports the whole hibernation (e.g. PUT 136s max on the live board).
+    // The worker times out at 30s, so a client-only sample past that is not
+    // a real request worth charting. Server-timed samples are always kept.
+    const hasServerMs = typeof detail?.serverMs === "number";
+    if (!hasServerMs && durationMs > 30_000) return;
     // Sample successful calls; failures and slow outliers always record.
     const status = typeof detail?.status === "number" ? detail.status : 0;
     const failed = status < 200 || status >= 400;
