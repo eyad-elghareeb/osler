@@ -2370,6 +2370,13 @@ const MANIFEST_UNVERSIONED_EDGE_TTL_MS = 30_000;
  *  to one read per URL per PoP per window while staying invisible after a
  *  real publish lands (worst case 30s of stale 404 on a brand-new file). */
 const CONTENT_NOT_FOUND_EDGE_TTL_S = 30;
+/** Upper bound on a 206 slice the range path will hold in the edge cache.
+ *  Players fetch video in small chunks (typically 1–8 MB per MSE append), so
+ *  32 MB covers every legitimate seek-slice while an open-ended `bytes=0-`
+ *  against a multi-GB lecture — which parseHttpRange legitimately resolves to
+ *  the whole object — can never become one cache entry. Oversized slices are
+ *  still SERVED (from R2); they just aren't stored. */
+const RANGE_CACHE_MAX_BYTES = 32 * 1024 * 1024;
 let memoryCachedContentVersion: { version: string | null; cachedAt: number } | null = null;
 
 async function readContentVersion(env: Env): Promise<string | null> {
@@ -7133,9 +7140,11 @@ export default {
             : `${url.origin}${url.pathname}`,
           { method: "GET" },
         );
-        // A Range request must never be answered from (or populate) the edge
-        // cache: the cache key carries no Range, so a cached full body would
-        // wrongly satisfy a partial request and vice versa.
+        // Range requests use range-aware cache keys (the full-body key plus
+        // the exact byte range), so a cached slice can never satisfy a
+        // different range and a full body can never satisfy a partial
+        // request. The slice lookup happens after the range is parsed
+        // against the object size, below — not here.
         const rangeHeader = request.headers.get("range");
         const isRangeRequest = rangeHeader != null;
         // Conditional requests: a repeat fetch with a matching ETag costs a
@@ -7164,20 +7173,13 @@ export default {
         // distinct object — and a class asking for the same content generates
         // few distinct keys. Abuse is still capped, because each 429-budgeted
         // miss is a real billable read.
-        // Media ranges get their OWN budget rather than sharing the `content`
-        // one. A single lecture is a request storm — Chrome's initial probe,
-        // one request per seek, a re-probe after every stall, and parallel
-        // connections pulling ahead of the playhead — so one student's video
-        // can spend 30-60 of the shared 240/min before they have opened a pack.
-        // Under a 200-student cohort on one campus NAT that is mutual starvation
-        // of a *cacheable* read, and 429ing a video mid-lecture is the worst
-        // possible failure. Ranges are also a much cheaper operation than the
-        // pack-JSON misses `content` meters: bounded bytes off one key that is
-        // already in flight, versus a fresh metadata read on a cold object.
-        // A generous dedicated ceiling still bounds a hostile seek loop.
-        if (isRangeRequest) {
-          if (!rateLimit(ip, "media")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
-        } else if (!rateLimit(ip, "content")) {
+        // Non-range misses share the `content` budget — metered AFTER the edge
+        // lookup above, so pure edge hits cost nothing. Range slices are
+        // metered separately, after their own slice-cache lookup below: one
+        // student's video is a request storm (probe + seeks + stall
+        // re-probes), and metering repeat slices would 429 a lecture hall
+        // watching the same file.
+        if (!isRangeRequest && !rateLimit(ip, "content")) {
           return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         }
         if (isRangeRequest) {
@@ -7236,6 +7238,24 @@ export default {
               } as any,
             });
           }
+          // Slice cache lookup BEFORE the media budget: a repeat seek costs no
+          // R2 read and no billable subrequest, so it is not metered — the
+          // same rule as full-body hits above. Slices keep their OWN `media`
+          // budget rather than sharing `content` (see the note at the rate
+          // limit above): a 200-student cohort seeking one lecture must not
+          // starve pack reads, and 429ing video mid-lecture is the worst
+          // possible failure. A generous dedicated ceiling still bounds a
+          // hostile seek loop.
+          const rangeKey = range
+            ? new Request(`${contentCacheKey.url}${contentCacheKey.url.includes("?") ? "&" : "?"}__range=${range.start}-${range.end}`, { method: "GET" })
+            : contentCacheKey;
+          if (range) {
+            try {
+              const sliceHit = await caches.default.match(rangeKey);
+              if (sliceHit) return stampServerTiming(sliceHit, log.startedAt, "HIT", origin);
+            } catch {}
+          }
+          if (!rateLimit(ip, "media")) return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
           // Malformed/multi-range → full 200 below (one GET); satisfiable →
           // one ranged GET for the bytes. The size that framed the range came
           // from the metadata cache above, so this is a SINGLE R2 operation on
@@ -7277,7 +7297,19 @@ export default {
             ...SECURITY_HEADERS,
             "cross-origin-resource-policy": "cross-origin",
           };
-          return stampServerTiming(new Response(bodyObj.body, { status: range ? 206 : 200, headers: rangeHeaders as any }), log.startedAt, "BYPASS");
+          const rangeResp = new Response(bodyObj.body, { status: range ? 206 : 200, headers: rangeHeaders as any });
+          // Populate the slice cache: bounded slices only (see
+          // RANGE_CACHE_MAX_BYTES). Entries inherit the response's own
+          // cache-control — immutable for stable keys, 60s for unversioned
+          // JSON — so slice staleness can never exceed full-body staleness. A
+          // null range (malformed header served as full 200) joins the normal
+          // full-body key so later plain fetches benefit.
+          try {
+            if (!range || range.end - range.start + 1 <= RANGE_CACHE_MAX_BYTES) {
+              ctx.waitUntil(caches.default.put(range ? rangeKey : contentCacheKey, rangeResp.clone()).catch(() => {}));
+            }
+          } catch {}
+          return stampServerTiming(rangeResp, log.startedAt, "BYPASS");
         }
         const obj = await env.CONTENT.get(r2Key);
         if (!obj) {
