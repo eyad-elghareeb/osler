@@ -12,7 +12,7 @@
  */
 
 import { loadCategoryTree, flattenTree, fetchWithLocalFallback } from "./content";
-import { contentFileUrl, localContentUrl } from "./content-url";
+import { contentFileUrl, localContentUrl, mediaFileUrl } from "./content-url";
 import { loadConfig } from "./config";
 import type {
   ContentTreeNode,
@@ -23,6 +23,11 @@ import type {
 
 function videoFileUrl(relativePath: string): string {
   return contentFileUrl("videos", relativePath);
+}
+
+/** Stream URL for a media object. Not cache-busted — see mediaFileUrl. */
+function videoMediaUrl(relativePath: string): string {
+  return mediaFileUrl("videos", relativePath);
 }
 
 /* ── Tiny cache ─────────────────────────────────────────────────────── */
@@ -240,7 +245,9 @@ export function isR2Source(video: VideoResource): boolean {
  * carry a pack-relative `key` (e.g. `media/lecture.mp4`) resolved against
  * the video's own pack folder through the instance's content base URL —
  * cloud instances hit the Worker's Range-capable `/v1/content/` endpoint,
- * local instances hit the bundled `/osler-content/` files.
+ * local instances hit the bundled `/osler-content/` files. The media URL is
+ * deliberately NOT `?v=`-cache-busted (see `mediaFileUrl`) so that publishing
+ * unrelated content does not invalidate every student's cached lecture.
  */
 export function resolveVideoUrl(video: VideoResource, nodePath?: string): string | null {
   const src = video.source;
@@ -250,7 +257,7 @@ export function resolveVideoUrl(video: VideoResource, nodePath?: string): string
   if (src.type === "r2") {
     if (!src.key || src.key.includes("..") || src.key.startsWith("/") || src.key.includes("\\")) return null;
     const clean = src.key.replace(/^\/+/, "");
-    return videoFileUrl(`${nodePath ?? ""}${clean}`);
+    return videoMediaUrl(`${nodePath ?? ""}${clean}`);
   }
   return null;
 }

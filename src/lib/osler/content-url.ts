@@ -101,6 +101,30 @@ export function contentFileUrl(category: string, relativePath: string): string {
   return cacheBust(url);
 }
 
+/**
+ * URL for a MEDIA file (mp4/webm/m3u8/pdf) inside a content pack.
+ *
+ * Deliberately NOT cache-busted, unlike `contentFileUrl`. A `?v=<stamp>` on a
+ * media URL means the browser treats it as a brand-new resource the moment ANY
+ * content is published — so fixing a typo in a flashcard pack invalidates every
+ * student's cached copy of every lecture they have watched, and the next play
+ * is a full re-download of a multi-hundred-megabyte file. That is the single
+ * most expensive possible response to a change that did not touch the video.
+ *
+ * Skipping the param loses nothing: the Worker's content route already serves
+ * non-JSON extensions with `max-age=86400, immutable`, so the browser is
+ * explicitly told the bytes will not change under it, and the client's own
+ * range requests (which bypass the edge cache entirely) are unaffected either
+ * way. A genuinely replaced video lands under a new pack key, so the URL
+ * changes with it.
+ */
+export function mediaFileUrl(category: string, relativePath: string): string {
+  const apiUrl = resolvedApiUrl();
+  return apiUrl
+    ? normalizeUrl(remoteContentUrl(apiUrl, category, relativePath))
+    : localContentUrl(category, relativePath);
+}
+
 /** Base URL for a content node's folder (used for precache URLs and fetch bases).
  *  Intentionally NOT cache-busted: nodeUrls() and loadNodeContent() build
  *  final file URLs as `${base}${file}` and must not have `?v=` between them. */
