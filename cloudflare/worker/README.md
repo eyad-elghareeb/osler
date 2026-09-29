@@ -56,8 +56,8 @@ The worker is sized so ~1000 monthly-active users stay comfortably inside every 
 
 | Resource | Free limit | Expected peak usage | Why it holds |
 | --- | --- | --- | --- |
-| Worker requests | 100K/day | ~10–20K/day | Client sync is opt-in and event-driven: pushes are 1 direct PUT (no HEAD), poke pulls GET only the changed kinds, foreground pulls are throttled to one per 60s, hidden tabs make zero requests. Telemetry batches up to 50 events per POST and samples successful `api_call` events. |
-| D1 rows written | 100K/day (account-wide) | ~15–35K/day | Analytics ≤ 10K (daily cap enforces it), choice stats ≤ 25K (daily cap), sync writes ride inside `progress_documents` upserts (~1 row per changed kind per push). |
+| Worker requests | 100K/day | ~10–20K/day | Client sync is enabled by default but event-driven, not polled: pushes are 1 direct PUT (no HEAD), poke pulls GET only the changed kinds, foreground pulls are throttled to one per 60s, and an idle visible tab makes no requests at all (the socket carries the change signal). Telemetry batches up to 50 events per POST and samples successful `api_call` events. |
+| D1 rows written | 100K/day (account-wide) | ~15–35K/day | Analytics ≤ 25K (daily cap enforces it, shedding pings then js_errors before refusing), choice stats ≤ 25K (daily cap), sync writes ride inside `progress_documents` upserts (~1 row per changed kind per push), and the session `last_seen_at` heartbeat is throttled to one row per session per 5 minutes. |
 | D1 rows read | 5M/day | < 200K/day | Daily-cap guards are 1-row point reads on `daily_counters` (never a table scan); sync reads are per-user doc lookups; realtime heartbeats are answered at the edge and never wake the D1. |
 | D1 storage | 500 MB/database | < 1GB | Sync docs are gzip-compressed with a 25MB/user budget; analytics events are pruned after 30 days. The optional 3-database shard (see "D1 sharding") triples the ceiling. |
 | Durable Objects (sync hub) | SQLite-backed free tier | 1 DO per active user, socket open only while the tab is visible | Heartbeats use `setWebSocketAutoResponse` at the edge — they don't wake or bill the DO. |
