@@ -36,7 +36,15 @@ function rating(metric: string, value: number | null): "good" | "warn" | "bad" |
     if (value <= 3000) return "warn";
     return "bad";
   }
-  // LCP, INP, FID — same thresholds.
+  // INP has its own web.dev thresholds (≤200ms good, ≤500ms needs
+  // improvement) — it must NOT share LCP's 2500/4000 bucket, otherwise
+  // every real INP reads "good" and the panel hides responsiveness work.
+  if (metric === "INP") {
+    if (value <= 200) return "good";
+    if (value <= 500) return "warn";
+    return "bad";
+  }
+  // LCP, FID — same thresholds.
   if (value <= 2500) return "good";
   if (value <= 4000) return "warn";
   return "bad";
@@ -154,7 +162,7 @@ export function AnalyticsWebVitalsPanel({ data, loading }: AnalyticsWebVitalsPan
                         {route.path}
                       </span>
                       <span className="text-[11px] text-muted-foreground tabular-nums">
-                        {t("admin.analytics.webVitals.samples", { n: route.count })}
+                        {t("admin.analytics.webVitals.samples", { n: route.count.toLocaleString() })}
                       </span>
                       <span className="w-14 shrink-0 text-right font-mono text-xs tabular-nums">
                         {formatValue("CLS", route.p75)}

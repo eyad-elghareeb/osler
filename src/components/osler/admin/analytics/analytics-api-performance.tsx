@@ -152,7 +152,7 @@ export function AnalyticsApiPerformancePanel({ data, loading }: AnalyticsApiPerf
                       "inline-flex items-center rounded-full border px-1.5 py-px text-[11px] font-medium font-mono tabular-nums",
                       RATING_COLORS[r],
                     )}>
-                      P95 {fmtMs(row.p95)}
+                      {t("admin.analytics.apiPerf.col.p95")}: {fmtMs(row.p95)}
                     </span>
                     <span className="text-muted-foreground">
                       {t("admin.analytics.apiPerf.col.max")}: <span className="font-mono tabular-nums text-foreground">{fmtMs(row.max)}</span>
