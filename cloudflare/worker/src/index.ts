@@ -3478,6 +3478,56 @@ function percentile(sortedAsc: number[], p: number): number | null {
   return sortedAsc[idx];
 }
 
+/* ── Shared edge cache for admin aggregate JSON ─────────────────────────
+ * The admin analytics endpoints (content snapshot, quota panel, vitals,
+ * api-performance) all return INSTANCE aggregates — identical for every
+ * admin — but several of them scan whole tables to compute the answer
+ * (contentAnalytics gunzips every user's progress docs; the quota panel
+ * runs 15 parallel COUNTs plus an R2 bucket walk). The in-isolate Maps only
+ * deduplicate within one isolate, so every isolate still pays full price on
+ * each dashboard poll. This L2 shares one computed response per POP across
+ * isolates for a short TTL.
+ *
+ * Safety: every caller runs behind the `isAdmin` gate in handleAdmin, which
+ * executes BEFORE any cache match below — an unauthenticated request can
+ * never be served a cached aggregate, and the key is the full request URL
+ * (range/limit params included) so different panels never collide. TTLs stay
+ * short because "today" counters and error lists move: 300s for the all-time
+ * content snapshot (the dashboard polls it every 60s, so one compute serves
+ * five polls per POP), 60s for everything range-bound.
+ */
+const CONTENT_ANALYTICS_EDGE_TTL_S = 300;
+const ADMIN_ANALYTICS_EDGE_TTL_S = 60;
+
+async function serveCachedAdminJson(
+  request: Request,
+  ctx: ExecutionContext,
+  origin: string,
+  log: Logger,
+  ttlSeconds: number,
+  producer: () => Promise<unknown>,
+): Promise<Response> {
+  const key = new Request(request.url, { method: "GET" });
+  try {
+    const hit = await caches.default.match(key);
+    if (hit) return stampServerTiming(hit, log.startedAt, "HIT", origin);
+  } catch {}
+  const data = await producer();
+  const fresh = json(data, 200, origin, log);
+  try {
+    const storable = new Response(fresh.body, {
+      status: 200,
+      headers: { ...Object.fromEntries(fresh.headers.entries()), "cache-control": `public, max-age=${ttlSeconds}` } as any,
+    });
+    // Clone synchronously: the cached entry must never carry this request's
+    // Server-Timing duration (same discipline as the content path).
+    ctx.waitUntil(caches.default.put(key, storable.clone()).catch(() => {}));
+    return stampServerTiming(storable, log.startedAt, "MISS", origin);
+  } catch {
+    return fresh;
+  }
+}
+
 /* ── Content analytics ─────────────────────────────────────────────────
  * "Who solved what, how many times": aggregates the per-user qbank +
  * flashcards progress documents the sync pipeline already stores, so no
@@ -3725,7 +3775,7 @@ async function contentAnalytics(env: Env, url: URL): Promise<unknown> {
   return data;
 }
 
-async function handleAnalytics(request: Request, env: Env, url: URL, origin: string, log: Logger): Promise<Response | null> {
+async function handleAnalytics(request: Request, env: Env, url: URL, origin: string, log: Logger, ctx: ExecutionContext): Promise<Response | null> {
   // Every branch below reads the sync/telemetry shards (dashboards, choice
   // stats, quota panel) — bootstrap the whole pool once per isolate first.
   await Promise.all([
@@ -4026,7 +4076,9 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
 
   /* ── Content (who solved what, how many times) ── */
   if (request.method === "GET" && path === "/v1/admin/analytics/content") {
-    return json(await contentAnalytics(env, url), 200, origin, log);
+    // Full-pool scan (every user's docs on every shard) shared per POP for
+    // 300s — one compute serves ~five dashboard polls instead of one.
+    return serveCachedAdminJson(request, ctx, origin, log, CONTENT_ANALYTICS_EDGE_TTL_S, () => contentAnalytics(env, url));
   }
 
   /* ── Question choice stats (raw aggregates from question_choice_stats) ──
@@ -5201,7 +5253,7 @@ async function propagateContentWrite(env: Env, key: string): Promise<void> {
   }
 }
 
-async function handleAdmin(request: Request, env: Env, session: Session, url: URL, origin: string, log: Logger): Promise<Response | null> {
+async function handleAdmin(request: Request, env: Env, session: Session, url: URL, origin: string, log: Logger, ctx: ExecutionContext): Promise<Response | null> {
   const path = url.pathname;
 
   // Every session-authed admin route funnels through here (content CRUD,
@@ -5215,7 +5267,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
   /* ── Analytics (admin only) ── */
   if (path.startsWith("/v1/admin/analytics/")) {
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
-    const r = await handleAnalytics(request, env, url, origin, log);
+    const r = await handleAnalytics(request, env, url, origin, log, ctx);
     if (r) return r;
     return json({ error: "Not found" }, 404, origin, log);
   }
@@ -8108,7 +8160,7 @@ export default {
       // Admin namespace
       if (url.pathname.startsWith("/v1/admin")) {
         if (!isAdminOrContent(session)) return json({ error: "Forbidden" }, 403, origin, log);
-        const adminResponse = await handleAdmin(request, env, session, url, origin, log);
+        const adminResponse = await handleAdmin(request, env, session, url, origin, log, ctx);
         if (adminResponse) return adminResponse;
         return json({ error: "Not found" }, 404, origin, log);
       }
