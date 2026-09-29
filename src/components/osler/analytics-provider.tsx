@@ -228,12 +228,35 @@ export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
 
     // INP — Interaction to Next Paint. Report the worst interaction in the
     // session (the p98-ish value).
+    //
+    // The worst interaction is also ATTRIBUTED, for the same reason CLS is: a
+    // bare "296ms median" cannot say whether students are waiting on a nav
+    // transition, an answer tap in QBank, or a flashcard flip, so every fix
+    // would be a guess. `event` entries expose `name` (the event type) and
+    // `attribution` (the interaction target), which is enough to name the
+    // component. Structure only — never text — so a question stem can never
+    // reach the analytics table.
     let inpValue: number | null = null;
+    let inpDetail: Record<string, unknown> | undefined;
     try {
       const inpObs = new PerformanceObserver((list) => {
         for (const entry of list.getEntries()) {
           const duration = (entry as any).duration ?? 0;
-          if (inpValue == null || duration > inpValue) inpValue = duration;
+          if (inpValue != null && duration <= inpValue) continue;
+          inpValue = duration;
+          const e = entry as any;
+          const target = Array.isArray(e.attribution)
+            ? e.attribution.find((a: any) => a && typeof a === "object" && a.node)?.node
+            : e.target;
+          const selector = describeShiftSource(target);
+          const name = typeof e.name === "string" ? e.name.slice(0, 24) : "";
+          inpDetail = {
+            ...env,
+            ...(name ? { event: name } : {}),
+            ...(selector ? { target: selector } : {}),
+            processing: Math.round(Number(e.processingEnd ?? 0) - Number(e.processingStart ?? 0)),
+            delay: Math.round(Number(e.startTime ?? 0)),
+          };
         }
       });
       // `durationThreshold` is a valid W3C option but not yet in TS's
@@ -283,8 +306,9 @@ export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
         }
         flushClsWindow();
         if (inpValue != null) {
-          analytics.webVital("INP", inpValue, env, resolveVitalPath(clsWindowPath.current));
+          analytics.webVital("INP", inpValue, inpDetail ?? env, resolveVitalPath(clsWindowPath.current));
           inpValue = null;
+          inpDetail = undefined;
         }
         // Also flush the buffer on hide — startAnalytics() already binds
         // visibilitychange for this, but calling flush() here too is a
