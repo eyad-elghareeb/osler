@@ -3801,6 +3801,8 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
 
   /* ── Overview ── */
   if (request.method === "GET" && path === "/v1/admin/analytics/overview") {
+    const overviewHit = await matchCachedAdminJson(request, origin, log);
+    if (overviewHit) return overviewHit;
     const since = now() - analyticsRangeMs(url);
     const since24h = now() - 24 * 60 * 60 * 1000;
     const row = await telemetryDb(env).prepare(
@@ -3834,7 +3836,7 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
       telemetryDb(env).prepare("SELECT SUM(CASE WHEN event_type != 'ping' THEN 1 ELSE 0 END) AS n FROM analytics_events WHERE created_at >= ?").bind(Date.parse(todayIso)).first<{ n: number }>().catch(() => ({ n: 0 })),
     ]);
     const allTimeEvents = (Number(rollupRow?.n) || 0) + (Number(todayCountRow?.n) || 0);
-    return json({
+    const payload = {
       range: analyticsRangeLabel(url),
       totalEvents:          row?.total_events ?? 0,
       allTimeEvents,
@@ -3848,7 +3850,8 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
       events24h:            row24?.events_24h ?? 0,
       sessions24h:          row24?.sessions_24h ?? 0,
       jsErrors24h:          row24?.js_errors_24h ?? 0,
-    }, 200, origin, log);
+    };
+    return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, payload);
   }
 
   /* ── AI adoption ──
@@ -3859,6 +3862,8 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
    * POST /v1/account/gemini/proxy. Counts only — no key material or user
    * rows ever leave the database. */
   if (request.method === "GET" && path === "/v1/admin/analytics/ai") {
+    const aiHit = await matchCachedAdminJson(request, origin, log);
+    if (aiHit) return aiHit;
     const range = analyticsRangeLabel(url);
     const since = now() - analyticsRangeMs(url);
     const [keyRow, modelRows, usageRow, sessionsRow] = await Promise.all([
@@ -3885,7 +3890,7 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
     const usersWithKey = Number(keyRow?.with_key) || 0;
     const activeSessions = Number(sessionsRow?.n) || 0;
     const aiSessions = Number(usageRow?.sessions) || 0;
-    return json({
+    const payload = {
       range,
       keys: {
         totalUsers,
@@ -3899,7 +3904,8 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
         activeSessions,
         aiSessionPct: activeSessions > 0 ? Math.round((aiSessions / activeSessions) * 1000) / 10 : 0,
       },
-    }, 200, origin, log);
+    };
+    return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, payload);
   }
 
   /* ── Timeseries (+ visitors) ──
@@ -3930,6 +3936,12 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
       ).bind(t - 5 * 60 * 1000).first<any>();
       return json({ range, visitorsNow: Number(nowRow?.n) ?? 0, at: t }, 200, origin, log);
     }
+    // The bucket scan below reads every row in range — share it per POP for
+    // 60s. The ?live=1 ticker above stays uncached by design: it exists
+    // precisely for freshness ("visitors now"), and it is already one tiny
+    // indexed query.
+    const timeseriesHit = await matchCachedAdminJson(request, origin, log);
+    if (timeseriesHit) return timeseriesHit;
     const rangeMs = analyticsRangeMs(url);
     const since = t - rangeMs;
     // Bucket: 1h for 24h, 6h for 7d, 1d for 30d. Keeps the chart readable.
@@ -3977,11 +3989,13 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
         visitors: bucketVisitors.get(b) ?? 0,
       });
     }
-    return json({ range, bucketMs, visitorsNow: Number(nowRow?.n) ?? 0, series }, 200, origin, log);
+    return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, { range, bucketMs, visitorsNow: Number(nowRow?.n) ?? 0, series });
   }
 
   /* ── Web Vitals ── */
   if (request.method === "GET" && path === "/v1/admin/analytics/web-vitals") {
+    const vitalsHit = await matchCachedAdminJson(request, origin, log);
+    if (vitalsHit) return vitalsHit;
     const since = now() - analyticsRangeMs(url);
     // Two queries, deliberately. The percentile pass needs only metric+value, and
     // pulling the (up to 512-byte) `detail` column alongside it would drag
@@ -3996,16 +4010,22 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
         "SELECT metric_name, value, path, detail FROM analytics_events WHERE event_type = 'web_vital' AND metric_name = 'CLS' AND value IS NOT NULL AND created_at >= ? ORDER BY created_at DESC LIMIT 10000"
       ).bind(since).all<any>(),
     ]);
-    return json({
+    const payload = {
       range: analyticsRangeLabel(url),
       metrics: aggregateMetrics((all.results || []) as VitalRow[]),
       clsRoutes: aggregateClsRoutes((cls.results || []) as VitalRow[]),
       topShiftSources: aggregateShiftSources((cls.results || []) as VitalRow[]),
-    }, 200, origin, log);
+    };
+    // Newest-N semantics: the 10k cap keeps this a fresh sample, so as volume
+    // grows the window it covers shrinks — the panel shows recent behavior,
+    // not the whole range. The 60s edge share above only multiplies that.
+    return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, payload);
   }
 
   /* ── Top pages ── */
   if (request.method === "GET" && path === "/v1/admin/analytics/top-pages") {
+    const pagesHit = await matchCachedAdminJson(request, origin, log);
+    if (pagesHit) return pagesHit;
     const since = now() - analyticsRangeMs(url);
     const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") || 20)));
     const rows = await telemetryDb(env).prepare(
@@ -4019,11 +4039,13 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
     const items = (rows.results || []).map((r: any) => ({
       path: r.path, views: Number(r.views), uniqueSessions: Number(r.unique_sessions), lastSeen: Number(r.last_seen),
     }));
-    return json({ range: analyticsRangeLabel(url), items }, 200, origin, log);
+    return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, { range: analyticsRangeLabel(url), items });
   }
 
   /* ── Errors ── */
   if (request.method === "GET" && path === "/v1/admin/analytics/errors") {
+    const errorsHit = await matchCachedAdminJson(request, origin, log);
+    if (errorsHit) return errorsHit;
     const since = now() - analyticsRangeMs(url);
     const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") || 20)));
     // Group by the error message (extracted from JSON detail). Falls back
@@ -4054,11 +4076,13 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
       affectedPaths: Number(r.affected_paths),
       affectedSessions: Number(r.affected_sessions),
     }));
-    return json({ range: analyticsRangeLabel(url), items }, 200, origin, log);
+    return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, { range: analyticsRangeLabel(url), items });
   }
 
   /* ── API performance ── */
   if (request.method === "GET" && path === "/v1/admin/analytics/api-performance") {
+    const apiPerfHit = await matchCachedAdminJson(request, origin, log);
+    if (apiPerfHit) return apiPerfHit;
     const since = now() - analyticsRangeMs(url);
     const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") || 20)));
     // Fetch raw (endpoint, value) pairs and aggregate in JS so we can compute
@@ -4086,7 +4110,9 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
       })
       .sort((a, b) => b.count - a.count)
       .slice(0, limit);
-    return json({ range: analyticsRangeLabel(url), items }, 200, origin, log);
+    // Same newest-N note as web-vitals above: the 10k cap is a fresh sample,
+    // not the whole range.
+    return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, { range: analyticsRangeLabel(url), items });
   }
 
   /* ── Content (who solved what, how many times) ── */
@@ -4100,24 +4126,26 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
    * No uid → pack rollup. With uid → raw per-question breakdown WITHOUT the
    * student-facing minimum-sample gate (admins may inspect small cohorts). */
   if (request.method === "GET" && path === "/v1/admin/analytics/question-stats") {
+    const qstatsHit = await matchCachedAdminJson(request, origin, log);
+    if (qstatsHit) return qstatsHit;
     const uid = sanitizeStatsId(url.searchParams.get("uid"));
     if (!uid) {
       const packs = await telemetryDb(env).prepare(
         "SELECT uid, SUM(count) AS responses, COUNT(DISTINCT qid) AS questions FROM question_choice_stats GROUP BY uid ORDER BY responses DESC LIMIT 50"
       ).all<{ uid: string; responses: number; questions: number }>();
-      return json({
+      return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, {
         packs: (packs.results || []).map((r) => ({
           uid: r.uid,
           responses: Number(r.responses) || 0,
           questions: Number(r.questions) || 0,
         })),
-      }, 200, origin, log);
+      });
     }
     interface StatsRow { qid: string; choice: number; options_count: number; count: number }
     const rows = await telemetryDb(env).prepare(
       "SELECT qid, choice, options_count, count FROM question_choice_stats WHERE uid = ?"
     ).bind(uid).all<StatsRow>();
-    return json({ pack: uid, stats: groupChoiceRows(rows.results || [], 0) }, 200, origin, log);
+    return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, { pack: uid, stats: groupChoiceRows(rows.results || [], 0) });
   }
 
   /* ── Live Cloudflare usage (GraphQL Analytics API) ──
