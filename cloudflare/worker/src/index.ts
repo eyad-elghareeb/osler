@@ -42,7 +42,7 @@ import { sendEmail, passwordResetEmail, verifyEmail, emailProviderReady, emailPr
 import { handleMcpRequest, listApiTokens, mintApiToken, revokeApiToken } from "./mcp";
 import { handleAuthorizeGet, handleAuthorizePost, handleProtectedResource, handleRegister, handleServerMetadata, handleToken, type McpOAuthHost } from "./mcp/oauth";
 import { UserSyncHub, mintRealtimeTicket, verifyRealtimeTicket, REALTIME_TICKET_TTL_MS } from "./realtime-hub";
-import { TICKET_SOURCE_VALUES, asTicketSource } from "./support-ticket-sources";
+import { asTicketSource } from "./support-ticket-sources";
 import { planShed, type ShedCandidate } from "./analytics-shed";
 import { parseHttpRange } from "./http-range";
 import { getObjectMeta, setObjectMeta } from "./media-meta";
@@ -4921,13 +4921,9 @@ async function r2BucketBytes(env: Env): Promise<number | null> {
  * receipt merges cleanly with server status updates later.
  */
 
-/** Sources a client may file from. A source outside this set is NOT rejected
- *  outright — it is normalised to `null`, and a null source makes the whole
- *  payload invalid (see handleSupportTicketCreate). So adding a client-side
- *  report surface without adding its source here produces reports that fail
- *  with "Invalid ticket payload" and no diagnostic. `support-ticket-sources`
- *  (src/support-ticket-sources.ts) is the shared list; this mirrors it and
- *  `ticket-source.test.ts` pins both halves against each other. */
+/* The accepted `source` values live in ./support-ticket-sources (TICKET_SOURCE_VALUES
+ * + asTicketSource), which also carries the note on why that list is duplicated
+ * and what a mismatch costs. */
 const TICKET_CATEGORIES = new Set(["bug", "content", "feature", "other"]);
 const TICKET_STATUSES = new Set(["open", "in_progress", "resolved"]);
 /** Hard cap on the ticket request body. A legit filing peaks around ~22KB
