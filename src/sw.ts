@@ -165,6 +165,27 @@ async function offlineFallbackResponse(): Promise<Response> {
   return new Response(html, { status: 503, headers: { "Content-Type": "text/html; charset=utf-8" } });
 }
 
+/** Flight-payload ceiling. Shells are never evicted — they are few (one per
+ *  route) and they are what keeps offline navigation alive. Cache.keys() is
+ *  insertion-ordered, so the tail is the oldest payload. */
+const PAGE_PAYLOAD_MAX_ENTRIES = 30;
+
+function isShellKey(key: string): boolean {
+  try {
+    const u = new URL(key);
+    return !u.pathname.endsWith(".txt") && !u.searchParams.has("_rsc");
+  } catch {
+    return true;
+  }
+}
+
+async function trimPageCache(cache: Cache): Promise<void> {
+  const payloads = (await cache.keys()).filter((k) => !isShellKey(k.url));
+  const excess = payloads.length - PAGE_PAYLOAD_MAX_ENTRIES;
+  if (excess <= 0) return;
+  await Promise.all(payloads.slice(0, excess).map((k) => cache.delete(k)));
+}
+
 /** Retire superseded page generations once the new shells are proven. */
 async function cleanupOldPageCaches(): Promise<void> {
   try {
@@ -199,8 +220,11 @@ const runtimeCaching: RuntimeCaching[] = [
   // client-side navigations (which fetch .txt payloads, use RSC headers, or hit route URLs).
   {
     matcher: ({ request, url }) => {
-      if (request.mode === "navigate") return true;
+      // Same-origin only, navigations included: intercepting a cross-origin
+      // navigation would both add a pointless round trip and let a failed
+      // external link render OUR offline document.
       if (url.origin !== self.location.origin) return false;
+      if (request.mode === "navigate") return true;
       const p = url.pathname;
       if (
         p.endsWith(".txt") ||
@@ -230,16 +254,22 @@ const runtimeCaching: RuntimeCaching[] = [
       // and RSC payloads live in SEPARATE keyspaces — a flight payload must
       // never be answered with an HTML shell (or vice versa), which is what
       // produced blank routes.
+      const isPrefetch = request.headers.get("next-router-prefetch") !== null;
       const key = isRsc ? rscKey(url) : shellKey(url);
       const matchCached = async (): Promise<Response | undefined> =>
         pageCache.match(key);
 
       const cachePut = async (res: Response): Promise<void> => {
         try {
+          // Prefetches are speculative: each carries a distinct router state
+          // tree, so caching them grows the page cache without bound. The
+          // real navigation fetches its own payload afterwards.
+          if (isPrefetch) return;
           // A route that lost its flight file answers a payload request with
           // HTML — never let that overwrite a cached payload.
           if (isRsc && (res.headers.get("content-type") ?? "").includes("text/html")) return;
           await pageCache.put(key, res.clone());
+          await trimPageCache(pageCache);
         } catch {
           // Quota pressure on iPad — serving still wins; next visit retries.
         }
@@ -404,12 +434,27 @@ const serwist = new Serwist({
 
 serwist.addEventListeners();
 
-// One-shot purge of retired generations. Page shells are versioned per
-// build and the previous generation is kept until the rewarm proves the new
-// shells (PAGES_WARMED / post-precache cleanup) — never wiped blank here.
+// Purge long-retired generations, cache the offline document, and bound page
+// generations to two. The previous generation is kept — a client that has
+// not yet been rewarmed still needs its shells — but anything older than one
+// generation back is dead weight (a client that far behind is not running
+// this worker). The previous generation is fully retired only once the rewarm
+// reports success (PAGES_WARMED / post-precache cleanup).
 self.addEventListener("activate", (event: ExtendableEvent) => {
   event.waitUntil(
     (async () => {
+      try {
+        const names = (await caches.keys()).filter(
+          (n) => n.startsWith(PAGE_CACHE_PREFIX) && n !== PAGE_CACHE
+        );
+        // BUILD_ID starts with a sortable timestamp, so this keeps the newest
+        // predecessor only when several accumulated (PAGES_WARMED never came).
+        if (names.length > 1) {
+          await Promise.all(names.sort().reverse().slice(1).map((n) => caches.delete(n)));
+        }
+      } catch {
+        // ignore — leftovers are versioned and never served to this build
+      }
       try {
         await Promise.all(LEGACY_CACHES.map((name) => caches.delete(name)));
       } catch {
@@ -528,13 +573,19 @@ async function precacheAppShell(client: Client | null, urls: string[]) {
       // be stored yet never served.
       let targetCache = staticCache;
       const p = u.pathname;
+      // Route shells are extensionless paths (`/`, `/learn/`). A `.html` file
+      // is a standalone document (offline.html), which the fetch handler looks
+      // up by its EXACT href — keying it as a shell would file it under a path
+      // nothing ever reads.
+      const isShell = !p.includes(".");
+      const isPayload = p.endsWith(".txt") || u.searchParams.has("_rsc");
       if (
         p.startsWith("/osler-content/") ||
         p.startsWith("/v1/content/") ||
         p.startsWith("/v1/content-manifests/")
       ) {
         targetCache = contentCache;
-      } else if (!p.includes(".") || p.endsWith(".html") || p.endsWith(".txt") || p === "/") {
+      } else if (isShell || isPayload) {
         targetCache = pageCache;
       }
 
@@ -549,10 +600,11 @@ async function precacheAppShell(client: Client | null, urls: string[]) {
       }
       const res = await fetch(u.href, { cache: "default" });
       if (res.ok) {
-        // Same keyspace rule as the fetch handler: RSC payloads keep their
-        // full href, shells are keyed by canonical pathname.
-        const isPayload = p.endsWith(".txt") || u.searchParams.has("_rsc");
-        await targetCache.put(isPayload ? rscKey(u) : shellKey(u), res.clone());
+        // Same keyspace rule as the fetch handler: flight payloads keep their
+        // full href, route shells are keyed by canonical pathname, everything
+        // else (config, manifest.webmanifest, offline.html) by exact href.
+        const key = targetCache === pageCache ? (isPayload ? rscKey(u) : shellKey(u)) : u.href;
+        await targetCache.put(key, res.clone());
       }
     } catch {
       // Ignore individual resource errors
