@@ -2915,6 +2915,27 @@ export const FLASH_LINE_HEIGHT_MAX = 2.4;
 export const FLASH_IMAGE_SCALE_MIN = 0.7;
 export const FLASH_IMAGE_SCALE_MAX = 1.4;
 
+/** Bounds for every scheduler knob the settings panel exposes. A value outside
+ *  these is not cosmetic: `fuzzPercent: 40` randomises an interval by ±40%,
+ *  and a negative relearn delay puts a card permanently in the past. */
+export const SCHEDULER_BOUNDS: Record<keyof SchedulerConfig, [number, number]> = {
+  startingEase: [1.8, 3.0],
+  minEase: [1.3, 1.8],
+  maxEase: [2.5, 3.5],
+  lapseEasePenalty: [0.05, 0.5],
+  hardEasePenalty: [0, 0.4],
+  easyEaseBonus: [0, 0.4],
+  hardMultiplier: [1.0, 1.6],
+  easyBonus: [1.0, 1.6],
+  relearnMinutes: [1, 60],
+  hardDays: [1, 10],
+  graduatingDays: [1, 10],
+  easyDays: [2, 21],
+  maxIntervalDays: [30, 1095],
+  fuzzPercent: [0, 0.2],
+  fuzzAfterReps: [1, 6],
+};
+
 export const DEFAULT_FLASHCARD_SETTINGS: FlashcardSettings = {
   fontFamily: "system",
   fontSize: 22,
@@ -2946,9 +2967,14 @@ function sanitizeFlashcardSettings(raw: Partial<FlashcardSettings> | null | unde
   const merged = { ...DEFAULT_FLASHCARD_SETTINGS, ...(raw ?? {}) };
   const clamp = (v: number, min: number, max: number, fallback: number) =>
     typeof v === "number" && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback;
+  const scheduler = { ...DEFAULT_SCHEDULER_CONFIG, ...(raw?.scheduler ?? {}) };
+  for (const key of Object.keys(SCHEDULER_BOUNDS) as (keyof SchedulerConfig)[]) {
+    const [min, max] = SCHEDULER_BOUNDS[key];
+    scheduler[key] = clamp(scheduler[key], min, max, DEFAULT_SCHEDULER_CONFIG[key]);
+  }
   return {
     ...merged,
-    scheduler: { ...DEFAULT_SCHEDULER_CONFIG, ...(raw?.scheduler ?? {}) },
+    scheduler,
     fontSize: Math.round(clamp(merged.fontSize, FLASH_FONT_SIZE_MIN, FLASH_FONT_SIZE_MAX, DEFAULT_FLASHCARD_SETTINGS.fontSize)),
     fontWeight: [400, 500, 600, 700].includes(merged.fontWeight) ? merged.fontWeight : 500,
     lineHeight: Math.round(clamp(merged.lineHeight, FLASH_LINE_HEIGHT_MIN, FLASH_LINE_HEIGHT_MAX, DEFAULT_FLASHCARD_SETTINGS.lineHeight) * 10) / 10,

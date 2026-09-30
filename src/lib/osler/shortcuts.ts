@@ -65,6 +65,7 @@ export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = [
   action("flashcard.prev", "flashcard", "arrowleft"),
   action("flashcard.exit", "flashcard", "escape"),
   action("flashcard.restart", "flashcard", "r"),
+  action("flashcard.settings", "flashcard", ","),
   action("reader.close", "reader", "escape"),
   action("reader.notes", "reader", "n"),
   action("reader.bookmark", "reader", "mod+d"),

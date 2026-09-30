@@ -25,6 +25,7 @@ import {
   CalendarCheck,
   LayoutGrid,
   Info,
+  Sliders,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { ENGINE_META, loadContentByUid, collectPackUrls, collectLeafUids, flattenTree, findNodeByUid } from "@/lib/osler/content";
@@ -36,8 +37,9 @@ import type {
   FlashcardImage,
 } from "@/lib/osler/types";
 import { renderRichText, resolveContentAsset } from "@/lib/osler/richtext";
-import { flashcardReview } from "@/lib/osler/storage";
+import { flashcardReview, type CardFontFamily } from "@/lib/osler/storage";
 import { formatDueIn, type ReviewRating } from "@/lib/osler/srs";
+import { useFlashcardSettings } from "@/hooks/use-flashcard-settings";
 import { useContentTree } from "@/hooks/use-content-tree";
 import { useToast } from "@/hooks/use-toast";
 import { useShortcutBindings } from "@/hooks/use-shortcuts";
@@ -62,6 +64,7 @@ import { useI18n } from "./i18n-provider";
 import { dirForContent } from "@/lib/osler/i18n";
 import { ContentCacheButton } from "./content-cache-button";
 import { EmptyState, ComingSoonState, StatTile, MetricBar, ChartCard, HubSkeleton, ContentUnavailableState } from "./ui-primitives";
+import { FlashcardSettingsPanel, flashcardWidthClass } from "./flashcard-settings-panel";
 import { NavigationStack } from "./navigation-stack";
 import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
 import { useOslerRouter, routeFor } from "@/lib/osler/navigation";
@@ -586,6 +589,40 @@ function FlashcardStudioInner({
     disabled: mode === "study" || mode === "complete" || folderUidPath.length > 0,
   });
 
+  /* ── Display settings (typography, layout, review bar) ────────────── */
+  const { settings: flashSettings, update: updateFlashSettings } = useFlashcardSettings();
+  const [settingsOpen, setSettingsOpen] = React.useState(false);
+
+  // Card text is styled through one object rather than a pile of Tailwind size
+  // classes, so a font-size change re-renders the face without touching markup.
+  // `fontFamily` maps to the same CSS stack the quiz settings panel offers.
+  const cardType = React.useMemo<React.CSSProperties>(() => {
+    const family: Record<CardFontFamily, string> = {
+      system: "inherit",
+      serif: "Lora, Georgia, serif",
+      sans: "Inter, system-ui, sans-serif",
+      mono: "ui-monospace, SFMono-Regular, Menlo, monospace",
+    };
+    return {
+      fontFamily: family[flashSettings.fontFamily],
+      fontSize: `${flashSettings.fontSize}px`,
+      fontWeight: flashSettings.fontWeight,
+      lineHeight: flashSettings.lineHeight,
+      textAlign: flashSettings.textAlign,
+    };
+  }, [flashSettings.fontFamily, flashSettings.fontSize, flashSettings.fontWeight, flashSettings.lineHeight, flashSettings.textAlign]);
+
+  // `osler-prose` sets its own font-size in places, so the settings values ride
+  // on the wrapper via CSS custom properties that win on specificity.
+  const cardTypeVars = React.useMemo(
+    () =>
+      ({
+        "--card-fs": `${flashSettings.fontSize}px`,
+        "--card-lh": String(flashSettings.lineHeight),
+      }) as React.CSSProperties,
+    [flashSettings.fontSize, flashSettings.lineHeight],
+  );
+
   // Compute dashboard stats from leafContent in one pass. `new` counts cards
   // never reviewed (no record or a reset tombstone) — not `total - due`,
   // which conflates fresh cards with reviewed-but-not-due ones. Retention
@@ -876,6 +913,11 @@ function FlashcardStudioInner({
         case "flashcard.prev": e.preventDefault(); prevCard(); return;
         case "flashcard.next": e.preventDefault(); nextCard(); return;
         case "flashcard.restart": e.preventDefault(); restartDeck(); return;
+        case "flashcard.settings":
+          e.preventDefault();
+          haptic("selection");
+          setSettingsOpen((v) => !v);
+          return;
         case "flashcard.again": case "flashcard.hard": case "flashcard.good": case "flashcard.easy": {
           if (!flipped) return;
           e.preventDefault();
@@ -917,7 +959,8 @@ function FlashcardStudioInner({
             <img
               src={resolveContentAsset(img.src, "flashcard", packPath)}
               alt={img.alt ?? ""}
-              className="max-h-[42vh] min-h-24 max-w-full rounded-lg border border-border object-contain bg-muted/40"
+              className="min-h-24 max-w-full rounded-lg border border-border object-contain bg-muted/40"
+              style={{ maxHeight: `calc(42vh * ${flashSettings.imageScale})` }}
               loading="lazy"
               decoding="async"
             />
@@ -965,7 +1008,7 @@ function FlashcardStudioInner({
       const contentDir = dirForContent(cardLangById.get(card.id));
       const contentLang = cardLangById.get(card.id) ?? undefined;
       return (
-        <div className="relative w-full h-full overflow-hidden rounded-xl border border-border shadow-e3 bg-card">
+        <div className="relative w-full h-full overflow-hidden rounded-xl border border-border shadow-e3 bg-card" style={cardTypeVars}>
           <div className="absolute inset-0 flex flex-col">
             <div className="shrink-0 px-4 sm:px-6 pt-4 sm:pt-5 pb-2 border-b border-border">
               <div className="text-[11px] uppercase tracking-wider text-muted-foreground flex items-center gap-1.5">
@@ -979,7 +1022,7 @@ function FlashcardStudioInner({
                 out of reach); `m-auto` centers short cards identically while
                 letting tall ones scroll from the very top. */}
             <div className="flex-1 min-h-0 flex flex-col overflow-y-auto overscroll-contain osler-scroll" style={{ touchAction: "none" }}>
-              <div className="m-auto w-full max-w-3xl flex flex-col items-center px-4 sm:px-8 py-6">
+              <div className="m-auto w-full flex flex-col items-center px-4 sm:px-8 py-6">
               {renderImages(frontImages, packPath)}
               {/* Keyed by reveal state so the deletion morphs with a gentle
                   lift each flip; the swap itself is instant (no exit wait),
@@ -989,7 +1032,8 @@ function FlashcardStudioInner({
                 initial={{ opacity: 0, y: 8, scale: 0.99 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 transition={MOTION_TRANSITION.fast}
-                className="text-lg sm:text-2xl leading-relaxed max-w-3xl osler-prose text-center"
+                className="w-full max-w-3xl osler-prose osler-card-prose"
+                style={cardType}
                 dir={contentDir}
                 lang={contentLang}
                 dangerouslySetInnerHTML={{ __html: html }}
@@ -1003,7 +1047,8 @@ function FlashcardStudioInner({
                 >
                   {card.extra && (
                     <div
-                      className="text-sm sm:text-base leading-relaxed text-muted-foreground osler-prose text-center"
+                      className="osler-prose osler-card-prose text-muted-foreground"
+                      style={cardType}
                       dir={contentDir}
                       lang={contentLang}
                       dangerouslySetInnerHTML={{ __html: renderCardMarkdown(card.extra, packPath) }}
@@ -1025,7 +1070,7 @@ function FlashcardStudioInner({
     // empty cover then collapses upward, and the answer rises in staggered
     // underneath. All transform/opacity-only — the card box never reflows.
     return (
-      <div className="relative w-full h-full overflow-hidden rounded-xl border border-border shadow-e3">
+      <div className="relative w-full h-full overflow-hidden rounded-xl border border-border shadow-e3" style={cardTypeVars}>
         {/* Back layer — full-card answer with a small question echo at top. */}
         <div className="absolute inset-0 flex flex-col bg-card rounded-xl">
           <div className="shrink-0 px-4 sm:px-6 pt-4 sm:pt-5 pb-2 border-b border-border">
@@ -1054,13 +1099,14 @@ function FlashcardStudioInner({
                 : MOTION_TRANSITION.fast
             }
           >
-            <div className="m-auto w-full max-w-3xl flex flex-col items-center px-4 sm:px-6 py-5">
+            <div className="m-auto w-full flex flex-col items-center px-4 sm:px-6 py-5">
             <div className="text-[11px] uppercase tracking-wider text-muted-foreground mb-2 flex items-center gap-1.5">
               <Sparkles className="size-3" />
               {t("flash.answer")}
             </div>
             <motion.div
-              className="text-base sm:text-lg leading-relaxed max-w-3xl osler-prose text-center"
+              className="w-full max-w-3xl osler-prose osler-card-prose"
+              style={cardType}
               dir={dirForContent(cardLangById.get(card.id))}
               lang={cardLangById.get(card.id) ?? undefined}
               dangerouslySetInnerHTML={{ __html: renderCardMarkdown(card.back ?? "", packPath) }}
@@ -1106,7 +1152,8 @@ function FlashcardStudioInner({
             </div>
             {renderImages(frontImages, packPath)}
             <div
-              className="text-xl sm:text-2xl leading-relaxed max-w-3xl osler-prose text-center"
+              className="w-full max-w-3xl osler-prose osler-card-prose"
+              style={cardType}
               dir={dirForContent(cardLangById.get(card.id))}
               lang={cardLangById.get(card.id) ?? undefined}
               dangerouslySetInnerHTML={{ __html: renderCardMarkdown(card.front ?? "", packPath) }}
@@ -1622,6 +1669,19 @@ function FlashcardStudioInner({
             <RotateCcw className="size-3.5" />
             <span>{t("flash.restart")}</span>
           </button>
+
+          {/* Card settings — typography, layout and the repeat algorithm. Icon-only
+              below `sm` because the header row is tight on a phone; the label
+              appears once there is room. */}
+          <button
+            onClick={() => { haptic("selection"); setSettingsOpen(true); }}
+            className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground active:text-foreground transition-colors ms-1 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 osler-touch-target"
+            title={t("flash.settings.title")}
+            aria-label={t("flash.settings.title")}
+          >
+            <Sliders className="size-3.5" />
+            <span className="hidden sm:inline">{t("flash.settings.shortLabel")}</span>
+          </button>
         </header>
 
         {/* Progress bar */}
@@ -1656,7 +1716,7 @@ function FlashcardStudioInner({
             cardClassName="w-full h-full"
             renderItem={(card, idx, _interactive) => (
               <div className="w-full h-full flex items-center justify-center p-4 sm:p-6">
-                <div className="w-full max-w-4xl self-stretch">
+                <div className={cn("w-full self-stretch", flashcardWidthClass(flashSettings.cardWidth))}>
                   {renderFlashcardFace(card, idx === cardIndex ? flipped : false)}
                 </div>
               </div>
@@ -1690,6 +1750,7 @@ function FlashcardStudioInner({
               <RateButton
                 label={t("flash.session.rateAgain")}
                 minutes={ratePreview.again.dueInMinutes}
+                showInterval={flashSettings.showIntervals}
                 disabled={!flipped}
                 shortcut="1"
                 rating="again"
@@ -1700,6 +1761,7 @@ function FlashcardStudioInner({
               <RateButton
                 label={t("flash.session.rateHard")}
                 minutes={ratePreview.hard.dueInMinutes}
+                showInterval={flashSettings.showIntervals}
                 disabled={!flipped}
                 shortcut="2"
                 rating="hard"
@@ -1710,6 +1772,7 @@ function FlashcardStudioInner({
               <RateButton
                 label={t("flash.session.rateGood")}
                 minutes={ratePreview.good.dueInMinutes}
+                showInterval={flashSettings.showIntervals}
                 disabled={!flipped}
                 shortcut="3"
                 rating="good"
@@ -1720,6 +1783,7 @@ function FlashcardStudioInner({
               <RateButton
                 label={t("flash.session.rateEasy")}
                 minutes={ratePreview.easy.dueInMinutes}
+                showInterval={flashSettings.showIntervals}
                 disabled={!flipped}
                 shortcut="4"
                 rating="easy"
@@ -1731,12 +1795,19 @@ function FlashcardStudioInner({
             {/* Only the bindings that are NOT already printed on a button —
                 the rating digits live in each RateButton's own kbd chip, and
                 duplicating them here cost four labels and a line of height. */}
-            <div className="hidden sm:flex items-center justify-center gap-3 mt-1.5 text-[11px] text-muted-foreground/40">
-              <span><kbd className="px-1 py-0.5 rounded border border-border text-[11px]">←</kbd><kbd className="px-1 py-0.5 rounded border border-border text-[11px]">→</kbd> {t("flash.keyboardNav")}</span>
-              <span><kbd className="px-1 py-0.5 rounded border border-border text-[11px]">Esc</kbd> {t("flash.exit")}</span>
-            </div>
+            {flashSettings.showKeyboardHints && (
+              <div className="hidden sm:flex items-center justify-center gap-3 mt-1.5 text-[11px] text-muted-foreground/40">
+                <span><kbd className="px-1 py-0.5 rounded border border-border text-[11px]">←</kbd><kbd className="px-1 py-0.5 rounded border border-border text-[11px]">→</kbd> {t("flash.keyboardNav")}</span>
+                <span><kbd className="px-1 py-0.5 rounded border border-border text-[11px]">Esc</kbd> {t("flash.exit")}</span>
+              </div>
+            )}
           </div>
         </div>
+
+        <FlashcardSettingsPanel
+          open={settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+        />
       </div>
     );
   }
@@ -1890,6 +1961,7 @@ function FlashcardStudioInner({
 function RateButton({
   label,
   minutes,
+  showInterval,
   shortcut,
   rating,
   color,
@@ -1900,6 +1972,7 @@ function RateButton({
   label: string;
   /** Minutes until this card would come back if rated this way. */
   minutes: number;
+  showInterval?: boolean;
   shortcut: string;
   rating: ReviewRating;
   color: "red" | "orange" | "emerald" | "blue";
@@ -1930,10 +2003,16 @@ function RateButton({
       <Icon className="size-4" />
       <span className="text-xs font-semibold">{label}</span>
       {/* Computed from the same scheduler that records the review, so the
-          label can never promise a time the scheduler won't honour. */}
-      <span className="text-[11px] opacity-70 tabular-nums">
-        {t(`flash.interval.${due.unit}`, { n: due.value })}
-      </span>
+          label can never promise a time the scheduler won't honour. Hidden
+          lines are kept at their height (`invisible`, not removed) so turning
+          the setting off never resizes the bar under the user's finger. */}
+      {showInterval === false ? (
+        <span className="text-[11px] opacity-70 invisible" aria-hidden />
+      ) : (
+        <span className="text-[11px] opacity-70 tabular-nums">
+          {t(`flash.interval.${due.unit}`, { n: due.value })}
+        </span>
+      )}
       {/* Desktop only: the bar's footprint is reserved permanently now, so
           every pixel here is permanent mobile height. The same binding is
           listed in the hint strip below the grid on larger screens. */}

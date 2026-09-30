@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Settings as SettingsIcon, Sparkles, AlertTriangle, Keyboard, Languages, Download, Smartphone, FileArchive, Vibrate, ArrowLeft, ChevronRight, Info, Palette, User, Loader2, LifeBuoy, MonitorSmartphone } from "lucide-react";
+import { Settings as SettingsIcon, Sparkles, AlertTriangle, Keyboard, Languages, Download, Smartphone, FileArchive, Vibrate, ArrowLeft, ChevronRight, Info, Palette, User, Loader2, LifeBuoy, MonitorSmartphone, Layers } from "lucide-react";
 import { storage } from "@/lib/osler/storage";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { type StringKey } from "@/lib/osler/i18n";
@@ -18,7 +18,7 @@ import dynamic from "next/dynamic";
 
 /* ─── Section catalog ─────────────────────────────────────────────── */
 
-export type SettingsSection = "account" | "sessions" | "appearance" | "language" | "ai" | "shortcuts" | "downloads" | "sync" | "backup" | "native" | "support" | "about" | "danger";
+export type SettingsSection = "account" | "sessions" | "appearance" | "language" | "ai" | "flashcards" | "shortcuts" | "downloads" | "sync" | "backup" | "native" | "support" | "about" | "danger";
 
 interface SectionMeta {
   id: SettingsSection;
@@ -36,6 +36,7 @@ const SECTIONS: SectionMeta[] = [
   { id: "appearance", labelKey: "settings.theme.title", descriptionKey: "settings.section.appearance.desc", icon: Palette, keywords: "theme appearance dark light color palette custom" },
   { id: "language",  labelKey: "settings.section.language",  descriptionKey: "settings.section.language.desc",   icon: Languages,    keywords: "language arabic english rtl ui direction locale" },
   { id: "ai",        labelKey: "settings.section.ai",        descriptionKey: "settings.section.ai.desc",         icon: Sparkles,     keywords: "ai assistant gemini api key model osce voice" },
+  { id: "flashcards", labelKey: "flash.settings.title",       descriptionKey: "flash.settings.subtitle",           icon: Layers,       keywords: "flashcard card typography font size spacing algorithm sm2 scheduler interval align width study" },
   { id: "shortcuts", labelKey: "settings.section.shortcuts", descriptionKey: "settings.section.shortcuts.desc",  icon: Keyboard,     keywords: "keyboard shortcuts hotkeys bindings" },
   { id: "downloads", labelKey: "settings.section.downloads", descriptionKey: "settings.section.downloads.desc",  icon: Download,     keywords: "downloads offline cache storage service worker" },
   { id: "sync",      labelKey: "settings.section.sync",      descriptionKey: "settings.section.sync.desc",       icon: Smartphone,   keywords: "sync peer webrtc qr sync devices" },
@@ -68,6 +69,7 @@ const mkSection = (
 const ThemeSettingsSection = mkSection(() => import("@/components/osler/settings/theme-section").then((m) => ({ default: m.ThemeSettingsSection })));
 const LanguageSettingsSection = mkSection(() => import("@/components/osler/settings/language-section").then((m) => ({ default: m.LanguageSettingsSection })));
 const AiSettingsSection = mkSection(() => import("@/components/osler/settings/ai-section").then((m) => ({ default: m.AiSettingsSection })));
+const FlashcardsSettingsSection = mkSection(() => import("@/components/osler/settings/flashcards-section").then((m) => ({ default: m.FlashcardsSettingsSection })));
 const ShortcutsSettingsSection = mkSection(() => import("@/components/osler/settings/shortcuts-section").then((m) => ({ default: m.ShortcutsSettingsSection })));
 const DownloadsSettingsSection = mkSection(() => import("@/components/osler/settings/downloads-section").then((m) => ({ default: m.DownloadsSettingsSection })));
 const NativeSettingsSection = mkSection(() => import("@/components/osler/settings/backup-native-section").then((m) => ({ default: m.NativeSettingsSection })));
@@ -86,6 +88,7 @@ const SECTION_PRELOAD: Record<SettingsSection, () => void> = {
   appearance: () => ThemeSettingsSection.preloadSection(),
   language: () => LanguageSettingsSection.preloadSection(),
   ai: () => AiSettingsSection.preloadSection(),
+  flashcards: () => FlashcardsSettingsSection.preloadSection(),
   shortcuts: () => ShortcutsSettingsSection.preloadSection(),
   downloads: () => DownloadsSettingsSection.preloadSection(),
   sync: () => SyncSettingsSection.preloadSection(),
@@ -103,6 +106,7 @@ function renderSection(id: SettingsSection) {
     case "appearance": return <ThemeSettingsSection />;
     case "language":  return <LanguageSettingsSection />;
     case "ai":        return <AiSettingsSection />;
+    case "flashcards": return <FlashcardsSettingsSection />;
     case "shortcuts": return <ShortcutsSettingsSection />;
     case "downloads": return <DownloadsSettingsSection />;
     case "sync":      return <SyncSettingsSection />;

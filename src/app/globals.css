@@ -2862,6 +2862,27 @@ html.osler-ar body,
   font-weight: 550;
 }
 
+/* --- Flashcard faces: the reader's card typography must survive ---
+ * `.osler-prose` hardcodes `font-size: 0.95rem` on the wrapper and
+ * `1.05rem` on the lead paragraph, and those DESCENDANT rules outrank the
+ * inline style the card sets — so an inline `fontSize` alone would be
+ * silently ignored by every `<p>` inside a card. Re-express the whole scale
+ * against `--card-fs` (set inline on the face root by the flashcard studio)
+ * and switch every fixed size to `em`, so one user-chosen size rescales the
+ * whole face proportionally instead of each element keeping its own rem. */
+.osler-card-prose {
+  font-size: var(--card-fs, 1rem);
+  line-height: var(--card-lh, 1.6);
+}
+.osler-card-prose > p:first-of-type {
+  font-size: 1em;
+}
+.osler-card-prose h1 { font-size: 1.3em; }
+.osler-card-prose h2 { font-size: 1.15em; }
+.osler-card-prose h3 { font-size: 1.05em; }
+.osler-card-prose .pullquote { font-size: 1.25em; }
+.osler-card-prose code { font-size: 0.9em; }
+
 /* ───────────────────────────────────────────────────────────────────────
  * Visual design utilities
  *

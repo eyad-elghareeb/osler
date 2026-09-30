@@ -154,6 +154,7 @@ const VIEW_DATA_WARMERS: Record<string, () => unknown[]> = {
       import("@/components/osler/settings/theme-section"),
       import("@/components/osler/settings/language-section"),
       import("@/components/osler/settings/ai-section"),
+      import("@/components/osler/settings/flashcards-section"),
       import("@/components/osler/settings/shortcuts-section"),
       import("@/components/osler/settings/downloads-section"),
       import("@/components/osler/settings/backup-native-section"),
