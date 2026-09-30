@@ -184,11 +184,13 @@ export function HomeView({
       return content;
     } catch (error) {
       console.error(`Failed to load ${node.path}:`, error);
-      // Offline tap on an un-downloaded pack otherwise dies silently — tell
-      // the user the pack needs downloading instead of ignoring the tap.
-      if (typeof navigator !== "undefined" && !navigator.onLine) {
-        toast({ title: t("qbank.home.offlinePackTitle"), description: t("qbank.home.offlinePackBody") });
-      }
+      // A failed pack load used to be silent, and the only hint — a "download
+      // this pack" toast — was gated on `navigator.onLine`. That boolean
+      // reports false on iPadOS after sleep and network switches, so the user
+      // either saw a download prompt for a pack that is merely unreachable, or
+      // nothing at all when a genuine offline tap happened online. Report the
+      // failure either way and let the copy stay honest: one title, one body.
+      toast({ title: t("qbank.home.offlinePackTitle"), description: t("qbank.home.offlinePackBody") });
       return null;
     }
   }, [t, toast]);

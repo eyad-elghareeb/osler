@@ -352,9 +352,13 @@ const runtimeCaching: RuntimeCaching[] = [
 
       const cached = bypassCache ? undefined : await matchCached();
       if (cached) {
-        // Trust the hit but refresh behind it; skip the wait entirely when
-        // the OS reports offline (the revalidate would fail anyway).
-        if (self.navigator.onLine !== false) revalidate(request);
+        // Trust the hit but always refresh behind it. Gating this on
+        // `navigator.onLine` looks like a free optimisation — skip a doomed
+        // fetch — but that boolean reports false on iPadOS after sleep and
+        // network switches, so a device that is actually online would pin the
+        // cached shell and never pick up a new deploy until the tab restarted.
+        // A failed background fetch costs nothing; the rethrow is swallowed.
+        revalidate(request);
         return cached;
       }
       // `bypassCache` falls through here on purpose: the network gets first
