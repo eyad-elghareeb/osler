@@ -91,10 +91,19 @@ html[lang="ar"] #osler-boot-gate [lang="ar"]{display:inline}
 
 /**
  * Arms the boot gate. Runs before any bundle, so it works precisely when the
- * bundle does not: no timer here ever fires once the app has booted, and the
- * provider removes the node on mount.
+ * bundle does not: no timer here ever fires once the route has marked itself
+ * ready, and `<RouteReady />` removes the node on mount.
+ *
+ * The gate node is created with raw DOM APIs, NEVER as React JSX. It used to
+ * be a `<div>` rendered by this layout — and `<RouteReady />` removed it with
+ * `getElementById().remove()`. Deleting a React-managed node behind React's
+ * back corrupts the fiber tree: the very next navigation commit then throws
+ * `insertBefore`/`removeChild` "not a child of this node" errors and the new
+ * route renders empty, while a full reload (fresh tree) works fine. That was
+ * the "every navigation shows an error, reload fixes it" report. A node React
+ * never rendered is invisible to the reconciler, so native removal is safe.
  */
-const BOOT_GATE_SCRIPT = `(function(){var t=${BOOT_GATE_MS};function ready(){return window.__OSLER_ROUTE_READY__===true}function gate(){try{if(ready())return;var el=document.getElementById("osler-boot-gate");if(el)el.removeAttribute("hidden")}catch(e){}}document.addEventListener("DOMContentLoaded",function(){var b=document.getElementById("osler-boot-gate-retry");if(b)b.addEventListener("click",function(){location.reload()})});setTimeout(gate,t);window.addEventListener("load",function(){setTimeout(gate,t)});document.addEventListener("visibilitychange",function(){if(document.visibilityState==="visible")setTimeout(gate,1500)});window.addEventListener("online",function(){setTimeout(gate,1500)})})();`;
+const BOOT_GATE_SCRIPT = `(function(){var t=${BOOT_GATE_MS};var HTML='<div class="osler-boot-gate__card"><p class="osler-boot-gate__title"><span lang="en">Still loading…</span><span lang="ar">\\u0644\\u0627 \\u064a\\u0632\\u0627\\u0644 \\u0627\\u0644\\u062a\\u062d\\u0645\\u064a\\u0644 \\u062c\\u0627\\u0631\\u064a\\u064b\\u0627\\u2026</span></p><p class="osler-boot-gate__body"><span lang="en">This page is taking longer than usual. It may need a connection to finish loading.</span><span lang="ar">\\u062a\\u0633\\u062a\\u063a\\u0631\\u0642 \\u0647\\u0630\\u0647 \\u0627\\u0644\\u0635\\u0641\\u062d\\u0629 \\u0648\\u0642\\u062a\\u064b\\u0627 \\u0623\\u0637\\u0648\\u0644 \\u0645\\u0646 \\u0627\\u0644\\u0645\\u0639\\u062a\\u0627\\u062f. \\u0642\\u062f \\u062a\\u062d\\u062a\\u0627\\u062c \\u0625\\u0644\\u0649 \\u0627\\u062a\\u0635\\u0627\\u0644 \\u0644\\u0625\\u0643\\u0645\\u0627\\u0644 \\u0627\\u0644\\u062a\\u062d\\u0645\\u064a\\u0644.</span></p><button type="button" class="osler-boot-gate__btn" data-retry="1"><span lang="en">Reload</span><span lang="ar">\\u0625\\u0639\\u0627\\u062f\\u0629 \\u0627\\u0644\\u062a\\u062d\\u0645\\u064a\\u0644</span></button></div>';function ready(){return window.__OSLER_ROUTE_READY__===true}function ensure(){try{if(ready())return null;var el=document.getElementById("osler-boot-gate");if(!el){el=document.createElement("div");el.id="osler-boot-gate";el.setAttribute("hidden","");el.innerHTML=HTML;var b=el.querySelector("[data-retry]");if(b)b.addEventListener("click",function(){location.reload()});(document.body||document.documentElement).appendChild(el)}return el}catch(e){return null}}function gate(){var el=ensure();if(el){try{el.removeAttribute("hidden")}catch(e){}}}document.addEventListener("DOMContentLoaded",ensure);setTimeout(gate,t);window.addEventListener("load",function(){setTimeout(gate,t)});document.addEventListener("visibilitychange",function(){if(document.visibilityState==="visible")setTimeout(gate,1500)});window.addEventListener("online",function(){setTimeout(gate,1500)})})();`;
 
 /**
  * Absolute base for og:image / twitter:image / og:url resolution. Next
@@ -232,11 +241,11 @@ export default function RootLayout({
          * boundary is part of the bundle that failed. This is the iPad-class
          * report verbatim: the dashboard works, another route is empty.
          *
-         * The gate is static markup plus an inline timer, independent of any
-         * bundle, and it waits on `__OSLER_ROUTE_READY__` — set by
-         * `<RouteReady />` inside the route page, NOT by the root provider,
-         * which hydrates happily while the route's own chunk is the thing that
-         * failed. Styled with semantic tokens inline (not globals.css) so it is
+         * The gate node is created by the inline script below with raw DOM
+         * APIs — never as JSX. A previous version rendered the node in this
+         * layout and removed it natively on boot, which corrupted the fiber
+         * tree and broke every later navigation commit (see BOOT_GATE_SCRIPT).
+         * Styled with semantic tokens inline (not globals.css) so it is
          * legible even when the stylesheet is one of the files that broke.
          *
          * Copy is shipped in both languages and selected by <html lang>, which
@@ -248,26 +257,6 @@ export default function RootLayout({
       <body
         className={`${geistSans.variable} ${geistMono.variable} ${newsreader.variable} ${playfair.variable} ${jetbrainsMono.variable} ${cairo.variable} antialiased bg-background text-foreground`}
       >
-        <div id="osler-boot-gate" hidden>
-          <div className="osler-boot-gate__card">
-            <p className="osler-boot-gate__title">
-              <span lang="en">Still loading…</span>
-              <span lang="ar">لا يزال التحميل جاريًا…</span>
-            </p>
-            <p className="osler-boot-gate__body">
-              <span lang="en">
-                This page is taking longer than usual. It may need a connection to finish loading.
-              </span>
-              <span lang="ar">
-                تستغرق هذه الصفحة وقتًا أطول من المعتاد. قد تحتاج إلى اتصال لإكمال التحميل.
-              </span>
-            </p>
-            <button type="button" id="osler-boot-gate-retry" className="osler-boot-gate__btn">
-              <span lang="en">Reload</span>
-              <span lang="ar">إعادة التحميل</span>
-            </button>
-          </div>
-        </div>
         <SerwistProvider>
           <OslerThemeProvider>
             <OslerI18nProvider>
