@@ -31,15 +31,22 @@ declare const __OSLER_SW_BUILD_ID__: string;
 // automatically populated caches are bounded to avoid exhausting storage on
 // lower-end Android devices, where quota eviction can terminate the PWA.
 //
-// Generation suffixes (v3/v2): bumped 2026-09 after the bundled-content
-// removal — earlier generations may hold manifests/bodies for packs that no
-// longer exist anywhere, which surfaced as phantom hub entries whose bodies
-// 404 ("could not be loaded"). CONTENT_CACHE keeps v1 so explicit downloads
-// survive the rotation.
+// Generation suffixes (v4/v3): bumped again 2026-10 for the WebKit
+// cache-encoding fix — every entry written by earlier workers can carry a
+// stale `content-encoding` header over a decoded body (WebKit stores those
+// headers verbatim, and its loader then re-decodes the body into garbage
+// when the entry is served: the Safari "Videos page never appears" blank
+// route). Read-side sanitising already heals old entries, but the rotation
+// also reclaims the space of a poisoned generation wholesale. The v3/v2
+// bump (2026-09) was the bundled-content removal — earlier generations may
+// hold manifests/bodies for packs that no longer exist anywhere, which
+// surfaced as phantom hub entries whose bodies 404 ("could not be
+// loaded"). CONTENT_CACHE keeps v1 so explicit downloads survive both
+// rotations and are healed on read instead of being deleted.
 const CONTENT_CACHE = "osler-content-v1";
-const CONTENT_RUNTIME_CACHE = "osler-content-runtime-v2";
-const STATIC_CACHE = "osler-static-v3";
-const IMAGE_CACHE = "osler-images-v3";
+const CONTENT_RUNTIME_CACHE = "osler-content-runtime-v3";
+const STATIC_CACHE = "osler-static-v4";
+const IMAGE_CACHE = "osler-images-v4";
 // Route shells + RSC payloads keyed by NORMALIZED urls (trailing-slash
 // canonical — /learn and /learn/ share one key). The cache name carries the
 // SW build id so each deploy gets a fresh generation: stale shells from a
@@ -55,13 +62,21 @@ const REGISTRY_CACHE = "osler-registry-v1";
 const PACK_REGISTRY_KEY = "/__osler/pack-registry";
 
 // Cache names from retired generations. Deleted one-shot on activate (below)
-// so stale generations can't serve phantom content after an update.
+// so stale generations can't serve phantom content after an update. The
+// v3 static/images and v2 content-runtime generations carry the WebKit
+// `content-encoding` poison described above and are retired with this
+// update; the v1 content cache (explicit downloads) is deliberately NOT
+// listed — entries are healed by read-side sanitising without forcing users
+// to re-download tens of megabytes of packs.
 const LEGACY_CACHES = [
   "osler-content-runtime-v1",
+  "osler-content-runtime-v2",
   "osler-static-v1",
   "osler-static-v2",
+  "osler-static-v3",
   "osler-images-v1",
   "osler-images-v2",
+  "osler-images-v3",
   "osler-pages-v1",
   "osler-pages-v2",
 ];
@@ -83,19 +98,82 @@ const APP_SHELL_ROUTES = [
 ];
 
 const DAY_SECONDS = 24 * 60 * 60;
-const cacheableResponse = {
+
+/* ── WebKit wire-encoding sanitiser ────────────────────────────────────
+ *
+ * The Cache API always stores response bodies DECODED. Chromium strips the
+ * wire-encoding headers (`content-encoding` / `content-length`) when storing,
+ * so a cached, brotli-compressed /_next/static chunk reads back clean. WebKit
+ * (Safari / iPadOS / iOS) stores AND serves those headers verbatim: the
+ * cached chunk comes back with `content-encoding: br` over an
+ * already-decoded body, and WebKit's resource loader tries to decode the
+ * body a SECOND time. The load then corrupts, fails, or hangs without firing
+ * an error event — which surfaces as a route whose code never finishes
+ * booting: a blank content area under a live app shell (the Safari "Videos
+ * page never appears" report — the Videos hub is the only student route
+ * whose studio and stylesheet arrive as on-demand chunks through this
+ * worker, so its chunks are the ones a warm cache serves).
+ *
+ * Every response is therefore rebuilt WITHOUT those headers on WRITE (so
+ * nothing new is poisoned) and on READ (so entries stored by earlier builds
+ * heal without evicting downloaded packs). The body stream passes through
+ * untouched — no buffering, works for multi-MB pack files. This is the same
+ * reason `cleanResponse` below drops them when rebuilding a redirected
+ * response; the helpers here generalise it to every cached byte.
+ */
+
+/** Rebuild a response without stale wire-encoding headers. Body streams
+ *  through; a no-op for responses that never carried them. */
+function sanitizeWireResponse(res: Response): Response {
+  // No wire headers to strip (also covers opaque responses, whose headers
+  // are filtered to empty), or a status whose constructor forbids a body —
+  // nothing to sanitise, hand the response back untouched.
+  if (!res.headers.has("content-encoding") && !res.headers.has("content-length")) return res;
+  if (res.status === 0 || res.status === 204 || res.status === 205 || res.status === 304) return res;
+  const headers = new Headers(res.headers);
+  headers.delete("content-encoding");
+  headers.delete("content-length");
+  const body: BodyInit | null = res.body ?? null;
+  return new Response(body, { status: res.status, statusText: res.statusText, headers });
+}
+
+/** Serwist plugin pair: strip wire-encoding headers on both the write path
+ *  (`cacheWillUpdate` — what gets stored) and the read path
+ *  (`cachedResponseWillBeUsed` — what gets served), after the caller's own
+ *  cacheability rule has run. Strategies compose plugins, so this pairs with
+ *  the status filters below rather than replacing them. */
+function withWireSanitizer<T extends object>(plugin: T): T & {
+  cacheWillUpdate: (args: { response?: Response }) => Promise<Response | null>;
+  cachedResponseWillBeUsed: (args: { cachedResponse?: Response }) => Promise<Response | undefined>;
+} {
+  return {
+    ...plugin,
+    async cacheWillUpdate(args: { response?: Response }) {
+      // Respect the wrapped plugin's verdict (it may reject or replace the
+      // response), then strip the stale headers from whatever it kept.
+      const inner = (plugin as { cacheWillUpdate?: (a: { response?: Response }) => Promise<Response | null> }).cacheWillUpdate;
+      const kept = inner ? await inner(args) : (args.response ?? null);
+      return kept ? sanitizeWireResponse(kept) : null;
+    },
+    async cachedResponseWillBeUsed(args: { cachedResponse?: Response }) {
+      return args.cachedResponse ? sanitizeWireResponse(args.cachedResponse) : undefined;
+    },
+  };
+}
+
+const cacheableResponse = withWireSanitizer({
   cacheWillUpdate: async ({ response }: { response?: Response }) =>
     response?.status === 200 ? response : null,
-};
+});
 // Thumbnails load via <img> (no-cors), so cross-origin posters arrive as
 // opaque responses with status 0 — the strict rule above would never cache
 // them and every visit would refetch every tile. Accept opaque here so
 // repeat visits paint from cache; a cached opaque 404 still fires the img
 // onError path, so VideoThumb's fallback chain keeps working.
-const cacheableImageResponse = {
+const cacheableImageResponse = withWireSanitizer({
   cacheWillUpdate: async ({ response }: { response?: Response }) =>
     response?.status === 200 || response?.status === 0 ? response : null,
-};
+});
 
 // Shared by both content fallbacks below: one registry, one 180-entry /
 // 14-day bound for the runtime content cache.
@@ -141,7 +219,7 @@ const CONTENT_TIMEOUT_MS = 30000;
  * drops the `redirected` flag while keeping body, status and headers.
  */
 async function cleanResponse(res: Response): Promise<Response> {
-  if (!res.redirected) return res;
+  if (!res.redirected) return sanitizeWireResponse(res);
   const headers = new Headers(res.headers);
   // The body is already decoded by fetch(); stale encoding/length headers
   // would make WebKit mis-decode the rebuilt response.
@@ -534,7 +612,10 @@ const runtimeCaching: RuntimeCaching[] = [
       // student study replaced medical content believing it fresh. On a miss
       // the versioned/unversioned runtime handler below fetches (online) or
       // the offline/catch fallbacks serve the best cached copy instead.
-      if (explicit) return explicit;
+      // Sanitised on the way out: entries written by earlier workers may
+      // carry stale `content-encoding` headers that WebKit re-applies to the
+      // already-decoded body (see the wire-encoding sanitiser above).
+      if (explicit) return sanitizeWireResponse(explicit);
 
       // Fast path for IMMUTABLE, version-stamped URLs: an exact hit is the
       // exact body the request asked for, so serving it without a network
@@ -546,7 +627,7 @@ const runtimeCaching: RuntimeCaching[] = [
       if (url.searchParams.has("v")) {
         for (const cache of [contentCache, runtimeCache]) {
           const hit = await cache.match(request);
-          if (hit) return hit;
+          if (hit) return sanitizeWireResponse(hit);
         }
       }
 
@@ -557,7 +638,7 @@ const runtimeCaching: RuntimeCaching[] = [
         // Offline with a moved ?v= stamp or network error: serve cached copy
         for (const cache of [contentCache, runtimeCache]) {
           const hit = await cache.match(request, { ignoreSearch: true, ignoreVary: true });
-          if (hit) return hit;
+          if (hit) return sanitizeWireResponse(hit);
         }
         throw err;
       }
@@ -625,8 +706,9 @@ self.addEventListener("activate", (event: ExtendableEvent) => {
       try {
         // Best-effort: cache the offline document in the new generation so
         // the very first offline navigation has a fallback even if the page
-        // warmer never ran.
-        const res = await fetch(OFFLINE_URL).catch(() => null);
+        // warmer never ran. Sanitised for the same wire-encoding reason as
+        // every other cached byte (see the sanitiser block above).
+        const res = await fetch(OFFLINE_URL).then(cleanResponse).catch(() => null);
         if (res && res.ok) {
           // Static cache only: the fetch handler's shellKey() would turn
           // /offline.html into /offline.html/ and never match it.
