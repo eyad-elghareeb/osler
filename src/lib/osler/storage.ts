@@ -13,6 +13,7 @@ import {
   schedule,
   type ReviewRating,
   type ScheduleOutcome,
+  type SchedulerConfig,
 } from "./srs";
 
 const DB_NAME = "osler-db-v1";
@@ -2145,11 +2146,8 @@ export const flashcardReview = {
     // exists: the rate buttons label themselves from `previewIntervals`, which
     // calls the same `schedule()`. Legacy records carry no `reps`/`lapses`, so
     // `normalizeState` infers them rather than re-graduating every mature card.
-    const outcome = schedule(
-      normalizeState(prev, DEFAULT_SCHEDULER_CONFIG),
-      rating,
-      DEFAULT_SCHEDULER_CONFIG,
-    );
+    const config = flashcardSchedulerConfig();
+    const outcome = schedule(normalizeState(prev, config), rating, config);
 
     const record: FlashcardReviewRecord = {
       ease: outcome.ease,
@@ -2181,7 +2179,7 @@ export const flashcardReview = {
   ): Record<ReviewRating, ScheduleOutcome> {
     return previewIntervals(
       flashcardReview.getAll()[flashcardKey(deckUid, cardId)],
-      DEFAULT_SCHEDULER_CONFIG,
+      flashcardSchedulerConfig(),
     );
   },
 
@@ -2877,6 +2875,157 @@ export const quizSettings = {
     return () => {
       quizSettingsSubscribers.delete(cb);
       window.removeEventListener(QUIZ_SETTINGS_EVENT, handler);
+    };
+  },
+};
+
+/* ── Flashcard Settings (card typography + scheduler) ─────────────────── */
+
+/**
+ * Card text alignment is LOGICAL, not physical. QBank's `QuestionAlign` is
+ * `left | center | right`, which means an Arabic card set to "left" renders
+ * flush against the wrong edge. `start` follows the content's own `dir`, so a
+ * card never needs to know which language the reader picked.
+ */
+export type CardTextAlign = "start" | "center" | "justify";
+export type CardWidth = "narrow" | "medium" | "wide";
+export type CardFontFamily = "system" | "serif" | "sans" | "mono";
+
+export interface FlashcardSettings {
+  /* Typography */
+  fontFamily: CardFontFamily;
+  fontSize: number;
+  fontWeight: number; // 400 | 500 | 600 | 700
+  lineHeight: number;
+  textAlign: CardTextAlign;
+  /* Layout */
+  cardWidth: CardWidth;
+  imageScale: number;
+  /* Behaviour */
+  showIntervals: boolean;
+  showKeyboardHints: boolean;
+  /** Spaced-repetition parameters. See `@/lib/osler/srs`. */
+  scheduler: SchedulerConfig;
+}
+
+export const FLASH_FONT_SIZE_MIN = 14;
+export const FLASH_FONT_SIZE_MAX = 34;
+export const FLASH_LINE_HEIGHT_MIN = 1.2;
+export const FLASH_LINE_HEIGHT_MAX = 2.4;
+export const FLASH_IMAGE_SCALE_MIN = 0.7;
+export const FLASH_IMAGE_SCALE_MAX = 1.4;
+
+export const DEFAULT_FLASHCARD_SETTINGS: FlashcardSettings = {
+  fontFamily: "system",
+  fontSize: 22,
+  fontWeight: 500,
+  lineHeight: 1.6,
+  textAlign: "center",
+  cardWidth: "wide",
+  imageScale: 1,
+  showIntervals: true,
+  showKeyboardHints: true,
+  scheduler: { ...DEFAULT_SCHEDULER_CONFIG },
+};
+
+const FLASHCARD_SETTINGS_KEY = "flashcard-settings-v1";
+const FLASHCARD_SETTINGS_EVENT = "osler-flashcard-settings-changed";
+const flashcardSettingsSubscribers = new Set<() => void>();
+
+let cachedFlashcardSettings: FlashcardSettings | null = null;
+let flashcardSettingsHydrated = false;
+
+/**
+ * Clamp every field back into range and re-merge the nested scheduler against
+ * its defaults. A settings object read from IndexedDB can predate a field, or
+ * carry a value an older UI wrote, and a bad clamp here would otherwise reach
+ * `schedule()` — a `fontSize: 0` is invisible but a `fuzzPercent: 40` is a
+ * scheduling bug.
+ */
+function sanitizeFlashcardSettings(raw: Partial<FlashcardSettings> | null | undefined): FlashcardSettings {
+  const merged = { ...DEFAULT_FLASHCARD_SETTINGS, ...(raw ?? {}) };
+  const clamp = (v: number, min: number, max: number, fallback: number) =>
+    typeof v === "number" && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback;
+  return {
+    ...merged,
+    scheduler: { ...DEFAULT_SCHEDULER_CONFIG, ...(raw?.scheduler ?? {}) },
+    fontSize: Math.round(clamp(merged.fontSize, FLASH_FONT_SIZE_MIN, FLASH_FONT_SIZE_MAX, DEFAULT_FLASHCARD_SETTINGS.fontSize)),
+    fontWeight: [400, 500, 600, 700].includes(merged.fontWeight) ? merged.fontWeight : 500,
+    lineHeight: Math.round(clamp(merged.lineHeight, FLASH_LINE_HEIGHT_MIN, FLASH_LINE_HEIGHT_MAX, DEFAULT_FLASHCARD_SETTINGS.lineHeight) * 10) / 10,
+    imageScale: Math.round(clamp(merged.imageScale, FLASH_IMAGE_SCALE_MIN, FLASH_IMAGE_SCALE_MAX, 1) * 100) / 100,
+    showIntervals: merged.showIntervals !== false,
+    showKeyboardHints: merged.showKeyboardHints !== false,
+  };
+}
+
+async function hydrateFlashcardSettings(): Promise<void> {
+  if (flashcardSettingsHydrated) return;
+  flashcardSettingsHydrated = true;
+  try {
+    cachedFlashcardSettings = sanitizeFlashcardSettings(
+      await idbGet<Partial<FlashcardSettings>>("settings", FLASHCARD_SETTINGS_KEY),
+    );
+  } catch (e) {
+    console.warn("Failed to hydrate flashcard settings:", e);
+    cachedFlashcardSettings = { ...DEFAULT_FLASHCARD_SETTINGS };
+  }
+}
+
+if (typeof window !== "undefined") {
+  hydrateFlashcardSettings().catch(console.warn);
+}
+
+/** The scheduler parameters a review should use right now. Read synchronously by
+ *  `recordReview`, so it must never await. */
+export function flashcardSchedulerConfig(): SchedulerConfig {
+  return (cachedFlashcardSettings ?? DEFAULT_FLASHCARD_SETTINGS).scheduler;
+}
+
+export const flashcardSettings = {
+  getSync(): FlashcardSettings {
+    return cachedFlashcardSettings
+      ? { ...cachedFlashcardSettings, scheduler: { ...cachedFlashcardSettings.scheduler } }
+      : { ...DEFAULT_FLASHCARD_SETTINGS, scheduler: { ...DEFAULT_SCHEDULER_CONFIG } };
+  },
+
+  async get(): Promise<FlashcardSettings> {
+    await hydrateFlashcardSettings();
+    return flashcardSettings.getSync();
+  },
+
+  async save(patch: Partial<FlashcardSettings>): Promise<FlashcardSettings> {
+    await hydrateFlashcardSettings();
+    // Nested merge: patching typography must not silently reset the scheduler.
+    const next = sanitizeFlashcardSettings({
+      ...flashcardSettings.getSync(),
+      ...patch,
+      scheduler: { ...flashcardSettings.getSync().scheduler, ...(patch.scheduler ?? {}) },
+    });
+    cachedFlashcardSettings = next;
+    setCached("settings", FLASHCARD_SETTINGS_KEY, next);
+    await idbPut("settings", FLASHCARD_SETTINGS_KEY, next);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent(FLASHCARD_SETTINGS_EVENT));
+      window.dispatchEvent(new CustomEvent("osler-settings-changed"));
+      flashcardSettingsSubscribers.forEach((cb) => {
+        try { cb(); } catch (e) { console.warn(e); }
+      });
+    }
+    return next;
+  },
+
+  async reset(): Promise<FlashcardSettings> {
+    return flashcardSettings.save({ ...DEFAULT_FLASHCARD_SETTINGS, scheduler: { ...DEFAULT_SCHEDULER_CONFIG } });
+  },
+
+  subscribe(cb: () => void): () => void {
+    if (typeof window === "undefined") return () => {};
+    flashcardSettingsSubscribers.add(cb);
+    const handler = () => cb();
+    window.addEventListener(FLASHCARD_SETTINGS_EVENT, handler);
+    return () => {
+      flashcardSettingsSubscribers.delete(cb);
+      window.removeEventListener(FLASHCARD_SETTINGS_EVENT, handler);
     };
   },
 };

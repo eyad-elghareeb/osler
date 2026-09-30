@@ -31,24 +31,17 @@ import {
   useResizableSidebar,
   SidebarResizeHandle,
 } from "@/hooks/use-resizable-sidebar";
+import {
+  SettingsSection as Section,
+  SettingsField as Field,
+  SettingsStepper as Stepper,
+  TypographyControls,
+  TypographyIcon as TypeIcon,
+} from "./settings-controls";
 import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
 import type {
-  QuizSettings,
   QuestionAlign,
 } from "@/lib/osler/storage";
-
-interface FontFamilyOption {
-  id: QuizSettings["fontFamily"];
-  sample: string;
-  cssFamily: string;
-}
-
-const FONT_FAMILY_OPTIONS: FontFamilyOption[] = [
-  { id: "system", sample: "Aa", cssFamily: "inherit" },
-  { id: "serif", sample: "Aa", cssFamily: "Lora, Georgia, serif" },
-  { id: "sans", sample: "Aa", cssFamily: "Inter, system-ui, sans-serif" },
-  { id: "mono", sample: "Aa", cssFamily: "ui-monospace, SFMono-Regular, Menlo, monospace" },
-];
 
 const FONT_SIZE_MIN = 12;
 const FONT_SIZE_MAX = 24;
@@ -57,13 +50,6 @@ const FONT_SIZE_STEP = 1;
 const LINE_HEIGHT_MIN = 1.2;
 const LINE_HEIGHT_MAX = 2.5;
 const LINE_HEIGHT_STEP = 0.1;
-
-const FONT_WEIGHT_OPTIONS: Array<{ id: number; key: string }> = [
-  { id: 400, key: "qbank.settings.weight.400" },
-  { id: 500, key: "qbank.settings.weight.500" },
-  { id: 600, key: "qbank.settings.weight.600" },
-  { id: 700, key: "qbank.settings.weight.700" },
-];
 
 const ALIGN_OPTIONS: Array<{
   id: QuestionAlign;
@@ -117,18 +103,6 @@ export function QuizSettingsPanel({
       : "bg-card text-foreground border-border";
 
   const isSplitMode = settings.explanationMode === "split";
-
-  // Font size +/- handlers
-  const decFontSize = () =>
-    update({ fontSize: Math.max(FONT_SIZE_MIN, settings.fontSize - FONT_SIZE_STEP) });
-  const incFontSize = () =>
-    update({ fontSize: Math.min(FONT_SIZE_MAX, settings.fontSize + FONT_SIZE_STEP) });
-
-  // Line height +/- handlers (rounded to 1 decimal)
-  const decLineHeight = () =>
-    update({ lineHeight: Math.round(Math.max(LINE_HEIGHT_MIN, settings.lineHeight - LINE_HEIGHT_STEP) * 10) / 10 });
-  const incLineHeight = () =>
-    update({ lineHeight: Math.round(Math.min(LINE_HEIGHT_MAX, settings.lineHeight + LINE_HEIGHT_STEP) * 10) / 10 });
 
   const content = (
     <div className="flex flex-col h-full bg-card text-foreground">
@@ -216,82 +190,44 @@ export function QuizSettingsPanel({
         {/* Typography */}
         <div data-walkthrough="quiz-settings-typography">
           <Section
-            icon={Zap}
+            icon={TypeIcon}
             title={t("qbank.settings.section.typography")}
             description={t("qbank.settings.section.typography.desc")}
           >
-            {/* Font family */}
-            <Field label={t("qbank.settings.fontFamily")}>
-              <div className="grid grid-cols-4 gap-2">
-                {FONT_FAMILY_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.id}
-                    onClick={() => update({ fontFamily: opt.id })}
-                    className={cn(
-                      "flex flex-col items-center gap-1 px-2 py-2.5 rounded-lg border transition-all",
-                      settings.fontFamily === opt.id
-                        ? "border-primary bg-primary/5"
-                        : "border-border hover:border-primary/40"
-                    )}
-                  >
-                    <span
-                      className="text-lg leading-none"
-                      style={{ fontFamily: opt.cssFamily }}
-                    >
-                      {opt.sample}
-                    </span>
-                    <span className="text-[11px] text-muted-foreground">
-                      {t(`qbank.settings.fontFamily.${opt.id}`)}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            </Field>
-
-            {/* Font size — compact +/- stepper */}
-            <Field label={t("qbank.settings.fontSize")} hint={`${settings.fontSize}px`}>
-              <Stepper
-                value={settings.fontSize}
-                min={FONT_SIZE_MIN}
-                max={FONT_SIZE_MAX}
-                onDec={decFontSize}
-                onInc={incFontSize}
-              />
-            </Field>
-
-            {/* Font weight */}
-            <Field label={t("qbank.settings.fontWeight")}>
-              <div className="grid grid-cols-4 gap-2">
-                {FONT_WEIGHT_OPTIONS.map((w) => (
-                  <button
-                    key={w.id}
-                    onClick={() => update({ fontWeight: w.id })}
-                    style={{ fontWeight: w.id }}
-                    className={cn(
-                      "px-2 py-2 rounded-lg border text-xs transition-all",
-                      settings.fontWeight === w.id
-                        ? "border-primary bg-primary/5"
-                        : "border-border hover:border-primary/40"
-                    )}
-                  >
-                    {t(w.key as StringKey)}
-                  </button>
-                ))}
-              </div>
-            </Field>
-
-            {/* Line height — compact +/- stepper */}
-            <Field label={t("qbank.settings.lineHeight")} hint={settings.lineHeight.toFixed(1)}>
-              <Stepper
-                value={settings.lineHeight}
-                min={LINE_HEIGHT_MIN}
-                max={LINE_HEIGHT_MAX}
-                step={LINE_HEIGHT_STEP}
-                format={(v) => v.toFixed(1)}
-                onDec={decLineHeight}
-                onInc={incLineHeight}
-              />
-            </Field>
+            <TypographyControls
+              fontFamily={settings.fontFamily}
+              fontSize={settings.fontSize}
+              fontWeight={settings.fontWeight}
+              lineHeight={settings.lineHeight}
+              fontSizeMin={FONT_SIZE_MIN}
+              fontSizeMax={FONT_SIZE_MAX}
+              fontSizeStep={FONT_SIZE_STEP}
+              lineHeightMin={LINE_HEIGHT_MIN}
+              lineHeightMax={LINE_HEIGHT_MAX}
+              lineHeightStep={LINE_HEIGHT_STEP}
+              labels={{
+                fontFamily: t("qbank.settings.fontFamily"),
+                family: {
+                  system: t("qbank.settings.fontFamily.system"),
+                  serif: t("qbank.settings.fontFamily.serif"),
+                  sans: t("qbank.settings.fontFamily.sans"),
+                  mono: t("qbank.settings.fontFamily.mono"),
+                },
+                fontSize: t("qbank.settings.fontSize"),
+                fontWeight: t("qbank.settings.fontWeight"),
+                weight: {
+                  400: t("qbank.settings.weight.400"),
+                  500: t("qbank.settings.weight.500"),
+                  600: t("qbank.settings.weight.600"),
+                  700: t("qbank.settings.weight.700"),
+                },
+                lineHeight: t("qbank.settings.lineHeight"),
+              }}
+              onFontFamily={(v) => update({ fontFamily: v })}
+              onFontSize={(v) => update({ fontSize: v })}
+              onFontWeight={(v) => update({ fontWeight: v })}
+              onLineHeight={(v) => update({ lineHeight: v })}
+            />
 
             {/* Apply to choices */}
             <Field
@@ -489,131 +425,6 @@ export function QuizSettingsPanel({
   );
 }
 
-/* ── Sub-components ────────────────────────────────────────────────── */
-
-function Section({
-  icon: Icon,
-  title,
-  description,
-  children,
-}: {
-  icon: React.ComponentType<{ className?: string }>;
-  title: string;
-  description?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <section className="space-y-3">
-      <div className="flex items-start gap-2.5">
-        <div className="mt-0.5 size-6 rounded-md bg-primary/10 text-primary flex items-center justify-center shrink-0">
-          <Icon className="size-3.5" />
-        </div>
-        <div className="min-w-0">
-          <h4 className="text-sm font-semibold">{title}</h4>
-          {description && (
-            <p className="text-[11px] text-muted-foreground leading-relaxed mt-0.5">
-              {description}
-            </p>
-          )}
-        </div>
-      </div>
-      <div className="space-y-3 ms-8">{children}</div>
-    </section>
-  );
-}
-
-function Field({
-  label,
-  description,
-  hint,
-  row,
-  children,
-}: {
-  label: string;
-  description?: string;
-  hint?: string;
-  row?: boolean;
-  children: React.ReactNode;
-}) {
-  if (row) {
-    return (
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex-1 min-w-0 space-y-1">
-          <label className="text-[11px] font-semibold text-foreground block">{label}</label>
-          {description && (
-            <p className="text-[11px] text-muted-foreground leading-relaxed">
-              {description}
-            </p>
-          )}
-        </div>
-        <div className="shrink-0 pt-0.5">{children}</div>
-      </div>
-    );
-  }
-  return (
-    <div className="space-y-1.5">
-      <div className="flex items-center justify-between gap-2">
-        <label className="text-[11px] font-semibold text-foreground">{label}</label>
-        {hint && (
-          <span className="text-[11px] font-mono tabular-nums text-muted-foreground">
-            {hint}
-          </span>
-        )}
-      </div>
-      {description && (
-        <p className="text-[11px] text-muted-foreground leading-relaxed -mt-0.5">
-          {description}
-        </p>
-      )}
-      <div>{children}</div>
-    </div>
-  );
-}
-
-/** Compact +/- stepper for numeric values (font size, line height, etc.). */
-function Stepper({
-  value,
-  min,
-  max,
-  step = 1,
-  format,
-  onDec,
-  onInc,
-}: {
-  value: number;
-  min: number;
-  max: number;
-  step?: number;
-  format?: (v: number) => string;
-  onDec: () => void;
-  onInc: () => void;
-}) {
-  const { t } = useI18n();
-  const display = format ? format(value) : String(value);
-  return (
-    <div className="flex items-center gap-2">
-      <button
-        onClick={onDec}
-        disabled={value <= min}
-        className="size-8 rounded-md border border-border bg-card flex items-center justify-center text-muted-foreground hover:text-foreground hover:border-primary/40 transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
-        aria-label={t("common.decrease")}
-      >
-        <Minus className="size-3.5" />
-      </button>
-      <div className="flex-1 h-8 rounded-md border border-border bg-card flex items-center justify-center text-sm font-mono tabular-nums text-foreground">
-        {display}
-      </div>
-      <button
-        onClick={onInc}
-        disabled={value >= max}
-        className="size-8 rounded-md border border-border bg-card flex items-center justify-center text-muted-foreground hover:text-foreground hover:border-primary/40 transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
-        aria-label={t("common.increase")}
-      >
-        <Plus className="size-3.5" />
-      </button>
-    </div>
-  );
-}
 
 function LayoutOption({
   active,
