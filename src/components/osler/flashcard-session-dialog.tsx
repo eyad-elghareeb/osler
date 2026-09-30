@@ -1,0 +1,325 @@
+"use client";
+
+import * as React from "react";
+import { motion } from "framer-motion";
+import {
+  BookOpenCheck,
+  CalendarClock,
+  Layers,
+  ListChecks,
+  Play,
+  RotateCcw,
+  Shuffle,
+  Sparkles,
+  Zap,
+  type LucideIcon,
+} from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import { haptic } from "@/lib/osler/native";
+import { MOTION_TRANSITION } from "@/lib/osler/motion";
+import {
+  MetricBar,
+  Pill,
+  SectionItem,
+  SectionLabel,
+  SectionList,
+  SelectableCard,
+} from "./ui-primitives";
+import { useI18n } from "./i18n-provider";
+import {
+  buildCramSession,
+  buildSession,
+  classifyCards,
+  scopeCounts,
+  DECK_CAP_CHOICES,
+  type CardOrder,
+  type DeckScope,
+  type RawReviewRecord,
+} from "@/lib/osler/srs";
+
+/**
+ * Session setup for a flashcard deck: which cards, how many, in what order.
+ *
+ * This exists because starting a deck used to be `dueIds.length > 0 ? due :
+ * cards.slice(0, 10)` — an arbitrary fallback that fired on the first session
+ * of every new deck, so a 40-card deck silently gave a student 10 of them in
+ * authored order. Every choice a student might want is now a visible control.
+ *
+ * A centred modal, matching the QBank session dialog: both answer "what should
+ * this session be?", and having one as a side sheet and the other as a modal
+ * made the same decision look like two different features. It supersedes the
+ * hub, and is reachable from a folder page and from the session's own restart.
+ */
+export interface FlashcardSessionDialogProps {
+  open: boolean;
+  onClose: () => void;
+  /** Deck (or branch folder) title, shown as the dialog heading. */
+  title: string;
+  /** Study-card ids in authored order. */
+  reviewIds: string[];
+  /** Stored records for this deck, keyed by bare review id. */
+  records: Record<string, RawReviewRecord>;
+  /** Called with the chosen review ids. Resolves nothing itself. */
+  onStart: (reviewIds: string[]) => void;
+}
+
+type SessionKind = "schedule" | "cram";
+
+const SCOPE_META: Record<DeckScope, { icon: LucideIcon; labelKey: "flash.session.scopeDue" | "flash.session.scopeNew" | "flash.session.scopeLeech" | "flash.session.scopeAll"; countKey: "due" | "new" | "leech" | "all" }> = {
+  due: { icon: CalendarClock, labelKey: "flash.session.scopeDue", countKey: "due" },
+  new: { icon: Sparkles, labelKey: "flash.session.scopeNew", countKey: "new" },
+  leech: { icon: RotateCcw, labelKey: "flash.session.scopeLeech", countKey: "leech" },
+  all: { icon: ListChecks, labelKey: "flash.session.scopeAll", countKey: "all" },
+};
+
+const SCOPES: DeckScope[] = ["due", "new", "leech", "all"];
+
+export function FlashcardSessionDialog({
+  open,
+  onClose,
+  title,
+  reviewIds,
+  records,
+  onStart,
+}: FlashcardSessionDialogProps) {
+  const { t } = useI18n();
+
+  const [kind, setKind] = React.useState<SessionKind>("schedule");
+  const [scope, setScope] = React.useState<DeckScope>("due");
+  const [cap, setCap] = React.useState<number>(DECK_CAP_CHOICES[0]);
+  const [order, setOrder] = React.useState<CardOrder>("deck");
+
+  const lookup = React.useCallback((id: string) => records[id], [records]);
+
+  // Re-classified whenever the deck or its records change, so the counts in the
+  // filter labels are always the current truth — including after a session that
+  // scheduled half the deck away.
+  const cards = React.useMemo(() => classifyCards(reviewIds, lookup), [reviewIds, lookup]);
+  const counts = React.useMemo(() => scopeCounts(cards), [cards]);
+
+  /** What Start will actually open — computed once and reused for BOTH the
+   *  button's enabled state and its label, so the two cannot disagree.
+   *
+   *  Cloze de-duplication happens here rather than after the fact, because a
+   *  button promising 10 cards that then opens 4 is a bug the student feels. A
+   *  three-blank card is three study cards sharing one source; showing them
+   *  together turns review into re-reading a page just memorised, and rating
+   *  the first blank leaks the answer to the next. */
+  const { resolved, count } = React.useMemo(() => {
+    const raw =
+      kind === "cram"
+        ? buildCramSession(cards, cap || cards.length, lookup)
+        : buildSession(cards, { scope, cap, order });
+    const seen = new Set<string>();
+    const kept = raw.filter((id) => {
+      const cardId = id.split("::")[0];
+      if (seen.has(cardId)) return false;
+      seen.add(cardId);
+      return true;
+    });
+    return { resolved: kept, count: kept.length };
+  }, [kind, cards, cap, scope, order, lookup]);
+
+  const handleStart = () => {
+    if (resolved.length === 0) return;
+    haptic("success");
+    onStart(resolved);
+    onClose();
+  };
+
+  // Share of the deck this session covers — the bar answers "how much am I
+  // about to do?" without a second read of the count on the button.
+  const coverage = reviewIds.length > 0 ? Math.round((count / reviewIds.length) * 100) : 0;
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
+      <DialogContent
+        className="flex max-h-[min(920px,calc(100dvh-1.5rem))] flex-col overflow-hidden p-0 sm:max-w-2xl"
+        data-walkthrough="flash-session"
+      >
+        <motion.div
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={MOTION_TRANSITION.normal}
+          className="flex min-h-0 flex-1 flex-col"
+        >
+          <SectionList className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6 space-y-4">
+            {/* Header */}
+            <SectionItem>
+              <DialogHeader className="text-start">
+                <div className="mb-2 flex items-start gap-3">
+                  <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary ring-1 ring-primary/20">
+                    <Layers className="size-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <DialogTitle className="text-lg font-bold tracking-tight sm:text-xl">{title}</DialogTitle>
+                    <DialogDescription className="mt-0.5 text-xs leading-relaxed sm:text-sm">
+                      {t("flash.session.sheetSubtitle", { total: reviewIds.length })}
+                    </DialogDescription>
+                  </div>
+                </div>
+              </DialogHeader>
+            </SectionItem>
+
+            {/* How much of the deck this session covers. Deliberately NO stat-tile
+                row here: these four numbers are the same four the scope pills
+                below already carry, and a count on an interactive control is
+                worth more than the same count on a passive tile one screen
+                earlier. The hub's tiles are the place to read the library at a
+                glance; this dialog is the place to choose from it. */}
+            <SectionItem>
+              <div className="rounded-xl border border-border bg-muted/20 px-3.5 py-3">
+                <div className="flex items-center justify-between gap-3 text-xs">
+                  <span className="font-medium text-foreground">{t("flash.session.coverage")}</span>
+                  <span className="tabular-nums text-muted-foreground">
+                    {coverage}% · {count}/{reviewIds.length}
+                  </span>
+                </div>
+                <MetricBar value={coverage} label={t("flash.session.coverage")} className="mt-2" />
+              </div>
+            </SectionItem>
+
+            {/* Mode */}
+            <SectionItem>
+              <div>
+                <SectionLabel icon={Layers}>{t("flash.session.mode")}</SectionLabel>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2" data-walkthrough="flash-session-mode">
+                  <SelectableCard
+                    active={kind === "schedule"}
+                    icon={CalendarClock}
+                    label={t("flash.session.modeSchedule")}
+                    description={t("flash.session.modeScheduleDesc")}
+                    onClick={() => { haptic("selection"); setKind("schedule"); }}
+                  />
+                  <SelectableCard
+                    active={kind === "cram"}
+                    icon={Zap}
+                    label={t("flash.session.modeCram")}
+                    description={t("flash.session.modeCramDesc")}
+                    onClick={() => { haptic("selection"); setKind("cram"); }}
+                  />
+                </div>
+              </div>
+            </SectionItem>
+
+            {/* Scope. Disabled when empty: a filter that opens a session of zero
+                cards with no way out is worse than one that cannot be picked. */}
+            {kind === "schedule" ? (
+              <SectionItem>
+                <div>
+                  <SectionLabel icon={ListChecks}>{t("flash.session.scope")}</SectionLabel>
+                  <div className="flex flex-wrap gap-2" data-walkthrough="flash-session-scope">
+                    {SCOPES.map((value) => {
+                      const meta = SCOPE_META[value];
+                      const Icon = meta.icon;
+                      const n = counts[meta.countKey];
+                      return (
+                        <Pill
+                          key={value}
+                          active={scope === value}
+                          icon={Icon}
+                          disabled={n === 0}
+                          onClick={() => { haptic("selection"); setScope(value); }}
+                        >
+                          {t(meta.labelKey)} <span className="tabular-nums">{n}</span>
+                        </Pill>
+                      );
+                    })}
+                  </div>
+                  {/* Why "new" and "due" do not add up: a new card is also due. */}
+                  <p className="osler-form-field__hint mt-2">{t("flash.session.scopeHint")}</p>
+                </div>
+              </SectionItem>
+            ) : (
+              <SectionItem>
+                <p className="osler-form-field__hint">{t("flash.session.cramHint")}</p>
+              </SectionItem>
+            )}
+
+            {/* Order. Hidden in cram: a lapse-ranked queue has no deck order to
+                preserve, so offering the toggle would be a choice that does
+                nothing. */}
+            {kind === "schedule" && (
+              <SectionItem>
+                <div>
+                  <SectionLabel icon={Shuffle}>{t("flash.session.order")}</SectionLabel>
+                  <div className="flex overflow-hidden rounded-lg border border-border bg-card" data-walkthrough="flash-session-order">
+                    <button
+                      type="button"
+                      onClick={() => { haptic("selection"); setOrder("deck"); }}
+                      className={cn(
+                        "flex flex-1 items-center justify-center gap-1.5 px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-none",
+                        order === "deck" ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      <BookOpenCheck className="size-3.5" />
+                      {t("flash.session.orderDeck")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { haptic("selection"); setOrder("random"); }}
+                      className={cn(
+                        "flex flex-1 items-center justify-center gap-1.5 border-s border-border px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-none",
+                        order === "random" ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      <Shuffle className="size-3.5" />
+                      {t("flash.session.orderRandom")}
+                    </button>
+                  </div>
+                  {order === "random" && (
+                    <p className="osler-form-field__hint mt-2">{t("flash.session.orderRandomHint")}</p>
+                  )}
+                </div>
+              </SectionItem>
+            )}
+
+            {/* Size */}
+            <SectionItem>
+              <div>
+                <SectionLabel icon={Layers}>{t("flash.session.size")}</SectionLabel>
+                <div className="flex flex-wrap gap-2" data-walkthrough="flash-session-size">
+                  {DECK_CAP_CHOICES.map((choice) => (
+                    <Pill
+                      key={choice}
+                      active={cap === choice}
+                      onClick={() => { haptic("selection"); setCap(choice); }}
+                    >
+                      {choice === 0 ? t("flash.session.sizeAll") : choice}
+                    </Pill>
+                  ))}
+                </div>
+              </div>
+            </SectionItem>
+          </SectionList>
+
+          <DialogFooter className="shrink-0 border-t border-border bg-card px-5 py-3 sm:px-6 sm:py-3.5">
+            <div className="flex w-full items-center justify-between gap-2">
+              <Button type="button" variant="ghost" size="sm" onClick={onClose}>
+                {t("common.cancel")}
+              </Button>
+              <Button
+                type="button"
+                onClick={handleStart}
+                disabled={count === 0}
+                data-walkthrough="flash-session-start"
+              >
+                <Play className="size-4" />
+                {count === 0 ? t("flash.session.nothingDue") : t("flash.session.startWith", { count })}
+              </Button>
+            </div>
+          </DialogFooter>
+        </motion.div>
+      </DialogContent>
+    </Dialog>
+  );
+}

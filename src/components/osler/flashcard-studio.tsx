@@ -25,7 +25,8 @@ import {
   Target,
   TrendingUp,
   CalendarCheck,
-  LayoutGrid,
+  RefreshCw,
+  Trophy,
   Info,
   Sliders,
   NotebookPen,
@@ -70,9 +71,9 @@ import { setImmersiveMode } from "./immersive-mode";
 import { useI18n } from "./i18n-provider";
 import { dirForContent } from "@/lib/osler/i18n";
 import { ContentCacheButton } from "./content-cache-button";
-import { EmptyState, ComingSoonState, StatTile, MetricBar, ChartCard, HubSkeleton, ContentUnavailableState } from "./ui-primitives";
+import { EmptyState, ComingSoonState, StatTile, ChartCard, HubSkeleton, ContentUnavailableState } from "./ui-primitives";
 import { FlashcardSettingsPanel, flashcardWidthClass } from "./flashcard-settings-panel";
-import { FlashcardSessionSheet } from "./flashcard-session-sheet";
+import { FlashcardSessionDialog } from "./flashcard-session-dialog";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -239,6 +240,15 @@ export function FlashcardStudio(props: FlashcardStudioProps = {}) {
 }
 
 const FLASHCARD_COLOR = ENGINE_META.flashcard.color;
+
+/** Interval, in days, past which a card counts as "mature".
+ *
+ *  Anki's default, and the same threshold most SRS dashboards use: below three
+ *  weeks a card is still being consolidated and will come back soon, so calling
+ *  it learned overstates things. Deliberately a module constant rather than a
+ *  setting — it is a definition, not a preference, and a number the student can
+ *  change is a number that stops meaning anything across their devices. */
+const MATURE_INTERVAL_DAYS = 21;
 
 const SUBDECK_ICONS: Record<string, string> = {
   cardiology: "heart",
@@ -455,6 +465,40 @@ interface StudyCard {
 }
 
 /**
+ * Drop image markup from a note body, keeping any alt text.
+ *
+ * Notes have no image support, so an embedded `![](images/x.png)` would render
+ * as its own raw source text — the reader sees `![](/osler-content/…)` in the
+ * middle of a sentence, which is worse than no image at all. Alt text is kept
+ * because it usually carries the teaching point ("right bundle branch block").
+ *
+ * Image ATTACHMENTS (`card.image` / `card.backImage`) are separate fields rather
+ * than inline markdown, so they never reach this function; an image-only card
+ * has no text to keep and is reported as such by the caller.
+ */
+function stripImages(md: string): string {
+  return md
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, (_m, alt: string) => alt.trim())
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/** True when a face carries images but no text to put in a note. */
+function hasOnlyImages(card: Flashcard): boolean {
+  const imgs = [card.image, card.backImage]
+    .flat()
+    .filter(Boolean) as FlashcardImage[];
+  if (imgs.length === 0) return false;
+  const text = isClozeCard(card)
+    ? [card.text, card.extra].filter(Boolean).join(" ")
+    : [card.front, card.back].filter(Boolean).join(" ");
+  // Alt text / captions are the only thing a note could carry, so a card with
+  // those is not textless.
+  if (stripImages(text)) return false;
+  return !imgs.some((i) => (i.alt ?? i.caption ?? "").trim());
+}
+
+/**
  * The on-screen card as a note body, as MARKDOWN SOURCE (which is what
  * `NoteRecord.body` holds). A basic card is its front and back with a rule
  * between them. A cloze card has only `text`, so the `{{c1::a::h}}` markup is
@@ -462,12 +506,20 @@ interface StudyCard {
  * reader wants to keep, and it reads as prose rather than template syntax.
  * Uses `.replace` with /g, not `replaceAll` (not polyfilled).
  */
-function cardNoteBody(card: Flashcard): string {
+function cardNoteBody(card: Flashcard, imageOnlyLabel: string): string {
   if (isClozeCard(card) && card.text) {
-    return card.text.replace(/\{\{c\d+::([\s\S]*?)(?:::[\s\S]*?)?\}\}/g, "$1").trim();
+    return stripImages(card.text.replace(/\{\{c\d+::([\s\S]*?)(?:::[\s\S]*?)?\}\}/g, "$1"));
   }
-  const parts = [(card.front ?? "").trim(), (card.back ?? "").trim()].filter(Boolean);
-  return parts.length > 1 ? `${parts[0]}\n\n---\n\n${parts.slice(1).join("\n\n")}` : parts[0] ?? "";
+  const parts = [(card.front ?? "").trim(), (card.back ?? "").trim()]
+    .map(stripImages)
+    .filter(Boolean);
+  const clozeExtra = isClozeCard(card) ? stripImages(card.extra ?? "") : "";
+  if (parts.length === 0 && clozeExtra) return clozeExtra;
+  // An image-only card would otherwise produce a blank note, which looks like
+  // the feature silently failed. Say what it is instead.
+  if (parts.length === 0) return imageOnlyLabel;
+  const body = parts.length > 1 ? `${parts[0]}\n\n---\n\n${parts.slice(1).join("\n\n")}` : parts[0];
+  return clozeExtra ? `${body}\n\n---\n\n${clozeExtra}` : body;
 }
 
 /** One line for the note title — markdown syntax stripped, then truncated. */
@@ -628,9 +680,12 @@ function FlashcardStudioInner({
     due: 0,
     total: 0,
     decks: 0,
-    reviewed: 0,
-    mastery: 0,
-    retention: null as number | null,
+    /** Started but not graduated — in a relearning step, or a lapsed card. */
+    learning: 0,
+    /** Graduated with an interval at or past the mature threshold. */
+    mature: 0,
+    /** Lifetime accuracy, or null before the first review. */
+    accuracy: null as number | null,
     reviewsToday: 0,
     basic: 0,
     cloze: 0,
@@ -691,10 +746,23 @@ function FlashcardStudioInner({
     [flashSettings.fontSize, flashSettings.lineHeight],
   );
 
-  // Compute dashboard stats from leafContent in one pass. `new` counts cards
-  // never reviewed (no record or a reset tombstone) — not `total - due`,
-  // which conflates fresh cards with reviewed-but-not-due ones. Retention
-  // and reviews-today read the global review log once, not per deck.
+  // Compute dashboard stats from leafContent in one pass.
+  //
+  // `new` counts cards never reviewed (no record, or a reset tombstone) — not
+  // `total - due`, which conflates fresh cards with reviewed-but-not-due ones.
+  //
+  // The four state counts are MUTUALLY EXCLUSIVE and together equal `total`:
+  // new / learning / mature cover the whole library once, and `due` is a
+  // cross-cutting slice (any card whose due date has passed, new ones
+  // included). The previous single "mastery" number was `(total - due) / total`,
+  // which reported 100% for a deck nobody had opened yet — a never-seen card is
+  // not due, so it counted as mastered. That is the kind of metric that makes a
+  // student trust a number that means nothing.
+  //
+  // `accuracy` is LIFETIME (correctCount / reviewCount across every card) and is
+  // labelled as such in the UI. A recent-window retention is not computable from
+  // these records: they store cumulative counters and a single lastReviewed
+  // timestamp, not a per-review log. Do not relabel this as "retention".
   React.useEffect(() => {
     const compute = () => {
       const reviews = flashcardReview.getAll();
@@ -712,6 +780,7 @@ function FlashcardStudioInner({
         if ((r.lastReviewed ?? 0) >= todayStart) reviewsToday += 1;
       }
       let newC = 0, dueC = 0, totalC = 0, basicC = 0, clozeC = 0;
+      let learningC = 0, matureC = 0;
       for (const [uid, content] of leafContent) {
         if (content.type !== "flashcard") continue;
         const fc = content as FlashcardContent;
@@ -721,8 +790,17 @@ function FlashcardStudioInner({
           if (sc.clozeIdx === null) basicC += 1;
           else clozeC += 1;
           const r = reviews[`${uid}:${sc.reviewId}`];
-          if (!r || r.deletedAt) newC += 1;
-          if (!r || r.deletedAt || r.dueDate <= now) dueC += 1;
+          if (!r || r.deletedAt) {
+            newC += 1;
+            dueC += 1; // a never-seen card is due now
+            continue;
+          }
+          if (r.dueDate <= now) dueC += 1;
+          // A record with no positive interval is mid-relearning: it was rated
+          // again and the scheduler parked it in a short step. Interval is in
+          // days, so `0` is the only "not graduated" value.
+          if (r.interval >= MATURE_INTERVAL_DAYS) matureC += 1;
+          else learningC += 1;
         }
       }
       setStats({
@@ -730,9 +808,9 @@ function FlashcardStudioInner({
         due: dueC,
         total: totalC,
         decks: flattenTree(tree).filter((n) => n.items.length === 0).length,
-        reviewed: totalC - newC,
-        mastery: totalC > 0 ? Math.round(((totalC - dueC) / totalC) * 100) : 0,
-        retention: totalReviewCount > 0 ? Math.round((totalCorrectCount / totalReviewCount) * 100) : null,
+        learning: learningC,
+        mature: matureC,
+        accuracy: totalReviewCount > 0 ? Math.round((totalCorrectCount / totalReviewCount) * 100) : null,
         reviewsToday,
         basic: basicC,
         cloze: clozeC,
@@ -741,6 +819,15 @@ function FlashcardStudioInner({
     compute();
     return flashcardReview.subscribe(compute);
   }, [leafContent, tree]);
+
+  /* The library's four states as one ordered row, so the bar and its legend
+   * cannot drift apart: both render from this list, in this order, with these
+   * colors. Each is a semantic token, never a palette literal. */
+  const progressSegments = [
+    { key: "new", labelKey: "flash.home.new" as const, count: stats.new, className: "bg-info" },
+    { key: "learning", labelKey: "flash.home.learning" as const, count: stats.learning, className: "bg-primary" },
+    { key: "mature", labelKey: "flash.home.mature" as const, count: stats.mature, className: "bg-success" },
+  ];
 
   // Walkthrough action bridge — the tour dialog lives in the wrapper (stable
   // across deck/study mode changes) while the mode state lives here; re-bound
@@ -751,7 +838,7 @@ function FlashcardStudioInner({
       if (action === "open-sample-deck") {
         const leaf = flattenTree(filteredTree).find((node) => node.items.length === 0)
           ?? flattenTree(tree).find((node) => node.items.length === 0);
-        if (leaf) void openSessionSheet(leaf);
+        if (leaf) void openSessionDialog(leaf);
       } else if (action === "flip-sample-card" && mode === "study") {
         setFlipped(true);
       }
@@ -864,7 +951,7 @@ function FlashcardStudioInner({
   }, [tree, leafContent]);
 
   /* ── Session setup sheet ─────────────────────────────────────────── */
-  const [sessionSheetOpen, setSessionSheetOpen] = React.useState(false);
+  const [sessionDialogOpen, setSessionDialogOpen] = React.useState(false);
   const [resetConfirmOpen, setResetConfirmOpen] = React.useState(false);
 
   // The deck's cards, as review ids — what the sheet filters. Recomputed when
@@ -882,7 +969,7 @@ function FlashcardStudioInner({
     // Bump on every open so a session that just scheduled half the deck away
     // cannot leave the sheet showing the pre-session counts.
     setDeckRecords(flashcardReview.recordsForDeck(studyNode.uid, sessionReviewIds));
-  }, [studyNode, sessionReviewIds, sessionSheetOpen]);
+  }, [studyNode, sessionReviewIds, sessionDialogOpen]);
 
   // Card id → declared pack lang, so study faces follow the CONTENT's
   // direction (Arabic decks render RTL even when the UI is English).
@@ -916,8 +1003,10 @@ function FlashcardStudioInner({
   const cardNotePrefill = React.useCallback((): NotePrefill | null => {
     if (!currentCard) return null;
     return {
-      title: cardNoteTitle(currentCard.card) || t("flash.notes.untitled"),
-      body: cardNoteBody(currentCard.card),
+      title: hasOnlyImages(currentCard.card)
+        ? t("flash.notes.imageOnlyShort")
+        : cardNoteTitle(currentCard.card) || t("flash.notes.untitled"),
+      body: cardNoteBody(currentCard.card, t("flash.notes.imageOnly")),
       engine: "flashcard",
       itemId: currentCard.reviewId,
     };
@@ -998,11 +1087,11 @@ function FlashcardStudioInner({
   }
 
   /** Load a deck/folder and open the session-setup sheet on it. */
-  async function openSessionSheet(node: ContentTreeNode) {
+  async function openSessionDialog(node: ContentTreeNode) {
     await ensureLoaded(node);
     if (mergeCards(collectLeafUids(node)).length === 0) return;
     setStudyNodeUid(node.uid);
-    setSessionSheetOpen(true);
+    setSessionDialogOpen(true);
   }
 
   /**
@@ -1020,7 +1109,7 @@ function FlashcardStudioInner({
     if (!studyNode) return;
     await ensureLoaded(studyNode);
     if (mergeCards(collectLeafUids(studyNode)).length === 0) return;
-    setSessionSheetOpen(true);
+    setSessionDialogOpen(true);
   }
 
   /** Forget this deck's review history — explicit, and asked for first. */
@@ -1029,7 +1118,7 @@ function FlashcardStudioInner({
     haptic("warning");
     flashcardReview.clearDeck(studyNode.uid, sessionReviewIds);
     setResetConfirmOpen(false);
-    setSessionSheetOpen(true);
+    setSessionDialogOpen(true);
     toast({ title: t("flash.deck.reset") });
   }
 
@@ -1560,7 +1649,9 @@ function FlashcardStudioInner({
           </p>
         </div>
 
-        {/* Stat dashboard — counts plus mastery / retention / today */}
+        {/* Card states. Due is the one a student acts on, so it leads; the rest
+            describe where the library is. Same 4-up StatTile grid the other hubs
+            use, so the flashcards hub reads as part of the same app. */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-3" data-walkthrough="flash-stats">
           <StatTile
             compact
@@ -1578,44 +1669,89 @@ function FlashcardStudioInner({
           />
           <StatTile
             compact
-            label={t("flash.home.total")}
-            value={<span className="tabular-nums">{stats.total}</span>}
-            icon={Brain}
+            label={t("flash.home.learning")}
+            value={<span className="tabular-nums">{stats.learning}</span>}
+            icon={RefreshCw}
             color="primary"
           />
           <StatTile
             compact
-            label={t("flash.home.decks")}
-            value={<span className="tabular-nums">{stats.decks}</span>}
-            icon={LayoutGrid}
-            color="primary"
+            label={t("flash.home.mature")}
+            value={<span className="tabular-nums">{stats.mature}</span>}
+            icon={Trophy}
+            color="success"
           />
         </div>
 
+        {/* Library breakdown. A single percentage hid the difference between "not
+            due" and "learned", so this is a stacked bar: each segment is a real
+            card state, the segments together are the whole library, and the
+            legend carries the numbers. */}
         <ChartCard
           className="mb-6"
           title={
             <span className="flex items-center gap-1.5">
               <Target className="size-3.5" />
-              {t("flash.home.mastery")}
+              {t("flash.home.progress")}
             </span>
           }
-          actions={<span className="text-sm font-bold tabular-nums">{stats.mastery}%</span>}
+          actions={
+            <span className="text-sm font-bold tabular-nums text-muted-foreground">
+              {stats.total} {t("flash.home.cards")}
+            </span>
+          }
         >
-          <MetricBar value={stats.mastery} color="success" label={t("flash.home.mastery")} />
-          <div className="mt-3 grid grid-cols-3 gap-2 text-center">
-            <div className="rounded-lg bg-muted/40 px-2 py-2">
-              <div className="text-sm font-bold tabular-nums">{stats.reviewed}</div>
-              <div className="text-[11px] text-muted-foreground">{t("flash.home.reviewed")}</div>
-            </div>
-            <div className="rounded-lg bg-muted/40 px-2 py-2">
+          {stats.total === 0 ? (
+            <p className="py-4 text-center text-xs text-muted-foreground">
+              {t("flash.home.noCardsYet")}
+            </p>
+          ) : (
+            <>
+              <div
+                className="flex h-2.5 w-full overflow-hidden rounded-full bg-muted/40"
+                role="img"
+                aria-label={t("flash.home.progressAlt", {
+                  new: stats.new,
+                  learning: stats.learning,
+                  mature: stats.mature,
+                })}
+              >
+                {progressSegments.map(({ key, count, className }) =>
+                  count > 0 ? (
+                    <div
+                      key={key}
+                      className={cn("h-full first:rounded-s-full last:rounded-e-full", className)}
+                      style={{ width: `${(count / stats.total) * 100}%` }}
+                    />
+                  ) : null,
+                )}
+              </div>
+              <dl className="mt-3 grid grid-cols-3 gap-2">
+                {progressSegments.map(({ key, labelKey, count, className }) => (
+                  <div key={key} className="rounded-lg bg-muted/40 px-2 py-2 text-center">
+                    <dt className="flex items-center justify-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                      <span className={cn("size-2 rounded-full", className)} aria-hidden />
+                      {t(labelKey)}
+                    </dt>
+                    <dd className="mt-0.5 text-sm font-bold tabular-nums">{count}</dd>
+                  </div>
+                ))}
+              </dl>
+            </>
+          )}
+
+          {/* Accuracy is LIFETIME, and says so — the records keep cumulative
+              counters, not a per-review log, so a recent-window number is not
+              available without a schema change. */}
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <div className="rounded-lg bg-muted/40 px-2 py-2 text-center">
               <div className="flex items-center justify-center gap-1 text-sm font-bold tabular-nums">
                 <TrendingUp className="size-3.5 text-success" />
-                {stats.retention !== null ? `${stats.retention}%` : "—"}
+                {stats.accuracy !== null ? `${stats.accuracy}%` : "—"}
               </div>
-              <div className="text-[11px] text-muted-foreground">{t("flash.home.retention")}</div>
+              <div className="text-[11px] text-muted-foreground">{t("flash.home.accuracy")}</div>
             </div>
-            <div className="rounded-lg bg-muted/40 px-2 py-2">
+            <div className="rounded-lg bg-muted/40 px-2 py-2 text-center">
               <div className="flex items-center justify-center gap-1 text-sm font-bold tabular-nums">
                 <CalendarCheck className="size-3.5 text-info" />
                 {stats.reviewsToday}
@@ -1631,7 +1767,7 @@ function FlashcardStudioInner({
           )} aria-hidden={stats.basic === 0 && stats.cloze === 0}>
             {stats.basic > 0 || stats.cloze > 0
               ? t("flash.home.basicCloze", { basic: stats.basic, cloze: stats.cloze })
-              : " "}
+              : " "}
           </p>
         </ChartCard>
 
@@ -1668,14 +1804,14 @@ function FlashcardStudioInner({
                     if (isBranch) {
                       pushFolder(node);
                     } else {
-                      void openSessionSheet(node);
+                      void openSessionDialog(node);
                     }
                   }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
                       if (isBranch) pushFolder(node);
-                      else void openSessionSheet(node);
+                      else void openSessionDialog(node);
                     }
                   }}
                   {...(isBranch ? {} : ctxLinkAttrs(routeFor("flashcards", { uid: node.uid }), node.title))}
@@ -1774,11 +1910,11 @@ function FlashcardStudioInner({
    * whose sheet silently does not open is the kind of bug that looks like the
    * feature is just broken.
    */
-  const sessionSheet = (
-    <FlashcardSessionSheet
-      open={sessionSheetOpen}
-      onClose={() => setSessionSheetOpen(false)}
-      deckUid={studyNode?.uid ?? ""}
+  const sessionDialog = (
+    <FlashcardSessionDialog
+      open={sessionDialogOpen}
+      onClose={() => setSessionDialogOpen(false)}
+      title={studyNode?.title ?? t("flash.session.sheetTitle")}
       reviewIds={sessionReviewIds}
       records={deckRecords}
       onStart={startSession}
@@ -1867,7 +2003,7 @@ function FlashcardStudioInner({
               {t("flash.home.allDecks")}
             </Button>
           </div>
-          {sessionSheet}
+          {sessionDialog}
           {resetDialog}
         </div>
       </div>
@@ -2159,7 +2295,7 @@ function FlashcardStudioInner({
             context={reportContext}
           />
         )}
-        {sessionSheet}
+        {sessionDialog}
       </div>
     );
   }
@@ -2203,7 +2339,7 @@ function FlashcardStudioInner({
         {/* Study All + Export + Offline buttons */}
         <div className="flex flex-wrap items-center gap-2 mb-3">
           <button
-            onClick={() => void openSessionSheet(folder)}
+            onClick={() => void openSessionDialog(folder)}
             className="h-10 px-4 rounded-xl bg-primary text-primary-foreground font-medium text-sm hover:bg-primary/90 transition-colors flex items-center gap-2"
           >
             <GraduationCap className="size-4" />
@@ -2235,7 +2371,7 @@ function FlashcardStudioInner({
                   if (isBranch) {
                     pushFolder(child);
                   } else {
-                    void openSessionSheet(child);
+                    void openSessionDialog(child);
                   }
                 }}
                 {...(!isBranch ? ctxLinkAttrs(routeFor("flashcards", { uid: child.uid }), child.title) : {})}
@@ -2306,7 +2442,7 @@ function FlashcardStudioInner({
         onClose={() => setAnkiNode(null)}
         onConfirm={() => void confirmAnkiExport()}
       />
-      {sessionSheet}
+      {sessionDialog}
       {resetDialog}
     </motion.div>
   );
