@@ -423,10 +423,16 @@ const runtimeCaching: RuntimeCaching[] = [
       // the offline/catch fallbacks serve the best cached copy instead.
       if (explicit) return explicit;
 
-      // Fast path when offline: immediately return best cached copy without network delay
-      if (!self.navigator.onLine) {
+      // Fast path for IMMUTABLE, version-stamped URLs: an exact hit is the
+      // exact body the request asked for, so serving it without a network
+      // wait is free of staleness risk. Deliberately NOT keyed on
+      // `navigator.onLine` — that boolean lies on iPadOS after sleep and
+      // network switches, and an onLine-driven path here served a superseded
+      // `?v=` body as current while the device was online. Unversioned URLs
+      // keep their NetworkFirst freshness.
+      if (url.searchParams.has("v")) {
         for (const cache of [contentCache, runtimeCache]) {
-          const hit = await cache.match(request, { ignoreSearch: true, ignoreVary: true });
+          const hit = await cache.match(request);
           if (hit) return hit;
         }
       }
