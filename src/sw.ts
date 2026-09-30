@@ -167,8 +167,12 @@ async function offlineFallbackResponse(): Promise<Response> {
 
 /** Flight-payload ceiling. Shells are never evicted — they are few (one per
  *  route) and they are what keeps offline navigation alive. Cache.keys() is
- *  insertion-ordered, so the tail is the oldest payload. */
-const PAGE_PAYLOAD_MAX_ENTRIES = 30;
+ *  insertion-ordered, so the tail is the oldest payload.
+ *
+ * Must stay above the warmer's own payload set (~5 per route × 11 routes ≈
+ * 55) or the trim would evict the very payloads the warm just stored. The
+ * headroom absorbs runtime `_rsc` fetches before the oldest warm payload goes. */
+const PAGE_PAYLOAD_MAX_ENTRIES = 90;
 
 function isShellKey(key: string): boolean {
   try {
@@ -184,6 +188,28 @@ async function trimPageCache(cache: Cache): Promise<void> {
   const excess = payloads.length - PAGE_PAYLOAD_MAX_ENTRIES;
   if (excess <= 0) return;
   await Promise.all(payloads.slice(0, excess).map((k) => cache.delete(k)));
+}
+
+/** Read a shell out of the previous deploy's page generation. Used only when
+ *  the current generation has nothing and the network is unreachable — the
+ *  offline-after-a-deploy case. Payloads are deliberately NOT read from an old
+ *  generation: flight data can reference chunks the deploy deleted. */
+async function matchPreviousGeneration(key: string): Promise<Response | undefined> {
+  try {
+    const names = (await caches.keys())
+      .filter((n) => n.startsWith(PAGE_CACHE_PREFIX) && n !== PAGE_CACHE)
+      // BUILD_ID begins with a sortable timestamp, so this walks predecessors
+      // newest-first and stops at the first hit.
+      .sort()
+      .reverse();
+    for (const name of names) {
+      const hit = await (await caches.open(name)).match(key);
+      if (hit) return hit;
+    }
+  } catch {
+    // non-fatal
+  }
+  return undefined;
 }
 
 /** Retire superseded page generations once the new shells are proven. */
@@ -255,6 +281,12 @@ const runtimeCaching: RuntimeCaching[] = [
       // never be answered with an HTML shell (or vice versa), which is what
       // produced blank routes.
       const isPrefetch = request.headers.get("next-router-prefetch") !== null;
+      // A user-initiated reload (⌘R / pull-to-refresh) asks the network
+      // first, so a bad deploy is always escapable without clearing caches.
+      const bypassCache =
+        request.cache === "reload" ||
+        request.cache === "no-cache" ||
+        request.cache === "no-store";
       const key = isRsc ? rscKey(url) : shellKey(url);
       const matchCached = async (): Promise<Response | undefined> =>
         pageCache.match(key);
@@ -292,7 +324,7 @@ const runtimeCaching: RuntimeCaching[] = [
         }
       };
 
-      const cached = await matchCached();
+      const cached = bypassCache ? undefined : await matchCached();
       if (cached) {
         // Trust the hit but refresh behind it; skip the wait entirely when
         // the OS reports offline (the revalidate would fail anyway).
@@ -300,17 +332,18 @@ const runtimeCaching: RuntimeCaching[] = [
         return cached;
       }
 
-      // Miss: preload → network (bounded) → per-route offline document.
-      // Never serve another route's shell: a wrong shell hydrates the wrong
-      // tree and blanks the page (dashboard HTML at /learn/ was the iPad
-      // "empty page" report). RSC payloads never fall back to HTML.
+      // Miss: preload → network (bounded) → previous deploy's shell → the
+      // offline document. Never serve a DIFFERENT route's shell: a wrong shell
+      // hydrates the wrong tree and blanks the page (dashboard HTML at /learn/
+      // was the iPad "empty page" report). RSC payloads never fall back to
+      // HTML — they rethrow so the router surfaces a real error.
       try {
         const preloadRes = await (event as unknown as FetchEvent).preloadResponse;
         if (preloadRes) {
           if (preloadRes.ok) {
             event.waitUntil(cachePut(preloadRes.clone()).catch(() => undefined));
-            return preloadRes;
           }
+          return preloadRes;
         }
       } catch {
         // preload unsupported or failed — fall through to network
@@ -320,9 +353,19 @@ const runtimeCaching: RuntimeCaching[] = [
         if (networkRes.ok) await cachePut(networkRes.clone());
         return networkRes;
       } catch (err) {
-        const retry = await matchCached();
-        if (retry) return retry;
-        if (!isRsc && isNavigate) return offlineFallbackResponse();
+        if (!bypassCache) {
+          const retry = await matchCached();
+          if (retry) return retry;
+        }
+        if (!isRsc) {
+          // Offline right after a deploy, before the rewarm repopulated this
+          // generation: the previous generation still holds a working shell
+          // for THIS route, and its hashed chunks are in STATIC_CACHE — far
+          // better than the offline document, and never a wrong route.
+          const previous = await matchPreviousGeneration(key);
+          if (previous) return previous;
+          if (isNavigate) return offlineFallbackResponse();
+        }
         throw err;
       }
     },
@@ -591,9 +634,12 @@ async function precacheAppShell(client: Client | null, urls: string[]) {
 
       // Route shells share URLs across deploys while their bytes change, so
       // always revalidate them (page generations are build-versioned, so a
-      // refresh here only ever updates the current generation). Hashed
-      // chunks are immutable — the exists-guard below still applies to them.
-      const immutable = targetCache === staticCache;
+      // refresh here only ever updates the current generation). Only content-
+      // hashed chunks are immutable — `/osler.config.json` and
+      // `manifest.webmanifest` also live in STATIC_CACHE and MUST be
+      // re-fetched, or an instance that repoints its Worker or rebrands keeps
+      // serving the old values from the precache for 30 days.
+      const immutable = p.startsWith("/_next/static/");
       if (immutable) {
         const existing = await targetCache.match(u.href);
         if (existing) continue;
