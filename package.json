@@ -19,7 +19,7 @@
     "dev:worker": "npm run dev --prefix cloudflare/worker",
     "dev:full": "concurrently -n fe,worker -c cyan,yellow \"npm run dev\" \"npm run dev:worker\"",
     "build:sw": "node scripts/build-sw.js --prod",
-    "build": "node scripts/fix-safari-lookbehind.mjs && node scripts/build-sw.js --prod && node scripts/generate-social-images.js && next build",
+    "build": "node scripts/fix-safari-lookbehind.mjs && node scripts/test-flashcard-note-text.mjs && node scripts/build-sw.js --prod && node scripts/generate-social-images.js && next build",
     "start": "npx serve out -p 3000",
     "preview:pages": "npx wrangler pages dev out --port 3000",
     "deploy:pages": "npx wrangler pages deploy out --project-name osler",
@@ -37,6 +37,7 @@
     "db:push": "echo 'Osler does not use Prisma — skipping db:push'",
     "smoke:pdf": "esbuild scripts/pdf-smoke.ts --bundle --platform=node --format=cjs --outfile=out/.pdf-smoke.cjs --log-level=error && node out/.pdf-smoke.cjs",
     "test:safari-compat": "node scripts/fix-safari-lookbehind.mjs --check && node scripts/test-safari-lookbehind-fix.mjs",
+    "test:flashcard-text": "node scripts/test-flashcard-note-text.mjs",
     "postinstall": "node scripts/fix-safari-lookbehind.mjs"
   },
   "dependencies": {

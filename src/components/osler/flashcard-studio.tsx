@@ -74,6 +74,18 @@ import { ContentCacheButton } from "./content-cache-button";
 import { EmptyState, ComingSoonState, StatTile, ChartCard, HubSkeleton, ContentUnavailableState } from "./ui-primitives";
 import { FlashcardSettingsPanel, flashcardWidthClass } from "./flashcard-settings-panel";
 import { FlashcardSessionDialog } from "./flashcard-session-dialog";
+import { bucketsFromDeclared, bucketsFromTags, UNFILED, type SubdeckBucket } from "@/lib/osler/flashcard-decks";
+import {
+  cardNoteBody,
+  cardNoteTitle,
+  hasOnlyImages,
+} from "@/lib/osler/flashcard-note-text";
+import {
+  clozeIndices,
+  expandCards,
+  isClozeCard,
+  type StudyCard,
+} from "@/lib/osler/flashcard-card";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -250,14 +262,6 @@ const FLASHCARD_COLOR = ENGINE_META.flashcard.color;
  *  change is a number that stops meaning anything across their devices. */
 const MATURE_INTERVAL_DAYS = 21;
 
-const SUBDECK_ICONS: Record<string, string> = {
-  cardiology: "heart",
-  neurology: "brain",
-  pulmonology: "lungs",
-  pharmacology: "pill",
-  gastroenterology: "stomach",
-};
-
 /* ── Rich-text rendering (shared renderer) ────────────────────────────── */
 
 /**
@@ -387,29 +391,6 @@ function downloadTextFile(filename: string, content: string, mime: string) {
 
 /* ── Cloze handling ───────────────────────────────────────────────────── */
 
-/** Stateless cloze detector — no `/g`, so no `lastIndex` to go stale. A
- *  shared global instance must never be used with `.test()` here: it
- *  resumes from the previous match's end and silently misclassifies every
- *  second cloze card as basic (blank front/back, images "missing"). */
-const CLOZE_DETECT_RE = /\{\{c\d+::/;
-
-/** True when the card is a cloze card (explicit type or cloze markup). */
-function isClozeCard(card: Flashcard): boolean {
-  return card.type === "cloze" || (!!card.text && CLOZE_DETECT_RE.test(card.text));
-}
-
-/** Collect the distinct cloze indices present in a source string. */
-function clozeIndices(text: string): number[] {
-  const set = new Set<number>();
-  // Fresh global instance per call — no shared lastIndex to reset.
-  const re = /\{\{c(\d+)::(.*?)(?:::(.*?))?\}\}/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) {
-    set.add(parseInt(m[1], 10));
-  }
-  return Array.from(set).sort((a, b) => a - b);
-}
-
 /**
  * Render cloze text for a given active index.
  *  - reveal=false → the active deletion shows `[...]` (or `[hint]`), all other
@@ -456,103 +437,6 @@ function renderCloze(text: string, activeIdx: number, reveal: boolean, packPath:
  * study card per cloze index (each with a derived `reviewId` so SM-2 tracks
  * them independently). Basic cards map 1:1.
  */
-interface StudyCard {
-  /** Stable id used for SM-2 review storage (card.id or card.id::c<idx>). */
-  reviewId: string;
-  card: Flashcard;
-  /** Active cloze index (only meaningful for cloze cards). */
-  clozeIdx: number | null;
-}
-
-/**
- * Drop image markup from a note body, keeping any alt text.
- *
- * Notes have no image support, so an embedded `![](images/x.png)` would render
- * as its own raw source text — the reader sees `![](/osler-content/…)` in the
- * middle of a sentence, which is worse than no image at all. Alt text is kept
- * because it usually carries the teaching point ("right bundle branch block").
- *
- * Image ATTACHMENTS (`card.image` / `card.backImage`) are separate fields rather
- * than inline markdown, so they never reach this function; an image-only card
- * has no text to keep and is reported as such by the caller.
- */
-function stripImages(md: string): string {
-  return md
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, (_m, alt: string) => alt.trim())
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-}
-
-/** True when a face carries images but no text to put in a note. */
-function hasOnlyImages(card: Flashcard): boolean {
-  const imgs = [card.image, card.backImage]
-    .flat()
-    .filter(Boolean) as FlashcardImage[];
-  if (imgs.length === 0) return false;
-  const text = isClozeCard(card)
-    ? [card.text, card.extra].filter(Boolean).join(" ")
-    : [card.front, card.back].filter(Boolean).join(" ");
-  // Alt text / captions are the only thing a note could carry, so a card with
-  // those is not textless.
-  if (stripImages(text)) return false;
-  return !imgs.some((i) => (i.alt ?? i.caption ?? "").trim());
-}
-
-/**
- * The on-screen card as a note body, as MARKDOWN SOURCE (which is what
- * `NoteRecord.body` holds). A basic card is its front and back with a rule
- * between them. A cloze card has only `text`, so the `{{c1::a::h}}` markup is
- * reduced to the answers — the sentence with its blanks filled in is what the
- * reader wants to keep, and it reads as prose rather than template syntax.
- * Uses `.replace` with /g, not `replaceAll` (not polyfilled).
- */
-function cardNoteBody(card: Flashcard, imageOnlyLabel: string): string {
-  if (isClozeCard(card) && card.text) {
-    return stripImages(card.text.replace(/\{\{c\d+::([\s\S]*?)(?:::[\s\S]*?)?\}\}/g, "$1"));
-  }
-  const parts = [(card.front ?? "").trim(), (card.back ?? "").trim()]
-    .map(stripImages)
-    .filter(Boolean);
-  const clozeExtra = isClozeCard(card) ? stripImages(card.extra ?? "") : "";
-  if (parts.length === 0 && clozeExtra) return clozeExtra;
-  // An image-only card would otherwise produce a blank note, which looks like
-  // the feature silently failed. Say what it is instead.
-  if (parts.length === 0) return imageOnlyLabel;
-  const body = parts.length > 1 ? `${parts[0]}\n\n---\n\n${parts.slice(1).join("\n\n")}` : parts[0];
-  return clozeExtra ? `${body}\n\n---\n\n${clozeExtra}` : body;
-}
-
-/** One line for the note title — markdown syntax stripped, then truncated. */
-function cardNoteTitle(card: Flashcard): string {
-  const raw = isClozeCard(card) ? card.text ?? "" : card.front ?? card.text ?? "";
-  const plain = raw
-    .replace(/\{\{c\d+::([\s\S]*?)(?:::[\s\S]*?)?\}\}/g, "$1")
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/[*_`>#]/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  return plain.length > 90 ? `${plain.slice(0, 89).trimEnd()}…` : plain;
-}
-
-function expandCards(cards: Flashcard[]): StudyCard[] {
-  const out: StudyCard[] = [];
-  for (const card of cards) {
-    if (isClozeCard(card) && card.text) {
-      const indices = clozeIndices(card.text);
-      if (indices.length === 0) {
-        out.push({ reviewId: card.id, card, clozeIdx: null });
-      } else {
-        for (const idx of indices) {
-          out.push({ reviewId: `${card.id}::c${idx}`, card, clozeIdx: idx });
-        }
-      }
-    } else {
-      out.push({ reviewId: card.id, card, clozeIdx: null });
-    }
-  }
-  return out;
-}
 
 function FlashcardStudioInner({
   uid,
@@ -961,9 +845,66 @@ function FlashcardStudioInner({
     [studyNode, mergeCards],
   );
 
+  /* Buckets the session dialog can filter by.
+   *
+   * A BRANCH node groups by its child folders, a LEAF by subdecks it declares
+   * or failing that by card tags. Branches matter most: checked against the
+   * live instance, the folder tree is the ONLY grouping that exists — across
+   * three independent packs, zero cards carry tags, zero declare subdecks, and
+   * 63 of 80 leaves sit three levels down. So "Study all" on a folder is the
+   * one way to revise a whole branch, and these buckets are how you narrow it
+   * without drilling further.
+   *
+   * Tags and declared subdecks still earn their place for content that has
+   * them, and both degrade to nothing when absent. A card in no bucket lands
+   * in "Unfiled" rather than vanishing: losing cards is the one failure a
+   * filter must not have. */
+  const deckBuckets = React.useMemo<SubdeckBucket[]>(() => {
+    if (!studyNode) return [];
+
+    if (studyNode.items.length > 0) {
+      const folders: SubdeckBucket[] = studyNode.items
+        .map((child) => ({
+          id: child.uid,
+          title: child.title,
+          source: "folder" as const,
+          cardIds: collectLeafUids(child).flatMap((uid) => {
+            const c = leafContent.get(uid);
+            return c?.type === "flashcard" ? (c as FlashcardContent).cards.map((k) => k.id) : [];
+          }),
+        }))
+        .filter((b) => b.cardIds.length > 0);
+      if (folders.length === 0) return [];
+      const covered = new Set(folders.flatMap((b) => b.cardIds));
+      const rest = collectLeafUids(studyNode)
+        .flatMap((uid) => {
+          const c = leafContent.get(uid);
+          return c?.type === "flashcard" ? (c as FlashcardContent).cards.map((k) => k.id) : [];
+        })
+        .filter((id) => !covered.has(id));
+      return rest.length > 0
+        ? [...folders, { id: UNFILED, title: "", source: "unfiled" as const, cardIds: rest }]
+        : folders;
+    }
+
+    const content = leafContent.get(studyNode.uid);
+    if (content?.type !== "flashcard") return [];
+    const fc = content as FlashcardContent;
+    const fromDeclared = bucketsFromDeclared(fc.subdecks, fc.cards);
+    if (fromDeclared.length > 1) return fromDeclared;
+    return bucketsFromTags(fc.cards);
+  }, [studyNode, leafContent]);
+
   // Stored records for that deck, so the sheet can classify new / due / leech
   // without every predicate reaching into the store.
   const [deckRecords, setDeckRecords] = React.useState<Record<string, RawReviewRecord>>({});
+  // De-duplicated SOURCE cards in this deck — the number buckets and coverage
+  // are measured against. Distinct from sessionReviewIds, which counts cloze
+  // blanks separately.
+  const deckCardCount = React.useMemo(
+    () => new Set(sessionReviewIds.map((id) => id.split("::")[0])).size,
+    [sessionReviewIds],
+  );
   React.useEffect(() => {
     if (!studyNode || sessionReviewIds.length === 0) return;
     // Bump on every open so a session that just scheduled half the deck away
@@ -1917,6 +1858,8 @@ function FlashcardStudioInner({
       title={studyNode?.title ?? t("flash.session.sheetTitle")}
       reviewIds={sessionReviewIds}
       records={deckRecords}
+      buckets={deckBuckets}
+      cardCount={deckCardCount}
       onStart={startSession}
     />
   );

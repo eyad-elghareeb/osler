@@ -11,6 +11,7 @@ import {
   RotateCcw,
   Shuffle,
   Sparkles,
+  Tag,
   Zap,
   type LucideIcon,
 } from "lucide-react";
@@ -45,6 +46,7 @@ import {
   type DeckScope,
   type RawReviewRecord,
 } from "@/lib/osler/srs";
+import { UNFILED, isFilterableBuckets, type SubdeckBucket } from "@/lib/osler/flashcard-decks";
 
 /**
  * Session setup for a flashcard deck: which cards, how many, in what order.
@@ -68,6 +70,14 @@ export interface FlashcardSessionDialogProps {
   reviewIds: string[];
   /** Stored records for this deck, keyed by bare review id. */
   records: Record<string, RawReviewRecord>;
+  /**
+   * Browsable groups for this deck: folder structure, declared subdecks, or
+   * tags — whichever the deck already has. Empty (or a single bucket) means no
+   * filter is rendered at all.
+   */
+  buckets: SubdeckBucket[];
+  /** Card count of the whole deck — the denominator coverage is measured against. */
+  cardCount: number;
   /** Called with the chosen review ids. Resolves nothing itself. */
   onStart: (reviewIds: string[]) => void;
 }
@@ -89,6 +99,8 @@ export function FlashcardSessionDialog({
   title,
   reviewIds,
   records,
+  buckets,
+  cardCount,
   onStart,
 }: FlashcardSessionDialogProps) {
   const { t } = useI18n();
@@ -97,13 +109,36 @@ export function FlashcardSessionDialog({
   const [scope, setScope] = React.useState<DeckScope>("due");
   const [cap, setCap] = React.useState<number>(DECK_CAP_CHOICES[0]);
   const [order, setOrder] = React.useState<CardOrder>("deck");
+  /** UNFILED = the whole deck; otherwise a `SubdeckBucket.id`. */
+  const [group, setGroup] = React.useState(UNFILED);
 
   const lookup = React.useCallback((id: string) => records[id], [records]);
+
+  const showGroups = isFilterableBuckets(buckets);
+
+  /** A review id belongs to a bucket only if that bucket holds it. Cloze review
+   *  ids are `<cardId>::c<n>`, and buckets are keyed by the CARD id, so the
+   *  match is on the half before `::` — matching the full review id would put
+   *  every cloze card in the unassigned bucket. */
+  const inGroup = React.useCallback(
+    (id: string) => {
+      if (group === UNFILED) return true;
+      const cardId = id.split("::")[0];
+      return buckets.some((b) => b.id === group && b.cardIds.includes(cardId));
+    },
+    [group, buckets],
+  );
+
+  /** Review ids inside the chosen group, in authored order. */
+  const scopedIds = React.useMemo(
+    () => (group === UNFILED ? reviewIds : reviewIds.filter(inGroup)),
+    [reviewIds, group, inGroup],
+  );
 
   // Re-classified whenever the deck or its records change, so the counts in the
   // filter labels are always the current truth — including after a session that
   // scheduled half the deck away.
-  const cards = React.useMemo(() => classifyCards(reviewIds, lookup), [reviewIds, lookup]);
+  const cards = React.useMemo(() => classifyCards(scopedIds, lookup), [scopedIds, lookup]);
   const counts = React.useMemo(() => scopeCounts(cards), [cards]);
 
   /** What Start will actually open — computed once and reused for BOTH the
@@ -129,6 +164,13 @@ export function FlashcardSessionDialog({
     return { resolved: kept, count: kept.length };
   }, [kind, cards, cap, scope, order, lookup]);
 
+  // A group that has just been emptied (the session you were in scheduled it
+  // away) must not leave the dialog showing zero cards with no way back except
+  // picking another pill. Fall back to the whole deck.
+  React.useEffect(() => {
+    if (group !== UNFILED && count === 0) setGroup(UNFILED);
+  }, [group, count]);
+
   const handleStart = () => {
     if (resolved.length === 0) return;
     haptic("success");
@@ -136,9 +178,24 @@ export function FlashcardSessionDialog({
     onClose();
   };
 
-  // Share of the deck this session covers — the bar answers "how much am I
-  // about to do?" without a second read of the count on the button.
-  const coverage = reviewIds.length > 0 ? Math.round((count / reviewIds.length) * 100) : 0;
+  /* Share of the CHOSEN SCOPE this session covers.
+   *
+   * The denominator counts SOURCE CARDS, not review units. `count` is already
+   * de-duplicated (a three-blank cloze is one card, not three), so dividing by
+   * review units made every deck containing a multi-blank card read as half
+   * covered while the button said "Study 1 card". Both sides have to be in the
+   * same unit or the percentage lies.
+   *
+   * When a group is active the denominator is that group, not the whole deck —
+   * otherwise selecting the smallest subdeck reads as a sliver of a bar it has
+   * no part in. */
+  const coverageDenominator = new Set(scopedIds.map((id) => id.split("::")[0])).size;
+  const coverage = coverageDenominator > 0 ? Math.round((count / coverageDenominator) * 100) : 0;
+
+  /** What the group row is called, and which icon its pills carry. */
+  const groupLabel = buckets[0]?.source === "tag" ? t("flash.session.tag") : t("flash.session.subdeck");
+  const GroupIcon = buckets[0]?.source === "tag" ? Tag : BookOpenCheck;
+  const activeBucket = buckets.find((b) => b.id === group);
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
@@ -161,9 +218,13 @@ export function FlashcardSessionDialog({
                     <Layers className="size-5" />
                   </div>
                   <div className="min-w-0">
-                    <DialogTitle className="text-lg font-bold tracking-tight sm:text-xl">{title}</DialogTitle>
+                    <DialogTitle className="text-lg font-bold tracking-tight sm:text-xl">
+                      {group === UNFILED
+                        ? title
+                        : `${title} · ${activeBucket?.source === "unfiled" ? t("flash.session.subdeckUnassigned") : activeBucket?.title ?? groupLabel}`}
+                    </DialogTitle>
                     <DialogDescription className="mt-0.5 text-xs leading-relaxed sm:text-sm">
-                      {t("flash.session.sheetSubtitle", { total: reviewIds.length })}
+                      {t("flash.session.sheetSubtitle", { total: scopedIds.length })}
                     </DialogDescription>
                   </div>
                 </div>
@@ -181,7 +242,7 @@ export function FlashcardSessionDialog({
                 <div className="flex items-center justify-between gap-3 text-xs">
                   <span className="font-medium text-foreground">{t("flash.session.coverage")}</span>
                   <span className="tabular-nums text-muted-foreground">
-                    {coverage}% · {count}/{reviewIds.length}
+                    {coverage}% · {count}/{coverageDenominator}
                   </span>
                 </div>
                 <MetricBar value={coverage} label={t("flash.session.coverage")} className="mt-2" />
@@ -242,6 +303,42 @@ export function FlashcardSessionDialog({
             ) : (
               <SectionItem>
                 <p className="osler-form-field__hint">{t("flash.session.cramHint")}</p>
+              </SectionItem>
+            )}
+
+            {/* Folders / subdecks / tags — whichever this deck already has. Only
+                rendered when picking one would actually change the session; a
+                single bucket is a filter with no other option. */}
+            {showGroups && (
+              <SectionItem>
+                <div>
+                  <SectionLabel icon={GroupIcon}>{groupLabel}</SectionLabel>
+                  <div
+                    className="flex max-h-32 flex-wrap gap-2 overflow-y-auto osler-scroll pe-1"
+                    data-walkthrough="flash-session-subdeck"
+                  >
+                    <Pill
+                      active={group === UNFILED}
+                      icon={Layers}
+                      onClick={() => { haptic("selection"); setGroup(UNFILED); }}
+                    >
+                      {/* Counted in source cards, matching every bucket pill beside it. */}
+                      {t("flash.session.subdeckAll")} <span className="tabular-nums">{cardCount}</span>
+                    </Pill>
+                    {buckets.map((b) => (
+                      <Pill
+                        key={b.id || "unfiled"}
+                        active={group === b.id}
+                        icon={b.source === "unfiled" ? Layers : b.source === "tag" ? Tag : BookOpenCheck}
+                        disabled={b.cardIds.length === 0}
+                        onClick={() => { haptic("selection"); setGroup(b.id); }}
+                      >
+                        {b.source === "unfiled" ? t("flash.session.subdeckUnassigned") : b.title}
+                        <span className="tabular-nums">{b.cardIds.length}</span>
+                      </Pill>
+                    ))}
+                  </div>
+                </div>
               </SectionItem>
             )}
 

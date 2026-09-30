@@ -359,14 +359,29 @@ function buildContent(node: ContentTreeNode, data: Record<string, unknown[]>, ef
   switch (nodeType) {
     case "flashcard": {
       const cards = (data.cards ?? []) as Flashcard[];
-      // If this node has children (branch node), they become subdecks
-      const subdecks: FlashcardSubdeck[] | undefined = node.items.length > 0
-        ? node.items.map((child) => ({
-            id: child.uid,
-            title: child.title,
-            parentId: node.uid,
-          }))
-        : undefined;
+      /* Subdecks come from TWO places, and the previous code kept only the
+       * first, which silently discarded the second:
+       *  - declared inside the pack file (`data.subdecks`), which is how an
+       *    author groups cards INSIDE one leaf deck;
+       *  - derived from a branch node's child folders.
+       * Reading only the folder children and setting `undefined` for a leaf
+       * meant a leaf deck's declared subdecks — and therefore every card's
+       * `subdeckId` — loaded as nothing. An author could build a subdeck
+       * structure in the admin editor, publish it, and the student app would
+       * have no idea it existed. Declared ones win on id collision: a folder's
+       * uid is also what a `subdeckId` refers to, so keeping the folder's title
+       * would rename an author-chosen subdeck. */
+      const declared = Array.isArray(data.subdecks) ? (data.subdecks as FlashcardSubdeck[]) : [];
+      const derived: FlashcardSubdeck[] = node.items.map((child) => ({
+        id: child.uid,
+        title: child.title,
+        parentId: node.uid,
+      }));
+      const declaredIds = new Set(declared.map((s) => s?.id).filter(Boolean));
+      const subdecks: FlashcardSubdeck[] = [
+        ...declared.filter((s) => s?.id),
+        ...derived.filter((c) => !declaredIds.has(c.id)),
+      ];
       return { meta, type: "flashcard", cards, subdecks } as FlashcardContent;
     }
     case "quiz":
