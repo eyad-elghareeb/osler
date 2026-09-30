@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion } from "framer-motion";
 import {
   Layers,
   RotateCcw,
@@ -1012,11 +1012,6 @@ function FlashcardStudioInner({
                   {renderImages(backImages, packPath)}
                 </motion.div>
               )}
-              {!isFlipped && (
-                <div className="mt-6 text-xs text-muted-foreground/60">
-                  {t("flash.tapToReveal")}
-                </div>
-              )}
               </div>
             </div>
           </div>
@@ -1116,17 +1111,6 @@ function FlashcardStudioInner({
               lang={cardLangById.get(card.id) ?? undefined}
               dangerouslySetInnerHTML={{ __html: renderCardMarkdown(card.front ?? "", packPath) }}
             />
-          </motion.div>
-          <motion.div
-            className="shrink-0 w-full px-6 pb-6 pt-2 text-center text-xs text-muted-foreground/60"
-            animate={{ opacity: isFlipped ? 0 : 1 }}
-            transition={
-              isFlipped
-                ? MOTION_TRANSITION.fast
-                : { ...MOTION_TRANSITION.base, delay: 0.15 }
-            }
-          >
-            {t("flash.tapToReveal")}
           </motion.div>
         </motion.div>
       </div>
@@ -1651,13 +1635,14 @@ function FlashcardStudioInner({
         {/* Card area — vertical Reels/TikTok-style snap gallery.
             The gallery fills the ENTIRE flex-1 area so the user can start
             a drag from anywhere — including the empty space above/below
-            the card. Each page centers its card visually; the surrounding
-            empty space is part of the snap interaction zone. The rating bar
-            below is an absolute overlay (not in the flex flow) so revealing
-            the answer never resizes this area or shifts the card. The page
-            bottom padding reserves room for that overlay (~132px mobile /
-            ~158px desktop) so it never covers card content. */}
-        <div className="flex-1 min-h-0 bg-card relative" data-walkthrough="flash-card">
+            the card. The surrounding empty space is part of the snap
+            interaction zone. The rating bar below is IN the flex flow with a
+            constant height (it is mounted whether or not it is revealed), so
+            flipping the answer resizes nothing and the card never shifts. That
+            in-flow footprint is why the page padding is symmetric: the bar
+            already reserves its own space, so nothing has to be reserved
+            again with an oversized bottom pad. */}
+        <div className="flex-1 min-h-0 bg-card" data-walkthrough="flash-card">
           <VerticalSnapGallery
             items={currentDeckCards}
             currentIndex={cardIndex}
@@ -1670,7 +1655,7 @@ function FlashcardStudioInner({
             className="w-full h-full"
             cardClassName="w-full h-full"
             renderItem={(card, idx, _interactive) => (
-              <div className="w-full h-full flex items-center justify-center p-4 sm:p-6 pb-36 sm:pb-44">
+              <div className="w-full h-full flex items-center justify-center p-4 sm:p-6">
                 <div className="w-full max-w-4xl self-stretch">
                   {renderFlashcardFace(card, idx === cardIndex ? flipped : false)}
                 </div>
@@ -1679,82 +1664,79 @@ function FlashcardStudioInner({
           />
         </div>
 
-        {/* Rating buttons — absolute overlay pinned to the bottom of the
-            study surface. Overlay (not flex) placement keeps the card area
-            at a constant height, so flipping never shifts the card.
-            Notch insets ride on a style prop (not competing padding
-            utilities) so the resting `px-4 pt-3` always survives. */}
-        <AnimatePresence>
-          {flipped && (
+        {/* Rating bar — IN the flex flow, and mounted whether or not the answer is
+            revealed. A constant height is the whole point: revealing the answer
+            resizes nothing, so the card never shifts under the user's thumb.
+            Before the first flip it reads as a hint strip that teaches the
+            interaction rather than as dead space, and the buttons are disabled
+            so they are neither tappable nor tabbable yet.
+
+            No safe-area maths here: the outer container already carries
+            `safe-pb` / `safe-px`, and the old overlay re-added the bottom inset
+            on top of it — roughly 34px of dead space on a notched iPhone. */}
+        <div
+          className="shrink-0 border-t border-border bg-card/80 px-4 pt-2.5 pb-2 backdrop-blur-md"
+          data-walkthrough="flash-rate"
+        >
+          <div className="max-w-lg mx-auto">
+            <div className="text-[11px] uppercase tracking-wider text-muted-foreground text-center mb-2 h-4">
+              {t(flipped ? "flash.ratePrompt" : "flash.rateHint")}
+            </div>
             <motion.div
-              initial={{ opacity: 0, y: 16 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 16 }}
+              className={cn("grid grid-cols-4 gap-1.5", !flipped && "opacity-30")}
+              animate={{ y: flipped ? 0 : 4 }}
               transition={MOTION_TRANSITION.fast}
-              className="absolute bottom-0 inset-x-0 z-20 border-t border-border bg-card/95 backdrop-blur-md px-4 pt-3"
-              style={{
-                paddingBottom: "calc(0.75rem + env(safe-area-inset-bottom, 0px))",
-                paddingLeft: "max(1rem, env(safe-area-inset-left, 0px))",
-                paddingRight: "max(1rem, env(safe-area-inset-right, 0px))",
-              }}
-              data-walkthrough="flash-rate"
             >
-              <div className="max-w-lg mx-auto">
-                <div className="text-[11px] uppercase tracking-wider text-muted-foreground text-center mb-2">
-                  {t("flash.ratePrompt")}
-                </div>
-                <div className="grid grid-cols-4 gap-1.5">
-                  <RateButton
-                    label={t("flash.session.rateAgain")}
-                    minutes={ratePreview.again.dueInMinutes}
-                    shortcut="1"
-                    rating="again"
-                    color="red"
-                    icon={X}
-                    onRate={rateCard}
-                  />
-                  <RateButton
-                    label={t("flash.session.rateHard")}
-                    minutes={ratePreview.hard.dueInMinutes}
-                    shortcut="2"
-                    rating="hard"
-                    color="orange"
-                    icon={RotateCcw}
-                    onRate={rateCard}
-                  />
-                  <RateButton
-                    label={t("flash.session.rateGood")}
-                    minutes={ratePreview.good.dueInMinutes}
-                    shortcut="3"
-                    rating="good"
-                    color="emerald"
-                    icon={Check}
-                    onRate={rateCard}
-                  />
-                  <RateButton
-                    label={t("flash.session.rateEasy")}
-                    minutes={ratePreview.easy.dueInMinutes}
-                    shortcut="4"
-                    rating="easy"
-                    color="blue"
-                    icon={Zap}
-                    onRate={rateCard}
-                  />
-                </div>
-                {/* Keyboard hints are desktop-only — on touch they add
-                    overlay height for shortcuts that don't exist there. */}
-                <div className="hidden sm:flex items-center justify-center gap-2 mt-2 text-[11px] text-muted-foreground/40">
-                  <span><kbd className="px-1 py-0.5 rounded border border-border text-[11px]">1</kbd> {t("flash.session.rateAgain")}</span>
-                  <span><kbd className="px-1 py-0.5 rounded border border-border text-[11px]">2</kbd> {t("flash.session.rateHard")}</span>
-                  <span><kbd className="px-1 py-0.5 rounded border border-border text-[11px]">3</kbd> {t("flash.session.rateGood")}</span>
-                  <span><kbd className="px-1 py-0.5 rounded border border-border text-[11px]">4</kbd> {t("flash.session.rateEasy")}</span>
-                  <span className="hidden sm:inline"><kbd className="px-1 py-0.5 rounded border border-border text-[11px]">←</kbd><kbd className="px-1 py-0.5 rounded border border-border text-[11px]">→</kbd> {t("flash.keyboardNav")}</span>
-                  <span className="hidden sm:inline"><kbd className="px-1 py-0.5 rounded border border-border text-[11px]">Esc</kbd> {t("flash.exit")}</span>
-                </div>
-              </div>
+              <RateButton
+                label={t("flash.session.rateAgain")}
+                minutes={ratePreview.again.dueInMinutes}
+                disabled={!flipped}
+                shortcut="1"
+                rating="again"
+                color="red"
+                icon={X}
+                onRate={rateCard}
+              />
+              <RateButton
+                label={t("flash.session.rateHard")}
+                minutes={ratePreview.hard.dueInMinutes}
+                disabled={!flipped}
+                shortcut="2"
+                rating="hard"
+                color="orange"
+                icon={RotateCcw}
+                onRate={rateCard}
+              />
+              <RateButton
+                label={t("flash.session.rateGood")}
+                minutes={ratePreview.good.dueInMinutes}
+                disabled={!flipped}
+                shortcut="3"
+                rating="good"
+                color="emerald"
+                icon={Check}
+                onRate={rateCard}
+              />
+              <RateButton
+                label={t("flash.session.rateEasy")}
+                minutes={ratePreview.easy.dueInMinutes}
+                disabled={!flipped}
+                shortcut="4"
+                rating="easy"
+                color="blue"
+                icon={Zap}
+                onRate={rateCard}
+              />
             </motion.div>
-          )}
-        </AnimatePresence>
+            {/* Only the bindings that are NOT already printed on a button —
+                the rating digits live in each RateButton's own kbd chip, and
+                duplicating them here cost four labels and a line of height. */}
+            <div className="hidden sm:flex items-center justify-center gap-3 mt-1.5 text-[11px] text-muted-foreground/40">
+              <span><kbd className="px-1 py-0.5 rounded border border-border text-[11px]">←</kbd><kbd className="px-1 py-0.5 rounded border border-border text-[11px]">→</kbd> {t("flash.keyboardNav")}</span>
+              <span><kbd className="px-1 py-0.5 rounded border border-border text-[11px]">Esc</kbd> {t("flash.exit")}</span>
+            </div>
+          </div>
+        </div>
       </div>
     );
   }
@@ -1912,6 +1894,7 @@ function RateButton({
   rating,
   color,
   icon: Icon,
+  disabled,
   onRate,
 }: {
   label: string;
@@ -1921,6 +1904,7 @@ function RateButton({
   rating: ReviewRating;
   color: "red" | "orange" | "emerald" | "blue";
   icon: React.ComponentType<{ className?: string }>;
+  disabled?: boolean;
   onRate: (r: ReviewRating) => void;
 }) {
   const { t } = useI18n();
@@ -1936,6 +1920,7 @@ function RateButton({
     <Button
       type="button"
       variant="outline"
+      disabled={disabled}
       onClick={() => onRate(rating)}
       className={cn(
         "h-auto w-full flex-col gap-0.5 px-1.5 py-2 rounded-xl border-2 transition-all",
@@ -1949,7 +1934,12 @@ function RateButton({
       <span className="text-[11px] opacity-70 tabular-nums">
         {t(`flash.interval.${due.unit}`, { n: due.value })}
       </span>
-      <kbd className="text-[11px] px-1 py-0.5 rounded border border-current/20 opacity-50">{shortcut}</kbd>
+      {/* Desktop only: the bar's footprint is reserved permanently now, so
+          every pixel here is permanent mobile height. The same binding is
+          listed in the hint strip below the grid on larger screens. */}
+      <kbd className="hidden sm:inline text-[11px] px-1 py-0.5 rounded border border-current/20 opacity-50">
+        {shortcut}
+      </kbd>
     </Button>
   );
 }
