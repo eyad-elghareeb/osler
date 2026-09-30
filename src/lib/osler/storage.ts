@@ -2221,6 +2221,52 @@ export const flashcardReview = {
     setCached("flashcardReviews", key, record);
     idbPut("flashcardReviews", key, record).catch(console.warn);
     dispatchChange("osler-flashcard-changed");
+    return { record, previous: prev ?? null };
+  },
+
+  /**
+   * Put a card's record back the way it was, or remove it if it had none.
+   *
+   * This is the undo path, and the reason `recordReview` returns what it wrote.
+   * Restoring the PREVIOUS record verbatim is the only correct undo: recomputing
+   * a "reverse" schedule would have to invert the ease maths, the fuzz and the
+   * lapse penalty, and any of those going wrong would silently corrupt a card's
+   * interval rather than merely mis-count a stat.
+   *
+   * A deletion is a tombstone, not a `remove` — the cache is also fed to the
+   * sync layer, and dropping a row outright would look like a fresh card to
+   * every other device. The tombstone is rank-ordered by `lastReviewed` (the
+   * same rule the deck reset uses), so a replay of the same op reaches the same
+   * conclusion on both ends.
+   */
+  revertReview(
+    deckUid: string,
+    cardId: string,
+    previous: FlashcardReviewRecord | null,
+  ) {
+    const key = flashcardKey(deckUid, cardId);
+    if (previous) {
+      setCached("flashcardReviews", key, previous);
+      idbPut("flashcardReviews", key, previous).catch(console.warn);
+    } else {
+      // Never reviewed before this one: tombstone so a synced delete wins over
+      // the review that created the record on another device.
+      const tombstone: FlashcardReviewRecord = {
+        ease: 0,
+        interval: 0,
+        dueDate: 0,
+        lastReviewed: Date.now(),
+        reviewCount: 0,
+        correctCount: 0,
+        reps: 0,
+        lapses: 0,
+        relearnStep: 0,
+        deletedAt: Date.now(),
+      };
+      setCached("flashcardReviews", key, tombstone);
+      idbPut("flashcardReviews", key, tombstone).catch(console.warn);
+    }
+    dispatchChange("osler-flashcard-changed");
   },
 
   /**

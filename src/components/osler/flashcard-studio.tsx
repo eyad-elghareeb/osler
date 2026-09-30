@@ -6,6 +6,7 @@ import {
   Layers,
   RotateCcw,
   Trash2,
+  Undo2,
   Check,
   X,
   Clock,
@@ -45,6 +46,7 @@ import { flashcardReview, type CardFontFamily } from "@/lib/osler/storage";
 import { formatDueIn, type ReviewRating } from "@/lib/osler/srs";
 import { useFlashcardSettings } from "@/hooks/use-flashcard-settings";
 import type { RawReviewRecord } from "@/lib/osler/srs";
+import type { FlashcardReviewRecord } from "@/lib/osler/storage";
 import { useContentTree } from "@/hooks/use-content-tree";
 import { useToast } from "@/hooks/use-toast";
 import { useShortcutBindings } from "@/hooks/use-shortcuts";
@@ -610,6 +612,17 @@ function FlashcardStudioInner({
   const [sessionResults, setSessionResults] = React.useState<
     { cardId: string; rating: ReviewRating }[]
   >([]);
+  /**
+   * The last rating applied, kept with the record it replaced so it can be put
+   * back exactly. `previous` is the record as it stood BEFORE the rating — the
+   * only thing that can be restored faithfully, since the scheduler's ease, fuzz
+   * and lapse maths do not invert.
+   */
+  const [undoEntry, setUndoEntry] = React.useState<{
+    cardIndex: number;
+    cardId: string;
+    previous: FlashcardReviewRecord | null;
+  } | null>(null);
   const [stats, setStats] = React.useState({
     new: 0,
     due: 0,
@@ -822,8 +835,8 @@ function FlashcardStudioInner({
     return expandCards(mergeCards(collectLeafUids(studyNode)));
   }, [studyNode, mergeCards]);
 
-  // Card id → the folder it was authored in (so image / audio assets resolve
-  // against the right pack) and → the data file when the leaf holds exactly one.
+  // Card id → the folder it was authored in (so image assets resolve against
+  // the right pack) and → the data file when the leaf holds exactly one.
   // Built by walking the flashcard tree once and matching leaf uids to content.
   //
   // The admin deep-link needs a whole R2 key — folder AND filename. Several
@@ -1031,11 +1044,16 @@ function FlashcardStudioInner({
   function rateCard(rating: ReviewRating) {
     if (!studyNode || !currentCard) return;
     haptic(rating === "again" ? "light" : "selection");
-    flashcardReview.recordReview(studyNode.uid, currentCard.reviewId, rating);
+    const { previous } = flashcardReview.recordReview(
+      studyNode.uid,
+      currentCard.reviewId,
+      rating,
+    );
     setSessionResults((prev) => [
       ...prev,
       { cardId: currentCard.reviewId, rating },
     ]);
+    setUndoEntry({ cardIndex, cardId: currentCard.reviewId, previous });
 
     if (cardIndex < sessionCards.length - 1) {
       setCardIndex((i) => i + 1);
@@ -1044,6 +1062,32 @@ function FlashcardStudioInner({
     } else {
       setMode("complete");
     }
+  }
+
+  /**
+   * Take back the last rating.
+   *
+   * Restores the record verbatim rather than running the scheduler backwards, and
+   * steps back to the card. Also returns to the session when the rating was the
+   * one that ended it — otherwise undo on a finished session would drop the
+   * student into a deck view with no session behind it.
+   */
+  function undoLastRating() {
+    if (!undoEntry || !studyNode) return;
+    haptic("light");
+    flashcardReview.revertReview(studyNode.uid, undoEntry.cardId, undoEntry.previous);
+    setSessionResults((prev) => {
+      const at = prev.findIndex((r) => r.cardId === undoEntry.cardId);
+      if (at < 0) return prev;
+      return [...prev.slice(0, at), ...prev.slice(at + 1)];
+    });
+    setUndoEntry(null);
+    setMode("study");
+    setCardIndex(undoEntry.cardIndex);
+    // Land on the answer side: the student just saw it, and flipping it back to
+    // the question would make the restored state look like nothing happened.
+    setFlipped(true);
+    setIsFlipping(false);
   }
 
   function nextCard() {
@@ -1800,6 +1844,14 @@ function FlashcardStudioInner({
           </div>
 
           <div className="flex flex-col gap-2">
+            {/* Undo stays available on the completion screen: the rating that ended
+                the session is exactly the one most worth taking back. */}
+            {undoEntry && (
+              <Button size="lg" variant="outline" onClick={undoLastRating} className="w-full">
+                <Undo2 className="size-4" />
+                {t("flash.undo")}
+              </Button>
+            )}
             <Button size="lg" onClick={restartDeck} className="w-full">
               <RotateCcw className="size-4" />
               {t("flash.home.studyAgain")}
@@ -1919,6 +1971,20 @@ function FlashcardStudioInner({
           >
             <LifeBuoy className="size-3.5" />
           </button>
+
+          {/* Undo the last rating. A mis-tap on a four-button bar is easy — an
+              "easy" mis-tap schedules the card weeks out, and without this the
+              only recovery was resetting the whole deck. */}
+          {undoEntry && (
+            <button
+              onClick={undoLastRating}
+              className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground active:text-foreground transition-colors ms-1 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 osler-touch-target"
+              title={t("flash.undo")}
+              aria-label={t("flash.undo")}
+            >
+              <Undo2 className="size-3.5" />
+            </button>
+          )}
           {isAdminUser && (
             <button
               onClick={editCardInAdmin}
