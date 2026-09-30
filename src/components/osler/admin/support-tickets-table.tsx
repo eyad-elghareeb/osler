@@ -9,6 +9,7 @@ import {
   ChevronRight,
   CircleCheck,
   ClipboardList,
+  Layers,
   LifeBuoy,
   Loader2,
   Pencil,
@@ -40,7 +41,12 @@ import { useAdminSettings } from "@/components/osler/admin/admin-settings-contex
 import { TICKET_CATEGORY_I18N, TICKET_STATUS_I18N } from "@/lib/osler/support";
 import { loadNodeByUid } from "@/lib/osler/content";
 
-const SOURCE_ICON = { qbank: ClipboardList, library: BookOpen, settings: Settings2 };
+const SOURCE_ICON = {
+  qbank: ClipboardList,
+  library: BookOpen,
+  settings: Settings2,
+  flashcard: Layers,
+};
 const STATUS_BADGE_CLASS: Record<AdminSupportTicket["status"], string> = {
   open: "bg-warning-soft text-warning border-warning/30",
   in_progress: "bg-info-soft text-info border-info/30",
@@ -271,14 +277,18 @@ function TicketDetailDialog({ ticket, thread, onClose, onUpdated, onDeleted }: {
         }
         router.push(`/admin/content/raw?key=${encodeURIComponent(key)}${focusSuffix}`);
       };
-      // 1. Manifest node gives the pack folder + data filenames.
+      // 1. Manifest node gives the pack folder + data filenames. The content
+      //    category comes from the ticket's own source, not a hardcoded
+      //    "qbank" — a flashcard report's pack lives under content-files/flashcard/,
+      //    and looking under qbank/ would find nothing.
+      const category = ticket.source === "flashcard" ? "flashcard" : "qbank";
       const node = await loadNodeByUid(ctx.packUid).catch(() => null);
       if (node) {
-        let candidates = (node.files ?? []).map((f) => `content-files/qbank/${node.path}${f}`);
+        let candidates = (node.files ?? []).map((f) => `content-files/${category}/${node.path}${f}`);
         if (candidates.length === 0) {
           // No filenames on the node — discover files under the pack prefix.
           try {
-            const listing = await adminApi.listR2Keys(`qbank/${node.path}`);
+            const listing = await adminApi.listR2Keys(`${category}/${node.path}`);
             candidates = (listing.items ?? []).map((it) => it.key).filter((k) => k.endsWith(".json"));
           } catch {
             candidates = [];
@@ -289,11 +299,15 @@ function TicketDetailDialog({ ticket, thread, onClose, onUpdated, onDeleted }: {
           return;
         }
         if (candidates.length > 1 && ctx.qid) {
-          // Pick the file that actually contains the reported question.
+          // Pick the file that actually contains the reported item. A flashcard
+          // qid is the card's review id, which for a cloze is `<cardId>::c<n>`
+          // — that composite never appears in the file, so match the card id
+          // half instead, or the search would fail for every cloze card.
+          const needle = ctx.qid.split("::")[0];
           for (const key of candidates) {
             try {
               const r = await adminApi.getR2Content(key);
-              if (r.body.includes(`"${ctx.qid}"`)) {
+              if (r.body.includes(`"${needle}"`)) {
                 await openKey(key);
                 return;
               }

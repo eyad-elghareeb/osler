@@ -93,7 +93,14 @@ export function ReportTicketDialog({
   if (username) contextLines.push(t("support.contextUser", { name: username }));
   else contextLines.push(t("support.contextGuest"));
   if (context?.packTitle) contextLines.push(`${t("support.contextPack")}: ${context.packTitle}`);
-  if (context?.qid) contextLines.push(`${t("support.contextQuestionId")}: ${context.qid}`);
+  // Flashcard reports name the card, not a question index — the same `qid`
+  // field carries the card's id, which is what the admin editor's `focus`
+  // parameter takes.
+  if (context?.qid) {
+    contextLines.push(
+      `${source === "flashcard" ? t("support.contextCardId") : t("support.contextQuestionId")}: ${context.qid}`,
+    );
+  }
   if (context?.articleTitle) contextLines.push(`${t("support.contextArticle")}: ${context.articleTitle}`);
   if (context?.question?.stem) contextLines.push(t("support.attachFullQuestion"));
 

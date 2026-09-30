@@ -27,6 +27,8 @@ import {
   Info,
   Sliders,
   NotebookPen,
+  LifeBuoy,
+  SquarePen,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { ENGINE_META, loadContentByUid, collectPackUrls, collectLeafUids, flattenTree, findNodeByUid } from "@/lib/osler/content";
@@ -67,7 +69,10 @@ import { ContentCacheButton } from "./content-cache-button";
 import { EmptyState, ComingSoonState, StatTile, MetricBar, ChartCard, HubSkeleton, ContentUnavailableState } from "./ui-primitives";
 import { FlashcardSettingsPanel, flashcardWidthClass } from "./flashcard-settings-panel";
 import { NotesPanel } from "@/components/osler/lazy-tools";
+import { ReportTicketDialog } from "@/components/osler/report-ticket-dialog";
 import type { NotePrefill } from "@/components/osler/notes-panel";
+import type { TicketContext } from "@/lib/osler/support";
+import { useOslerSession } from "@/lib/osler/session-context";
 import { NavigationStack } from "./navigation-stack";
 import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
 import { useOslerRouter, routeFor } from "@/lib/osler/navigation";
@@ -499,6 +504,7 @@ function FlashcardStudioInner({
 
   const { t, rtl, contentFilter } = useI18n();
   const { toast } = useToast();
+  const { cloudSession } = useOslerSession();
   const {
     trees,
     leafContent,
@@ -619,6 +625,7 @@ function FlashcardStudioInner({
   const [settingsOpen, setSettingsOpen] = React.useState(false);
   const [notesOpen, setNotesOpen] = React.useState(false);
   const [notesCreateSeq, setNotesCreateSeq] = React.useState(0);
+  const [reportOpen, setReportOpen] = React.useState(false);
 
   /** Opens the notes panel already holding this card, prefilled. A factory
    *  rather than an object so it reads the card on screen when the button is
@@ -802,17 +809,24 @@ function FlashcardStudioInner({
     return expandCards(mergeCards(collectLeafUids(studyNode)));
   }, [studyNode, mergeCards]);
 
-  // Map each card id to its source pack path so image / audio assets can be
-  // resolved relative to the folder the card was authored in. Built by walking
-  // the flashcard tree once and matching leaf uids to their content.
-  const cardPathById = React.useMemo(() => {
-    const map = new Map<string, string>();
+  // Card id → the folder it was authored in (so image / audio assets resolve
+  // against the right pack) and → the data file when the leaf holds exactly one.
+  // Built by walking the flashcard tree once and matching leaf uids to content.
+  //
+  // The admin deep-link needs a whole R2 key — folder AND filename. Several
+  // .json files per leaf folder is a supported shape, so only a single-file leaf
+  // yields a filename; with several, telling them apart would mean reading each
+  // file, which is not worth a network round-trip for a shortcut link.
+  const cardOriginById = React.useMemo(() => {
+    const path = new Map<string, string>();
+    const file = new Map<string, string>();
     const walk = (node: ContentTreeNode) => {
       if (node.items.length === 0) {
         const content = leafContent.get(node.uid);
         if (content?.type === "flashcard") {
           for (const card of (content as FlashcardContent).cards) {
-            map.set(card.id, node.path);
+            path.set(card.id, node.path);
+            if (node.files?.length === 1) file.set(card.id, node.files[0]);
           }
         }
         return;
@@ -820,7 +834,7 @@ function FlashcardStudioInner({
       node.items.forEach(walk);
     };
     tree.forEach(walk);
-    return map;
+    return { path, file };
   }, [tree, leafContent]);
 
   // Card id → declared pack lang, so study faces follow the CONTENT's
@@ -876,6 +890,52 @@ function FlashcardStudioInner({
     // external store — without it the labels would freeze after the first tap.
     [studyNode?.uid, currentCard?.reviewId, reviewTick],
   );
+
+  // The role comes from the local cloud session — the admin APIs re-verify it
+  // on every request, so this is purely an entrance affordance, same as the app
+  // shell's own admin shortcut.
+  const isAdminUser =
+    cloudSession?.user.role === "admin" || cloudSession?.user.role === "content_admin";
+
+  /** Report context for the current card. `qid` carries the CARD's review id,
+   *  which is unique per cloze index (so a report on one cloze points at that
+   *  cloze) and is what the admin editor's `focus` parameter takes. */
+  const reportContext: TicketContext | undefined = React.useMemo(
+    () =>
+      currentCard
+        ? {
+            packUid: studyNode?.uid,
+            packTitle: studyNode?.title,
+            qid: currentCard.reviewId,
+            engine: "flashcard",
+            questionExcerpt: cardNoteTitle(currentCard.card) || undefined,
+          }
+        : undefined,
+    [currentCard, studyNode?.uid, studyNode?.title],
+  );
+
+  /** Deep-link into the admin raw editor at this card.
+   *
+   *  The key is built from what the client already holds — the pack folder and
+   *  data filename the card was authored under — so no admin API call is needed.
+   *  `?focus` scrolls the editor to the card. When the card's leaf holds several
+   *  data files we cannot say which one, so the shortcut is withheld rather than
+   *  pointing at a file that may not contain the card at all. */
+  const editCardInAdmin = React.useCallback(() => {
+    const card = currentCard?.card;
+    const packPath = card ? cardOriginById.path.get(card.id) : undefined;
+    const file = card ? cardOriginById.file.get(card.id) : undefined;
+    if (!currentCard || !packPath || !file) {
+      toast({ title: t("flash.adminResolveFailed"), variant: "destructive" });
+      return;
+    }
+    haptic("selection");
+    const key = `content-files/flashcard/${packPath}${file}`;
+    router.push(
+      `/admin/content/raw?key=${encodeURIComponent(key)}&focus=${encodeURIComponent(currentCard.reviewId)}`,
+    );
+  }, [currentCard, cardOriginById, router, t]);
+  const canEditCardInAdmin = !!currentCard && !!cardOriginById.file.get(currentCard.card.id);
 
   function startSession(cards: Flashcard[], uid: string) {
     haptic("selection");
@@ -967,6 +1027,17 @@ function FlashcardStudioInner({
           haptic("selection");
           setSettingsOpen((v) => !v);
           return;
+        case "flashcard.report":
+          if (!currentCard) return;
+          e.preventDefault();
+          haptic("selection");
+          setReportOpen(true);
+          return;
+        case "flashcard.notes":
+          if (!currentCard) return;
+          e.preventDefault();
+          sendCardToNotes();
+          return;
         case "flashcard.again": case "flashcard.hard": case "flashcard.good": case "flashcard.easy": {
           if (!flipped) return;
           e.preventDefault();
@@ -1040,7 +1111,7 @@ function FlashcardStudioInner({
   ) => {
     if (!study) return null;
     const { card, clozeIdx } = study;
-    const packPath = cardPathById.get(card.id) ?? "";
+    const packPath = cardOriginById.path.get(card.id) ?? "";
     const frontImages = asImageList(card.image);
     const backImages = asImageList(card.backImage);
 
@@ -1263,7 +1334,7 @@ function FlashcardStudioInner({
     const clozeRows: string[] = [];
 
     for (const card of cards) {
-      const packPath = cardPathById.get(card.id) ?? "";
+      const packPath = cardOriginById.path.get(card.id) ?? "";
       const sdId = card.subdeckId ?? "";
       const tagPrefix = sdId
         ? `${title.replace(/\s+/g, "::")}::${sdId.replace(/\s+/g, "::")}`
@@ -1730,6 +1801,29 @@ function FlashcardStudioInner({
             <NotebookPen className="size-3.5" />
           </button>
 
+          {/* Report + (for admins) edit the card in place. Both icon-only: the
+              header row is tight on a phone and these are infrequent actions. */}
+          <button
+            onClick={() => { haptic("selection"); setReportOpen(true); }}
+            disabled={!currentCard}
+            className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground active:text-foreground transition-colors ms-1 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 osler-touch-target disabled:opacity-40"
+            title={t("flash.report")}
+            aria-label={t("flash.report")}
+          >
+            <LifeBuoy className="size-3.5" />
+          </button>
+          {isAdminUser && (
+            <button
+              onClick={editCardInAdmin}
+              disabled={!canEditCardInAdmin}
+              className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground active:text-foreground transition-colors ms-1 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 osler-touch-target disabled:opacity-40"
+              title={t("flash.editInAdmin")}
+              aria-label={t("flash.editInAdmin")}
+            >
+              <SquarePen className="size-3.5" />
+            </button>
+          )}
+
           {/* Card settings — typography, layout and the repeat algorithm. Icon-only
               below `sm` because the header row is tight on a phone; the label
               appears once there is room. */}
@@ -1881,6 +1975,17 @@ function FlashcardStudioInner({
           packUid={studyNode?.uid}
           packTitle={studyNode?.title}
         />
+
+        {/* Mounted only while reporting so its subtree does not sit in the
+            flashcards route's static chunk graph. */}
+        {reportOpen && (
+          <ReportTicketDialog
+            open
+            onOpenChange={setReportOpen}
+            source="flashcard"
+            context={reportContext}
+          />
+        )}
       </div>
     );
   }

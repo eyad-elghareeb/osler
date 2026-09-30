@@ -22,10 +22,14 @@ import {
 } from "@/lib/osler/cloud";
 import { accountScopedKey, getAccountScopedSetting, settings } from "@/lib/osler/storage";
 import { randomId } from "@/lib/osler/random";
+import { TICKET_SOURCES } from "@/lib/osler/support-ticket-sources";
 import type { StringKey } from "@/lib/osler/i18n";
 
 export type TicketStatus = "open" | "in_progress" | "resolved";
-export type TicketSource = "settings" | "qbank" | "library";
+/** The wire values a ticket's `source` may take. Derived from the client-side
+ *  allowlist so a new report surface is a one-line change, and the worker's
+ *  mirror of the list is pinned against it by ticket-source.test.ts. */
+export type TicketSource = (typeof TICKET_SOURCES)[number];
 export type TicketCategory = "bug" | "content" | "feature" | "other";
 
 /** Full question payload attached to QBank reports — mirrors the AI
@@ -44,6 +48,11 @@ export interface TicketContext {
   packUid?: string;
   packTitle?: string;
   qid?: string;
+  /** Engine the report was filed from, when it is not the default for the
+   *  source. A flashcard report carries this because the admin "open in
+   *  editor" shortcut has to pick a content category, and the ticket's
+   *  `source` is what tells it which pack folder to look under. */
+  engine?: string;
   questionExcerpt?: string;
   /** The reporter's chosen answer text at report time. */
   selectedAnswer?: string;

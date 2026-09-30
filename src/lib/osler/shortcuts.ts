@@ -66,6 +66,11 @@ export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = [
   action("flashcard.exit", "flashcard", "escape"),
   action("flashcard.restart", "flashcard", "r"),
   action("flashcard.settings", "flashcard", ","),
+  // Report a problem with the current card. "edit in admin" deliberately has NO
+  // key: it is a conditional affordance (admin role AND a card whose source file
+  // resolves) rather than a fixed binding, and `e` is taken by the global search.
+  action("flashcard.report", "flashcard", "mod+shift+r"),
+  action("flashcard.notes", "flashcard", "mod+shift+n"),
   action("reader.close", "reader", "escape"),
   action("reader.notes", "reader", "n"),
   action("reader.bookmark", "reader", "mod+d"),

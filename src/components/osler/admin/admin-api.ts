@@ -2,6 +2,7 @@
 
 import { readCloudSession, cloudEnabled } from "@/lib/osler/cloud";
 import { getConfig } from "@/lib/osler/config";
+import type { TicketSource } from "@/lib/osler/support";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -151,7 +152,7 @@ export interface AdminSupportTicket {
   id: string;
   userId: string | null;
   username: string | null;
-  source: "settings" | "qbank" | "library";
+  source: TicketSource;
   category: "bug" | "content" | "feature" | "other";
   subject: string;
   message: string;
