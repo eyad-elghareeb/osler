@@ -8,6 +8,7 @@
  */
 
 import * as SyncProtocol from "./sync-protocol";
+import { downloadBlob } from "@/lib/osler/download";
 
 export type ImportMode = "merge" | "replace";
 
@@ -23,15 +24,8 @@ export interface ImportResult {
 export function downloadBackup(wireData: string, filename?: string): void {
   if (typeof window === "undefined") return;
   const blob = new Blob([wireData], { type: "application/octet-stream" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
   const date = new Date().toISOString().split("T")[0];
-  a.href = url;
-  a.download = filename ?? `Osler_Backup_${date}.osler-backup`;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  downloadBlob(blob, filename ?? `Osler_Backup_${date}.osler-backup`);
 }
 
 /**

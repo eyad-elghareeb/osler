@@ -30,6 +30,7 @@ import type { ContentTreeNode } from "@/components/osler/admin/content-tree-pane
 import { clearContentCache } from "@/lib/osler/content";
 import { invalidateContentVersion } from "@/lib/osler/content-version";
 import { collectStagedKeys, folderPathOf, keyspaceOf, stripKeyspace, isDraftsFolder } from "./types";
+import { downloadBlob } from "@/lib/osler/download";
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -901,14 +902,7 @@ export function useContentActions({
       } else {
         blob = await adminApi.getR2Binary(node.r2Key);
       }
-      const objUrl = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = objUrl;
-      a.download = node.name;
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(objUrl);
+      downloadBlob(blob, node.name);
     } catch (err) {
       console.error("Download failed:", err);
       toast({ title: t("admin.toast.downloadFailed"), variant: "destructive" });

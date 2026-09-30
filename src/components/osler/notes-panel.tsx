@@ -56,6 +56,7 @@ import { isTextInput } from "@/lib/osler/shortcuts";
 import { haptic } from "@/lib/osler/native";
 import { useI18n } from "./i18n-provider";
 import { MilkdownEditor } from "./milkdown-editor";
+import { downloadBlob } from "@/lib/osler/download";
 
 /* ── Time-ago formatter ─────────────────────────────────────────────── */
 function timeAgo(ts: number, t: (k: any, p?: any) => string): string {
@@ -97,12 +98,7 @@ function noteToMarkdown(note: NoteRecord): string {
 /** Download a note as a `.md` file (used by the editor + list card buttons). */
 function downloadNoteMarkdown(note: NoteRecord): void {
   const blob = new Blob([noteToMarkdown(note)], { type: "text/markdown;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = noteFileName(note);
-  a.click();
-  URL.revokeObjectURL(url);
+  downloadBlob(blob, noteFileName(note));
 }
 
 /* ── Folder helpers ───────────────────────────────────────────── */
@@ -172,12 +168,7 @@ async function exportNotesZip(notes: NoteRecord[], folders: NoteFolderRecord[]):
     zip.file(rel, noteToMarkdown(note));
   }
   const blob = await zip.generateAsync({ type: "blob" });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `osler-notes-${new Date().toISOString().slice(0, 10)}.zip`;
-  a.click();
-  URL.revokeObjectURL(url);
+  downloadBlob(blob, `osler-notes-${new Date().toISOString().slice(0, 10)}.zip`);
 }
 
 /* ── Main panel component ───────────────────────────────────────────── */

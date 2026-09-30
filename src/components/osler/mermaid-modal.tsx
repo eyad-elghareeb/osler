@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { useI18n } from "./i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
+import { downloadBlob } from "@/lib/osler/download";
 
 interface MermaidModalProps {
   svg: string;
@@ -67,12 +68,7 @@ export function MermaidModal({ svg, title, onClose }: MermaidModalProps) {
   const downloadSvg = () => {
     haptic("light");
     const blob = new Blob([svg], { type: "image/svg+xml" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${title ?? "diagram"}.svg`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadBlob(blob, `${title ?? "diagram"}.svg`);
   };
 
   const zoomIn = () => { haptic("selection"); setScale((s) => Math.min(5, s + 0.25)); };

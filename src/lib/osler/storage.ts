@@ -470,9 +470,41 @@ function hookConnection(db: IDBDatabase): IDBDatabase {
   dbInstance = db;
   db.onversionchange = () => {
     if (dbInstance === db) dbInstance = null;
+    dbReady = null;
     try { db.close(); } catch { /* already closed */ }
   };
+  // `close` fires when the browser drops the connection abnormally. WebKit
+  // does this after the tab/PWA is backgrounded or the device sleeps
+  // ("Connection to Indexed Database server lost"). Without forgetting the
+  // dead handle every later transaction() threw InvalidStateError until a
+  // full reload.
+  db.onclose = () => {
+    if (dbInstance === db) dbInstance = null;
+    dbReady = null;
+  };
   return db;
+}
+
+/** Drop the cached connection so the next openDB() opens a fresh one. */
+function resetIdbConnection(): void {
+  const stale = dbInstance;
+  dbInstance = null;
+  dbReady = null;
+  try { stale?.close(); } catch { /* already closed */ }
+}
+
+/** Retry an idempotent IDB operation once on a dead connection. Safari
+ *  surfaces a dropped connection as InvalidStateError (closing) or
+ *  UnknownError (server lost); both are cured by reopening. */
+async function idbRetry<T>(op: () => Promise<T>): Promise<T> {
+  try {
+    return await op();
+  } catch (e) {
+    const name = (e as { name?: string } | null)?.name;
+    if (name !== "InvalidStateError" && name !== "UnknownError") throw e;
+    resetIdbConnection();
+    return op();
+  }
 }
 
 function openDB(): Promise<IDBDatabase> {
@@ -621,7 +653,9 @@ async function deleteEntireDatabase(): Promise<void> {
   dailyGoalHydrated = false;
 }
 
-async function idbGet<T>(storeName: string, key: string): Promise<T | null> {
+function idbGet<T>(storeName: string, key: string): Promise<T | null> { return idbRetry(() => idbGetOnce<T>(storeName, key)); }
+
+async function idbGetOnce<T>(storeName: string, key: string): Promise<T | null> {
   const db = await openDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(storeName, "readonly");
@@ -634,7 +668,9 @@ async function idbGet<T>(storeName: string, key: string): Promise<T | null> {
   });
 }
 
-async function idbGetAll<T>(storeName: string): Promise<T[]> {
+function idbGetAll<T>(storeName: string): Promise<T[]> { return idbRetry(() => idbGetAllOnce<T>(storeName)); }
+
+async function idbGetAllOnce<T>(storeName: string): Promise<T[]> {
   const db = await openDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(storeName, "readonly");
@@ -647,7 +683,9 @@ async function idbGetAll<T>(storeName: string): Promise<T[]> {
   });
 }
 
-async function idbPut(storeName: string, key: string, value: unknown): Promise<void> {
+function idbPut(storeName: string, key: string, value: unknown): Promise<void> { return idbRetry(() => idbPutOnce(storeName, key, value)); }
+
+async function idbPutOnce(storeName: string, key: string, value: unknown): Promise<void> {
   const db = await openDB();
   return trackWrite(new Promise((resolve, reject) => {
     const tx = db.transaction(storeName, "readwrite");
@@ -655,10 +693,16 @@ async function idbPut(storeName: string, key: string, value: unknown): Promise<v
     store.put({ key, value });
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
+    // QuotaExceededError (strict on iOS) aborts the transaction WITHOUT a
+    // request error event — without this the promise never settled and the
+    // write silently hung forever.
+    tx.onabort = () => reject(tx.error ?? new DOMException("Transaction aborted", "AbortError"));
   }));
 }
 
-async function idbDelete(storeName: string, key: string): Promise<void> {
+function idbDelete(storeName: string, key: string): Promise<void> { return idbRetry(() => idbDeleteOnce(storeName, key)); }
+
+async function idbDeleteOnce(storeName: string, key: string): Promise<void> {
   const db = await openDB();
   return trackWrite(new Promise((resolve, reject) => {
     const tx = db.transaction(storeName, "readwrite");
@@ -666,6 +710,10 @@ async function idbDelete(storeName: string, key: string): Promise<void> {
     store.delete(key);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
+    // QuotaExceededError (strict on iOS) aborts the transaction WITHOUT a
+    // request error event — without this the promise never settled and the
+    // write silently hung forever.
+    tx.onabort = () => reject(tx.error ?? new DOMException("Transaction aborted", "AbortError"));
   }));
 }
 
@@ -677,7 +725,9 @@ function isSafeImportKey(key: string): boolean {
   return key !== "__proto__" && key !== "constructor" && key !== "prototype";
 }
 
-async function idbPutBatch(storeName: string, entries: Array<{ key: string; value: unknown }>): Promise<void> {
+function idbPutBatch(storeName: string, entries: Array<{ key: string; value: unknown }>): Promise<void> { return idbRetry(() => idbPutBatchOnce(storeName, entries)); }
+
+async function idbPutBatchOnce(storeName: string, entries: Array<{ key: string; value: unknown }>): Promise<void> {
   const db = await openDB();
   return trackWrite(new Promise((resolve, reject) => {
     const tx = db.transaction(storeName, "readwrite");
@@ -687,6 +737,10 @@ async function idbPutBatch(storeName: string, entries: Array<{ key: string; valu
     }
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
+    // QuotaExceededError (strict on iOS) aborts the transaction WITHOUT a
+    // request error event — without this the promise never settled and the
+    // write silently hung forever.
+    tx.onabort = () => reject(tx.error ?? new DOMException("Transaction aborted", "AbortError"));
   }));
 }
 
@@ -2451,6 +2505,10 @@ async function idbPutFolder(folder: NoteFolderRecord): Promise<void> {
     store.put(folder);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
+    // QuotaExceededError (strict on iOS) aborts the transaction WITHOUT a
+    // request error event — without this the promise never settled and the
+    // write silently hung forever.
+    tx.onabort = () => reject(tx.error ?? new DOMException("Transaction aborted", "AbortError"));
   });
 }
 
@@ -2599,7 +2657,9 @@ export const noteFolders = {
   },
 };
 
-async function idbGetAllNotes(): Promise<NoteRecord[]> {
+function idbGetAllNotes(): Promise<NoteRecord[]> { return idbRetry(() => idbGetAllNotesOnce()); }
+
+async function idbGetAllNotesOnce(): Promise<NoteRecord[]> {
   const db = await openDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction("notes", "readonly");
@@ -2610,7 +2670,9 @@ async function idbGetAllNotes(): Promise<NoteRecord[]> {
   });
 }
 
-async function idbPutNote(note: NoteRecord): Promise<void> {
+function idbPutNote(note: NoteRecord): Promise<void> { return idbRetry(() => idbPutNoteOnce(note)); }
+
+async function idbPutNoteOnce(note: NoteRecord): Promise<void> {
   const db = await openDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction("notes", "readwrite");
@@ -2618,10 +2680,16 @@ async function idbPutNote(note: NoteRecord): Promise<void> {
     store.put(note);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
+    // QuotaExceededError (strict on iOS) aborts the transaction WITHOUT a
+    // request error event — without this the promise never settled and the
+    // write silently hung forever.
+    tx.onabort = () => reject(tx.error ?? new DOMException("Transaction aborted", "AbortError"));
   });
 }
 
-async function idbDeleteNote(id: string): Promise<void> {
+function idbDeleteNote(id: string): Promise<void> { return idbRetry(() => idbDeleteNoteOnce(id)); }
+
+async function idbDeleteNoteOnce(id: string): Promise<void> {
   const db = await openDB();
   return new Promise((resolve, reject) => {
     const tx = db.transaction("notes", "readwrite");
@@ -2629,6 +2697,10 @@ async function idbDeleteNote(id: string): Promise<void> {
     store.delete(id);
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
+    // QuotaExceededError (strict on iOS) aborts the transaction WITHOUT a
+    // request error event — without this the promise never settled and the
+    // write silently hung forever.
+    tx.onabort = () => reject(tx.error ?? new DOMException("Transaction aborted", "AbortError"));
   });
 }
 

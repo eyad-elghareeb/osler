@@ -14,6 +14,7 @@ import { adminApi, type AdminAuditEntry } from "@/components/osler/admin/admin-a
 import { AdminTable } from "@/components/osler/admin/admin-table";
 import { useAdminSettings } from "@/components/osler/admin/admin-settings-context";
 import { useToast } from "@/hooks/use-toast";
+import { downloadBlob } from "@/lib/osler/download";
 
 const ACTION_COLORS: Record<string, string> = {
   change_role:      "bg-primary-soft text-primary border-primary/30",
@@ -137,12 +138,7 @@ export function AuditLogTable() {
         );
       }
       const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `osler-audit-${new Date().toISOString().slice(0, 10)}.csv`;
-      a.click();
-      URL.revokeObjectURL(url);
+      downloadBlob(blob, `osler-audit-${new Date().toISOString().slice(0, 10)}.csv`);
       toast({ title: t("admin.audit.exported", { n: String(rows.length) }) });
     } catch {
       toast({ title: t("admin.audit.exportFailed"), variant: "destructive" });

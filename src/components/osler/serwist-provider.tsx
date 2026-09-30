@@ -28,6 +28,26 @@ import { startBackgroundPrecaching, initBackgroundSyncListeners } from "@/lib/os
  */
 export const APP_UPDATE_EVENT = "osler-app-update-available";
 
+/**
+ * Ask WebKit/Chromium to treat this origin's storage as persistent.
+ *
+ * Safari's Intelligent Tracking Prevention deletes ALL script-writable
+ * storage (IndexedDB, localStorage, Cache API — i.e. progress, notes and
+ * downloaded packs) for sites not used in 7 days of browser use, and iOS
+ * evicts under storage pressure. `persist()` is best-effort (Safari grants it
+ * for installed web apps and engaged sites) and costs nothing when refused.
+ */
+async function requestPersistentStorage(): Promise<void> {
+  try {
+    const storage = navigator.storage;
+    if (!storage?.persist || !storage.persisted) return;
+    if (await storage.persisted()) return;
+    await storage.persist();
+  } catch {
+    // unsupported or blocked — non-fatal
+  }
+}
+
 export function SerwistProvider({ children }: { children: React.ReactNode }) {
   // Last seen SW build id — a change means a deploy activated mid-session.
   const swBuildRef = React.useRef<string | null>(null);
@@ -40,10 +60,21 @@ export function SerwistProvider({ children }: { children: React.ReactNode }) {
 
     if (!("serviceWorker" in navigator)) return;
     // Register in production by default, or in development if enabled via flag/param/storage
-    const enableInDev =
-      process.env.NEXT_PUBLIC_ENABLE_SW === "true" ||
-      (typeof window !== "undefined" && (window.location.search.includes("sw=1") || localStorage.getItem("osler-dev-sw") === "true"));
-    if (process.env.NODE_ENV !== "production" && !enableInDev) return;
+    // Only evaluated outside production, and storage access is guarded:
+    // Safari throws SecurityError from `localStorage` when "Block All Cookies"
+    // or Lockdown Mode is on, which used to abort this whole effect in
+    // production and leave the service worker unregistered.
+    if (process.env.NODE_ENV !== "production") {
+      let enableInDev = process.env.NEXT_PUBLIC_ENABLE_SW === "true" || window.location.search.includes("sw=1");
+      if (!enableInDev) {
+        try {
+          enableInDev = localStorage.getItem("osler-dev-sw") === "true";
+        } catch {
+          // storage blocked — treat as disabled
+        }
+      }
+      if (!enableInDev) return;
+    }
 
     let registration: ServiceWorkerRegistration | null = null;
     let updateTimer: number | null = null;
@@ -92,6 +123,7 @@ export function SerwistProvider({ children }: { children: React.ReactNode }) {
           // Existing installations already control this page. Fresh installs
           // trigger controllerchange and use the listener initialized above.
           void startBackgroundPrecaching();
+          void requestPersistentStorage();
         })
         .catch((err) => {
           // Don't crash the app if SW registration fails — the app still

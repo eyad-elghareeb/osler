@@ -12,6 +12,7 @@ import { haptic } from "@/lib/osler/native";
 import { readCloudSession, getCloudAccount, updateCloudAccount, changeCloudPassword, requestAccountPasswordReset, exportCloudAccount, deleteCloudAccount, logoutCloudAccount, cloudEnabled, CloudApiError, type CloudSession, type CloudAccount } from "@/lib/osler/cloud";
 import { getConfig } from "@/lib/osler/config";
 import { dailyGoal } from "@/lib/osler/storage";
+import { downloadBlob } from "@/lib/osler/download";
 
 export function AccountSettingsSection() {
   const { t } = useI18n();
@@ -158,12 +159,7 @@ export function AccountSettingsSection() {
     try {
       const data = await exportCloudAccount(session);
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = `osler-account-export-${new Date().toISOString().slice(0, 10)}.json`;
-      a.click();
-      URL.revokeObjectURL(url);
+      downloadBlob(blob, `osler-account-export-${new Date().toISOString().slice(0, 10)}.json`);
       haptic("success");
     } catch {
       haptic("error");

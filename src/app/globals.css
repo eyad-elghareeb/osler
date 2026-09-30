@@ -1541,7 +1541,11 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
  * lost their blur in Firefox, which ignores the -webkit- alias).
  * An explicit opt-in WINS over data-perf and OS reduced-
  * transparency: the user asked for it, so nothing silently vetoes it. */
-@supports (backdrop-filter: blur(1px)) {
+/* Safari < 18 only understands the -webkit- prefixed property, so the guard
+ * must accept either spelling or the frosted surfaces silently fall back to
+ * opaque on iPadOS/macOS 16-17. LightningCSS still emits the prefixed
+ * declaration for the standard property inside the block. */
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   /* Dim scrims frost the page behind every modal/sheet/lightbox. */
   [data-blur="on"] [data-slot$="-overlay"],
   [data-blur="on"] [data-frost-scrim] {

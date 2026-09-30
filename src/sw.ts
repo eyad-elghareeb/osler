@@ -18,7 +18,7 @@
  */
 
 import type { RuntimeCaching } from "serwist";
-import { CacheFirst, ExpirationPlugin, NetworkFirst, StaleWhileRevalidate, Serwist } from "serwist";
+import { CacheFirst, ExpirationPlugin, NetworkFirst, NetworkOnly, StaleWhileRevalidate, Serwist } from "serwist";
 
 declare const self: ServiceWorkerGlobalScope;
 
@@ -127,10 +127,70 @@ const OFFLINE_URL = "/offline.html";
 // legitimate large file.
 const CONTENT_TIMEOUT_MS = 30000;
 
+/**
+ * WebKit (Safari / iPadOS / iOS) refuses to render a navigation answered by a
+ * service worker with a response whose `redirected` flag is set:
+ *   "Response served by service worker has redirections" (WebKitInternal:0)
+ * The user lands on Safari's "Can't Open the Page" screen, or — when the bad
+ * response came out of the page cache — on a blank route. Chromium and Firefox
+ * tolerate it, which is why only Apple devices reported the bug.
+ *
+ * Every response that leaves this worker for a navigation (network, preload,
+ * cache hit, previous generation) therefore goes through `cleanResponse`, and
+ * nothing redirected is ever written to a cache. Reconstructing the Response
+ * drops the `redirected` flag while keeping body, status and headers.
+ */
+async function cleanResponse(res: Response): Promise<Response> {
+  if (!res.redirected) return res;
+  const headers = new Headers(res.headers);
+  // The body is already decoded by fetch(); stale encoding/length headers
+  // would make WebKit mis-decode the rebuilt response.
+  headers.delete("content-encoding");
+  headers.delete("content-length");
+  const body = await res.blob();
+  return new Response(body, { status: res.status, statusText: res.statusText, headers });
+}
+
+/** True for responses that must never be stored or replayed to a navigation. */
+function isUnusableForCache(res: Response): boolean {
+  return res.type === "opaqueredirect" || res.type === "error" || (res.status >= 300 && res.status < 400);
+}
+
+/** Static export serves `/login/index.html`; Cloudflare Pages answers `/login`
+ *  with a 308 to `/login/`. Asking for the canonical URL up front removes the
+ *  redirect entirely (one fewer round trip, and nothing for WebKit to reject).
+ *  Query and hash are preserved; file-like paths (`.html`, `.json`) are left
+ *  alone. */
+function canonicalNavigationUrl(href: string): string {
+  try {
+    const u = new URL(href);
+    if (u.origin === self.location.origin && !u.pathname.endsWith("/") && !u.pathname.split("/").pop()!.includes(".")) {
+      u.pathname = `${u.pathname}/`;
+    }
+    return u.href;
+  } catch {
+    return href;
+  }
+}
+
 function fetchWithTimeout(req: RequestInfo, ms: number): Promise<Response> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), ms);
-  return fetch(req, { signal: ctrl.signal }).finally(() => clearTimeout(timer));
+  // `new Request(navigateRequest, { signal })` rewrites a navigation into a
+  // same-origin request in WebKit and follows redirects, producing a
+  // `redirected` response. For navigations, fetch the URL explicitly with
+  // redirect: "follow" and sanitise the result instead of relying on the
+  // implicit redirect mode of the original request.
+  const isNav = typeof req !== "string" && !(req instanceof URL) && (req as Request).mode === "navigate";
+  const call: Promise<Response> = isNav
+    ? fetch(canonicalNavigationUrl((req as Request).url), {
+        signal: ctrl.signal,
+        credentials: "same-origin",
+        redirect: "follow",
+        cache: (req as Request).cache === "reload" ? "reload" : "default",
+      })
+    : fetch(req, { signal: ctrl.signal });
+  return call.then(cleanResponse).finally(() => clearTimeout(timer));
 }
 
 /** Cache key for a route SHELL: canonical pathname, query dropped.
@@ -156,9 +216,9 @@ async function offlineFallbackResponse(): Promise<Response> {
   try {
     for (const name of [PAGE_CACHE, STATIC_CACHE]) {
       const hit = await (await caches.open(name)).match(OFFLINE_URL);
-      if (hit) return hit;
+      if (hit) return cleanResponse(hit);
     }
-    const direct = await fetch(OFFLINE_URL).catch(() => null);
+    const direct = await fetch(OFFLINE_URL).then(cleanResponse).catch(() => null);
     if (direct && direct.ok) {
       (await caches.open(STATIC_CACHE)).put(OFFLINE_URL, direct.clone()).catch(() => undefined);
       return direct;
@@ -209,7 +269,7 @@ async function matchPreviousGeneration(key: string): Promise<Response | undefine
       .reverse();
     for (const name of names) {
       const hit = await (await caches.open(name)).match(key);
-      if (hit) return hit;
+      if (hit) return cleanResponse(hit);
     }
   } catch {
     // non-fatal
@@ -253,6 +313,15 @@ async function cleanupOldPageCaches(): Promise<void> {
 }
 
 const runtimeCaching: RuntimeCaching[] = [
+  // Media Range requests go straight to the network. Safari/iPadOS (and iOS
+  // in general) will not play <audio>/<video> unless every Range request is
+  // answered with a real `206 Partial Content`; a cache hit or a cached 200
+  // for a ranged request makes playback stall or fail with no error. Caches
+  // cannot store 206 responses anyway, so nothing is lost by bypassing them.
+  {
+    matcher: ({ request }) => request.headers.has("range"),
+    handler: new NetworkOnly(),
+  },
   // App shell code — hashed /_next/static/* is immutable but CacheFirst
   // makes revisits offline-first (localfirst) and instant. Without this,
   // each chunk would need a network round trip even though it never changes.
@@ -314,8 +383,13 @@ const runtimeCaching: RuntimeCaching[] = [
         request.cache === "no-cache" ||
         request.cache === "no-store";
       const key = isRsc ? rscKey(url) : shellKey(url);
-      const matchCached = async (): Promise<Response | undefined> =>
-        pageCache.match(key);
+      // Sanitise on read as well as on write: generations written by earlier
+      // builds may already hold a `redirected` shell (the cache-poisoning half
+      // of the Safari bug), and a stale entry must not keep failing.
+      const matchCached = async (): Promise<Response | undefined> => {
+        const hit = await pageCache.match(key);
+        return hit ? cleanResponse(hit) : undefined;
+      };
 
       const cachePut = async (res: Response): Promise<void> => {
         try {
@@ -326,7 +400,10 @@ const runtimeCaching: RuntimeCaching[] = [
           // A route that lost its flight file answers a payload request with
           // HTML — never let that overwrite a cached payload.
           if (isRsc && (res.headers.get("content-type") ?? "").includes("text/html")) return;
-          await pageCache.put(key, res.clone());
+          // Never persist redirects / error shells; store a clean copy of a
+          // followed redirect so the cached entry can be replayed to Safari.
+          if (isUnusableForCache(res)) return;
+          await pageCache.put(key, await cleanResponse(res.clone()));
           await trimPageCache(pageCache);
         } catch {
           // Quota pressure on iPad — serving still wins; next visit retries.
@@ -338,7 +415,7 @@ const runtimeCaching: RuntimeCaching[] = [
           const fetchEvent = event as unknown as FetchEvent;
           const preload = fetchEvent.preloadResponse;
           const net: Promise<Response> = preload
-            ? Promise.resolve(preload).then((pr) => pr ?? fetchWithTimeout(req, NAV_TIMEOUT_MS))
+            ? Promise.resolve(preload).then((pr) => (pr ? cleanResponse(pr) : fetchWithTimeout(req, NAV_TIMEOUT_MS)))
             : fetchWithTimeout(req, NAV_TIMEOUT_MS);
           event.waitUntil(
             net.then(async (networkRes) => {
@@ -370,8 +447,9 @@ const runtimeCaching: RuntimeCaching[] = [
       // was the iPad "empty page" report). RSC payloads never fall back to
       // HTML — they rethrow so the router surfaces a real error.
       try {
-        const preloadRes = await (event as unknown as FetchEvent).preloadResponse;
-        if (preloadRes) {
+        const rawPreload = await (event as unknown as FetchEvent).preloadResponse;
+        if (rawPreload) {
+          const preloadRes = await cleanResponse(rawPreload);
           if (preloadRes.ok) {
             event.waitUntil(cachePut(preloadRes.clone()).catch(() => undefined));
           }
@@ -685,8 +763,8 @@ async function precacheAppShell(client: Client | null, urls: string[]) {
         const existing = await targetCache.match(u.href);
         if (existing) continue;
       }
-      const res = await fetch(u.href, { cache: "default" });
-      if (res.ok) {
+      const res = await fetch(u.href, { cache: "default" }).then(cleanResponse);
+      if (res.ok && !isUnusableForCache(res)) {
         // Same keyspace rule as the fetch handler: flight payloads keep their
         // full href, route shells are keyed by canonical pathname, everything
         // else (config, manifest.webmanifest, offline.html) by exact href.

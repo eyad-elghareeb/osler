@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Safari / iPadOS / iOS: "Response served by service worker has redirections" and blank routes** — WebKit refuses navigations answered with a `redirected` response. The service worker now rebuilds any redirected response (network, navigation preload, cache hit, previous page generation) into a clean one before serving it, fetches navigations with an explicit `redirect: "follow"`, and never writes redirect/error responses into the page cache. Previously cached `redirected` shells are sanitised on read, so affected devices recover on the next service-worker update without clearing site data.
+- **Safari: navigations no longer redirect at all** — the service worker requests the canonical trailing-slash URL (`/login` → `/login/`) directly, so there is no 308 to reject.
+- **Safari: audio/video playback through the service worker** — `Range` requests bypass the caches (WebKit requires genuine `206` responses).
+- **Safari: downloads** — exports (backups, notes, audit CSV, SVG, account data, flashcards, admin files) go through a shared `downloadBlob()` that revokes the object URL after a delay; revoking in the same tick made Safari save empty/failed files.
+- **Safari: IndexedDB** — the connection is dropped and reopened after WebKit closes it (backgrounding/sleep), idempotent operations retry once on `InvalidStateError`/`UnknownError`, and aborted transactions (iOS `QuotaExceededError`) now reject instead of hanging forever.
+- **Safari: blocked storage** — the service-worker provider no longer throws when `localStorage` is blocked (Lockdown Mode / "Block All Cookies"), which previously prevented worker registration.
+- **Safari: storage eviction** — the app asks for persistent storage so ITP's 7-day purge and iOS pressure eviction are less likely to delete progress and downloaded packs.
+- **Safari: OSCE voice** — the microphone `AudioContext` falls back when a forced 16 kHz rate is rejected and is resumed if created suspended.
+- **Safari 16–17: frosted surfaces** — the `backdrop-filter` `@supports` guard now also accepts the `-webkit-` spelling.
+
 ### Added
 
 - **Gmail SMTP relay worker** (`cloudflare/email-worker`) — a standalone Worker that sends transactional email through Gmail's SMTP servers from a plain Gmail account + App Password: no custom domain, no DNS records, no email service to pay for. Hardened beyond a textbook SMTP client (multiline/chunked reply reads, TLS socket re-bind after STARTTLS, RFC 2045/2047 encoding for Arabic subjects, dot-stuffing) and bearer-protected by a shared `EMAIL_TOKEN` so it cannot be used as an open relay. The main Worker's `sendEmail` now dispatches: `EMAIL_WORKER_URL` + `EMAIL_WORKER_TOKEN` (Gmail relay, takes precedence) → `RESEND_API_KEY` + `EMAIL_FROM` (Resend). Setup guide: `cloudflare/email-worker/README.md`.

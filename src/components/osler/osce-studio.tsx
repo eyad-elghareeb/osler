@@ -723,8 +723,21 @@ function OsceStudioInner({
       .getUserMedia({ audio: true })
       .then((stream) => {
         liveMicStreamRef.current = stream;
-        const actx = new (window.AudioContext || (window as unknown as Record<string, unknown>).webkitAudioContext)({ sampleRate: 16000 }) as AudioContext;
+        const MicCtor = (window.AudioContext || (window as unknown as Record<string, unknown>).webkitAudioContext) as typeof AudioContext;
+        // Safari/WebKit can throw NotSupportedError for a forced sampleRate
+        // (older iOS, some macOS builds). Fall back to the device rate — the
+        // real rate is read back below and sent in the mime type.
+        let actx: AudioContext;
+        try {
+          actx = new MicCtor({ sampleRate: 16000 });
+        } catch {
+          actx = new MicCtor();
+        }
         liveAudioCtxRef.current = actx;
+        // A context created after an async getUserMedia() resolve can start
+        // "suspended" on WebKit, in which case the worklet never runs and the
+        // model hears silence. resume() is a no-op when already running.
+        if (actx.state === "suspended") void actx.resume().catch(() => undefined);
         // Capture the ACTUAL context sample rate — iOS Safari may silently
         // ignore the requested 16000Hz and create the context at 48000. If
         // we hard-code rate=16000 in the mime but the PCM is actually at

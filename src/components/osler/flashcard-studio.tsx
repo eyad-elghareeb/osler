@@ -70,6 +70,7 @@ import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
 import { useOslerRouter, routeFor } from "@/lib/osler/navigation";
 import { ctxLinkAttrs } from "@/lib/osler/deep-link";
 import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/walkthrough";
+import { downloadBlob } from "@/lib/osler/download";
 
 type ViewMode = "decks" | "study" | "complete";
 
@@ -348,15 +349,7 @@ function appendImagesHtml(html: string, images: FlashcardImage[], packPath: stri
 
 /** Trigger a browser download for a text blob. */
 function downloadTextFile(filename: string, content: string, mime: string) {
-  const blob = new Blob([content], { type: mime });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
+  downloadBlob(new Blob([content], { type: mime }), filename);
 }
 
 /* ── Cloze handling ───────────────────────────────────────────────────── */
