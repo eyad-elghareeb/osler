@@ -42,6 +42,7 @@ import { sendEmail, passwordResetEmail, verifyEmail, emailProviderReady, emailPr
 import { handleMcpRequest, listApiTokens, mintApiToken, revokeApiToken } from "./mcp";
 import { handleAuthorizeGet, handleAuthorizePost, handleProtectedResource, handleRegister, handleServerMetadata, handleToken, type McpOAuthHost } from "./mcp/oauth";
 import { UserSyncHub, mintRealtimeTicket, verifyRealtimeTicket, REALTIME_TICKET_TTL_MS } from "./realtime-hub";
+import { TICKET_SOURCE_VALUES, asTicketSource } from "./support-ticket-sources";
 import { planShed, type ShedCandidate } from "./analytics-shed";
 import { parseHttpRange } from "./http-range";
 import { getObjectMeta, setObjectMeta } from "./media-meta";
@@ -4913,14 +4914,20 @@ async function r2BucketBytes(env: Env): Promise<number | null> {
 
 /* ── Support tickets ─────────────────────────────────────────────────────
  *
- * Users report problems from Settings, QBank (per-question) and the Library
- * article reader. Submission is pre-auth (local guests have no account);
- * signed-in reporters get their account attached so admins can identify them.
- * The client generates the ticket id so its local receipt merges cleanly
- * with server status updates later.
+ * Users report problems from Settings, QBank (per-question), Flashcards
+ * (per-card) and the Library article reader. Submission is pre-auth (local
+ * guests have no account); signed-in reporters get their account attached so
+ * admins can identify them. The client generates the ticket id so its local
+ * receipt merges cleanly with server status updates later.
  */
 
-const TICKET_SOURCES = new Set(["settings", "qbank", "library"]);
+/** Sources a client may file from. A source outside this set is NOT rejected
+ *  outright — it is normalised to `null`, and a null source makes the whole
+ *  payload invalid (see handleSupportTicketCreate). So adding a client-side
+ *  report surface without adding its source here produces reports that fail
+ *  with "Invalid ticket payload" and no diagnostic. `support-ticket-sources`
+ *  (src/support-ticket-sources.ts) is the shared list; this mirrors it and
+ *  `ticket-source.test.ts` pins both halves against each other. */
 const TICKET_CATEGORIES = new Set(["bug", "content", "feature", "other"]);
 const TICKET_STATUSES = new Set(["open", "in_progress", "resolved"]);
 /** Hard cap on the ticket request body. A legit filing peaks around ~22KB
@@ -5106,7 +5113,7 @@ async function handleSupportTicketCreate(request: Request, env: Env, session: Se
   if (!body || typeof body !== "object") return json({ error: "Invalid request" }, 400, origin, log);
   const tid = typeof body.id === "string" && body.id.length > 0 && body.id.length <= 64 && !/[\x00-\x1f\x7f]/.test(body.id) ? body.id : null;
   const category = typeof body.category === "string" && TICKET_CATEGORIES.has(body.category) ? body.category : null;
-  const source = typeof body.source === "string" && TICKET_SOURCES.has(body.source) ? body.source : null;
+  const source = asTicketSource(body.source);
   const subject = typeof body.subject === "string" ? body.subject.trim().slice(0, 200) : "";
   const message = typeof body.message === "string" ? body.message.trim().slice(0, 5000) : "";
   if (!tid || !category || !source || !subject || !message) return json({ error: "Invalid ticket payload" }, 400, origin, log);
