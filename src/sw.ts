@@ -40,17 +40,14 @@ const CONTENT_CACHE = "osler-content-v1";
 const CONTENT_RUNTIME_CACHE = "osler-content-runtime-v2";
 const STATIC_CACHE = "osler-static-v3";
 const IMAGE_CACHE = "osler-images-v3";
-// Route shells + RSC payloads keyed by UNVERSIONED urls (no content hash —
-// /learn/ and /learn/index.txt keep the same key while their bytes change on
-// every deploy). They must never survive a deploy: a stale shell references
-// deleted /_next/static/* chunk hashes and feeds new payloads to an old
-// runtime, so post-release route switches boot a version-soup app that stays
-// broken until a hard refresh bypasses the worker (plain reloads re-serve
-// the same stale shell via the SWR instant-hit). Wiped on every activate
-// below; the page-side rewarm (controllerchange → triggerSilentRecache)
-// repopulates within seconds, and hashed chunks in STATIC_CACHE plus
-// explicit content downloads are untouched.
-const PAGE_CACHE = "osler-pages-v3";
+// Route shells + RSC payloads keyed by NORMALIZED urls (trailing-slash
+// canonical — /learn and /learn/ share one key). The cache name carries the
+// SW build id so each deploy gets a fresh generation: stale shells from a
+// previous deploy can never poison a new one, and the previous generation is
+// kept until the rewarm proves the new shells (see PAGES_WARMED below) —
+// there is never a window where a navigation finds no shell at all.
+const PAGE_CACHE = `osler-pages-${__OSLER_SW_BUILD_ID__}`;
+const PAGE_CACHE_PREFIX = "osler-pages-";
 // Registry of explicitly-downloaded packs. Kept in its own tiny cache so
 // generation rotations never orphan it and so the UI can report "N packs
 // available offline" without status-checking every pack from the hubs.
@@ -119,6 +116,59 @@ const contentUnversionedFallback = new NetworkFirst({
   plugins: [cacheableResponse, contentRuntimeExpiration],
 });
 
+// Bounded network wait for navigations: iPad radios can hang a fetch long
+// after the user gave up. A miss must resolve from cache-or-offline in ~5s,
+// never hang the route transition.
+const NAV_TIMEOUT_MS = 5000;
+const OFFLINE_URL = "/offline.html";
+
+function fetchWithTimeout(req: Request, ms: number): Promise<Response> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  return fetch(req, { signal: ctrl.signal }).finally(() => clearTimeout(timer));
+}
+
+/** Canonical page key: trailing slash enforced, RSC prefetch noise stripped. */
+function canonicalPageUrl(url: URL): string {
+  const u = new URL(url.href);
+  if (!u.pathname.endsWith("/")) u.pathname += "/";
+  u.searchParams.delete("_rsc");
+  return u.href;
+}
+
+/** Offline document: cached copy when present, else a tiny synthetic shell. */
+async function offlineFallbackResponse(): Promise<Response> {
+  try {
+    for (const name of [PAGE_CACHE, STATIC_CACHE]) {
+      const hit = await (await caches.open(name)).match(OFFLINE_URL);
+      if (hit) return hit;
+    }
+    const direct = await fetch(OFFLINE_URL).catch(() => null);
+    if (direct && direct.ok) {
+      (await caches.open(STATIC_CACHE)).put(OFFLINE_URL, direct.clone()).catch(() => undefined);
+      return direct;
+    }
+  } catch {
+    // fall through to synthetic
+  }
+  const html = `<!doctype html><html lang="en" dir="ltr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Offline — Osler</title><style>body{font-family:system-ui,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0;background:#0b1220;color:#f1f5f9}main{max-width:22rem;text-align:center;padding:2rem}h1{font-size:1.05rem}a{color:#7dd3fc}</style></head><body><main><h1>You are offline — غير متصل</h1><p>Reconnect, then <a href="/">return to the dashboard</a>.</p></main></body></html>`;
+  return new Response(html, { status: 503, headers: { "Content-Type": "text/html; charset=utf-8" } });
+}
+
+/** Retire superseded page generations once the new shells are proven. */
+async function cleanupOldPageCaches(): Promise<void> {
+  try {
+    const names = await caches.keys();
+    await Promise.all(
+      names
+        .filter((n) => n.startsWith(PAGE_CACHE_PREFIX) && n !== PAGE_CACHE)
+        .map((n) => caches.delete(n))
+    );
+  } catch {
+    // non-fatal — leftovers are versioned and never served to this build
+  }
+}
+
 const runtimeCaching: RuntimeCaching[] = [
   // App shell code — hashed /_next/static/* is immutable but CacheFirst
   // makes revisits offline-first (localfirst) and instant. Without this,
@@ -154,76 +204,86 @@ const runtimeCaching: RuntimeCaching[] = [
       }
       return APP_SHELL_ROUTES.some((route) => p === route || p === route.replace(/\/$/, ""));
     },
-    handler: async ({ request, url }: { request: Request; url: URL }) => {
+    handler: async ({ request, url, event }: { request: Request; url: URL; event: ExtendableEvent }) => {
       const pageCache = await caches.open(PAGE_CACHE);
+      const p = url.pathname;
+      const isRsc =
+        p.endsWith(".txt") ||
+        url.searchParams.has("_rsc") ||
+        request.headers.get("rsc") === "1" ||
+        request.headers.get("next-router-state-tree") !== null ||
+        request.headers.get("next-url") !== null ||
+        request.headers.get("next-router-prefetch") !== null;
+      const isNavigate = request.mode === "navigate";
 
-      // Helper to match cached route shells, trailing/non-trailing variants, and RSC data payloads
+      // Local-first: serve the normalized shell instantly, revalidate behind.
       const matchCached = async (): Promise<Response | undefined> => {
-        const exact = await pageCache.match(request);
+        const exact = await pageCache.match(canonicalPageUrl(url));
         if (exact) return exact;
-
-        const sansSearch = await pageCache.match(request, { ignoreSearch: true, ignoreVary: true });
-        if (sansSearch) return sansSearch;
-
-        const p = url.pathname;
-        const altPath = p.endsWith("/") ? p.slice(0, -1) : `${p}/`;
-        const altReq = new Request(new URL(altPath + url.search, url.origin).href);
-        const altHit = await pageCache.match(altReq, { ignoreSearch: true, ignoreVary: true });
-        if (altHit) return altHit;
-
-        if (p.endsWith(".txt")) {
-          if (!p.endsWith("/index.txt")) {
-            const dir = p.slice(0, -4);
-            const indexTxt = dir.endsWith("/") ? `${dir}index.txt` : `${dir}/index.txt`;
-            const hit = await pageCache.match(new URL(indexTxt, url.origin).href, { ignoreSearch: true, ignoreVary: true });
-            if (hit) return hit;
-          }
-          if (p.includes("__next.")) {
-            const dir = p.replace(/__next\.[^/]+$/, "");
-            const indexTxt = `${dir}index.txt`;
-            const hit = await pageCache.match(new URL(indexTxt, url.origin).href, { ignoreSearch: true, ignoreVary: true });
-            if (hit) return hit;
-          }
+        // Exact RSC payload key (query carries the flight fingerprint).
+        if (isRsc) {
+          const direct = await pageCache.match(url.href);
+          if (direct) return direct;
         }
-
-        // Only fall back to root HTML shell for full-page browser navigations (never for RSC .txt)
-        if (request.mode === "navigate") {
-          const rootShell = await pageCache.match("/");
-          if (rootShell) return rootShell;
-        }
-
         return undefined;
       };
 
-      // Fast path when completely offline: serve from cache immediately without network wait
-      if (!self.navigator.onLine) {
-        const hit = await matchCached();
-        if (hit) return hit;
+      const cachePut = async (res: Response): Promise<void> => {
+        try {
+          await pageCache.put(canonicalPageUrl(url), res.clone());
+        } catch {
+          // Quota pressure on iPad — serving still wins; next visit retries.
+        }
+      };
+
+      const revalidate = (req: Request): void => {
+        try {
+          const fetchEvent = event as unknown as FetchEvent;
+          const preload = fetchEvent.preloadResponse;
+          const net: Promise<Response> = preload
+            ? Promise.resolve(preload).then((pr) => pr ?? fetchWithTimeout(req, NAV_TIMEOUT_MS))
+            : fetchWithTimeout(req, NAV_TIMEOUT_MS);
+          event.waitUntil(
+            net.then(async (networkRes) => {
+              if (networkRes && networkRes.ok) await cachePut(networkRes);
+            }).catch(() => undefined)
+          );
+        } catch {
+          // never let background work reject the serving path
+        }
+      };
+
+      const cached = await matchCached();
+      if (cached) {
+        // Trust the hit but refresh behind it; skip the wait entirely when
+        // the OS reports offline (the revalidate would fail anyway).
+        if (self.navigator.onLine !== false) revalidate(request);
+        return cached;
       }
 
-      // Online or network attempt: Stale-While-Revalidate with instant cached response
+      // Miss: preload → network (bounded) → per-route offline document.
+      // Never serve another route's shell: a wrong shell hydrates the wrong
+      // tree and blanks the page (dashboard HTML at /learn/ was the iPad
+      // "empty page" report). RSC payloads never fall back to HTML.
       try {
-        const cachedRes = await matchCached();
-        const fetchPromise = fetch(request).then(async (networkRes) => {
-          if (networkRes.ok) {
-            await pageCache.put(request, networkRes.clone());
-            const p = url.pathname;
-            if (!p.includes(".")) {
-              const altPath = p.endsWith("/") ? p.slice(0, -1) : `${p}/`;
-              const altUrl = new URL(altPath + url.search, url.origin).href;
-              await pageCache.put(altUrl, networkRes.clone());
-            }
+        const preloadRes = await (event as unknown as FetchEvent).preloadResponse;
+        if (preloadRes) {
+          if (preloadRes.ok) {
+            event.waitUntil(cachePut(preloadRes.clone()).catch(() => undefined));
+            return preloadRes;
           }
-          return networkRes;
-        }).catch(async (fetchErr) => {
-          if (cachedRes) return cachedRes;
-          throw fetchErr;
-        });
-
-        return cachedRes || (await fetchPromise);
+        }
+      } catch {
+        // preload unsupported or failed — fall through to network
+      }
+      try {
+        const networkRes = await fetchWithTimeout(request, NAV_TIMEOUT_MS);
+        if (networkRes.ok) await cachePut(networkRes.clone());
+        return networkRes;
       } catch (err) {
-        const fallback = await matchCached();
-        if (fallback) return fallback;
+        const retry = await matchCached();
+        if (retry) return retry;
+        if (!isRsc && isNavigate) return offlineFallbackResponse();
         throw err;
       }
     },
@@ -335,10 +395,9 @@ const serwist = new Serwist({
 
 serwist.addEventListeners();
 
-// One-shot purge of retired cache generations: without this, manifests and
-// bodies cached under old names outlive the deploy that made them stale and
-// keep serving phantom packs whose files 404 everywhere else. Runs before
-// Serwist's own activate work finishes; failures are non-fatal.
+// One-shot purge of retired generations. Page shells are versioned per
+// build and the previous generation is kept until the rewarm proves the new
+// shells (PAGES_WARMED / post-precache cleanup) — never wiped blank here.
 self.addEventListener("activate", (event: ExtendableEvent) => {
   event.waitUntil(
     (async () => {
@@ -348,13 +407,16 @@ self.addEventListener("activate", (event: ExtendableEvent) => {
         // ignore — leftovers simply age out via their own expiration
       }
       try {
-        // Per-deploy shells (see PAGE_CACHE note above): a new worker means
-        // new HTML bytes, so drop every shell and let the rewarm + on-demand
-        // network fetches repopulate. Without this, post-release navigations
-        // keep serving the previous deploy's shells indefinitely.
-        await caches.delete(PAGE_CACHE);
+        // Best-effort: cache the offline document in the new generation so
+        // the very first offline navigation has a fallback even if the page
+        // warmer never ran.
+        const res = await fetch(OFFLINE_URL).catch(() => null);
+        if (res && res.ok) {
+          await (await caches.open(PAGE_CACHE)).put(canonicalPageUrl(new URL(OFFLINE_URL, self.location.origin)), res.clone());
+          await (await caches.open(STATIC_CACHE)).put(OFFLINE_URL, res.clone());
+        }
       } catch {
-        // ignore — a surviving shell self-corrects on next revalidation
+        // synthetic fallback covers this — non-fatal
       }
     })()
   );
@@ -408,6 +470,9 @@ self.addEventListener("message", (event: ExtendableMessageEvent) => {
       break;
     case "GET_CONTENT_CACHE_STATS":
       event.waitUntil(reportCacheStats(source));
+      break;
+    case "PAGES_WARMED":
+      event.waitUntil(cleanupOldPageCaches());
       break;
   }
 });
@@ -463,10 +528,10 @@ async function precacheAppShell(client: Client | null, urls: string[]) {
         targetCache = pageCache;
       }
 
-      // Route shells and manifests share URLs across deploys while their
-      // bytes change, so always revalidate them: a skipped refresh would
-      // pin a stale shell referencing long-deleted chunks. Hashed chunks
-      // are immutable — the exists-guard below still applies to them.
+      // Route shells share URLs across deploys while their bytes change, so
+      // always revalidate them (page generations are build-versioned, so a
+      // refresh here only ever updates the current generation). Hashed
+      // chunks are immutable — the exists-guard below still applies to them.
       const immutable = targetCache === staticCache;
       if (immutable) {
         const existing = await targetCache.match(u.href);
@@ -474,12 +539,10 @@ async function precacheAppShell(client: Client | null, urls: string[]) {
       }
       const res = await fetch(u.href, { cache: "default" });
       if (res.ok) {
-        await targetCache.put(u.href, res.clone());
-        // For page routes, store both trailing-slash and non-trailing-slash keys
-        if (targetCache === pageCache && !p.includes(".")) {
-          const altPath = p.endsWith("/") ? p.slice(0, -1) : `${p}/`;
-          const altUrl = new URL(altPath + u.search, u.origin);
-          await targetCache.put(altUrl.href, res.clone());
+        if (targetCache === pageCache) {
+          await targetCache.put(canonicalPageUrl(u), res.clone());
+        } else {
+          await targetCache.put(u.href, res.clone());
         }
       }
     } catch {
@@ -488,6 +551,8 @@ async function precacheAppShell(client: Client | null, urls: string[]) {
   }
 
   client?.postMessage({ type: "APP_SHELL_PRECACHED", count: urls.length });
+  // New shells proven — retire superseded generations now.
+  await cleanupOldPageCaches();
 }
 
 /* ── Downloaded-pack registry ─────────────────────────────────────── */

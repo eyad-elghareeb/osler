@@ -24,6 +24,7 @@ import { isConstrainedDevice } from "@/lib/osler/performance";
 export const CORE_STATIC_ASSETS = [
   "/manifest.webmanifest",
   "/osler.config.json",
+  "/offline.html",
   "/assets/favicon.png",
   "/assets/icons/icon-192.png",
 ] as const;
@@ -179,6 +180,9 @@ export function warmViewData(view: string): void {
 
 /**
  * Send discovered precache URLs to the Service Worker so they reside in `STATIC_CACHE` & `PAGE_CACHE`.
+ * Listens once for the worker's ack, then releases superseded page
+ * generations (the worker also cleans up post-population — this is backup
+ * for a lost ack).
  */
 function sendPrecacheMessageToSW(urls: string[]) {
   if (
@@ -190,6 +194,20 @@ function sendPrecacheMessageToSW(urls: string[]) {
       type: "PRECACHE_APP_SHELL",
       urls: [...new Set(urls)],
     });
+    const onAck = (e: MessageEvent) => {
+      if ((e.data as { type?: string })?.type !== "APP_SHELL_PRECACHED") return;
+      navigator.serviceWorker.removeEventListener("message", onAck);
+      try {
+        navigator.serviceWorker.controller?.postMessage({ type: "PAGES_WARMED" });
+      } catch {}
+    };
+    navigator.serviceWorker.addEventListener("message", onAck);
+    window.setTimeout(() => {
+      navigator.serviceWorker.removeEventListener("message", onAck);
+      try {
+        navigator.serviceWorker.controller?.postMessage({ type: "PAGES_WARMED" });
+      } catch {}
+    }, 15000);
   }
 }
 
@@ -201,7 +219,12 @@ function sendPrecacheMessageToSW(urls: string[]) {
 async function routeShellChunks(route: string, budget: number): Promise<string[]> {
   if (budget <= 0) return [];
   try {
-    const res = await fetch(route, { cache: "force-cache" });
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => ctrl.abort(), 8000);
+    // no-store: an HTTP-cached shell from the previous deploy references
+    // deleted chunk hashes — warming those is pure waste.
+    const res = await fetch(route, { cache: "no-store", signal: ctrl.signal });
+    window.clearTimeout(timer);
     if (!res.ok) return [];
     const html = await res.text();
     const found = new Set<string>();
@@ -238,14 +261,13 @@ export async function startBackgroundPrecaching(options?: { force?: boolean }): 
           const saveData =
             typeof navigator !== "undefined" &&
             (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData === true;
-          // On constrained devices cache the page the learner is actually
-          // using. The next destination is still warmed by explicit hover,
-          // touch, or focus intent; avoiding a 10-route sweep leaves the main
-          // thread, network, and storage quota available for the session.
+          // Route shells are kilobytes and the exact surface the iPad "empty
+          // page" report was about — warm all of them on every tier.
+          // Constrained devices still skip chunks/manifests below.
           const constrained = isConstrainedDevice();
           const currentRoute = window.location.pathname || "/";
-          const routes = constrained ? [currentRoute] : APP_ROUTES;
-          const urls = new Set<string>([...routes, ...CORE_STATIC_ASSETS, ...activeRouteAssets()]);
+          const routes = APP_ROUTES;
+          const urls = new Set<string>([...routes, currentRoute, ...CORE_STATIC_ASSETS, ...activeRouteAssets()]);
 
           // Add Next.js static RSC payloads and normalized route variants
           for (const route of routes) {

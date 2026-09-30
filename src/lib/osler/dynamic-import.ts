@@ -16,15 +16,19 @@ export async function resilientImport<T>(loader: () => Promise<T>): Promise<T> {
   try {
     return await loader();
   } catch (firstError) {
-    // Offline: the retry below (SW update + 1.5 s wait) can never succeed —
-    // fail fast so offline surfaces degrade instantly instead of hanging
-    // their spinner for a round trip that isn't coming.
-    if (typeof navigator !== "undefined" && !navigator.onLine) throw firstError;
+    // navigator.onLine lies on iPadOS after sleep/network switches — never
+    // trust it to skip the retry. When it reports offline the retry wait
+    // shortens (the SW update round trip can't succeed), but the chunk is
+    // still re-requested once against the now-warm worker cache.
+    const reportedOffline =
+      typeof navigator !== "undefined" && navigator.onLine === false;
     try {
       if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
         const reg = await navigator.serviceWorker.getRegistration();
-        await reg?.update();
-        await new Promise((r) => setTimeout(r, 1500));
+        await reg?.update().catch(() => undefined);
+        await new Promise((r) => setTimeout(r, reportedOffline ? 300 : 1500));
+      } else if (!reportedOffline) {
+        await new Promise((r) => setTimeout(r, 300));
       }
     } catch {
       // fall through to the retry below

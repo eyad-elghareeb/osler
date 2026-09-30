@@ -35,6 +35,10 @@
 /osler.config.json
   Cache-Control: public, max-age=60, must-revalidate
 
+# ── Offline fallback — short cache, always fresh enough ──
+/offline.html
+  Cache-Control: public, max-age=300
+
 # ── Service worker — NEVER cache (always fetch fresh) ──
 /sw.js
   Cache-Control: no-cache, no-store, must-revalidate
