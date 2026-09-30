@@ -809,14 +809,36 @@ let cached: OslerConfig | null = null;
 let loadingPromise: Promise<OslerConfig> | null = null;
 
 /**
+ * Deep clone for config-shaped data.
+ *
+ * This used to be `structuredClone`, which is a **WebKit 15.4 / iOS 15.4**
+ * global (Sept 2021) and is absent on everything older. It was called
+ * unguarded from `mergeConfig()` and `loadConfig()`, and `getConfig()` calls
+ * `mergeConfig()` *synchronously from React render* — so on an older iOS the
+ * very first config read threw `structuredClone is not a function` inside the
+ * root layout's provider chain. Nothing above `error.tsx` can catch that, so
+ * React unmounted the tree and the student got a blank white page with no
+ * message. It only reproduced on a *returning* device, because the
+ * `structuredClone` call is only reached when a config cache exists.
+ *
+ * A JSON round-trip is exactly equivalent here and needs no polyfill: the
+ * config is JSON by contract — it arrives from `response.json()` and is
+ * already persisted with `JSON.stringify`. `DEFAULT_CONFIG` declares no
+ * explicit `undefined` values, which is the only case where the two differ.
+ */
+function cloneConfig<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+/**
  * Deep-merge a partial user config over the defaults. Arrays are replaced,
  * not concatenated (themes.custom is taken from the user config verbatim
  * if present).
  */
 function mergeConfig(user: unknown): OslerConfig {
-  if (!user || typeof user !== "object") return structuredClone(DEFAULT_CONFIG);
+  if (!user || typeof user !== "object") return cloneConfig(DEFAULT_CONFIG);
   const u = user as Partial<OslerConfig>;
-  const out: OslerConfig = structuredClone(DEFAULT_CONFIG);
+  const out: OslerConfig = cloneConfig(DEFAULT_CONFIG);
 
   // schemaVersion — take user value if present
   if (typeof u.schemaVersion === "number") out.schemaVersion = u.schemaVersion;
@@ -934,7 +956,7 @@ export async function loadConfig(): Promise<OslerConfig> {
     try {
       const res = await fetch(CONFIG_URL);
       if (!res.ok) {
-        cached = structuredClone(DEFAULT_CONFIG);
+        cached = cloneConfig(DEFAULT_CONFIG);
         return cached;
       }
       const json = (await res.json()) as unknown;
@@ -959,7 +981,7 @@ export async function loadConfig(): Promise<OslerConfig> {
       } catch {
         // ignore
       }
-      cached = structuredClone(DEFAULT_CONFIG);
+      cached = cloneConfig(DEFAULT_CONFIG);
       return cached;
     }
   })().then((cfg) => {
