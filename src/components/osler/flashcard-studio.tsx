@@ -5,6 +5,7 @@ import { motion } from "framer-motion";
 import {
   Layers,
   RotateCcw,
+  Trash2,
   Check,
   X,
   Clock,
@@ -43,6 +44,7 @@ import { renderRichText, resolveContentAsset } from "@/lib/osler/richtext";
 import { flashcardReview, type CardFontFamily } from "@/lib/osler/storage";
 import { formatDueIn, type ReviewRating } from "@/lib/osler/srs";
 import { useFlashcardSettings } from "@/hooks/use-flashcard-settings";
+import type { RawReviewRecord } from "@/lib/osler/srs";
 import { useContentTree } from "@/hooks/use-content-tree";
 import { useToast } from "@/hooks/use-toast";
 import { useShortcutBindings } from "@/hooks/use-shortcuts";
@@ -68,6 +70,17 @@ import { dirForContent } from "@/lib/osler/i18n";
 import { ContentCacheButton } from "./content-cache-button";
 import { EmptyState, ComingSoonState, StatTile, MetricBar, ChartCard, HubSkeleton, ContentUnavailableState } from "./ui-primitives";
 import { FlashcardSettingsPanel, flashcardWidthClass } from "./flashcard-settings-panel";
+import { FlashcardSessionSheet } from "./flashcard-session-sheet";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { NotesPanel } from "@/components/osler/lazy-tools";
 import { ReportTicketDialog } from "@/components/osler/report-ticket-dialog";
 import type { NotePrefill } from "@/components/osler/notes-panel";
@@ -725,7 +738,7 @@ function FlashcardStudioInner({
       if (action === "open-sample-deck") {
         const leaf = flattenTree(filteredTree).find((node) => node.items.length === 0)
           ?? flattenTree(tree).find((node) => node.items.length === 0);
-        if (leaf) void startNode(leaf);
+        if (leaf) void openSessionSheet(leaf);
       } else if (action === "flip-sample-card" && mode === "study") {
         setFlipped(true);
       }
@@ -837,6 +850,27 @@ function FlashcardStudioInner({
     return { path, file };
   }, [tree, leafContent]);
 
+  /* ── Session setup sheet ─────────────────────────────────────────── */
+  const [sessionSheetOpen, setSessionSheetOpen] = React.useState(false);
+  const [resetConfirmOpen, setResetConfirmOpen] = React.useState(false);
+
+  // The deck's cards, as review ids — what the sheet filters. Recomputed when
+  // the node or its merged content changes, so the sheet's counts are current.
+  const sessionReviewIds = React.useMemo(
+    () => (studyNode ? expandCards(mergeCards(collectLeafUids(studyNode))).map((c) => c.reviewId) : []),
+    [studyNode, mergeCards],
+  );
+
+  // Stored records for that deck, so the sheet can classify new / due / leech
+  // without every predicate reaching into the store.
+  const [deckRecords, setDeckRecords] = React.useState<Record<string, RawReviewRecord>>({});
+  React.useEffect(() => {
+    if (!studyNode || sessionReviewIds.length === 0) return;
+    // Bump on every open so a session that just scheduled half the deck away
+    // cannot leave the sheet showing the pre-session counts.
+    setDeckRecords(flashcardReview.recordsForDeck(studyNode.uid, sessionReviewIds));
+  }, [studyNode, sessionReviewIds, sessionSheetOpen]);
+
   // Card id → declared pack lang, so study faces follow the CONTENT's
   // direction (Arabic decks render RTL even when the UI is English).
   const cardLangById = React.useMemo(() => {
@@ -937,16 +971,12 @@ function FlashcardStudioInner({
   }, [currentCard, cardOriginById, router, t]);
   const canEditCardInAdmin = !!currentCard && !!cardOriginById.file.get(currentCard.card.id);
 
-  function startSession(cards: Flashcard[], uid: string) {
+  /** Open a session on an explicit set of study-card ids. The set is chosen by
+   *  the session sheet — this function only mounts the session. */
+  function startSession(reviewIds: string[]) {
+    if (reviewIds.length === 0) return;
     haptic("selection");
-    const studyCards = expandCards(cards);
-    const cardIds = studyCards.map((c) => c.reviewId);
-    const dueIds = flashcardReview.getCardsDue(uid, cardIds);
-    const toStudy =
-      dueIds.length > 0
-        ? studyCards.filter((c) => dueIds.includes(c.reviewId))
-        : studyCards.slice(0, 10);
-    setSessionCards(toStudy.map((c) => c.reviewId));
+    setSessionCards(reviewIds);
     setCardIndex(0);
     setFlipped(false);
     setIsFlipping(false);
@@ -954,12 +984,40 @@ function FlashcardStudioInner({
     setMode("study");
   }
 
-  async function startNode(node: ContentTreeNode) {
+  /** Load a deck/folder and open the session-setup sheet on it. */
+  async function openSessionSheet(node: ContentTreeNode) {
     await ensureLoaded(node);
-    const cards = mergeCards(collectLeafUids(node));
-    if (cards.length === 0) return;
+    if (mergeCards(collectLeafUids(node)).length === 0) return;
     setStudyNodeUid(node.uid);
-    startSession(cards, node.uid);
+    setSessionSheetOpen(true);
+  }
+
+  /**
+   * Re-run the current deck.
+   *
+   * Opens the session sheet rather than jumping straight in. Re-running a deck
+   * you just finished used to hand back the same (empty) due queue, and the
+   * obvious fix — clearing the deck's records — is destructive and wrong for
+   * something labelled "restart": it would discard a student's real history to
+   * let them read a deck again. The sheet already offers "Everything" and
+   * "Cram", which is what either of those actually wanted. Forgetting a deck is
+   * a separate, explicit, confirmed action (`resetDeckProgress`).
+   */
+  async function restartDeck() {
+    if (!studyNode) return;
+    await ensureLoaded(studyNode);
+    if (mergeCards(collectLeafUids(studyNode)).length === 0) return;
+    setSessionSheetOpen(true);
+  }
+
+  /** Forget this deck's review history — explicit, and asked for first. */
+  function resetDeckProgress() {
+    if (!studyNode || sessionReviewIds.length === 0) return;
+    haptic("warning");
+    flashcardReview.clearDeck(studyNode.uid, sessionReviewIds);
+    setResetConfirmOpen(false);
+    setSessionSheetOpen(true);
+    toast({ title: t("flash.deck.reset") });
   }
 
   function flipCard() {
@@ -1060,10 +1118,7 @@ function FlashcardStudioInner({
   // users use wheel/trackpad.
   const canSwipe = mode === "study";
 
-  function restartDeck() {
-    if (!studyNode) return;
-    void startNode(studyNode);
-  }
+  
 
   // Render an image list for a card face. Entries are pre-normalized by
   // asImageList, but the guard below keeps a malformed authoring payload
@@ -1569,14 +1624,14 @@ function FlashcardStudioInner({
                     if (isBranch) {
                       pushFolder(node);
                     } else {
-                      void startNode(node);
+                      void openSessionSheet(node);
                     }
                   }}
                   onKeyDown={(e) => {
                     if (e.key === "Enter" || e.key === " ") {
                       e.preventDefault();
                       if (isBranch) pushFolder(node);
-                      else void startNode(node);
+                      else void openSessionSheet(node);
                     }
                   }}
                   {...(isBranch ? {} : ctxLinkAttrs(routeFor("flashcards", { uid: node.uid }), node.title))}
@@ -1665,6 +1720,50 @@ function FlashcardStudioInner({
     );
   }
 
+  /* ── Overlays shared by every view ─────────────────────────────────
+   *
+   * These are declared once and included in all three view returns rather than
+   * mounted per-view: the session sheet is reachable from the decks grid, from
+   * a folder page AND from the session's own restart action, and the reset
+   * confirmation is reachable from the completion screen. Duplicating the
+   * mounts would mean three places to forget a prop — and a restart action
+   * whose sheet silently does not open is the kind of bug that looks like the
+   * feature is just broken.
+   */
+  const sessionSheet = (
+    <FlashcardSessionSheet
+      open={sessionSheetOpen}
+      onClose={() => setSessionSheetOpen(false)}
+      deckUid={studyNode?.uid ?? ""}
+      reviewIds={sessionReviewIds}
+      records={deckRecords}
+      onStart={startSession}
+    />
+  );
+
+  // Resetting a deck's history discards real review data, so it asks first.
+  const resetDialog = (
+    <AlertDialog open={resetConfirmOpen} onOpenChange={setResetConfirmOpen}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{t("flash.deck.resetTitle")}</AlertDialogTitle>
+          <AlertDialogDescription>{t("flash.deck.resetDesc")}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel onClick={() => setResetConfirmOpen(false)}>
+            {t("common.cancel")}
+          </AlertDialogCancel>
+          <AlertDialogAction
+            onClick={resetDeckProgress}
+            className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+          >
+            {t("flash.deck.resetConfirm")}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+
   if (mode === "complete" && studyNode) {
     return (
       <div className="h-full overflow-y-auto osler-scroll">
@@ -1705,11 +1804,19 @@ function FlashcardStudioInner({
               <RotateCcw className="size-4" />
               {t("flash.home.studyAgain")}
             </Button>
+            {/* Forgetting the deck is destructive and irreversible, so it is a
+                separate, confirmed action rather than the same button. */}
+            <Button size="lg" variant="outline" onClick={() => setResetConfirmOpen(true)} className="w-full">
+              <Trash2 className="size-4" />
+              {t("flash.deck.resetAction")}
+            </Button>
             <Button size="lg" variant="outline" onClick={backToDecks} className="w-full">
               <Layers className="size-4" />
               {t("flash.home.allDecks")}
             </Button>
           </div>
+          {sessionSheet}
+          {resetDialog}
         </div>
       </div>
     );
@@ -1986,6 +2093,7 @@ function FlashcardStudioInner({
             context={reportContext}
           />
         )}
+        {sessionSheet}
       </div>
     );
   }
@@ -2029,7 +2137,7 @@ function FlashcardStudioInner({
         {/* Study All + Export + Offline buttons */}
         <div className="flex flex-wrap items-center gap-2 mb-3">
           <button
-            onClick={() => void startNode(folder)}
+            onClick={() => void openSessionSheet(folder)}
             className="h-10 px-4 rounded-xl bg-primary text-primary-foreground font-medium text-sm hover:bg-primary/90 transition-colors flex items-center gap-2"
           >
             <GraduationCap className="size-4" />
@@ -2061,7 +2169,7 @@ function FlashcardStudioInner({
                   if (isBranch) {
                     pushFolder(child);
                   } else {
-                    void startNode(child);
+                    void openSessionSheet(child);
                   }
                 }}
                 {...(!isBranch ? ctxLinkAttrs(routeFor("flashcards", { uid: child.uid }), child.title) : {})}
@@ -2132,6 +2240,8 @@ function FlashcardStudioInner({
         onClose={() => setAnkiNode(null)}
         onConfirm={() => void confirmAnkiExport()}
       />
+      {sessionSheet}
+      {resetDialog}
     </motion.div>
   );
 }
