@@ -2458,6 +2458,14 @@ export interface NoteRecord {
   packUid?: string;     // optional: which content pack this note belongs to
   packTitle?: string;
   questionIdx?: number; // optional: which question in the pack
+  /** Which engine authored the note, so a qbank question note and a flashcard
+   *  card note can be told apart and re-opened at the right source. Absent on
+   *  notes written freehand in the panel. */
+  engine?: EngineType;
+  /** Item id WITHIN the pack. For quiz `questionIdx` already covers this, but
+   *  flashcard pack files carry several cards per file, so a questionIdx alone
+   *  cannot point at one of them — hence a stable string id. */
+  itemId?: string;
   /** Optional user folder (noteFolders store, local-only). Rides inside the
    *  synced note record opaquely; unknown ids read as unfiled elsewhere. */
   folderId?: string | null;
@@ -2813,6 +2821,8 @@ export const notes = {
       packUid: partial.packUid,
       packTitle: partial.packTitle,
       questionIdx: partial.questionIdx,
+      engine: partial.engine,
+      itemId: partial.itemId,
       folderId: partial.folderId ?? null,
       createdAt: now,
       updatedAt: now,

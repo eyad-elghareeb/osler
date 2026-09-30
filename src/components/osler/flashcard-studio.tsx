@@ -26,6 +26,7 @@ import {
   LayoutGrid,
   Info,
   Sliders,
+  NotebookPen,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { ENGINE_META, loadContentByUid, collectPackUrls, collectLeafUids, flattenTree, findNodeByUid } from "@/lib/osler/content";
@@ -65,6 +66,8 @@ import { dirForContent } from "@/lib/osler/i18n";
 import { ContentCacheButton } from "./content-cache-button";
 import { EmptyState, ComingSoonState, StatTile, MetricBar, ChartCard, HubSkeleton, ContentUnavailableState } from "./ui-primitives";
 import { FlashcardSettingsPanel, flashcardWidthClass } from "./flashcard-settings-panel";
+import { NotesPanel } from "@/components/osler/lazy-tools";
+import type { NotePrefill } from "@/components/osler/notes-panel";
 import { NavigationStack } from "./navigation-stack";
 import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
 import { useOslerRouter, routeFor } from "@/lib/osler/navigation";
@@ -431,6 +434,35 @@ interface StudyCard {
   clozeIdx: number | null;
 }
 
+/**
+ * The on-screen card as a note body, as MARKDOWN SOURCE (which is what
+ * `NoteRecord.body` holds). A basic card is its front and back with a rule
+ * between them. A cloze card has only `text`, so the `{{c1::a::h}}` markup is
+ * reduced to the answers — the sentence with its blanks filled in is what the
+ * reader wants to keep, and it reads as prose rather than template syntax.
+ * Uses `.replace` with /g, not `replaceAll` (not polyfilled).
+ */
+function cardNoteBody(card: Flashcard): string {
+  if (isClozeCard(card) && card.text) {
+    return card.text.replace(/\{\{c\d+::([\s\S]*?)(?:::[\s\S]*?)?\}\}/g, "$1").trim();
+  }
+  const parts = [(card.front ?? "").trim(), (card.back ?? "").trim()].filter(Boolean);
+  return parts.length > 1 ? `${parts[0]}\n\n---\n\n${parts.slice(1).join("\n\n")}` : parts[0] ?? "";
+}
+
+/** One line for the note title — markdown syntax stripped, then truncated. */
+function cardNoteTitle(card: Flashcard): string {
+  const raw = isClozeCard(card) ? card.text ?? "" : card.front ?? card.text ?? "";
+  const plain = raw
+    .replace(/\{\{c\d+::([\s\S]*?)(?:::[\s\S]*?)?\}\}/g, "$1")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/[*_`>#]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return plain.length > 90 ? `${plain.slice(0, 89).trimEnd()}…` : plain;
+}
+
 function expandCards(cards: Flashcard[]): StudyCard[] {
   const out: StudyCard[] = [];
   for (const card of cards) {
@@ -585,6 +617,16 @@ function FlashcardStudioInner({
   /* ── Display settings (typography, layout, review bar) ────────────── */
   const { settings: flashSettings, update: updateFlashSettings } = useFlashcardSettings();
   const [settingsOpen, setSettingsOpen] = React.useState(false);
+  const [notesOpen, setNotesOpen] = React.useState(false);
+  const [notesCreateSeq, setNotesCreateSeq] = React.useState(0);
+
+  /** Opens the notes panel already holding this card, prefilled. A factory
+   *  rather than an object so it reads the card on screen when the button is
+   *  pressed — a plain value would be captured when the panel last opened. */
+  const sendCardToNotes = React.useCallback(() => {
+    setNotesOpen(true);
+    setNotesCreateSeq((n) => n + 1);
+  }, []);
 
   // Card text is styled through one object rather than a pile of Tailwind size
   // classes, so a font-size change re-renders the face without touching markup.
@@ -805,6 +847,20 @@ function FlashcardStudioInner({
   const isSessionCard = currentCard
     ? sessionCards.includes(currentCard.reviewId)
     : false;
+
+  /** Seeds the note NotesPanel creates for this card. `engine` + `itemId` are
+   *  what let a later reader (or the report dialog) jump back to the exact card
+   *  — a flashcard pack file holds many cards, so `questionIdx` alone cannot
+   *  identify one. */
+  const cardNotePrefill = React.useCallback((): NotePrefill | null => {
+    if (!currentCard) return null;
+    return {
+      title: cardNoteTitle(currentCard.card) || t("flash.notes.untitled"),
+      body: cardNoteBody(currentCard.card),
+      engine: "flashcard",
+      itemId: currentCard.reviewId,
+    };
+  }, [currentCard, t]);
 
   // What each rating would schedule for the current card. Reads through the same
   // scheduler `recordReview` calls, so the button labels cannot drift from the
@@ -1663,6 +1719,17 @@ function FlashcardStudioInner({
             <span>{t("flash.restart")}</span>
           </button>
 
+          {/* Keep this card — opens the notes panel already holding it. */}
+          <button
+            onClick={sendCardToNotes}
+            disabled={!currentCard}
+            className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground active:text-foreground transition-colors ms-1 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 osler-touch-target disabled:opacity-40"
+            title={t("flash.sendToNotes")}
+            aria-label={t("flash.sendToNotes")}
+          >
+            <NotebookPen className="size-3.5" />
+          </button>
+
           {/* Card settings — typography, layout and the repeat algorithm. Icon-only
               below `sm` because the header row is tight on a phone; the label
               appears once there is room. */}
@@ -1800,6 +1867,19 @@ function FlashcardStudioInner({
         <FlashcardSettingsPanel
           open={settingsOpen}
           onClose={() => setSettingsOpen(false)}
+        />
+
+        {/* The panel is scoped to this deck so the note list shows only notes
+            taken from it; `boundaryOpen` keeps the lazy chunk's failure from
+            painting an empty box before the first note is ever opened. */}
+        <NotesPanel
+          open={notesOpen}
+          boundaryOpen={notesOpen}
+          onClose={() => setNotesOpen(false)}
+          createSignal={notesCreateSeq}
+          createPrefill={cardNotePrefill}
+          packUid={studyNode?.uid}
+          packTitle={studyNode?.title}
         />
       </div>
     );

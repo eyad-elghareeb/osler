@@ -173,6 +173,18 @@ async function exportNotesZip(notes: NoteRecord[], folders: NoteFolderRecord[]):
 
 /* ── Main panel component ───────────────────────────────────────────── */
 
+/** What a parent may pre-seed into a note it asks the panel to create.
+ *  Deliberately narrow: the panel still owns id, timestamps, folder and pack
+ *  linkage, so a caller can fill in content but never detach the note from the
+ *  folder the user is currently browsing. */
+export interface NotePrefill {
+  title?: string;
+  body?: string;
+  tags?: string[];
+  engine?: NoteRecord["engine"];
+  itemId?: string;
+}
+
 interface NotesPanelProps {
   /** When provided, the panel filters to notes for this pack. When undefined, all notes are shown. */
   packUid?: string;
@@ -192,6 +204,11 @@ interface NotesPanelProps {
   /** Incremented by the parent to request "create a note now" (wired to the
    *  qbank.notesNew shortcut: opens the panel and immediately starts a note). */
   createSignal?: number;
+  /** Seeds the note a `createSignal` request makes — the flashcard "Send to
+   *  notes" action prefills the card's front/back. A function rather than an
+   *  object so it reads the card on screen at the moment it is pressed, not the
+   *  one present when the panel opened. */
+  createPrefill?: () => NotePrefill | null;
 }
 
 type View = "list" | "editor";
@@ -206,6 +223,7 @@ export function NotesPanel({
   onOpenInProfile,
   onOpenInQBank,
   createSignal,
+  createPrefill,
 }: NotesPanelProps) {
   const platform = usePlatform();
   const { t, rtl } = useI18n();
@@ -362,18 +380,21 @@ export function NotesPanel({
       .map(([tag]) => tag);
   }, [allNotes, packUid, showAllPacks]);
 
-  const handleCreate = async () => {
+  const handleCreate = async (prefill?: NotePrefill | null) => {
     haptic("light");
     setSelectMode(false);
     setSelectedIds([]);
     setConfirmBulkDelete(false);
     const note = await notesStore.create({
-      title: "",
-      body: "",
-      tags: tagFilter ? [tagFilter] : [],
+      title: prefill?.title ?? "",
+      body: prefill?.body ?? "",
+      // A prefill states its own tags; otherwise honour the panel's tag filter.
+      tags: prefill?.tags ?? (tagFilter ? [tagFilter] : []),
       packUid,
       packTitle,
       questionIdx: currentQuestionIdx,
+      engine: prefill?.engine,
+      itemId: prefill?.itemId,
       // New notes land in the drilled-in folder so filing is automatic.
       folderId: selectedFolderId,
     });
@@ -387,8 +408,8 @@ export function NotesPanel({
   React.useEffect(() => {
     if (createSignal === undefined || createSignal === lastCreateSignalRef.current) return;
     lastCreateSignalRef.current = createSignal;
-    if (open) void handleCreate();
-  }, [createSignal, open]);
+    if (open) void handleCreate(createPrefill?.());
+  }, [createSignal, open, createPrefill]);
 
   const handleOpen = (note: NoteRecord) => {
     haptic("selection");
@@ -695,7 +716,7 @@ export function NotesPanel({
       {view === "list" ? (
         <ListView
           notes={visibleNotes}
-          onCreate={handleCreate}
+          onCreate={() => void handleCreate()}
           onOpen={handleOpen}
           onRequestDelete={requestDelete}
           confirmDeleteId={confirmDeleteId}

@@ -832,6 +832,8 @@ export const ar = {
     "flash.rateHint": "اكشف الإجابة لتقييم هذه البطاقة",
 
     "flash.settings.title": "إعدادات البطاقة",
+    "flash.sendToNotes": "أرسل هذه البطاقة إلى الملاحظات",
+    "flash.notes.untitled": "بطاقة بلا عنوان",
     "flash.settings.subtitle": "الخط والتنسيق وجدولة المراجعة",
     "flash.settings.close": "إغلاق",
     "flash.settings.shortLabel": "إعدادات البطاقة",

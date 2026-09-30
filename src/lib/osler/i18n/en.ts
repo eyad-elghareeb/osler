@@ -831,6 +831,8 @@ export const en = {
     "flash.rateHint": "Reveal the answer to rate this card",
 
     "flash.settings.title": "Card settings",
+    "flash.sendToNotes": "Send this card to notes",
+    "flash.notes.untitled": "Untitled card",
     "flash.settings.subtitle": "Typography, layout and review scheduling",
     "flash.settings.close": "Close",
     "flash.settings.shortLabel": "Card settings",
