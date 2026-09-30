@@ -6,6 +6,14 @@
 import type { EngineType } from "./types";
 import type { AchievementRecord } from "./achievements";
 import { randomId } from "./random";
+import {
+  DEFAULT_SCHEDULER_CONFIG,
+  normalizeState,
+  previewIntervals,
+  schedule,
+  type ReviewRating,
+  type ScheduleOutcome,
+} from "./srs";
 
 const DB_NAME = "osler-db-v1";
 const DB_VERSION = 9;
@@ -2053,11 +2061,19 @@ export const stickyNotes = {
 
 export interface FlashcardReviewRecord {
   ease: number;
+  /** Interval in days. 0 while a card sits in its relearning step. */
   interval: number;
   dueDate: number;
   lastReviewed: number;
   reviewCount: number;
   correctCount: number;
+  /** Consecutive successful reviews. Absent on records written before the
+   *  relearning scheduler; `normalizeState` infers it from `reviewCount`. */
+  reps?: number;
+  /** Lifetime "again" count. Absent on legacy records (inferred, see srs). */
+  lapses?: number;
+  /** Minutes left in the relearning step. 0 when not relearning. */
+  relearnStep?: number;
   /** Tombstone from a deck reset — merges rank by `lastReviewed`. */
   deletedAt?: number;
 }
@@ -2119,50 +2135,54 @@ export const flashcardReview = {
   recordReview(
     deckUid: string,
     cardId: string,
-    rating: "again" | "hard" | "good" | "easy",
+    rating: ReviewRating,
   ) {
     const key = flashcardKey(deckUid, cardId);
-    const reviews = flashcardReview.getAll();
-    const prev = reviews[key];
+    const prev = flashcardReview.getAll()[key];
 
     const now = Date.now();
-    const msPerDay = 86400000;
-
-    let ease = prev?.ease ?? 2.5;
-    let interval = prev?.interval ?? 0;
-
-    switch (rating) {
-      case "again":
-        ease = Math.max(1.3, ease - 0.2);
-        interval = 1;
-        break;
-      case "hard":
-        ease = Math.max(1.3, ease - 0.15);
-        interval = Math.max(1, Math.round(interval * 1.2));
-        break;
-      case "good":
-        interval = interval === 0 ? 1 : Math.round(interval * ease);
-        break;
-      case "easy":
-        ease += 0.15;
-        interval = interval === 0 ? 2 : Math.round(interval * ease * 1.3);
-        break;
-    }
+    // The scheduling maths lives in `@/lib/osler/srs` and is the ONLY place it
+    // exists: the rate buttons label themselves from `previewIntervals`, which
+    // calls the same `schedule()`. Legacy records carry no `reps`/`lapses`, so
+    // `normalizeState` infers them rather than re-graduating every mature card.
+    const outcome = schedule(
+      normalizeState(prev, DEFAULT_SCHEDULER_CONFIG),
+      rating,
+      DEFAULT_SCHEDULER_CONFIG,
+    );
 
     const record: FlashcardReviewRecord = {
-      ease: Math.round(ease * 100) / 100,
-      interval,
-      dueDate: now + interval * msPerDay,
+      ease: outcome.ease,
+      interval: outcome.interval,
+      dueDate: now + outcome.dueInMinutes * 60_000,
       lastReviewed: now,
       reviewCount: (prev?.reviewCount ?? 0) + 1,
       correctCount: rating === "good" || rating === "easy"
         ? (prev?.correctCount ?? 0) + 1
         : (prev?.correctCount ?? 0),
+      reps: outcome.reps,
+      lapses: outcome.lapses,
+      relearnStep: outcome.relearnStep,
     };
 
     setCached("flashcardReviews", key, record);
     idbPut("flashcardReviews", key, record).catch(console.warn);
     dispatchChange("osler-flashcard-changed");
+  },
+
+  /**
+   * The interval each rating would schedule, without writing anything — this is
+   * what the rate buttons render as their labels. Reads through the same
+   * scheduler as `recordReview`, so a label can never disagree with the maths.
+   */
+  previewIntervals(
+    deckUid: string,
+    cardId: string,
+  ): Record<ReviewRating, ScheduleOutcome> {
+    return previewIntervals(
+      flashcardReview.getAll()[flashcardKey(deckUid, cardId)],
+      DEFAULT_SCHEDULER_CONFIG,
+    );
   },
 
   clearDeck(deckUid: string, cardIds: string[]) {
@@ -2174,7 +2194,8 @@ export const flashcardReview = {
       const existing = getCached<FlashcardReviewRecord>("flashcardReviews", key);
       if (existing?.deletedAt) continue;
       const tombstone: FlashcardReviewRecord = {
-        ease: 0, interval: 0, dueDate: 0, lastReviewed: now, reviewCount: 0, correctCount: 0, deletedAt: now,
+        ease: 0, interval: 0, dueDate: 0, lastReviewed: now, reviewCount: 0, correctCount: 0,
+        reps: 0, lapses: 0, relearnStep: 0, deletedAt: now,
       };
       setCached("flashcardReviews", key, tombstone);
       idbPut("flashcardReviews", key, tombstone).catch(console.warn);
@@ -2189,7 +2210,8 @@ export const flashcardReview = {
     for (const [k, v] of memoryCache) {
       if (k.startsWith("flashcardReviews:") && !(v as FlashcardReviewRecord).deletedAt) {
         const tombstone: FlashcardReviewRecord = {
-          ease: 0, interval: 0, dueDate: 0, lastReviewed: now, reviewCount: 0, correctCount: 0, deletedAt: now,
+          ease: 0, interval: 0, dueDate: 0, lastReviewed: now, reviewCount: 0, correctCount: 0,
+          reps: 0, lapses: 0, relearnStep: 0, deletedAt: now,
         };
         setCached("flashcardReviews", k.replace("flashcardReviews:", ""), tombstone);
         idbPut("flashcardReviews", k.replace("flashcardReviews:", ""), tombstone).catch(console.warn);

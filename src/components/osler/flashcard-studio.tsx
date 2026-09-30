@@ -37,6 +37,7 @@ import type {
 } from "@/lib/osler/types";
 import { renderRichText, resolveContentAsset } from "@/lib/osler/richtext";
 import { flashcardReview } from "@/lib/osler/storage";
+import { formatDueIn, type ReviewRating } from "@/lib/osler/srs";
 import { useContentTree } from "@/hooks/use-content-tree";
 import { useToast } from "@/hooks/use-toast";
 import { useShortcutBindings } from "@/hooks/use-shortcuts";
@@ -172,6 +173,17 @@ function useDeckDueCounts(
       })),
     );
   }, [roots, leafContent, reviewTick]);
+}
+
+/**
+ * Bumps whenever any review is recorded, so scheduler reads that come from an
+ * external store (the rate buttons' interval labels) refresh without
+ * re-walking the whole review cache on every render.
+ */
+function useReviewTick(): number {
+  const [tick, setTick] = React.useState(0);
+  React.useEffect(() => flashcardReview.subscribe(() => setTick((n) => n + 1)), []);
+  return tick;
 }
 
 export function FlashcardStudio(props: FlashcardStudioProps = {}) {
@@ -549,7 +561,7 @@ function FlashcardStudioInner({
   const [navDir, setNavDir] = React.useState<"next" | "prev">("next");
   const [sessionCards, setSessionCards] = React.useState<string[]>([]);
   const [sessionResults, setSessionResults] = React.useState<
-    { cardId: string; rating: "again" | "hard" | "good" | "easy" }[]
+    { cardId: string; rating: ReviewRating }[]
   >([]);
   const [stats, setStats] = React.useState({
     new: 0,
@@ -764,6 +776,21 @@ function FlashcardStudioInner({
     ? sessionCards.includes(currentCard.reviewId)
     : false;
 
+  // What each rating would schedule for the current card. Reads through the same
+  // scheduler `recordReview` calls, so the button labels cannot drift from the
+  // maths. Falls back to a never-reviewed card when there is nothing loaded.
+  const reviewTick = useReviewTick();
+  const ratePreview = React.useMemo(
+    () =>
+      flashcardReview.previewIntervals(
+        studyNode?.uid ?? "",
+        currentCard?.reviewId ?? "",
+      ),
+    // reviewTick is the invalidation signal for a scheduler read backed by an
+    // external store — without it the labels would freeze after the first tap.
+    [studyNode?.uid, currentCard?.reviewId, reviewTick],
+  );
+
   function startSession(cards: Flashcard[], uid: string) {
     haptic("selection");
     const studyCards = expandCards(cards);
@@ -797,7 +824,7 @@ function FlashcardStudioInner({
     setTimeout(() => setIsFlipping(false), 350);
   }
 
-  function rateCard(rating: "again" | "hard" | "good" | "easy") {
+  function rateCard(rating: ReviewRating) {
     if (!studyNode || !currentCard) return;
     haptic(rating === "again" ? "light" : "selection");
     flashcardReview.recordReview(studyNode.uid, currentCard.reviewId, rating);
@@ -1679,7 +1706,7 @@ function FlashcardStudioInner({
                 <div className="grid grid-cols-4 gap-1.5">
                   <RateButton
                     label={t("flash.session.rateAgain")}
-                    description={t("flash.session.timeAgain")}
+                    minutes={ratePreview.again.dueInMinutes}
                     shortcut="1"
                     rating="again"
                     color="red"
@@ -1688,7 +1715,7 @@ function FlashcardStudioInner({
                   />
                   <RateButton
                     label={t("flash.session.rateHard")}
-                    description={t("flash.session.timeHard")}
+                    minutes={ratePreview.hard.dueInMinutes}
                     shortcut="2"
                     rating="hard"
                     color="orange"
@@ -1697,7 +1724,7 @@ function FlashcardStudioInner({
                   />
                   <RateButton
                     label={t("flash.session.rateGood")}
-                    description={t("flash.session.timeGood")}
+                    minutes={ratePreview.good.dueInMinutes}
                     shortcut="3"
                     rating="good"
                     color="emerald"
@@ -1706,7 +1733,7 @@ function FlashcardStudioInner({
                   />
                   <RateButton
                     label={t("flash.session.rateEasy")}
-                    description={t("flash.session.timeEasy")}
+                    minutes={ratePreview.easy.dueInMinutes}
                     shortcut="4"
                     rating="easy"
                     color="blue"
@@ -1880,7 +1907,7 @@ function FlashcardStudioInner({
 
 function RateButton({
   label,
-  description,
+  minutes,
   shortcut,
   rating,
   color,
@@ -1888,13 +1915,16 @@ function RateButton({
   onRate,
 }: {
   label: string;
-  description: string;
+  /** Minutes until this card would come back if rated this way. */
+  minutes: number;
   shortcut: string;
-  rating: "again" | "hard" | "good" | "easy";
+  rating: ReviewRating;
   color: "red" | "orange" | "emerald" | "blue";
   icon: React.ComponentType<{ className?: string }>;
-  onRate: (r: "again" | "hard" | "good" | "easy") => void;
+  onRate: (r: ReviewRating) => void;
 }) {
+  const { t } = useI18n();
+  const due = formatDueIn(minutes);
   const colorMap = {
     red: "border-destructive/40 hover:border-destructive hover:bg-destructive/10 text-destructive",
     orange: "border-warning/40 hover:border-warning hover:bg-warning/10 text-warning",
@@ -1914,7 +1944,11 @@ function RateButton({
     >
       <Icon className="size-4" />
       <span className="text-xs font-semibold">{label}</span>
-      <span className="text-[11px] opacity-70">{description}</span>
+      {/* Computed from the same scheduler that records the review, so the
+          label can never promise a time the scheduler won't honour. */}
+      <span className="text-[11px] opacity-70 tabular-nums">
+        {t(`flash.interval.${due.unit}`, { n: due.value })}
+      </span>
       <kbd className="text-[11px] px-1 py-0.5 rounded border border-current/20 opacity-50">{shortcut}</kbd>
     </Button>
   );
