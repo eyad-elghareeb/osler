@@ -32,6 +32,15 @@ export function SerwistProvider({ children }: { children: React.ReactNode }) {
   // Last seen SW build id — a change means a deploy activated mid-session.
   const swBuildRef = React.useRef<string | null>(null);
 
+  // Clear the pre-hydration boot gate (see layout.tsx). This component is the
+  // outermost client boundary in the tree, so this runs as soon as ANY bundle
+  // boots — which is exactly the signal the gate is waiting for. Without it, a
+  // slow-but-successful load would keep the gate on screen over a working app.
+  React.useEffect(() => {
+    (window as Window & { __OSLER_BOOTED__?: boolean }).__OSLER_BOOTED__ = true;
+    document.getElementById("osler-boot-gate")?.remove();
+  }, []);
+
   React.useEffect(() => {
     if (typeof window === "undefined") return;
 

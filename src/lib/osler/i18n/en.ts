@@ -15,6 +15,7 @@ export const en = {
     "offline.surface.title": "Not available offline yet",
     "offline.surface.body": "This feature needs to load once while online. Reconnect, reopen the app, then try again.",
     "content.unavailable.title": "Couldn't load content",
+    "boot.stalled": "This screen is taking longer than usual to load. Check your connection, then try again.",
     "content.unavailable.body": "The content list didn't load. Check your connection, then try again — packs you downloaded stay available offline.",
     "errorBoundary.title": "Something went wrong",
     "errorBoundary.body": "This screen failed to load. Your progress is safe — try again, or return to the dashboard.",

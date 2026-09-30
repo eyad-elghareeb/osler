@@ -2,11 +2,16 @@
 
 import * as React from "react";
 import { useRouter, usePathname } from "next/navigation";
-import { Loader2 } from "lucide-react";
+import { Loader2, RefreshCw } from "lucide-react";
 import { OslerMark } from "@/components/osler/osler-mark";
+import { Button } from "@/components/ui/button";
 import { useOslerSession } from "@/lib/osler/session-context";
 import { cloudEnabled } from "@/lib/osler/cloud";
+import { haptic } from "@/lib/osler/native";
 import { useI18n } from "@/components/osler/i18n-provider";
+
+/** How long the boot splash may spin before it admits it is stuck. */
+const BOOT_ESCALATE_MS = 12000;
 
 /**
  * Public paths that never require an Osler session.
@@ -92,9 +97,25 @@ function hasBearerLink(): boolean {
  * whether a visitor is signed in. Rendering this splash (never app content)
  * until the session resolves means a guest goes splash → login and a
  * signed-in user goes splash → app — never content → login.
+ *
+ * The splash is also the surface a user is left staring at when hydration
+ * ABORTS: a route chunk that fails to load (offline, evicted from cache,
+ * deploy mid-load) throws before React attaches its boundaries, so the
+ * error UI never paints and the server-rendered splash simply stays. That is
+ * the "navigate to another page and get nothing" report. So the splash
+ * escalates on its own after BOOT_ESCALATE_MS — a stuck boot tells the user
+ * it is stuck and offers a reload, instead of spinning forever.
  */
 function BootScreen() {
   const { t } = useI18n();
+  const [stalled, setStalled] = React.useState(false);
+  React.useEffect(() => {
+    // Only escalate once the app has actually booted; a normal slow start
+    // (large chunk on a weak radio) must not be interrupted.
+    if ((window as Window & { __OSLER_BOOTED__?: boolean }).__OSLER_BOOTED__) return;
+    const timer = window.setTimeout(() => setStalled(true), BOOT_ESCALATE_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
   return (
     <div
       role="status"
@@ -106,7 +127,17 @@ function BootScreen() {
         <div className="text-base font-semibold">{t("app.name")}</div>
         <div className="text-xs text-muted-foreground mt-0.5">{t("app.tagline")}</div>
       </div>
-      <Loader2 className="size-5 animate-spin text-muted-foreground" />
+      {stalled ? (
+        <div className="flex flex-col items-center gap-3 text-center">
+          <p className="max-w-xs text-sm text-muted-foreground">{t("boot.stalled")}</p>
+          <Button variant="outline" onClick={() => { haptic("light"); window.location.reload(); }}>
+            <RefreshCw className="size-4" />
+            {t("app.reload")}
+          </Button>
+        </div>
+      ) : (
+        <Loader2 className="size-5 animate-spin text-muted-foreground" />
+      )}
     </div>
   );
 }

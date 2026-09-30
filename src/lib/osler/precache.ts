@@ -303,14 +303,14 @@ export async function startBackgroundPrecaching(options?: { force?: boolean }): 
 
           // Chunks. A cached shell whose chunks were never fetched renders a
           // blank page on a cold offline load — the shell HTML paints, React
-          // never boots. So the CURRENT route's chunks are warmed on every
-          // device (bounded and already in the HTTP cache, since the user is
-          // looking at it), and the remaining routes only when the device can
-          // afford the sweep. Manifests stay behind the same gate.
-          const chunkRoutes: readonly string[] =
-            saveData || constrained
-              ? [currentRoute.endsWith("/") || currentRoute.includes(".") ? currentRoute : `${currentRoute}/`]
-              : APP_ROUTES;
+          // never boots. The whole route set is warmed even on a constrained
+          // device, because the measured union is only 72 files (~3.5 MB) and
+          // they are shared: a 4-core tablet that warms just the current route
+          // leaves every other route a blank shell offline, which is the
+          // reported bug. An explicit Data Saver choice still skips the sweep.
+          const chunkRoutes: readonly string[] = saveData
+            ? [currentRoute.endsWith("/") || currentRoute.includes(".") ? currentRoute : `${currentRoute}/`]
+            : APP_ROUTES;
           {
             let budget = MAX_WARM_URLS;
             for (const route of chunkRoutes) {
@@ -326,7 +326,7 @@ export async function startBackgroundPrecaching(options?: { force?: boolean }): 
                 budget--;
               }
             }
-            if (!saveData && !constrained && budget > 0) {
+            if (budget > 0) {
               const { manifestUrl, localManifestUrl } = await import("./content-url");
               for (const folder of MANIFEST_FOLDERS) {
                 if (budget <= 0) break;

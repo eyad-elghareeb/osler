@@ -68,6 +68,34 @@ const siteName = siteConfig.name;
 const siteTagline = siteConfig.tagline;
 const siteShortName = siteConfig.shortName;
 
+/** How long the app may take to hydrate before the boot gate speaks up. */
+const BOOT_GATE_MS = 10000;
+
+/**
+ * Critical CSS for the boot gate, inlined so it renders even when the app
+ * stylesheet is one of the files that failed to load. Semantic tokens only —
+ * the gate must be legible in all 16 themes without knowing which is active.
+ */
+const BOOT_GATE_CSS = `
+#osler-boot-gate{position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;padding:1.5rem;background:var(--background);color:var(--foreground);font-family:var(--font-geist-sans),system-ui,-apple-system,sans-serif}
+#osler-boot-gate[hidden]{display:none}
+.osler-boot-gate__card{max-width:24rem;text-align:center}
+.osler-boot-gate__title{font-size:1rem;font-weight:600;margin:0 0 .5rem}
+.osler-boot-gate__body{font-size:.875rem;line-height:1.5;opacity:.75;margin:0 0 1.25rem}
+.osler-boot-gate__btn{font:inherit;font-size:.875rem;font-weight:600;padding:.55rem 1.1rem;border-radius:.6rem;border:1px solid var(--border);background:var(--primary);color:var(--primary-foreground);cursor:pointer}
+.osler-boot-gate__btn:hover{background:var(--primary-hover)}
+#osler-boot-gate [lang="ar"]{display:none}
+html[lang="ar"] #osler-boot-gate [lang="en"]{display:none}
+html[lang="ar"] #osler-boot-gate [lang="ar"]{display:inline}
+`;
+
+/**
+ * Arms the boot gate. Runs before any bundle, so it works precisely when the
+ * bundle does not: no timer here ever fires once the app has booted, and the
+ * provider removes the node on mount.
+ */
+const BOOT_GATE_SCRIPT = `(function(){var t=${BOOT_GATE_MS};function gate(){try{if(window.__OSLER_BOOTED__)return;var el=document.getElementById("osler-boot-gate");if(el)el.removeAttribute("hidden")}catch(e){}}document.addEventListener("DOMContentLoaded",function(){var b=document.getElementById("osler-boot-gate-retry");if(b)b.addEventListener("click",function(){location.reload()})});setTimeout(gate,t);window.addEventListener("load",function(){setTimeout(gate,t)});document.addEventListener("visibilitychange",function(){if(document.visibilityState==="visible")setTimeout(gate,1500)});window.addEventListener("online",function(){setTimeout(gate,1500)})})();`;
+
 /**
  * Absolute base for og:image / twitter:image / og:url resolution. Next
  * defaults to `http://localhost:3000` when this is unset, which bakes an
@@ -196,10 +224,49 @@ export default function RootLayout({
         <meta name="format-detection" content="telephone=no" />
         <script dangerouslySetInnerHTML={{ __html: LANG_INIT_SCRIPT }} />
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+        {/* Pre-hydration boot gate.
+         *
+         * A cached route shell whose JS chunks are missing (offline, a cache
+         * eviction, a deploy mid-load) paints the static HTML and never boots
+         * React — a blank page that no error boundary can catch, because the
+         * boundary is part of the bundle that failed. This is the iPad-class
+         * report verbatim: the dashboard works, another route is empty.
+         *
+         * So the gate is static markup plus an inline timer, independent of any
+         * bundle: if the app has not booted within BOOT_GATE_MS it reveals
+         * itself, and the app removes it the instant it mounts. Styled with
+         * semantic tokens inline (not globals.css) so it is legible even when
+         * the stylesheet is one of the files that failed.
+         *
+         * Copy is shipped in both languages and selected by <html lang>, which
+         * `LANG_INIT_SCRIPT` sets from the user's stored choice — pre-hydration
+         * markup cannot reach the i18n provider. */}
+        <style>{BOOT_GATE_CSS}</style>
+        <script dangerouslySetInnerHTML={{ __html: BOOT_GATE_SCRIPT }} />
       </head>
       <body
         className={`${geistSans.variable} ${geistMono.variable} ${newsreader.variable} ${playfair.variable} ${jetbrainsMono.variable} ${cairo.variable} antialiased bg-background text-foreground`}
       >
+        <div id="osler-boot-gate" hidden>
+          <div className="osler-boot-gate__card">
+            <p className="osler-boot-gate__title">
+              <span lang="en">Still loading…</span>
+              <span lang="ar">لا يزال التحميل جاريًا…</span>
+            </p>
+            <p className="osler-boot-gate__body">
+              <span lang="en">
+                This page is taking longer than usual. It may need a connection to finish loading.
+              </span>
+              <span lang="ar">
+                تستغرق هذه الصفحة وقتًا أطول من المعتاد. قد تحتاج إلى اتصال لإكمال التحميل.
+              </span>
+            </p>
+            <button type="button" id="osler-boot-gate-retry" className="osler-boot-gate__btn">
+              <span lang="en">Reload</span>
+              <span lang="ar">إعادة التحميل</span>
+            </button>
+          </div>
+        </div>
         <SerwistProvider>
           <OslerThemeProvider>
             <OslerI18nProvider>
