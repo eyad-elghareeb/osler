@@ -5,6 +5,7 @@
 
 import type { EngineType } from "./types";
 import type { AchievementRecord } from "./achievements";
+import { randomId } from "./random";
 
 const DB_NAME = "osler-db-v1";
 const DB_VERSION = 9;
@@ -2514,7 +2515,7 @@ export const noteFolders = {
   async create(partial: Partial<NoteFolderRecord> = {}): Promise<NoteFolderRecord> {
     const now = Date.now();
     const folder: NoteFolderRecord = {
-      id: partial.id ?? crypto.randomUUID(),
+      id: partial.id ?? randomId(),
       name: (partial.name ?? "").trim() || "Untitled folder",
       parentId: partial.parentId ?? null,
       createdAt: now,
@@ -2713,7 +2714,7 @@ export const notes = {
   async create(partial: Partial<NoteRecord> = {}): Promise<NoteRecord> {
     const now = Date.now();
     const note: NoteRecord = {
-      id: partial.id ?? crypto.randomUUID(),
+      id: partial.id ?? randomId(),
       title: partial.title ?? "Untitled note",
       body: partial.body ?? "",
       tags: partial.tags ?? [],

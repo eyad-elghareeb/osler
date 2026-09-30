@@ -24,6 +24,7 @@ import {
 } from "@/hooks/use-resizable-sidebar";
 import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
 import { GEMINI_CLOUD_SYNCED_FLAG } from "@/lib/osler/cloud";
+import { randomId } from "@/lib/osler/random";
 import { Combobox } from "@/components/osler/ui-primitives";
 import { ThinkingStatus } from "@/components/osler/thinking-status";
 import { StreamingMarkdown } from "@/components/osler/streaming-markdown";
@@ -212,7 +213,7 @@ export function AiAssistant({
     if (open) {
       setMessages([
         {
-          id: crypto.randomUUID(),
+          id: randomId(),
           role: "assistant",
           content: t("ai.chatCleared"),
           timestamp: Date.now(),
@@ -253,14 +254,14 @@ export function AiAssistant({
     setLoading(true);
 
     const userMsg: Message = {
-      id: crypto.randomUUID(),
+      id: randomId(),
       role: "user",
       content: trimmed,
       timestamp: Date.now(),
     };
     // The assistant reply is appended immediately and grows in place as
     // SSE tokens arrive — the answer writes itself instead of spawning.
-    const assistantId = crypto.randomUUID();
+    const assistantId = randomId();
     setMessages((m) => [
       ...m,
       userMsg,
@@ -391,7 +392,7 @@ export function AiAssistant({
   const clear = () => {
     setMessages([
       {
-        id: crypto.randomUUID(),
+        id: randomId(),
         role: "assistant",
         content: t("ai.chatCleared"),
         timestamp: Date.now(),

@@ -21,6 +21,7 @@ import {
   type SupportThreadSummary,
 } from "@/lib/osler/cloud";
 import { accountScopedKey, getAccountScopedSetting, settings } from "@/lib/osler/storage";
+import { randomId } from "@/lib/osler/random";
 import type { StringKey } from "@/lib/osler/i18n";
 
 export type TicketStatus = "open" | "in_progress" | "resolved";
@@ -398,12 +399,12 @@ export async function fileTicket(input: {
   context?: TicketContext;
 }): Promise<SupportTicket> {
   const ticket: SupportTicket = {
-    id: crypto.randomUUID(),
+    id: randomId(),
     createdAt: Date.now(),
     status: "open",
     synced: false,
     attempts: 0,
-    ...(readCloudSession() ? {} : { accessToken: `${crypto.randomUUID()}${crypto.randomUUID()}` }),
+    ...(readCloudSession() ? {} : { accessToken: `${randomId()}${randomId()}` }),
     ...input,
     subject: input.subject.trim().slice(0, TICKET_SUBJECT_MAX),
     message: input.message.trim().slice(0, TICKET_MESSAGE_MAX),

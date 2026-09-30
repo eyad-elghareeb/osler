@@ -4,6 +4,7 @@ import * as React from "react";
 import { motion, AnimatePresence, useMotionValue, animate } from "framer-motion";
 import { ChevronLeft, ChevronRight, Flag, Check, X, Clock, Pause, Play, GraduationCap, RotateCcw, ListChecks, Timer, Sparkles, Calculator as CalcIcon, FlaskConical, BookOpen, NotebookPen, Sliders, Eye, Keyboard, Wrench, LogOut, MessageSquareWarning } from "lucide-react";
 import { ENGINE_META } from "@/lib/osler/content";
+import { randomId } from "@/lib/osler/random";
 import { toast } from "@/hooks/use-toast";
 import type { ContentTreeNode } from "@/lib/osler/types";
 import { sessions, quizSettings as quizSettingsStore, type HighlightItem, type WrittenDraft } from "@/lib/osler/storage";
@@ -1159,7 +1160,7 @@ export function QuizView({
       const ranges = [{ start: absStart, end: absEnd }];
 
       const hl: HighlightItem = {
-        id: crypto.randomUUID(),
+        id: randomId(),
         color: highlightColor,
         text,
         target,

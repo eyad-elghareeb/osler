@@ -24,6 +24,7 @@ import {
   reportQuestionStats,
   type QuestionChoiceStats,
 } from "@/lib/osler/cloud";
+import { randomId } from "@/lib/osler/random";
 
 export type { QuestionChoiceStats };
 /** Pack uid → question id → aggregate. */
@@ -50,13 +51,13 @@ function ensureContributorId(): string {
   try {
     const stored = window.localStorage.getItem(CONTRIBUTOR_ID_KEY);
     if (stored) return (contributorId = stored);
-    const fresh = crypto.randomUUID();
+    const fresh = randomId();
     window.localStorage.setItem(CONTRIBUTOR_ID_KEY, fresh);
     return (contributorId = fresh);
   } catch {
     // Storage unavailable (private mode) ⇒ ephemeral id; dedup degrades to
     // per-page-load for guests, which is acceptable.
-    return (contributorId = crypto.randomUUID());
+    return (contributorId = randomId());
   }
 }
 
