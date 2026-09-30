@@ -193,9 +193,11 @@ export function warmViewData(view: string): void {
 
 /**
  * Send discovered precache URLs to the Service Worker so they reside in `STATIC_CACHE` & `PAGE_CACHE`.
- * Listens once for the worker's ack, then releases superseded page
- * generations (the worker also cleans up post-population — this is backup
- * for a lost ack).
+ *
+ * `PAGES_WARMED` is sent ONLY on the worker's ack, and the worker independently
+ * verifies its own page cache before retiring an older generation — a timed
+ * fallback here used to be able to retire the last populated generation after a
+ * warm that never ran, which left every route offline-broken until a restart.
  */
 function sendPrecacheMessageToSW(urls: string[]) {
   if (
@@ -215,12 +217,6 @@ function sendPrecacheMessageToSW(urls: string[]) {
       } catch {}
     };
     navigator.serviceWorker.addEventListener("message", onAck);
-    window.setTimeout(() => {
-      navigator.serviceWorker.removeEventListener("message", onAck);
-      try {
-        navigator.serviceWorker.controller?.postMessage({ type: "PAGES_WARMED" });
-      } catch {}
-    }, 15000);
   }
 }
 

@@ -217,8 +217,29 @@ async function matchPreviousGeneration(key: string): Promise<Response | undefine
   return undefined;
 }
 
-/** Retire superseded page generations once the new shells are proven. */
+/** True when the CURRENT generation already holds every route shell.
+ *
+ * This is what makes retiring an older generation safe. The page's `PAGES_WARMED`
+ * message cannot be trusted for it: that message also fires on a timeout, and a
+ * warm that never ran (idle-deferred, offline, or a tab that was backgrounded)
+ * would then retire the only populated generation and leave a deploy with an
+ * empty page cache — every route falling through to the offline document. The
+ * worker checks its own cache instead of believing the page. */
+async function currentGenerationReady(): Promise<boolean> {
+  try {
+    const have = new Set(
+      (await (await caches.open(PAGE_CACHE)).keys()).map((r) => new URL(r.url).pathname)
+    );
+    return APP_SHELL_ROUTES.every((route) => have.has(canonicalPath(route)));
+  } catch {
+    return false;
+  }
+}
+
+/** Retire superseded page generations — but only once the current generation
+ *  can serve every route on its own. */
 async function cleanupOldPageCaches(): Promise<void> {
+  if (!(await currentGenerationReady())) return;
   try {
     const names = await caches.keys();
     await Promise.all(
