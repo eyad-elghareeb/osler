@@ -3,6 +3,7 @@
 import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { OsceStudio } from "@/components/osler/osce-studio";
+import { RouteReady } from "@/components/osler/route-ready";
 
 /**
  * OSCE hub + scenario studio, driven by `?uid=<scenario>`.
@@ -12,6 +13,7 @@ import { OsceStudio } from "@/components/osler/osce-studio";
 export default function OscePage() {
   return (
     <Suspense fallback={null}>
+      <RouteReady />
       <OsceView />
     </Suspense>
   );

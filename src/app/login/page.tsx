@@ -6,6 +6,7 @@ import { LoginScreen } from "@/components/osler/login-screen";
 import { OnboardingWizard, isOnboardingComplete } from "@/components/osler/onboarding/onboarding-wizard";
 import { useOslerSession } from "@/lib/osler/session-context";
 import { startBackgroundPrecaching } from "@/lib/osler/precache";
+import { RouteReady } from "@/components/osler/route-ready";
 
 /**
  * Validate that a `next` redirect target is a same-origin relative path.
@@ -89,6 +90,7 @@ function LoginContent() {
 
   return (
     <>
+      <RouteReady />
       {showOnboarding ? (
         <OnboardingWizard onComplete={() => setShowOnboarding(false)} />
       ) : (

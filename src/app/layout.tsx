@@ -94,7 +94,7 @@ html[lang="ar"] #osler-boot-gate [lang="ar"]{display:inline}
  * bundle does not: no timer here ever fires once the app has booted, and the
  * provider removes the node on mount.
  */
-const BOOT_GATE_SCRIPT = `(function(){var t=${BOOT_GATE_MS};function gate(){try{if(window.__OSLER_BOOTED__)return;var el=document.getElementById("osler-boot-gate");if(el)el.removeAttribute("hidden")}catch(e){}}document.addEventListener("DOMContentLoaded",function(){var b=document.getElementById("osler-boot-gate-retry");if(b)b.addEventListener("click",function(){location.reload()})});setTimeout(gate,t);window.addEventListener("load",function(){setTimeout(gate,t)});document.addEventListener("visibilitychange",function(){if(document.visibilityState==="visible")setTimeout(gate,1500)});window.addEventListener("online",function(){setTimeout(gate,1500)})})();`;
+const BOOT_GATE_SCRIPT = `(function(){var t=${BOOT_GATE_MS};function ready(){return window.__OSLER_ROUTE_READY__===true}function gate(){try{if(ready())return;var el=document.getElementById("osler-boot-gate");if(el)el.removeAttribute("hidden")}catch(e){}}document.addEventListener("DOMContentLoaded",function(){var b=document.getElementById("osler-boot-gate-retry");if(b)b.addEventListener("click",function(){location.reload()})});setTimeout(gate,t);window.addEventListener("load",function(){setTimeout(gate,t)});document.addEventListener("visibilitychange",function(){if(document.visibilityState==="visible")setTimeout(gate,1500)});window.addEventListener("online",function(){setTimeout(gate,1500)})})();`;
 
 /**
  * Absolute base for og:image / twitter:image / og:url resolution. Next
@@ -232,11 +232,12 @@ export default function RootLayout({
          * boundary is part of the bundle that failed. This is the iPad-class
          * report verbatim: the dashboard works, another route is empty.
          *
-         * So the gate is static markup plus an inline timer, independent of any
-         * bundle: if the app has not booted within BOOT_GATE_MS it reveals
-         * itself, and the app removes it the instant it mounts. Styled with
-         * semantic tokens inline (not globals.css) so it is legible even when
-         * the stylesheet is one of the files that failed.
+         * The gate is static markup plus an inline timer, independent of any
+         * bundle, and it waits on `__OSLER_ROUTE_READY__` — set by
+         * `<RouteReady />` inside the route page, NOT by the root provider,
+         * which hydrates happily while the route's own chunk is the thing that
+         * failed. Styled with semantic tokens inline (not globals.css) so it is
+         * legible even when the stylesheet is one of the files that broke.
          *
          * Copy is shipped in both languages and selected by <html lang>, which
          * `LANG_INIT_SCRIPT` sets from the user's stored choice — pre-hydration

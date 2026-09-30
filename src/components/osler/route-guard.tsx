@@ -110,9 +110,10 @@ function BootScreen() {
   const { t } = useI18n();
   const [stalled, setStalled] = React.useState(false);
   React.useEffect(() => {
-    // Only escalate once the app has actually booted; a normal slow start
-    // (large chunk on a weak radio) must not be interrupted.
-    if ((window as Window & { __OSLER_BOOTED__?: boolean }).__OSLER_BOOTED__) return;
+    // No boot-flag check here on purpose: this surface is shown INSTEAD of the
+    // route, so the route's ready marker can never fire while it is up. A
+    // normal hydration holds it for about a second, so the timeout only
+    // catches a genuinely stuck boot.
     const timer = window.setTimeout(() => setStalled(true), BOOT_ESCALATE_MS);
     return () => window.clearTimeout(timer);
   }, []);

@@ -3,6 +3,7 @@
 import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { FlashcardStudio } from "@/components/osler/flashcard-studio";
+import { RouteReady } from "@/components/osler/route-ready";
 
 /**
  * Flashcard hub + deck studio, driven by `?uid=<deck>`.
@@ -12,6 +13,7 @@ import { FlashcardStudio } from "@/components/osler/flashcard-studio";
 export default function FlashcardsPage() {
   return (
     <Suspense fallback={null}>
+      <RouteReady />
       <FlashcardsView />
     </Suspense>
   );

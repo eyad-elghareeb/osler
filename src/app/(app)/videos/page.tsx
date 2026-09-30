@@ -7,6 +7,7 @@ import { useSearchParams } from "next/navigation";
 import { HubSkeleton } from "@/components/osler/ui-primitives";
 import { resilientImport } from "@/lib/osler/dynamic-import";
 import { withChunkBoundary } from "@/components/osler/lazy-tools";
+import { RouteReady } from "@/components/osler/route-ready";
 
 /**
  * Videos hub + player, driven by `?video=<id>`.
@@ -16,6 +17,7 @@ import { withChunkBoundary } from "@/components/osler/lazy-tools";
 export default function VideosPage() {
   return (
     <Suspense fallback={null}>
+      <RouteReady />
       <VideosView />
     </Suspense>
   );

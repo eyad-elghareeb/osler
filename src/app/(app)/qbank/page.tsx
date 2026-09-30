@@ -4,6 +4,7 @@ import * as React from "react";
 import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { QBankStudio } from "@/components/osler/qbank-studio";
+import { RouteReady } from "@/components/osler/route-ready";
 
 /**
  * QBank hub + pack studio, driven by `?uid=<pack>`.
@@ -23,6 +24,7 @@ import { QBankStudio } from "@/components/osler/qbank-studio";
 export default function QBankPage() {
   return (
     <Suspense fallback={null}>
+      <RouteReady />
       <QBankView />
     </Suspense>
   );

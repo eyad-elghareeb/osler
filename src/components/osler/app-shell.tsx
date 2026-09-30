@@ -177,7 +177,13 @@ export function AppShell({ children }: AppShellProps) {
       // devices retain the complete route + overlay warm-up for instant opens.
       if (isConstrainedDevice()) return;
       prefetchAll();
-      if (navigator.onLine) warmLazySurfaces();
+      // Deliberately NOT gated on navigator.onLine: that boolean lies on
+      // iOS after sleep and network switches, and gating on it meant a whole
+      // session could go without the lazy surfaces being pinned — so the
+      // first offline open of the calculator, notes, EPUB reader or PDF
+      // export had no chunk to load. warmLazySurfaces is allSettled, so an
+      // offline attempt costs nothing beyond a failed request.
+      warmLazySurfaces();
     };
     const w = window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void };
     const schedule = () => {

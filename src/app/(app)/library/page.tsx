@@ -4,6 +4,7 @@ import * as React from "react";
 import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { Library } from "@/components/osler/library";
+import { RouteReady } from "@/components/osler/route-ready";
 
 /**
  * Library hub + reader, driven by `?article=<file>`.
@@ -13,6 +14,7 @@ import { Library } from "@/components/osler/library";
 export default function LibraryPage() {
   return (
     <Suspense fallback={null}>
+      <RouteReady />
       <LibraryView />
     </Suspense>
   );

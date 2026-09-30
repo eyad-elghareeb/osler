@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Settings, type SettingsSection } from "@/components/osler/settings";
 import { LoadingState } from "@/components/osler/ui-primitives";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { RouteReady } from "@/components/osler/route-ready";
 
 /**
  * Settings hub + sections, driven by `?section=<section>`.
@@ -31,6 +32,7 @@ const VALID_SECTIONS: ReadonlySet<string> = new Set([
 export default function SettingsPage() {
   return (
     <Suspense fallback={null}>
+      <RouteReady />
       <SettingsView />
     </Suspense>
   );
