@@ -11,6 +11,7 @@ import {
   normalizeState,
   previewIntervals,
   schedule,
+  type RawReviewRecord,
   type ReviewRating,
   type ScheduleOutcome,
   type SchedulerConfig,
@@ -2235,6 +2236,21 @@ export const flashcardReview = {
       flashcardReview.getAll()[flashcardKey(deckUid, cardId)],
       flashcardSchedulerConfig(),
     );
+  },
+
+  /**
+   * One deck's records, keyed by bare review id — the lookup shape the session
+   * builder needs, so the studio does not have to reach into the raw cache-key
+   * format (`<uid>:<reviewId>`) itself.
+   */
+  recordsForDeck(deckUid: string, reviewIds: string[]): Record<string, RawReviewRecord> {
+    const all = flashcardReview.getAll();
+    const out: Record<string, RawReviewRecord> = {};
+    for (const id of reviewIds) {
+      const r = all[flashcardKey(deckUid, id)];
+      if (r) out[id] = r;
+    }
+    return out;
   },
 
   clearDeck(deckUid: string, cardIds: string[]) {

@@ -10,6 +10,15 @@ export interface RawReviewRecord {
   reps?: number;
   lapses?: number;
   relearnStep?: number;
+  /**
+   * When this card next comes up, in epoch ms. NOT part of ReviewState — the
+   * scheduler computes it rather than reading it — but the session builder needs
+   * it to decide which cards are due. Declared here (rather than in pool.ts)
+   * because it is a field of the persisted record, not of a scheduler input.
+   */
+  dueDate?: number;
+  /** Epoch ms of the last review. Used only to rank cram sessions. */
+  lastReviewed?: number;
 }
 
 /** A never-reviewed card. */

@@ -14,3 +14,15 @@ export type { RawReviewRecord } from "./state";
 export { previewIntervals } from "./preview";
 export { formatDueIn } from "./format";
 export type { IntervalUnit, FormattedInterval } from "./format";
+export {
+  LEECH_LAPSE_THRESHOLD,
+  DECK_CAP_CHOICES,
+  isLeech,
+  classifyCards,
+  filterByScope,
+  scopeCounts,
+  buildSession,
+  buildCramSession,
+  siblingReviewIds,
+} from "./pool";
+export type { DeckScope, CardOrder, PoolCard, RecordLookup } from "./pool";
