@@ -48,8 +48,21 @@ const APP_ROUTES = [
 /** Content category folders whose manifests count as site data. */
 const MANIFEST_FOLDERS = ["qbank", "flashcard", "osce", "library", "videos"] as const;
 
-/** Upper bound on warmed chunk/manifest URLs per session (shells excluded). */
-const MAX_WARM_URLS = 150;
+/** Per-route chunk cap when discovering a route's scripts.
+ *
+ *  Measured against the export: every student route references 37-46 DISTINCT
+ *  chunks, but the union across all 11 routes is only 72 files (~3.5 MB) because
+ *  the layout and vendor bundles are shared. The old cap of 20 truncated each
+ *  route's list before its own page chunk appeared, which is why `/settings/`
+ *  and `/qbank/history/` had a cached shell but no entry chunk — they rendered
+ *  as a blank page on a cold offline load. 60 covers any route in full while
+ *  the deduping url set keeps the real transfer at 72 files. */
+const PER_ROUTE_CHUNK_CAP = 60;
+
+/** Upper bound on warmed chunk/manifest URLs per session (shells excluded).
+ *  Comfortably above the 72-chunk union plus manifests, so the sweep is never
+ *  cut short part-way through the route list. */
+const MAX_WARM_URLS = 220;
 
 let isPrecaching = false;
 let isCompleted = false;
@@ -288,16 +301,32 @@ export async function startBackgroundPrecaching(options?: { force?: boolean }): 
           }
           urls.add("/osler-content/content-version.json");
 
-          if (!saveData && !constrained) {
+          // Chunks. A cached shell whose chunks were never fetched renders a
+          // blank page on a cold offline load — the shell HTML paints, React
+          // never boots. So the CURRENT route's chunks are warmed on every
+          // device (bounded and already in the HTTP cache, since the user is
+          // looking at it), and the remaining routes only when the device can
+          // afford the sweep. Manifests stay behind the same gate.
+          const chunkRoutes: readonly string[] =
+            saveData || constrained
+              ? [currentRoute.endsWith("/") || currentRoute.includes(".") ? currentRoute : `${currentRoute}/`]
+              : APP_ROUTES;
+          {
             let budget = MAX_WARM_URLS;
-            for (const route of APP_ROUTES) {
+            for (const route of chunkRoutes) {
               if (budget <= 0) break;
-              for (const chunk of await routeShellChunks(route, Math.min(budget, 20))) {
+              for (const chunk of await routeShellChunks(route, Math.min(budget, PER_ROUTE_CHUNK_CAP))) {
+                // Charge the budget only for chunks that are actually NEW.
+                // Routes share the layout and vendor bundles, so charging
+                // duplicates exhausted the budget around the sixth route and
+                // left the tail (`/settings/`) with a shell and no entry
+                // chunk — a blank page offline.
+                if (urls.has(chunk)) continue;
                 urls.add(chunk);
                 budget--;
               }
             }
-            if (budget > 0) {
+            if (!saveData && !constrained && budget > 0) {
               const { manifestUrl, localManifestUrl } = await import("./content-url");
               for (const folder of MANIFEST_FOLDERS) {
                 if (budget <= 0) break;

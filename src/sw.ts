@@ -336,6 +336,8 @@ const runtimeCaching: RuntimeCaching[] = [
         if (self.navigator.onLine !== false) revalidate(request);
         return cached;
       }
+      // `bypassCache` falls through here on purpose: the network gets first
+      // refusal, and the catch below falls back to this same cache.
 
       // Miss: preload → network (bounded) → previous deploy's shell → the
       // offline document. Never serve a DIFFERENT route's shell: a wrong shell
@@ -358,10 +360,13 @@ const runtimeCaching: RuntimeCaching[] = [
         if (networkRes.ok) await cachePut(networkRes.clone());
         return networkRes;
       } catch (err) {
-        if (!bypassCache) {
-          const retry = await matchCached();
-          if (retry) return retry;
-        }
+        // The reload bypass means "prefer the network", NOT "never use the
+        // cache": once the network has actually failed, the cached shell is
+        // the best answer available. Skipping it here showed the offline
+        // document on a pull-to-refresh with the exact route sitting in the
+        // cache.
+        const retry = await matchCached();
+        if (retry) return retry;
         if (!isRsc) {
           // Offline right after a deploy, before the rewarm repopulated this
           // generation: the previous generation still holds a working shell
