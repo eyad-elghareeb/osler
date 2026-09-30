@@ -60,7 +60,7 @@ import { setImmersiveMode } from "./immersive-mode";
 import { useI18n } from "./i18n-provider";
 import { dirForContent } from "@/lib/osler/i18n";
 import { ContentCacheButton } from "./content-cache-button";
-import { EmptyState, ComingSoonState, StatTile, MetricBar, ChartCard, HubSkeleton } from "./ui-primitives";
+import { EmptyState, ComingSoonState, StatTile, MetricBar, ChartCard, HubSkeleton, ContentUnavailableState } from "./ui-primitives";
 import { NavigationStack } from "./navigation-stack";
 import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
 import { useOslerRouter, routeFor } from "@/lib/osler/navigation";
@@ -463,6 +463,7 @@ function FlashcardStudioInner({
     trees,
     leafContent,
     loading,
+    loadError,
     collectLeafUids,
     mergeCards,
     nodeCardCount,
@@ -1248,6 +1249,22 @@ function FlashcardStudioInner({
     // shift (measured 0.235 CLS on /flashcards).
     if (loading && tree.length === 0) {
       return <HubSkeleton statCount={4} cardCount={6} />;
+    }
+    // A failed manifest is not an empty category — say so instead of
+    // rendering the "no decks yet" state a blank hub used to masquerade as.
+    if (loadError && tree.length === 0) {
+      return (
+        <div className="osler-page">
+          <div className="osler-page__inner">
+            <ContentUnavailableState
+              onRetry={() => {
+                haptic("light");
+                window.dispatchEvent(new CustomEvent("osler-content-invalidated"));
+              }}
+            />
+          </div>
+        </div>
+      );
     }
     return (
     <div className="osler-page">

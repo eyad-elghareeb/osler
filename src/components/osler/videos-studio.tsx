@@ -57,7 +57,7 @@ import { setImmersiveMode } from "./immersive-mode";
 import { useToast } from "@/hooks/use-toast";
 import { useShortcutListener } from "@/hooks/use-shortcuts";
 import { useI18n } from "./i18n-provider";
-import { HubSkeleton, EmptyState, ComingSoonState, PageHeader, SectionHeading, MetricBar } from "./ui-primitives";
+import { HubSkeleton, EmptyState, ComingSoonState, PageHeader, SectionHeading, MetricBar, ContentUnavailableState } from "./ui-primitives";
 import { NavigationStack } from "./navigation-stack";
 import {
   acquireWakeLock,
@@ -471,6 +471,17 @@ export function VideosStudio({
   // refreshes silently; while browsing, the populated grid stays put.
   if (treeLoading && tree.length === 0 && !activeVideo) {
     return <HubSkeleton statCount={0} cardCount={6} />;
+  }
+  // A toast disappears and leaves the user staring at an empty grid, so the
+  // failed first load also gets a persistent surface with a retry.
+  if (treeError && tree.length === 0 && !activeVideo) {
+    return (
+      <div className="osler-page">
+        <div className="osler-page__inner">
+          <ContentUnavailableState onRetry={loadTreeData} />
+        </div>
+      </div>
+    );
   }
 
   // Sort control for a folder level header. Videos stream online only — the

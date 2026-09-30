@@ -12,7 +12,7 @@ import { useIsMobile, useIsTablet } from "@/hooks/use-mobile";
 import { setImmersiveMode } from "@/components/osler/immersive-mode";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { dirForContent } from "@/lib/osler/i18n";
-import { HubSkeleton, EmptyState, ComingSoonState } from "@/components/osler/ui-primitives";
+import { HubSkeleton, EmptyState, ComingSoonState, ContentUnavailableState } from "@/components/osler/ui-primitives";
 import { Button } from "@/components/ui/button";
 import { ContentCacheButton } from "@/components/osler/content-cache-button";
 import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
@@ -101,6 +101,7 @@ function OsceStudioInner({
   // Seeded from the sync manifest cache so a warm revisit paints the hub
   // instantly instead of flashing the loading spinner.
   const [packsLoading, setPacksLoading] = React.useState(() => getCachedCategoryTree("osce") === null);
+  const [packsError, setPacksError] = React.useState(false);
   const [stations, setStations] = React.useState<OsceStation[]>([]);
   const [activeIdx, setActiveIdx] = React.useState(0);
   const [phase, setPhase] = React.useState<OscePhase>("select");
@@ -257,6 +258,7 @@ function OsceStudioInner({
    * which is exactly the set of packs that can be loaded by uid.
    */
   const loadOsceData = React.useCallback(() => {
+    setPacksError(false);
     loadCategoryTree("osce")
       .then((nodes) => {
         setAllTree(nodes);
@@ -264,7 +266,14 @@ function OsceStudioInner({
         setAllPacks(leaves.map((node) => ({ node, content: null })));
         setPacksLoading(false);
       })
-      .catch(() => setPacksLoading(false));
+      .catch((err) => {
+        // Was swallowed into `packsLoading: false`, so a failed manifest
+        // rendered the empty station picker — indistinguishable from an
+        // instance with no stations.
+        console.error("Failed to load OSCE manifest:", err);
+        setPacksError(true);
+        setPacksLoading(false);
+      });
   }, []);
 
   React.useEffect(() => {
@@ -1430,6 +1439,8 @@ function OsceStudioInner({
               <Loader2 className="size-6 animate-spin text-primary" />
               <span className="text-sm">{t("osce.home.loading")}</span>
             </div>
+          ) : packsError && allTree.length === 0 ? (
+            <ContentUnavailableState onRetry={loadOsceData} />
           ) : allTree.length === 0 ? (
             <ComingSoonState icon={Stethoscope} />
           ) : filteredRootTree.length === 0 ? (

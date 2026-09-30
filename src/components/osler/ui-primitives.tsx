@@ -21,6 +21,7 @@
  *   - <PopoverForm>          Cult UI pattern — single/two-field inline form, no full dialog
  *   - <MetricBar>            compact labelled progress bar
  *   - <ChartCard>            wrapper for Recharts/TanStack chart surfaces
+ *   - <ContentUnavailableState>  honest "couldn't load" surface for content hubs
  *
  * Why a separate file: every hub view (Dashboard, Learn, QBank, Flashcards,
  * OSCE, Videos, Profile, Settings) used to hand-roll its own version of
@@ -29,7 +30,7 @@
  */
 
 import * as React from "react";
-import { Loader2, ChevronRight, Check, ChevronsUpDown, Construction, X as XIcon, type LucideIcon } from "lucide-react";
+import { Loader2, ChevronRight, Check, ChevronsUpDown, Construction, CloudOff, X as XIcon, type LucideIcon } from "lucide-react";
 import * as SheetPrimitive from "@radix-ui/react-dialog";
 import { SheetOverlay, SheetPortal } from "@/components/ui/sheet";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
@@ -228,8 +229,56 @@ export function SectionLabel({ icon: Icon, children, className }: SectionLabelPr
   );
 }
 
-/* ─── EmptyState ────────────────────────────────────────────────────── */
+/* ─── ContentUnavailableState ───────────────────────────────────────── */
 
+/**
+ * What a content hub shows when its manifest fetch FAILED, as opposed to
+ * legitimately having no content.
+ *
+ * These two states used to be indistinguishable: a failed fetch left the tree
+ * empty, so QBank / Flashcards / OSCE / Videos painted the same "nothing here
+ * yet" empty state a brand-new instance paints. On a flaky connection that read
+ * as a broken, blank page with no way to tell what went wrong — the reported
+ * "navigate and get an empty page" symptom. This surface names the failure and
+ * offers the one action that can fix it.
+ *
+ * The copy deliberately does not branch on `navigator.onLine`: that boolean
+ * lies on iOS after sleep and network switches, so a message chosen from it
+ * can contradict what just happened.
+ */
+export function ContentUnavailableState({
+  onRetry,
+  className,
+}: {
+  /** Re-runs the hub's own loader. Omit to hide the retry action. */
+  onRetry?: () => void;
+  className?: string;
+}) {
+  const { t } = useI18n();
+  return (
+    <EmptyState
+      icon={CloudOff}
+      title={t("content.unavailable.title")}
+      description={t("content.unavailable.body")}
+      className={className}
+      actions={
+        onRetry ? (
+          <Button
+            variant="outline"
+            onClick={() => {
+              haptic("light");
+              onRetry();
+            }}
+          >
+            {t("common.retry")}
+          </Button>
+        ) : undefined
+      }
+    />
+  );
+}
+
+/* ─── EmptyState ────────────────────────────────────────────────────── */
 interface EmptyStateProps {
   /** Lucide icon component shown inside the muted circle. */
   icon?: LucideIcon;

@@ -12,7 +12,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { useHideOnScroll } from "@/hooks/use-hide-on-scroll";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useToast } from "@/hooks/use-toast";
-import { PageHeader } from "@/components/osler/ui-primitives";
+import { PageHeader, ContentUnavailableState } from "@/components/osler/ui-primitives";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/walkthrough";
 import { TestMode, HomeTab, PackEntry } from "./shared";
@@ -89,6 +89,7 @@ export function HomeView({
     };
   });
   const [, force] = React.useReducer((x) => x + 1, 0);
+  const [treeError, setTreeError] = React.useState(false);
   const { t } = useI18n();
   const { toast } = useToast();
   const [savedSessions, setSavedSessions] = React.useState<SavedSession[]>([]);
@@ -134,6 +135,7 @@ export function HomeView({
   const headerCollapsed = isMobileHome && scrolledDown;
 
   const loadTreeData = React.useCallback(() => {
+    setTreeError(false);
     loadCategoryTree("quiz")
       .then((tree) => {
         const leaves = flattenTree(tree).filter(
@@ -144,7 +146,13 @@ export function HomeView({
           trees: { quiz: tree, bank: tree, written: tree },
         });
       })
-      .catch(console.error);
+      .catch((err) => {
+        // Previously swallowed: `data` stayed null and the hub rendered its
+        // empty state, so a failed manifest was indistinguishable from an
+        // instance with no packs — the reported "empty page".
+        console.error("Failed to load QBank manifest:", err);
+        setTreeError(true);
+      });
   }, []);
 
   React.useEffect(() => {
@@ -197,6 +205,20 @@ export function HomeView({
   }, []);
 
   React.useEffect(() => storage.subscribe(force), []);
+
+  // Failed manifest, nothing cached to fall back on: name the failure instead
+  // of rendering the empty pack list a blank hub used to look like.
+  if (treeError && !data) {
+    return (
+      <div className="flex h-full overflow-hidden bg-background">
+        <div className="flex-1 min-w-0 overflow-y-auto">
+          <div className="osler-page__inner">
+            <ContentUnavailableState onRetry={loadTreeData} />
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex h-full overflow-hidden bg-background">

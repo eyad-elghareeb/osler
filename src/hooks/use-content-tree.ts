@@ -27,6 +27,8 @@ interface UseContentTreeResult {
   leafContent: Map<string, AnyContent>;
   /** True while the category manifests are loading */
   loading: boolean;
+  /** True when the manifest fetch FAILED — render an error surface, not an empty state. */
+  loadError: boolean;
 
   /**
    * Ensure all leaf content under a node is loaded (fetches on demand when
@@ -55,6 +57,10 @@ export function useContentTree(options?: UseContentTreeOptions): UseContentTreeR
   const [trees, setTrees] = React.useState<Record<string, ContentTreeNode[]>>({});
   const [leafContent, setLeafContent] = React.useState<Map<string, AnyContent>>(new Map());
   const [loading, setLoading] = React.useState(true);
+  // A failed manifest fetch is NOT an empty category. Callers render
+  // <ContentUnavailableState> on this instead of the "no decks yet" empty
+  // state, which is what made a failed load look like a blank hub.
+  const [loadError, setLoadError] = React.useState(false);
 
   const typesKey = options?.types?.join(",") ?? "all";
   const types = React.useMemo(
@@ -72,6 +78,9 @@ export function useContentTree(options?: UseContentTreeOptions): UseContentTreeR
   React.useEffect(() => {
     let cancelled = false;
     setLoading(true);
+    // Clear a previous failure up front so a retry shows the loading state
+    // rather than the error surface until the manifest lands.
+    setLoadError(false);
 
     const run = async () => {
       await loadConfig();
@@ -119,7 +128,9 @@ export function useContentTree(options?: UseContentTreeOptions): UseContentTreeR
     };
 
     run().catch(() => {
-      if (!cancelled) setLoading(false);
+      if (cancelled) return;
+      setLoadError(true);
+      setLoading(false);
     });
 
     return () => {
@@ -197,11 +208,12 @@ export function useContentTree(options?: UseContentTreeOptions): UseContentTreeR
     items,
     leafContent,
     loading,
+    loadError,
     ensureLoaded,
     collectLeafUids,
     mergeCards,
     nodeCardCount,
     nodeDueCount,
     flattenTree,
-  }), [trees, items, leafContent, loading, ensureLoaded, mergeCards, nodeCardCount, nodeDueCount]);
+  }), [trees, items, leafContent, loading, loadError, ensureLoaded, mergeCards, nodeCardCount, nodeDueCount]);
 }
