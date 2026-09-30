@@ -15,6 +15,7 @@ import {
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
+import { randomId } from "@/lib/osler/random";
 import { adminApi, AdminApiError, type AdminUser } from "@/components/osler/admin/admin-api";
 import {
   ANNOUNCEMENTS_R2_KEY,
@@ -152,7 +153,7 @@ export function NotificationsAdmin() {
     try {
       const current = await readAnnouncements();
       const entry: Announcement = {
-        id: crypto.randomUUID(),
+        id: randomId(),
         title: title.trim(),
         ...(titleAr.trim() ? { titleAr: titleAr.trim() } : {}),
         body: body.trim(),

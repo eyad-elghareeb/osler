@@ -123,7 +123,7 @@ export function AuditLogTable() {
         if (rows.length >= r.total || r.items.length === 0 || rows.length >= 2000) break;
         p += 1;
       }
-      const esc = (v: unknown) => `"${String(v ?? "").replaceAll('"', '""')}"`;
+      const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
       const lines = ["when,actor,action,target,detail"];
       for (const e of rows) {
         lines.push(

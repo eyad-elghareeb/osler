@@ -22,6 +22,7 @@
 // ---------------------------------------------------------------------------
 
 import { readNetworkInfo, subscribeNetworkInfo } from "@/lib/osler/native";
+import { randomId } from "@/lib/osler/random";
 
 const HEARTBEAT_MS = 45_000;
 // If no frame (pong or poke) arrives within this window the edge silently
@@ -61,13 +62,7 @@ let bound = false;
 /** Stable per-tab connection id — lets the hub skip the socket that caused a
  *  push (it just wrote that data locally; it doesn't need to pull it). */
 export function getRealtimeConnId(): string {
-  if (!connId) {
-    try {
-      connId = crypto.randomUUID();
-    } catch {
-      connId = `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 12)}`;
-    }
-  }
+  if (!connId) connId = randomId();
   return connId;
 }
 let connId = "";

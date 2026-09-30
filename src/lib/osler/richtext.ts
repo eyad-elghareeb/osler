@@ -118,7 +118,9 @@ export function renderRichText(
     (_m, label: string, url: string) => {
       // The text was HTML-escaped above, so a plain "https://" may have
       // survived verbatim; entity-encoded slashes come from authored input.
-      const candidate = url.replaceAll("&#47;", "/");
+      // split/join on purpose: String.replaceAll is missing on iOS 12 and
+      // this runs in the render path of every markdown card.
+      const candidate = url.split("&#47;").join("/");
       return safeUrl(candidate)
         ? `<a href="${escapeAttr(candidate)}" target="_blank" rel="noopener noreferrer nofollow">${label}</a>`
         : label;

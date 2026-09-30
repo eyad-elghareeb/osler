@@ -24,7 +24,10 @@ export function stripMd(text: string): string {
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\*\*(.+?)\*\*/g, "$1")
-    .replace(/(?<!\*)\*(?!\*)([^*]+?)(?<!\*)\*(?!\*)/g, "$1")
+    // Single-* emphasis. Lookahead-only on purpose: a lookbehind (`?<!`)
+    // is a parse-time SyntaxError on Safari <16.4 and would kill every
+    // chunk that imports this module on those devices.
+    .replace(/(^|[^*])\*([^*]+?)\*(?![*])/g, "$1$2")
     .replace(/~~(.+?)~~/g, "$1")
     .replace(/`(.+?)`/g, "$1")
     .replace(/\|/g, " ")
