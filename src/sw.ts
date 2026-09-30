@@ -121,8 +121,13 @@ const contentUnversionedFallback = new NetworkFirst({
 // never hang the route transition.
 const NAV_TIMEOUT_MS = 5000;
 const OFFLINE_URL = "/offline.html";
+/// Pack downloads carry figures and can be tens of megabytes, so this bound is
+// deliberately generous — its job is to stop a hung request from freezing the
+// download button at "downloading" forever on a flaky radio, not to rush a
+// legitimate large file.
+const CONTENT_TIMEOUT_MS = 30000;
 
-function fetchWithTimeout(req: Request, ms: number): Promise<Response> {
+function fetchWithTimeout(req: RequestInfo, ms: number): Promise<Response> {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), ms);
   return fetch(req, { signal: ctrl.signal }).finally(() => clearTimeout(timer));
@@ -693,6 +698,22 @@ async function setPackRegistered(packId: string, registered: boolean): Promise<v
   );
 }
 
+/** Pathnames currently held in a cache. Publishes re-stamp `?v=`, which
+ *  changes the cache key, so every "is this pack still downloaded?" question
+ *  has to be answerable by PATHNAME — the serving path resolves a re-stamped
+ *  request from an older copy when the network is unreachable. */
+async function cachedPathnames(cache: Cache): Promise<Set<string>> {
+  const paths = new Set<string>();
+  for (const key of await cache.keys()) {
+    try {
+      paths.add(new URL(key.url).pathname);
+    } catch {
+      // ignore malformed keys
+    }
+  }
+  return paths;
+}
+
 async function precacheContent(
   client: Client | null,
   packId: string,
@@ -748,14 +769,16 @@ async function precacheContent(
         continue;
       }
       const superseded = cachedByPath.get(u.pathname) ?? [];
-      await Promise.all(
-        superseded.map((key) => cache.delete(key))
-      );
-      cachedByPath.delete(u.pathname);
-      const res = await fetch(url);
+      const res = await fetchWithTimeout(url, CONTENT_TIMEOUT_MS);
       if (!res.ok) {
+        // Fetch BEFORE evicting: a publish re-stamps `?v=`, and dropping the
+        // previous copy first meant a failed refresh destroyed the pack the
+        // user already had offline. Two copies per pathname is the temporary
+        // cost of never losing a working download.
         results.push({ url, ok: false, status: res.status });
       } else {
+        await Promise.all(superseded.map((key) => cache.delete(key)));
+        cachedByPath.delete(u.pathname);
         await cache.put(url, res.clone());
         cachedByPath.set(u.pathname, [new Request(url)]);
         results.push({ url, ok: true });
@@ -789,10 +812,20 @@ async function checkContentCached(
   urls: string[]
 ) {
   const cache = await caches.open(CONTENT_CACHE);
+  // Answer by pathname, not by exact `?v=` key: after a publish the requested
+  // stamp no longer matches the stored key, but the pack IS still available
+  // offline (the serving path resolves it by pathname), so reporting
+  // "not downloaded" here would be a lie the user acts on.
+  const held = await cachedPathnames(cache);
   const results = await Promise.all(
     urls.map(async (url) => {
-      const match = await cache.match(url);
-      return { url, cached: !!match };
+      try {
+        const u = new URL(url, self.location.origin);
+        if (held.has(u.pathname)) return { url, cached: true };
+      } catch {
+        // fall through to the exact match
+      }
+      return { url, cached: !!(await cache.match(url)) };
     })
   );
   const allCached = results.length > 0 && results.every((r) => r.cached);
@@ -813,10 +846,27 @@ async function removeContent(
 ) {
   await setPackRegistered(packId, false);
   const cache = await caches.open(CONTENT_CACHE);
-  await Promise.all(
+  // Delete by pathname as well as by exact URL: a pack downloaded before a
+  // publish is stored under the OLD `?v=` stamp, so an exact-URL delete left
+  // its bytes behind — storage the user could never reclaim from the UI.
+  const keys = await cache.keys();
+  const byExact = new Set(urls);
+  const byPath = new Set(
     urls
       .filter((url) => isPrecacheAllowed(url))
-      .map((url) => cache.delete(url))
+      .map((url) => new URL(url, self.location.origin).pathname)
+  );
+  await Promise.all(
+    keys
+      .filter((key) => {
+        if (byExact.has(key.url)) return true;
+        try {
+          return byPath.has(new URL(key.url).pathname);
+        } catch {
+          return false;
+        }
+      })
+      .map((key) => cache.delete(key))
   );
   const allClients = await self.clients.matchAll();
   for (const c of allClients) {
