@@ -950,7 +950,7 @@ function FlashcardStudioInner({
                 tall content (the revealed answer + extra push the main text
                 out of reach); `m-auto` centers short cards identically while
                 letting tall ones scroll from the very top. */}
-            <div className="flex-1 min-h-0 flex flex-col overflow-y-auto overscroll-contain osler-scroll">
+            <div className="flex-1 min-h-0 flex flex-col overflow-y-auto overscroll-contain osler-scroll" style={{ touchAction: "none" }}>
               <div className="m-auto w-full max-w-3xl flex flex-col items-center px-4 sm:px-8 py-6">
               {renderImages(frontImages, packPath)}
               {/* Keyed by reveal state so the deletion morphs with a gentle
@@ -1019,6 +1019,7 @@ function FlashcardStudioInner({
           </div>
           <motion.div
             className="flex-1 min-h-0 flex flex-col overflow-y-auto overscroll-contain osler-scroll bg-[color-mix(in_oklch,var(--primary)_4%,var(--card))] rounded-b-xl"
+            style={{ touchAction: "none" }}
             animate={{
               opacity: isFlipped ? 1 : 0.35,
               y: isFlipped ? 0 : 10,
@@ -1055,7 +1056,7 @@ function FlashcardStudioInner({
             upward to reveal the answer rising underneath. */}
         <motion.div
           className="absolute inset-0 flex flex-col overflow-y-auto overscroll-contain osler-scroll bg-card rounded-xl"
-          style={{ originY: 0, pointerEvents: isFlipped ? "none" : "auto" }}
+          style={{ originY: 0, touchAction: "none", pointerEvents: isFlipped ? "none" : "auto" }}
           aria-hidden={isFlipped}
           animate={{
             scaleY: isFlipped ? 0 : 1,
