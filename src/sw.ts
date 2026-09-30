@@ -128,12 +128,22 @@ function fetchWithTimeout(req: Request, ms: number): Promise<Response> {
   return fetch(req, { signal: ctrl.signal }).finally(() => clearTimeout(timer));
 }
 
-/** Canonical page key: trailing slash enforced, RSC prefetch noise stripped. */
-function canonicalPageUrl(url: URL): string {
-  const u = new URL(url.href);
-  if (!u.pathname.endsWith("/")) u.pathname += "/";
-  u.searchParams.delete("_rsc");
-  return u.href;
+/** Cache key for a route SHELL: canonical pathname, query dropped.
+ *  Static export serves one HTML file per path, so `/qbank/?uid=x` and
+ *  `/qbank/` are byte-identical — keying by pathname alone makes a deep
+ *  link hit the shell instead of missing the cache and going to network. */
+function shellKey(url: URL): string {
+  return new URL(url.origin + canonicalPath(url.pathname)).href;
+}
+
+/** Cache key for an RSC flight payload: full href, because the query carries
+ *  the tree fingerprint. Never share this keyspace with shells. */
+function rscKey(url: URL): string {
+  return url.href;
+}
+
+function canonicalPath(pathname: string): string {
+  return pathname.endsWith("/") ? pathname : `${pathname}/`;
 }
 
 /** Offline document: cached copy when present, else a tiny synthetic shell. */
@@ -216,21 +226,20 @@ const runtimeCaching: RuntimeCaching[] = [
         request.headers.get("next-router-prefetch") !== null;
       const isNavigate = request.mode === "navigate";
 
-      // Local-first: serve the normalized shell instantly, revalidate behind.
-      const matchCached = async (): Promise<Response | undefined> => {
-        const exact = await pageCache.match(canonicalPageUrl(url));
-        if (exact) return exact;
-        // Exact RSC payload key (query carries the flight fingerprint).
-        if (isRsc) {
-          const direct = await pageCache.match(url.href);
-          if (direct) return direct;
-        }
-        return undefined;
-      };
+      // Local-first: serve instantly from the cache, revalidate behind. Shells
+      // and RSC payloads live in SEPARATE keyspaces — a flight payload must
+      // never be answered with an HTML shell (or vice versa), which is what
+      // produced blank routes.
+      const key = isRsc ? rscKey(url) : shellKey(url);
+      const matchCached = async (): Promise<Response | undefined> =>
+        pageCache.match(key);
 
       const cachePut = async (res: Response): Promise<void> => {
         try {
-          await pageCache.put(canonicalPageUrl(url), res.clone());
+          // A route that lost its flight file answers a payload request with
+          // HTML — never let that overwrite a cached payload.
+          if (isRsc && (res.headers.get("content-type") ?? "").includes("text/html")) return;
+          await pageCache.put(key, res.clone());
         } catch {
           // Quota pressure on iPad — serving still wins; next visit retries.
         }
@@ -412,7 +421,8 @@ self.addEventListener("activate", (event: ExtendableEvent) => {
         // warmer never ran.
         const res = await fetch(OFFLINE_URL).catch(() => null);
         if (res && res.ok) {
-          await (await caches.open(PAGE_CACHE)).put(canonicalPageUrl(new URL(OFFLINE_URL, self.location.origin)), res.clone());
+          // Static cache only: the fetch handler's shellKey() would turn
+          // /offline.html into /offline.html/ and never match it.
           await (await caches.open(STATIC_CACHE)).put(OFFLINE_URL, res.clone());
         }
       } catch {
@@ -539,11 +549,10 @@ async function precacheAppShell(client: Client | null, urls: string[]) {
       }
       const res = await fetch(u.href, { cache: "default" });
       if (res.ok) {
-        if (targetCache === pageCache) {
-          await targetCache.put(canonicalPageUrl(u), res.clone());
-        } else {
-          await targetCache.put(u.href, res.clone());
-        }
+        // Same keyspace rule as the fetch handler: RSC payloads keep their
+        // full href, shells are keyed by canonical pathname.
+        const isPayload = p.endsWith(".txt") || u.searchParams.has("_rsc");
+        await targetCache.put(isPayload ? rscKey(u) : shellKey(u), res.clone());
       }
     } catch {
       // Ignore individual resource errors
