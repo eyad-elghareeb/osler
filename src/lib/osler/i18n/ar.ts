@@ -863,7 +863,7 @@ export const ar = {
     "flash.session.cramHint": "تجاهل المراجعة المكثفة تواريخ الاستحقاق وتعيد البطاقات التي تخفق فيها أكثر، ثم التي رأيتها مؤخرًا أقل.",
     "flash.session.size": "حجم الجلسة",
     "flash.session.sizeAll": "الكل",
-    "flash.session.sizeHint": "بخطوات مقدارها ٥، أو اختر قيمة جاهزة. الحجم الأكبر من عدد بطاقات الحزمة يفتح ما هو متاح فقط.",
+    "flash.session.sizeHint": "بخطوات مقدارها ٥، أو اختر قيمة جاهزة. الحد الأقصى هو عدد بطاقات هذه الحزمة.",
     "flash.session.decrementSize": "تقليل حجم الجلسة",
     "flash.session.incrementSize": "زيادة حجم الجلسة",
     "flash.session.startWith": "ادرس {count} بطاقة",

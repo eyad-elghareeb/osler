@@ -90,14 +90,21 @@ type SessionKind = "schedule" | "cram";
  *  so the stepper runs on the real values and "All" is reachable by stepping off
  *  the top rather than by typing a zero.
  *
+ *  The top of the ladder is the DECK, not a constant: it used to stop at 50, which
+ *  silently capped a 54-card deck at 50 and made the ladder lie about its own
+ *  range. QBank bounds its question count by `totalQuestions` with no ceiling at
+ *  all, and a deck that holds 200 cards should be able to say so.
+ *
  *  Steps of 5 because the presets sit on multiples of 5, so a stepped value and a
  *  preset value are never two different-looking numbers for the same session. */
 const CAP_MIN = 5;
-const CAP_MAX = 50;
 const CAP_STEP = 5;
 
-function clampCap(n: number): number {
-  return Math.max(CAP_MIN, Math.min(Math.round(n), CAP_MAX));
+/** Clamp a session size into the ladder's live range. `0` (no cap) is not a
+ *  candidate here: callers decide that separately, so it can never be read as a
+ *  real 0 and floor the ladder at CAP_MIN. */
+function clampCap(n: number, min: number, max: number): number {
+  return Math.max(min, Math.min(Math.round(n), max));
 }
 
 const SCOPE_META: Record<DeckScope, { icon: LucideIcon; labelKey: "flash.session.scopeDue" | "flash.session.scopeNew" | "flash.session.scopeLeech" | "flash.session.scopeAll"; countKey: "due" | "new" | "leech" | "all" }> = {
@@ -124,10 +131,11 @@ export function FlashcardSessionDialog({
   const [kind, setKind] = React.useState<SessionKind>("schedule");
   const [scope, setScope] = React.useState<DeckScope>("due");
   const [cap, setCap] = React.useState<number>(DECK_CAP_CHOICES[0]);
-  /** Free text while the size field is being typed into. Empty means "being
-   *  typed", not "no cap" — the uncapped state renders the word instead of a
-   *  number, so it never needs the field at all. */
-  const [capInput, setCapInput] = React.useState(String(DECK_CAP_CHOICES[0]));
+  /** Raw text while the size field is being typed into; null when the field is
+   *  showing the derived value. The DERIVED value is what the ladder clamps the
+   *  stored choice to on read, rather than writing the clamped number back —
+   *  see `effectiveCap` for why a write-back was wrong. */
+  const [capDraft, setCapDraft] = React.useState<string | null>(null);
   const [order, setOrder] = React.useState<CardOrder>("deck");
   /** UNFILED = the whole deck; otherwise a `SubdeckBucket.id`. */
   const [group, setGroup] = React.useState(UNFILED);
@@ -184,6 +192,27 @@ export function FlashcardSessionDialog({
     return { resolved: kept, count: kept.length };
   }, [kind, cards, cap, scope, order, lookup]);
 
+  /** How many study cards the WHOLE deck can produce — the ceiling the ladder may
+   *  reach, the counterpart of QBank's `totalQuestions`.
+   *
+   *  Distinct CARD ids, not review ids: a three-blank cloze is three review units
+   *  of one card, so counting units would let the ladder promise a session larger
+   *  than the number of cards, while counting raw `cardCount` would cap a cloze
+   *  deck BELOW what it can actually serve (4 cloze cards, 12 deletions). Distinct
+   *  card ids is the one number that is the deck size for basic decks and the
+   *  reachable set for cloze ones.
+   *
+   *  Deliberately independent of the scope and group filters. QBank lets you ask
+   *  for 20 questions and open 3 when a filter matches 3, and the coverage bar and
+   *  the Start label both state the real number; bounding the ladder by the
+   *  filtered pool instead would make it jump as the filters change, which is the
+   *  behaviour being replaced. */
+  const deckStudyCount = React.useMemo(() => {
+    const seen = new Set<string>();
+    for (const id of reviewIds) seen.add(id.split("::")[0]);
+    return seen.size;
+  }, [reviewIds]);
+
   // A group that has just been emptied (the session you were in scheduled it
   // away) must not leave the dialog showing zero cards with no way back except
   // picking another pill. Fall back to the whole deck.
@@ -198,33 +227,63 @@ export function FlashcardSessionDialog({
     onClose();
   };
 
-  /* The size ladder runs 5 → 50 in steps of 5, then hands over to "All".
+  /* The size ladder runs 5 → the deck's own study-card count in steps of 5, then
+   * hands over to "All". Asking for 50 in a 12-card deck used to open 12, with
+   * the coverage bar and the Start label quietly restating the truth; the control
+   * now cannot express a session larger than the deck, which is what QBank does
+   * with `totalQuestions`.
    *
-   * Both buttons are always live except at the ends, and stepping DOWN from
-   * "All" lands on the largest real cap — so "All" is escapable with the same
-   * control that set it, and neither button is ever a dead decoration.
+   * Both buttons stay live except at the ends, and stepping DOWN from "All" lands
+   * on the largest real cap — so "All" is escapable with the same control that
+   * set it, and neither button is ever a dead decoration.
    *
-   * The cap is deliberately NOT clamped to the number of cards available: asking
-   * for 50 in a 12-card deck opens 12, which the coverage bar and the Start
-   * button both already state. Clamping here would make the ladder jump around
-   * for no gain and would fight the presets, which offer 50 for any deck. */
+   * A deck smaller than one rung cannot use steps of 5 without collapsing the
+   * ladder to a single rung, so a small deck drops to steps of 1 from 1. */
   const isAll = cap === 0;
+  const maxCap = Math.max(1, deckStudyCount);
+  const minCap = maxCap < CAP_MIN ? 1 : CAP_MIN;
+  const capStep = maxCap < CAP_STEP ? 1 : CAP_STEP;
+
+  /** The stored choice, clamped to the deck on READ.
+   *
+   *  Clamping on write-back looked equivalent and was not: the dialog renders
+   *  before the deck's cards arrive, so `reviewIds` — and `cardCount` — are 0 on
+   *  the first paint. A write-back effect therefore read the ceiling as 1 and
+   *  clamped the opening choice from 10 down to 1 PERMANENTLY, because no later
+   *  pass ever raises a value it only ever lowers. Deriving has no such
+   *  direction: the deck arrives, the ceiling becomes 60, and the untouched
+   *  stored 10 simply reads as 10. */
+  const effectiveCap = isAll ? 0 : clampCap(cap, minCap, maxCap);
+  const shownCap = capDraft ?? (isAll ? "" : String(effectiveCap));
+
   const setCapTo = (next: number) => {
     haptic("light");
     setCap(next);
-    setCapInput(next === 0 ? "" : String(next));
+    setCapDraft(null);
   };
   const stepCap = (direction: 1 | -1) => {
     // Both branches test `isAll` explicitly: `0` is the no-cap sentinel, and
-    // `clampCap` would happily read it as a real 0 and floor the ladder at 5 —
-    // which is how "All" ends up with a dead decrement button.
+    // `clampCap` would happily read it as a real 0 and floor the ladder at
+    // minCap — which is how "All" ends up with a dead decrement button.
     if (direction === 1) {
-      if (isAll || cap >= CAP_MAX) return;
-      setCapTo(clampCap(cap + CAP_STEP));
+      if (isAll || effectiveCap >= maxCap) return;
+      setCapTo(clampCap(effectiveCap + capStep, minCap, maxCap));
       return;
     }
-    setCapTo(isAll ? CAP_MAX : clampCap(cap - CAP_STEP));
+    setCapTo(isAll ? maxCap : clampCap(effectiveCap - capStep, minCap, maxCap));
   };
+
+  // Narrowing the deck must narrow the choice, or Start would quietly open fewer
+  // cards than the field claims. "All" is left alone — it is already correct for
+  // any deck.
+  //
+  // Clamping is a READ (`effectiveCap`) rather than a write-back, because a
+  // write-back met a transient this dialog always has: it renders before the
+  // deck's cards arrive, so `reviewIds` — and `cardCount` — are 0 on the first
+  // paint. A write-back effect therefore read the ceiling as 1 and clamped the
+  // opening choice from 10 down to 1 PERMANENTLY, because no later pass ever
+  // raises a value it only ever lowers. Deriving has no such direction: the deck
+  // arrives, the ceiling becomes 60, and the untouched stored 10 reads as 10.
 
   /* Share of the CHOSEN SCOPE this session covers.
    *
@@ -444,7 +503,7 @@ export function FlashcardSessionDialog({
                       variant="ghost"
                       size="icon"
                       onClick={() => stepCap(-1)}
-                      disabled={!isAll && cap <= CAP_MIN}
+                      disabled={!isAll && effectiveCap <= minCap}
                       aria-label={t("flash.session.decrementSize")}
                       className="border border-border bg-card hover:bg-muted/60"
                     >
@@ -458,21 +517,18 @@ export function FlashcardSessionDialog({
                       <input
                         type="number"
                         inputMode="numeric"
-                        min={CAP_MIN}
-                        max={CAP_MAX}
-                        value={capInput}
+                        min={minCap}
+                        max={maxCap}
+                        value={shownCap}
                         onChange={(e) => {
-                          const v = parseInt(e.target.value, 10);
-                          if (Number.isNaN(v)) {
-                            // Mid-typing: empty the field but leave the session
-                            // alone, so a lone "-" never becomes a 5-card session.
-                            setCapInput("");
-                            return;
-                          }
-                          const next = clampCap(v);
-                          setCap(next);
-                          setCapInput(String(next));
+                          const raw = e.target.value;
+                          setCapDraft(raw);
+                          const v = parseInt(raw, 10);
+                          // Mid-typing: keep the text, leave the session alone,
+                          // so a lone "-" never becomes a 1-card session.
+                          if (!Number.isNaN(v)) setCap(clampCap(v, minCap, maxCap));
                         }}
+                        onBlur={() => setCapDraft(null)}
                         aria-label={t("flash.session.size")}
                         className="h-9 w-20 rounded-lg border border-border bg-card text-center text-sm font-medium tabular-nums focus:border-primary/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
                       />
@@ -482,7 +538,7 @@ export function FlashcardSessionDialog({
                       variant="ghost"
                       size="icon"
                       onClick={() => stepCap(1)}
-                      disabled={isAll || cap >= CAP_MAX}
+                      disabled={isAll || effectiveCap >= maxCap}
                       aria-label={t("flash.session.incrementSize")}
                       className="border border-border bg-card hover:bg-muted/60"
                     >
@@ -490,10 +546,14 @@ export function FlashcardSessionDialog({
                     </Button>
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">
-                    {DECK_CAP_CHOICES.map((choice) => (
+                    {/* A preset larger than the pool is not rendered rather than
+                        disabled: it is not a choice this session has, and a dead
+                        control next to live ones reads as a broken row. "All" is
+                        kept — it is meaningful at any size. */}
+                    {DECK_CAP_CHOICES.filter((choice) => choice === 0 || choice <= maxCap).map((choice) => (
                       <Pill
                         key={choice}
-                        active={cap === choice}
+                        active={effectiveCap === choice}
                         onClick={() => setCapTo(choice)}
                       >
                         {choice === 0 ? t("flash.session.sizeAll") : choice}

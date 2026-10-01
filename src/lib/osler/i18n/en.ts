@@ -862,7 +862,7 @@ export const en = {
     "flash.session.cramHint": "Cram ignores due dates and brings back the cards you lapse on most, then the ones you saw least recently.",
     "flash.session.size": "Session size",
     "flash.session.sizeAll": "All",
-    "flash.session.sizeHint": "Steps of 5, or pick a preset. A larger size than the deck holds simply opens what is there.",
+    "flash.session.sizeHint": "Steps of 5, or pick a preset. Capped at the number of cards in this deck.",
     "flash.session.decrementSize": "Decrease session size",
     "flash.session.incrementSize": "Increase session size",
     "flash.session.startWith": "Study {count} cards",
