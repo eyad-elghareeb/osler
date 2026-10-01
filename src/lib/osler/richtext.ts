@@ -58,6 +58,13 @@ function safeUrl(url: string): string | null {
  * markup survives, then resolved against the pack folder or direct CDN URLs.
  * The resolved src is attribute-escaped and scheme-checked.
  *
+ * `opts.resolveAsset`, when provided, REPLACES `resolveContentAsset` for image
+ * sources — it receives the authored `src` (not the resolved URL) and returns
+ * the URL to emit. The admin editors use it to resolve a pack's images against
+ * the R2 key they are actually editing (a draft that was never published, or a
+ * managed object whose draft assets live under `content/<id>/images/`) instead
+ * of the student-facing published URL.
+ *
  * `opts.imageSrc`, when provided, rewrites each resolved image URL right
  * before it is attribute-escaped — used by the Anki exporter to map resolved
  * URLs to bare media filenames.
@@ -66,9 +73,10 @@ export function renderRichText(
   text: string,
   category: string,
   packPath: string,
-  opts?: { imageSrc?: (url: string) => string },
+  opts?: { imageSrc?: (url: string) => string; resolveAsset?: (src: string) => string },
 ): string {
   const imageSrc = opts?.imageSrc;
+  const resolve = opts?.resolveAsset ?? ((src: string) => resolveContentAsset(src, category, packPath));
   if (!text) return "";
   // Pull inline markdown and HTML images out first so the escaping pass doesn't mangle them.
   const imgTokens: string[] = [];
@@ -77,7 +85,7 @@ export function renderRichText(
     (_full, alt: string, url: string) => {
       const checked = safeUrl(url);
       if (!checked) return "";
-      const resolved = resolveContentAsset(checked, category, packPath);
+      const resolved = resolve(checked);
       const finalSrc = escapeAttr(imageSrc ? imageSrc(resolved) : resolved);
       const altAttr = escapeAttr(alt ?? "");
       // decoding="async" keeps image decode off the critical path so long
@@ -92,7 +100,7 @@ export function renderRichText(
     (_full, before: string, url: string, after: string) => {
       const checked = safeUrl(url);
       if (!checked) return "";
-      const resolved = resolveContentAsset(checked, category, packPath);
+      const resolved = resolve(checked);
       const finalSrc = escapeAttr(imageSrc ? imageSrc(resolved) : resolved);
       const altMatch = `${before} ${after}`.match(/alt=["']([^"']*)["']/i);
       const altAttr = escapeAttr(altMatch ? altMatch[1] : "");

@@ -160,6 +160,93 @@ const calloutProsePlugin = $prose(
     }),
 );
 
+// ── Inline HTML images ─────────────────────────────────────────────────
+//
+// Milkdown parses raw HTML in a markdown body into an `html` ATOM node whose
+// `toDOM` renders the tag as literal text inside a <span> (that is how the
+// markdown round-trips losslessly). So a card body carrying
+// `<img src="paste-37c758c….jpg">` — which is how the live flashcard packs
+// store every one of their images — displayed as that raw string in the editor
+// while rendering perfectly in the student session, and there was no way for an
+// author to tell the two apart.
+//
+// This node view renders such a node as the image it is, resolving the src
+// through the same base the rest of the admin uses (a draft's R2 key, not the
+// published URL). It is DISPLAY ONLY: the node's attrs and the serialized
+// markdown are untouched, so saving never rewrites authored content.
+
+/** The `src` of an `<img>` in an html-node value, or null when the value is not
+ *  a single image tag (mixed inline HTML falls back to the plain text view). */
+function htmlImageSrc(value: string): { src: string; alt: string } | null {
+  const raw = value.trim();
+  if (!/^<img\b/i.test(raw)) return null;
+  if (!/^<img\b[^>]*\/>?$/i.test(raw)) return null;
+  const src = raw.match(/\bsrc=["']([^"']+)["']/i)?.[1];
+  if (!src) return null;
+  return { src, alt: raw.match(/\balt=["']([^"']*)["']/i)?.[1] ?? "" };
+}
+
+/** Node view for the `html` atom that renders an `<img>` as an image.
+ *  `r2Ref` is the editor's live R2 base — node views are created once per
+ *  document, so they read the ref rather than closing over a snapshot. */
+function inlineHtmlImagePlugin(
+  r2Ref: React.RefObject<{ r2KeyBase?: string; rawR2Key?: string }>,
+) {
+  return $prose(
+    () =>
+      new ProseMirrorPlugin({
+        props: {
+          nodeViews: {
+            html: (node) => {
+              const value = String(node.attrs.value ?? "");
+              const span = document.createElement("span");
+              const img = htmlImageSrc(value);
+              if (img) {
+                span.className = "osler-inline-image";
+                span.dataset.type = "html";
+                span.dataset.value = value;
+                const el = document.createElement("img");
+                el.src = resolveImageForPreview(img.src, r2Ref.current ?? {});
+                el.alt = img.alt;
+                el.loading = "lazy";
+                el.decoding = "async";
+                // A missing asset must not read as "the editor is broken": show
+                // a labelled placeholder carrying the authored src, so an author
+                // sees exactly which reference failed to resolve.
+                el.onerror = () => {
+                  span.classList.add("osler-inline-image--missing");
+                  el.replaceWith(
+                    Object.assign(document.createElement("span"), {
+                      className: "osler-inline-image__missing-label",
+                      textContent: img.src,
+                    }),
+                  );
+                };
+                span.appendChild(el);
+              } else {
+                // Not an image tag — the same view Milkdown's own toDOM gives.
+                span.dataset.type = "html";
+                span.dataset.value = value;
+                span.textContent = value;
+              }
+              return {
+                dom: span,
+                // The atom's attrs are immutable in practice, but a node view
+                // must still answer `update`; false asks ProseMirror to rebuild.
+                update: (next: import("@milkdown/kit/prose/model").Node) =>
+                  next.type.name === "html" && String(next.attrs.value ?? "") === value,
+                // Nothing inside is editable content; without this ProseMirror
+                // re-reads the DOM and considers the node changed.
+                ignoreMutation: () => true,
+                stopEvent: () => true,
+              };
+            },
+          },
+        },
+      }),
+  );
+}
+
 // ── Mermaid top-bar icon ─────────────────────────────────────────────────
 
 // Material "account tree" glyph — nodes connected in a flowchart, the
@@ -450,6 +537,11 @@ function InnerMilkdownEditor({
     // Callout decorations (Obsidian `[!type]` blockquotes) — presentation
     // only, works across every editor context (notes, answers, admin).
     crepe.editor.use(calloutProsePlugin);
+
+    // Raw inline `<img>` in a markdown body renders as the image it is. Live
+    // flashcard packs store every image this way, and the node view is the only
+    // thing standing between the author and a card whose images look broken.
+    crepe.editor.use(inlineHtmlImagePlugin(r2Ref));
 
     registerCrepe(crepe);
     crepeRef.current = crepe;

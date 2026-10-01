@@ -87,6 +87,11 @@ import {
   type StudyCard,
 } from "@/lib/osler/flashcard-card";
 import {
+  asImageList,
+  renderCardMarkdown,
+  renderCloze,
+} from "@/lib/osler/flashcard-render";
+import {
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
@@ -262,40 +267,6 @@ const FLASHCARD_COLOR = ENGINE_META.flashcard.color;
  *  change is a number that stops meaning anything across their devices. */
 const MATURE_INTERVAL_DAYS = 21;
 
-/* ── Rich-text rendering (shared renderer) ────────────────────────────── */
-
-/**
- * Card markdown goes through the same safe subset renderer as QBank/OSCE
- * (`renderRichText`): bold / italic / inline-code / links / line-breaks plus
- * inline `![alt](src)` images resolved against the pack's `images/` folder.
- */
-function renderCardMarkdown(text: string, packPath: string): string {
-  return renderRichText(text ?? "", "flashcard", packPath);
-}
-
-/** Normalize the `image` / `backImage` field to an array of image objects.
- *  Accepts the canonical `{ src }` shape plus legacy string forms (`"ecg.png"`
- *  or `["a.png", { src: "b.png" }]`) that older packs and API payloads still
- *  carry — without this a bare string lands in `renderImages` as an object
- *  with `src === undefined` and the face renders a broken `<img>`. Entries
- *  without a usable `src` are dropped. */
-function asImageList(
-  field: unknown,
-): FlashcardImage[] {
-  if (!field) return [];
-  const raw = Array.isArray(field) ? field : [field];
-  const out: FlashcardImage[] = [];
-  for (const entry of raw) {
-    if (typeof entry === "string") {
-      if (entry.trim()) out.push({ src: entry });
-    } else if (entry && typeof entry === "object") {
-      const src = (entry as FlashcardImage).src;
-      if (typeof src === "string" && src.trim()) out.push(entry as FlashcardImage);
-    }
-  }
-  return out;
-}
-
 /* ── Anki export helpers ──────────────────────────────────────────────── */
 
 /**
@@ -391,44 +362,6 @@ function downloadTextFile(filename: string, content: string, mime: string) {
 
 /* ── Cloze handling ───────────────────────────────────────────────────── */
 
-/**
- * Render cloze text for a given active index.
- *  - reveal=false → the active deletion shows `[...]` (or `[hint]`), all other
- *    deletions show their answer text.
- *  - reveal=true  → the active deletion shows its highlighted answer, others
- *    show plain answer text.
- */
-function renderCloze(text: string, activeIdx: number, reveal: boolean, packPath: string): string {
-  // Extract each cloze so its braces survive markdown escaping/rendering,
-  // then render markdown on the surrounding (non-cloze) text too. Cloze
-  // braces MUST survive untouched — they are not markdown.
-  const clozeTokens: string[] = [];
-  const withoutCloze = text.replace(
-    /\{\{c(\d+)::(.*?)(?:::(.*?))?\}\}/g,
-    (_full, idxStr: string, answer: string, hint?: string) => {
-      const idx = parseInt(idxStr, 10);
-      const inner = renderCardMarkdown(answer, packPath);
-      const token = hint
-        ? `{{c${idx}::${inner}::${renderCardMarkdown(hint, packPath)}}}`
-        : `{{c${idx}::${inner}}}`;
-      clozeTokens.push(token);
-      return `\u0000CLZ${clozeTokens.length - 1}\u0000`;
-    },
-  );
-  let h = renderCardMarkdown(withoutCloze, packPath);
-  h = h.replace(/\u0000CLZ(\d+)\u0000/g, (_m, i: string) => {
-    const token = clozeTokens[Number(i)] ?? "";
-    const m = token.match(/\{\{c(\d+)::(.*?)(?:::(.*?))?\}\}/);
-    if (!m) return token;
-    const idx = parseInt(m[1], 10);
-    const inner = m[2];
-    if (idx !== activeIdx) return inner;
-    if (reveal) return `<span class="cloze-answer">${inner}</span>`;
-    const label = m[3] ? `[${m[3]}]` : "[&hellip;]";
-    return `<span class="cloze-blank">${label}</span>`;
-  });
-  return h;
-}
 
 /* ── Card expansion ───────────────────────────────────────────────────── */
 
