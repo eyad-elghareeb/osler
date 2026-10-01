@@ -29,7 +29,6 @@ import {
   Sliders,
   NotebookPen,
   LifeBuoy,
-  SquarePen,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { ENGINE_META, loadContentByUid, collectPackUrls, collectLeafUids, flattenTree, findNodeByUid } from "@/lib/osler/content";
@@ -905,12 +904,6 @@ function FlashcardStudioInner({
     [studyNode?.uid, currentCard?.reviewId, reviewTick],
   );
 
-  // The role comes from the local cloud session — the admin APIs re-verify it
-  // on every request, so this is purely an entrance affordance, same as the app
-  // shell's own admin shortcut.
-  const isAdminUser =
-    cloudSession?.user.role === "admin" || cloudSession?.user.role === "content_admin";
-
   /** Report context for the current card. `qid` carries the CARD's review id,
    *  which is unique per cloze index (so a report on one cloze points at that
    *  cloze) and is what the admin editor's `focus` parameter takes.
@@ -940,29 +933,6 @@ function FlashcardStudioInner({
       },
     };
   }, [currentCard, studyNode?.uid, studyNode?.title]);
-
-  /** Deep-link into the admin raw editor at this card.
-   *
-   *  The key is built from what the client already holds — the pack folder and
-   *  data filename the card was authored under — so no admin API call is needed.
-   *  `?focus` scrolls the editor to the card. When the card's leaf holds several
-   *  data files we cannot say which one, so the shortcut is withheld rather than
-   *  pointing at a file that may not contain the card at all. */
-  const editCardInAdmin = React.useCallback(() => {
-    const card = currentCard?.card;
-    const packPath = card ? cardOriginById.path.get(card.id) : undefined;
-    const file = card ? cardOriginById.file.get(card.id) : undefined;
-    if (!currentCard || !packPath || !file) {
-      toast({ title: t("flash.adminResolveFailed"), variant: "destructive" });
-      return;
-    }
-    haptic("selection");
-    const key = `content-files/flashcard/${packPath}${file}`;
-    router.push(
-      `/admin/content/raw?key=${encodeURIComponent(key)}&focus=${encodeURIComponent(currentCard.reviewId)}`,
-    );
-  }, [currentCard, cardOriginById, router, t]);
-  const canEditCardInAdmin = !!currentCard && !!cardOriginById.file.get(currentCard.card.id);
 
   /** Open a session on an explicit set of study-card ids. The set is chosen by
    *  the session sheet — this function only mounts the session. */
@@ -2006,18 +1976,6 @@ function FlashcardStudioInner({
               <Undo2 className="size-3.5" />
             </button>
           )}
-          {isAdminUser && (
-            <button
-              onClick={editCardInAdmin}
-              disabled={!canEditCardInAdmin}
-              className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground active:text-foreground transition-colors ms-1 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 osler-touch-target disabled:opacity-40"
-              title={t("flash.editInAdmin")}
-              aria-label={t("flash.editInAdmin")}
-            >
-              <SquarePen className="size-3.5" />
-            </button>
-          )}
-
           {/* Card settings — typography, layout and the repeat algorithm. Icon-only
               below `sm` because the header row is tight on a phone; the label
               appears once there is room. */}

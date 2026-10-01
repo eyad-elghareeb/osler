@@ -872,8 +872,6 @@ export const ar = {
     "flash.session.nothingDue": "لا توجد بطاقات مستحقة في هذه الحزمة",
     "flash.undo": "تراجع عن آخر تقييم",
     "flash.report": "الإبلاغ عن مشكلة في هذه البطاقة",
-    "flash.editInAdmin": "تحرير هذه البطاقة في لوحة الإدارة",
-    "flash.adminResolveFailed": "تعذّر العثور على ملف مصدر هذه البطاقة",
     "support.contextCardId": "معرّف البطاقة",
     "flash.settings.subtitle": "الخط والتنسيق وجدولة المراجعة",
     "flash.settings.close": "إغلاق",

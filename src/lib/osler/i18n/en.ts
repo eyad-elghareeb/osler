@@ -871,8 +871,6 @@ export const en = {
     "flash.session.nothingDue": "Nothing due in this deck",
     "flash.undo": "Undo last rating",
     "flash.report": "Report a problem with this card",
-    "flash.editInAdmin": "Edit this card in admin",
-    "flash.adminResolveFailed": "Could not locate this card's source file",
     "support.contextCardId": "Card ID",
     "flash.settings.subtitle": "Typography, layout and review scheduling",
     "flash.settings.close": "Close",
