@@ -179,11 +179,16 @@ const calloutProsePlugin = $prose(
  *  a single image tag (mixed inline HTML falls back to the plain text view). */
 function htmlImageSrc(value: string): { src: string; alt: string } | null {
   const raw = value.trim();
-  if (!/^<img\b/i.test(raw)) return null;
-  if (!/^<img\b[^>]*\/>?$/i.test(raw)) return null;
-  const src = raw.match(/\bsrc=["']([^"']+)["']/i)?.[1];
+  // ONE self-contained image tag. `[^>]*?` cannot cross the closing bracket, so
+  // this rejects `<img ...> trailing text` and any non-image tag — both of
+  // which must keep rendering as their own text. (A second `/>?` test looked
+  // right and matched nothing: `\/?` is an OPTIONAL slash, not a slash before
+  // `>`, so the trailing `>` was never accepted.)
+  const tag = raw.match(/^<img\b([^>]*?)\/?>$/i);
+  if (!tag) return null;
+  const src = tag[1].match(/\bsrc=["']([^"']+)["']/i)?.[1];
   if (!src) return null;
-  return { src, alt: raw.match(/\balt=["']([^"']*)["']/i)?.[1] ?? "" };
+  return { src, alt: tag[1].match(/\balt=["']([^"']*)["']/i)?.[1] ?? "" };
 }
 
 /** Node view for the `html` atom that renders an `<img>` as an image.

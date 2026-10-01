@@ -1556,7 +1556,7 @@ function FlashcardStudioInner({
           }
           actions={
             <span className="text-sm font-bold tabular-nums text-muted-foreground">
-              {stats.total} {t("flash.home.cards")}
+              {t("flash.home.cards", { n: String(stats.total) })}
             </span>
           }
         >
