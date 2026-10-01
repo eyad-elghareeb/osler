@@ -1897,6 +1897,57 @@ function r2Draft(base: string)     { return `${base}/draft.json`; }
 function r2Pending(base: string)   { return `${base}/pending.json`; }
 function r2Published(base: string) { return `${base}/published.json`; }
 
+/** Asset folders a pack can carry: `images/` for card/question images, `media/`
+ *  for audio and video. Mirrors the manifest generator's ASSET_FOLDERS. */
+const PACK_ASSET_FOLDERS = ["images", "media"] as const;
+
+/** Copy every file under `<srcPrefix><folder>/` to `<dstPrefix><folder>/`, and
+ *  return the destination keys written.
+ *
+ *  Paginated: list() returns at most 1000 keys per call, capped at 5 pages so a
+ *  pathological prefix cannot hot-loop against the free-plan subrequest cap.
+ *  Folder markers (keys ending in "/") are skipped, and a missing source object
+ *  is skipped rather than failing the whole copy. */
+async function copyPackAssets(
+  env: Env,
+  srcPrefix: string,
+  dstPrefix: string,
+  folders: readonly string[],
+): Promise<string[]> {
+  const r2 = env.CONTENT;
+  const written: string[] = [];
+  if (!r2) return written;
+  const CHUNK_SIZE = 8;
+  for (const folder of folders) {
+    const srcFolder = `${srcPrefix}${folder}/`;
+    let cursor: string | undefined = undefined;
+    for (let page = 0; page < 5; page++) {
+      const listed: any = await r2.list({ prefix: srcFolder, limit: 1000, cursor });
+      const items: any[] = (listed?.objects || []).filter((o: any) => {
+        const rel = String(o.key).slice(srcFolder.length);
+        return rel && !rel.endsWith("/");
+      });
+      for (let i = 0; i < items.length; i += CHUNK_SIZE) {
+        const chunk = items.slice(i, i + CHUNK_SIZE);
+        await Promise.all(
+          chunk.map(async (item: any) => {
+            const rel = String(item.key).slice(srcFolder.length);
+            const src = await r2.get(item.key);
+            if (!src) return;
+            const buf = await src.arrayBuffer();
+            const dstKey = `${dstPrefix}${folder}/${rel}`;
+            await r2.put(dstKey, buf, { httpMetadata: { contentType: guessImageContentType(rel) } });
+            written.push(dstKey);
+          }),
+        );
+      }
+      if (!listed?.truncated) break;
+      cursor = listed.cursor;
+    }
+  }
+  return written;
+}
+
 async function r2Get(env: Env, key: string): Promise<string | null> {
   if (!env.CONTENT) return null;
   const obj = await env.CONTENT.get(key);
@@ -2067,40 +2118,16 @@ async function hybridPublish(env: Env, obj: any, body: string, targetPath?: stri
       ? fileSegment.slice(0, fileSegment.lastIndexOf("/") + 1)
       : "";
     const r2 = env.CONTENT;
+    if (!r2) throw new Error("Content storage not configured");
     const assetFolders = obj.content_type === "video" ? ["images", "media"] : ["images"];
-    for (const assetFolder of assetFolders) {
-      const draftAssetPrefix = `${obj.r2_key_base}/${assetFolder}/`;
-      const publishedAssetPrefix = `content-files/${category}/${publishedDir}${assetFolder}/`;
-      // list() returns up to 1000 keys per page — we cap at 5000 to avoid a
-      // pathological hot loop. Real content objects rarely have >50 assets.
-      let cursor: string | undefined = undefined;
-      for (let page = 0; page < 5; page++) {
-        const listed: any = await r2.list({ prefix: draftAssetPrefix, limit: 1000, cursor });
-        const objects: any[] = listed?.objects || [];
-        const validItems = objects.filter((item: any) => {
-          const rel = String(item.key).slice(draftAssetPrefix.length);
-          return rel && !rel.endsWith("/");
-        });
-        const CHUNK_SIZE = 8;
-        for (let i = 0; i < validItems.length; i += CHUNK_SIZE) {
-          const chunk = validItems.slice(i, i + CHUNK_SIZE);
-          await Promise.all(
-            chunk.map(async (item: any) => {
-              const rel = String(item.key).slice(draftAssetPrefix.length);
-              const dstKey = publishedAssetPrefix + rel;
-              const src = await r2.get(item.key);
-              if (!src) return;
-              const buf = await src.arrayBuffer();
-              const assetCt = guessImageContentType(rel);
-              await r2.put(dstKey, buf, { httpMetadata: { contentType: assetCt } });
-              hybridKeys.push(dstKey);
-            })
-          );
-        }
-        if (!listed.truncated) break;
-        cursor = listed.cursor;
-      }
-    }
+    hybridKeys.push(
+      ...(await copyPackAssets(
+        env,
+        `${obj.r2_key_base}/`,
+        `content-files/${category}/${publishedDir}`,
+        assetFolders,
+      )),
+    );
   } catch (e) {
     // Asset copy is best-effort — don't fail the publish if it errors.
     console.error("asset copy failed:", e);
@@ -6662,7 +6689,10 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
      *   2. Infer contentType from path + category.
      *   3. Create a new content_objects row (status=draft).
      *   4. Copy the body into content/<type>/<uuid>/draft.json.
-     *   5. Leave the original content-files/.../key as-is — it remains the
+     *   5. Copy the pack's `images/` and `media/` folders into
+     *      content/<type>/<uuid>/, so the object owns its own assets — the
+     *      admin preview and every later publish read them from there.
+     *   6. Leave the original content-files/.../key as-is — it remains the
      *      student-facing copy. The admin can publish the draft (which will
      *      overwrite the student copy via hybridPublish) when ready.
      *
@@ -6755,9 +6785,30 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       const title = (typeof body.title === "string" ? body.title.trim() : "") || idBase.replace(/[-_]+/g, " ").replace(/\b\w/g, (c: string) => c.toUpperCase());
       const language = (typeof body.language === "string" ? body.language.trim() : "") || "en";
       await r2Put(env, r2Draft(r2Base), text);
+      // Copy the pack's asset folders alongside the body, so the managed object
+      // owns its images and audio instead of borrowing the raw tree's.
+      //
+      // This is not a nicety. An object with no assets of its own has no way to
+      // show a picture of itself: the admin editor reads a card's image through
+      // `<r2_key_base>/images/<name>` and got nothing, so every image in an
+      // adopted pack rendered broken in the editor while the identical image
+      // loaded fine for a student reading the still-published copy. Worse, it
+      // publishes a pack with NO images — hybridPublish copies assets out of
+      // this same folder, so re-publishing an adopted pack to a different target
+      // path dropped every image in it. Both failures were masked only by the
+      // raw tree happening to still hold them at the same location.
+      const originFolder = key.slice(0, key.lastIndexOf("/") + 1);
+      let adoptedAssetKeys: string[] = [];
+      try {
+        adoptedAssetKeys = await copyPackAssets(env, originFolder, `${r2Base}/`, PACK_ASSET_FOLDERS);
+      } catch (e) {
+        // Best-effort, like the publish-side copy: a missing image must not
+        // fail the adoption itself.
+        console.error("adopt asset copy failed:", e);
+      }
       await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at, origin_r2_key) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)").bind(objectId, r2Base, contentType, title.slice(0, 200), language, session.user.id, now(), now(), key).run();
-      await auditLog(env, session.user.id, "adopt_content", objectId, { key, contentType, title }, log);
-      return json({ id: objectId, r2KeyBase: r2Base, status: "draft", adopted: true, alreadyExisted: false }, 201, origin, log);
+      await auditLog(env, session.user.id, "adopt_content", objectId, { key, contentType, title, assets: adoptedAssetKeys.length }, log);
+      return json({ id: objectId, r2KeyBase: r2Base, status: "draft", adopted: true, alreadyExisted: false, assets: adoptedAssetKeys.length }, 201, origin, log);
     }
 
     const cim = path.match(/^\/v1\/admin\/content\/([^/]+)(\/(.+))?$/);
@@ -6811,7 +6862,15 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
           rel = `images/${rel}`;
         }
         const r2Key = `${obj.r2_key_base}/${rel}`;
-        const asset = await env.CONTENT.get(r2Key);
+        let asset = await env.CONTENT.get(r2Key);
+        if (!asset && obj.origin_r2_key) {
+          // An object adopted before adoption copied assets has none of its own,
+          // and its images still sit beside the raw pack it came from. Read them
+          // from there rather than reporting a missing image for a file that
+          // demonstrably exists — and that a student is being served right now.
+          const originFolder = String(obj.origin_r2_key).replace(/[^/]*$/, "");
+          if (originFolder) asset = await env.CONTENT.get(`${originFolder}${rel}`);
+        }
         if (!asset) return json({ error: "Asset not found" }, 404, origin, log);
         const buf = await asset.arrayBuffer();
         // Executable content types must download, never render inline —
