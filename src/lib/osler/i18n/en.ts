@@ -784,7 +784,7 @@ export const en = {
     "flash.home.emptyDesc": "Flashcard decks will appear here once content is added. Check back soon or try a different content-language filter.",
     "flash.home.study": "Study",
     "flash.home.cards": "{n} cards",
-    "flash.home.due": "Due",
+    "flash.home.dueNow": "Due now",
     "flash.home.new": "New",
     "flash.home.learning": "Learning",
     "flash.home.mature": "Mature",

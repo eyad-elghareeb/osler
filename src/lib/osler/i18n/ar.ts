@@ -785,7 +785,7 @@ export const ar = {
     "flash.home.emptyDesc": "ستظهر رزم البطاقات هنا بمجرد إضافة المحتوى. تحقق لاحقًا أو جرّب فلتر لغة محتوى مختلف.",
     "flash.home.study": "ذاكر",
     "flash.home.cards": "{n} بطاقة",
-    "flash.home.due": "مستحقة",
+    "flash.home.dueNow": "مستحقة الآن",
     "flash.home.new": "جديدة",
     "flash.home.learning": "قيد التعلّم",
     "flash.home.mature": "ناضجة",

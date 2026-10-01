@@ -25,8 +25,6 @@ import {
   Target,
   TrendingUp,
   CalendarCheck,
-  RefreshCw,
-  Trophy,
   Info,
   Sliders,
   NotebookPen,
@@ -71,7 +69,7 @@ import { setImmersiveMode } from "./immersive-mode";
 import { useI18n } from "./i18n-provider";
 import { dirForContent } from "@/lib/osler/i18n";
 import { ContentCacheButton } from "./content-cache-button";
-import { EmptyState, ComingSoonState, StatTile, ChartCard, HubSkeleton, ContentUnavailableState } from "./ui-primitives";
+import { EmptyState, ComingSoonState, ChartCard, HubSkeleton, ContentUnavailableState } from "./ui-primitives";
 import { FlashcardSettingsPanel, flashcardWidthClass } from "./flashcard-settings-panel";
 import { FlashcardSessionDialog } from "./flashcard-session-dialog";
 import { bucketsFromDeclared, bucketsFromTags, UNFILED, type SubdeckBucket } from "@/lib/osler/flashcard-decks";
@@ -1542,46 +1540,14 @@ function FlashcardStudioInner({
           </p>
         </div>
 
-        {/* Card states. Due is the one a student acts on, so it leads; the rest
-            describe where the library is. Same 4-up StatTile grid the other hubs
-            use, so the flashcards hub reads as part of the same app. */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-3" data-walkthrough="flash-stats">
-          <StatTile
-            compact
-            label={t("flash.home.due")}
-            value={<span className="tabular-nums">{stats.due}</span>}
-            icon={Clock}
-            color="warning"
-          />
-          <StatTile
-            compact
-            label={t("flash.home.new")}
-            value={<span className="tabular-nums">{stats.new}</span>}
-            icon={Sparkles}
-            color="info"
-          />
-          <StatTile
-            compact
-            label={t("flash.home.learning")}
-            value={<span className="tabular-nums">{stats.learning}</span>}
-            icon={RefreshCw}
-            color="primary"
-          />
-          <StatTile
-            compact
-            label={t("flash.home.mature")}
-            value={<span className="tabular-nums">{stats.mature}</span>}
-            icon={Trophy}
-            color="success"
-          />
-        </div>
-
-        {/* Library breakdown. A single percentage hid the difference between "not
-            due" and "learned", so this is a stacked bar: each segment is a real
-            card state, the segments together are the whole library, and the
-            legend carries the numbers. */}
+        {/* ── Library: every metric, in one place ──────────────────────────
+            This was two surfaces — a 4-up stat grid and the card below it —
+            reporting new / learning / mature TWICE, so the same three numbers
+            were on screen at once and either copy could disagree with the
+            other. One card now, and every number has exactly one home. */}
         <ChartCard
           className="mb-6"
+          data-walkthrough="flash-stats"
           title={
             <span className="flex items-center gap-1.5">
               <Target className="size-3.5" />
@@ -1600,6 +1566,29 @@ function FlashcardStudioInner({
             </p>
           ) : (
             <>
+              {/* Due leads and takes the space: it is the only number here a
+                  student can act on. It is a cross-cutting slice (any card
+                  past its date, new ones included) rather than the sum of the
+                  three states below, which is why it is labelled on its own
+                  and never as a share of the total. */}
+              <div className="flex items-center gap-3 pb-4">
+                <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-warning-soft border border-warning/30">
+                  <Clock className="size-5 text-warning" />
+                </span>
+                <div className="min-w-0">
+                  <div className="text-2xl font-bold tabular-nums leading-none">
+                    {stats.due}
+                  </div>
+                  <div className="mt-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                    {t("flash.home.dueNow")}
+                  </div>
+                </div>
+              </div>
+
+              {/* A single percentage hid the difference between "not due" and
+                  "learned", so this is a stacked bar: each segment is a real
+                  card state, the segments together are the whole library, and
+                  the legend carries the numbers. */}
               <div
                 className="flex h-2.5 w-full overflow-hidden rounded-full bg-muted/40"
                 role="img"
@@ -1619,7 +1608,7 @@ function FlashcardStudioInner({
                   ) : null,
                 )}
               </div>
-              <dl className="mt-3 grid grid-cols-3 gap-2">
+              <dl className="mt-2.5 grid grid-cols-3 gap-2">
                 {progressSegments.map(({ key, labelKey, count, className }) => (
                   <div key={key} className="rounded-lg bg-muted/40 px-2 py-2 text-center">
                     <dt className="flex items-center justify-center gap-1.5 text-[11px] font-medium text-muted-foreground">
@@ -1633,10 +1622,11 @@ function FlashcardStudioInner({
             </>
           )}
 
-          {/* Accuracy is LIFETIME, and says so — the records keep cumulative
-              counters, not a per-review log, so a recent-window number is not
-              available without a schema change. */}
-          <div className="mt-3 grid grid-cols-2 gap-2">
+          {/* Lifetime figures, in a footer so the card states above keep the
+              card's attention. Accuracy is LIFETIME, and says so — the records
+              keep cumulative counters, not a per-review log, so a
+              recent-window number is not available without a schema change. */}
+          <div className="mt-3 grid grid-cols-2 gap-2 border-t border-border pt-3">
             <div className="rounded-lg bg-muted/40 px-2 py-2 text-center">
               <div className="flex items-center justify-center gap-1 text-sm font-bold tabular-nums">
                 <TrendingUp className="size-3.5 text-success" />
