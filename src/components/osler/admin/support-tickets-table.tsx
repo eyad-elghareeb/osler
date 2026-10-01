@@ -196,7 +196,7 @@ function TicketRow({ ticket, threadCount, onOpen }: {
  *  a raw `content-files/…` key, or the managed object that key belongs to. */
 type ReportedTarget =
   | { kind: "raw"; key: string }
-  | { kind: "managed"; id: string; r2KeyBase: string };
+  | { kind: "managed"; id: string; r2KeyBase: string; publishedR2Key: string | null };
 
 /** Resolve the file a report is about.
  *
@@ -263,7 +263,12 @@ async function asTarget(key: string): Promise<ReportedTarget> {
   try {
     const lookup = await adminApi.lookupByR2Key(key);
     if (lookup.found && lookup.object) {
-      return { kind: "managed", id: lookup.object.id, r2KeyBase: lookup.object.r2_key_base };
+      return {
+        kind: "managed",
+        id: lookup.object.id,
+        r2KeyBase: lookup.object.r2_key_base,
+        publishedR2Key: lookup.object.published_r2_key ?? null,
+      };
     }
   } catch {
     // No managed object — the raw editor is the right destination.
@@ -272,14 +277,27 @@ async function asTarget(key: string): Promise<ReportedTarget> {
 }
 
 /** Asset base for previewing a reported card's images, from its resolved file.
- *  `content/<id>` for a managed object (its draft assets live there), or the raw
- *  key — the same resolution the editor's own previews use, so a card looks the
- *  same in the ticket dialog as it does in the editor. */
+ *
+ *  A PUBLISHED object previews from its published location, not its draft base.
+ *  That is not a preference — this preview renders an HTML string into
+ *  `dangerouslySetInnerHTML`, so its `<img>`s cannot carry the admin Bearer token
+ *  the way `AdminAssetImage` does, and the draft base would 403 on every image.
+ *  The published copy is public (a student is downloading the identical bytes
+ *  from `/v1/content/` right now), so it needs no token at all.
+ *
+ *  Only a DRAFT object has to fall back to the draft base, and there the images
+ *  stay missing: that is the one case an HTML-string preview cannot serve, and
+ *  it is the same reason markdown-preview is left alone. The card's text still
+ *  renders, which is what triage mostly needs. */
 function reportedAssetBase(target: ReportedTarget | null): CardAssetBase | undefined {
   if (!target) return undefined;
-  return target.kind === "managed"
-    ? { resolveAsset: (src) => resolveImageForPreview(src, { r2KeyBase: target.r2KeyBase }) }
-    : { resolveAsset: (src) => resolveImageForPreview(src, { rawR2Key: target.key }) };
+  if (target.kind === "managed") {
+    const opts = target.publishedR2Key
+      ? { rawR2Key: target.publishedR2Key }
+      : { r2KeyBase: target.r2KeyBase };
+    return { resolveAsset: (src) => resolveImageForPreview(src, opts) };
+  }
+  return { resolveAsset: (src) => resolveImageForPreview(src, { rawR2Key: target.key }) };
 }
 
 /** Full triage surface: message + thread conversation + context + attached
