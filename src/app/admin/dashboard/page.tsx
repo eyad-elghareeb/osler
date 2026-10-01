@@ -9,6 +9,7 @@ import { StatsOverview } from "@/components/osler/admin/stats-overview";
 import { ContentInventory } from "@/components/osler/admin/content-inventory";
 import { AdminQuickActions } from "@/components/osler/admin/admin-quick-actions";
 import { Skeleton } from "@/components/ui/skeleton";
+import { RouteReady } from "@/components/osler/route-ready";
 
 /**
  * The 24h analytics digest pulls in Recharts — the heaviest dependency in
@@ -44,6 +45,7 @@ export default function AdminDashboardPage() {
 
   return (
     <AdminRouteGuard requireSuperAdmin>
+      <RouteReady />
       <AdminPageFrame
         title={t("admin.nav.dashboard")}
         subtitle={t("admin.dashboard.subtitle")}

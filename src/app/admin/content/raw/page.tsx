@@ -7,6 +7,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { FileX2 } from "lucide-react";
 import { useAdminIdentity } from "@/components/osler/admin/admin-context";
 import { EmptyState, LoadingState } from "@/components/osler/ui-primitives";
+import { RouteReady } from "@/components/osler/route-ready";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { Button } from "@/components/ui/button";
 
@@ -39,6 +40,7 @@ function AdminRawContentView() {
 export default function AdminRawContentEditorPage() {
   return (
     <Suspense fallback={<LoadingState className="h-full" />}>
+      <RouteReady />
       <AdminRawContentView />
     </Suspense>
   );

@@ -9,6 +9,7 @@ import { AdminPageFrame } from "@/components/osler/admin/admin-page-frame";
 import { AdminRouteGuard } from "@/components/osler/admin/admin-route-guard";
 import { ReviewQueue } from "@/components/osler/admin/review-queue";
 import { ContentDiff } from "@/components/osler/admin/content-diff";
+import { RouteReady } from "@/components/osler/route-ready";
 
 /**
  * Admin review hub + diff viewer, driven by `?id=<content-uuid>`.
@@ -18,6 +19,7 @@ import { ContentDiff } from "@/components/osler/admin/content-diff";
 export default function AdminReviewPage() {
   return (
     <Suspense fallback={null}>
+      <RouteReady />
       <AdminReviewView />
     </Suspense>
   );

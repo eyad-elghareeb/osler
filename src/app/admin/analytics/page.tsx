@@ -6,6 +6,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { AdminPageFrame } from "@/components/osler/admin/admin-page-frame";
 import { AdminRouteGuard } from "@/components/osler/admin/admin-route-guard";
 import { HubSkeleton } from "@/components/osler/ui-primitives";
+import { RouteReady } from "@/components/osler/route-ready";
 
 /**
  * The analytics dashboard pulls in Recharts plus nine panels — the heaviest
@@ -32,6 +33,7 @@ export default function AdminAnalyticsPage() {
 
   return (
     <AdminRouteGuard requireSuperAdmin>
+      <RouteReady />
       <AdminPageFrame
         title={t("admin.analytics.title")}
         subtitle={t("admin.analytics.subtitle")}

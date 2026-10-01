@@ -26,6 +26,7 @@ import { APP_VERSION } from "@/lib/osler/version";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { OslerCard } from "@/components/osler/ui-primitives";
 import { AdminPageFrame } from "@/components/osler/admin/admin-page-frame";
+import { RouteReady } from "@/components/osler/route-ready";
 import { cn } from "@/lib/utils";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -130,6 +131,7 @@ export default function AdminSettingsPage() {
   if (isMobile) {
     return (
       <AdminRouteGuard>
+        <RouteReady />
         <div className="h-full flex flex-col">
           <NavigationStack
             className="flex-1 min-h-0"
@@ -198,6 +200,7 @@ export default function AdminSettingsPage() {
   // ── Desktop: sidebar + content pane ───────────────────────────────
   return (
     <AdminRouteGuard>
+      <RouteReady />
       <AdminPageFrame
         inlineIcon={SettingsIcon}
         title={t("admin.settings.title")}

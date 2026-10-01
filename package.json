@@ -38,7 +38,9 @@
     "smoke:pdf": "esbuild scripts/pdf-smoke.ts --bundle --platform=node --format=cjs --outfile=out/.pdf-smoke.cjs --log-level=error && node out/.pdf-smoke.cjs",
     "test:safari-compat": "node scripts/fix-safari-lookbehind.mjs --check && node scripts/test-safari-lookbehind-fix.mjs",
     "test:flashcard-text": "node scripts/test-flashcard-note-text.mjs",
-    "postinstall": "node scripts/fix-safari-lookbehind.mjs"
+    "postinstall": "node scripts/fix-safari-lookbehind.mjs",
+    "test:route-ready": "node scripts/check-route-ready.mjs",
+    "prebuild": "npm run test:route-ready"
   },
   "dependencies": {
     "@milkdown/crepe": "^7.22.1",

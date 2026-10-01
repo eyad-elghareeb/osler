@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { OslerCard, LoadingState, FormField, SegmentedControl } from "@/components/osler/ui-primitives";
 import { haptic } from "@/lib/osler/native";
+import { RouteReady } from "@/components/osler/route-ready";
 
 /**
  * MCP OAuth consent — the web-UI authorization step of the MCP connect flow.
@@ -235,6 +236,7 @@ function CenteredCard({ icon: Icon, tone = "default", children }: {
 export default function McpAuthorizePage() {
   return (
     <Suspense fallback={<LoadingState />}>
+      <RouteReady />
       <McpAuthorizeInner />
     </Suspense>
   );

@@ -7,6 +7,7 @@ import { useSearchParams } from "next/navigation";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useAdminIdentity } from "@/components/osler/admin/admin-context";
 import { LoadingState } from "@/components/osler/ui-primitives";
+import { RouteReady } from "@/components/osler/route-ready";
 
 const ContentStudio = dynamic(
   () => import("@/components/osler/admin/content-studio/content-studio").then((m) => ({ default: m.ContentStudio })),
@@ -36,6 +37,7 @@ const ContentEditor = dynamic(
 export default function AdminContentPage() {
   return (
     <Suspense fallback={null}>
+      <RouteReady />
       <AdminContentView />
     </Suspense>
   );

@@ -9,6 +9,7 @@ import { AdminPageFrame } from "@/components/osler/admin/admin-page-frame";
 import { AdminRouteGuard } from "@/components/osler/admin/admin-route-guard";
 import { UsersTable } from "@/components/osler/admin/users-table";
 import { UserDetailView } from "@/components/osler/admin/user-detail-view";
+import { RouteReady } from "@/components/osler/route-ready";
 
 /**
  * Admin users hub + user detail, driven by `?id=<user-uuid>`.
@@ -18,6 +19,7 @@ import { UserDetailView } from "@/components/osler/admin/user-detail-view";
 export default function AdminUsersPage() {
   return (
     <Suspense fallback={null}>
+      <RouteReady />
       <AdminUsersView />
     </Suspense>
   );
