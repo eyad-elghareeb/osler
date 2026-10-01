@@ -7,7 +7,9 @@ import {
   CalendarClock,
   Layers,
   ListChecks,
+  Minus,
   Play,
+  Plus,
   RotateCcw,
   Shuffle,
   Sparkles,
@@ -84,6 +86,20 @@ export interface FlashcardSessionDialogProps {
 
 type SessionKind = "schedule" | "cram";
 
+/** The session-size ladder. `0` stays "no cap" — it is a sentinel, not a number,
+ *  so the stepper runs on the real values and "All" is reachable by stepping off
+ *  the top rather than by typing a zero.
+ *
+ *  Steps of 5 because the presets sit on multiples of 5, so a stepped value and a
+ *  preset value are never two different-looking numbers for the same session. */
+const CAP_MIN = 5;
+const CAP_MAX = 50;
+const CAP_STEP = 5;
+
+function clampCap(n: number): number {
+  return Math.max(CAP_MIN, Math.min(Math.round(n), CAP_MAX));
+}
+
 const SCOPE_META: Record<DeckScope, { icon: LucideIcon; labelKey: "flash.session.scopeDue" | "flash.session.scopeNew" | "flash.session.scopeLeech" | "flash.session.scopeAll"; countKey: "due" | "new" | "leech" | "all" }> = {
   due: { icon: CalendarClock, labelKey: "flash.session.scopeDue", countKey: "due" },
   new: { icon: Sparkles, labelKey: "flash.session.scopeNew", countKey: "new" },
@@ -108,6 +124,10 @@ export function FlashcardSessionDialog({
   const [kind, setKind] = React.useState<SessionKind>("schedule");
   const [scope, setScope] = React.useState<DeckScope>("due");
   const [cap, setCap] = React.useState<number>(DECK_CAP_CHOICES[0]);
+  /** Free text while the size field is being typed into. Empty means "being
+   *  typed", not "no cap" — the uncapped state renders the word instead of a
+   *  number, so it never needs the field at all. */
+  const [capInput, setCapInput] = React.useState(String(DECK_CAP_CHOICES[0]));
   const [order, setOrder] = React.useState<CardOrder>("deck");
   /** UNFILED = the whole deck; otherwise a `SubdeckBucket.id`. */
   const [group, setGroup] = React.useState(UNFILED);
@@ -176,6 +196,34 @@ export function FlashcardSessionDialog({
     haptic("success");
     onStart(resolved);
     onClose();
+  };
+
+  /* The size ladder runs 5 → 50 in steps of 5, then hands over to "All".
+   *
+   * Both buttons are always live except at the ends, and stepping DOWN from
+   * "All" lands on the largest real cap — so "All" is escapable with the same
+   * control that set it, and neither button is ever a dead decoration.
+   *
+   * The cap is deliberately NOT clamped to the number of cards available: asking
+   * for 50 in a 12-card deck opens 12, which the coverage bar and the Start
+   * button both already state. Clamping here would make the ladder jump around
+   * for no gain and would fight the presets, which offer 50 for any deck. */
+  const isAll = cap === 0;
+  const setCapTo = (next: number) => {
+    haptic("light");
+    setCap(next);
+    setCapInput(next === 0 ? "" : String(next));
+  };
+  const stepCap = (direction: 1 | -1) => {
+    // Both branches test `isAll` explicitly: `0` is the no-cap sentinel, and
+    // `clampCap` would happily read it as a real 0 and floor the ladder at 5 —
+    // which is how "All" ends up with a dead decrement button.
+    if (direction === 1) {
+      if (isAll || cap >= CAP_MAX) return;
+      setCapTo(clampCap(cap + CAP_STEP));
+      return;
+    }
+    setCapTo(isAll ? CAP_MAX : clampCap(cap - CAP_STEP));
   };
 
   /* Share of the CHOSEN SCOPE this session covers.
@@ -380,21 +428,80 @@ export function FlashcardSessionDialog({
               </SectionItem>
             )}
 
-            {/* Size */}
+            {/* Size. The stepper is the control and the presets are shortcuts
+                into the same ladder, so a typed value and a preset value never
+                describe the same session differently. Visual recipe (36px
+                buttons, centred tabular field, presets after) matches the QBank
+                create-test stepper — the two answer the same question and should
+                not look like two features. */}
             <SectionItem>
               <div>
                 <SectionLabel icon={Layers}>{t("flash.session.size")}</SectionLabel>
-                <div className="flex flex-wrap gap-2" data-walkthrough="flash-session-size">
-                  {DECK_CAP_CHOICES.map((choice) => (
-                    <Pill
-                      key={choice}
-                      active={cap === choice}
-                      onClick={() => { haptic("selection"); setCap(choice); }}
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-3" data-walkthrough="flash-session-size">
+                  <div className="flex items-center gap-1">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => stepCap(-1)}
+                      disabled={!isAll && cap <= CAP_MIN}
+                      aria-label={t("flash.session.decrementSize")}
+                      className="border border-border bg-card hover:bg-muted/60"
                     >
-                      {choice === 0 ? t("flash.session.sizeAll") : choice}
-                    </Pill>
-                  ))}
+                      <Minus className="size-3.5" />
+                    </Button>
+                    {isAll ? (
+                      <span className="flex h-9 w-20 items-center justify-center rounded-lg border border-primary/40 bg-primary/10 text-sm font-semibold tabular-nums text-primary">
+                        {t("flash.session.sizeAll")}
+                      </span>
+                    ) : (
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min={CAP_MIN}
+                        max={CAP_MAX}
+                        value={capInput}
+                        onChange={(e) => {
+                          const v = parseInt(e.target.value, 10);
+                          if (Number.isNaN(v)) {
+                            // Mid-typing: empty the field but leave the session
+                            // alone, so a lone "-" never becomes a 5-card session.
+                            setCapInput("");
+                            return;
+                          }
+                          const next = clampCap(v);
+                          setCap(next);
+                          setCapInput(String(next));
+                        }}
+                        aria-label={t("flash.session.size")}
+                        className="h-9 w-20 rounded-lg border border-border bg-card text-center text-sm font-medium tabular-nums focus:border-primary/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                      />
+                    )}
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => stepCap(1)}
+                      disabled={isAll || cap >= CAP_MAX}
+                      aria-label={t("flash.session.incrementSize")}
+                      className="border border-border bg-card hover:bg-muted/60"
+                    >
+                      <Plus className="size-3.5" />
+                    </Button>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {DECK_CAP_CHOICES.map((choice) => (
+                      <Pill
+                        key={choice}
+                        active={cap === choice}
+                        onClick={() => setCapTo(choice)}
+                      >
+                        {choice === 0 ? t("flash.session.sizeAll") : choice}
+                      </Pill>
+                    ))}
+                  </div>
                 </div>
+                <p className="osler-form-field__hint mt-2">{t("flash.session.sizeHint")}</p>
               </div>
             </SectionItem>
           </SectionList>
