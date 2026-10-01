@@ -11,7 +11,7 @@ import { AnimatedDisclosure } from "@/components/osler/ui-primitives";
 import { FlashcardCardPreview } from "@/components/osler/flashcard-card-preview";
 import { ImageLightbox } from "@/components/osler/admin/image-lightbox";
 import { resolveImageForPreview } from "@/components/osler/admin/editors/image-upload";
-import { clozeIndices } from "@/lib/osler/flashcard-card";
+import { clozeIndices, splitCardReviewId } from "@/lib/osler/flashcard-card";
 import { collectInlineImageSrcs, type CardAssetBase } from "@/lib/osler/flashcard-render";
 import {
   StructuredEditorProps, Field, SectionLabel, CollapseContext, itemSnippet, useCollapseState, useFocusScroll,
@@ -30,23 +30,6 @@ import { freshId } from "@/components/osler/admin/editors/item-clipboard";
  * `images/<name>` convention as the student app — uploads land in the
  * content_object's R2 folder via the adminApi.uploadFile helper.
  */
-
-/** Split a flashcard deep link's `qid`.
- *
- *  For a flashcard the report/ticket `qid` is the card's REVIEW id, and for a
- *  cloze card that is `<cardId>::c<n>` — a composite which appears NOWHERE in
- *  the file. Matching a card row against it verbatim finds nothing, which is
- *  why a report on a cloze card could never land on its card. Split it: the
- *  row is found by the card id the file carries, and the deletion is named. */
-export function splitCardReviewId(reviewId?: string | null): {
-  cardId: string;
-  clozeIdx: number | null;
-} {
-  if (!reviewId) return { cardId: "", clozeIdx: null };
-  const [cardId = "", tail = ""] = reviewId.split("::");
-  const m = tail.match(/^c(\d+)$/);
-  return { cardId, clozeIdx: m ? parseInt(m[1], 10) : null };
-}
 
 export function FlashcardEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, focusId }: StructuredEditorProps) {
   const { t } = useI18n();
