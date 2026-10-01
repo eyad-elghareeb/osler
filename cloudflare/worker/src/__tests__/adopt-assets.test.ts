@@ -36,19 +36,24 @@ function adoptAssetFolders(originKey: string, r2Base: string): string[] {
   return PACK_ASSET_FOLDERS.map((f) => `${r2Base}/${f}/`);
 }
 
-/** Where a GET asset request resolves, in order: the object's own copy first,
- *  then the raw pack it was adopted from. Returns the first key that exists. */
+/** Where a GET asset request resolves, in order: the object's own copy, the raw
+ *  pack it was adopted from, then where it publishes. Returns the first key that
+ *  exists. */
 function resolveAssetKey(
   rel: string,
   r2KeyBase: string,
   originKey: string | null,
+  publishedKey: string | null,
   exists: (key: string) => boolean,
 ): string | null {
   const own = `${r2KeyBase}/${rel}`;
   if (exists(own)) return own;
-  if (!originKey) return null;
-  const fallback = `${originFolder(originKey)}${rel}`;
-  return exists(fallback) ? fallback : null;
+  for (const key of [originKey, publishedKey]) {
+    if (typeof key !== "string" || !key) continue;
+    const candidate = `${originFolder(key)}${rel}`;
+    if (exists(candidate)) return candidate;
+  }
+  return null;
 }
 
 describe("origin folder derivation", () => {
@@ -80,32 +85,47 @@ describe("adopt gives the object its own asset folders", () => {
 describe("GET asset resolution order", () => {
   const rel = "images/paste-abc123.jpg";
   const base = "content/flashcard/uuid-1";
+  const origin = "content-files/flashcard/Ear/c1/cards.json";
+  const published = "content-files/flashcard/ent/ear/1-anatomy/cards.json";
 
   it("prefers the object's own copy", () => {
-    const key = resolveAssetKey(rel, base, "content-files/flashcard/Ear/c1/cards.json", () => true);
+    const key = resolveAssetKey(rel, base, origin, published, () => true);
     expect(key).toBe(`${base}/${rel}`);
   });
 
   it("falls back to the raw pack it was adopted from", () => {
     // The pre-fix shape: the object owns no assets, the raw tree still has them.
-    const stored = new Set(["content-files/flashcard/Ear/c1/" + rel]);
-    const key = resolveAssetKey(rel, base, "content-files/flashcard/Ear/c1/cards.json", (k) => stored.has(k));
-    expect(key).toBe("content-files/flashcard/Ear/c1/" + rel);
+    const stored = new Set([originFolder(origin) + rel]);
+    expect(resolveAssetKey(rel, base, origin, published, (k) => stored.has(k)))
+      .toBe(originFolder(origin) + rel);
   });
 
-  it("still 404s when the image exists in neither place", () => {
-    const key = resolveAssetKey(rel, base, "content-files/flashcard/Ear/c1/cards.json", () => false);
-    expect(key).toBeNull();
+  it("falls back to the published location when there is no origin at all", () => {
+    // Measured 2026-10-01 on osler-mu61: 80/80 flashcard objects were created
+    // and published straight over pre-existing raw packs, so origin_r2_key is
+    // NULL and their images exist only beside published_r2_key.
+    const stored = new Set([originFolder(published) + rel]);
+    expect(resolveAssetKey(rel, base, null, published, (k) => stored.has(k)))
+      .toBe(originFolder(published) + rel);
   });
 
-  it("does not guess a location when there is no origin key", () => {
-    const key = resolveAssetKey(rel, base, null, () => false);
-    expect(key).toBeNull();
+  it("prefers the origin folder over the published one when both exist", () => {
+    const stored = new Set([originFolder(origin) + rel, originFolder(published) + rel]);
+    expect(resolveAssetKey(rel, base, origin, published, (k) => stored.has(k)))
+      .toBe(originFolder(origin) + rel);
+  });
+
+  it("still 404s when the image exists in none of the three places", () => {
+    expect(resolveAssetKey(rel, base, origin, published, () => false)).toBeNull();
+  });
+
+  it("does not guess a location when neither origin nor published key is set", () => {
+    expect(resolveAssetKey(rel, base, null, null, () => false)).toBeNull();
   });
 
   it("serves audio from media/ the same way", () => {
     const media = "media/clip.mp3";
-    const stored = new Set(["content/flashcard/uuid-1/" + media]);
-    expect(resolveAssetKey(media, base, null, (k) => stored.has(k))).toBe(`${base}/${media}`);
+    const stored = new Set([`${base}/${media}`]);
+    expect(resolveAssetKey(media, base, null, null, (k) => stored.has(k))).toBe(`${base}/${media}`);
   });
 });

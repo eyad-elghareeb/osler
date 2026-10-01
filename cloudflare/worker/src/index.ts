@@ -6863,13 +6863,29 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         }
         const r2Key = `${obj.r2_key_base}/${rel}`;
         let asset = await env.CONTENT.get(r2Key);
-        if (!asset && obj.origin_r2_key) {
-          // An object adopted before adoption copied assets has none of its own,
-          // and its images still sit beside the raw pack it came from. Read them
-          // from there rather than reporting a missing image for a file that
-          // demonstrably exists — and that a student is being served right now.
-          const originFolder = String(obj.origin_r2_key).replace(/[^/]*$/, "");
-          if (originFolder) asset = await env.CONTENT.get(`${originFolder}${rel}`);
+        if (!asset) {
+          // An object does not always own its assets, and "no image" is the
+          // wrong answer when the file demonstrably exists — the student is
+          // being served that very image right now. Three places, in order of
+          // how authoritative they are for the object being edited:
+          //
+          //   1. its own base        — uploaded or adopted with its assets
+          //   2. the pack it was adopted from (origin_r2_key) — set only by adopt
+          //   3. where it publishes  (published_r2_key) — set for every PUBLISHED
+          //      object, and the one that matters: a bulk import can create and
+          //      publish 80 objects straight over pre-existing raw packs, and
+          //      those have no origin at all while their images sit in the
+          //      published tree beside them. Measured 2026-10-01 on osler-mu61:
+          //      80/80 flashcard objects had origin_r2_key = NULL and empty
+          //      <r2_key_base>/images/, so only this step resolves them.
+          const folders = [obj.origin_r2_key, obj.published_r2_key]
+            .filter((k): k is string => typeof k === "string" && k.length > 0)
+            .map((k) => k.replace(/[^/]*$/, ""));
+          for (const folder of folders) {
+            if (!folder) continue;
+            asset = await env.CONTENT.get(`${folder}${rel}`);
+            if (asset) break;
+          }
         }
         if (!asset) return json({ error: "Asset not found" }, 404, origin, log);
         const buf = await asset.arrayBuffer();
