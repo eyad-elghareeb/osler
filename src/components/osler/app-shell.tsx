@@ -577,7 +577,20 @@ export function AppShell({ children }: AppShellProps) {
               chain here collapses to 0 and every absolute-inset-0 +
               overflow-hidden layer under it (NavigationStack folder surfaces:
               Videos, Flashcards, QBank Content, OSCE, Library mobile) renders
-              invisible. Pure flex sizing (flex-1 min-h-0) is immune. */}
+              invisible. Pure flex sizing (flex-1 min-h-0) is immune.
+
+              CONTRACT: this box is `overflow: visible`, which per CSS Flexbox
+              §9.9.4 makes it indefinite for resolving a DIRECT CHILD's
+              percentage height — the same defect one level down. So every view
+              root that mounts directly in here must size itself with
+              `flex-1 min-h-0`, never `h-full` and never a bare `.osler-page`
+              (whose `@apply h-full` is the very percentage in question;
+              `flex-basis: 0%` wins over `height: 100%` for a flex item, so
+              the two cannot disagree). A `h-full` further down IS fine when
+              its parent is definite — an `absolute inset-0` NavigationStack
+              layer, or a box that clips. Grep for `h-full` alone will not tell
+              you which; `osler-pct-height-scan.mjs` classifies each one by its
+              parent's overflow. */}
           <div ref={contentRef} className="osler-vt-content w-full flex-1 min-h-0 flex flex-col">
             {children}
           </div>

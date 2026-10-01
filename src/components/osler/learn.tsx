@@ -191,7 +191,12 @@ export function Learn({ onNavigate: propOnNavigate }: LearnProps = {}) {
   }, []);
 
   return (
-    <div className="osler-page">
+    // WEBKIT-FLEX-HEIGHT FIX: `flex-1 min-h-0`, not the `h-full` that
+    // `.osler-page` carries — this root is a direct child of the
+    // `overflow: visible` `.osler-vt-content`, so a percentage height is
+    // INDEFINITE for CSS Flexbox 9.9.4 and collapses to 0 on Safari <= 17.x.
+    // `flex-basis: 0%` beats `height: 100%` for a flex item, so `h-full` is inert.
+    <div className="osler-page flex-1 min-h-0">
       <div className="osler-page__inner">
         {/* Header */}
         <motion.div

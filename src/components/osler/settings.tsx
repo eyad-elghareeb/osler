@@ -297,7 +297,12 @@ export function Settings({
 
   // ── Desktop: sidebar + content pane ────────────────────────────────
   return (
-    <div className="h-full overflow-y-auto osler-scroll">
+    // WEBKIT-FLEX-HEIGHT FIX: `flex-1 min-h-0` instead of `h-full` — this root
+    // is a direct child of the `overflow: visible` `.osler-vt-content`, which
+    // is INDEFINITE for resolving a child's percentage height per CSS Flexbox
+    // 9.9.4, so `h-full` collapses to 0 on Safari <= 17.x. `flex-basis: 0%`
+    // beats `height: 100%` for a flex item, so the two cannot disagree.
+    <div className="flex-1 min-h-0 overflow-y-auto osler-scroll">
       <div className="max-w-5xl mx-auto px-4 md:px-6 lg:px-8 py-6 md:py-8">
         <motion.div
           initial={{ opacity: 0, y: 12 }}

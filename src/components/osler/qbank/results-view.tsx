@@ -249,7 +249,12 @@ export function ResultsView({
   };
 
   return (
-    <div className="osler-page">
+    // WEBKIT-FLEX-HEIGHT FIX: `flex-1 min-h-0`, not the `h-full` that
+    // `.osler-page` carries — this root mounts directly under the
+    // `overflow: visible` `.osler-vt-content` in QBank's results mode, so a
+    // percentage height is INDEFINITE for CSS Flexbox 9.9.4 and collapses to 0
+    // on Safari <= 17.x.
+    <div className="osler-page flex-1 min-h-0">
       <div className="osler-page__inner space-y-4">
         <PageHeader
           inline

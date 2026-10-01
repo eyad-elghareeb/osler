@@ -212,7 +212,11 @@ export function HomeView({
   // of rendering the empty pack list a blank hub used to look like.
   if (treeError && !data) {
     return (
-      <div className="flex h-full overflow-hidden bg-background">
+      // WEBKIT-FLEX-HEIGHT FIX: `flex-1 min-h-0` instead of `h-full` — this root
+      // is a direct child of the `overflow: visible` `.osler-vt-content`, which
+      // is INDEFINITE for resolving a child's percentage height per CSS Flexbox
+      // 9.9.4, so `h-full` collapses to 0 on Safari <= 17.x.
+      <div className="flex flex-1 min-h-0 overflow-hidden bg-background">
         <div className="flex-1 min-w-0 overflow-y-auto">
           <div className="osler-page__inner">
             <ContentUnavailableState onRetry={loadTreeData} />
@@ -223,7 +227,11 @@ export function HomeView({
   }
 
   return (
-    <div className="flex h-full overflow-hidden bg-background">
+    // WEBKIT-FLEX-HEIGHT FIX: `flex-1 min-h-0` instead of `h-full` — this root
+    // is a direct child of the `overflow: visible` `.osler-vt-content`, which
+    // is INDEFINITE for resolving a child's percentage height per CSS Flexbox
+    // 9.9.4, so `h-full` collapses to 0 on Safari <= 17.x.
+    <div className="flex flex-1 min-h-0 overflow-hidden bg-background">
       <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
         {/* Page header — mobile: animates away on scroll-down exactly like
             the app scroll-away bar (height + staggered opacity via the

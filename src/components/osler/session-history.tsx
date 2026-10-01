@@ -499,7 +499,11 @@ export function SessionHistoryView() {
   const totalSessions = sessionList.length;
 
   return (
-    <div className="osler-page">
+    // WEBKIT-FLEX-HEIGHT FIX: `flex-1 min-h-0`, not the `h-full` that
+    // `.osler-page` carries — this root is a direct child of the
+    // `overflow: visible` `.osler-vt-content`, so a percentage height is
+    // INDEFINITE for CSS Flexbox 9.9.4 and collapses to 0 on Safari <= 17.x.
+    <div className="osler-page flex-1 min-h-0">
       <div className="osler-page__inner space-y-6">
         {/* Header — back button + PageHeader with the history icon chip */}
         <div>

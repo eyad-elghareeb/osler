@@ -1630,7 +1630,11 @@ function SidebarContent({
 }) {
   const { t } = useI18n();
   return (
-    <div className="flex flex-col h-full">
+    // WEBKIT-FLEX-HEIGHT FIX: `flex-1 min-h-0` instead of `h-full` — the
+    // sidebar is a flex item whose height is only definite per CSS Flexbox
+    // §9.9.4 while it clips or is stretched by a definite ancestor; relying on
+    // the percentage collapses to 0 on Safari <= 17.x.
+    <div className="flex flex-col flex-1 min-h-0">
       <div className="px-3 pt-3 pb-2 border-b border-border space-y-2">
         {fullScreen && (
           <div className="flex items-center justify-between">

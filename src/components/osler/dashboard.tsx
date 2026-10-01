@@ -436,7 +436,13 @@ export function Dashboard({
   }
 
   return (
-    <div className="osler-page">
+    // WEBKIT-FLEX-HEIGHT FIX: `flex-1 min-h-0`, not the `h-full` that
+    // `.osler-page` carries. This root is a direct child of `.osler-vt-content`,
+    // which is `overflow: visible` — per CSS Flexbox 9.9.4 that makes it
+    // INDEFINITE for resolving a child's percentage height on Safari <= 17.x,
+    // so `h-full` collapses to 0. `flex-basis: 0%` wins over `height: 100%` for
+    // a flex item, so the `h-full` is inert and this box is immune.
+    <div className="osler-page flex-1 min-h-0">
       <div className="osler-page__inner--wide">
         {/* Hero — uses shared FadeIn so the same rhythm as every other page header */}
         <FadeIn y={8} preset="slow" data-walkthrough="dash-header">

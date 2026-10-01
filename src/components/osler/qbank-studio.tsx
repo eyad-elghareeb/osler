@@ -1567,7 +1567,11 @@ export function QBankStudio({
 
   if (selfPackError && uid && !activeItem && !activeContent) {
     return (
-      <div className="osler-page">
+      // WEBKIT-FLEX-HEIGHT FIX: `flex-1 min-h-0`, not the `h-full` that
+      // `.osler-page` carries — this root is a direct child of the
+      // `overflow: visible` `.osler-vt-content`, so a percentage height is
+      // INDEFINITE for CSS Flexbox 9.9.4 and collapses to 0 on Safari <= 17.x.
+      <div className="osler-page flex-1 min-h-0">
         <div className="osler-page__inner flex min-h-[60vh] items-center">
           <EmptyState
             icon={ListChecks}

@@ -1389,7 +1389,12 @@ function OsceStudioInner({
 
   if (selfPackError && uid) {
     return (
-      <div className="osler-page">
+      // WEBKIT-FLEX-HEIGHT FIX: `flex-1 min-h-0` AND for the stack (the
+      // `h-full` that `.osler-page` carries resolves against the
+      // `overflow: visible` `.osler-vt-content`, which is INDEFINITE for a
+      // percentage height per CSS Flexbox 9.9.4 and collapses to 0 on
+      // Safari <= 17.x). osler-page keeps the scroll container.
+      <div className="osler-page flex flex-1 min-h-0">
         <div className="osler-page__inner flex items-center">
           <EmptyState
             icon={Stethoscope}
@@ -1561,7 +1566,7 @@ function OsceStudioInner({
       // WEBKIT-FLEX-HEIGHT FIX: flex sizing for the stack (no `h-full`
       // percentage chain) — older WebKit collapses the chain and the OSCE
       // case grid renders invisible. osler-page keeps the scroll container.
-      <motion.div {...learnHubDismiss} className="osler-page flex flex-col">
+      <motion.div {...learnHubDismiss} className="osler-page flex flex-col flex-1 min-h-0">
         {/* Loading overlay — hoisted outside NavigationStack so it stays
             visible at full opacity even when a subfolder view is open. */}
         {loadingPack && (
