@@ -60,10 +60,12 @@ function safeUrl(url: string): string | null {
  *
  * `opts.resolveAsset`, when provided, REPLACES `resolveContentAsset` for image
  * sources — it receives the authored `src` (not the resolved URL) and returns
- * the URL to emit. The admin editors use it to resolve a pack's images against
- * the R2 key they are actually editing (a draft that was never published, or a
- * managed object whose draft assets live under `content/<id>/images/`) instead
- * of the student-facing published URL.
+ * the URL to emit. Returning `null` drops the image entirely, which is how a
+ * surface with no base for this asset yet (a report preview whose pack has not
+ * resolved) says so instead of emitting a broken `<img>`. The admin editors use
+ * it to resolve a pack's images against the R2 key they are actually editing (a
+ * draft that was never published, or a managed object whose draft assets live
+ * under `content/<id>/images/`) instead of the student-facing published URL.
  *
  * `opts.imageSrc`, when provided, rewrites each resolved image URL right
  * before it is attribute-escaped — used by the Anki exporter to map resolved
@@ -73,7 +75,7 @@ export function renderRichText(
   text: string,
   category: string,
   packPath: string,
-  opts?: { imageSrc?: (url: string) => string; resolveAsset?: (src: string) => string },
+  opts?: { imageSrc?: (url: string) => string; resolveAsset?: (src: string) => string | null },
 ): string {
   const imageSrc = opts?.imageSrc;
   const resolve = opts?.resolveAsset ?? ((src: string) => resolveContentAsset(src, category, packPath));
@@ -86,6 +88,7 @@ export function renderRichText(
       const checked = safeUrl(url);
       if (!checked) return "";
       const resolved = resolve(checked);
+      if (!resolved) return "";
       const finalSrc = escapeAttr(imageSrc ? imageSrc(resolved) : resolved);
       const altAttr = escapeAttr(alt ?? "");
       // decoding="async" keeps image decode off the critical path so long
@@ -101,6 +104,7 @@ export function renderRichText(
       const checked = safeUrl(url);
       if (!checked) return "";
       const resolved = resolve(checked);
+      if (!resolved) return "";
       const finalSrc = escapeAttr(imageSrc ? imageSrc(resolved) : resolved);
       const altMatch = `${before} ${after}`.match(/alt=["']([^"']*)["']/i);
       const altAttr = escapeAttr(altMatch ? altMatch[1] : "");

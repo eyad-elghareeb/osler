@@ -2,7 +2,7 @@
 
 import { readCloudSession, cloudEnabled } from "@/lib/osler/cloud";
 import { getConfig } from "@/lib/osler/config";
-import type { TicketSource } from "@/lib/osler/support";
+import type { TicketContext, TicketSource } from "@/lib/osler/support";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -158,25 +158,10 @@ export interface AdminSupportTicket {
   message: string;
   threadId?: string;
   version?: number;
-  context: {
-    packUid?: string;
-    packTitle?: string;
-    qid?: string;
-    questionExcerpt?: string;
-    selectedAnswer?: string;
-    articleTitle?: string;
-    articleFile?: string;
-    /** Follow-up messages carry the root ticket's id — groups the
-     *  back-and-forth into one chat thread in the triage dialog. */
-    threadId?: string;
-    question?: {
-      stem: string;
-      choices?: string[];
-      correct?: number;
-      explanation?: string;
-      selected?: number;
-    };
-  } | null;
+  // The shared `TicketContext`, not a copy: this shape used to be restated
+  // here and had already drifted (no `engine`, and the flashcard `card` payload
+  // added to the client side would have been invisible to the admin UI).
+  context: TicketContext | null;
   status: "open" | "in_progress" | "resolved";
   reply: string | null;
   createdAt: number;

@@ -44,6 +44,20 @@ export interface TicketQuestionContext {
   selected?: number;
 }
 
+/** The card a flashcard report was filed from. Field-for-field what the student
+ *  saw: a cloze report carries the deletion it was on, so the admin can
+ *  reproduce the exact blank the reporter could not answer. */
+export interface TicketCardContext {
+  id?: string;
+  type?: string;
+  front?: string;
+  back?: string;
+  text?: string;
+  extra?: string;
+  /** Which cloze deletion the reporter was answering, or null for a basic card. */
+  clozeIdx?: number | null;
+}
+
 export interface TicketContext {
   packUid?: string;
   packTitle?: string;
@@ -59,6 +73,12 @@ export interface TicketContext {
   articleTitle?: string;
   articleFile?: string;
   question?: TicketQuestionContext;
+  /** The reported flashcard — the flashcard counterpart of `question`, so an
+   *  admin sees WHAT was reported instead of a title snippet and an id.
+   *  Bounded: the context is capped at 16KB end to end (client + worker), and
+   *  a card body carrying 30 inline image tags is exactly the payload that
+   *  would blow the budget for the identifiers too. */
+  card?: TicketCardContext;
   /** Follow-up messages carry the root ticket's id here so the whole
    *  back-and-forth groups into one chat thread (no worker changes — each
    *  message is still its own ticket row server-side). */
@@ -110,12 +130,13 @@ export const TICKET_MESSAGE_MAX = 5000;
 const TICKET_CONTEXT_MAX = 16_000;
 
 /** Shrink an over-budget context while keeping the identifiers admins need
- *  (pack/article ids and titles). The full question payload is the only
- *  field that can realistically blow the budget, so it goes first. */
+ *  (pack/article ids and titles). The full question and card payloads are the
+ *  only fields that can realistically blow the budget, so they go first —
+ *  excerpt and answer next, identifiers last. */
 function trimTicketContext(context: TicketContext | undefined): TicketContext | undefined {
   if (!context) return undefined;
   if (JSON.stringify(context).length <= TICKET_CONTEXT_MAX) return context;
-  const { question, questionExcerpt, selectedAnswer, ...identifiers } = context;
+  const { question, card, questionExcerpt, selectedAnswer, ...identifiers } = context;
   if (JSON.stringify(identifiers).length <= TICKET_CONTEXT_MAX) return identifiers;
   const trimmed: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(identifiers)) {

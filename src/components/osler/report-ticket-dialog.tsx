@@ -103,6 +103,7 @@ export function ReportTicketDialog({
   }
   if (context?.articleTitle) contextLines.push(`${t("support.contextArticle")}: ${context.articleTitle}`);
   if (context?.question?.stem) contextLines.push(t("support.attachFullQuestion"));
+  if (context?.card) contextLines.push(t("support.attachFullCard"));
 
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!submitting) onOpenChange(next); }}>

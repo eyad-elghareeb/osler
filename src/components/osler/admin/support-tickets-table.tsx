@@ -32,6 +32,10 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { LoadingState } from "@/components/osler/ui-primitives";
+import { FlashcardCardPreview } from "@/components/osler/flashcard-card-preview";
+import { resolveImageForPreview } from "@/components/osler/admin/editors/image-upload";
+import type { CardAssetBase } from "@/lib/osler/flashcard-render";
+import type { Flashcard } from "@/lib/osler/types";
 import type { StringKey } from "@/lib/osler/i18n";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
@@ -61,6 +65,45 @@ const ROLE_I18N: Record<string, StringKey> = {
 
 function formatDate(ts: number): string {
   return new Date(ts).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
+/** The full card a flashcard report attached, rendered exactly as the reporter
+ *  saw it — including the deletion they were answering and the images they were
+ *  looking at. The flashcard counterpart of `ReportedQuestion`: without it a card
+ *  report is the one ticket an admin can only act on by opening the pack.
+ *
+ *  Images resolve against the reported pack's real R2 base (a managed object's
+ *  draft assets, or the raw pack key), resolved once by `resolveReportedTarget`.
+ *  Before that lands — and if it never does — the images are dropped rather than
+ *  rendered against a URL that does not exist. */
+function ReportedCard({
+  card,
+  assetBase,
+}: {
+  card: NonNullable<AdminSupportTicket["context"]>["card"];
+  assetBase?: CardAssetBase;
+}) {
+  const { t } = useI18n();
+  if (!card || !(card.front || card.back || card.text || card.extra)) return null;
+  const base: CardAssetBase = assetBase ?? { resolveAsset: () => null };
+  return (
+    <div className="rounded-lg border border-border bg-muted/40 p-3 grid gap-2">
+      <div className="text-xs font-semibold text-muted-foreground">{t("admin.tickets.card")}</div>
+      <FlashcardCardPreview
+        card={{
+          id: card.id ?? "",
+          type: card.type as Flashcard["type"],
+          front: card.front,
+          back: card.back,
+          text: card.text,
+          extra: card.extra,
+        }}
+        base={base}
+        clozeIdx={card.clozeIdx ?? null}
+        reveal={false}
+      />
+    </div>
+  );
 }
 
 /** The full question a QBank report attached (same payload the AI assistant
@@ -149,8 +192,98 @@ function TicketRow({ ticket, threadCount, onOpen }: {
   );
 }
 
+/** Where the reported item lives, resolved from the ticket's own context:
+ *  a raw `content-files/…` key, or the managed object that key belongs to. */
+type ReportedTarget =
+  | { kind: "raw"; key: string }
+  | { kind: "managed"; id: string; r2KeyBase: string };
+
+/** Resolve the file a report is about.
+ *
+ *  packUid → manifest node → the pack folder + data filenames. The content
+ *  category comes from the ticket's own source, not a hardcoded "qbank" — a
+ *  flashcard report's pack lives under content-files/flashcard/, and looking
+ *  under qbank/ would find nothing. When a leaf holds several data files, the
+ *  one containing the reported id wins (a flashcard qid is the card's review
+ *  id, whose cloze form `<cardId>::c<n>` never appears in the file, so match
+ *  the card-id half). A key that belongs to a managed object resolves to that
+ *  object instead, since that is the editor the admin should land in.
+ *
+ *  Returns null when the pack cannot be located — the caller then reports the
+ *  failure rather than opening a file that may not contain the item at all. */
+async function resolveReportedTarget(
+  ctx: NonNullable<AdminSupportTicket["context"]>,
+  source: AdminSupportTicket["source"],
+): Promise<ReportedTarget | null> {
+  // Library tickets carry the article file directly — no manifest lookup.
+  if (ctx.articleFile && !ctx.packUid) {
+    const key = ctx.articleFile.startsWith("content-files/")
+      ? ctx.articleFile
+      : `content-files/library/${ctx.articleFile.replace(/^\/+/, "")}`;
+    return asTarget(key);
+  }
+  if (!ctx.packUid) return null;
+  const category = source === "flashcard" ? "flashcard" : "qbank";
+  const node = await loadNodeByUid(ctx.packUid).catch(() => null);
+  if (!node) return null;
+  let candidates = (node.files ?? []).map((f) => `content-files/${category}/${node.path}${f}`);
+  if (candidates.length === 0) {
+    // No filenames on the node — discover files under the pack prefix.
+    try {
+      const listing = await adminApi.listR2Keys(`${category}/${node.path}`);
+      candidates = (listing.items ?? []).map((it) => it.key).filter((k) => k.endsWith(".json"));
+    } catch {
+      candidates = [];
+    }
+  }
+  if (candidates.length > 1 && ctx.qid) {
+    const needle = ctx.qid.split("::")[0];
+    for (const key of candidates) {
+      try {
+        const r = await adminApi.getR2Content(key);
+        if (r.body.includes(`"${needle}"`)) {
+          candidates = [key];
+          break;
+        }
+      } catch {
+        continue;
+      }
+    }
+  }
+  const key = candidates[0];
+  if (!key) return null;
+  return asTarget(key);
+}
+
+/** A raw key becomes a MANAGED target when the key belongs to a managed object:
+ *  that object is the editor an admin should land in, and its draft assets live
+ *  under its own R2 base — which is also what a card preview must resolve
+ *  against, or the images 404 for a draft that was never published. */
+async function asTarget(key: string): Promise<ReportedTarget> {
+  try {
+    const lookup = await adminApi.lookupByR2Key(key);
+    if (lookup.found && lookup.object) {
+      return { kind: "managed", id: lookup.object.id, r2KeyBase: lookup.object.r2_key_base };
+    }
+  } catch {
+    // No managed object — the raw editor is the right destination.
+  }
+  return { kind: "raw", key };
+}
+
+/** Asset base for previewing a reported card's images, from its resolved file.
+ *  `content/<id>` for a managed object (its draft assets live there), or the raw
+ *  key — the same resolution the editor's own previews use, so a card looks the
+ *  same in the ticket dialog as it does in the editor. */
+function reportedAssetBase(target: ReportedTarget | null): CardAssetBase | undefined {
+  if (!target) return undefined;
+  return target.kind === "managed"
+    ? { resolveAsset: (src) => resolveImageForPreview(src, { r2KeyBase: target.r2KeyBase }) }
+    : { resolveAsset: (src) => resolveImageForPreview(src, { rawR2Key: target.key }) };
+}
+
 /** Full triage surface: message + thread conversation + context + attached
- *  question, with status, reply and delete controls. */
+ *  question or card, with status, reply and delete controls. */
 function TicketDetailDialog({ ticket, thread, onClose, onUpdated, onDeleted }: {
   ticket: AdminSupportTicket;
   /** Same-page tickets sharing this ticket's thread (root + follow-ups). */
@@ -221,107 +354,52 @@ function TicketDetailDialog({ ticket, thread, onClose, onUpdated, onDeleted }: {
 
   const ctx = ticket.context;
   // Full question (stem/choices/explanation) renders below via
-  // ReportedQuestion — only pack/article pointers remain as summary lines.
+  // ReportedQuestion, a reported card via ReportedCard — only pack/article
+  // pointers remain as summary lines.
   const ctxEntries: Array<[string, string | undefined]> = ctx
     ? [
         [t("support.contextPack"), ctx.packTitle],
-        [t("support.contextQuestionId"), ctx.qid],
+        [ticket.source === "flashcard" ? t("support.contextCardId") : t("support.contextQuestionId"), ctx.qid],
         [t("support.contextArticle"), ctx.articleTitle],
       ]
     : [];
 
+  // A reported card's images need the pack's real R2 base, which only the
+  // resolver knows. Resolved once on open so the preview can render the same
+  // images the reporter saw; until it lands (and if it never does) the card
+  // renders its text with the images dropped rather than pointing them at a URL
+  // that does not exist.
+  const [cardAssetBase, setCardAssetBase] = useState<CardAssetBase | undefined>(undefined);
+  useEffect(() => {
+    if (!ctx?.card || !ctx.packUid) return;
+    let live = true;
+    void resolveReportedTarget(ctx, ticket.source)
+      .then((target) => { if (live) setCardAssetBase(reportedAssetBase(target)); })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [ctx?.card, ctx?.packUid, ticket.source]);
+
   // Shortcut: jump straight into the editor for the reported file, focused
-  // on the reported question. Resolves packUid → manifest path → R2 key →
-  // managed object (or raw file), then deep-links with `?focus=<qid>`.
+  // on the reported item. Resolves packUid → manifest path → R2 key → managed
+  // object (or raw file), then deep-links with `?focus=<qid>` — the card's
+  // REVIEW id for a flashcard, which the editor splits back into card + cloze.
   const openInEditor = async () => {
     if (!ctx || resolving) return;
     haptic("selection");
-    // Library tickets carry the article file directly — no manifest lookup.
-    if (ctx.articleFile && !ctx.packUid) {
-      setResolving(true);
-      try {
-        const key = ctx.articleFile.startsWith("content-files/")
-          ? ctx.articleFile
-          : `content-files/library/${ctx.articleFile.replace(/^\/+/, "")}`;
-        try {
-          const lookup = await adminApi.lookupByR2Key(key);
-          if (lookup.found && lookup.object) {
-            router.push(`/admin/content?id=${encodeURIComponent(lookup.object.id)}`);
-            return;
-          }
-        } catch {
-          // Fall through to the raw editor.
-        }
-        router.push(`/admin/content/raw?key=${encodeURIComponent(key)}`);
-      } catch {
-        haptic("error");
-        toast({ title: t("admin.tickets.editResolveFailed"), variant: "destructive" });
-      } finally {
-        setResolving(false);
-      }
-      return;
-    }
-    if (!ctx.packUid) return;
     setResolving(true);
     try {
       const focusSuffix = ctx.qid ? `&focus=${encodeURIComponent(ctx.qid)}` : "";
-      const openKey = async (key: string) => {
-        try {
-          const lookup = await adminApi.lookupByR2Key(key);
-          if (lookup.found && lookup.object) {
-            router.push(`/admin/content?id=${encodeURIComponent(lookup.object.id)}${focusSuffix}`);
-            return;
-          }
-        } catch {
-          // Fall through to the raw editor.
-        }
-        router.push(`/admin/content/raw?key=${encodeURIComponent(key)}${focusSuffix}`);
-      };
-      // 1. Manifest node gives the pack folder + data filenames. The content
-      //    category comes from the ticket's own source, not a hardcoded
-      //    "qbank" — a flashcard report's pack lives under content-files/flashcard/,
-      //    and looking under qbank/ would find nothing.
-      const category = ticket.source === "flashcard" ? "flashcard" : "qbank";
-      const node = await loadNodeByUid(ctx.packUid).catch(() => null);
-      if (node) {
-        let candidates = (node.files ?? []).map((f) => `content-files/${category}/${node.path}${f}`);
-        if (candidates.length === 0) {
-          // No filenames on the node — discover files under the pack prefix.
-          try {
-            const listing = await adminApi.listR2Keys(`${category}/${node.path}`);
-            candidates = (listing.items ?? []).map((it) => it.key).filter((k) => k.endsWith(".json"));
-          } catch {
-            candidates = [];
-          }
-        }
-        if (candidates.length === 1) {
-          await openKey(candidates[0]);
-          return;
-        }
-        if (candidates.length > 1 && ctx.qid) {
-          // Pick the file that actually contains the reported item. A flashcard
-          // qid is the card's review id, which for a cloze is `<cardId>::c<n>`
-          // — that composite never appears in the file, so match the card id
-          // half instead, or the search would fail for every cloze card.
-          const needle = ctx.qid.split("::")[0];
-          for (const key of candidates) {
-            try {
-              const r = await adminApi.getR2Content(key);
-              if (r.body.includes(`"${needle}"`)) {
-                await openKey(key);
-                return;
-              }
-            } catch {
-              continue;
-            }
-          }
-        }
-        if (candidates.length > 0) {
-          await openKey(candidates[0]);
-          return;
-        }
+      const target = await resolveReportedTarget(ctx, ticket.source);
+      if (target) {
+        router.push(
+          target.kind === "managed"
+            ? `/admin/content?id=${encodeURIComponent(target.id)}${focusSuffix}`
+            : `/admin/content/raw?key=${encodeURIComponent(target.key)}${focusSuffix}`,
+        );
+        return;
       }
-      // 2. Fallback: search managed objects by pack title.
+      // Fallback: the pack's files could not be located, so search managed
+      // objects by pack title — all that is left to go on.
       if (ctx.packTitle) {
         try {
           const r = await adminApi.listContent("all", ctx.packTitle, 1, 5);
@@ -424,6 +502,7 @@ function TicketDetailDialog({ ticket, thread, onClose, onUpdated, onDeleted }: {
             </div>
           )}
 
+          <ReportedCard card={ctx?.card} assetBase={cardAssetBase} />
           <ReportedQuestion question={ctx?.question} />
 
           {canEdit && (
@@ -436,7 +515,11 @@ function TicketDetailDialog({ ticket, thread, onClose, onUpdated, onDeleted }: {
               className="w-full"
             >
               {!resolving && <Pencil className="size-3.5" />}
-              {ctx?.packUid ? t("admin.tickets.editQuestion") : t("admin.tickets.openArticle")}
+              {!ctx?.packUid
+                ? t("admin.tickets.openArticle")
+                : ticket.source === "flashcard"
+                  ? t("admin.tickets.editCard")
+                  : t("admin.tickets.editQuestion")}
             </Button>
           )}
 

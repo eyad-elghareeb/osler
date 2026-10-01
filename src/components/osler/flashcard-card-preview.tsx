@@ -47,7 +47,7 @@ function CardFace({
   muted?: boolean;
   onImageClick?: (src: string) => void;
 }) {
-  const resolve = base.resolveAsset ?? ((src: string) => src);
+  const resolve = base.resolveAsset;
   if (!html && images.length === 0) return null;
   return (
     <div className="grid gap-2">
@@ -69,9 +69,14 @@ function CardFace({
         <div className="flex flex-wrap items-start gap-3">
           {images.map((img, i) => {
             if (!img || typeof img.src !== "string" || !img.src.trim()) return null;
+            // No resolver configured → this surface has no base for the pack's
+            // images, so it shows the images as unresolvable rather than
+            // rendering them against a URL that does not exist.
+            const src = resolve ? resolve(img.src) : img.src;
+            if (!src) return null;
             const body = (
               <img
-                src={resolve(img.src)}
+                src={src}
                 alt={img.alt ?? ""}
                 loading="lazy"
                 decoding="async"

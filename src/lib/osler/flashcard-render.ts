@@ -24,8 +24,9 @@ export interface CardAssetBase {
    *  the student-facing published URL. */
   packPath?: string;
   /** Injected asset resolver (the admin's `resolveImageForPreview`). Set this
-   *  instead of `packPath` when the images are not published yet. */
-  resolveAsset?: (src: string) => string;
+   *  instead of `packPath` when the images are not published yet. Return null
+   *  to drop an image whose base is not known. */
+  resolveAsset?: (src: string) => string | null;
 }
 
 /** A bare pack path is accepted wherever a base is, because the student studio

@@ -42,6 +42,25 @@ export interface StudyCard {
   clozeIdx: number | null;
 }
 
+/** Split a flashcard `reviewId` back into the card id a content file carries
+ *  and the deletion index it hides.
+ *
+ *  Both surfaces that receive a review id need this and neither can afford to
+ *  get it wrong: a report's `qid` and the admin editor's `?focus=` are both the
+ *  REVIEW id, and for a cloze card that is the composite `<cardId>::c<n>`,
+ *  which appears NOWHERE in the file. Matching a card row against it verbatim
+ *  finds nothing, which is why a report on a cloze card could never be located
+ *  in the editor. */
+export function splitCardReviewId(reviewId?: string | null): {
+  cardId: string;
+  clozeIdx: number | null;
+} {
+  if (!reviewId) return { cardId: "", clozeIdx: null };
+  const [cardId = "", tail = ""] = reviewId.split("::");
+  const m = tail.match(/^c(\d+)$/);
+  return { cardId, clozeIdx: m ? parseInt(m[1], 10) : null };
+}
+
 /**
  * Expand source cards into study units.
  *

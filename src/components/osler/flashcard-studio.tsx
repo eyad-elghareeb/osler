@@ -267,6 +267,12 @@ const FLASHCARD_COLOR = ENGINE_META.flashcard.color;
  *  change is a number that stops meaning anything across their devices. */
 const MATURE_INTERVAL_DAYS = 21;
 
+/** Per-field cap on the card body attached to a report. A pack's cards carry
+ *  16-31 inline image tags between them, so a long `back` can be most of a
+ *  context's 16KB budget on its own — and a truncated card preview is worth far
+ *  more to an admin than a rejected report. */
+const TICKET_CARD_FIELD_MAX = 2_000;
+
 /* ── Anki export helpers ──────────────────────────────────────────────── */
 
 /**
@@ -909,20 +915,33 @@ function FlashcardStudioInner({
 
   /** Report context for the current card. `qid` carries the CARD's review id,
    *  which is unique per cloze index (so a report on one cloze points at that
-   *  cloze) and is what the admin editor's `focus` parameter takes. */
-  const reportContext: TicketContext | undefined = React.useMemo(
-    () =>
-      currentCard
-        ? {
-            packUid: studyNode?.uid,
-            packTitle: studyNode?.title,
-            qid: currentCard.reviewId,
-            engine: "flashcard",
-            questionExcerpt: cardNoteTitle(currentCard.card) || undefined,
-          }
-        : undefined,
-    [currentCard, studyNode?.uid, studyNode?.title],
-  );
+   *  cloze) and is what the admin editor's `focus` parameter takes.
+   *
+   *  `card` is the flashcard counterpart of a QBank report's `question`: the
+   *  admin ticket dialog renders it, so a report is triageable without opening
+   *  the pack. Each field is clipped because a card body can carry 30 inline
+   *  image tags and the whole context is capped at 16KB end to end. */
+  const reportContext: TicketContext | undefined = React.useMemo(() => {
+    if (!currentCard) return undefined;
+    const card = currentCard.card;
+    const clip = (v?: string) => (v ? v.slice(0, TICKET_CARD_FIELD_MAX) : undefined);
+    return {
+      packUid: studyNode?.uid,
+      packTitle: studyNode?.title,
+      qid: currentCard.reviewId,
+      engine: "flashcard",
+      questionExcerpt: cardNoteTitle(currentCard.card) || undefined,
+      card: {
+        id: card.id,
+        type: card.type,
+        clozeIdx: currentCard.clozeIdx,
+        front: clip(card.front),
+        back: clip(card.back),
+        text: clip(card.text),
+        extra: clip(card.extra),
+      },
+    };
+  }, [currentCard, studyNode?.uid, studyNode?.title]);
 
   /** Deep-link into the admin raw editor at this card.
    *
