@@ -221,7 +221,9 @@ export function Settings({
   if (isMobile) {
     const activeMeta = SECTIONS.find((s) => s.id === section);
     return (
-      <div className="h-full flex flex-col">
+      // WEBKIT-FLEX-HEIGHT FIX: flex sizing (not `h-full`) — same pattern as
+      // the other NavigationStack surfaces.
+      <div className="flex-1 min-h-0 w-full flex flex-col">
         {/* Page stack — NavigationStack handles the home-underneath +
             subpage-overlay layout, drag-to-go-back, and parallax. */}
         <NavigationStack

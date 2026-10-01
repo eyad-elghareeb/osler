@@ -569,7 +569,16 @@ export function AppShell({ children }: AppShellProps) {
           onSignOut={logout}
         />
         <LightboxProvider>
-          <div ref={contentRef} className="osler-vt-content h-full w-full flex-1 flex flex-col min-h-0">
+          {/* WEBKIT-FLEX-HEIGHT FIX: no `h-full` here — the height comes from
+              the flex algorithm (flex-1 of <main>, which is itself flex-1 of
+              the 100dvh shell). Older WebKit (Safari ≤ 17.x, i.e. MacBooks on
+              older macOS than the paired iPad) treats a flex item's flexed
+              height as INDEFINITE for percentage children, so a `height: 100%`
+              chain here collapses to 0 and every absolute-inset-0 +
+              overflow-hidden layer under it (NavigationStack folder surfaces:
+              Videos, Flashcards, QBank Content, OSCE, Library mobile) renders
+              invisible. Pure flex sizing (flex-1 min-h-0) is immune. */}
+          <div ref={contentRef} className="osler-vt-content w-full flex-1 min-h-0 flex flex-col">
             {children}
           </div>
         </LightboxProvider>

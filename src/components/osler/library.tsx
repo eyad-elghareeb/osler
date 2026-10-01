@@ -631,7 +631,8 @@ export function Library({ initialArticleId, onNavigateBack: propOnNavigateBack }
   // mounted underneath so going back is instant (no reload).
   const mobileLayout = isMobile ? (
     <NavigationStack
-      className="h-full"
+      // WEBKIT-FLEX-HEIGHT FIX: flex sizing instead of `h-full`.
+      className="flex-1 min-h-0"
       homeClassName=""
       subpageClassName=""
       rtl={rtl}
@@ -694,7 +695,12 @@ export function Library({ initialArticleId, onNavigateBack: propOnNavigateBack }
       <>
         <motion.div
           {...swipeDismissProps}
-          className="h-full"
+          // Must be a flex column: the NavigationStack below is sized with
+          // `flex-1 min-h-0` (see the WEBKIT-FLEX-HEIGHT fix), which only
+          // computes a height inside a flex container. As a plain `h-full`
+          // block the stack fell back to auto height and collapsed to 0 —
+          // its `absolute inset-0` layers, and the whole hub with them.
+          className="flex-1 min-h-0 w-full flex flex-col"
         >
           {mobileLayout}
         </motion.div>
@@ -730,7 +736,10 @@ export function Library({ initialArticleId, onNavigateBack: propOnNavigateBack }
 
   /* ── Desktop layout (unchanged) ─────────────────────────────────── */
   return (
-    <motion.div {...swipeDismissProps} className="flex h-full overflow-hidden bg-background">
+    // WEBKIT-FLEX-HEIGHT FIX: flex sizing (not `h-full`) — the parent
+    // (.osler-vt-content) is a flex column; a percentage height collapses
+    // on older WebKit.
+    <motion.div {...swipeDismissProps} className="flex flex-1 min-h-0 w-full overflow-hidden bg-background">
       <AnimatePresence>
         {sidebarOpen && (
           <motion.div

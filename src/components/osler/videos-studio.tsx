@@ -862,9 +862,12 @@ export function VideosStudio({
   // entrance animation (flicker).
   return (
     <>
-      <motion.div {...swipeDismissProps} className="h-full">
+      {/* WEBKIT-FLEX-HEIGHT FIX: flex sizing (not a `h-full` percentage chain)
+          down to the NavigationStack — older WebKit collapses the percentage
+          chain inside a flexed parent and the whole hub renders invisible. */}
+      <motion.div {...swipeDismissProps} className="flex-1 min-h-0 flex flex-col w-full">
         <NavigationStack
-          className="h-full"
+          className="flex-1 min-h-0"
           homeClassName="osler-page"
           subpageClassName="osler-page"
           rtl={rtl}

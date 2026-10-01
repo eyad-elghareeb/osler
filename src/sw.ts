@@ -191,6 +191,11 @@ const manifestCacheFirst = new CacheFirst({
 });
 const contentUnversionedFallback = new NetworkFirst({
   cacheName: CONTENT_RUNTIME_CACHE,
+  // WEBKit stall bound: Safari can wedge a fetch indefinitely (no error
+  // event — the class of hang documented in the wire-encoding fix).
+  // networkTimeoutSeconds makes this strategy fall back to the cache
+  // instead of leaving a hub on its skeleton forever.
+  networkTimeoutSeconds: 10,
   plugins: [cacheableResponse, contentRuntimeExpiration],
 });
 

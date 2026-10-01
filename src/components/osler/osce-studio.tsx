@@ -1558,7 +1558,10 @@ function OsceStudioInner({
     };
 
     return (
-      <motion.div {...learnHubDismiss} className="osler-page">
+      // WEBKIT-FLEX-HEIGHT FIX: flex sizing for the stack (no `h-full`
+      // percentage chain) — older WebKit collapses the chain and the OSCE
+      // case grid renders invisible. osler-page keeps the scroll container.
+      <motion.div {...learnHubDismiss} className="osler-page flex flex-col">
         {/* Loading overlay — hoisted outside NavigationStack so it stays
             visible at full opacity even when a subfolder view is open. */}
         {loadingPack && (
@@ -1571,7 +1574,7 @@ function OsceStudioInner({
         )}
 
         <NavigationStack
-          className="h-full"
+          className="flex-1 min-h-0"
           homeClassName="osler-page"
           subpageClassName="osler-page"
           rtl={rtl}

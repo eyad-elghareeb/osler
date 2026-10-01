@@ -299,16 +299,19 @@ export function HomeView({
             padding and scroll so we don't double-apply horizontal padding.
             Keyed motion.div gives an enter-only fade on tab switch — no exit
             animation, which blanked the pane between tabs. */}
-        <div className="flex-1 min-h-0 overflow-hidden">
+        <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
+          {/* WEBKIT-FLEX-HEIGHT FIX: flex sizing (no `h-full` percentage chain)
+              down to the tab content — older WebKit treats flexed heights as
+              indefinite for percentage children, collapsing the pane. */}
           <motion.div
             key={homeTab}
             initial={{ opacity: 0, y: 4 }}
             animate={{ opacity: 1, y: 0 }}
             transition={MOTION_TRANSITION.quick}
-            className="h-full"
+            className="flex-1 min-h-0 flex flex-col"
           >
               {homeTab === "content" && (
-                <div data-walkthrough="qbank-packs" className="h-full">
+                <div data-walkthrough="qbank-packs" className="flex-1 min-h-0 flex flex-col">
                   <ContentTab
                     data={data}
                     onLoadPack={loadPack}
@@ -319,7 +322,7 @@ export function HomeView({
                 </div>
               )}
               {homeTab === "create" && (
-                <div className="osler-page" data-walkthrough="qbank-create">
+                <div className="osler-page flex-1 min-h-0" data-walkthrough="qbank-create">
                   <div className="osler-page__inner">
                     <CreateTestTab
                       data={data}
@@ -336,7 +339,7 @@ export function HomeView({
                 </div>
               )}
               {homeTab === "tracker" && (
-                <div className="osler-page" data-walkthrough="qbank-tracker">
+                <div className="osler-page flex-1 min-h-0" data-walkthrough="qbank-tracker">
                   <div className="osler-page__inner">
                     <TrackerTab
                       data={data}

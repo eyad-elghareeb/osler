@@ -131,7 +131,19 @@ export function NavigationStack({
   });
 
   return (
-    <div className={cn("relative overflow-hidden", className)}>
+    <div
+      className={cn(
+        // WEBKIT-FLEX-HEIGHT FIX: the stack is a flex column child wherever it
+        // mounts (studio roots pass flex-1 min-h-0), so its height comes from
+        // the flex algorithm instead of a `h-full` percentage chain — older
+        // WebKit treats flexed parent heights as indefinite for percentage
+        // children, which collapsed this box to 0 and clipped the
+        // absolute-inset-0 home/subpage layers entirely (the "content does
+        // not show" report). `flex flex-col` keeps that true for callers.
+        "relative overflow-hidden flex flex-col",
+        className,
+      )}
+    >
       {/* Home layer — FIXED at x:0. Only opacity changes (dims softly when
           any subpage is open, brightens when all are dismissed). No parallax,
           no horizontal movement, no scaling. This gives the "fixed and

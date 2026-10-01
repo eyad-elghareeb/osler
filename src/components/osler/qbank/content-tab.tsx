@@ -561,8 +561,10 @@ export function ContentTab({
   // One pushed layer per folder depth — drilling slides a new layer in,
   // swiping back pops exactly one level.
   return (
+    // WEBKIT-FLEX-HEIGHT FIX: flex sizing instead of `h-full` — see the
+    // matching fixes in the other NavigationStack surfaces.
     <NavigationStack
-      className="h-full"
+      className="flex-1 min-h-0"
       homeClassName="osler-page"
       subpageClassName="osler-page"
       rtl={rtl}

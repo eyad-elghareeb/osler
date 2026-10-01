@@ -40,23 +40,43 @@ import {
 
 export { fetchWithLocalFallback as fetchWithLocalFallback };
 
+/**
+ * How long a content fetch may take to answer (headers) before it is treated
+ * as stalled. WebKit is documented (see the service-worker wire-encoding fix
+ * and the Safari notes in CHANGELOG.md) to let a wedged connection HANG a
+ * fetch indefinitely — no error event, no rejection. Without a bound, a
+ * stalled manifest fetch left the Videos / Flashcards hubs on their skeleton
+ * state forever. The timer clears once the response arrives, so body reads
+ * of larger pack files are never cut short mid-download.
+ */
+const CONTENT_FETCH_STALL_MS = 15_000;
+
+function fetchWithStallBound(url: string, timeoutMs: number = CONTENT_FETCH_STALL_MS): Promise<Response> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  return fetch(url, { signal: ctrl.signal }).finally(() => clearTimeout(timer));
+}
+
 async function fetchWithLocalFallback(primaryUrl: string, fallbackUrl: string): Promise<Response> {
   // First attempt primaryUrl. When offline or online, the Service Worker intercepts
   // and checks CONTENT_CACHE (explicit downloads) and CONTENT_RUNTIME_CACHE.
+  // Both attempts are stall-bounded (see fetchWithStallBound) so a wedged
+  // connection surfaces as a catchable error instead of an eternal hang —
+  // the hub error state ("couldn't load, retry") then has a chance to fire.
   try {
-    const response = await fetch(primaryUrl);
+    const response = await fetchWithStallBound(primaryUrl);
     if (response.ok) return response;
     // If primary returned a non-ok status (e.g. 404) and fallback is distinct, try fallback
     if (primaryUrl !== fallbackUrl) {
-      const fallbackRes = await fetch(fallbackUrl);
+      const fallbackRes = await fetchWithStallBound(fallbackUrl);
       if (fallbackRes.ok) return fallbackRes;
     }
     return response;
   } catch (error) {
-    // Network failure (offline, DNS, timeout). If fallbackUrl is different, try it.
+    // Network failure (offline, DNS, timeout, WebKit stall). If fallbackUrl is different, try it.
     if (primaryUrl !== fallbackUrl) {
       try {
-        const fallbackRes = await fetch(fallbackUrl);
+        const fallbackRes = await fetchWithStallBound(fallbackUrl);
         if (fallbackRes.ok) return fallbackRes;
       } catch {
         // Both failed
