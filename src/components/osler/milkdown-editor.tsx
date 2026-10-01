@@ -51,6 +51,7 @@ import {
   formatBytes,
   type UploadImageResult,
 } from "@/components/osler/admin/editors/image-upload";
+import { resolveAssetObjectUrl, needsAdminAuth } from "@/components/osler/admin/use-asset-url";
 import {
   useMermaidModal,
   renderMermaidToSvg,
@@ -211,7 +212,19 @@ function inlineHtmlImagePlugin(
                 span.dataset.type = "html";
                 span.dataset.value = value;
                 const el = document.createElement("img");
-                el.src = resolveImageForPreview(img.src, r2Ref.current ?? {});
+                const url = resolveImageForPreview(img.src, r2Ref.current ?? {});
+                // The admin API is Bearer-token only, and an <img> cannot send
+                // one — so an admin URL is fetched WITH the token and handed back
+                // as an object URL. A public URL goes straight on the element.
+                // Until it resolves, show the placeholder rather than firing
+                // onerror against an empty src.
+                if (needsAdminAuth(url)) {
+                  resolveAssetObjectUrl(url)
+                    .then((objectUrl) => { el.src = objectUrl; })
+                    .catch(() => { el.dispatchEvent(new Event("error")); });
+                } else {
+                  el.src = url;
+                }
                 el.alt = img.alt;
                 el.loading = "lazy";
                 el.decoding = "async";

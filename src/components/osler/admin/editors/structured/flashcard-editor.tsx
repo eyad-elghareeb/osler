@@ -6,6 +6,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { AdminAssetImage } from "@/components/osler/admin/use-asset-url";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { AnimatedDisclosure } from "@/components/osler/ui-primitives";
 import { FlashcardCardPreview } from "@/components/osler/flashcard-card-preview";
@@ -431,8 +432,8 @@ function CardAssetFields({
                 aria-label={src}
                 className="size-14 overflow-hidden rounded-lg border border-border bg-muted/40 transition-colors hover:border-primary/40"
               >
-                <img
-                  src={resolveImageForPreview(src, { r2KeyBase, rawR2Key })}
+                <AdminAssetImage
+                  url={resolveImageForPreview(src, { r2KeyBase, rawR2Key })}
                   alt=""
                   loading="lazy"
                   decoding="async"

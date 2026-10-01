@@ -11,6 +11,7 @@ import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { ImageLightbox } from "@/components/osler/admin/image-lightbox";
+import { AdminAssetImage } from "@/components/osler/admin/use-asset-url";
 import { uploadImageForEditor, resolveImageForPreview, isImageFile, formatBytes } from "@/components/osler/admin/editors/image-upload";
 import {
   StructuredEditorProps, Field, SectionLabel, CollapseContext, itemSnippet, useCollapseState, ListToolbar,
@@ -732,8 +733,8 @@ export function DataImagesField({
                   aria-label={t("admin.preview.previewImage")}
                   title={t("admin.preview.previewImage")}
                 >
-                  <img
-                    src={resolveImageForPreview(img.src, { r2KeyBase, rawR2Key })}
+                  <AdminAssetImage
+                    url={resolveImageForPreview(img.src, { r2KeyBase, rawR2Key })}
                     alt={img.alt ?? ""}
                     className="h-full w-full object-contain transition-transform group-hover:scale-105"
                     onError={(e) => {

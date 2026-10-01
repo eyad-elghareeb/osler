@@ -34,6 +34,7 @@ import {
 import type { LucideIcon } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
+import { AdminAssetImage } from "@/components/osler/admin/use-asset-url";
 import { Button } from "@/components/ui/button";
 import { resolveImageForPreview } from "@/components/osler/admin/editors/image-upload";
 import { PREVIEW_MARKDOWN_STYLES } from "@/components/osler/admin/editors/markdown-preview";
@@ -117,8 +118,8 @@ function PreviewImages({
     <div className="my-1 flex flex-wrap gap-1">
       {items.map((img, i) => (
         <figure key={i} className="max-w-[45%]">
-          <img
-            src={resolveImageForPreview(img.src!, { rawR2Key: r2Key })}
+          <AdminAssetImage
+            url={resolveImageForPreview(img.src!, { rawR2Key: r2Key })}
             alt={img.alt ?? ""}
             className="max-h-24 rounded border border-border object-contain"
           />

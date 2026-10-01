@@ -15,6 +15,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useToast } from "@/hooks/use-toast";
 import { ImageLightbox } from "@/components/osler/admin/image-lightbox";
+import { AdminAssetImage } from "@/components/osler/admin/use-asset-url";
 import { uploadImageForEditor, resolveImageForPreview, isImageFile, formatBytes } from "@/components/osler/admin/editors/image-upload";
 import { BlocksPanel } from "@/components/osler/admin/editors/blocks-panel";
 import { AnimatedDisclosure } from "@/components/osler/ui-primitives";
@@ -1313,8 +1314,8 @@ export function ImageListField({
                   aria-label={t("admin.preview.previewImage")}
                   title={t("admin.preview.previewImage")}
                 >
-                  <img
-                    src={resolveImageForPreview(img.src, { r2KeyBase, rawR2Key })}
+                  <AdminAssetImage
+                    url={resolveImageForPreview(img.src, { r2KeyBase, rawR2Key })}
                     alt={img.alt ?? ""}
                     className="h-full w-full object-contain transition-transform group-hover:scale-105"
                     onError={(e) => {

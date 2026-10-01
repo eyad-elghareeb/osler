@@ -24,6 +24,7 @@ import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
 import { formatBytes } from "./editors/image-upload";
+import { AdminAssetImage } from "./use-asset-url";
 import { ZoomIn, ZoomOut, Maximize2 } from "lucide-react";
 
 export interface ImageLightboxProps {
@@ -185,8 +186,8 @@ export function ImageLightbox({ open, onOpenChange, src, alt, fileName, sizeByte
           onPointerCancel={endPointer}
           style={{ cursor: scale > MIN_SCALE ? (isPanning ? "grabbing" : "grab") : "zoom-in" }}
         >
-          <img
-            src={src}
+          <AdminAssetImage
+            url={src}
             alt={alt ?? ""}
             className={cn("max-w-full max-h-[65vh] rounded-lg select-none", !dims && "opacity-0")}
             draggable={false}
