@@ -717,8 +717,11 @@ export const adminApi = {
     })();
   },
 
-  /** Trigger batch backfill of raw files in content-files/ to managed content_objects. */
-  backfillContent: () => req<{ ok: boolean; backfilled: number; existing: number; total: number; errors: string[]; complete: boolean; remaining: number }>("/v1/admin/content/backfill", "POST"),
+  /** Batch backfill raw files to managed content_objects. Omit `prefix` for a
+   *  whole-bucket run; pass a `content-files/<cat>/…/` prefix to adopt one
+   *  folder at a time. The worker bounds each run, so callers loop until
+   *  `complete`. */
+  backfillContent: (args?: { prefix?: string; limit?: number }) => req<{ ok: boolean; backfilled: number; existing: number; scanned: number; total: number; errors: string[]; complete: boolean; remaining: number; scope: string | null }>("/v1/admin/content/backfill", "POST", args ?? {}),
 
   // Review (admin only)
   pendingQueue:    ()                            => req<{ items: ContentObject[] }>("/v1/admin/content/pending"),

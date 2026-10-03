@@ -3227,6 +3227,7 @@ export const ar = {
     "admin.studio.backfilling": "جارٍ استيراد المحتوى…",
     "admin.studio.sweepingOrphans": "جارٍ تنظيف الكائنات غير المرتبطة…",
     "admin.studio.backfillContent": "استيراد وتحديث المحتوى القديم",
+    "admin.studio.backfillFolder": "استرجاع محتويات هذا المجلد",
     "admin.studio.gcOrphans": "تنظيف الكائنات غير المرتبطة",
     "admin.studio.newContent": "محتوى جديد",
     "admin.studio.moreActions": "إجراءات إضافية",

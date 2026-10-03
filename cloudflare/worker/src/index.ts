@@ -51,6 +51,7 @@ import { buildAdminUsersListQuery } from "./admin-users";
 import { supportThreadsWithMessages } from "./support-threads";
 import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-head";
 import { aggregateClsRoutes, aggregateMetrics, aggregateShiftSources, type VitalRow } from "./web-vitals";
+import { parseBackfillScope } from "./backfill-scope";
 import {
   contentWriteKeyError,
   planParts,
@@ -6268,39 +6269,72 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
 
-      const existingRows = await env.DB.prepare("SELECT id, r2_key_base, content_type, published_r2_key FROM content_objects").all<any>();
-      const existingByPub = new Map<string, any>();
-      const existingByCatAndFile = new Map<string, any>();
-      for (const row of existingRows.results || []) {
-        if (row.published_r2_key) existingByPub.set(row.published_r2_key, row);
-        const tail = (row.r2_key_base || "").split("/").pop();
-        if (tail) {
-          const expected = row.content_type === "library" ? `${tail}.md` : `${tail}.json`;
-          const cat = CONTENT_TYPE_TO_CATEGORY[row.content_type] ?? row.content_type;
-          existingByCatAndFile.set(`content-files/${cat}/${expected}`, row);
+      // Optional folder scope: { prefix: "content-files/qbank/cardio/", limit: 20 }.
+      // The library outgrew whole-bucket sweeps — every full run re-lists all
+      // five categories from scratch, so adopting one exploded folder at a
+      // time is the only way to make progress without burning the invocation
+      // budget on listing. The frontend loops until `complete`.
+      let scope: string | null = null;
+      let scopeCat = "";
+      let maxFilesThisRun = 8;
+      try {
+        const raw: any = await request.json();
+        const parsed = parseBackfillScope(raw?.prefix);
+        if (parsed) {
+          scope = parsed.scope;
+          scopeCat = parsed.cat;
+        }
+        const lim = raw?.limit;
+        if (Number.isInteger(lim)) maxFilesThisRun = Math.min(40, Math.max(1, lim));
+      } catch (err: any) {
+        // Empty / non-JSON body: full-bucket run with defaults. A *validation*
+        // failure is a real 400 — its message matches below, while a
+        // body-read SyntaxError falls through to the defaults.
+        if (err instanceof Error && /^(Invalid prefix|Prefix must)/.test(err.message)) {
+          return json({ error: err.message }, 400, origin, log);
         }
       }
 
-      const categories = ["qbank", "flashcard", "osce", "library", "videos"];
+      // Exact-match registry only. A previous version ALSO matched on the bare
+      // tail filename (content-files/<cat>/<tail>.json), which collides the
+      // moment two folders hold the same filename — e.g. every chapter folder
+      // carrying pack.json: the second file "matched" the first object and
+      // had its published_r2_key rewritten onto the wrong record. Rows whose
+      // published key is missing are adopted fresh instead of guessed at; a
+      // rare duplicate is strictly better than silent record corruption.
+      const existingRows = await env.DB.prepare("SELECT id, r2_key_base, content_type, published_r2_key FROM content_objects").all<any>();
+      const existingByPub = new Map<string, any>();
+      for (const row of existingRows.results || []) {
+        if (row.published_r2_key) existingByPub.set(row.published_r2_key, row);
+      }
+
+      // R2 op budget: each adopted file costs a get, two puts, an image
+      // listing and one op per image. Stop cleanly with remaining:1 while
+      // headroom is left — a run that dies mid-loop on the subrequest cap
+      // returns a 500 with the DB half-written instead.
+      let ops = 0;
+      const OP_BUDGET = 800;
+      const overBudget = () => ops >= OP_BUDGET;
+
+      const walkPrefixes: { prefix: string; cat: string }[] = scope
+        ? [{ prefix: scope, cat: scopeCat }]
+        : ["qbank", "flashcard", "osce", "library", "videos"].map((cat) => ({ prefix: `content-files/${cat}/`, cat }));
       let backfilled = 0;
       let existing = 0;
+      let scanned = 0;
       let processed = 0;
       let stoppedEarly = false;
       const errors: string[] = [];
       const BATCH_SIZE = 25;
-      // Workers Free caps subrequests at 50 per invocation; a full backfill
-      // costs ~4 subrequests per file (get, 2 puts, image list), so a full run
-      // (~476 files) can never complete in one invocation. Bound each run to
-      // stay under the cap and let the caller re-invoke until complete — the
-      // published_r2_key check resumes.
-      const MAX_FILES_PER_RUN = 8;
+      const MAX_LIST_PAGES = 100;
 
-      for (const cat of categories) {
+      for (const { prefix, cat } of walkPrefixes) {
         const dbStatements: any[] = [];
-        const prefix = `content-files/${cat}/`;
         let cursor: string | undefined = undefined;
         let hitCap = false;
-        for (let page = 0; page < 20; page++) {
+        for (let page = 0; page < MAX_LIST_PAGES; page++) {
+          if (overBudget()) { hitCap = true; break; }
+          ops += 1;
           const listed: any = await env.CONTENT.list({ prefix, limit: 1000, cursor });
           const objects: any[] = listed.objects || [];
           for (const item of objects) {
@@ -6316,16 +6350,13 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
               continue;
             }
 
-            const already = existingByPub.get(key) || existingByCatAndFile.get(key);
-            if (already) {
-              if (already.published_r2_key !== key) {
-                dbStatements.push(env.DB.prepare("UPDATE content_objects SET published_r2_key = ?, status = 'published', updated_at = ? WHERE id = ?").bind(key, now(), already.id));
-              }
+            if (existingByPub.get(key)) {
               existing += 1;
               continue;
             }
+            scanned += 1;
 
-            if (processed >= MAX_FILES_PER_RUN) {
+            if (processed >= maxFilesThisRun || ops >= OP_BUDGET - 24) {
               hitCap = true;
               break;
             }
@@ -6335,6 +6366,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
               const fileSegment = rel;
               const tail = fileSegment.split("/").pop() ?? fileSegment;
               const idBase = tail.replace(/\.[^.]+$/, "");
+              ops += 1;
               const src = await env.CONTENT.get(key);
               if (!src) continue;
               const text = await src.text();
@@ -6370,25 +6402,40 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
                 if (typeof j.title === "string" && j.title.trim()) title = j.title.trim().slice(0, 200);
               } catch {}
 
+              ops += 2;
               await Promise.all([
                 r2Put(env, r2Draft(r2Base), text),
                 r2Put(env, r2Published(r2Base), text),
               ]);
 
+              // Copy the pack's sibling images/ so the adopted object is
+              // self-contained. Bounded per pack and failure-tolerant: one
+              // unreadable image must not fail the whole file.
               const dir = fileSegment.includes("/") ? fileSegment.slice(0, fileSegment.lastIndexOf("/") + 1) : "";
-              const imgPrefix = `content-files/${cat}/${dir}images/`;
-              const imgListed: any = await env.CONTENT.list({ prefix: imgPrefix, limit: 100 });
-              if (imgListed && imgListed.objects) {
-                for (const imgObj of imgListed.objects) {
-                  const imgRel = String(imgObj.key).slice(imgPrefix.length);
-                  if (!imgRel || imgRel.endsWith("/")) continue;
-                  const imgFile = await env.CONTENT.get(imgObj.key);
-                  if (!imgFile) continue;
-                  const imgBuf = await imgFile.arrayBuffer();
-                  await env.CONTENT.put(`${r2Base}/images/${imgRel}`, imgBuf, {
-                    httpMetadata: { contentType: guessImageContentType(imgRel) }
-                  });
+              const imgPrefix = `${prefix}${dir}images/`;
+              try {
+                ops += 1;
+                const imgListed: any = await env.CONTENT.list({ prefix: imgPrefix, limit: 50 });
+                if (imgListed && imgListed.objects) {
+                  for (const imgObj of imgListed.objects) {
+                    if (ops >= OP_BUDGET - 4) { hitCap = true; break; }
+                    const imgRel = String(imgObj.key).slice(imgPrefix.length);
+                    if (!imgRel || imgRel.endsWith("/")) continue;
+                    try {
+                      ops += 2;
+                      const imgFile = await env.CONTENT.get(imgObj.key);
+                      if (!imgFile) continue;
+                      const imgBuf = await imgFile.arrayBuffer();
+                      await env.CONTENT.put(`${r2Base}/images/${imgRel}`, imgBuf, {
+                        httpMetadata: { contentType: guessImageContentType(imgRel) }
+                      });
+                    } catch (imgErr: any) {
+                      if (errors.length < 50) errors.push(`${imgObj.key}: ${imgErr?.message ?? imgErr}`);
+                    }
+                  }
                 }
+              } catch (imgListErr: any) {
+                if (errors.length < 50) errors.push(`${imgPrefix}: ${imgListErr?.message ?? imgListErr}`);
               }
 
               dbStatements.push(
@@ -6397,21 +6444,21 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
               existingByPub.set(key, { id: objectId });
               backfilled += 1;
             } catch (err: any) {
-              errors.push(`${key}: ${err.message}`);
+              if (errors.length < 50) errors.push(`${key}: ${err.message}`);
             }
           }
           if (!listed.truncated) break;
           cursor = listed.cursor;
         }
 
-        // Commit this category's rows before moving on, so a mid-run failure
+        // Commit this prefix's rows before moving on, so a mid-run failure
         // leaves durable progress a retry resumes via published_r2_key.
         for (let i = 0; i < dbStatements.length; i += BATCH_SIZE) {
           const chunk = dbStatements.slice(i, i + BATCH_SIZE);
           try {
             await env.DB.batch(chunk);
           } catch (err: any) {
-            return json({ error: `DB write failed for ${cat}: ${err.message}`, backfilled, existing }, 500, origin, log);
+            return json({ error: `DB write failed for ${prefix}: ${err.message}`, backfilled, existing }, 500, origin, log);
           }
         }
         if (hitCap) {
@@ -6421,8 +6468,8 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       }
 
       const complete = !stoppedEarly;
-      await auditLog(env, session.user.id, "backfill_content", null, { backfilled, existing, errors: errors.length, complete }, log);
-      return json({ ok: true, backfilled, existing, total: backfilled + existing, errors, complete, remaining: stoppedEarly ? 1 : 0 }, 200, origin, log);
+      await auditLog(env, session.user.id, "backfill_content", null, { backfilled, existing, scanned, scope, errors: errors.length, complete }, log);
+      return json({ ok: true, backfilled, existing, scanned, total: backfilled + existing, errors, complete, remaining: stoppedEarly ? 1 : 0, scope }, 200, origin, log);
     }
     if (request.method === "POST" && path === "/v1/admin/content/gc-orphans") {
       if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);

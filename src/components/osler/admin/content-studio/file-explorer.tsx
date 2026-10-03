@@ -90,6 +90,8 @@ export interface ContextMenuActions {
   onConvert: (node: ContentTreeNode) => void;
   onPublish?: (node: ContentTreeNode) => void;
   onUnpublish?: (node: ContentTreeNode) => void;
+  /** Adopt unregistered files under one folder (folder context menu). */
+  onBackfillFolder?: (node: ContentTreeNode) => void;
 }
 
 // ── Component ───────────────────────────────────────────────────────────────

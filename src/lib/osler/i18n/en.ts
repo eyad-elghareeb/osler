@@ -3231,6 +3231,7 @@ export const en = {
     "admin.studio.backfilling": "Backfilling content…",
     "admin.studio.sweepingOrphans": "Sweeping orphans…",
     "admin.studio.backfillContent": "Backfill legacy content",
+    "admin.studio.backfillFolder": "Backfill this folder",
     "admin.studio.gcOrphans": "Sweep orphaned objects",
     "admin.studio.newContent": "New content",
     "admin.studio.moreActions": "More actions",

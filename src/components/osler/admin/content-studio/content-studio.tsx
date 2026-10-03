@@ -61,7 +61,7 @@ import {
   type ValidationState,
   type ViewMode,
   type R2Item,
-  type UploadProgress, isDraftsFolder } from "./types";
+  type UploadProgress, isDraftsFolder, stripKeyspace } from "./types";
 import { buildUnifiedTree, countLeaves } from "./unified-tree";
 import { CategoryRail } from "./category-rail";
 import { FileExplorer, type ContextMenuActions } from "./file-explorer";
@@ -728,6 +728,9 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
     onSelectAll: () => setSelectedIds(new Set(filteredItems.map((i) => i.id))),
     onConvert: actions.openConvertDialog,
     onPublish: actions.publish,
+    // Folder-scoped adoption goes through the same confirm dialog as the
+    // whole-bucket sweep; runBulkConfirm derives the prefix from the node.
+    onBackfillFolder: (node) => requestBulkConfirm("backfill")(node),
     // Unpublish removes content from every student hub, so it confirms
     // through the same dialog as the other irreversible bucket operations.
     // The BulkConfirmDialog already carries an unpublish variant; it was
@@ -742,7 +745,15 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
     // whole-bucket operations that have no per-node target.
     const nodes = bulkNodes.length ? bulkNodes : selectedNodes;
     const work = (async () => {
-      if (kind === "backfill") await actions.backfill();
+      if (kind === "backfill") {
+        // Folder entry point (context menu) carries its node in bulkNodes;
+        // the toolbar entry carries none and sweeps the whole bucket.
+        const folder = nodes.find(
+          (n) => n.kind === "folder" && n.r2Key?.startsWith("content-files/") && !isDraftsFolder(n),
+        );
+        const prefix = folder ? `content-files/${stripKeyspace(folder.r2Key)}/` : undefined;
+        await actions.backfill(prefix);
+      }
       else if (kind === "gcOrphans") await actions.gcOrphans();
       else if (kind === "discardStaged" && nodes.length) await actions.discardStaged(nodes);
       else if (kind === "unpublish" && nodes[0]) await actions.unpublish(nodes[0]);
@@ -1172,7 +1183,9 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
         targetName={
           bulkDanger === "unpublish" && (bulkNodes[0] ?? selectedNodes[0])
             ? (bulkNodes[0] ?? selectedNodes[0]).name
-            : undefined
+            : bulkDanger === "backfill" && bulkNodes[0]?.kind === "folder"
+              ? folderPathOf(bulkNodes[0])
+              : undefined
         }
         busy={bulkRunning || actions.publishingStaged}
         onCancel={() => { if (!bulkRunning) setBulkDanger(null); }}

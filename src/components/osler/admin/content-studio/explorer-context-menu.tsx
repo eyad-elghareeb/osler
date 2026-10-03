@@ -25,6 +25,7 @@ import {
   Repeat2,
   CloudUpload,
   FolderInput,
+  DatabaseBackup,
   Link,
   Search,
   CheckSquare,
@@ -289,6 +290,14 @@ export function ExplorerContextMenu({ node, canManage, actions }: ExplorerContex
         {!isDrafts && node.r2Key && actions.onMove && (
           <ContextMenuItem onClick={() => actions.onMove?.(node)}>
             <FolderInput className="size-3.5 me-2 text-primary" /> {t("admin.studio.context.move")}
+          </ContextMenuItem>
+        )}
+        {/* Adopt unregistered files under this folder only — the scoped
+            alternative to the whole-bucket toolbar sweep. Drafts are
+            synthetic (no R2 path) and managed objects need no adoption. */}
+        {!isDrafts && node.r2Key?.startsWith("content-files/") && actions.onBackfillFolder && (
+          <ContextMenuItem onClick={() => actions.onBackfillFolder?.(node)}>
+            <DatabaseBackup className="size-3.5 me-2" /> {t("admin.studio.backfillFolder")}
           </ContextMenuItem>
         )}
         {/* Copy folder path */}

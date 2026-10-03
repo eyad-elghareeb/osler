@@ -179,7 +179,7 @@ export interface ContentActions {
   /** Whether an adopt() call is in flight. */
   adopting: boolean;
   /** Batch backfill raw files in content-files/ to managed content_objects. */
-  backfill: () => Promise<void>;
+  backfill: (prefix?: string) => Promise<void>;
   /** Whether a backfill is in flight. */
   backfilling: boolean;
   /** Sweep orphaned managed R2 objects (failed-backfill debris). */
@@ -281,7 +281,17 @@ export function useContentActions({
   }, [capabilities.manageUsers, invalidateLocalCaches]);
 
   // ── Backfill ──────────────────────────────────────────────────────────
-  async function backfill() {
+  /**
+   * Adopt unregistered raw files into managed content_objects.
+   *
+   * Pass a folder's full R2 prefix to backfill just that subtree (the
+   * folder context-menu entry); omit it for the legacy whole-bucket sweep.
+   * Each worker run is bounded, so this loops until `complete` — with a
+   * higher guard than the original 20×8, which stalled out once the library
+   * grew past ~160 unadopted files. Every run is retried, so a transient
+   * 5xx mid-sweep resumes instead of failing the whole operation.
+   */
+  async function backfill(prefix?: string) {
     if (!capabilities.manageUsers) return;
     setBackfilling(true);
     try {
@@ -289,26 +299,31 @@ export function useContentActions({
       let existing = 0;
       let truncated = false;
       let guard = 0;
-      while (guard++ < 20) {
-        const res = await adminApi.backfillContent();
+      const scoped = !!prefix;
+      while (guard++ < 150) {
+        const res = await callWithRetry(() =>
+          adminApi.backfillContent(prefix ? { prefix, limit: 20 } : {}),
+        );
         backfilled += res.backfilled;
         existing += res.existing;
         if (res.complete) break;
-        if (res.backfilled === 0 && res.existing === 0) break;
+        if (res.backfilled === 0 && res.existing === 0 && (res.scanned ?? 0) === 0) break;
         // Guard exhaustion with work still remaining is a truncated run, not
         // a clean success — the next pass resumes where this one stopped.
-        if (guard >= 20 && (res.remaining ?? 0) > 0) truncated = true;
-        await new Promise((r) => setTimeout(r, 500));
+        if (guard >= 150 && (res.remaining ?? 0) > 0) truncated = true;
+        await new Promise((r) => setTimeout(r, 300));
       }
       haptic(truncated ? "warning" : "success");
       toast({
         title: truncated
           ? t("admin.toast.backfillTruncated")
           : t("admin.toast.backfillSuccess"),
-        description: t("admin.toast.backfillSuccessDesc", {
-          backfilled: String(backfilled),
-          existing: String(existing),
-        }),
+        description:
+          (scoped ? `${prefix} — ` : "") +
+          t("admin.toast.backfillSuccessDesc", {
+            backfilled: String(backfilled),
+            existing: String(existing),
+          }),
         variant: truncated ? "destructive" : "default",
       });
       autoRebuildForCategory("all");
