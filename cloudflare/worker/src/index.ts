@@ -6533,7 +6533,17 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
     }
     if (request.method === "POST" && path === "/v1/admin/content/validate") {
       if (!isAdminOrContent(session)) return json({ error: "Forbidden" }, 403, origin, log);
-      const body = await readJson(request);
+      // Same large-body budget as create: validating a multi-MB pack must not
+      // 500 on the 1MB readJson cap.
+      let body: any;
+      try {
+        body = await readJsonLarge(request);
+      } catch (err: any) {
+        if (err instanceof Error && /too large/i.test(err.message)) {
+          return json({ errors: ["Request body exceeds the 30MB limit"] }, 200, origin, log);
+        }
+        return json({ errors: ["Invalid JSON body"] }, 200, origin, log);
+      }
       const ct = typeof body.contentType === "string" ? body.contentType : "";
       if (!["quiz","bank","flashcard","written","mixed","osce","library","video"].includes(ct)) return json({ error: "Invalid content type" }, 400, origin, log);
       // Library articles are markdown/html/pdf, not JSON — validating them
@@ -6569,7 +6579,19 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
     }
     if (request.method === "POST" && path === "/v1/admin/content") {
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
-      const body = await readJson(request);
+      // Converted packs post their whole body inline — a 228-question bank is
+      // megabytes, far past readJson's 1MB cap. That threw an uncaught "too
+      // large" that surfaced as a bare 500 ("Conversion failed: Internal
+      // server error"). Read large and answer 413 when truly over budget.
+      let body: any;
+      try {
+        body = await readJsonLarge(request);
+      } catch (err: any) {
+        if (err instanceof Error && /too large/i.test(err.message)) {
+          return json({ error: "Request body exceeds the 30MB limit" }, 413, origin, log);
+        }
+        return json({ error: "Invalid JSON body" }, 400, origin, log);
+      }
       if (!body.contentType || !["quiz","bank","flashcard","written","mixed","osce","library","video"].includes(body.contentType)) return json({ error: "Invalid content type" }, 400, origin, log);
       const objectId = id();
       const r2Base = "content/" + body.contentType + "/" + objectId;
@@ -6893,7 +6915,11 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
         if (!isAdmin(session) && obj.created_by !== session.user.id) return json({ error: "Forbidden" }, 403, origin, log);
         const body = await request.text();
-        if (!body || body.length > 1_000_000) return json({ error: "Invalid body" }, 400, origin, log);
+        // Draft saves carry the whole pack inline — same 30MB budget as
+        // create/validate, with a message that says what actually happened
+        // (the old 1MB cap reported "Invalid body" for a perfectly valid one).
+        if (!body) return json({ error: "Draft body is empty" }, 400, origin, log);
+        if (body.length > 30_000_000) return json({ error: "Draft body exceeds the 30MB limit" }, 413, origin, log);
         await r2Put(env, r2Draft(obj.r2_key_base), body);
         let newTitle: string | null = null;
         try { const j = JSON.parse(body); if (typeof j.title === "string") newTitle = j.title.trim().slice(0, 200); } catch {}
