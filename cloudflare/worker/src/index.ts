@@ -37,6 +37,7 @@
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 import { SYNC_KINDS, RETIRED_SYNC_KINDS, mergeKind, gzipString, gunzipBytes, gunzipBytesBounded, base64ToBytes, MAX_DOCUMENT_BYTES, MAX_STORED_PAYLOAD_BYTES } from "./sync-docs";
+import { validateContent } from "./content-validation";
 import { SEGMENTED_KINDS, splitSegmentKind, baseKindOfRow, packKindSegments, projectUserStorageBytes, unchangedSegmentKinds } from "./sync-orchestrator";
 import { sendEmail, passwordResetEmail, verifyEmail, emailProviderReady, emailProviderName, testEmail } from "./email";
 import { handleMcpRequest, listApiTokens, mintApiToken, revokeApiToken } from "./mcp";
@@ -2897,176 +2898,10 @@ async function updateManifestIncremental(env: Env, category: string, touchedPath
   return updatedManifest;
 }
 
-/* Content validators */
-function validateEmqSets(emqs: any, path: string, errors: string[], vid: (v: any) => boolean): void {
-  if (!Array.isArray(emqs)) {
-    errors.push(`${path}: \`emqs\` must be an array when present`);
-    return;
-  }
-  emqs.forEach((s: any, i: number) => {
-    const p = `${path}[${i}]`;
-    if (!vid(s?.id)) errors.push(`${p}: id required`);
-    if (typeof s?.theme !== "string" || !s.theme.trim()) errors.push(`${p}: theme required`);
-    if (!Array.isArray(s?.options) || s.options.length < 4) {
-      errors.push(`${p}: at least 4 options required`);
-    } else {
-      const seen = new Set<string>();
-      s.options.forEach((o: any, oi: number) => {
-        if (typeof o !== "string" || !o.trim()) {
-          errors.push(`${p}.options[${oi}]: option text required`);
-        } else {
-          const key = o.trim().toLowerCase();
-          if (seen.has(key)) errors.push(`${p}.options[${oi}]: duplicate option`);
-          seen.add(key);
-        }
-      });
-    }
-    if (!Array.isArray(s?.stems) || s.stems.length < 2) {
-      errors.push(`${p}: at least 2 stems required`);
-    } else {
-      const stemIds = new Set<string>();
-      s.stems.forEach((st: any, j: number) => {
-        const q = `${p}.stems[${j}]`;
-        if (!vid(st?.id)) errors.push(`${q}: id required`);
-        else {
-          if (stemIds.has(st.id)) errors.push(`${q}: duplicate stem id`);
-          stemIds.add(st.id);
-        }
-        if (typeof st?.question !== "string" || !st.question.trim()) errors.push(`${q}: question text required`);
-        if (typeof st?.correct !== "number" || st.correct < 0 || st.correct >= (s.options?.length ?? 0)) errors.push(`${q}: correct index out of bounds`);
-      });
-    }
-  });
-}
+/* Content validators live in ./content-validation.ts — a pure module with no
+ * worker imports, so unit tests exercise the real implementation directly. */
 
-/** Validate one flat MCQ list (quiz `questions`, bank flat `questions`). */
-function validateMcqList(qs: any, path: string, errors: string[], vid: (v: any) => boolean): void {
-  qs.forEach((q: any, i: number) => {
-    const p = `${path}[${i}]`;
-    if (!vid(q.id)) errors.push(`${p}: id required`);
-    if (typeof q.question !== "string" || !q.question.trim()) errors.push(`${p}: question text required`);
-    if (!Array.isArray(q.options) || q.options.length < 2) errors.push(`${p}: at least 2 options required`);
-    if (typeof q.correct !== "number" || q.correct < 0 || q.correct >= (q.options?.length ?? 0)) errors.push(`${p}: correct index out of bounds`);
-  });
-}
-
-function validateContent(contentType: string, parsed: any): string[] {
-  const errors: string[] = [];
-  if (!parsed || typeof parsed !== "object") return ["Content must be a JSON object"];
-  const vid = (v: any) => typeof v === "string" && v.trim().length > 0;
-  if (contentType === "quiz") {
-    const qs = Array.isArray(parsed.questions) ? parsed.questions : [];
-    const emqs = Array.isArray(parsed.emqs) ? parsed.emqs : [];
-    if (qs.length === 0 && emqs.length === 0) return ["quiz: at least one of `questions` or `emqs` is required"];
-    validateMcqList(qs, "questions", errors, vid);
-    if (parsed.emqs !== undefined) validateEmqSets(parsed.emqs, "emqs", errors, vid);
-  } else if (contentType === "bank") {
-    const ps = Array.isArray(parsed.passages) ? parsed.passages : [];
-    const qs = Array.isArray(parsed.questions) ? parsed.questions : [];
-    const emqs = Array.isArray(parsed.emqs) ? parsed.emqs : [];
-    if (ps.length === 0 && qs.length === 0 && emqs.length === 0) {
-      return ["bank: at least one of `passages`, `questions`, or `emqs` is required"];
-    }
-    ps.forEach((p: any, i: number) => {
-      const prefix = `passages[${i}]`;
-      if (!vid(p.id)) errors.push(`${prefix}: id required`);
-      if (typeof p.content !== "string" || !p.content.trim()) errors.push(`${prefix}: content required`);
-      if (!Array.isArray(p.questions)) errors.push(`${prefix}: questions array required`);
-    });
-    validateMcqList(qs, "questions", errors, vid);
-    if (parsed.emqs !== undefined) validateEmqSets(parsed.emqs, "emqs", errors, vid);
-  } else if (contentType === "written") {
-    const ps = parsed.prompts;
-    if (!Array.isArray(ps)) return ["written: `prompts` array required"];
-    ps.forEach((p: any, i: number) => {
-      const prefix = `prompts[${i}]`;
-      if (!vid(p.id)) errors.push(`${prefix}: id required`);
-      if (typeof p.prompt !== "string" || !p.prompt.trim()) errors.push(`${prefix}: prompt required`);
-      if (!Array.isArray(p.rubric)) errors.push(`${prefix}: rubric array required`);
-    });
-  } else if (contentType === "mixed") {
-    const qs = Array.isArray(parsed.questions) ? parsed.questions : [];
-    const ps = Array.isArray(parsed.passages) ? parsed.passages : [];
-    const es = Array.isArray(parsed.emqs) ? parsed.emqs : [];
-    const ws = Array.isArray(parsed.prompts) ? parsed.prompts : [];
-    if (qs.length === 0 && ps.length === 0 && es.length === 0 && ws.length === 0) {
-      return ["mixed: at least one of `questions`, `passages`, `emqs`, or `prompts` is required"];
-    }
-    const hasMcq = qs.length > 0 || ps.length > 0 || es.length > 0;
-    if (!hasMcq || ws.length === 0) {
-      errors.push("mixed: needs both MCQ content (`questions`, `passages`, and/or `emqs`) and written `prompts`");
-    }
-    qs.forEach((q: any, i: number) => {
-      const p = `questions[${i}]`;
-      if (!vid(q.id)) errors.push(`${p}: id required`);
-    });
-    if (parsed.emqs !== undefined) validateEmqSets(parsed.emqs, "emqs", errors, vid);
-    ws.forEach((p: any, i: number) => {
-      const prefix = `prompts[${i}]`;
-      if (!vid(p.id)) errors.push(`${prefix}: id required`);
-      if (typeof p.prompt !== "string" || !p.prompt.trim()) errors.push(`${prefix}: prompt required`);
-    });
-    if (parsed.chapters !== undefined && !Array.isArray(parsed.chapters)) {
-      errors.push("mixed: `chapters` must be an array when present");
-    }
-  } else if (contentType === "flashcard") {
-    const cs = parsed.cards;
-    if (!Array.isArray(cs)) return ["flashcard: `cards` array required"];
-    cs.forEach((c: any, i: number) => {
-      const prefix = `cards[${i}]`;
-      if (!vid(c.id)) errors.push(`${prefix}: id required`);
-      const t = c.type || "basic";
-      if (t === "cloze") {
-        if (typeof c.text !== "string" || !c.text.trim()) errors.push(`${prefix}: cloze card requires text`);
-      } else {
-        if (typeof c.front !== "string" || !c.front.trim()) errors.push(`${prefix}: front required`);
-        if (typeof c.back !== "string" || !c.back.trim()) errors.push(`${prefix}: back required`);
-      }
-    });
-  } else if (contentType === "osce") {
-    const ss = parsed.stations;
-    if (!Array.isArray(ss)) return ["osce: `stations` array required"];
-    ss.forEach((s: any, i: number) => {
-      const p = `stations[${i}]`;
-      if (!vid(s.id)) errors.push(`${p}: id required`);
-      if (typeof s.title !== "string" || !s.title.trim()) errors.push(`${p}: title required`);
-      if (typeof s.task !== "string" || !s.task.trim()) errors.push(`${p}: task required`);
-      if (typeof s.time !== "number" || s.time <= 0) errors.push(`${p}: time (minutes) required`);
-      if (!s.patient || typeof s.patient !== "object") errors.push(`${p}: patient object required`);
-      if (!s.hiddenProfile || typeof s.hiddenProfile !== "object") errors.push(`${p}: hiddenProfile object required`);
-      if (!s.rubric || typeof s.rubric !== "object") errors.push(`${p}: rubric object required`);
-      if (s.type && s.type !== "history" && s.type !== "data-interp") errors.push(`${p}: type must be "history" or "data-interp"`);
-      if (s.type === "data-interp" && (!s.dataPresented || typeof s.dataPresented !== "object")) errors.push(`${p}: data-interp stations require a dataPresented object`);
-    });
-  } else if (contentType === "video") {
-    const vs = parsed.videos;
-    if (!Array.isArray(vs)) return ["video: `videos` array required"];
-    vs.forEach((v: any, i: number) => {
-      const p = `videos[${i}]`;
-      if (!vid(v.id)) errors.push(`${p}: id required`);
-      if (typeof v.title !== "string" || !v.title.trim()) errors.push(`${p}: title required`);
-      if (!v.source || typeof v.source !== "object") errors.push(`${p}: source object required`);
-      if (v.source.type === "youtube") {
-        if (typeof v.source.id !== "string" || v.source.id.length < 8 || v.source.id.length > 32) errors.push(`${p}: youtube source.id (8-32 chars) required`);
-      } else if (v.source.type === "mp4" || v.source.type === "hls") {
-        if (typeof v.source.url !== "string" || !v.source.url.startsWith("http")) errors.push(`${p}: ${v.source.type}.url required`);
-      } else if (v.source.type === "r2") {
-        // R2-hosted pack media: a path relative to the video's own pack
-        // folder (e.g. `media/lecture.mp4`), resolved at runtime against
-        // the instance's content base URL so packs stay portable.
-        const key = v.source.key;
-        if (typeof key !== "string" || !key.trim() || key.includes("..") || key.startsWith("/") || key.includes("\\")) {
-          errors.push(`${p}: r2.key must be a relative media path (e.g. media/lecture.mp4)`);
-        } else if (!/\.(mp4|webm|m4v|mov|m3u8)$/i.test(key.trim())) {
-          errors.push(`${p}: r2.key must end in .mp4/.webm/.m4v/.mov/.m3u8`);
-        }
-      } else {
-        errors.push(`${p}: source.type must be youtube|mp4|hls|r2`);
-      }
-    });
-  } else if (contentType === "library") {}
-  return errors;
-}
+/* validateContent is imported from ./content-validation.ts — see above. */
 /* ── Search handler (M8) ── */
 async function handleSearch(request: Request, env: Env, session: Session, log: Logger): Promise<Response> {
   const q = (new URL(request.url).searchParams.get("q") || "").trim();

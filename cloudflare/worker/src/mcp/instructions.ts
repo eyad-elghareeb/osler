@@ -115,6 +115,12 @@ Your API token has one of two privilege levels:
           "question": "A 58-year-old hypertensive man with sudden tearing chest pain radiating to the back…",
           "correct": 0,
           "explanation": "Tearing pain with inter-arm BP differential is classic for aortic dissection."
+        },
+        {
+          "id": "emq-chest-pain-01-s2",
+          "question": "A 45-year-old man with crushing retrosternal pain and ST elevation in II, III, aVF…",
+          "correct": 1,
+          "explanation": "Inferior ST elevation with crushing pain is an acute STEMI until proven otherwise."
         }
       ]
     }

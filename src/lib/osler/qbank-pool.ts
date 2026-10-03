@@ -461,7 +461,8 @@ export function contentToQuestions(
     for (const p of quiz.prompts ?? []) {
       addWrittenPrompt(p);
     }
-  } else if (content.type === "bank") {    const bank = content as BankContent;
+  } else if (content.type === "bank") {
+    const bank = content as BankContent;
     for (const passage of bank.passages ?? []) {
       for (const question of passage.questions) addMcqQuestion(question, passage);
     }

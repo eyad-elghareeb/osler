@@ -134,6 +134,11 @@ function emqStemsOf(parsed: any): any[] {
   );
 }
 
+/** Scored EMQ stems — the per-stem count summaries and itemCounts use. */
+function emqStemCount(parsed: any): number {
+  return emqSetsOf(parsed).reduce((n: number, s: any) => n + (Array.isArray(s?.stems) ? s.stems.length : 0), 0);
+}
+
 function convertFromQuiz(to: ContentType, parsed: any): ConvertResult {
   if (to === "bank") {
     const questions = Array.isArray(parsed?.questions) ? parsed.questions : [];
@@ -144,7 +149,7 @@ function convertFromQuiz(to: ContentType, parsed: any): ConvertResult {
       contentType: "bank",
       body: JSON.stringify(out, null, 2),
       summary: `Wrapped ${questions.length} question(s) into one passage-bank${emqs.length > 0 ? `, kept ${emqs.length} EMQ set(s)` : ""}.`,
-      itemCount: questions.length,
+      itemCount: questions.length + emqStemCount(parsed),
     };
   }
   if (to === "flashcard") {
@@ -210,7 +215,7 @@ function convertFromBank(to: ContentType, parsed: any): ConvertResult {
       contentType: "quiz",
       body: JSON.stringify(out, null, 2),
       summary: `Flattened ${passages.length} passage(s) into ${allQuestions.length} question(s)${emqs.length > 0 ? `, kept ${emqs.length} EMQ set(s)` : ""}.`,
-      itemCount: allQuestions.length,
+      itemCount: allQuestions.length + emqStemCount(parsed),
     };
   }
   if (to === "flashcard") {
@@ -386,6 +391,7 @@ function convertFromMixed(to: ContentType, parsed: any): ConvertResult {
   const prompts = Array.isArray(parsed?.prompts) ? parsed.prompts : [];
   const chapters = Array.isArray(parsed?.chapters) ? parsed.chapters : undefined;
   const flatMcq = [...questions, ...passages.flatMap((p: any) => Array.isArray(p.questions) ? p.questions : [])];
+  const droppedMcq = flatMcq.length + emqStemCount(parsed);
 
   if (to === "quiz") {
     const out: any = { questions: flatMcq };
@@ -395,7 +401,7 @@ function convertFromMixed(to: ContentType, parsed: any): ConvertResult {
       contentType: "quiz",
       body: JSON.stringify(out, null, 2),
       summary: `Kept ${flatMcq.length} MCQ question(s)${emqs.length > 0 ? ` + ${emqs.length} EMQ set(s)` : ""}; dropped ${prompts.length} written prompt(s).`,
-      itemCount: flatMcq.length,
+      itemCount: droppedMcq,
     };
   }
   if (to === "bank") {
@@ -408,7 +414,7 @@ function convertFromMixed(to: ContentType, parsed: any): ConvertResult {
       contentType: "bank",
       body: JSON.stringify(out, null, 2),
       summary: `Kept ${passages.length > 0 ? passages.length : 1} passage(s)${emqs.length > 0 ? ` + ${emqs.length} EMQ set(s)` : ""}; dropped ${prompts.length} written prompt(s).`,
-      itemCount: flatMcq.length,
+      itemCount: droppedMcq,
     };
   }
   if (to === "written") {
@@ -417,7 +423,7 @@ function convertFromMixed(to: ContentType, parsed: any): ConvertResult {
     return {
       contentType: "written",
       body: JSON.stringify(out, null, 2),
-      summary: `Kept ${prompts.length} prompt(s); dropped ${flatMcq.length} MCQ question(s).`,
+      summary: `Kept ${prompts.length} prompt(s); dropped ${droppedMcq} MCQ question(s).`,
       itemCount: prompts.length,
     };
   }
@@ -435,7 +441,7 @@ function convertFromMixed(to: ContentType, parsed: any): ConvertResult {
       contentType: "library",
       body: `# Converted Mixed Pack\n\n${mcqMd}${emqMd ? `\n${emqMd}` : ""}\n${promptMd}`,
       summary: `Rendered ${flatMcq.length} MCQ question(s)${emqMd ? " + EMQ stems" : ""} + ${prompts.length} prompt(s) as a markdown study sheet.`,
-      itemCount: flatMcq.length + prompts.length,
+      itemCount: droppedMcq + prompts.length,
     };
   }
   throw new Error(`Unsupported conversion: mixed → ${to}`);

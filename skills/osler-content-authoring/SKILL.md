@@ -67,6 +67,12 @@ This skill provides complete schemas, authoring patterns, MCP tool workflows, sa
           "question": "A 58-year-old hypertensive man with sudden tearing chest pain radiating to the back…",
           "correct": 0,
           "explanation": "Tearing pain with inter-arm BP differential is classic for aortic dissection."
+        },
+        {
+          "id": "emq-chest-pain-01-s2",
+          "question": "A 45-year-old man with crushing retrosternal pain and ST elevation in II, III, aVF…",
+          "correct": 1,
+          "explanation": "Inferior ST elevation with crushing pain is an acute STEMI until proven otherwise."
         }
       ]
     }
@@ -110,7 +116,7 @@ This skill provides complete schemas, authoring patterns, MCP tool workflows, sa
   ]
 }
 ```
-- Banks may also carry flat top-level `questions` (no passage), EMQ `emqs` sets (§3.2b), and/or `prompts` (written cross-questions), plus an optional top-level `chapters` array — see §Mixed Packs. A pack with both MCQ and written content is typed `mixed` (auto-detected). A bank pack needs at least one of `passages`, `questions`, or `emqs`.
+- Banks may also carry flat top-level `questions` (no passage), EMQ `emqs` sets (see EMQ sets above), and/or `prompts` (written cross-questions), plus an optional top-level `chapters` array — see §Mixed Packs. A pack with both MCQ and written content is typed `mixed` (auto-detected). A bank pack needs at least one of `passages`, `questions`, or `emqs`.
 
 ---
 

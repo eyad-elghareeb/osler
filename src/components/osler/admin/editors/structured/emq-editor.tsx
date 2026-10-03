@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { CheckCircle2, ChevronDown, ChevronUp, ImagePlus, ListPlus, Plus, Trash2 } from "lucide-react";
+import { CheckCircle2, ChevronDown, ChevronUp, ImagePlus, Plus, Trash2 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
 import { AnimatedDisclosure } from "@/components/osler/ui-primitives";
@@ -131,7 +131,14 @@ export function EmqsEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, foc
                 </Field>
                 <EmqOptionsEditor
                   options={Array.isArray(s.options) ? s.options : []}
-                  onChange={(options) => patchSet(i, { options })}
+                  onChange={(options, remap) =>
+                    patchSet(i, {
+                      options,
+                      stems: (Array.isArray(s.stems) ? s.stems : []).map((st: any) =>
+                        typeof st?.correct === "number" ? { ...st, correct: remap(st.correct) } : st,
+                      ),
+                    })
+                  }
                   readOnly={readOnly}
                 />
                 <Field label={t("admin.structured.emqStems")}>
@@ -203,24 +210,37 @@ function EmqOptionsEditor({
   readOnly,
 }: {
   options: string[];
-  onChange: (next: string[]) => void;
+  /**
+   * Reports the new option list plus an index remap for stem `correct`
+   * pointers: deleting or reordering options renumbers the letters, so
+   * every stem's answer must follow (mirrors ChoicesEditor's correct
+   * adjustment on delete a single question performs).
+   */
+  onChange: (next: string[], remap: (oldIdx: number) => number) => void;
   readOnly?: boolean;
 }) {
   const { t } = useI18n();
+  const identity = (c: number) => c;
 
   function addOption() {
-    onChange([...options, ""]);
+    onChange([...options, ""], identity);
   }
   function patchOption(i: number, v: string) {
-    onChange(options.map((o, idx) => (idx === i ? v : o)));
+    onChange(options.map((o, idx) => (idx === i ? v : o)), identity);
   }
   function removeOption(i: number) {
-    onChange(options.filter((_, idx) => idx !== i));
+    onChange(
+      options.filter((_, idx) => idx !== i),
+      (c) => (c === i ? 0 : c > i ? c - 1 : c),
+    );
   }
   function moveOption(i: number, delta: number) {
     const j = i + delta;
     if (j < 0 || j >= options.length) return;
-    onChange(arrayMove(options, i, j));
+    onChange(
+      arrayMove(options, i, j),
+      (c) => (c === i ? j : c === j ? i : c),
+    );
   }
 
   return (
@@ -240,10 +260,10 @@ function EmqOptionsEditor({
             />
             {!readOnly && (
               <>
-                <Button size="iconSm" variant="ghost" onClick={() => moveOption(i, -1)} disabled={i === 0} aria-label="Move up">
+                <Button size="iconSm" variant="ghost" onClick={() => moveOption(i, -1)} disabled={i === 0} aria-label={t("admin.structured.moveUp")}>
                   <ChevronUp className="size-3.5" />
                 </Button>
-                <Button size="iconSm" variant="ghost" onClick={() => moveOption(i, 1)} disabled={i === options.length - 1} aria-label="Move down">
+                <Button size="iconSm" variant="ghost" onClick={() => moveOption(i, 1)} disabled={i === options.length - 1} aria-label={t("admin.structured.moveDown")}>
                   <ChevronDown className="size-3.5" />
                 </Button>
                 <Button
@@ -366,7 +386,7 @@ function EmqStemsEditor({
                 <Field label={t("admin.content.editor.stem")} hint="Markdown supported">
                   <MilkdownEditor
                     value={st.question ?? st.stem ?? ""}
-                    onChange={(v) => patchStem(i, { question: v, stem: v })}
+                    onChange={(v) => patchStem(i, { question: v })}
                     readOnly={readOnly}
                     r2KeyBase={r2KeyBase}
                     rawR2Key={rawR2Key}
@@ -482,9 +502,4 @@ function EmqStemsEditor({
       </div>
     </CollapseContext.Provider>
   );
-}
-
-/** Section icon affordance for the EMQ block header. */
-export function EmqSectionIcon() {
-  return <ListPlus className="size-4" />;
 }
