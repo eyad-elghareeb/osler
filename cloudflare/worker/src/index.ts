@@ -2258,11 +2258,13 @@ async function inferTypeFromContent(env: Env, category: string, folderPath: stri
       if (!obj) continue;
       const data = JSON.parse(await obj.text()) as Record<string, any>;
       const hasMcq = (Array.isArray(data.questions) && data.questions.length > 0) ||
-        (Array.isArray(data.passages) && data.passages.length > 0);
+        (Array.isArray(data.passages) && data.passages.length > 0) ||
+        (Array.isArray(data.emqs) && data.emqs.length > 0);
       const hasWritten = Array.isArray(data.prompts) && data.prompts.length > 0;
       if (hasMcq && hasWritten) return "mixed";
       if (Array.isArray(data.questions) && data.questions.length) return "quiz";
       if (Array.isArray(data.passages) && data.passages.length) return "bank";
+      if (Array.isArray(data.emqs) && data.emqs.length) return "quiz";
       if (Array.isArray(data.prompts) && data.prompts.length) return "written";
       if (Array.isArray(data.cards) && data.cards.length) return "flashcard";
       if (Array.isArray(data.stations) && data.stations.length) return "osce";
@@ -2306,6 +2308,25 @@ async function manifestMetadataForFiles(env: Env, category: string, folderPath: 
         questionCount += key === "passages"
           ? entries.reduce((count: number, passage: any) => count + (Array.isArray(passage?.questions) ? passage.questions.length : 1), 0)
           : entries.length;
+        // EMQ sets are not in FILE_TYPE_KEYS (they ship inside questions.json
+        // alongside `questions`), so count their stems explicitly: one point
+        // per stem, mirroring scripts/generate-content-manifests.js.
+        if (key === "questions" && Array.isArray((data as any).emqs)) {
+          const sets = (data as any).emqs as any[];
+          itemCount += sets.length;
+          questionCount += sets.reduce((n: number, s: any) => n + (Array.isArray(s?.stems) ? s.stems.length : 0), 0);
+          for (const set of sets) {
+            if (!set || typeof set !== "object") continue;
+            for (const tag of Array.isArray(set.tags) ? set.tags : []) {
+              if (typeof tag === "string" && tag.trim()) tags.add(tag.trim());
+            }
+            for (const stem of Array.isArray(set.stems) ? set.stems : []) {
+              for (const tag of Array.isArray(stem?.tags) ? stem.tags : []) {
+                if (typeof tag === "string" && tag.trim()) tags.add(tag.trim());
+              }
+            }
+          }
+        }
         for (const entry of entries) {
           if (!Array.isArray(entry?.tags)) continue;
           for (const tag of entry.tags) if (typeof tag === "string" && tag.trim()) tags.add(tag.trim());
@@ -2877,29 +2898,83 @@ async function updateManifestIncremental(env: Env, category: string, touchedPath
 }
 
 /* Content validators */
+function validateEmqSets(emqs: any, path: string, errors: string[], vid: (v: any) => boolean): void {
+  if (!Array.isArray(emqs)) {
+    errors.push(`${path}: \`emqs\` must be an array when present`);
+    return;
+  }
+  emqs.forEach((s: any, i: number) => {
+    const p = `${path}[${i}]`;
+    if (!vid(s?.id)) errors.push(`${p}: id required`);
+    if (typeof s?.theme !== "string" || !s.theme.trim()) errors.push(`${p}: theme required`);
+    if (!Array.isArray(s?.options) || s.options.length < 4) {
+      errors.push(`${p}: at least 4 options required`);
+    } else {
+      const seen = new Set<string>();
+      s.options.forEach((o: any, oi: number) => {
+        if (typeof o !== "string" || !o.trim()) {
+          errors.push(`${p}.options[${oi}]: option text required`);
+        } else {
+          const key = o.trim().toLowerCase();
+          if (seen.has(key)) errors.push(`${p}.options[${oi}]: duplicate option`);
+          seen.add(key);
+        }
+      });
+    }
+    if (!Array.isArray(s?.stems) || s.stems.length < 2) {
+      errors.push(`${p}: at least 2 stems required`);
+    } else {
+      const stemIds = new Set<string>();
+      s.stems.forEach((st: any, j: number) => {
+        const q = `${p}.stems[${j}]`;
+        if (!vid(st?.id)) errors.push(`${q}: id required`);
+        else {
+          if (stemIds.has(st.id)) errors.push(`${q}: duplicate stem id`);
+          stemIds.add(st.id);
+        }
+        if (typeof st?.question !== "string" || !st.question.trim()) errors.push(`${q}: question text required`);
+        if (typeof st?.correct !== "number" || st.correct < 0 || st.correct >= (s.options?.length ?? 0)) errors.push(`${q}: correct index out of bounds`);
+      });
+    }
+  });
+}
+
+/** Validate one flat MCQ list (quiz `questions`, bank flat `questions`). */
+function validateMcqList(qs: any, path: string, errors: string[], vid: (v: any) => boolean): void {
+  qs.forEach((q: any, i: number) => {
+    const p = `${path}[${i}]`;
+    if (!vid(q.id)) errors.push(`${p}: id required`);
+    if (typeof q.question !== "string" || !q.question.trim()) errors.push(`${p}: question text required`);
+    if (!Array.isArray(q.options) || q.options.length < 2) errors.push(`${p}: at least 2 options required`);
+    if (typeof q.correct !== "number" || q.correct < 0 || q.correct >= (q.options?.length ?? 0)) errors.push(`${p}: correct index out of bounds`);
+  });
+}
+
 function validateContent(contentType: string, parsed: any): string[] {
   const errors: string[] = [];
   if (!parsed || typeof parsed !== "object") return ["Content must be a JSON object"];
   const vid = (v: any) => typeof v === "string" && v.trim().length > 0;
   if (contentType === "quiz") {
-    const qs = parsed.questions;
-    if (!Array.isArray(qs)) return ["quiz: `questions` array required"];
-    qs.forEach((q: any, i: number) => {
-      const p = `questions[${i}]`;
-      if (!vid(q.id)) errors.push(`${p}: id required`);
-      if (typeof q.question !== "string" || !q.question.trim()) errors.push(`${p}: question text required`);
-      if (!Array.isArray(q.options) || q.options.length < 2) errors.push(`${p}: at least 2 options required`);
-      if (typeof q.correct !== "number" || q.correct < 0 || q.correct >= (q.options?.length ?? 0)) errors.push(`${p}: correct index out of bounds`);
-    });
+    const qs = Array.isArray(parsed.questions) ? parsed.questions : [];
+    const emqs = Array.isArray(parsed.emqs) ? parsed.emqs : [];
+    if (qs.length === 0 && emqs.length === 0) return ["quiz: at least one of `questions` or `emqs` is required"];
+    validateMcqList(qs, "questions", errors, vid);
+    if (parsed.emqs !== undefined) validateEmqSets(parsed.emqs, "emqs", errors, vid);
   } else if (contentType === "bank") {
-    const ps = parsed.passages;
-    if (!Array.isArray(ps)) return ["bank: `passages` array required"];
+    const ps = Array.isArray(parsed.passages) ? parsed.passages : [];
+    const qs = Array.isArray(parsed.questions) ? parsed.questions : [];
+    const emqs = Array.isArray(parsed.emqs) ? parsed.emqs : [];
+    if (ps.length === 0 && qs.length === 0 && emqs.length === 0) {
+      return ["bank: at least one of `passages`, `questions`, or `emqs` is required"];
+    }
     ps.forEach((p: any, i: number) => {
       const prefix = `passages[${i}]`;
       if (!vid(p.id)) errors.push(`${prefix}: id required`);
       if (typeof p.content !== "string" || !p.content.trim()) errors.push(`${prefix}: content required`);
       if (!Array.isArray(p.questions)) errors.push(`${prefix}: questions array required`);
     });
+    validateMcqList(qs, "questions", errors, vid);
+    if (parsed.emqs !== undefined) validateEmqSets(parsed.emqs, "emqs", errors, vid);
   } else if (contentType === "written") {
     const ps = parsed.prompts;
     if (!Array.isArray(ps)) return ["written: `prompts` array required"];
@@ -2912,18 +2987,20 @@ function validateContent(contentType: string, parsed: any): string[] {
   } else if (contentType === "mixed") {
     const qs = Array.isArray(parsed.questions) ? parsed.questions : [];
     const ps = Array.isArray(parsed.passages) ? parsed.passages : [];
+    const es = Array.isArray(parsed.emqs) ? parsed.emqs : [];
     const ws = Array.isArray(parsed.prompts) ? parsed.prompts : [];
-    if (qs.length === 0 && ps.length === 0 && ws.length === 0) {
-      return ["mixed: at least one of `questions`, `passages`, or `prompts` is required"];
+    if (qs.length === 0 && ps.length === 0 && es.length === 0 && ws.length === 0) {
+      return ["mixed: at least one of `questions`, `passages`, `emqs`, or `prompts` is required"];
     }
-    const hasMcq = qs.length > 0 || ps.length > 0;
+    const hasMcq = qs.length > 0 || ps.length > 0 || es.length > 0;
     if (!hasMcq || ws.length === 0) {
-      errors.push("mixed: needs both MCQ content (`questions` and/or `passages`) and written `prompts`");
+      errors.push("mixed: needs both MCQ content (`questions`, `passages`, and/or `emqs`) and written `prompts`");
     }
     qs.forEach((q: any, i: number) => {
       const p = `questions[${i}]`;
       if (!vid(q.id)) errors.push(`${p}: id required`);
     });
+    if (parsed.emqs !== undefined) validateEmqSets(parsed.emqs, "emqs", errors, vid);
     ws.forEach((p: any, i: number) => {
       const prefix = `prompts[${i}]`;
       if (!vid(p.id)) errors.push(`${prefix}: id required`);

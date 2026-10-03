@@ -37,6 +37,8 @@ export type ItemKind =
   | "station"
   | "video"
   | "chapter"
+  | "emq"
+  | "emq-stem"
   | "item";
 
 export interface ClipboardEnvelope {

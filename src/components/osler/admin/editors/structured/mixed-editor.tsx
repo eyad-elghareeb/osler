@@ -6,6 +6,7 @@ import { StructuredEditorProps, SectionLabel, ChaptersEditor } from "./shared";
 import { QuizEditor } from "./quiz-editor";
 import { PassagesEditor } from "./bank-editor";
 import { WrittenEditor } from "./written-editor";
+import { EmqsEditor } from "./emq-editor";
 
 /**
  * Mixed pack editor (MCQ + written + chapters).
@@ -19,7 +20,7 @@ import { WrittenEditor } from "./written-editor";
  */
 export function MixedEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, focusId }: StructuredEditorProps) {
   const { t } = useI18n();
-  const passthrough = { readOnly, r2KeyBase, rawR2Key, hideChapters: true as const, focusId };
+  const passthrough = { readOnly, r2KeyBase, rawR2Key, hideChapters: true as const, hideEmqs: true as const, focusId };
 
   return (
     <div className="space-y-4">
@@ -45,6 +46,14 @@ export function MixedEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, fo
         <WrittenEditor
           value={{ ...value, prompts: Array.isArray(value?.prompts) ? value.prompts : [] }}
           onChange={(v) => onChange({ ...value, prompts: v.prompts })}
+          {...passthrough}
+        />
+      </div>
+      <div>
+        <SectionLabel>{t("admin.structured.mixedEmqs")}</SectionLabel>
+        <EmqsEditor
+          value={{ ...value, emqs: Array.isArray(value?.emqs) ? value.emqs : [] }}
+          onChange={(v) => onChange({ ...value, emqs: v.emqs })}
           {...passthrough}
         />
       </div>

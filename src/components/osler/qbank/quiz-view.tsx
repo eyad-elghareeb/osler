@@ -692,6 +692,25 @@ export function QuizView({
           </div>
         )}
 
+        {/* EMQ theme banner — stems of one set share an option list, so the
+            theme + instruction stay visible above every stem, linking the
+            siblings the way a passage header links its sub-questions. */}
+        {question.emqSetId && (
+          <div className="mb-3 rounded-xl border border-primary/30 bg-primary/5 px-3 py-2" data-walkthrough="qbank-emq-theme">
+            <div className="text-[11px] font-semibold uppercase tracking-wider text-primary-bright">
+              {t("qbank.session.emqLabel")}{question.emqTheme ? ` · ${question.emqTheme}` : ""}
+            </div>
+            <div className="text-xs text-muted-foreground mt-0.5">
+              {question.emqInstruction || t("qbank.session.emqInstructionDefault")}
+            </div>
+            {(question.emqTotal ?? 0) > 1 && (
+              <div className="text-[11px] text-muted-foreground mt-1 tabular-nums">
+                {t("qbank.session.emqStemOf", { i: (question.emqIndex ?? 0) + 1, n: question.emqTotal ?? 1 })}
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Stem images */}
         {imageListOf(question.images).length > 0 && (
           <div className="flex flex-col gap-3 mb-4">

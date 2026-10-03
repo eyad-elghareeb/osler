@@ -139,12 +139,58 @@ export interface QuizQuestion {
   chapterId?: string;
 }
 
+/* ── EMQ (Extended Matching Questions) ──────────────────────────────────── */
+
+/**
+ * One scored stem inside an EMQ set. Behaves like a passage sub-question:
+ * it renders as its own MCQ in the session pool, but shares the parent
+ * set's option list and stays linked to its siblings via `emqSetId`.
+ * `correct` is the zero-based index into the parent set's `options`.
+ */
+export interface EmqStem {
+  id: string;
+  question: string;
+  /** Optional image(s) shown above the stem; falls back to the set image. */
+  images?: ContentImage | ContentImage[] | string | string[];
+  correct: number;
+  explanation: string;
+  /** Optional image(s) shown below the explanation. */
+  explanationImages?: ContentImage | ContentImage[] | string | string[];
+  tags?: string[];
+  difficulty?: number;
+  chapter?: string;
+  chapterId?: string;
+}
+
+/**
+ * An extended-matching set: one shared option list (typically 6–12
+ * options) answering several clinical stems (typically 2–5). Each option
+ * may be used once, more than once, or not at all; each stem scores 1 point.
+ */
+export interface EmqSet {
+  id: string;
+  /** The theme naming the shared list, e.g. "Causes of acute chest pain". */
+  theme: string;
+  /** Per-set instruction; falls back to the standard reuse sentence when omitted. */
+  instruction?: string;
+  /** Shared option list — every stem in `stems` answers from this list. */
+  options: string[];
+  /** Optional image(s) shown with the theme; a stem image overrides it. */
+  images?: ContentImage | ContentImage[] | string | string[];
+  tags?: string[];
+  difficulty?: number;
+  chapter?: string;
+  chapterId?: string;
+  stems: EmqStem[];
+}
+
 export interface QuizContent {
   meta: ContentMeta;
   type: "quiz";
   chapters?: ContentChapter[];
   questions: QuizQuestion[];
   prompts?: WrittenPrompt[];
+  emqs?: EmqSet[];
 }
 
 /* ── Bank (passage-based) ────────────────────────────────────────────── */
@@ -185,6 +231,7 @@ export interface BankContent {
   /** Flat bank questions used when a source has no passages. */
   questions?: BankQuestion[];
   prompts?: WrittenPrompt[];
+  emqs?: EmqSet[];
 }
 
 /* ── Mixed (MCQ + Written) ───────────────────────────────────────────── */
@@ -215,6 +262,7 @@ export interface MixedContent {
   passages?: BankPassage[];
   questions?: (QuizQuestion | BankQuestion | MixedQuestion)[];
   prompts?: WrittenPrompt[];
+  emqs?: EmqSet[];
 }
 
 /* ── Flashcard Subdeck ─────────────────────────────────────────────── */

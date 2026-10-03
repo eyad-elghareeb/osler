@@ -98,6 +98,34 @@ Your API token has one of two privilege levels:
 - Image paths: \`images/filename.png\` or \`filename.png\` (relative to the pack folder). Absolute \`https://\` (or \`//\`) CDN URLs and \`data:image/…\` URIs also pass through; HTML \`<img src="…">\` is supported in rich text.
 - Any quiz/bank/written pack may carry an optional top-level \`chapters\` array (see §3.6 Mixed); sessions let students filter by chapter.
 - Blocks: packs with more than 20 questions MUST carry \`Block N\` chapters per the house standard (§5); 20 or fewer stay chapter-free.
+- EMQ sets (optional): a quiz pack may also carry a top-level \`emqs\` array — see §3.2b. A quiz pack needs at least one of \`questions\` or \`emqs\`.
+
+### 2b. EMQ Sets — Extended Matching (shared option list, quiz / bank / mixed)
+\`\`\`json
+{
+  "emqs": [
+    {
+      "id": "emq-chest-pain-01",
+      "theme": "Causes of acute chest pain",
+      "instruction": "For each scenario, choose the single most likely diagnosis. Each option may be used once, more than once, or not at all.",
+      "options": ["Aortic dissection", "Acute STEMI", "Pulmonary embolism", "Tension pneumothorax", "Oesophageal rupture", "Acute pericarditis"],
+      "stems": [
+        {
+          "id": "emq-chest-pain-01-s1",
+          "question": "A 58-year-old hypertensive man with sudden tearing chest pain radiating to the back…",
+          "correct": 0,
+          "explanation": "Tearing pain with inter-arm BP differential is classic for aortic dissection."
+        }
+      ]
+    }
+  ]
+}
+\`\`\`
+- One shared \`options\` list (minimum 4, typically 6–12) answers every stem in \`stems\` (minimum 2 stems per set). Each stem scores 1 point — like a passage sub-question, it renders as its own MCQ in the session, linked to its siblings by the set id, under a theme banner.
+- \`correct\` is the zero-based index into the set's \`options\` (NOT a letter).
+- \`instruction\` is optional; when omitted the player shows the standard reuse sentence ("Each option may be used once, more than once, or not at all").
+- A stem may carry its own \`images\` / \`explanationImages\` / \`tags\` / \`difficulty\`, falling back to the set-level value. \`chapter\` / \`chapterId\` work on sets and stems.
+- Validation (\`validate_content\` with \`contentType: "quiz"\`): needs at least one of \`questions\` or \`emqs\`; duplicate options and duplicate stem ids are rejected.
 
 ### 2. Question Bank (Case Passages with Sub-questions)
 \`\`\`json
@@ -119,6 +147,7 @@ Your API token has one of two privilege levels:
   ]
 }
 \`\`\`
+- Banks may also carry flat top-level \`questions\` (no passage), EMQ \`emqs\` sets (§3.2b), and/or \`prompts\` (written cross-questions), plus an optional top-level \`chapters\` array — see §Mixed Packs. A pack with both MCQ and written content is typed \`"mixed"\` (auto-detected). A bank pack needs at least one of \`passages\`, \`questions\`, or \`emqs\`.
 
 ### 3. Flashcards (Atomic Cards & Cloze Deletions)
 \`\`\`json
@@ -199,7 +228,7 @@ Your API token has one of two privilege levels:
   "prompts": [{ "id": "w-hf-01", "prompt": "…", "rubric": ["…"], "modelAnswer": "…" }]
 }
 \`\`\`
-- A pack holding MCQ content (\`questions\` and/or \`passages\`) alongside written \`prompts\` is typed \`"mixed"\` (auto-detected when both are present). Validate with contentType \`"mixed"\`: needs BOTH MCQ content and written \`prompts\`.
+- A pack holding MCQ content (\`questions\`, \`passages\`, and/or EMQ \`emqs\` sets — §3.2b) alongside written \`prompts\` is typed \`"mixed"\` (auto-detected when both are present). Validate with contentType \`"mixed"\`: needs BOTH MCQ content and written \`prompts\`.
 - Chapter entries: \`{ id, title, description? }\` plus one addressing mode — 1-based index ranges (\`start\`/\`end\`, \`from\`/\`to\`, or \`range: "1-40"\`), explicit \`questionIds\`/\`passageIds\`, or per-question \`chapter\`/\`chapterId\` fields.
 
 ### 7. Video Lessons
@@ -245,7 +274,7 @@ Your API token has one of two privilege levels:
 
 Every new or rewritten quiz/bank/written/mixed pack follows the Block system unless the user explicitly opts out. It is already applied across the live library — match it.
 
-- Count items in array order: quiz → \`questions\`; written → \`prompts\`; bank → flattened sub-questions in document order; mixed → combined pool order. Block ranges address these same 1-based positions (exactly what the player resolves for chapter filtering).
+- Count items in array order: quiz → \`questions\` then EMQ stems in set order; written → \`prompts\`; bank → flattened sub-questions in document order, then flat \`questions\`, then EMQ stems; mixed → combined pool order (passages, questions, EMQ stems, prompts). Block ranges address these same 1-based positions (exactly what the player resolves for chapter filtering).
 - n ≤ 20 → NO \`chapters\` array (chapter-free).
 - n > 20 → a top-level \`chapters\` array with ceil(n/20) blocks of up to 20 items each: Block 1 = items 1–20, Block 2 = 21–40, and so on; the LAST block takes the remainder even when it holds fewer than 20 — never rebalance items across blocks to even them out.
 - Exact shape per block: \`{ "id": "block-N", "title": "Block N", "start": <1-based first item>, "end": <1-based last item> }\` — sequential, contiguous, gapless, covering 1..n with no overlaps.
@@ -286,6 +315,32 @@ export const PROMPTS: McpPromptDef[] = [
         "4. Apply 20-question Block chapters when the pack holds more than 20 questions (house standard, §5 of the server instructions); 20 or fewer stay chapter-free.",
         "5. Validate with `validate_content`.",
         "6. Upload with `create_content_pack`.",
+      ].filter(Boolean).join("\n");
+    },
+  },
+  {
+    name: "emq_from_topic",
+    title: "EMQ set from a topic",
+    description: "Author extended-matching sets — one shared option list answering several clinical stems — with per-stem answers and explanations.",
+    arguments: [
+      { name: "topic", description: "Topic or source material for the EMQ set(s)", required: true },
+      { name: "setTitle", description: "Theme of the option list (e.g. \"Causes of acute chest pain\")" },
+      { name: "targetCategory", description: 'Subfolder path (e.g. "cardiology/chest-pain")' },
+      { name: "language", description: '"en" or "ar"' },
+    ],
+    build(args) {
+      return [
+        `Topic: ${args.topic}`,
+        args.setTitle ? `Theme: ${args.setTitle}` : "",
+        args.targetCategory ? `Target category path: ${args.targetCategory}` : "",
+        args.language ? `Language: ${args.language}` : "",
+        "",
+        "Instructions:",
+        "1. Build a shared option list of 6-12 homogeneous options (all diagnoses, all drugs, all mechanisms) around one theme.",
+        "2. Author 2-5 clinical stems that each answer from that list (see server instructions §3.2b for the exact `emqs` shape); each option may be used once, more than once, or not at all.",
+        "3. Give every stem a 0-indexed `correct` into the shared list plus a teaching explanation.",
+        "4. Apply 20-question Block chapters when the pack holds more than 20 items in pool order (house standard, §5); 20 or fewer stay chapter-free.",
+        "5. Validate with `validate_content`, then upload with `create_content_pack`.",
       ].filter(Boolean).join("\n");
     },
   },

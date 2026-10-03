@@ -48,6 +48,36 @@ This skill provides complete schemas, authoring patterns, MCP tool workflows, sa
 - **House standard — 20-question blocks (DEFAULT)**: every new or rewritten quiz pack follows the Block system unless explicitly told otherwise (already applied across the live library). ≤ 20 questions → NO `chapters` array. > 20 → `ceil(n/20)` blocks of up to 20 in array order: `{ "id": "block-N", "title": "Block N", "start": <1-based first>, "end": <1-based last> }`, sequential/contiguous/gapless covering 1..n, last block taking the remainder (e.g. 74 questions → 1–20, 21–40, 41–60, 61–74). Never topical chapter names on a block pack; never a chapter-free pack over 20.
 - **Images**: `images` / `explanationImages` accept a `ContentImage`, an array, or bare strings. Bare filenames resolve against the pack's `images/` subfolder; absolute `https://` (or protocol-relative `//`) CDN URLs and `data:image/…` URIs pass through. HTML `<img src="…">` in rich text works too.
 - A quiz pack may also carry a top-level `prompts` array (written cross-questions). A pack with both MCQ and written content is typed `mixed` (auto-detected).
+- A quiz pack needs at least one of `questions` or `emqs`.
+
+#### EMQ sets (`emqs` — quiz / bank / mixed)
+- **Location**: top-level `emqs` array in the same file (`questions.json` or `mixed.json`).
+- **Schema**:
+```json
+{
+  "emqs": [
+    {
+      "id": "emq-chest-pain-01",
+      "theme": "Causes of acute chest pain",
+      "instruction": "For each scenario, choose the single most likely diagnosis. Each option may be used once, more than once, or not at all.",
+      "options": ["Aortic dissection", "Acute STEMI", "Pulmonary embolism", "Tension pneumothorax", "Oesophageal rupture", "Acute pericarditis"],
+      "stems": [
+        {
+          "id": "emq-chest-pain-01-s1",
+          "question": "A 58-year-old hypertensive man with sudden tearing chest pain radiating to the back…",
+          "correct": 0,
+          "explanation": "Tearing pain with inter-arm BP differential is classic for aortic dissection."
+        }
+      ]
+    }
+  ]
+}
+```
+- One shared `options` list (minimum 4, typically 6–12 homogeneous options) answers every stem in `stems` (minimum 2 stems per set). Each stem scores 1 point — like a passage sub-question, it renders as its own MCQ in the session, linked to its siblings under a theme banner.
+- `correct` is the zero-based index into the set's `options` (NOT a letter). `instruction` is optional — when omitted the player shows the standard reuse sentence.
+- A stem may carry its own `images` / `explanationImages` / `tags` / `difficulty`, falling back to the set-level value. `chapter` / `chapterId` work on sets and stems.
+- **Blocks**: stems count as items in pool order (quiz → `questions` then EMQ stems in set order; bank → passage sub-questions, flat `questions`, then EMQ stems; mixed → passages, questions, EMQ stems, prompts). The set itself is never an item.
+- **Validation** (`validate_content`): needs at least one of `questions`/`emqs` (quiz) or `passages`/`questions`/`emqs` (bank); duplicate options and duplicate stem ids are rejected. `bulk_validate` reports `emqSets` / `emqStems` counts.
 
 ---
 
@@ -80,7 +110,7 @@ This skill provides complete schemas, authoring patterns, MCP tool workflows, sa
   ]
 }
 ```
-- Banks may also carry flat top-level `questions` (no passage) and/or `prompts` (written cross-questions), plus an optional top-level `chapters` array — see §Mixed Packs. A pack with both MCQ and written content is typed `mixed` (auto-detected).
+- Banks may also carry flat top-level `questions` (no passage), EMQ `emqs` sets (§3.2b), and/or `prompts` (written cross-questions), plus an optional top-level `chapters` array — see §Mixed Packs. A pack with both MCQ and written content is typed `mixed` (auto-detected). A bank pack needs at least one of `passages`, `questions`, or `emqs`.
 
 ---
 
@@ -215,7 +245,7 @@ This skill provides complete schemas, authoring patterns, MCP tool workflows, sa
   - explicit `questionIds: [...]` and/or `passageIds: [...]`,
   - or per-question `chapter` / `chapterId` fields (also works without a root `chapters` array — distinct values become filter chips).
 - **Session behavior**: each question renders by shape (`correct >= 0` → MCQ, otherwise written). The launch dialog offers chapter multi-select; the Create tab adds chapter + question-type (MCQ/written) + difficulty (easy ≤2 / medium 3 / hard ≥4 on the 1–5 scale) filters.
-- **Validation** (`validate_content` with `contentType: "mixed"`): requires at least one of `questions`/`passages`/`prompts`, requires BOTH MCQ content and written `prompts`, and requires `chapters` to be an array when present.
+- **Validation** (`validate_content` with `contentType: "mixed"`): requires at least one of `questions`/`passages`/`emqs`/`prompts`, requires BOTH MCQ content (`questions`, `passages`, and/or `emqs`) and written `prompts`, and requires `chapters` to be an array when present.
 
 ---
 

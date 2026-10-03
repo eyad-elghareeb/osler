@@ -41,6 +41,7 @@ const DATA_TYPE_KEYS = [
   { key: "passages", type: "bank" },
   { key: "prompts", type: "written" },
   { key: "questions", type: "quiz" },
+  { key: "emqs", type: "quiz" },
   { key: "cards", type: "flashcard" },
   { key: "videos", type: "video" },
 ];
@@ -58,10 +59,11 @@ function inferTypeFromData(filePath) {
     const data = JSON.parse(raw);
     // Explicit type field takes priority
     if (data.type && typeof data.type === "string") return data.type;
-    // Mixed pack: MCQ content (questions or passages) alongside written prompts
+    // Mixed pack: MCQ content (questions, passages, or EMQ sets) alongside written prompts
     const hasMcq =
       (Array.isArray(data.questions) && data.questions.length > 0) ||
-      (Array.isArray(data.passages) && data.passages.length > 0);
+      (Array.isArray(data.passages) && data.passages.length > 0) ||
+      (Array.isArray(data.emqs) && data.emqs.length > 0);
     const hasWritten = Array.isArray(data.prompts) && data.prompts.length > 0;
     if (hasMcq && hasWritten) return "mixed";
     // Fallback: infer from data keys
@@ -113,6 +115,22 @@ function getPackMetadata(dirPath, fileNames) {
             (count, passage) => count + (Array.isArray(passage?.questions) ? passage.questions.length : 1),
             0,
           );
+        } else if (key === "emqs") {
+          // Each EMQ set scores one point per stem, so stems drive the
+          // question count while the set itself is the browsable item.
+          // (Set-level tags are collected by the generic loop below.)
+          metadata.questionCount += entries.reduce(
+            (count, set) => count + (Array.isArray(set?.stems) ? set.stems.length : 0),
+            0,
+          );
+          for (const set of entries) {
+            for (const stem of Array.isArray(set?.stems) ? set.stems : []) {
+              if (!Array.isArray(stem?.tags)) continue;
+              for (const tag of stem.tags) {
+                if (typeof tag === "string" && tag.trim()) metadata.tags.add(tag.trim());
+              }
+            }
+          }
         } else {
           metadata.questionCount += entries.length;
         }

@@ -286,6 +286,19 @@ export interface SessionQuestion {
   sourceTitle?: string;
   sourcePath?: string;
   sourceCategory?: string;
+  /**
+   * EMQ linkage — present when this session item is a stem of an
+   * extended-matching set (mirrors PoolQuestion; the pool is cast to
+   * SessionQuestion when a session starts, so the fields must exist here
+   * for the theme banner to render).
+   */
+  emqSetId?: string;
+  emqTheme?: string;
+  emqInstruction?: string;
+  /** 0-based position of this stem inside its set. */
+  emqIndex?: number;
+  /** Number of stems in the set. */
+  emqTotal?: number;
 }
 export type PackEntry = { node: ContentTreeNode; content: AnyContent | null };
 /* ─────────────────────────────────────────────────────────────────────────

@@ -29,6 +29,7 @@ import type {
   BankQuestion,
   ContentChapter,
   ContentImage,
+  EmqSet,
   EngineType,
   FlashcardContent,
   MixedContent,
@@ -40,6 +41,12 @@ import type {
   ContentTreeNode,
 } from "./types";
 import { storage } from "./storage";
+
+/** Number of scored stems across a pack's EMQ sets (1 point per stem). */
+export function countEmqStems(emqs: EmqSet[] | undefined): number {
+  if (!Array.isArray(emqs)) return 0;
+  return emqs.reduce((n, s) => n + (Array.isArray(s?.stems) ? s.stems.length : 0), 0);
+}
 
 /** Map an engine type to its content category folder (mirrors content.ts). */
 function categoryFolderForEngine(type: EngineType): string {
@@ -89,6 +96,19 @@ export interface PoolQuestion {
   chapter?: string;
   chapterId?: string;
   /**
+   * EMQ linkage — set when this pool item is a stem of an extended-matching
+   * set (mirrors how passage sub-questions stay linked to their passage).
+   * `choices` already holds the shared option list, so these fields only
+   * carry the grouping needed to render the theme banner.
+   */
+  emqSetId?: string;
+  emqTheme?: string;
+  emqInstruction?: string;
+  /** 0-based position of this stem inside its set. */
+  emqIndex?: number;
+  /** Number of stems in the set. */
+  emqTotal?: number;
+  /**
    * Originating pack uid. Always set when produced by `buildQuestionPool`.
    * May be undefined for legacy single-pack paths that call `contentToQuestions`
    * without passing a source — callers must fall back to `session.itemId`.
@@ -117,17 +137,19 @@ export function countQuestions(content: AnyContent | null | undefined): number {
   if (!content) return 0;
   switch (content.type) {
     case "quiz":
-      return content.questions.length + (content.prompts?.length ?? 0);
+      return content.questions.length + countEmqStems(content.emqs) + (content.prompts?.length ?? 0);
     case "bank":
       return (
         (content.passages ?? []).reduce((a, p) => a + p.questions.length, 0) +
         (content.questions?.length ?? 0) +
+        countEmqStems(content.emqs) +
         (content.prompts?.length ?? 0)
       );
     case "mixed":
       return (
         (content.passages ?? []).reduce((a, p) => a + p.questions.length, 0) +
         (content.questions?.length ?? 0) +
+        countEmqStems(content.emqs) +
         (content.prompts?.length ?? 0)
       );
     case "flashcard":
@@ -376,6 +398,54 @@ export function contentToQuestions(
     });
   };
 
+  /**
+   * Expand one EMQ set into per-stem pool questions. Each stem answers from
+   * the set's shared option list and stays linked to its siblings via
+   * `emqSetId` — the same relationship passage sub-questions have to their
+   * passage. Pool order is set-major (all of set 1's stems, then set 2's),
+   * so Block ranges address flattened stems exactly as the player resolves
+   * them for chapter filtering.
+   */
+  const addEmqSet = (set: EmqSet) => {
+    const options = Array.isArray(set.options) ? [...set.options] : [];
+    const stems = Array.isArray(set.stems) ? set.stems : [];
+    stems.forEach((s, si) => {
+      const qIndex = out.length + 1;
+      const { chapter, chapterId } = resolveQuestionChapter(
+        chaptersProp,
+        {
+          id: s.id,
+          chapter: s.chapter ?? set.chapter,
+          chapterId: s.chapterId ?? set.chapterId,
+        },
+        qIndex,
+      );
+      const diff = s.difficulty ?? set.difficulty;
+      out.push({
+        id: s.id,
+        stem: s.question ?? "",
+        images: normalizeContentImages(s.images ?? set.images),
+        choices: options,
+        correct: typeof s.correct === "number" ? s.correct : 0,
+        explanation: s.explanation ?? "",
+        explanationImages: normalizeContentImages(s.explanationImages),
+        tags: s.tags ?? set.tags,
+        difficulty: diff ? `${diff}/5` : undefined,
+        chapter,
+        chapterId,
+        emqSetId: set.id,
+        emqTheme: set.theme,
+        emqInstruction: set.instruction,
+        emqIndex: si,
+        emqTotal: stems.length,
+        sourceUid,
+        sourceTitle,
+        sourcePath,
+        sourceCategory,
+      });
+    });
+  };
+
   if (content.type === "quiz") {
     const quiz = content as QuizContent;
     for (const q of quiz.questions ?? []) {
@@ -387,11 +457,11 @@ export function contentToQuestions(
         addMcqQuestion(q);
       }
     }
+    for (const set of quiz.emqs ?? []) addEmqSet(set);
     for (const p of quiz.prompts ?? []) {
       addWrittenPrompt(p);
     }
-  } else if (content.type === "bank") {
-    const bank = content as BankContent;
+  } else if (content.type === "bank") {    const bank = content as BankContent;
     for (const passage of bank.passages ?? []) {
       for (const question of passage.questions) addMcqQuestion(question, passage);
     }
@@ -404,6 +474,7 @@ export function contentToQuestions(
         addMcqQuestion(question);
       }
     }
+    for (const set of bank.emqs ?? []) addEmqSet(set);
     for (const p of bank.prompts ?? []) {
       addWrittenPrompt(p);
     }
@@ -420,6 +491,7 @@ export function contentToQuestions(
         addMcqQuestion(anyQ);
       }
     }
+    for (const set of mixed.emqs ?? []) addEmqSet(set);
     for (const p of mixed.prompts ?? []) {
       addWrittenPrompt(p);
     }

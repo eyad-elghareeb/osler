@@ -8,6 +8,7 @@ import { AnimatedDisclosure } from "@/components/osler/ui-primitives";
 import { StructuredEditorProps, Field, SectionLabel, CollapseContext, questionSnippet, itemSnippet, useCollapseState, useFocusScroll, FOCUS_RING_CLASS, ListToolbar, arrayMove, ItemRow, TagListField, ImageListField, MilkdownEditor, ChaptersEditor, rowKey, useListActions } from "./shared";
 import { freshId } from "@/components/osler/admin/editors/item-clipboard";
 import { QuizEditor, ChoicesEditor } from "./quiz-editor";
+import { EmqsEditor } from "./emq-editor";
 
 /**
  * Structured content editors — full React port of
@@ -151,6 +152,7 @@ export function BankEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, hid
   // Chapters stay visible in every shape — the section edits value.chapters
   // directly and preserves all other keys.
   const chapters = <ChaptersEditor value={value} onChange={onChange} readOnly={readOnly} />;
+  const emqs = <EmqsEditor value={value} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} />;
 
   // If only passages (classic mode), delegate to PassagesEditor
   if (hasPassages && !hasFlatQuestions) {
@@ -158,6 +160,7 @@ export function BankEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, hid
       <div className="space-y-4">
         {!hideChapters && chapters}
         <PassagesEditor value={value} onChange={onChange} {...passthrough} />
+        {emqs}
       </div>
     );
   }
@@ -168,6 +171,7 @@ export function BankEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, hid
       <div className="space-y-4">
         {!hideChapters && chapters}
         <BankFlatQuestionsEditor value={value} onChange={onChange} {...passthrough} />
+        {emqs}
       </div>
     );
   }
@@ -188,6 +192,7 @@ export function BankEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, hid
           <BankFlatQuestionsEditor value={value} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} />
         </div>
       )}
+      {emqs}
     </div>
   );
 }

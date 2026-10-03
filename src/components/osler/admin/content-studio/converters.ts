@@ -121,14 +121,29 @@ export function convertContent(
 
 // ── Per-source converters ───────────────────────────────────────────────────
 
+/** EMQ sets survive quiz/bank/mixed conversions verbatim — they are
+ *  set-based and never depend on the flat/passage shape around them. */
+function emqSetsOf(parsed: any): any[] {
+  return Array.isArray(parsed?.emqs) ? parsed.emqs : [];
+}
+
+/** EMQ stems flattened for lossy targets (flashcards, study sheets). */
+function emqStemsOf(parsed: any): any[] {
+  return emqSetsOf(parsed).flatMap((s: any) =>
+    (Array.isArray(s?.stems) ? s.stems : []).map((q: any) => ({ ...q, emqTheme: s?.theme })),
+  );
+}
+
 function convertFromQuiz(to: ContentType, parsed: any): ConvertResult {
   if (to === "bank") {
     const questions = Array.isArray(parsed?.questions) ? parsed.questions : [];
-    const out = { passages: [{ id: "p-1", content: "", questions }] };
+    const emqs = emqSetsOf(parsed);
+    const out: any = { passages: [{ id: "p-1", content: "", questions }] };
+    if (emqs.length > 0) out.emqs = emqs;
     return {
       contentType: "bank",
       body: JSON.stringify(out, null, 2),
-      summary: `Wrapped ${questions.length} question(s) into one passage-bank.`,
+      summary: `Wrapped ${questions.length} question(s) into one passage-bank${emqs.length > 0 ? `, kept ${emqs.length} EMQ set(s)` : ""}.`,
       itemCount: questions.length,
     };
   }
@@ -140,6 +155,14 @@ function convertFromQuiz(to: ContentType, parsed: any): ConvertResult {
       back: q.explanation ?? "",
       tags: q.tags ?? [],
     }));
+    emqStemsOf(parsed).forEach((q: any) => {
+      cards.push({
+        id: `c-${cards.length + 1}`,
+        front: `${q.emqTheme ? `[${q.emqTheme}] ` : ""}${q.question ?? q.stem ?? ""}`,
+        back: q.explanation ?? "",
+        tags: q.tags ?? [],
+      });
+    });
     return {
       contentType: "flashcard",
       body: JSON.stringify({ cards }, null, 2),
@@ -152,10 +175,13 @@ function convertFromQuiz(to: ContentType, parsed: any): ConvertResult {
     const md = questions.map((q: any, i: number) =>
       `## Q${i + 1}. ${stripMd(q.question ?? q.stem ?? "")}\n\n${stripMd(q.explanation ?? "")}\n`,
     ).join("\n");
+    const emqMd = emqStemsOf(parsed).map((q: any, i: number) =>
+      `## EMQ ${i + 1}${q.emqTheme ? ` (${stripMd(q.emqTheme)})` : ""}. ${stripMd(q.question ?? q.stem ?? "")}\n\n${stripMd(q.explanation ?? "")}\n`,
+    ).join("\n");
     return {
       contentType: "library",
-      body: `# Converted Quiz\n\n${md}`,
-      summary: `Rendered ${questions.length} question(s) as a markdown study sheet.`,
+      body: `# Converted Quiz\n\n${md}${emqMd ? `\n${emqMd}` : ""}`,
+      summary: `Rendered ${questions.length} question(s)${emqMd ? " + EMQ stems" : ""} as a markdown study sheet.`,
       itemCount: questions.length,
     };
   }
@@ -175,12 +201,15 @@ function convertFromQuiz(to: ContentType, parsed: any): ConvertResult {
 function convertFromBank(to: ContentType, parsed: any): ConvertResult {
   const passages = Array.isArray(parsed?.passages) ? parsed.passages : [];
   const allQuestions = passages.flatMap((p: any) => Array.isArray(p.questions) ? p.questions : []);
+  const emqs = emqSetsOf(parsed);
 
   if (to === "quiz") {
+    const out: any = { questions: allQuestions };
+    if (emqs.length > 0) out.emqs = emqs;
     return {
       contentType: "quiz",
-      body: JSON.stringify({ questions: allQuestions }, null, 2),
-      summary: `Flattened ${passages.length} passage(s) into ${allQuestions.length} question(s).`,
+      body: JSON.stringify(out, null, 2),
+      summary: `Flattened ${passages.length} passage(s) into ${allQuestions.length} question(s)${emqs.length > 0 ? `, kept ${emqs.length} EMQ set(s)` : ""}.`,
       itemCount: allQuestions.length,
     };
   }
@@ -191,6 +220,14 @@ function convertFromBank(to: ContentType, parsed: any): ConvertResult {
       back: q.explanation ?? "",
       tags: q.tags ?? [],
     }));
+    emqStemsOf(parsed).forEach((q: any) => {
+      cards.push({
+        id: `c-${cards.length + 1}`,
+        front: `${q.emqTheme ? `[${q.emqTheme}] ` : ""}${q.question ?? q.stem ?? ""}`,
+        back: q.explanation ?? "",
+        tags: q.tags ?? [],
+      });
+    });
     return {
       contentType: "flashcard",
       body: JSON.stringify({ cards }, null, 2),
@@ -206,10 +243,13 @@ function convertFromBank(to: ContentType, parsed: any): ConvertResult {
       ).join("\n");
       return `${head}\n\n${qs}`;
     }).join("\n");
+    const emqMd = emqStemsOf(parsed).map((q: any, i: number) =>
+      `## EMQ ${i + 1}${q.emqTheme ? ` (${stripMd(q.emqTheme)})` : ""}. ${stripMd(q.question ?? q.stem ?? "")}\n\n${stripMd(q.explanation ?? "")}\n`,
+    ).join("\n");
     return {
       contentType: "library",
-      body: `# Converted Passage Bank\n\n${md}`,
-      summary: `Rendered ${passages.length} passage(s) as a markdown study sheet.`,
+      body: `# Converted Passage Bank\n\n${md}${emqMd ? `\n${emqMd}` : ""}`,
+      summary: `Rendered ${passages.length} passage(s)${emqMd ? " + EMQ stems" : ""} as a markdown study sheet.`,
       itemCount: passages.length,
     };
   }
@@ -334,25 +374,27 @@ function convertFromWritten(to: ContentType, parsed: any): ConvertResult {
   throw new Error(`Unsupported conversion: written → ${to}`);
 }
 
-function mixedMcq(parsed: any): { questions: any[]; passages: any[] } {
+function mixedMcq(parsed: any): { questions: any[]; passages: any[]; emqs: any[] } {
   const questions = Array.isArray(parsed?.questions) ? parsed.questions : [];
   const passages = Array.isArray(parsed?.passages) ? parsed.passages : [];
-  return { questions, passages };
+  const emqs = emqSetsOf(parsed);
+  return { questions, passages, emqs };
 }
 
 function convertFromMixed(to: ContentType, parsed: any): ConvertResult {
-  const { questions, passages } = mixedMcq(parsed);
+  const { questions, passages, emqs } = mixedMcq(parsed);
   const prompts = Array.isArray(parsed?.prompts) ? parsed.prompts : [];
   const chapters = Array.isArray(parsed?.chapters) ? parsed.chapters : undefined;
   const flatMcq = [...questions, ...passages.flatMap((p: any) => Array.isArray(p.questions) ? p.questions : [])];
 
   if (to === "quiz") {
     const out: any = { questions: flatMcq };
+    if (emqs.length > 0) out.emqs = emqs;
     if (chapters) out.chapters = chapters;
     return {
       contentType: "quiz",
       body: JSON.stringify(out, null, 2),
-      summary: `Kept ${flatMcq.length} MCQ question(s); dropped ${prompts.length} written prompt(s).`,
+      summary: `Kept ${flatMcq.length} MCQ question(s)${emqs.length > 0 ? ` + ${emqs.length} EMQ set(s)` : ""}; dropped ${prompts.length} written prompt(s).`,
       itemCount: flatMcq.length,
     };
   }
@@ -360,11 +402,12 @@ function convertFromMixed(to: ContentType, parsed: any): ConvertResult {
     const out: any = passages.length > 0
       ? { passages }
       : { passages: [{ id: "p-1", content: "", questions }] };
+    if (emqs.length > 0) out.emqs = emqs;
     if (chapters) out.chapters = chapters;
     return {
       contentType: "bank",
       body: JSON.stringify(out, null, 2),
-      summary: `Kept ${passages.length > 0 ? passages.length : 1} passage(s); dropped ${prompts.length} written prompt(s).`,
+      summary: `Kept ${passages.length > 0 ? passages.length : 1} passage(s)${emqs.length > 0 ? ` + ${emqs.length} EMQ set(s)` : ""}; dropped ${prompts.length} written prompt(s).`,
       itemCount: flatMcq.length,
     };
   }
@@ -382,13 +425,16 @@ function convertFromMixed(to: ContentType, parsed: any): ConvertResult {
     const mcqMd = flatMcq.map((q: any, i: number) =>
       `## Q${i + 1}. ${stripMd(q.question ?? q.stem ?? "")}\n\n${stripMd(q.explanation ?? "")}\n`,
     ).join("\n");
+    const emqMd = emqStemsOf(parsed).map((q: any, i: number) =>
+      `## EMQ ${i + 1}${q.emqTheme ? ` (${stripMd(q.emqTheme)})` : ""}. ${stripMd(q.question ?? q.stem ?? "")}\n\n${stripMd(q.explanation ?? "")}\n`,
+    ).join("\n");
     const promptMd = prompts.map((p: any, i: number) =>
       `## Prompt ${i + 1}\n\n${stripMd(p.prompt ?? p.stem ?? "")}\n\n**Model answer:**\n\n${stripMd(p.modelAnswer ?? p.answer ?? "")}\n`,
     ).join("\n");
     return {
       contentType: "library",
-      body: `# Converted Mixed Pack\n\n${mcqMd}\n${promptMd}`,
-      summary: `Rendered ${flatMcq.length} MCQ question(s) + ${prompts.length} prompt(s) as a markdown study sheet.`,
+      body: `# Converted Mixed Pack\n\n${mcqMd}${emqMd ? `\n${emqMd}` : ""}\n${promptMd}`,
+      summary: `Rendered ${flatMcq.length} MCQ question(s)${emqMd ? " + EMQ stems" : ""} + ${prompts.length} prompt(s) as a markdown study sheet.`,
       itemCount: flatMcq.length + prompts.length,
     };
   }

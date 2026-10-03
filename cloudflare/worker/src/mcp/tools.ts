@@ -447,14 +447,16 @@ async function readAccessiblePack(ctx: McpCtx, id: unknown) {
 function summarizeContent(contentType: string, parsed: any): Record<string, number> | null {
   if (!parsed || typeof parsed !== "object") return null;
   const len = (v: unknown) => (Array.isArray(v) ? v.length : 0);
+  const emqSets = Array.isArray(parsed.emqs) ? parsed.emqs : [];
+  const emqStems = emqSets.reduce((n: number, s: any) => n + len(s?.stems), 0);
   switch (contentType) {
-    case "quiz": return { questions: len(parsed.questions) };
+    case "quiz": return { questions: len(parsed.questions), emqSets: emqSets.length, emqStems };
     case "bank": {
       const passages = Array.isArray(parsed.passages) ? parsed.passages : [];
-      return { passages: passages.length, questions: passages.reduce((n: number, p: any) => n + len(p?.questions), 0) };
+      return { passages: passages.length, questions: passages.reduce((n: number, p: any) => n + len(p?.questions), 0), emqSets: emqSets.length, emqStems };
     }
     case "written": return { prompts: len(parsed.prompts) };
-    case "mixed": return { questions: len(parsed.questions), prompts: len(parsed.prompts) };
+    case "mixed": return { questions: len(parsed.questions), emqSets: emqSets.length, emqStems, prompts: len(parsed.prompts) };
     case "flashcard": return { cards: len(parsed.cards) };
     case "osce": return { stations: len(parsed.stations) };
     case "video": return { videos: len(parsed.videos) };

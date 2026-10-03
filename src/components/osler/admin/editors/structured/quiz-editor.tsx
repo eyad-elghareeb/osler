@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input";
 import { StructuredEditorProps, Field, CollapseContext, questionSnippet, useCollapseState, useFocusScroll, FOCUS_RING_CLASS, ListToolbar, arrayMove, ItemRow, TagListField, ImageListField, MilkdownEditor, ChaptersEditor, rowKey, useListActions } from "./shared";
 import { freshId } from "@/components/osler/admin/editors/item-clipboard";
 import { PassagesEditor } from "./bank-editor";
+import { EmqsEditor } from "./emq-editor";
 
 /**
  * Structured content editors — full React port of
@@ -22,7 +23,7 @@ import { PassagesEditor } from "./bank-editor";
  * content_object's R2 folder via the adminApi.uploadFile helper.
  */
 
-export function QuizEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, hideChapters, focusId }: StructuredEditorProps) {
+export function QuizEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, hideChapters, hideEmqs, focusId }: StructuredEditorProps & { hideEmqs?: boolean }) {
   const { t } = useI18n();
   const dndScope = React.useId();
   const questions: any[] = Array.isArray(value?.questions) ? value.questions : [];
@@ -47,7 +48,12 @@ export function QuizEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, hid
   });
 
   if (Array.isArray(value?.passages)) {
-    return <PassagesEditor value={value} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} />;
+    return (
+      <div className="space-y-4">
+        <PassagesEditor value={value} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} />
+        {!hideEmqs && <EmqsEditor value={value} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} />}
+      </div>
+    );
   }
 
   function addQuestion() {
@@ -208,6 +214,7 @@ export function QuizEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, hid
             </div>
         ))
       )}
+        {!hideEmqs && <EmqsEditor value={value} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} />}
       </div>
     </CollapseContext.Provider>
   );

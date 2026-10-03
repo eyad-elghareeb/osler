@@ -185,6 +185,7 @@ The server also exposes **prompts** — these surface in the client's slash
 | Prompt | Purpose |
 |---|---|
 | `qbank_from_pdf` | Parse a PDF/notes into a best-of-five QBank pack |
+| `emq_from_topic` | Author extended-matching sets (shared option list + stems) |
 | `flashcards_from_notes` | Turn notes into a basic + cloze flashcard deck |
 | `osce_station_from_case` | Author a full OSCE station with scored rubric |
 | `written_set_from_topic` | Written prompts with model answers + rubrics |
@@ -215,8 +216,9 @@ Block system unless explicitly told otherwise (it is already applied across
 the live library):
 
 - Count items in array order (`questions`, `prompts`, flattened bank
-  sub-questions, or combined mixed order) — block ranges address these same
-  1-based positions the player uses for chapter filtering.
+  sub-questions, EMQ stems in set order, or combined mixed order) — block ranges address these same
+  1-based positions the player uses for chapter filtering. Each EMQ stem is
+  one item (1 point); the set itself is never an item.
 - **≤ 20 items → no `chapters` array** (chapter-free).
 - **> 20 items → `chapters` with `ceil(n/20)` blocks of up to 20**: Block 1 =
   items 1–20, Block 2 = 21–40, …, last block takes the remainder (even if < 20

@@ -266,7 +266,7 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
     // can recognise the shape) — `parsed` comes from the single load-time
     // parse, never a second JSON.parse here.
     if (parsed != null) {
-      if (Array.isArray(parsed.questions) || Array.isArray(parsed.passages) || Array.isArray(parsed.cards) ||
+      if (Array.isArray(parsed.questions) || Array.isArray(parsed.passages) || Array.isArray(parsed.emqs) || Array.isArray(parsed.cards) ||
           Array.isArray(parsed.stations) || Array.isArray(parsed.videos) || Array.isArray(parsed.prompts)) {
         setMode("form");
       } else {
@@ -1611,6 +1611,7 @@ function isFormSupported(contentType: ContentType, parsed: any): boolean {
   return (
     Array.isArray(parsed.questions) ||
     Array.isArray(parsed.passages) ||
+    Array.isArray(parsed.emqs) ||
     Array.isArray(parsed.cards) ||
     Array.isArray(parsed.decks) ||
     Array.isArray(parsed.stations) ||
@@ -1633,11 +1634,13 @@ function inferContentTypeFromR2Key(key: string, body: string): ContentType | nul
     if (typeof j.type === "string" && j.type.trim()) return j.type.trim() as ContentType;
     const jHasMcq =
       (Array.isArray(j.questions) && j.questions.length > 0) ||
-      (Array.isArray(j.passages) && j.passages.length > 0);
+      (Array.isArray(j.passages) && j.passages.length > 0) ||
+      (Array.isArray(j.emqs) && j.emqs.length > 0);
     const jHasWritten = Array.isArray(j.prompts) && j.prompts.length > 0;
     if (jHasMcq && jHasWritten) return "mixed";
     if (Array.isArray(j.questions)) return "quiz";
     if (Array.isArray(j.passages)) return "bank";
+    if (Array.isArray(j.emqs)) return "quiz";
     if (Array.isArray(j.prompts)) return "written";
     if (Array.isArray(j.cards) || Array.isArray(j.decks) || Array.isArray(j.subdecks)) return "flashcard";
     if (Array.isArray(j.stations)) return "osce";
@@ -1669,7 +1672,8 @@ function FormEditorSwitch({
   // would otherwise show only half the pack.
   const hasMcq =
     (Array.isArray(parsed?.questions) && parsed.questions.length > 0) ||
-    (Array.isArray(parsed?.passages) && parsed.passages.length > 0);
+    (Array.isArray(parsed?.passages) && parsed.passages.length > 0) ||
+    (Array.isArray(parsed?.emqs) && parsed.emqs.length > 0);
   const hasWritten = Array.isArray(parsed?.prompts) && parsed.prompts.length > 0;
   if (hasMcq && hasWritten) {
     return <MixedEditor value={parsed} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} />;
@@ -1695,6 +1699,13 @@ function FormEditorSwitch({
     // Bank files may have a flat questions[] array without passages.
     // If the content type is explicitly "bank", use BankEditor;
     // otherwise use QuizEditor for regular quiz packs.
+    if (contentType === "bank") {
+      return <BankEditor value={parsed} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} />;
+    }
+    return <QuizEditor value={parsed} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} />;
+  }
+  if (Array.isArray(parsed?.emqs)) {
+    // EMQ-only pack (no flat questions): same bank/quiz split as above.
     if (contentType === "bank") {
       return <BankEditor value={parsed} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} />;
     }

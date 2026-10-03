@@ -220,8 +220,24 @@ export function PackExportDialog({
 
   function toQuestions(content: AnyContent): Array<{ stem: string; choices?: string[]; correct?: number; explanation?: string; modelAnswer?: string; rubric?: string[] }> {
     const c = content as any;
+    // EMQ stems print as standalone MCQs answering from their set's shared
+    // option list — the theme rides in the stem so the paper stays grouped.
+    const emqStems = Array.isArray(c.emqs)
+      ? c.emqs.flatMap((s: any) =>
+        (Array.isArray(s?.stems) ? s.stems : []).map((q: any) => ({
+          stem: `${s.theme ? `[${s.theme}] ` : ""}${q.question ?? q.stem ?? ""}`,
+          choices: s.options ?? [],
+          correct: q.correct ?? 0,
+          explanation: q.explanation ?? "",
+          modelAnswer: q.modelAnswer,
+          rubric: q.rubric,
+          difficulty: q.difficulty ?? s.difficulty,
+          tags: q.tags ?? s.tags,
+        }))
+      )
+      : [];
     if (c.questions) {
-      return c.questions.map((q: any) => ({
+      return [...c.questions.map((q: any) => ({
         stem: q.question ?? q.stem ?? "",
         choices: q.options ?? q.choices ?? [],
         correct: q.correct ?? 0,
@@ -230,10 +246,10 @@ export function PackExportDialog({
         rubric: q.rubric,
         difficulty: q.difficulty,
         tags: q.tags,
-      }));
+      })), ...emqStems];
     }
     if (c.passages) {
-      return c.passages.flatMap((p: any) =>
+      return [...c.passages.flatMap((p: any) =>
         (p.questions ?? []).map((q: any) => ({
           stem: `${p.title ? p.title + " - " : ""}${q.question ?? q.stem ?? ""}`,
           choices: q.options ?? q.choices ?? [],
@@ -244,8 +260,9 @@ export function PackExportDialog({
           difficulty: q.difficulty,
           tags: q.tags,
         }))
-      );
+      ), ...emqStems];
     }
+    if (emqStems.length > 0) return emqStems;
     if (c.prompts) {
       // Written prompts have no correct choice index — mark them so the
       // booklet renders a model-answer/rubric block instead of MCQ choices.

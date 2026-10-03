@@ -9,6 +9,7 @@ This document is a portable reference guide for authoring, editing, and managing
 ### A. Quiz Engine (`quiz`)
 - **Canonical File**: `questions.json`
 - **Location**: `content-files/qbank/<category>/<deck-name>/questions.json`
+- **EMQ sets (optional)**: a quiz pack may also carry a top-level `emqs` array — one shared option list (min 4, typically 6–12) answering 2+ stems, each scoring 1 point like a passage sub-question. Full schema: `skills/osler-content-authoring/SKILL.md` (§EMQ sets). A quiz pack needs at least one of `questions` or `emqs`; EMQ stems count as items toward 20-question blocks.
 - **Schema**:
 ```json
 {

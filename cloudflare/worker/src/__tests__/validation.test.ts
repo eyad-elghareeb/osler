@@ -30,13 +30,38 @@ function validate(obj: any, rules: { field: string; type: string; required?: boo
   }
   return { valid: errors.length === 0, errors };
 }
+function validateEmqSets(emqs: any, path: string, errors: string[], vid: (v: any) => boolean): void {
+  if (!Array.isArray(emqs)) {
+    errors.push(`${path}: \`emqs\` must be an array when present`);
+    return;
+  }
+  emqs.forEach((s: any, i: number) => {
+    const p = `${path}[${i}]`;
+    if (!vid(s?.id)) errors.push(`${p}: id required`);
+    if (typeof s?.theme !== "string" || !s.theme.trim()) errors.push(`${p}: theme required`);
+    if (!Array.isArray(s?.options) || s.options.length < 4) {
+      errors.push(`${p}: at least 4 options required`);
+    }
+    if (!Array.isArray(s?.stems) || s.stems.length < 2) {
+      errors.push(`${p}: at least 2 stems required`);
+    } else {
+      s.stems.forEach((st: any, j: number) => {
+        const q = `${p}.stems[${j}]`;
+        if (!vid(st?.id)) errors.push(`${q}: id required`);
+        if (typeof st?.question !== "string" || !st.question.trim()) errors.push(`${q}: question text required`);
+        if (typeof st?.correct !== "number" || st.correct < 0 || st.correct >= (s.options?.length ?? 0)) errors.push(`${q}: correct index out of bounds`);
+      });
+    }
+  });
+}
 function validateContent(contentType: string, parsed: any): string[] {
   const errors: string[] = [];
   if (!parsed || typeof parsed !== "object") return ["Content must be a JSON object"];
   const vid = (v: any) => typeof v === "string" && v.trim().length > 0;
   if (contentType === "quiz") {
-    const qs = parsed.questions;
-    if (!Array.isArray(qs)) return ["quiz: `questions` array required"];
+    const qs = Array.isArray(parsed.questions) ? parsed.questions : [];
+    const emqs = Array.isArray(parsed.emqs) ? parsed.emqs : [];
+    if (qs.length === 0 && emqs.length === 0) return ["quiz: at least one of `questions` or `emqs` is required"];
     qs.forEach((q: any, i: number) => {
       const p = `questions[${i}]`;
       if (!vid(q.id)) errors.push(`${p}: id required`);
@@ -44,16 +69,18 @@ function validateContent(contentType: string, parsed: any): string[] {
       if (!Array.isArray(q.options) || q.options.length < 2) errors.push(`${p}: at least 2 options required`);
       if (typeof q.correct !== "number" || q.correct < 0 || q.correct >= (q.options?.length ?? 0)) errors.push(`${p}: correct index out of bounds`);
     });
+    if (parsed.emqs !== undefined) validateEmqSets(parsed.emqs, "emqs", errors, vid);
   } else if (contentType === "mixed") {
     const qs = Array.isArray(parsed.questions) ? parsed.questions : [];
     const ps = Array.isArray(parsed.passages) ? parsed.passages : [];
+    const es = Array.isArray(parsed.emqs) ? parsed.emqs : [];
     const ws = Array.isArray(parsed.prompts) ? parsed.prompts : [];
-    if (qs.length === 0 && ps.length === 0 && ws.length === 0) {
-      return ["mixed: at least one of `questions`, `passages`, or `prompts` is required"];
+    if (qs.length === 0 && ps.length === 0 && es.length === 0 && ws.length === 0) {
+      return ["mixed: at least one of `questions`, `passages`, `emqs`, or `prompts` is required"];
     }
-    const hasMcq = qs.length > 0 || ps.length > 0;
+    const hasMcq = qs.length > 0 || ps.length > 0 || es.length > 0;
     if (!hasMcq || ws.length === 0) {
-      errors.push("mixed: needs both MCQ content (`questions` and/or `passages`) and written `prompts`");
+      errors.push("mixed: needs both MCQ content (`questions`, `passages`, and/or `emqs`) and written `prompts`");
     }
     qs.forEach((q: any, i: number) => {
       const p = `questions[${i}]`;
@@ -181,5 +208,43 @@ describe("validateContent", () => {
     expect(validateContent("mixed", good)).toEqual([]);
     expect(validateContent("mixed", {}).length).toBeGreaterThan(0);
     expect(validateContent("mixed", { questions: [{ id: "q1" }] }).length).toBeGreaterThan(0);
+  });
+  it("validates EMQ sets in quiz packs", () => {
+    const good = {
+      emqs: [
+        {
+          id: "emq-1",
+          theme: "Chest pain",
+          options: ["A", "B", "C", "D", "E", "F"],
+          stems: [
+            { id: "s1", question: "Stem one?", correct: 0 },
+            { id: "s2", question: "Stem two?", correct: 3 },
+          ],
+        },
+      ],
+    };
+    expect(validateContent("quiz", good)).toEqual([]);
+    expect(validateContent("quiz", { questions: [], emqs: [] }).length).toBeGreaterThan(0);
+    const bad = {
+      emqs: [{ id: "emq-1", theme: "", options: ["A", "B"], stems: [{ id: "s1", question: "", correct: 9 }] }],
+    };
+    expect(validateContent("quiz", bad).length).toBeGreaterThan(0);
+  });
+  it("counts EMQ sets as MCQ content in mixed packs", () => {
+    const good = {
+      emqs: [
+        {
+          id: "emq-1",
+          theme: "Chest pain",
+          options: ["A", "B", "C", "D"],
+          stems: [
+            { id: "s1", question: "Stem one?", correct: 0 },
+            { id: "s2", question: "Stem two?", correct: 1 },
+          ],
+        },
+      ],
+      prompts: [{ id: "w1", prompt: "Explain." }],
+    };
+    expect(validateContent("mixed", good)).toEqual([]);
   });
 });

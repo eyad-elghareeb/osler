@@ -30,9 +30,11 @@ export const BLOCK_SIZE = 20;
  *
  *  A bank pack addresses sub-questions in document order across passages, so a
  *  passage contributes its questions' worth of positions, not one position for
- *  the passage itself. Mixed packs interleave by pool order — the same order
- *  the chapter resolver walks. */
-const POOL_KEYS = ["questions", "passages", "prompts"] as const;
+ *  the passage itself. EMQ sets behave the same way: each set contributes one
+ *  position per stem (1 point each), never one position for the set itself.
+ *  Mixed packs interleave by pool order — the same order the chapter
+ *  resolver walks. */
+const POOL_KEYS = ["questions", "passages", "emqs", "prompts"] as const;
 
 /** Total addressable item count — the highest position a block range must reach. */
 export function countPoolItems(pack: any): number {
@@ -46,6 +48,13 @@ export function countPoolItems(pack: any): number {
       // passage still occupies one so the numbering stays contiguous.
       total += arr.reduce(
         (sum, p) => sum + (Array.isArray(p?.questions) && p.questions.length ? p.questions.length : 1),
+        0,
+      );
+    } else if (key === "emqs") {
+      // Each EMQ set contributes one position per stem; an empty set still
+      // occupies one so the numbering stays contiguous.
+      total += arr.reduce(
+        (sum, s) => sum + (Array.isArray(s?.stems) && s.stems.length ? s.stems.length : 1),
         0,
       );
     } else {

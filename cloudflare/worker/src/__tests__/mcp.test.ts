@@ -280,7 +280,7 @@ describe("MCP bulk_validate", () => {
     await ctx.r2Put("content/quiz/obj1/draft.json", VALID_QUIZ);
     const r = await call(ctx, "tools/call", { name: "bulk_validate", arguments: { ids: [ID_A] } });
     expect(r.result.structuredContent.valid).toBe(1);
-    expect(r.result.structuredContent.results[0].counts).toEqual({ questions: 1 });
+    expect(r.result.structuredContent.results[0].counts).toEqual({ questions: 1, emqSets: 0, emqStems: 0 });
   });
 
   it("reports schema errors inline without aborting", async () => {

@@ -360,7 +360,7 @@ function buildContent(node: ContentTreeNode, data: Record<string, unknown[]>, ef
 
   // Auto-detect mixed content if not already set but contains both questions and prompts
   if (nodeType !== "flashcard" && nodeType !== "osce" && nodeType !== "video") {
-    const hasMCQs = (data.questions && data.questions.length > 0) || (data.passages && data.passages.length > 0);
+    const hasMCQs = (data.questions && data.questions.length > 0) || (data.passages && data.passages.length > 0) || (data.emqs && data.emqs.length > 0);
     const hasWritten = data.prompts && data.prompts.length > 0;
     if (hasMCQs && hasWritten) {
       nodeType = "mixed";
@@ -411,6 +411,7 @@ function buildContent(node: ContentTreeNode, data: Record<string, unknown[]>, ef
         chapters,
         questions: data.questions ?? [],
         prompts: data.prompts as unknown as QuizContent["prompts"],
+        emqs: data.emqs as unknown as QuizContent["emqs"],
       } as QuizContent;
     case "bank":
       return {
@@ -420,6 +421,7 @@ function buildContent(node: ContentTreeNode, data: Record<string, unknown[]>, ef
         passages: data.passages as unknown as BankContent["passages"],
         questions: data.questions as unknown as BankContent["questions"],
         prompts: data.prompts as unknown as BankContent["prompts"],
+        emqs: data.emqs as unknown as BankContent["emqs"],
       } as BankContent;
     case "written":
       return {
@@ -437,6 +439,7 @@ function buildContent(node: ContentTreeNode, data: Record<string, unknown[]>, ef
         passages: data.passages as unknown as MixedContent["passages"],
         questions: data.questions as unknown as MixedContent["questions"],
         prompts: data.prompts as unknown as MixedContent["prompts"],
+        emqs: data.emqs as unknown as MixedContent["emqs"],
       } as MixedContent;
     case "osce":
       return { meta, type: "osce", stations: data.stations ?? [] } as OsceContent;
