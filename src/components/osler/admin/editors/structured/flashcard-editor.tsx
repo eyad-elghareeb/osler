@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Eye, ImagePlus } from "lucide-react";
+import { Eye, ImagePlus, Image as ImageIcon } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -381,7 +381,7 @@ function CardAssetFields({
   const structuredCount = [card?.image, card?.backImage].filter((v) => v != null).length;
 
   return (
-    <>
+    <div className="space-y-2">
       <AnimatedDisclosure
         label={structuredCount > 0 ? `${t("admin.structured.images")} (${structuredCount})` : t("admin.structured.images")}
         icon={ImagePlus}
@@ -430,14 +430,18 @@ function CardAssetFields({
                 onClick={() => setLightbox(src)}
                 title={src}
                 aria-label={src}
-                className="size-14 overflow-hidden rounded-lg border border-border bg-muted/40 transition-colors hover:border-primary/40"
+                className="relative size-14 overflow-hidden rounded-lg border border-border bg-muted/40 transition-colors hover:border-primary/40"
               >
+                {/* Placeholder behind the image: while the authenticated
+                    asset is still resolving (or when it fails) the tile
+                    shows an icon instead of a blank box. */}
+                <ImageIcon className="absolute inset-0 m-auto size-5 text-muted-foreground/40" />
                 <AdminAssetImage
                   url={resolveImageForPreview(src, { r2KeyBase, rawR2Key })}
                   alt=""
                   loading="lazy"
                   decoding="async"
-                  className="size-full object-contain"
+                  className="relative size-full object-contain"
                   onError={(e) => {
                     // Keep the tile: an author must be able to SEE that an image
                     // is missing, not find it silently absent.
@@ -458,7 +462,7 @@ function CardAssetFields({
           fileName={lightbox.split("/").pop()}
         />
       )}
-    </>
+    </div>
   );
 }
 

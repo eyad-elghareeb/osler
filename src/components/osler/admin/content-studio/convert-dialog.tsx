@@ -16,10 +16,11 @@
  */
 
 import * as React from "react";
-import { Loader2, Repeat2, AlertTriangle, CheckCircle2, ArrowRight } from "lucide-react";
+import { Loader2, Repeat2, ArrowRight } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
+import { SegmentedControl } from "@/components/osler/ui-primitives";
 import {
   Dialog,
   DialogContent,
@@ -41,7 +42,9 @@ import { dataUriToBytes, epubToMarkdown, hasZipMagic } from "@/components/osler/
 import {
   convertOptionsFrom,
   convertContent,
+  sourceHasChapters,
   type ConvertOption,
+  type ChapterHandling,
 } from "./converters";
 
 interface ConvertDialogProps {
@@ -71,6 +74,9 @@ export function ConvertDialog({ open, onOpenChange, node, onConverted }: Convert
   const [selected, setSelected] = React.useState<ConvertOption | null>(null);
   const [converted, setConverted] = React.useState<{ body: string; summary: string; itemCount?: number } | null>(null);
   const [converting, setConverting] = React.useState(false);
+  // Chapters become the chapter filter in the student's session-start modal;
+  // removing them merges the converted pack into one unfiltered pool.
+  const [chaptersMode, setChaptersMode] = React.useState<ChapterHandling>("retain");
 
   // ── Load the source body when the dialog opens ────────────────────────
   React.useEffect(() => {
@@ -80,6 +86,7 @@ export function ConvertDialog({ open, onOpenChange, node, onConverted }: Convert
     setEpubSource(false);
     setSelected(null);
     setConverted(null);
+    setChaptersMode("retain");
     setBodyLoading(true);
 
   const finishEpubBytes = (buf: ArrayBuffer) => {
@@ -181,6 +188,17 @@ export function ConvertDialog({ open, onOpenChange, node, onConverted }: Convert
   // flagged via epubSource when the loader decoded them.
   const isEpubSource = epubSource || (!!node?.r2Key && isEpubR2Key(node.r2Key));
 
+  // Whether the source declares chapters — controls the retain/remove toggle.
+  // EPUB extraction has no chapters to handle, so it never shows the toggle.
+  const hasChapters = React.useMemo(() => {
+    if (isEpubSource || bodyLoading || !body) return false;
+    try {
+      return sourceHasChapters(body);
+    } catch {
+      return false;
+    }
+  }, [body, bodyLoading, isEpubSource]);
+
   // ── Compute available conversion options ──────────────────────────────
   const options = React.useMemo(() => {
     if (!sourceType) return [];
@@ -192,7 +210,6 @@ export function ConvertDialog({ open, onOpenChange, node, onConverted }: Convert
           target: "library" as ContentType,
           label: t("admin.studio.convertEpubLabel"),
           description: t("admin.studio.convertEpubDesc"),
-          lossless: false,
         },
       ];
     }
@@ -231,7 +248,9 @@ export function ConvertDialog({ open, onOpenChange, node, onConverted }: Convert
       };
     }
     try {
-      const result = convertContent(sourceType, selected.target, body);
+      const result = convertContent(sourceType, selected.target, body, {
+        chapters: hasChapters ? chaptersMode : "retain",
+      });
       setConverted({ body: result.body, summary: result.summary, itemCount: result.itemCount });
     } catch (err) {
       setConverted(null);
@@ -240,7 +259,7 @@ export function ConvertDialog({ open, onOpenChange, node, onConverted }: Convert
         variant: "destructive",
       });
     }
-  }, [selected, sourceType, body, bodyLoading, epubBytes, isEpubSource, toast, t]);
+  }, [selected, sourceType, body, bodyLoading, epubBytes, isEpubSource, hasChapters, chaptersMode, toast, t]);
 
   // ── Confirm: create a new managed object with the converted body ─────
   async function handleConfirm() {
@@ -311,45 +330,64 @@ export function ConvertDialog({ open, onOpenChange, node, onConverted }: Convert
               {t("common.loading")}
             </div>
           ) : options.length === 0 ? (
-            <p className="rounded-xl border border-border bg-muted/30 p-4 text-center text-sm text-muted-foreground">
-              {t("admin.studio.convertNoOptions")}
-            </p>
+            <div className="space-y-1.5 rounded-xl border border-border bg-muted/30 p-4 text-center">
+              <p className="text-sm text-muted-foreground">
+                {t("admin.studio.convertNoOptions")}
+              </p>
+              {!isEpubSource && (
+                <p className="text-xs text-muted-foreground/80">
+                  {t("admin.studio.convertLosslessOnly")}
+                </p>
+              )}
+            </div>
           ) : (
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
               {options.map((opt) => (
-                <Button
+                <button
                   key={opt.target}
                   type="button"
-                  variant="ghost"
-                  size="default"
                   onClick={() => {
                     haptic("selection");
                     setSelected(opt);
                   }}
                   aria-pressed={selected?.target === opt.target}
                   className={cn(
-                    "h-auto w-full items-start justify-start rounded-xl border p-3 text-start",
+                    "w-full rounded-xl border p-3 text-start transition-colors",
                     "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
                     selected?.target === opt.target
                       ? "border-primary/50 bg-primary/10 ring-1 ring-primary/30"
                       : "border-border bg-card hover:bg-muted/40",
                   )}
                 >
-                  <div className="flex w-full items-center justify-between">
-                    <span className="text-sm font-semibold">{opt.label}</span>
-                    {opt.lossless ? (
-                      <span className="inline-flex items-center gap-0.5 rounded-full border border-success/30 bg-success/15 px-1.5 py-0.5 text-xs font-medium uppercase tracking-wider text-success">
-                        <CheckCircle2 className="size-2.5" /> {t("admin.studio.convertLossless")}
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-0.5 rounded-full border border-warning/30 bg-warning/15 px-1.5 py-0.5 text-xs font-medium uppercase tracking-wider text-warning">
-                        <AlertTriangle className="size-2.5" /> {t("admin.studio.convertLossy")}
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-muted-foreground">{opt.description}</p>
-                </Button>
+                  <span className="text-sm font-semibold">{opt.label}</span>
+                  <p className="mt-0.5 text-xs text-muted-foreground">{opt.description}</p>
+                </button>
               ))}
+            </div>
+          )}
+
+          {/* Chapters: keep them as session-setup filters, or drop them into one pool */}
+          {hasChapters && selected && !isEpubSource && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-border bg-card p-3">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold">{t("admin.studio.convertChapters")}</p>
+                <p className="text-[11px] text-muted-foreground">
+                  {t("admin.studio.convertChaptersHint")}
+                </p>
+              </div>
+              <SegmentedControl<ChapterHandling>
+                options={[
+                  { value: "retain", label: t("admin.studio.convertChaptersRetain") },
+                  { value: "remove", label: t("admin.studio.convertChaptersRemove") },
+                ]}
+                value={chaptersMode}
+                onChange={(v) => {
+                  haptic("selection");
+                  setChaptersMode(v);
+                }}
+                label={t("admin.studio.convertChapters")}
+                className="ms-auto"
+              />
             </div>
           )}
 

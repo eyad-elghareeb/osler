@@ -427,7 +427,7 @@ function GridTile({
       onClick={(e) => { haptic("selection"); onClick(e); }}
       onDoubleClick={() => { haptic("light"); onDoubleClick(); }}
       className={cn(
-        "group relative flex h-32 w-full flex-col justify-between rounded-xl border p-2.5 text-start transition-all",
+        "group relative flex h-36 w-full flex-col justify-between rounded-xl border p-2.5 text-start transition-all",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
         selected
           ? "border-primary/50 bg-primary/10 ring-1 ring-primary/30"
@@ -466,7 +466,7 @@ function GridTile({
       <div className="w-full min-w-0 space-y-0.5 my-auto">
         <p
           className={cn(
-            "w-full break-words font-semibold text-xs leading-snug text-foreground",
+            "w-full break-words text-balance font-semibold text-xs leading-snug text-foreground",
             isFolder ? "line-clamp-2" : "line-clamp-2",
           )}
           title={node.name}

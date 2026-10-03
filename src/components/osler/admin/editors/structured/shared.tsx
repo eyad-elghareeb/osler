@@ -3,7 +3,7 @@
 import * as React from "react";
 import dynamic from "next/dynamic";
 import { motion } from "framer-motion";
-import { ChevronUp, ChevronDown, ChevronRight, ChevronsDown, ChevronsUp, Plus, Trash2, ImagePlus, GripVertical, Upload, Eye, Loader2, Copy, CopyPlus, ClipboardPaste, MoreHorizontal, X, Tags } from "lucide-react";
+import { ChevronUp, ChevronDown, ChevronRight, ChevronsDown, ChevronsUp, Plus, Trash2, ImagePlus, Image as ImageIcon, GripVertical, Upload, Eye, Loader2, Copy, CopyPlus, ClipboardPaste, MoreHorizontal, X, Tags } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
@@ -1314,10 +1314,13 @@ export function ImageListField({
                   aria-label={t("admin.preview.previewImage")}
                   title={t("admin.preview.previewImage")}
                 >
+                  {/* Placeholder behind the image so a still-resolving or
+                      failed asset never renders as a blank band. */}
+                  <ImageIcon className="absolute inset-0 m-auto size-5 text-muted-foreground/40" />
                   <AdminAssetImage
                     url={resolveImageForPreview(img.src, { r2KeyBase, rawR2Key })}
                     alt={img.alt ?? ""}
-                    className="h-full w-full object-contain transition-transform group-hover:scale-105"
+                    className="relative h-full w-full object-contain transition-transform group-hover:scale-105"
                     onError={(e) => {
                       // Don't hide the whole <img> — show a muted fallback
                       // rectangle so the user can still see something is there.
