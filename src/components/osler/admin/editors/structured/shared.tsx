@@ -1502,6 +1502,44 @@ export function ChaptersEditor({ value, onChange, readOnly }: StructuredEditorPr
   function patchChapter(i: number, patch: any) {
     update(chapters.map((c, idx) => (idx === i ? { ...c, ...patch } : c)));
   }
+  const [clearArmed, setClearArmed] = React.useState(false);
+  React.useEffect(() => {
+    if (!clearArmed) return;
+    const id = setTimeout(() => setClearArmed(false), 5000);
+    return () => clearTimeout(id);
+  }, [clearArmed]);
+  function clearAllChapters() {
+    if (readOnly) return;
+    if (!clearArmed) {
+      setClearArmed(true);
+      return;
+    }
+    setClearArmed(false);
+    haptic("warning");
+    const strip = (item: any) => {
+      if (item && typeof item === "object") {
+        delete item.chapter;
+        delete item.chapterId;
+      }
+      return item;
+    };
+    const next: any = { ...value, chapters: [] };
+    if (Array.isArray(next.questions)) next.questions = next.questions.map(strip);
+    if (Array.isArray(next.prompts)) next.prompts = next.prompts.map(strip);
+    if (Array.isArray(next.passages)) {
+      next.passages = next.passages.map((p: any) => ({
+        ...strip({ ...p }),
+        questions: Array.isArray(p?.questions) ? p.questions.map(strip) : p?.questions,
+      }));
+    }
+    if (Array.isArray(next.emqs)) {
+      next.emqs = next.emqs.map((s: any) => ({
+        ...strip({ ...s }),
+        stems: Array.isArray(s?.stems) ? s.stems.map(strip) : s?.stems,
+      }));
+    }
+    onChange(next);
+  }
   const csv = (v: unknown): string => (Array.isArray(v) ? v.join(", ") : "");
   const parseCsv = (s: string): string[] =>
     s.split(",").map((x) => x.trim()).filter(Boolean);
@@ -1512,6 +1550,23 @@ export function ChaptersEditor({ value, onChange, readOnly }: StructuredEditorPr
         <SectionLabel>{t("admin.structured.chaptersOptional")}</SectionLabel>
         <BlocksPanel pack={value} onChange={onChange} readOnly={readOnly} />
         <ListToolbar onAdd={addChapter} addLabel={t("admin.structured.addChapter")} readOnly={readOnly} showCollapseControls onPaste={pasteIntoList} canPaste={canPaste} pasteBusy={pasteBusy} />
+        {chapters.length > 0 && !readOnly && (
+          <div className="flex justify-end">
+            <Button
+              size="xs"
+              variant={clearArmed ? "destructive" : "ghost"}
+              onClick={clearAllChapters}
+              title={t("admin.structured.clearChapters")}
+              aria-label={t("admin.structured.clearChapters")}
+              className="text-muted-foreground"
+            >
+              <Trash2 className="size-3 me-1" />
+              <span className="text-[11px]">
+                {clearArmed ? t("admin.structured.clearChaptersConfirm") : t("admin.structured.clearChapters")}
+              </span>
+            </Button>
+          </div>
+        )}
         {chapters.length === 0 ? (
           <p className="text-sm text-muted-foreground text-center py-4">{t("admin.structured.noChapters")}</p>
         ) : (

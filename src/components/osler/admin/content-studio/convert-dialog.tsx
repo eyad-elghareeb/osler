@@ -50,14 +50,19 @@ import {
 interface ConvertDialogProps {
   open: boolean;
   onOpenChange: (o: boolean) => void;
-  /** The node to convert. Null when closed. */
+  /** The node to convert. Null when closed. Null when using direct props. */
   node: ContentTreeNode | null;
+  /** Direct editor integration: bypass node loading with the live body. */
+  directBody?: string;
+  directType?: ContentType;
+  directTitle?: string;
+  directLanguage?: string;
   /** Called after a successful conversion — typically navigates to the
    *  newly-created object's editor. */
   onConverted?: (newId: string) => void;
 }
 
-export function ConvertDialog({ open, onOpenChange, node, onConverted }: ConvertDialogProps) {
+export function ConvertDialog({ open, onOpenChange, node, directBody, directType, directTitle, directLanguage, onConverted }: ConvertDialogProps) {
   const { t } = useI18n();
   const { toast } = useToast();
   const router = useRouter();
@@ -80,7 +85,19 @@ export function ConvertDialog({ open, onOpenChange, node, onConverted }: Convert
 
   // ── Load the source body when the dialog opens ────────────────────────
   React.useEffect(() => {
-    if (!open || !node) return;
+    if (!open) return;
+    // Direct editor mode: live body passed in, no fetch needed.
+    if (directBody != null && directType) {
+      setBody(directBody);
+      setEpubBytes(null);
+      setEpubSource(false);
+      setSelected(null);
+      setConverted(null);
+      setChaptersMode("retain");
+      setBodyLoading(false);
+      return;
+    }
+    if (!node) return;
     setBody("");
     setEpubBytes(null);
     setEpubSource(false);
@@ -168,10 +185,11 @@ export function ConvertDialog({ open, onOpenChange, node, onConverted }: Convert
         setBodyLoading(false);
       }
     })();
-  }, [open, node, toast, t, onOpenChange]);
+  }, [open, node, directBody, directType, toast, t, onOpenChange]);
 
   // ── Infer source content type ─────────────────────────────────────────
   const sourceType: ContentType | null = React.useMemo(() => {
+    if (directType) return directType;
     if (!node) return null;
     if (node.cloudObject?.content_type) return node.cloudObject.content_type;
     // Infer from extension / category
@@ -181,7 +199,7 @@ export function ConvertDialog({ open, onOpenChange, node, onConverted }: Convert
     if (node.r2Key?.includes("/osce/")) return "osce";
     if (node.r2Key?.includes("/videos/")) return "video";
     return "library";
-  }, [node]);
+  }, [node, directType]);
 
   // EPUB archives are binary — the "source type" is a format, not a body to parse.
   // Managed EPUB drafts surface as data-URI bodies rather than .epub keys,
@@ -263,12 +281,13 @@ export function ConvertDialog({ open, onOpenChange, node, onConverted }: Convert
 
   // ── Confirm: create a new managed object with the converted body ─────
   async function handleConfirm() {
-    if (!selected || !sourceType || !converted || !node) return;
+    if (!selected || !sourceType || !converted) return;
+    if (!node && directBody == null) return;
     setConverting(true);
     haptic("light");
     try {
-      const title = (node.cloudObject?.title ?? node.name).replace(/\.[^.]+$/, "") + ` (${selected.target})`;
-      const language = node.cloudObject?.language ?? "en";
+      const title = ((node?.cloudObject?.title ?? node?.name ?? directTitle ?? "pack").replace(/\.[^.]+$/, "")) + ` (${selected.target})`;
+      const language = node?.cloudObject?.language ?? directLanguage ?? "en";
       const createRes = await adminApi.createContent({
         contentType: selected.target,
         title,

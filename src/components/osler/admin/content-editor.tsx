@@ -16,6 +16,7 @@ import {
   ShieldAlert,
   PackagePlus,
   AlertTriangle,
+  Repeat2,
   X,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -79,6 +80,12 @@ import { r2KeyToWorkerUrl, formatBytes } from "@/components/osler/admin/editors/
 // Small shell (the heavy epubjs reader inside is dynamically imported), so a
 // static import keeps prop types exact without growing the initial bundle.
 import { ArtifactEditor, type ArtifactKind } from "@/components/osler/admin/editors/structured/artifact-editor";
+import dynamic from "next/dynamic";
+const ConvertDialog = dynamic(
+  () => import("@/components/osler/admin/content-studio/convert-dialog").then((m) => ({ default: m.ConvertDialog })),
+  { ssr: false },
+);
+import { convertOptionsFrom } from "@/components/osler/admin/content-studio/converters";
 import {
   arrayBufferToDataUri,
   dataUriApproxBytes,
@@ -147,6 +154,7 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
   const [lastSavedAt, setLastSavedAt] = React.useState<number | null>(null);
   const [deleteOpen, setDeleteOpen] = React.useState(false);
   const [publishOpen, setPublishOpen] = React.useState(false);
+  const [convertOpen, setConvertOpen] = React.useState(false);
   const [publishTargetPath, setPublishTargetPath] = React.useState("");
   // Unsaved-changes-on-back confirmation — replaces the old `confirm()` so
   // the prompt is a proper modal (dismissible, focus-trapped, keyboard-
@@ -1126,6 +1134,14 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
                 <span className="hidden sm:inline">{t("admin.content.editor.validate")}</span>
               </Button>
               )}
+              {/* Convert quiz/bank/written in place — same dialog as the
+                  studio list, fed with the live editor body. */}
+              {!binaryArtifact && obj && convertOptionsFrom(obj.content_type as ContentType).length > 0 && (
+              <Button variant="outline" size="xs" onClick={() => { haptic("selection"); setConvertOpen(true); }} title={t("admin.content.editor.convert")}>
+                <Repeat2 className="size-3 sm:me-1" />
+                <span className="hidden sm:inline">{t("admin.content.editor.convert")}</span>
+              </Button>
+              )}
               {canEdit && <Button variant="outline" size="xs" onClick={saveDraft} disabled={saving} title={t("admin.content.saveDraft")}>
                 {saving ? <Loader2 className="size-3 sm:me-1 animate-spin" /> : <Save className="size-3 sm:me-1" />}
                 <span className="hidden sm:inline">{t("admin.content.saveDraft")}</span>
@@ -1589,6 +1605,21 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* Convert dialog — same lossless converters as the studio list, fed
+          with the live editor body; always creates a NEW pack. */}
+      {!isRawMode && obj && convertOpen && (
+        <ConvertDialog
+          open={convertOpen}
+          onOpenChange={setConvertOpen}
+          node={null}
+          directBody={body}
+          directType={obj.content_type as ContentType}
+          directTitle={obj.title ?? undefined}
+          directLanguage={obj.language ?? "en"}
+          onConverted={(newId) => router.push(`/admin/content?id=${encodeURIComponent(newId)}`)}
+        />
+      )}
     </div>
   );
 }

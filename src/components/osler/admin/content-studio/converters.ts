@@ -105,14 +105,21 @@ export function sourceHasChapters(body: string): boolean {
 }
 
 /** Run a conversion. Throws on unsupported pairs (caller should use
- *  `convertOptionsFrom` to filter the dropdown). */
+ *  `convertOptionsFrom` to filter the dropdown). Also throws on invalid JSON
+ *  so callers never silently create an empty pack from a broken body. */
 export function convertContent(
   from: ContentType,
   to: ContentType,
   body: string,
   settings?: ConvertSettings,
 ): ConvertResult {
-  const parsed = safeParse(body) ?? {};
+  let parsed: any;
+  try {
+    parsed = JSON.parse(body);
+  } catch (e: any) {
+    throw new Error(`Invalid JSON body: ${e?.message ?? "unparseable"}`);
+  }
+  if (!parsed || typeof parsed !== "object") throw new Error("Invalid JSON body: expected an object");
   const strip = settings?.chapters === "remove";
 
   switch (from) {
@@ -160,15 +167,57 @@ function bankToQuiz(parsed: any, strip: boolean): ConvertResult {
   const fromPassages = passages.flatMap((p: any) =>
     Array.isArray(p?.questions) ? p.questions : [],
   );
-  const out: any = { ...parsed, type: "quiz", questions: [...fromPassages, ...flat] };
+  const merged = [...fromPassages, ...flat];
+  // Hardening: flattened passage + flat lists can share ids (e.g. q1 in two
+  // passages). Duplicate ids break grading/progress keys, so suffix repeats
+  // deterministically and report them instead of silently colliding.
+  const seen = new Set<string>();
+  let dupes = 0;
+  for (const q of merged) {
+    const id = typeof q?.id === "string" ? q.id : null;
+    if (!id) continue;
+    if (seen.has(id)) {
+      dupes += 1;
+      q.id = `${id}__${dupes + 1}`;
+    }
+    seen.add(typeof q?.id === "string" ? q.id : id ?? "");
+  }
+  // Hardening: passage shells can carry vignette text (content/title) that has
+  // nowhere to go on a flat quiz. Count them so the summary warns instead of
+  // silently dropping clinical context.
+  const droppedIntros = passages.filter(
+    (p: any) =>
+      (typeof p?.content === "string" && p.content.trim() !== "") ||
+      (typeof p?.title === "string" && p.title.trim() !== ""),
+  ).length;
+  const out: any = { ...parsed, type: "quiz", questions: merged };
   delete out.passages;
   if (strip) stripChapterRefs(out);
+  // Hardening: EMQ stems carry zero-based `correct` into the set's options —
+  // a stem whose index is out of range scores nothing. Flag them in the
+  // summary rather than failing the whole conversion.
+  const badEmq = emqs.reduce(
+    (n: number, s: any) =>
+      n +
+      (Array.isArray(s?.stems)
+        ? s.stems.filter(
+            (st: any) =>
+              !Number.isInteger(st?.correct) ||
+              st.correct < 0 ||
+              st.correct >= (Array.isArray(s?.options) ? s.options.length : 0),
+          ).length
+        : 0),
+    0,
+  );
   return {
     contentType: "quiz",
     body: JSON.stringify(out, null, 2),
     summary:
       `Flattened ${passages.length} passage(s) into ${out.questions.length} question(s)` +
       (emqs.length > 0 ? `, kept ${emqs.length} EMQ set(s)` : "") +
+      (dupes > 0 ? ` — re-stamped ${dupes} duplicate id(s)` : "") +
+      (droppedIntros > 0 ? ` — WARNING: ${droppedIntros} passage intro(s) dropped (vignette lived on the passage shell)` : "") +
+      (badEmq > 0 ? ` — WARNING: ${badEmq} EMQ stem(s) with out-of-range correct index` : "") +
       `.` +
       chapterNote(out, strip),
     itemCount: out.questions.length + emqStemCount(parsed),
@@ -194,10 +243,14 @@ function toMixed(parsed: any, from: ContentType, strip: boolean): ConvertResult 
     from === "written"
       ? `Kept ${promptCount} prompt(s); add MCQ questions in the Mixed editor.`
       : `Kept ${mcqCount} MCQ question(s); add written prompts in the Mixed editor.`;
+  const emptyWarn =
+    (from === "written" && mcqCount === 0) || (from !== "written" && promptCount === 0)
+      ? " NOTE: one section is empty — fill it in the Mixed editor before publishing (mixed validation needs BOTH)."
+      : "";
   return {
     contentType: "mixed",
     body: JSON.stringify(out, null, 2),
-    summary: kept + chapterNote(out, strip),
+    summary: kept + emptyWarn + chapterNote(out, strip),
     itemCount: from === "written" ? promptCount : mcqCount,
   };
 }
