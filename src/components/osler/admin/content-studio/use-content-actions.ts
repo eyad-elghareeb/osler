@@ -295,38 +295,52 @@ export function useContentActions({
     if (!capabilities.manageUsers) return;
     setBackfilling(true);
     try {
-      let backfilled = 0;
-      let existing = 0;
-      let truncated = false;
-      let guard = 0;
       const scoped = !!prefix;
-      while (guard++ < 150) {
-        const res = await callWithRetry(() =>
-          adminApi.backfillContent(prefix ? { prefix, limit: 20 } : {}),
-        );
-        backfilled += res.backfilled;
-        existing += res.existing;
-        if (res.complete) break;
-        if (res.backfilled === 0 && res.existing === 0 && (res.scanned ?? 0) === 0) break;
-        // Guard exhaustion with work still remaining is a truncated run, not
-        // a clean success — the next pass resumes where this one stopped.
-        if (guard >= 150 && (res.remaining ?? 0) > 0) truncated = true;
-        await new Promise((r) => setTimeout(r, 300));
+      // rclone-first preflight: confirm the out-of-band upload landed before
+      // adopting anything. A zero-file verify is a path typo, not a backfill.
+      if (scoped && prefix) {
+        try {
+          const v = await callWithRetry(() => adminApi.verifyPrefix(prefix));
+          if (v.dataFiles === 0) {
+            haptic("warning");
+            toast({
+              title: t("admin.toast.backfillEmpty"),
+              description: `${prefix} — ${t("admin.toast.backfillEmptyDesc", { keys: String(v.keys) })}`,
+              variant: "destructive",
+            });
+            return;
+          }
+        } catch {
+          // Verify is best-effort — a failure here must not block the adopt.
+        }
       }
-      haptic(truncated ? "warning" : "success");
+      const res = await adminApi.backfillFolderAuto(prefix ?? "", {
+        limit: 20,
+        maxRuns: scoped ? 60 : 150,
+      });
+      // Folder-scoped manifest rebuild (never a full-category scan for a
+      // folder backfill). Whole-bucket runs keep the legacy full rebuild.
+      try {
+        if (scoped && prefix) await adminApi.regenerateManifest("", prefix);
+        else autoRebuildForCategory("all");
+      } catch {
+        // Manifest rebuild failure must not mask a successful adopt.
+      }
+      haptic(res.complete ? "success" : "warning");
       toast({
-        title: truncated
-          ? t("admin.toast.backfillTruncated")
-          : t("admin.toast.backfillSuccess"),
+        title: res.complete
+          ? t("admin.toast.backfillSuccess")
+          : t("admin.toast.backfillTruncated"),
         description:
           (scoped ? `${prefix} — ` : "") +
           t("admin.toast.backfillSuccessDesc", {
-            backfilled: String(backfilled),
-            existing: String(existing),
-          }),
-        variant: truncated ? "destructive" : "default",
+            backfilled: String(res.backfilled),
+            existing: String(0),
+          }) +
+          (res.complete ? "" : ` (${t("admin.toast.backfillRuns", { runs: String(res.runs) })})`),
+        variant: res.complete ? "default" : "destructive",
       });
-      autoRebuildForCategory("all");
+      invalidateLocalCaches();
       onMutated();
     } catch {
       haptic("error");
@@ -1174,7 +1188,7 @@ export function useContentActions({
       const res = await adminApi.regenerateManifest("all");
       clearContentCache();
       invalidateContentVersion();
-      const failed = Object.entries(res.results).filter(([, v]) => !v.startsWith("ok") && v !== "empty");
+      const failed = Object.entries(res.results ?? {}).filter(([, v]) => !v.startsWith("ok") && v !== "empty");
       if (failed.length === 0) {
         toast({ title: t("admin.toast.manifestsRegenerated") });
       } else {

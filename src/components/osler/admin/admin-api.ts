@@ -629,8 +629,14 @@ export const adminApi = {
   },
   /** Create an "empty folder" by writing a `.keep` placeholder. */
   createR2Folder:  (path: string)                => req<{ ok: boolean; key: string }>("/v1/admin/content/r2-folder", "POST", { path }),
-  /** Rebuild the manifest for one category (or "all"). */
-  regenerateManifest: (category: string)         => req<{ ok: boolean; results: Record<string, string> }>("/v1/admin/content/regenerate-manifest", "POST", { category }),
+  /** Rebuild the manifest for one category (or "all"). Pass prefix for a
+   *  folder-scoped rebuild (rclone-first workflow), e.g.
+   *  "content-files/qbank/cardio/". Admin only. */
+  regenerateManifest: (category: string, prefix?: string) => req<{ ok: boolean; results?: Record<string, string>; scope?: string; category?: string; result?: unknown }>("/v1/admin/content/regenerate-manifest", "POST", prefix ? { prefix } : { category }),
+
+  /** Read-only preflight for the rclone-first workflow: confirms what an
+   *  out-of-band upload landed before backfill. Admin only. */
+  verifyPrefix: (prefix: string) => req<{ ok: boolean; scope: string; category: string; keys: number; dataFiles: number; imageFiles: number; adopted: number; sample: string[] }>("/v1/admin/content/verify-prefix", "POST", { prefix }),
 
   /** Sweep orphaned managed R2 objects (content/<type>/<uuid>/ keys with no
    *  content_objects row — debris from failed backfill runs). Bounded per
@@ -720,8 +726,29 @@ export const adminApi = {
   /** Batch backfill raw files to managed content_objects. Omit `prefix` for a
    *  whole-bucket run; pass a `content-files/<cat>/…/` prefix to adopt one
    *  folder at a time. The worker bounds each run, so callers loop until
-   *  `complete`. */
+   *  `complete`. Admin only (bulk path — content_admin is refused server-side). */
   backfillContent: (args?: { prefix?: string; limit?: number }) => req<{ ok: boolean; backfilled: number; existing: number; scanned: number; total: number; errors: string[]; complete: boolean; remaining: number; scope: string | null }>("/v1/admin/content/backfill", "POST", args ?? {}),
+
+  /** Auto-looping backfill for the rclone-first workflow: verify → backfill
+   *  until complete (or maxRuns / cancel). Reports per-run progress via
+   *  onProgress so the UI can render a real progress bar instead of a
+   *  toast-only fire-and-forget. Admin only. */
+  backfillFolderAuto: async (
+    prefix: string,
+    opts?: { limit?: number; maxRuns?: number; onProgress?: (s: { runs: number; backfilled: number; complete: boolean }) => void; shouldCancel?: () => boolean },
+  ) => {
+    const maxRuns = Math.min(150, Math.max(1, opts?.maxRuns ?? 60));
+    let backfilled = 0;
+    let runs = 0;
+    for (; runs < maxRuns; runs++) {
+      if (opts?.shouldCancel?.()) break;
+      const r = await adminApi.backfillContent({ prefix, limit: opts?.limit ?? 20 });
+      backfilled += r.backfilled;
+      opts?.onProgress?.({ runs: runs + 1, backfilled, complete: r.complete });
+      if (r.complete) return { ok: true, backfilled, runs: runs + 1, complete: true as const };
+    }
+    return { ok: true, backfilled, runs, complete: false as const };
+  },
 
   // Review (admin only)
   pendingQueue:    ()                            => req<{ items: ContentObject[] }>("/v1/admin/content/pending"),
