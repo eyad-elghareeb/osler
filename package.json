@@ -32,6 +32,7 @@
     "audit:guard": "node scripts/audit-theme-guard.mjs",
     "audit:button-fills": "node scripts/audit-button-fills.mjs src",
     "i18n:check": "node tauri-admin/scripts/check-i18n-parity.js",
+    "audit:i18n": "node scripts/audit-i18n-parity.mjs",
     "generate-manifests": "node scripts/generate-content-manifests.js",
     "generate-social-images": "node scripts/generate-social-images.js",
     "db:push": "echo 'Osler does not use Prisma — skipping db:push'",
@@ -40,7 +41,7 @@
     "test:flashcard-text": "node scripts/test-flashcard-note-text.mjs",
     "postinstall": "node scripts/fix-safari-lookbehind.mjs",
     "test:route-ready": "node scripts/check-route-ready.mjs",
-    "prebuild": "npm run test:route-ready"
+    "prebuild": "npm run test:route-ready && npm run audit:i18n"
   },
   "dependencies": {
     "@milkdown/crepe": "^7.22.1",

@@ -2895,7 +2895,7 @@ export const ar = {
     "admin.structured.copyHint": "الصق هذا العنصر في أي قائمة أخرى — أسئلة أو بطاقات أو محطات أو فيديوهات — في هذه الحزمة أو في غيرها.",
     "admin.structured.nothingToPaste": "لا يوجد ما يُلصق",
     "admin.structured.nothingToPasteHint": "انسخ عنصرًا أولاً، أو الصق JSON منسوخًا من مكان آخر.",
-    "admin.structured.pastedCount": "تم لصق عنصر واحد",
+    "admin.structured.pastedCount": "تم لصق {count} عنصر",
     "admin.structured.pastedCountPlural": "تم لصق {count} عناصر",
     "admin.structured.duplicated": "تم التكرار",
     "admin.structured.noCards": "لا توجد بطاقات بعد",
