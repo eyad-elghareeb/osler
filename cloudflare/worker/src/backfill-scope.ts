@@ -38,10 +38,21 @@ export function parseBackfillScope(raw: unknown): BackfillScope | null {
     throw new Error("Prefix must start with content-files/");
   }
   const seg = norm.slice("content-files/".length).split("/")[0] ?? "";
-  if (!(BACKFILL_CATEGORIES as readonly string[]).includes(seg)) {
+  if (!isBackfillCategory(seg)) {
     throw new Error("Prefix must be under a content category");
   }
   return { scope: norm, cat: seg };
+}
+
+/**
+ * The canonical membership test for a category segment.
+ *
+ * This list was duplicated verbatim in nine places across the HTTP routes and
+ * the MCP tools, which is how a category ends up accepted by the verify tool
+ * and rejected by the adopt tool. Every check goes through here.
+ */
+export function isBackfillCategory(seg: unknown): seg is (typeof BACKFILL_CATEGORIES)[number] {
+  return typeof seg === "string" && (BACKFILL_CATEGORIES as readonly string[]).includes(seg);
 }
 
 /** Escape `%`, `_` and `\` so a folder prefix with wildcard characters only
@@ -123,7 +134,7 @@ export function parseCopyPrefix(fromRaw: unknown, toRaw: unknown): CopyPrefix {
     const n = trimmed.endsWith("/") ? trimmed : `${trimmed}/`;
     if (!n.startsWith("content-files/")) throw new Error(`${label} prefix must start with content-files/`);
     const seg = n.slice("content-files/".length).split("/")[0] ?? "";
-    if (!(BACKFILL_CATEGORIES as readonly string[]).includes(seg)) {
+    if (!isBackfillCategory(seg)) {
       throw new Error(`${label} prefix must be under a content category`);
     }
     return n;

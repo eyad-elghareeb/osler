@@ -11,7 +11,7 @@ import type { McpEnv } from "./auth";
 import { decodePdfInput, extractPdfPages } from "./pdf-text";
 import { parseMcqText, parseWrittenText } from "./pdf-structure";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT } from "../backfill-adopt";
-import { escapeLike, ledgerFrom, listingPageCap, opReserve, type OpLedger } from "../backfill-scope";
+import { escapeLike, ledgerFrom, listingPageCap, opReserve, isBackfillCategory, BACKFILL_CATEGORIES, type OpLedger } from "../backfill-scope";
 
 export interface McpLog {
   info(msg: string, extra?: Record<string, unknown>): void;
@@ -1448,7 +1448,7 @@ export const TOOLS: ToolDef[] = [
     inputSchema: {
       type: "object",
       properties: {
-        category: { type: "string", enum: ["qbank", "flashcard", "osce", "library", "videos"], description: "Content category" },
+        category: { type: "string", enum: [...BACKFILL_CATEGORIES], description: "Content category" },
       },
       required: ["category"],
     },
@@ -1470,7 +1470,7 @@ export const TOOLS: ToolDef[] = [
     inputSchema: {
       type: "object",
       properties: {
-        category: { type: "string", enum: ["qbank", "flashcard", "osce", "library", "videos", "all"], description: "Category to update" },
+        category: { type: "string", enum: [...BACKFILL_CATEGORIES, "all"], description: "Category to update" },
         touchedPaths: { type: "array", items: { type: "string" }, description: "Optional specific folder paths that changed" },
       },
       required: ["category"],
@@ -1479,7 +1479,7 @@ export const TOOLS: ToolDef[] = [
       requireAdmin(ctx, "smart_update_manifest");
       const cat = typeof args?.category === "string" ? args.category.trim() : "";
       const paths = Array.isArray(args?.touchedPaths) ? args.touchedPaths.map(String) : undefined;
-      const categories = cat === "all" ? ["qbank", "flashcard", "osce", "library", "videos"] : [cat];
+      const categories = cat === "all" ? [...BACKFILL_CATEGORIES] : [cat];
       const results: Record<string, any> = {};
       for (const c of categories) {
         if (ctx.updateManifestIncremental) {
@@ -1510,7 +1510,7 @@ export const TOOLS: ToolDef[] = [
       }
       const scope = raw.endsWith("/") ? raw : `${raw}/`;
       const seg = scope.slice("content-files/".length).split("/")[0] ?? "";
-      if (!["qbank", "flashcard", "osce", "library", "videos"].includes(seg)) {
+      if (!isBackfillCategory(seg)) {
         throw new ToolError("prefix must be under a content category (qbank|flashcard|osce|library|videos)");
       }
       const keys: string[] = [];
@@ -1560,7 +1560,7 @@ export const TOOLS: ToolDef[] = [
       }
       const scope = raw.endsWith("/") ? raw : `${raw}/`;
       const seg = scope.slice("content-files/".length).split("/")[0] ?? "";
-      if (!["qbank", "flashcard", "osce", "library", "videos"].includes(seg)) {
+      if (!isBackfillCategory(seg)) {
         throw new ToolError("prefix must be under a content category");
       }
       const perRun = Math.min(40, Math.max(1, Number.isInteger(args?.limit) ? Number(args.limit) : 20));
@@ -1667,7 +1667,7 @@ export const TOOLS: ToolDef[] = [
       }
       const scope = raw.endsWith("/") ? raw : `${raw}/`;
       const seg = scope.slice("content-files/".length).split("/")[0] ?? "";
-      if (!["qbank", "flashcard", "osce", "library", "videos"].includes(seg)) {
+      if (!isBackfillCategory(seg)) {
         throw new ToolError("prefix must be under a content category");
       }
       const maxFiles = Math.min(40, Math.max(1, Number.isInteger(args?.limit) ? Number(args.limit) : 20));
@@ -1770,7 +1770,7 @@ export const TOOLS: ToolDef[] = [
         }
         const n = s.endsWith("/") ? s : `${s}/`;
         const seg = n.slice("content-files/".length).split("/")[0] ?? "";
-        if (!["qbank", "flashcard", "osce", "library", "videos"].includes(seg)) {
+        if (!isBackfillCategory(seg)) {
           throw new ToolError(`${label} prefix must be under a content category`);
         }
         return n;
@@ -1831,7 +1831,7 @@ export const TOOLS: ToolDef[] = [
       }
       const scope = raw.endsWith("/") ? raw : `${raw}/`;
       const seg = scope.slice("content-files/".length).split("/")[0] ?? "";
-      if (!["qbank", "flashcard", "osce", "library", "videos"].includes(seg)) {
+      if (!isBackfillCategory(seg)) {
         throw new ToolError("prefix must be under a content category");
       }
       if (!ctx.regenerateManifestScope) throw new ToolError("Host scoped manifest rebuilder not wired");

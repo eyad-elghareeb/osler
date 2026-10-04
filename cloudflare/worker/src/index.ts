@@ -51,9 +51,9 @@ import { buildAdminUsersListQuery } from "./admin-users";
 import { supportThreadsWithMessages } from "./support-threads";
 import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-head";
 import { aggregateClsRoutes, aggregateMetrics, aggregateShiftSources, type VitalRow } from "./web-vitals";
-import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, type OpLedger } from "./backfill-scope";
+import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, isBackfillCategory, BACKFILL_CATEGORIES, type OpLedger } from "./backfill-scope";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT, metadataForDataFile, mergeFileMetas, type FileMeta } from "./backfill-adopt";
-import { CATEGORY_TO_DEFAULT_TYPE, guessImageContentType, isArticleMetaFileName } from "./r2-keys";
+import { CATEGORY_TO_DEFAULT_TYPE, CATEGORY_TYPE_MAP, guessImageContentType, isArticleMetaFileName } from "./r2-keys";
 import {
   contentWriteKeyError,
   planParts,
@@ -2284,7 +2284,7 @@ async function deleteContentObject(env: Env, objectId: string, actorId: string):
 
 
 const ASSET_FOLDERS = new Set(["images", "assets", "media"]);
-const CATEGORY_TYPE_MAP: Record<string, string | null> = { qbank: null, flashcard: "flashcard", osce: "osce", library: "library", videos: "video" };
+// CATEGORY_TYPE_MAP now lives in r2-keys.ts (the single category table).
 const FILE_TYPE_KEYS: Record<string, string> = { questions: "quiz", passages: "bank", prompts: "written", cards: "flashcard", videos: "video", stations: "osce" };
 
 function inferTypeFromFileName(files: string[]): string | null {
@@ -6730,7 +6730,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
 
       const walkPrefixes: { prefix: string; cat: string }[] = scope
         ? [{ prefix: scope, cat: scopeCat }]
-        : ["qbank", "flashcard", "osce", "library", "videos"].map((cat) => ({ prefix: `content-files/${cat}/`, cat }));
+         : [...BACKFILL_CATEGORIES].map((cat) => ({ prefix: `content-files/${cat}/`, cat }));
       let backfilled = 0;
       let existing = 0;
       let scanned = 0;
@@ -6966,7 +6966,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       // is left (converging via the per-file cache) instead of each spending
       // a full free-plan budget and dying together.
       const routeLedger: OpLedger = ledgerFrom(env);
-      const categories = cat === "all" ? ["qbank","flashcard","osce","library","videos"] : [cat];
+      const categories = cat === "all" ? [...BACKFILL_CATEGORIES] : [cat];
       const results: Record<string, string> = {};
       for (const c of categories) { try { results[c] = await regenerateManifestForCategory(env, c, routeLedger) ? "ok" : "empty"; } catch (e: any) { results[c] = "error: " + e.message; } }
       await auditLog(env, session.user.id, "regenerate_manifest", null, { category: cat }, log);
