@@ -362,9 +362,12 @@ export function useContentActions({
       });
       invalidateLocalCaches();
       onMutated();
-    } catch {
+    } catch (err) {
       haptic("error");
-      toast({ title: t("admin.toast.backfillFailed"), variant: "destructive" });
+      // The worker returns the actual reason ("Content storage not configured",
+      // "Forbidden", "DB write failed for content-files/qbank/x: …"); dropping
+      // it leaves an operator with a red toast and nothing to act on.
+      toast({ title: t("admin.toast.backfillFailed"), description: errText(err), variant: "destructive" });
     } finally {
       setBackfilling(false);
     }
@@ -385,9 +388,9 @@ export function useContentActions({
         }),
       });
       onMutated();
-    } catch {
+    } catch (err) {
       haptic("error");
-      toast({ title: t("admin.toast.gcOrphansFailed"), variant: "destructive" });
+      toast({ title: t("admin.toast.gcOrphansFailed"), description: errText(err), variant: "destructive" });
     } finally {
       setGcRunning(false);
     }
@@ -954,7 +957,7 @@ export function useContentActions({
       downloadBlob(blob, node.name);
     } catch (err) {
       console.error("Download failed:", err);
-      toast({ title: t("admin.toast.downloadFailed"), variant: "destructive" });
+      toast({ title: t("admin.toast.downloadFailed"), description: errText(err), variant: "destructive" });
     }
   }
 
