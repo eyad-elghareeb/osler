@@ -21,7 +21,7 @@ import {
   ChevronLeft, ChevronRight, ArrowUp, RefreshCw, Search,
   LayoutGrid, List as ListIcon, ListTree, FolderPlus, FilePlus, Upload,
   Plus, Sparkles, Loader2, Home, PanelLeft, PanelRight, MoreHorizontal,
-  Trash2, Filter,
+  Trash2, Filter, FolderSearch, Copy,
 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
@@ -72,6 +72,8 @@ export interface ExplorerToolbarProps {
   backfilling?: boolean;
   onGcOrphans?: () => void;
   gcRunning?: boolean;
+  onVerifyFolder?: () => void;
+  onCopyFolder?: () => void;
   railOpen: boolean;
   onToggleRail: () => void;
   detailOpen: boolean;
@@ -92,6 +94,7 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
     onRegenerateManifests, regenerating,
     onBackfill, backfilling,
     onGcOrphans, gcRunning,
+    onVerifyFolder, onCopyFolder,
     railOpen, onToggleRail, detailOpen, onToggleDetail, className,
   } = props;
 
@@ -332,6 +335,21 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
                   <Trash2 className="me-2 size-3.5" />
                 )}
                 {t("admin.studio.gcOrphans")}
+              </DropdownMenuItem>
+            )}
+            {/* The rclone-first workflow: preflight a folder before adopting it,
+                and reorganise content server-side without moving bytes through
+                the browser. Both are admin-only like everything else here. */}
+            {onVerifyFolder && (
+              <DropdownMenuItem onClick={onVerifyFolder}>
+                <FolderSearch className="me-2 size-3.5" />
+                {t("admin.studio.verifyFolder")}
+              </DropdownMenuItem>
+            )}
+            {onCopyFolder && (
+              <DropdownMenuItem onClick={onCopyFolder}>
+                <Copy className="me-2 size-3.5" />
+                {t("admin.studio.copyFolder")}
               </DropdownMenuItem>
             )}
           </DropdownMenuContent>

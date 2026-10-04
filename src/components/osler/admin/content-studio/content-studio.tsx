@@ -72,6 +72,9 @@ import { BulkConfirmDialog, type BulkDanger } from "./bulk-confirm-dialog";
 import { collectStagedKeys } from "./types";
 import { useAdminIdentity } from "@/components/osler/admin/admin-context";
 import { ConvertDialog } from "./convert-dialog";
+import { VerifyFolderDialog } from "./verify-folder-dialog";
+import { CopyFolderDialog } from "./copy-folder-dialog";
+import { buildPrefix, type ContentCategory } from "./folder-prefix";
 import { MoveContentDialog } from "./move-dialog";
 import { ContentSearchModal } from "./search-modal";
 import {
@@ -135,6 +138,8 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
 
   // ── Navigation state ──────────────────────────────────────────────────
   const [activeFolder, setActiveFolder] = React.useState<string>("");
+  const [verifyOpen, setVerifyOpen] = React.useState(false);
+  const [copyOpen, setCopyOpen] = React.useState(false);
   const [history, setHistory] = React.useState<string[]>([""]);
   const [historyIdx, setHistoryIdx] = React.useState(0);
 
@@ -817,6 +822,13 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
           : crumb))
     : [{ path: "", label: t("admin.studio.breadcrumbRoot") }];
 
+  // Prefill for the rclone-flow dialogs: whatever folder is on screen, so the
+  // common case is one click. `__drafts__` is a studio-only overlay, not an R2
+  // prefix, so it must never leak into a content-files/ path.
+  const folderPrefixPrefill = currentCategory
+    ? buildPrefix(currentCategory.folder as ContentCategory, currentPathWithinCat === "__drafts__" ? "" : currentPathWithinCat)
+    : undefined;
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       {/* The studio is the one admin hub with no AdminPageFrame, so it has no
@@ -864,6 +876,8 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
         backfilling={actions.backfilling}
         onGcOrphans={requestBulkConfirm("gcOrphans")}
         gcRunning={actions.gcRunning}
+        onVerifyFolder={capabilities.manageUsers ? () => setVerifyOpen(true) : undefined}
+        onCopyFolder={capabilities.manageUsers ? () => setCopyOpen(true) : undefined}
         railOpen={railOpen}
         onToggleRail={() => {
           if (window.innerWidth < 768) {
@@ -1196,6 +1210,17 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
         onOpenChange={(o) => !o && actions.closeConvertDialog()}
         node={dialog.convertNode}
         onConverted={(id) => { actions.closeConvertDialog(); router.push(`/admin/content?id=${encodeURIComponent(id)}`); }}
+      />
+      <VerifyFolderDialog
+        open={verifyOpen}
+        onOpenChange={setVerifyOpen}
+        initialPrefix={folderPrefixPrefill}
+      />
+      <CopyFolderDialog
+        open={copyOpen}
+        onOpenChange={setCopyOpen}
+        initialFrom={folderPrefixPrefill}
+        onCopied={loadUnified}
       />
       <MoveContentDialog
         open={dialog.moveOpen}
