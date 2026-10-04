@@ -2023,6 +2023,46 @@ async function deleteManagedBase(env: Env, base: string, log?: OpLedger): Promis
  */
 const lastAssetCopyTruncated = new Map<string, boolean>();
 
+/**
+ * Guarded registry insert for the adopt paths.
+ *
+ * Every caller reads the registry first, filters candidates, then writes —
+ * which leaves a window where two runs (an MCP agent and a UI click, or two
+ * admins) both decide the same raw pack is unadopted. `r2_key_base` is
+ * UNIQUE but is derived from a freshly minted id, so it never catches that:
+ * both rows land, the Content Studio shows the pack twice, and whichever
+ * publishes last silently overwrites the other's student-facing copy.
+ *
+ * The guard moves the check into the INSERT so SQLite decides atomically —
+ * `SELECT … WHERE NOT EXISTS` is part of the same statement. The extra
+ * trailing bind is the key the guard matches. A losing run gets
+ * `meta.changes === 0`, which callers count so `backfilled` never claims a
+ * pack another run adopted.
+ */
+function adoptInsertStmt(env: Env) {
+  return env.DB.prepare(
+    "INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, published_r2_key, origin_r2_key, created_by, created_at, updated_at, reviewed_by, reviewed_at) " +
+    "SELECT ?, ?, ?, ?, 'en', 'published', ?, ?, ?, ?, ?, ?, ? " +
+    "WHERE NOT EXISTS (SELECT 1 FROM content_objects WHERE published_r2_key = ?)",
+  );
+}
+
+/** Rows an adopt batch actually inserted — a guarded insert reports 0 when a
+ *  concurrent run won the key. */
+function countInserted(results: any[] | undefined): { inserted: number; skipped: number } {
+  let inserted = 0;
+  let skipped = 0;
+  for (const r of results ?? []) {
+    if (typeof r?.meta?.changes === "number") {
+      if (r.meta.changes > 0) inserted += r.meta.changes;
+      else skipped += 1;
+    } else {
+      inserted += 1;
+    }
+  }
+  return { inserted, skipped };
+}
+
 const CONTENT_TYPE_TO_CATEGORY: Record<string, string> = {
   quiz: "qbank", bank: "qbank", written: "qbank", mixed: "qbank",
   flashcard: "flashcard", osce: "osce",
@@ -2856,7 +2896,7 @@ async function updateManifestIncremental(env: Env, category: string, touchedPath
     const objects: any[] = [];
     {
       let cursor: string | undefined = undefined;
-      for (let page = 0; page < 10; page++) {
+      for (let page = 0; page < listingPageCap(log, reserve); page++) {
         if (log.used >= log.cap - reserve) break;
         log.used += 1;
         const listed: any = await env.CONTENT.list({ prefix, limit: 1000, cursor });
@@ -6500,8 +6540,9 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       if (!env.CONTENT) return [];
       const keys: string[] = [];
       let cursor: string | undefined = undefined;
-      for (let page = 0; page < 10; page++) {
-        if (ledger && ledger.used >= ledger.cap - opReserve(ledger.cap)) break;
+      const reserve = ledger ? opReserve(ledger.cap) : 0;
+      for (let page = 0; page < (ledger ? listingPageCap(ledger, reserve) : 10); page++) {
+        if (ledger && ledger.used >= ledger.cap - reserve) break;
         if (ledger) ledger.used += 1;
         const listed: any = await env.CONTENT.list({ prefix, limit: 1000, cursor });
         if (!listed || !listed.objects) break;
@@ -6754,7 +6795,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
               }
               const adoptNow = now();
               dbStatements.push(
-                env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, published_r2_key, origin_r2_key, created_by, created_at, updated_at, reviewed_by, reviewed_at) VALUES (?, ?, ?, ?, 'en', 'published', ?, ?, ?, ?, ?, ?, ?)").bind(adopted.objectId, adopted.r2Base, adopted.contentType, adopted.title, key, key, session.user.id, adoptNow, adoptNow, session.user.id, adoptNow)
+                adoptInsertStmt(env).bind(adopted.objectId, adopted.r2Base, adopted.contentType, adopted.title, key, key, session.user.id, adoptNow, adoptNow, session.user.id, adoptNow, key)
               );
               existingByPub.set(key, { id: adopted.objectId });
               backfilled += 1;
@@ -6768,14 +6809,20 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
 
         // Commit this prefix's rows before moving on, so a mid-run failure
         // leaves durable progress a retry resumes via published_r2_key.
+        // A guarded insert that a concurrent run already satisfied contributes
+        // nothing, so the reported count is what actually landed rather than
+        // what this run intended.
+        let skipped = 0;
         for (let i = 0; i < dbStatements.length; i += BATCH_SIZE) {
           const chunk = dbStatements.slice(i, i + BATCH_SIZE);
           try {
-            await env.DB.batch(chunk);
+            const results = await env.DB.batch(chunk);
+            skipped += countInserted(results).skipped;
           } catch (err: any) {
             return json({ error: `DB write failed for ${prefix}: ${err.message}`, backfilled, existing }, 500, origin, log);
           }
         }
+        backfilled -= skipped;
         if (hitCap) {
           stoppedEarly = true;
           break;
@@ -6805,7 +6852,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       let budget = MAX_ORPHAN_DELETES;
       for (const pfx of prefixes) {
         let cursor: string | undefined = undefined;
-        for (let page = 0; page < 40; page++) {
+        for (let page = 0; page < listingPageCap(gcLedger, gcReserve); page++) {
           if (gcLedger.used >= gcLedger.cap - gcReserve) { remaining += 1; break; }
           gcLedger.used += 1;
           const listed: any = await env.CONTENT.list({ prefix: pfx, limit: 1000, cursor });
@@ -6853,7 +6900,14 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       const keys: string[] = [];
       let cursor: string | undefined = undefined;
       let truncated = false;
-      for (let page = 0; page < 20; page++) {
+      // Read-only preflight, but a 20-page walk is still 20 subrequests —
+      // budget it so verify can never be the call that exhausts an
+      // invocation mid-adopt.
+      const vLedger = ledgerFrom(env);
+      const vReserve = opReserve(vLedger.cap);
+      for (let page = 0; page < listingPageCap(vLedger, vReserve); page++) {
+        if (vLedger.used >= vLedger.cap - vReserve) { truncated = true; break; }
+        vLedger.used += 1;
         const listed: any = await env.CONTENT.list({ prefix: scope.scope, limit: 1000, cursor });
         if (!listed || !listed.objects) break;
         for (const o of listed.objects) keys.push(o.key);
@@ -6999,7 +7053,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
           // cost one budgeted GET in the rebuilder instead.
           if (adopted.body.length <= 1048576) preloaded.set(key, adopted.body);
           dbStatements.push(
-            env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, published_r2_key, origin_r2_key, created_by, created_at, updated_at, reviewed_by, reviewed_at) VALUES (?, ?, ?, ?, 'en', 'published', ?, ?, ?, ?, ?, ?, ?)").bind(adopted.objectId, adopted.r2Base, adopted.contentType, adopted.title, key, key, session.user.id, t, t, session.user.id, t)
+            adoptInsertStmt(env).bind(adopted.objectId, adopted.r2Base, adopted.contentType, adopted.title, key, key, session.user.id, t, t, session.user.id, t, key)
           );
           have.add(key);
           backfilled += 1;
@@ -7007,13 +7061,16 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
           if (errors.length < 50) errors.push(`${key}: ${e?.message ?? e}`);
         }
       }
+      let skipped = 0;
       for (let i = 0; i < dbStatements.length; i += 25) {
         try {
-          await env.DB.batch(dbStatements.slice(i, i + 25));
+          const results = await env.DB.batch(dbStatements.slice(i, i + 25));
+          skipped += countInserted(results).skipped;
         } catch (err: any) {
           return json({ error: `DB write failed for ${scope.scope}: ${err.message}`, backfilled }, 500, origin, log);
         }
       }
+      backfilled -= skipped;
       const remaining = candidates.length - backfilled;
       let manifest: unknown = "skipped";
       let manifestPartial = false;

@@ -114,3 +114,28 @@ Every bulk endpoint writes an `admin_audit` row (`backfill_content`,
 dashboard. `get_content_version` confirms the student-visible stamp moved;
 `verify-prefix` confirms what physically landed (`truncated:true` means
 the listing capped — narrow the prefix).
+
+## 5. Invariants worth knowing before you edit this code
+
+- **One ledger per invocation.** Every bulk loop sizes itself from a single
+  `ledgerFrom(env)` and stops while `opReserve` headroom remains. A loop with
+  its own hard-coded page cap is a bug — it dies on a free plan instead of
+  converging.
+- **Listing gets at most a quarter of the ledger** (`listingPageCap`). A walk
+  that spends the whole ledger advances its cursor past keys it never had
+  budget to adopt; the next run rescans from the top and the import livelocks
+  forever.
+- **Half-finished work must be REPORTED.** `complete:false`, `truncated:true`,
+  `assetsTruncated:true`, `remaining` — a silent truncation is exactly the bug
+  class that used to present as images randomly 404ing for students.
+- **The registry guard.** Adopt paths insert `… SELECT … WHERE NOT EXISTS
+  (SELECT 1 FROM content_objects WHERE published_r2_key = ?)` so a concurrent
+  run cannot adopt one pack twice; the loser sees `meta.changes === 0` and
+  must not count it as progress. `npm run audit:content-inserts` (part of
+  `npm test`) fails if that guard is dropped, if a column name is not in the
+  migrations, or if a placeholder count drifts from the column list. It lives
+  in a script rather than a test because the suite runs inside workerd, where
+  host filesystem reads do not work.
+- **`copied` is approximate; completion is the contract.** Copy pages are
+  atomic so a resume cursor never skips a key, which means the per-run count
+  can overshoot `maxKeys` by up to one page.

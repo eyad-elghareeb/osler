@@ -13,7 +13,8 @@
     "tail": "wrangler tail",
     "secret:list": "wrangler secret list",
     "seed-admin": "npx tsx seed-admin.ts",
-    "test": "vitest run",
+    "test": "npm run audit:content-inserts && vitest run",
+    "audit:content-inserts": "node scripts/audit-content-inserts.mjs",
     "test:watch": "vitest"
   },
   "devDependencies": {

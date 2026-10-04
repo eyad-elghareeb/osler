@@ -1597,6 +1597,7 @@ export const TOOLS: ToolDef[] = [
         if (!candidates.length) { complete = true; break; }
         let processedThisRun = 0;
         let deferredThisRun = 0;
+        let alreadyAdopted = 0;
         for (const key of candidates.slice(0, perRun)) {
           if (ctx.ledger.used >= ctx.ledger.cap - reserve) break;
           try {
@@ -1613,17 +1614,31 @@ export const TOOLS: ToolDef[] = [
               continue;
             }
             const t = Date.now();
-            await ctx.env.DB.prepare(
-              "INSERT INTO content_objects (id, title, content_type, status, r2_key_base, published_r2_key, origin_r2_key, created_by, created_at, updated_at, published_at) VALUES (?, ?, ?, 'published', ?, ?, ?, ?, ?, ?, ?)",
-            ).bind(adopted.objectId, adopted.title, adopted.contentType, adopted.r2Base, key, key, ctx.userId, t, t, t).run();
+            // Guarded by the same NOT EXISTS as the HTTP adopt paths: the
+            // registry read above is not atomic with this write, so two
+            // concurrent runs (an agent and a UI click) would otherwise both
+            // adopt one raw pack. No `published_at` column exists — it was a
+            // typo that made every one of these inserts throw and land in
+            // `errors[]`, so the MCP folder import adopted nothing at all.
+            const res = await ctx.env.DB.prepare(
+              "INSERT INTO content_objects (id, title, content_type, status, r2_key_base, published_r2_key, origin_r2_key, created_by, created_at, updated_at) " +
+              "SELECT ?, ?, ?, 'published', ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM content_objects WHERE published_r2_key = ?)",
+            ).bind(adopted.objectId, adopted.title, adopted.contentType, adopted.r2Base, key, key, ctx.userId, t, t, key).run();
             ctx.ledger.used += 1;
+            // A concurrent run won the key: the R2 puts are idempotent, so the
+            // only loss is an unreferenced managed folder, which gc-orphans
+            // sweeps. It must not count as progress or the run reads complete.
+            if ((res?.meta as any)?.changes === 0) { alreadyAdopted += 1; continue; }
             backfilled += 1;
             processedThisRun += 1;
           } catch (e: any) {
             if (errors.length < 20) errors.push(`${key}: ${e?.message ?? "error"}`);
           }
         }
-        if (processedThisRun === 0 && deferredThisRun === 0) { complete = true; break; }
+        if (processedThisRun === 0 && deferredThisRun === 0 && alreadyAdopted === 0) { complete = true; break; }
+        // Every candidate was adopted, deferred for a retry, or lost to a
+        // concurrent run — nothing here is left for a later run to do, so the
+        // listing is exhausted as far as this scope is concerned.
         if (candidates.length <= perRun && deferredThisRun === 0) { complete = true; break; }
       }
       await ctx.audit("mcp_backfill_folder", null, { prefix: scope, backfilled, existing, scanned, complete, via: "mcp" });
@@ -1688,6 +1703,7 @@ export const TOOLS: ToolDef[] = [
       const have = new Set((regRows.results || []).map((r: any) => r.published_r2_key).filter(Boolean));
       const candidates = dataFiles.filter((k) => !have.has(k));
       let backfilled = 0;
+      let alreadyAdopted = 0;
       const errors: string[] = [];
       const preloaded = new Map<string, string>();
       const t = Date.now();
@@ -1698,16 +1714,20 @@ export const TOOLS: ToolDef[] = [
           if (adopted.errors.length && errors.length < 20) errors.push(...adopted.errors.slice(0, 20 - errors.length));
           if (adopted.imagesTruncated) continue;
           if (adopted.body.length <= 1048576) preloaded.set(key, adopted.body);
-          await ctx.env.DB.prepare(
-            "INSERT INTO content_objects (id, title, content_type, status, r2_key_base, published_r2_key, origin_r2_key, created_by, created_at, updated_at, published_at) VALUES (?, ?, ?, 'published', ?, ?, ?, ?, ?, ?, ?)",
-          ).bind(adopted.objectId, adopted.title, adopted.contentType, adopted.r2Base, key, key, ctx.userId, t, t, t).run();
+          const res = await ctx.env.DB.prepare(
+            "INSERT INTO content_objects (id, title, content_type, status, r2_key_base, published_r2_key, origin_r2_key, created_by, created_at, updated_at) " +
+            "SELECT ?, ?, ?, 'published', ?, ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM content_objects WHERE published_r2_key = ?)",
+          ).bind(adopted.objectId, adopted.title, adopted.contentType, adopted.r2Base, key, key, ctx.userId, t, t, key).run();
           ctx.ledger.used += 1;
+          // Lost to a concurrent run: idempotent puts mean the only residue is
+          // an unreferenced managed folder for gc-orphans. Not progress.
+          if ((res?.meta as any)?.changes === 0) { alreadyAdopted += 1; continue; }
           backfilled += 1;
         } catch (e: any) {
           if (errors.length < 20) errors.push(`${key}: ${e?.message ?? "error"}`);
         }
       }
-      const remaining = candidates.length - backfilled;
+      const remaining = candidates.length - backfilled - alreadyAdopted;
       // Limit-cut leftovers rescan from the top (registry skips adopted
       // keys); only a fully-processed listing advances the cursor.
       if (remaining > 0) nextCursor = undefined;

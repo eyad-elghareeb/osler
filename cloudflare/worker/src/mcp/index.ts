@@ -164,6 +164,10 @@ export async function handleMcpRequest(request: Request, env: any & McpEnv, orig
     r2Put: (key, text, contentType) => host.r2Put(env, key, text, contentType),
     r2Delete: (key) => (host.r2Delete ? host.r2Delete(env, key) : env.CONTENT?.delete(key) ?? Promise.resolve()),
     r2List: async (prefix, limit, cursor) => {
+      // Every list is a subrequest and the MCP ledger is shared with the tools
+      // themselves — an unbudgeted walk here can exhaust the invocation before
+      // the tool that asked for it does any work. Charged on both the host and
+      // fallback paths so the count is the same either way.
       mcpLedger.used += 1;
       if (host.r2List) return host.r2List(env, prefix, limit, cursor);
       if (!env.CONTENT) return { keys: [], truncated: false };
