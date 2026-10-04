@@ -1,0 +1,55 @@
+/**
+ * clampInt — the shared page/limit clamp used by every list endpoint.
+ *
+ * It replaced fourteen copies of `Math.min(max, Math.max(1, Number(x || def)))`,
+ * which was wrong twice in a way that showed up as an empty response rather than
+ * an error: NaN survives Math.min/Math.max untouched, so `?limit=abc` queried
+ * with LIMIT NaN and returned zero rows, and `?limit=3.7` passed a fraction
+ * through. Both are pinned here.
+ */
+
+import { describe, it, expect } from "vitest";
+import { clampInt } from "../r2-keys";
+
+describe("clampInt", () => {
+  it("falls back to the default on non-numeric input instead of returning NaN", () => {
+    // The bug: a typo'd query parameter made a populated category look empty.
+    for (const bad of ["abc", "", "  ", undefined, null, {}, [], "NaN", "Infinity", "-Infinity"]) {
+      expect(clampInt(bad, 20, 100), JSON.stringify(bad)).toBe(20);
+    }
+  });
+
+  it("never returns NaN for any input — the property the old expression lacked", () => {
+    for (const v of ["abc", 0, -1, 3.7, 1e999, "3.7", {}, [], true]) {
+      expect(Number.isNaN(clampInt(v, 20, 100)), JSON.stringify(v)).toBe(false);
+    }
+  });
+
+  it("truncates a fractional value", () => {
+    expect(clampInt("3.7", 20, 100)).toBe(3);
+    expect(clampInt(3.7, 20, 100)).toBe(3);
+  });
+
+  it("clamps into [1, max]", () => {
+    expect(clampInt("0", 20, 100)).toBe(1);
+    expect(clampInt("-5", 20, 100)).toBe(1);
+    expect(clampInt("9999", 20, 100)).toBe(100);
+    expect(clampInt("50", 20, 100)).toBe(50);
+  });
+
+  it("clamps the default itself, so a bad default cannot escape the range", () => {
+    expect(clampInt("abc", 500, 100)).toBe(100);
+    expect(clampInt("abc", 0, 100)).toBe(1);
+  });
+
+  it("handles 0 as a real value where callers allow it (maxChars === 0 means unlimited)", () => {
+    // Those call sites special-case 0 before calling; clampInt must never be
+    // handed it by accident and silently turn "unlimited" into 1.
+    expect(clampInt(0, 20_000, 200_000)).toBe(1);
+  });
+
+  it("accepts the string form a query param always is", () => {
+    expect(clampInt("7", 20, 100)).toBe(7);
+    expect(clampInt(" 7 ", 20, 100)).toBe(7);
+  });
+});

@@ -83,3 +83,34 @@ export function guessImageContentType(filename: string): string {
 export function isArticleMetaFileName(name: string): boolean {
   return /\.meta\.json$/i.test(name);
 }
+
+/**
+ * Clamp a caller-supplied page/limit to `[1, max]`, falling back to `def`.
+ *
+ * This replaces fourteen copies of `Math.min(max, Math.max(1, Number(x || def)))`
+ * across the routes and MCP tools, and that expression was wrong twice:
+ *
+ *  - `?limit=abc` → `Number("abc")` is NaN, and NaN propagates through
+ *    Math.max/Math.min untouched, so the handler queried with LIMIT NaN and
+ *    returned ZERO ROWS instead of the default. A typo'd query parameter read as
+ *    "this category has no content".
+ *  - `?limit=3.7` → 3.7 survived, and a fractional LIMIT is not a number any
+ *    caller meant.
+ *
+ * Non-finite input falls back to the default rather than clamping to 1: `abc` is
+ * a mistake worth defaulting, whereas `0` and `-5` are deliberate attempts to
+ * ask for less, and clamping those to 1 is the friendlier reading.
+ */
+export function clampInt(raw: unknown, def: number, max: number): number {
+  if (typeof raw === "number") {
+    return Number.isFinite(raw) ? Math.min(max, Math.max(1, Math.trunc(raw))) : clampInt(undefined, def, max);
+  }
+  // A blank or whitespace-only value is MISSING, not zero. `Number("  ")` is 0,
+  // which would otherwise clamp a `?limit=%20%20` down to a single row instead
+  // of honouring the default.
+  const text = String(raw ?? "").trim();
+  if (!text) return Math.min(Math.max(1, def), max);
+  const n = Number(text);
+  if (!Number.isFinite(n)) return Math.min(Math.max(1, def), max);
+  return Math.min(max, Math.max(1, Math.trunc(n)));
+}

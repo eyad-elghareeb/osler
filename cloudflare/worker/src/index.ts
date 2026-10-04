@@ -53,7 +53,7 @@ import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-he
 import { aggregateClsRoutes, aggregateMetrics, aggregateShiftSources, type VitalRow } from "./web-vitals";
 import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, isBackfillCategory, BACKFILL_CATEGORIES, type OpLedger } from "./backfill-scope";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT, metadataForDataFile, mergeFileMetas, type FileMeta } from "./backfill-adopt";
-import { CATEGORY_TO_DEFAULT_TYPE, CATEGORY_TYPE_MAP, guessImageContentType, isArticleMetaFileName } from "./r2-keys";
+import { CATEGORY_TO_DEFAULT_TYPE, CATEGORY_TYPE_MAP, clampInt, guessImageContentType, isArticleMetaFileName } from "./r2-keys";
 import {
   contentWriteKeyError,
   planParts,
@@ -3866,7 +3866,7 @@ const CONTENT_ANALYTICS_CACHE_TTL_MS = 60_000;
 const contentAnalyticsCache = new Map<string, { at: number; data: unknown }>();
 
 async function contentAnalytics(env: Env, url: URL): Promise<unknown> {
-  const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") || 20)));
+  const limit = clampInt(url.searchParams.get("limit"), 20, 100);
   const cacheKey = `limit:${limit}`;
   const cached = contentAnalyticsCache.get(cacheKey);
   if (cached && now() - cached.at < CONTENT_ANALYTICS_CACHE_TTL_MS) return cached.data;
@@ -4339,7 +4339,7 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
     const pagesHit = await matchCachedAdminJson(request, origin, log);
     if (pagesHit) return pagesHit;
     const since = now() - analyticsRangeMs(url);
-    const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") || 20)));
+    const limit = clampInt(url.searchParams.get("limit"), 20, 100);
     const rows = await telemetryDb(env).prepare(
       `SELECT path, COUNT(*) AS views, COUNT(DISTINCT session_id) AS unique_sessions, MAX(created_at) AS last_seen
        FROM analytics_events
@@ -4359,7 +4359,7 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
     const errorsHit = await matchCachedAdminJson(request, origin, log);
     if (errorsHit) return errorsHit;
     const since = now() - analyticsRangeMs(url);
-    const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") || 20)));
+    const limit = clampInt(url.searchParams.get("limit"), 20, 100);
     // Group by the error message (extracted from JSON detail). Falls back
     // to the raw detail text if json_extract returns null. json_extract
     // THROWS on malformed JSON (rather than returning null), so guard with
@@ -4396,7 +4396,7 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
     const apiPerfHit = await matchCachedAdminJson(request, origin, log);
     if (apiPerfHit) return apiPerfHit;
     const since = now() - analyticsRangeMs(url);
-    const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") || 20)));
+    const limit = clampInt(url.searchParams.get("limit"), 20, 100);
     // Fetch raw (endpoint, value) pairs and aggregate in JS so we can compute
     // p50/p95 without N+1 queries. ORDER BY keeps the 10k cap a fresh sample
     // (newest first) instead of an arbitrary storage-order prefix.
@@ -5344,7 +5344,7 @@ async function handleSupportThreadUpdate(env: Env, threadId: string, status: str
 
 async function handleSupportThreadsList(request: Request, env: Env, session: Session | null, origin: string, log: Logger): Promise<Response> {
   const url = new URL(request.url);
-  const limit = Math.min(50, Math.max(1, Number(url.searchParams.get("limit") || 20)));
+  const limit = clampInt(url.searchParams.get("limit"), 20, 50);
   const rawCursor = url.searchParams.get("cursor") || "0";
   const [cursorAtRaw, cursorId = ""] = rawCursor.split(":");
   const cursorAt = Math.max(0, Number(cursorAtRaw) || 0);
@@ -5769,7 +5769,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
   /* ── Audit log ── */
   if (request.method === "GET" && path === "/v1/admin/audit") {
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
-    const page = Math.max(1, Number(url.searchParams.get("page") || 1));
+    const page = clampInt(url.searchParams.get("page"), 1, 100000);
     const action = (url.searchParams.get("action") || "").trim();
     // Actor/target search + date range. `q` matches actor username, actor
     // display name, target id, and action via LIKE; `from`/`to` are ms-epoch
@@ -5886,7 +5886,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       return json({ ok: true }, 200, origin, log);
     }
     if (request.method === "GET" && path === "/v1/admin/tickets") {
-      const page = Math.max(1, Number(url.searchParams.get("page") || 1));
+      const page = clampInt(url.searchParams.get("page"), 1, 100000);
       const statusParam = url.searchParams.get("status") || "";
       const limit = clampPageSize(url.searchParams.get("limit"), 25);
       const offset = (page - 1) * limit;
@@ -5918,7 +5918,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
   if (path.startsWith("/v1/admin/users")) {
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
     if (request.method === "GET" && path === "/v1/admin/users") {
-      const page = Math.max(1, Number(url.searchParams.get("page") || 1));
+      const page = clampInt(url.searchParams.get("page"), 1, 100000);
       const limit = clampPageSize(url.searchParams.get("limit"), 25);
       const offset = (page - 1) * limit;
       // Attribute filters + sort live in admin-users.ts (pure, unit-tested).
@@ -7190,8 +7190,8 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
     if (request.method === "GET" && path === "/v1/admin/content") {
       const status = url.searchParams.get("status") || "published";
       const q = (url.searchParams.get("q") || "").trim();
-      const page = Math.max(1, Number(url.searchParams.get("page") || 1));
-      const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") || 50)));
+      const page = clampInt(url.searchParams.get("page"), 1, 100000);
+      const limit = clampInt(url.searchParams.get("limit"), 50, 100);
       const offset = (page - 1) * limit;
       const safeStatus = ["draft","pending","published","rejected","all"].includes(status) ? status : "published";
       const like = q ? "%" + escapeLike(q) + "%" : null;
@@ -8828,7 +8828,7 @@ export default {
           },
           readContentVersion: async (e) => readContentVersion(e),
           getAuditTrail: async (e, opts) => {
-            const limit = Math.min(100, Math.max(1, opts.limit || 50));
+            const limit = clampInt(opts.limit, 50, 100);
             const offset = (Math.max(1, opts.page || 1) - 1) * limit;
             if (opts.action) {
               const [rows, total] = await Promise.all([

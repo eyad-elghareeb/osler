@@ -11,6 +11,7 @@ import type { McpEnv } from "./auth";
 import { decodePdfInput, extractPdfPages } from "./pdf-text";
 import { parseMcqText, parseWrittenText } from "./pdf-structure";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT } from "../backfill-adopt";
+import { clampInt } from "../r2-keys";
 import { escapeLike, ledgerFrom, listingPageCap, opReserve, isBackfillCategory, BACKFILL_CATEGORIES, type OpLedger } from "../backfill-scope";
 
 export interface McpLog {
@@ -509,8 +510,8 @@ export const TOOLS: ToolDef[] = [
     async run(ctx, args) {
       const status = ["draft", "pending", "rejected", "published"].includes(args?.status) ? args.status : null;
       const like = typeof args?.q === "string" && args.q.trim() ? `%${args.q.trim()}%` : null;
-      const limit = Math.min(100, Math.max(1, Number(args?.limit) || 50));
-      const offset = (Math.max(1, Number(args?.page) || 1) - 1) * limit;
+      const limit = clampInt(args?.limit, 50, 100);
+      const offset = (clampInt(args?.page, 1, 100000) - 1) * limit;
       const where: string[] = [];
       const params: unknown[] = [];
 
@@ -544,7 +545,7 @@ export const TOOLS: ToolDef[] = [
           .bind(...params)
           .first<{ n: number }>(),
       ]);
-      return { items: rows.results ?? [], total: total?.n ?? 0, page: Math.max(1, Number(args?.page) || 1), limit };
+      return { items: rows.results ?? [], total: total?.n ?? 0, page: clampInt(args?.page, 1, 100000), limit };
     },
   },
   {
@@ -780,7 +781,7 @@ export const TOOLS: ToolDef[] = [
     },
     async run(_ctx, args) {
       const bytes = decodePdfInput(String(args?.pdfDataUri ?? ""));
-      const maxPages = Math.min(400, Math.max(1, Number(args?.maxPages) || 120));
+      const maxPages = clampInt(args?.maxPages, 120, 400);
       const result = await extractPdfPages(bytes, maxPages);
       const likelyScanned = result.pages.every((p) => !p.trim());
       return {
@@ -808,7 +809,7 @@ export const TOOLS: ToolDef[] = [
     },
     async run(_ctx, args) {
       const bytes = decodePdfInput(String(args?.pdfDataUri ?? ""));
-      const maxPages = Math.min(400, Math.max(1, Number(args?.maxPages) || 120));
+      const maxPages = clampInt(args?.maxPages, 120, 400);
       const result = await extractPdfPages(bytes, maxPages);
       const parsed = parseMcqText(result.pages);
       return {
@@ -836,7 +837,7 @@ export const TOOLS: ToolDef[] = [
     },
     async run(_ctx, args) {
       const bytes = decodePdfInput(String(args?.pdfDataUri ?? ""));
-      const maxPages = Math.min(400, Math.max(1, Number(args?.maxPages) || 120));
+      const maxPages = clampInt(args?.maxPages, 120, 400);
       const result = await extractPdfPages(bytes, maxPages);
       const parsed = parseWrittenText(result.pages);
       return {
@@ -1249,7 +1250,7 @@ export const TOOLS: ToolDef[] = [
     },
     async run(ctx, args) {
       const obj = await loadOwnedObject(ctx, args?.id, true);
-      const maxChars = args?.maxChars === 0 ? 0 : Math.min(200_000, Math.max(1, Number(args?.maxChars) || 20_000));
+      const maxChars = args?.maxChars === 0 ? 0 : clampInt(args?.maxChars, 20_000, 200_000);
       const clip = (body: string | null) => {
         if (body == null) return { text: null as string | null, length: 0, truncated: false };
         if (!maxChars || body.length <= maxChars) return { text: body, length: body.length, truncated: false };
@@ -1563,8 +1564,8 @@ export const TOOLS: ToolDef[] = [
       if (!isBackfillCategory(seg)) {
         throw new ToolError("prefix must be under a content category");
       }
-      const perRun = Math.min(40, Math.max(1, Number.isInteger(args?.limit) ? Number(args.limit) : 20));
-      const runs = Math.min(10, Math.max(1, Number.isInteger(args?.maxRuns) ? Number(args.maxRuns) : 5));
+      const perRun = clampInt(args?.limit, 20, 40);
+      const runs = clampInt(args?.maxRuns, 5, 10);
       const reserve = opReserve(ctx.ledger.cap);
       let backfilled = 0;
       let existing = 0;
@@ -1670,7 +1671,7 @@ export const TOOLS: ToolDef[] = [
       if (!isBackfillCategory(seg)) {
         throw new ToolError("prefix must be under a content category");
       }
-      const maxFiles = Math.min(40, Math.max(1, Number.isInteger(args?.limit) ? Number(args.limit) : 20));
+      const maxFiles = clampInt(args?.limit, 20, 40);
       const reserve = opReserve(ctx.ledger.cap);
       const keys: string[] = [];
       // Cursor-resumed listing: rescan-from-top only when something seen was
@@ -1781,7 +1782,7 @@ export const TOOLS: ToolDef[] = [
       if (to.startsWith(from) || from.startsWith(to)) {
         throw new ToolError("from and to must not nest (would copy a folder into itself)");
       }
-      const maxKeys = Math.min(40, Math.max(1, Number.isInteger(args?.limit) ? Number(args.limit) : 15));
+      const maxKeys = clampInt(args?.limit, 15, 40);
       const reserve = opReserve(ctx.ledger.cap);
       let copied = 0;
       let cursor: string | undefined = typeof args?.cursor === "string" && args.cursor ? args.cursor : undefined;
@@ -1908,7 +1909,7 @@ export const TOOLS: ToolDef[] = [
       if (args.title !== undefined) meta.title = String(args.title).trim();
       if (args.specialty !== undefined) meta.specialty = String(args.specialty).trim();
       if (args.system !== undefined) meta.system = String(args.system).trim();
-      if (args.readTimeMin !== undefined) meta.readTimeMin = Math.max(1, Number(args.readTimeMin) || 5);
+      if (args.readTimeMin !== undefined) meta.readTimeMin = clampInt(args.readTimeMin, 5, 600);
       if (Array.isArray(args.tags)) meta.tags = args.tags.map(String).filter(Boolean);
       if (args.lang === "en" || args.lang === "ar") meta.lang = args.lang;
 
@@ -1957,7 +1958,7 @@ export const TOOLS: ToolDef[] = [
         sql += " AND language = ?";
         params.push(args.language);
       }
-      const limit = Math.min(100, Math.max(1, Number(args?.limit) || 50));
+      const limit = clampInt(args?.limit, 50, 100);
       sql += " ORDER BY updated_at DESC LIMIT ?";
       params.push(limit);
       const rows = await ctx.env.DB.prepare(sql).bind(...params).all();
@@ -2069,7 +2070,7 @@ export const TOOLS: ToolDef[] = [
     async run(ctx, args) {
       requireAdmin(ctx, "get_audit_trail");
       if (!ctx.getAuditTrail) throw new ToolError("Audit trail not wired on this host");
-      const page = Math.max(1, Number(args?.page) || 1);
+      const page = clampInt(args?.page, 1, 100000);
       const action = typeof args?.action === "string" && args.action.trim() ? args.action.trim() : undefined;
       const { items, total } = await ctx.getAuditTrail({ page, action });
       return { page, total, count: items.length, items };
@@ -2104,8 +2105,8 @@ export const TOOLS: ToolDef[] = [
     async run(ctx, args) {
       requireAdmin(ctx, "get_js_errors");
       if (!ctx.getJsErrors) throw new ToolError("Analytics store not wired on this host");
-      const days = Math.min(30, Math.max(1, Number(args?.days) || 7));
-      const limit = Math.min(100, Math.max(1, Number(args?.limit) || 20));
+      const days = clampInt(args?.days, 7, 30);
+      const limit = clampInt(args?.limit, 20, 100);
       const items = await ctx.getJsErrors({ since: Date.now() - days * 86_400_000, limit });
       return { days, count: items.length, items };
     },
