@@ -30,7 +30,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { adminApi } from "@/components/osler/admin/admin-api";
-import { parseContentPrefix, type PrefixResult } from "./folder-prefix";
+import type { ContentCategory } from "./folder-prefix";
+import { CategoryFolderFields, splitPrefix, useFolderFields } from "./folder-fields";
 
 type Report = Awaited<ReturnType<typeof adminApi.verifyPrefix>>;
 
@@ -45,7 +46,11 @@ export function VerifyFolderDialog({
   initialPrefix?: string;
 }) {
   const { t } = useI18n();
-  const [raw, setRaw] = React.useState(initialPrefix ?? "");
+  const initial = React.useMemo(() => splitPrefix(initialPrefix), [initialPrefix]);
+  const [fields, setFields] = React.useState({
+    category: (initial?.category ?? "qbank") as ContentCategory,
+    folder: initial?.folder ?? "",
+  });
   const [busy, setBusy] = React.useState(false);
   const [report, setReport] = React.useState<Report | null>(null);
   const [failure, setFailure] = React.useState<string | null>(null);
@@ -54,27 +59,30 @@ export function VerifyFolderDialog({
   // selects a different folder must not be handed the last one they verified.
   React.useEffect(() => {
     if (open) {
-      setRaw(initialPrefix ?? "");
+      setFields({ category: initial?.category ?? "qbank", folder: initial?.folder ?? "" });
       setReport(null);
       setFailure(null);
     }
-  }, [open, initialPrefix]);
+  }, [open, initial]);
 
-  const parsed: PrefixResult = parseContentPrefix(raw);
-  const errorKey = !parsed.ok ? (parsed.error === "empty" ? null : `admin.studio.verify.error.${parsed.error}`) : null;
+  const { prefix, error } = useFolderFields(fields);
 
-  async function run() {
-    if (!parsed.ok) return;
-    setBusy(true);
+  const reset = () => {
     setReport(null);
     setFailure(null);
+  };
+
+  async function run() {
+    if (!prefix) return;
+    setBusy(true);
+    reset();
     try {
-      const res = await adminApi.verifyPrefix(parsed.value.prefix);
+      const res = await adminApi.verifyPrefix(prefix);
       setReport(res);
       haptic(res.truncated ? "warning" : "success");
     } catch (err) {
-      // Shown inline, not as a toast: this is a modal, and a toast behind it
-      // is both easy to miss and lost the moment the dialog closes.
+      // Inline, not a toast: this is a modal, and a toast behind it is easy to
+      // miss and gone the moment the dialog closes.
       setFailure(err instanceof Error ? err.message : String(err));
       haptic("error");
     } finally {
@@ -84,7 +92,14 @@ export function VerifyFolderDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent
+        className="sm:max-w-lg"
+        onKeyDown={(e) => {
+          // An empty folder means the whole category, which is a legitimate
+          // thing to want counted, so Enter runs rather than being blocked.
+          if (e.key === "Enter" && !busy && prefix) void run();
+        }}
+      >
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <FolderSearch className="size-4" />
@@ -94,40 +109,23 @@ export function VerifyFolderDialog({
         </DialogHeader>
 
         <div className="space-y-3">
-          <div className="space-y-1.5">
-            <Label htmlFor="verify-prefix" className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-              {t("admin.studio.verify.prefixLabel")}
-            </Label>
-            <Input
-              id="verify-prefix"
-              value={raw}
-              onChange={(e) => {
-                setRaw(e.target.value);
-                setReport(null);
-                setFailure(null);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") void run();
-              }}
-              placeholder="content-files/qbank/cardiology/"
-              spellCheck={false}
-              autoComplete="off"
-              dir="ltr"
-              className="font-[var(--font-code)] text-xs"
-              aria-invalid={!!errorKey}
-            />
-            {errorKey && (
-              <p className="text-xs text-destructive">{t(errorKey as never)}</p>
-            )}
-          </div>
+          <CategoryFolderFields
+            idPrefix="verify"
+            category={fields.category}
+            folder={fields.folder}
+            onCategoryChange={(c) => {
+              setFields((f) => ({ ...f, category: c }));
+              reset();
+            }}
+            onFolderChange={(v) => {
+              setFields((f) => ({ ...f, folder: v }));
+              reset();
+            }}
+            error={error}
+            disabled={busy}
+          />
 
-          {failure && (
-            <p className="rounded-lg border border-destructive/30 bg-destructive-soft px-3 py-2 text-xs text-destructive">
-              {failure}
-            </p>
-          )}
-
-          <Button onClick={() => void run()} disabled={!parsed.ok || busy} className="w-full">
+          <Button onClick={() => void run()} disabled={!prefix || busy} className="w-full">
             {busy ? <Loader2 className="size-4 animate-spin" /> : <Search className="size-4" />}
             {t("admin.studio.verify.run")}
           </Button>

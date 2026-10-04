@@ -23,8 +23,6 @@ import { Copy, Loader2, TriangleAlert, X } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import {
   Dialog,
   DialogContent,
@@ -34,7 +32,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { adminApi } from "@/components/osler/admin/admin-api";
-import { copyConflict, parseContentPrefix } from "./folder-prefix";
+import { copyConflict, type ContentCategory } from "./folder-prefix";
+import { CategoryFolderFields, splitPrefix, useFolderFields } from "./folder-fields";
 
 export function CopyFolderDialog({
   open,
@@ -49,8 +48,15 @@ export function CopyFolderDialog({
   onCopied?: () => void;
 }) {
   const { t } = useI18n();
-  const [from, setFrom] = React.useState(initialFrom ?? "");
-  const [to, setTo] = React.useState("");
+  const initial = React.useMemo(() => splitPrefix(initialFrom), [initialFrom]);
+  const [fromFields, setFromFields] = React.useState({
+    category: (initial?.category ?? "qbank") as ContentCategory,
+    folder: initial?.folder ?? "",
+  });
+  const [toFields, setToFields] = React.useState({
+    category: (initial?.category ?? "qbank") as ContentCategory,
+    folder: "",
+  });
   const [busy, setBusy] = React.useState(false);
   const [progress, setProgress] = React.useState<{ copied: number; runs: number } | null>(null);
   const [result, setResult] = React.useState<{ complete: boolean; manifestStale: boolean; cancelled: boolean } | null>(null);
@@ -59,33 +65,37 @@ export function CopyFolderDialog({
 
   React.useEffect(() => {
     if (open) {
-      setFrom(initialFrom ?? "");
-      setTo("");
+      setFromFields({ category: initial?.category ?? "qbank", folder: initial?.folder ?? "" });
+      // Destination defaults to the same section: copying between sections is
+      // the rarer case, and pre-selecting it means the operator edits one field.
+      setToFields({ category: initial?.category ?? "qbank", folder: "" });
       setProgress(null);
       setResult(null);
       setFailure(null);
       cancelRef.current = false;
     }
-  }, [open, initialFrom]);
+  }, [open, initial]);
 
-  const fromParsed = parseContentPrefix(from);
-  const toParsed = parseContentPrefix(to);
-  // A category root is not a useful copy source and produces a whole-category
-  // storm; require at least one folder level.
-  const fromError = !fromParsed.ok ? (fromParsed.error === "empty" ? null : `admin.studio.copy.error.${fromParsed.error}`) : null;
-  const fromTooShallow = fromParsed.ok && !fromParsed.value.folder ? "admin.studio.copy.error.tooShallow" : null;
-  const toError = !toParsed.ok ? (toParsed.error === "empty" ? null : `admin.studio.copy.error.${toParsed.error}`) : null;
-  const conflict = fromParsed.ok && toParsed.ok ? copyConflict(fromParsed.value.prefix, toParsed.value.prefix) : null;
-  const canCopy = !!fromParsed.ok && !!toParsed.ok && !fromTooShallow && !conflict && !busy;
+  const from = useFolderFields(fromFields);
+  const to = useFolderFields(toFields);
+  // Copying a whole section in one go is not a useful request and produces a
+  // storm, so the source must name an actual folder.
+  const fromTooShallow = from.isValid && !fromFields.folder.trim() ? "admin.studio.copy.error.tooShallow" : null;
+  const conflict = from.prefix && to.prefix ? copyConflict(from.prefix, to.prefix) : null;
+  const canCopy = !!from.prefix && !!to.prefix && !!toFields.folder.trim() && !from.error && !to.error && !fromTooShallow && !conflict && !busy;
 
-  async function run() {
-    if (!canCopy || !fromParsed.ok || !toParsed.ok) return;
-    setBusy(true);
+  const reset = () => {
     setResult(null);
     setFailure(null);
+  };
+
+  async function run() {
+    if (!canCopy || !from.prefix || !to.prefix) return;
+    setBusy(true);
+    reset();
     cancelRef.current = false;
     try {
-      const res = await adminApi.copyR2Folder(fromParsed.value.prefix, toParsed.value.prefix, () => cancelRef.current);
+      const res = await adminApi.copyR2Folder(from.prefix, to.prefix, () => cancelRef.current);
       setProgress({ copied: res.copied, runs: res.runs });
       // A cancelled run is not a failed one: report what was copied so far and
       // say it stopped, rather than implying the copy broke.
@@ -115,25 +125,40 @@ export function CopyFolderDialog({
           <DialogDescription>{t("admin.studio.copy.description")}</DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-3">
-          <PrefixField
-            id="copy-from"
-            label={t("admin.studio.copy.from")}
-            value={from}
-            onChange={(v) => { setFrom(v); setResult(null); setFailure(null); }}
-            placeholder="content-files/qbank/cardiology/"
-            error={fromError ?? fromTooShallow}
-            disabled={busy}
-          />
-          <PrefixField
-            id="copy-to"
-            label={t("admin.studio.copy.to")}
-            value={to}
-            onChange={(v) => { setTo(v); setResult(null); setFailure(null); }}
-            placeholder="content-files/qbank/cardiology-2/"
-            error={toError ?? (conflict ? `admin.studio.copy.error.${conflict}` : null)}
-            disabled={busy}
-          />
+        <div className="space-y-4">
+          <div className="space-y-1.5">
+            <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              {t("admin.studio.copy.from")}
+            </p>
+            <CategoryFolderFields
+              idPrefix="copy-from"
+              category={fromFields.category}
+              folder={fromFields.folder}
+              onCategoryChange={(c) => { setFromFields((f) => ({ ...f, category: c })); reset(); }}
+              onFolderChange={(v) => { setFromFields((f) => ({ ...f, folder: v })); reset(); }}
+              error={from.error ?? fromTooShallow}
+              disabled={busy}
+            />
+          </div>
+          <div className="space-y-1.5">
+            <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              {t("admin.studio.copy.to")}
+            </p>
+            <CategoryFolderFields
+              idPrefix="copy-to"
+              category={toFields.category}
+              folder={toFields.folder}
+              onCategoryChange={(c) => { setToFields((f) => ({ ...f, category: c })); reset(); }}
+              onFolderChange={(v) => { setToFields((f) => ({ ...f, folder: v })); reset(); }}
+              error={to.error ?? (conflict ? `admin.studio.copy.error.${conflict}` : null)}
+              disabled={busy}
+            />
+            {/* The destination's own requirement, stated before the operator
+                hits a disabled button: a copy needs a named destination. */}
+            {to.isValid && !toFields.folder.trim() && !conflict && (
+              <p className="text-xs text-muted-foreground">{t("admin.studio.copy.error.needDestination")}</p>
+            )}
+          </div>
 
           {busy && (
             <div className="flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-xs text-muted-foreground">
@@ -190,44 +215,5 @@ export function CopyFolderDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
-  );
-}
-
-function PrefixField({
-  id,
-  label,
-  value,
-  onChange,
-  placeholder,
-  error,
-  disabled,
-}: {
-  id: string;
-  label: string;
-  value: string;
-  onChange: (v: string) => void;
-  placeholder: string;
-  error: string | null;
-  disabled?: boolean;
-}) {
-  const { t } = useI18n();
-  return (
-    <div className="space-y-1.5">
-      <Label htmlFor={id} className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-        {label}
-      </Label>
-      <Input
-        id={id}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={placeholder}
-        spellCheck={false}
-        autoComplete="off"
-        disabled={disabled}
-        aria-invalid={!!error}
-        className="font-[var(--font-code)] text-xs"
-      />
-      {error && <p className="text-xs text-destructive">{t(error as never)}</p>}
-    </div>
   );
 }
