@@ -8,6 +8,7 @@
  */
 
 import { generateApiToken, touchToken, verifyApiToken, type McpEnv } from "./auth";
+import { ledgerFrom, type OpLedger } from "../backfill-scope";
 import { SERVER_NAME, SERVER_VERSION } from "./instructions";
 import { ERR_PARSE, handleRpc, MAX_BODY_BYTES } from "./rpc";
 import type { McpCtx } from "./tools";
@@ -26,8 +27,8 @@ export interface McpHost {
   publishObject?(env: any, objectId: string, reviewerId: string, targetPath?: string | null): Promise<{ ok: boolean; hybridKeys: string[] }>;
   unpublishObject?(env: any, objectId: string, actorId: string): Promise<{ ok: boolean }>;
   deleteObject?(env: any, objectId: string, actorId: string): Promise<{ ok: boolean }>;
-  updateManifestIncremental?(env: any, category: string, touchedPaths?: string[]): Promise<any>;
-  regenerateManifestScope?(env: any, category: string, scopeFolder: string): Promise<any>;
+  updateManifestIncremental?(env: any, category: string, touchedPaths?: string[], ledger?: OpLedger): Promise<any>;
+  regenerateManifestScope?(env: any, category: string, scopeFolder: string, preloaded?: Map<string, string>, ledger?: OpLedger): Promise<{ manifest: any; partial: boolean; staleFolders: string[]; listingTruncated?: boolean }>;
   getConfig?(env: any): Promise<any>;
   putConfig?(env: any, config: any): Promise<void>;
   /** Read-only observability hooks for the MCP context tools. */
@@ -149,6 +150,7 @@ export async function handleMcpRequest(request: Request, env: any & McpEnv, orig
     return rpcResponse({ jsonrpc: "2.0", id: null, error: { code: ERR_PARSE, message: "Invalid JSON body" } }, origin);
   }
 
+  const mcpLedger: OpLedger = ledgerFrom(env as any);
   const ctx: McpCtx = {
     env,
     userId: auth.userId,
@@ -156,11 +158,13 @@ export async function handleMcpRequest(request: Request, env: any & McpEnv, orig
     tokenId: auth.tokenId,
     scope: auth.scope,
     log,
+    ledger: mcpLedger,
     audit: (action, targetId, detail) => host.auditLog(env, auth.userId, action, targetId, detail),
     r2Get: (key) => host.r2Get(env, key),
     r2Put: (key, text, contentType) => host.r2Put(env, key, text, contentType),
     r2Delete: (key) => (host.r2Delete ? host.r2Delete(env, key) : env.CONTENT?.delete(key) ?? Promise.resolve()),
     r2List: async (prefix, limit, cursor) => {
+      mcpLedger.used += 1;
       if (host.r2List) return host.r2List(env, prefix, limit, cursor);
       if (!env.CONTENT) return { keys: [], truncated: false };
       const listed: any = await env.CONTENT.list({ prefix, limit: limit ?? 1000, cursor });
@@ -173,8 +177,8 @@ export async function handleMcpRequest(request: Request, env: any & McpEnv, orig
     publishObject: host.publishObject ? (objectId, targetPath) => host.publishObject!(env, objectId, auth.userId, targetPath) : undefined,
     unpublishObject: host.unpublishObject ? (objectId) => host.unpublishObject!(env, objectId, auth.userId) : undefined,
     deleteObject: host.deleteObject ? (objectId) => host.deleteObject!(env, objectId, auth.userId) : undefined,
-    updateManifestIncremental: host.updateManifestIncremental ? (category, paths) => host.updateManifestIncremental!(env, category, paths) : undefined,
-    regenerateManifestScope: host.regenerateManifestScope ? (category, folder) => host.regenerateManifestScope!(env, category, folder) : undefined,
+    updateManifestIncremental: host.updateManifestIncremental ? (category, paths) => host.updateManifestIncremental!(env, category, paths, mcpLedger) : undefined,
+    regenerateManifestScope: host.regenerateManifestScope ? (category, folder, preloaded) => host.regenerateManifestScope!(env, category, folder, preloaded, mcpLedger) : undefined,
     getConfig: host.getConfig ? () => host.getConfig!(env) : undefined,
     putConfig: host.putConfig ? (cfg) => host.putConfig!(env, cfg) : undefined,
     readContentVersion: host.readContentVersion ? () => host.readContentVersion!(env) : undefined,

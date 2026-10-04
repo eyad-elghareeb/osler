@@ -22,17 +22,37 @@ function makeBucket(initial: Record<string, number[]> = {}, failPut: Set<string>
   const stored = new Map<string, Uint8Array>(
     Object.entries(initial).map(([k, v]) => [k, Uint8Array.from(v)]),
   );
+  const toStream = (v: Uint8Array): ReadableStream =>
+    new ReadableStream({
+      start(c) {
+        // Two chunks on purpose: proves the copy pipes a stream rather than
+        // requiring one contiguous buffer behind the interface.
+        const mid = Math.max(1, Math.floor(v.length / 2));
+        c.enqueue(v.slice(0, mid));
+        c.enqueue(v.slice(mid));
+        c.close();
+      },
+    });
+  async function collect(s: ReadableStream): Promise<Uint8Array> {
+    const out: number[] = [];
+    const reader = s.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      out.push(...(value as Uint8Array));
+    }
+    return Uint8Array.from(out);
+  }
   const bucket: StagedBucket & { stored: Map<string, Uint8Array> } = {
     stored,
     async get(key: string) {
       const v = stored.get(key);
       if (!v) return null;
-      const buf = new Uint8Array(v).buffer as ArrayBuffer;
-      return { arrayBuffer: async () => buf };
+      return { body: toStream(v) };
     },
-    async put(key: string, body: ArrayBuffer) {
+    async put(key: string, body: ReadableStream) {
       if (failPut.has(key)) throw new Error("R2 put failed");
-      stored.set(key, new Uint8Array(body));
+      stored.set(key, await collect(body));
     },
     async delete(key: string) {
       stored.delete(key);

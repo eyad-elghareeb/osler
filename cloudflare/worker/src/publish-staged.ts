@@ -16,10 +16,15 @@
 /** One run moves at most this many keys (3 R2 ops each, under the cap). */
 export const MAX_PUBLISH_PER_RUN = 14;
 
-/** Minimal R2 surface the batch needs (real binding satisfies this). */
+/** Minimal R2 surface the batch needs (real binding satisfies this).
+ *
+ *  Streams object bodies end to end: a staged video pack can be hundreds of
+ *  megabytes, far past the 128 MB worker memory ceiling, so the copy must
+ *  never `arrayBuffer()` the whole object. R2 `put` accepts the `get`
+ *  stream directly. */
 export interface StagedBucket {
-  get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null>;
-  put(key: string, body: ArrayBuffer, opts?: { httpMetadata?: { contentType?: string } }): Promise<unknown>;
+  get(key: string): Promise<{ body: ReadableStream; httpMetadata?: { contentType?: string } } | null>;
+  put(key: string, body: ReadableStream, opts?: { httpMetadata?: { contentType?: string } }): Promise<unknown>;
   delete(key: string): Promise<unknown>;
 }
 
@@ -93,13 +98,14 @@ export async function publishStagedBatch(
       const src = await content.get(key);
       // Already moved by an earlier run (a retry overlaps the previous
       // head). Explicit, so the caller drops it instead of stalling on it.
-      if (!src) {
+      if (!src || !src.body) {
         skippedKeys.push(key);
         continue;
       }
-      const buf = await src.arrayBuffer();
       const dstKey = stagedDst(key);
-      await content.put(dstKey, buf, { httpMetadata: { contentType: opts.contentTypeFor(rel) } });
+      // Streamed copy — never buffered, so multi-hundred-megabyte staged
+      // packs publish without touching the worker memory ceiling.
+      await content.put(dstKey, src.body, { httpMetadata: { contentType: opts.contentTypeFor(rel) } });
       await content.delete(key);
       published.push(dstKey);
       categories.add(cat);

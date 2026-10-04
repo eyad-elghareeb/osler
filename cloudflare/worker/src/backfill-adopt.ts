@@ -28,6 +28,193 @@ export interface AdoptedFile {
   ops: number;
   /** Non-fatal notes (image copy failures) — capped by the caller. */
   errors: string[];
+  /** True when the sibling image copy stopped early (list cap or budget).
+   *  Callers must SKIP the D1 insert when set, so the file is retried next
+   *  run (puts are idempotent) instead of adopting a pack with silently
+   *  missing images. */
+  imagesTruncated: boolean;
+}
+
+/** Managed packs are parsed, validated and served as JSON — a single file
+ *  bigger than this cannot be validated or edited and would blow the worker
+ *  memory ceiling on `.text()`. Refused with a clear error, never silently. */
+export const MAX_MANAGED_PACK_BYTES = 30 * 1024 * 1024;
+
+/** Sibling images copied per adopted file. Image puts are idempotent, so a
+ *  file that hits the cap is retried whole next run (see imagesTruncated). */
+export const ADOPT_IMAGE_LIMIT = 200;
+
+/** Per-file manifest contribution. Pure data — aggregated per folder by
+ *  mergeFileMetas, cached per file in `fileCounts`/folder aggregates so a
+ *  1000-file scope never re-downloads bodies it already accounted for. */
+export interface FileMeta {
+  questionCount: number;
+  itemCount: number;
+  description?: string;
+  lang?: "en" | "ar";
+  tags: string[];
+  stationSummary: Array<{ id?: string; title?: string; specialty?: string; difficulty?: string; type?: string; time?: number }>;
+  stationSpecialties: string[];
+  stationDifficulties: string[];
+  stationTypes: string[];
+  stationTimeMax: number;
+}
+
+const EMPTY_META: FileMeta = {
+  questionCount: 0,
+  itemCount: 0,
+  tags: [],
+  stationSummary: [],
+  stationSpecialties: [],
+  stationDifficulties: [],
+  stationTypes: [],
+  stationTimeMax: 0,
+};
+
+/**
+ * Manifest contribution of one data file. Pure — no R2.
+ *
+ * - `text == null` (body not fetched and not preloaded) → null: the caller
+ *   defers the file and marks the node stale instead of guessing.
+ * - Non-JSON data files (md/pdf/…) count 1 item without needing a body.
+ * - Unparseable JSON contributes zero (mirrors the manifest generator, which
+ *   skips malformed packs rather than counting ghosts).
+ */
+export function metadataForDataFile(fileName: string, text: string | null): FileMeta | null {
+  if (text == null) return null;
+  if (!fileName.endsWith(".json")) {
+    return { ...EMPTY_META, itemCount: 1, tags: [] };
+  }
+  let data: Record<string, any>;
+  try {
+    data = JSON.parse(text) as Record<string, any>;
+  } catch {
+    return { ...EMPTY_META, tags: [] };
+  }
+  const FILE_KEYS = ["questions", "passages", "prompts", "cards", "videos", "stations"] as const;
+  let questionCount = 0;
+  let itemCount = 0;
+  let description: string | undefined;
+  let lang: "en" | "ar" | undefined;
+  const tags = new Set<string>();
+  const stationSummary: FileMeta["stationSummary"] = [];
+  const stationSpecialties = new Set<string>();
+  const stationDifficulties = new Set<string>();
+  const stationTypes = new Set<string>();
+  let stationTimeMax = 0;
+  const meta = data.meta && typeof data.meta === "object" ? data.meta : {};
+  if (typeof meta.description === "string") description = meta.description;
+  if (meta.lang === "en" || meta.lang === "ar") lang = meta.lang;
+  for (const key of FILE_KEYS) {
+    const entries = Array.isArray((data as any)[key]) ? (data as any)[key] : [];
+    itemCount += entries.length;
+    questionCount += key === "passages"
+      ? entries.reduce((n: number, p: any) => n + (Array.isArray(p?.questions) ? p.questions.length : 1), 0)
+      : entries.length;
+    if (key === "questions" && Array.isArray((data as any).emqs)) {
+      const sets = (data as any).emqs as any[];
+      itemCount += sets.length;
+      questionCount += sets.reduce((n: number, s: any) => n + (Array.isArray(s?.stems) ? s.stems.length : 0), 0);
+      for (const set of sets) {
+        if (!set || typeof set !== "object") continue;
+        for (const tag of Array.isArray(set.tags) ? set.tags : []) {
+          if (typeof tag === "string" && tag.trim()) tags.add(tag.trim());
+        }
+        for (const stem of Array.isArray(set.stems) ? set.stems : []) {
+          for (const tag of Array.isArray(stem?.tags) ? stem.tags : []) {
+            if (typeof tag === "string" && tag.trim()) tags.add(tag.trim());
+          }
+        }
+      }
+    }
+    for (const entry of entries) {
+      if (!Array.isArray(entry?.tags)) continue;
+      for (const tag of entry.tags) if (typeof tag === "string" && tag.trim()) tags.add(tag.trim());
+    }
+    if (key === "stations") {
+      for (const station of entries) {
+        if (!station || typeof station !== "object") continue;
+        const id = typeof station.id === "string" ? station.id : undefined;
+        const title = typeof station.title === "string" ? station.title : undefined;
+        const specialty = typeof station.specialty === "string" ? station.specialty : undefined;
+        const difficulty = typeof station.difficulty === "string" ? station.difficulty : undefined;
+        const type = typeof station.type === "string" ? station.type : undefined;
+        const time = typeof station.time === "number" ? station.time : undefined;
+        if (specialty) stationSpecialties.add(specialty);
+        if (difficulty) stationDifficulties.add(difficulty);
+        if (type) stationTypes.add(type);
+        if (typeof time === "number" && time > stationTimeMax) stationTimeMax = time;
+        stationSummary.push({ id, title, specialty, difficulty, type, time });
+      }
+    }
+  }
+  return {
+    questionCount,
+    itemCount,
+    ...(description ? { description } : {}),
+    ...(lang ? { lang } : {}),
+    tags: [...tags].sort(),
+    stationSummary,
+    stationSpecialties: [...stationSpecialties].sort(),
+    stationDifficulties: [...stationDifficulties].sort(),
+    stationTypes: [...stationTypes].sort(),
+    stationTimeMax,
+  };
+}
+
+/**
+ * Aggregate per-file contributions into one folder-level metadata object —
+ * the exact shape manifestMetadataForFiles returns (counts always present,
+ * description/lang/tags only when non-empty, station roll-up only for OSCE).
+ */
+export function mergeFileMetas(parts: FileMeta[]): Record<string, any> {
+  let questionCount = 0;
+  let itemCount = 0;
+  let description: string | undefined;
+  let lang: "en" | "ar" | undefined;
+  const tags = new Set<string>();
+  const stationSummary: FileMeta["stationSummary"] = [];
+  const stationSpecialties = new Set<string>();
+  const stationDifficulties = new Set<string>();
+  const stationTypes = new Set<string>();
+  let stationTimeMax = 0;
+  for (const p of parts) {
+    questionCount += p.questionCount;
+    itemCount += p.itemCount;
+    if (!description && p.description) description = p.description;
+    if (!lang && p.lang) lang = p.lang;
+    for (const t of p.tags) tags.add(t);
+    for (const s of p.stationSummary) stationSummary.push(s);
+    for (const s of p.stationSpecialties) stationSpecialties.add(s);
+    for (const s of p.stationDifficulties) stationDifficulties.add(s);
+    for (const s of p.stationTypes) stationTypes.add(s);
+    if (p.stationTimeMax > stationTimeMax) stationTimeMax = p.stationTimeMax;
+  }
+  if (!description && stationSummary.length > 0) {
+    const sp = [...stationSpecialties].sort();
+    if (sp.length > 0) {
+      description = `${stationSummary.length} station${stationSummary.length === 1 ? "" : "s"} · ${sp.join(", ")}`;
+    }
+  }
+  if (stationSummary.length > 0) {
+    for (const sp of stationSpecialties) if (typeof sp === "string" && sp.trim()) tags.add(sp.trim());
+    for (const tp of stationTypes) if (typeof tp === "string" && tp.trim()) tags.add(tp.trim());
+  }
+  const result: Record<string, any> = {
+    questionCount,
+    itemCount,
+    ...(description ? { description } : {}),
+    ...(lang ? { lang } : {}),
+    ...(tags.size ? { tags: [...tags].sort() } : {}),
+  };
+  if (stationSummary.length > 0) {
+    result.stationSummary = stationSummary;
+    result.stationSpecialties = [...stationSpecialties].sort();
+    result.stationDifficulties = [...stationDifficulties].sort();
+    result.stationTypes = [...stationTypes].sort();
+    if (stationTimeMax > 0) result.stationTimeMax = stationTimeMax;
+  }
+  return result;
 }
 
 /**
@@ -46,7 +233,7 @@ export async function adoptOneBackfillFile(
   /** Scope prefix WITH trailing slash, e.g. `content-files/qbank/cardio/`. */
   prefix: string,
   cat: string,
-  imageLimit = 50,
+  imageLimit = ADOPT_IMAGE_LIMIT,
   /** Shared subrequest ledger — the core stops copying images while headroom
    *  is left instead of dying mid-loop on the invocation cap. */
   budget?: { used: number; cap: number },
@@ -65,6 +252,14 @@ export async function adoptOneBackfillFile(
   spend(1);
   const src = await r2.get(key);
   if (!src) throw new Error("Source key not found");
+  // R2 reports size without downloading: refuse an unvalidatable pack with a
+  // clear error instead of blowing the 128 MB worker memory on .text().
+  const size = typeof src.size === "number" ? src.size : 0;
+  if (size > MAX_MANAGED_PACK_BYTES) {
+    throw new Error(
+      `File is ${(size / 1048576).toFixed(1)} MB; managed packs are capped at 30 MB (split the pack or host it as a library PDF)`,
+    );
+  }
   const text = await src.text();
 
   let contentType: string | undefined;
@@ -106,24 +301,26 @@ export async function adoptOneBackfillFile(
   // Copy the pack's sibling images/ so the adopted object is self-contained.
   // Bounded per pack and failure-tolerant: one unreadable image must not fail
   // the whole file. Stops while headroom is left instead of dying mid-loop on
-  // the invocation cap.
+  // the invocation cap. Streamed end to end — image bytes are never buffered.
   const errors: string[] = [];
+  let imagesTruncated = false;
   const dir = fileSegment.includes("/") ? fileSegment.slice(0, fileSegment.lastIndexOf("/") + 1) : "";
   const imgPrefix = `${prefix}${dir}images/`;
   try {
     spend(1);
-    const imgListed: any = await r2.list({ prefix: imgPrefix, limit: imageLimit });
+    const imgListed: any = await r2.list({ prefix: imgPrefix, limit: imageLimit + 1 });
+    const imgObjs: any[] = imgListed?.objects || [];
+    if (imgObjs.length > imageLimit || imgListed?.truncated) imagesTruncated = true;
     if (imgListed && imgListed.objects) {
-      for (const imgObj of imgListed.objects) {
-        if (!headroom(4)) break;
+      for (const imgObj of imgObjs.slice(0, imageLimit)) {
+        if (!headroom(4)) { imagesTruncated = true; break; }
         const imgRel = String(imgObj.key).slice(imgPrefix.length);
         if (!imgRel || imgRel.endsWith("/")) continue;
         try {
           spend(2);
           const imgFile = await r2.get(imgObj.key);
-          if (!imgFile) continue;
-          const imgBuf = await imgFile.arrayBuffer();
-          await r2.put(`${r2Base}/images/${imgRel}`, imgBuf, {
+          if (!imgFile || !imgFile.body) continue;
+          await r2.put(`${r2Base}/images/${imgRel}`, imgFile.body, {
             httpMetadata: { contentType: guessImageContentType(imgRel) },
           });
         } catch (imgErr: any) {
@@ -134,6 +331,9 @@ export async function adoptOneBackfillFile(
   } catch (imgListErr: any) {
     if (errors.length < 50) errors.push(`${imgPrefix}: ${imgListErr?.message ?? imgListErr}`);
   }
+  if (imagesTruncated && errors.length < 50) {
+    errors.push(`${imgPrefix}: image copy truncated at ${imageLimit} files — pack will be retried next run`);
+  }
 
-  return { objectId, r2Base, contentType, title, key, body: text, ops: ledger.used - startOps, errors };
+  return { objectId, r2Base, contentType, title, key, body: text, ops: ledger.used - startOps, errors, imagesTruncated };
 }

@@ -10,7 +10,8 @@
 import type { McpEnv } from "./auth";
 import { decodePdfInput, extractPdfPages } from "./pdf-text";
 import { parseMcqText, parseWrittenText } from "./pdf-structure";
-import { adoptOneBackfillFile } from "../backfill-adopt";
+import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT } from "../backfill-adopt";
+import { escapeLike, ledgerFrom, listingPageCap, opReserve, type OpLedger } from "../backfill-scope";
 
 export interface McpLog {
   info(msg: string, extra?: Record<string, unknown>): void;
@@ -37,6 +38,9 @@ export interface McpCtx {
   r2Put(key: string, text: string | Uint8Array, contentType?: string): Promise<void>;
   r2Delete(key: string): Promise<void>;
   r2List(prefix: string, limit?: number, cursor?: string): Promise<{ keys: string[]; truncated: boolean; cursor?: string }>;
+  /** Shared per-request spend ledger (free-safe by default) — bulk tools
+   *  stop while headroom is left instead of dying on the subrequest cap. */
+  ledger: OpLedger;
   draftKey(base: string): string;
   pendingKey(base: string): string;
   publishedKey(base: string): string;
@@ -45,7 +49,7 @@ export interface McpCtx {
   unpublishObject?(objectId: string): Promise<{ ok: boolean }>;
   deleteObject?(objectId: string): Promise<{ ok: boolean }>;
   updateManifestIncremental?(category: string, touchedPaths?: string[]): Promise<any>;
-  regenerateManifestScope?(category: string, scopeFolder: string): Promise<any>;
+  regenerateManifestScope?(category: string, scopeFolder: string, preloaded?: Map<string, string>): Promise<{ manifest: any; partial: boolean; staleFolders: string[]; listingTruncated?: boolean }>;
   getConfig?(): Promise<any>;
   putConfig?(config: any): Promise<void>;
   uuid(): string;
@@ -1073,31 +1077,53 @@ export const TOOLS: ToolDef[] = [
       const insert = "INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?)";
       await ctx.env.DB.prepare(insert).bind(objectId, r2Base, src.content_type, title, src.language === "ar" ? "ar" : "en", ctx.userId, now(), now()).run();
 
-      // Copy pack assets (images/…), skipping the workflow slot files.
+      // Copy pack assets (images/…), skipping the workflow slot files. Ledger-
+      // aware: a pack can ship hundreds of images, and get+put per asset is
+      // two subrequests — unbudgeted this dies mid-copy on Workers Free and
+      // leaves a half-copied object. Stopping is reported, not silent.
+      const reserve = opReserve(ctx.ledger.cap);
       let assetsCopied = 0;
+      let assetsTruncated = false;
       const failedAssets: { path: string; error: string }[] = [];
       let cursor: string | undefined = undefined;
-      for (let page = 0; page < 10; page++) {
+      for (let page = 0; page < listingPageCap(ctx.ledger, reserve); page++) {
+        if (ctx.ledger.used >= ctx.ledger.cap - reserve) { assetsTruncated = true; break; }
         const listed: any = await bucket.list({ prefix: `${src.r2_key_base}/`, limit: 100, cursor });
+        ctx.ledger.used += 1;
         for (const o of listed.objects ?? []) {
           const rel = String(o.key ?? "").slice(String(src.r2_key_base).length + 1);
           if (!rel || rel === "draft.json" || rel === "pending.json" || rel === "published.json") continue;
+          if (ctx.ledger.used >= ctx.ledger.cap - reserve) { assetsTruncated = true; break; }
           try {
             const got = await bucket.get(o.key);
             if (!got) throw new ToolError("asset vanished mid-copy");
-            await bucket.put(`${r2Base}/${rel}`, await got.arrayBuffer(), { httpMetadata: { contentType: (got as any).httpMetadata?.contentType } });
+            // Streamed: a 200 MB video must never be buffered.
+            await bucket.put(`${r2Base}/${rel}`, got.body as any, { httpMetadata: { contentType: (got as any).httpMetadata?.contentType } });
+            ctx.ledger.used += 2;
             assetsCopied++;
           } catch (e: any) {
+            ctx.ledger.used += 2;
             failedAssets.push({ path: rel, error: e instanceof ToolError ? e.message : String(e?.message ?? e) });
           }
         }
+        if (assetsTruncated) break;
         if (!listed.truncated) break;
         cursor = listed.cursor;
         if (!cursor) break;
       }
 
-      await ctx.audit("mcp_duplicate_content", objectId, { sourceId: src.id, title, assetsCopied, failed: failedAssets.length, via: "mcp" });
-      return { ok: failedAssets.length === 0, id: objectId, title, sourceId: src.id, assetsCopied, failedAssets, status: "draft" };
+      await ctx.audit("mcp_duplicate_content", objectId, { sourceId: src.id, title, assetsCopied, failed: failedAssets.length, assetsTruncated, via: "mcp" });
+      return {
+        ok: failedAssets.length === 0 && !assetsTruncated,
+        id: objectId,
+        title,
+        sourceId: src.id,
+        assetsCopied,
+        failedAssets,
+        assetsTruncated,
+        status: "draft",
+        ...(assetsTruncated ? { note: `Stopped after ${assetsCopied} assets — the invocation budget ran out. Re-run on a paid plan or copy the remaining pack files to ${r2Base}/ before using this draft.` } : {}),
+      };
     },
   },
 
@@ -1489,11 +1515,13 @@ export const TOOLS: ToolDef[] = [
       }
       const keys: string[] = [];
       let cursor: string | undefined = undefined;
-      for (let page = 0; page < 5; page++) {
+      let truncated = false;
+      for (let page = 0; page < 20; page++) {
         const r = await ctx.r2List(scope, 1000, cursor);
         keys.push(...r.keys);
         if (!r.truncated) break;
         cursor = r.cursor;
+        truncated = true;
       }
       const dataFiles = keys.filter((k) => {
         const rel = k.slice(scope.length);
@@ -1505,10 +1533,10 @@ export const TOOLS: ToolDef[] = [
       const imageFiles = keys.filter((k) => /\.(png|jpe?g|gif|svg|webp|avif|bmp|mp3|m4a|mp4|webm|m4v|mov)$/i.test(k));
       let adopted = 0;
       try {
-        const row = await ctx.env.DB.prepare("SELECT COUNT(*) AS n FROM content_objects WHERE published_r2_key LIKE ?").bind(`${scope}%`).first<any>();
+        const row = await ctx.env.DB.prepare("SELECT COUNT(*) AS n FROM content_objects WHERE published_r2_key LIKE ? ESCAPE '\\'").bind(`${escapeLike(scope)}%`).first<any>();
         adopted = Number(row?.n ?? 0);
       } catch { adopted = 0; }
-      return { ok: true, scope, category: seg, keys: keys.length, dataFiles: dataFiles.length, imageFiles: imageFiles.length, adopted, sample: dataFiles.slice(0, 20) };
+      return { ok: true, scope, category: seg, keys: keys.length, dataFiles: dataFiles.length, imageFiles: imageFiles.length, adopted, truncated, sample: dataFiles.slice(0, 20) };
     },
   },
   {
@@ -1537,17 +1565,21 @@ export const TOOLS: ToolDef[] = [
       }
       const perRun = Math.min(40, Math.max(1, Number.isInteger(args?.limit) ? Number(args.limit) : 20));
       const runs = Math.min(10, Math.max(1, Number.isInteger(args?.maxRuns) ? Number(args.maxRuns) : 5));
+      const reserve = opReserve(ctx.ledger.cap);
       let backfilled = 0;
       let existing = 0;
       let scanned = 0;
       const errors: string[] = [];
       let complete = false;
       for (let run = 0; run < runs; run++) {
-        const existingRows = await ctx.env.DB.prepare("SELECT published_r2_key FROM content_objects WHERE published_r2_key LIKE ?").bind(`${scope}%`).all<any>().catch(() => ({ results: [] }));
+        if (ctx.ledger.used >= ctx.ledger.cap - reserve) break;
+        const existingRows = await ctx.env.DB.prepare("SELECT published_r2_key FROM content_objects WHERE published_r2_key LIKE ? ESCAPE '\\'").bind(`${escapeLike(scope)}%`).all<any>().catch(() => ({ results: [] }));
+        ctx.ledger.used += 1;
         const have = new Set((existingRows.results || []).map((r: any) => r.published_r2_key).filter(Boolean));
         const keys: string[] = [];
         let cursor: string | undefined = undefined;
-        for (let page = 0; page < 10; page++) {
+        for (let page = 0; page < listingPageCap(ctx.ledger, reserve); page++) {
+          if (ctx.ledger.used >= ctx.ledger.cap - reserve) break;
           const r = await ctx.r2List(scope, 1000, cursor);
           keys.push(...r.keys);
           if (!r.truncated) break;
@@ -1564,24 +1596,35 @@ export const TOOLS: ToolDef[] = [
         scanned += candidates.length;
         if (!candidates.length) { complete = true; break; }
         let processedThisRun = 0;
+        let deferredThisRun = 0;
         for (const key of candidates.slice(0, perRun)) {
+          if (ctx.ledger.used >= ctx.ledger.cap - reserve) break;
           try {
             // Shared core: identical type inference, title override and
-            // sibling image copy to the HTTP backfill path.
-            const adopted = await adoptOneBackfillFile(bucket, ctx.uuid(), key, scope, seg);
+            // sibling image copy to the HTTP backfill path. Spends into the
+            // request ledger so free plans stop cleanly instead of 500ing.
+            const adopted = await adoptOneBackfillFile(bucket, ctx.uuid(), key, scope, seg, ADOPT_IMAGE_LIMIT, ctx.ledger);
             if (adopted.errors.length && errors.length < 20) errors.push(...adopted.errors.slice(0, 20 - errors.length));
+            if (adopted.imagesTruncated) {
+              // No D1 row: retried whole next run (idempotent puts) instead
+              // of adopting with silently missing images. Must NOT read as
+              // completion (see below).
+              deferredThisRun += 1;
+              continue;
+            }
             const t = Date.now();
             await ctx.env.DB.prepare(
               "INSERT INTO content_objects (id, title, content_type, status, r2_key_base, published_r2_key, origin_r2_key, created_by, created_at, updated_at, published_at) VALUES (?, ?, ?, 'published', ?, ?, ?, ?, ?, ?, ?)",
             ).bind(adopted.objectId, adopted.title, adopted.contentType, adopted.r2Base, key, key, ctx.userId, t, t, t).run();
+            ctx.ledger.used += 1;
             backfilled += 1;
             processedThisRun += 1;
           } catch (e: any) {
             if (errors.length < 20) errors.push(`${key}: ${e?.message ?? "error"}`);
           }
         }
-        if (processedThisRun === 0) { complete = true; break; }
-        if (candidates.length <= perRun) { complete = true; break; }
+        if (processedThisRun === 0 && deferredThisRun === 0) { complete = true; break; }
+        if (candidates.length <= perRun && deferredThisRun === 0) { complete = true; break; }
       }
       await ctx.audit("mcp_backfill_folder", null, { prefix: scope, backfilled, existing, scanned, complete, via: "mcp" });
       return { ok: true, scope, backfilled, existing, scanned, errors: errors.slice(0, 20), complete, remaining: complete ? 0 : undefined, note: complete ? "Backfill complete — run regenerate_manifest_folder next." : "More files remain — re-call with the same prefix (or raise maxRuns)." };
@@ -1595,6 +1638,7 @@ export const TOOLS: ToolDef[] = [
       properties: {
         prefix: { type: "string", description: "Folder prefix, e.g. content-files/qbank/cardio/" },
         limit: { type: "number", description: "Files to adopt this run (1-40, default 20)" },
+        cursor: { type: "string", description: "Resume cursor from a previous incomplete call" },
       },
       required: ["prefix"],
     },
@@ -1612,15 +1656,23 @@ export const TOOLS: ToolDef[] = [
         throw new ToolError("prefix must be under a content category");
       }
       const maxFiles = Math.min(40, Math.max(1, Number.isInteger(args?.limit) ? Number(args.limit) : 20));
+      const reserve = opReserve(ctx.ledger.cap);
       const keys: string[] = [];
-      let cursor: string | undefined = undefined;
+      // Cursor-resumed listing: rescan-from-top only when something seen was
+      // left unadopted (registry makes re-seen keys harmless); otherwise
+      // resume past fully-processed keys. The listing may spend only a
+      // quarter of the ledger — see listingPageCap.
+      let cursor: string | undefined = typeof args?.cursor === "string" && args.cursor ? args.cursor : undefined;
       let truncated = false;
-      for (let page = 0; page < 10; page++) {
+      let nextCursor: string | undefined = undefined;
+      for (let page = 0; page < listingPageCap(ctx.ledger, reserve); page++) {
+        if (ctx.ledger.used >= ctx.ledger.cap - reserve) { truncated = true; nextCursor = cursor; break; }
         const r = await ctx.r2List(scope, 1000, cursor);
         keys.push(...r.keys);
-        if (!r.truncated) break;
+        if (!r.truncated) { nextCursor = undefined; break; }
         cursor = r.cursor;
         truncated = true;
+        nextCursor = cursor;
       }
       const isData = (k: string): boolean => {
         const rel = k.slice(scope.length);
@@ -1631,35 +1683,48 @@ export const TOOLS: ToolDef[] = [
       };
       const dataFiles = keys.filter(isData);
       const imageFiles = keys.filter((k) => /\.(png|jpe?g|gif|svg|webp|avif|bmp|mp3|m4a|mp4|webm|m4v|mov)$/i.test(k));
-      const regRows = await ctx.env.DB.prepare("SELECT published_r2_key FROM content_objects WHERE published_r2_key LIKE ?").bind(`${scope}%`).all<any>().catch(() => ({ results: [] }));
+      const regRows = await ctx.env.DB.prepare("SELECT published_r2_key FROM content_objects WHERE published_r2_key LIKE ? ESCAPE '\\'").bind(`${escapeLike(scope)}%`).all<any>().catch(() => ({ results: [] }));
+      ctx.ledger.used += 1;
       const have = new Set((regRows.results || []).map((r: any) => r.published_r2_key).filter(Boolean));
       const candidates = dataFiles.filter((k) => !have.has(k));
       let backfilled = 0;
       const errors: string[] = [];
+      const preloaded = new Map<string, string>();
       const t = Date.now();
       for (const key of candidates.slice(0, maxFiles)) {
+        if (ctx.ledger.used >= ctx.ledger.cap - reserve) { truncated = true; break; }
         try {
-          const adopted = await adoptOneBackfillFile(bucket, ctx.uuid(), key, scope, seg);
+          const adopted = await adoptOneBackfillFile(bucket, ctx.uuid(), key, scope, seg, ADOPT_IMAGE_LIMIT, ctx.ledger);
           if (adopted.errors.length && errors.length < 20) errors.push(...adopted.errors.slice(0, 20 - errors.length));
+          if (adopted.imagesTruncated) continue;
+          if (adopted.body.length <= 1048576) preloaded.set(key, adopted.body);
           await ctx.env.DB.prepare(
             "INSERT INTO content_objects (id, title, content_type, status, r2_key_base, published_r2_key, origin_r2_key, created_by, created_at, updated_at, published_at) VALUES (?, ?, ?, 'published', ?, ?, ?, ?, ?, ?, ?)",
           ).bind(adopted.objectId, adopted.title, adopted.contentType, adopted.r2Base, key, key, ctx.userId, t, t, t).run();
+          ctx.ledger.used += 1;
           backfilled += 1;
         } catch (e: any) {
           if (errors.length < 20) errors.push(`${key}: ${e?.message ?? "error"}`);
         }
       }
       const remaining = candidates.length - backfilled;
-      const complete = !truncated && remaining <= 0;
+      // Limit-cut leftovers rescan from the top (registry skips adopted
+      // keys); only a fully-processed listing advances the cursor.
+      if (remaining > 0) nextCursor = undefined;
       let manifest: unknown = "skipped";
+      let manifestPartial = false;
       try {
         const folder = scope.slice(`content-files/${seg}/`.length).replace(/\/+$/g, "");
-        manifest = await ctx.regenerateManifestScope(seg, folder) ? "ok" : "empty";
+        const res = await ctx.regenerateManifestScope(seg, folder, preloaded);
+        manifest = res?.manifest ? "ok" : "empty";
+        manifestPartial = !!res?.partial;
+        if (manifestPartial) manifest = "partial";
       } catch (e: any) {
         manifest = "error: " + (e?.message ?? e);
       }
-      await ctx.audit("mcp_adopt_folder", null, { prefix: scope, backfilled, remaining, complete, manifest, via: "mcp" });
-      return { ok: true, scope, verified: { keys: keys.length, dataFiles: dataFiles.length, imageFiles: imageFiles.length, truncated }, backfilled, errors: errors.slice(0, 20), manifest, complete, remaining: complete ? 0 : Math.max(remaining, truncated ? 1 : 0) };
+      const complete = nextCursor === undefined && remaining <= 0 && !manifestPartial;
+      await ctx.audit("mcp_adopt_folder", null, { prefix: scope, backfilled, remaining, manifestPartial, complete, manifest, via: "mcp" });
+      return { ok: true, scope, nextCursor, verified: { keys: keys.length, dataFiles: dataFiles.length, imageFiles: imageFiles.length, truncated }, backfilled, errors: errors.slice(0, 20), manifest, manifestPartial, complete, remaining: complete ? 0 : Math.max(remaining, truncated || manifestPartial ? 1 : 0) };
     },
   },
   {
@@ -1697,29 +1762,31 @@ export const TOOLS: ToolDef[] = [
         throw new ToolError("from and to must not nest (would copy a folder into itself)");
       }
       const maxKeys = Math.min(40, Math.max(1, Number.isInteger(args?.limit) ? Number(args.limit) : 15));
+      const reserve = opReserve(ctx.ledger.cap);
       let copied = 0;
       let cursor: string | undefined = typeof args?.cursor === "string" && args.cursor ? args.cursor : undefined;
       let complete = false;
-      for (let page = 0; page < 10; page++) {
-        const listed: any = await bucket.list({ prefix: from, limit: 1000, cursor });
+      // Pages are ATOMIC (fully copied or not started): the page size shrinks
+      // to fit the remaining budget, so the resume cursor never skips a key
+      // it hasn't processed. maxKeys is approximate (up to one page over).
+      for (let page = 0; page < 50; page++) {
+        if (copied >= maxKeys) break;
+        if (ctx.ledger.used >= ctx.ledger.cap - reserve) break;
+        const pageLimit = Math.min(50, Math.max(1, Math.floor((ctx.ledger.cap - reserve - ctx.ledger.used) / 2)));
+        const listed: any = await bucket.list({ prefix: from, limit: pageLimit, cursor });
         const objs: any[] = listed?.objects || [];
-        if (!objs.length) { complete = true; break; }
+        if (!objs.length && !listed?.truncated) { complete = true; break; }
         for (const o of objs) {
           const rel: string = String(o.key).slice(from.length);
           if (!rel || rel.endsWith("/")) continue;
-          if (copied >= maxKeys) break;
           const src = await bucket.get(o.key);
-          if (!src) continue;
-          const buf = await src.arrayBuffer();
-          await bucket.put(to + rel, buf, { httpMetadata: { contentType: src.httpMetadata?.contentType ?? "application/octet-stream" } });
+          // Streamed end to end — a 200 MB+ pack must never be buffered.
+          if (!src || !src.body) continue;
+          await bucket.put(to + rel, src.body, { httpMetadata: { contentType: (src as any).httpMetadata?.contentType ?? "application/octet-stream" } });
+          ctx.ledger.used += 2;
           copied += 1;
         }
-        if (copied >= maxKeys) {
-          complete = false;
-          cursor = listed.cursor;
-          break;
-        }
-        if (!listed.truncated) { complete = true; cursor = undefined; break; }
+        if (!listed?.truncated) { complete = true; cursor = undefined; break; }
         cursor = listed.cursor;
       }
       await ctx.audit("mcp_copy_prefix", null, { from, to, copied, complete, via: "mcp" });
@@ -1751,7 +1818,7 @@ export const TOOLS: ToolDef[] = [
       const folder = scope.slice(`content-files/${seg}/`.length).replace(/\/+$/g, "");
       const res = await ctx.regenerateManifestScope(seg, folder);
       await ctx.audit("mcp_regenerate_manifest_folder", null, { prefix: scope, category: seg, via: "mcp" });
-      return { ok: true, scope, category: seg, result: res ?? "ok" };
+      return { ok: true, scope, category: seg, result: res?.manifest ?? "ok", partial: !!res?.partial, staleFolders: res?.staleFolders ?? [] };
     },
   },
   {

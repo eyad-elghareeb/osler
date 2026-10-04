@@ -1,0 +1,306 @@
+/**
+ * Battle tests for the shared adopt core (backfill-adopt.ts) and the pure
+ * manifest metadata functions.
+ *
+ * These pin the production-readiness contract for enormous imports:
+ *  - 1500 files converge across budget-starved runs with zero duplicates and
+ *    zero silent losses (idempotent re-runs adopt nothing).
+ *  - A transient R2 fault on one file records an error and does not poison
+ *    its neighbors; the retry adopts it.
+ *  - Oversized packs are refused with a clear error, never OOM.
+ *  - Image overflow is REPORTED (imagesTruncated) so callers retry instead
+ *    of adopting imageless packs.
+ *  - Per-file metadata aggregates exactly like the manifest generator.
+ */
+
+import { describe, it, expect } from "vitest";
+import {
+  adoptOneBackfillFile,
+  metadataForDataFile,
+  mergeFileMetas,
+  MAX_MANAGED_PACK_BYTES,
+  ADOPT_IMAGE_LIMIT,
+} from "../backfill-adopt";
+
+// ─── In-memory fakes ─────────────────────────────────────────────────────
+
+/** Minimal R2 stand-in: real byte storage behind the same async surface the
+ *  core touches (get/put/list), with optional fault injection. */
+function makeFakeR2(opts: { faults?: Map<string, number>; big?: Map<string, number> } = {}) {
+  const stored = new Map<string, Uint8Array>();
+  const toStream = (v: Uint8Array): ReadableStream =>
+    new ReadableStream({
+      start(c) {
+        c.enqueue(v);
+        c.close();
+      },
+    });
+  async function collect(s: ReadableStream): Promise<Uint8Array> {
+    const out: number[] = [];
+    const reader = s.getReader();
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      out.push(...(value as Uint8Array));
+    }
+    return Uint8Array.from(out);
+  }
+  const r2 = {
+    stored,
+    async get(key: string) {
+      const left = opts.faults?.get(key) ?? 0;
+      if (left > 0) {
+        opts.faults!.set(key, left - 1);
+        throw new Error("injected R2 fault");
+      }
+      const v = stored.get(key);
+      if (!v) return null;
+      return {
+        size: opts.big?.get(key) ?? v.length,
+        body: toStream(v),
+        async text() {
+          return new TextDecoder().decode(v);
+        },
+        async arrayBuffer() {
+          return v.buffer as ArrayBuffer;
+        },
+      };
+    },
+    async put(key: string, body: any) {
+      if (body instanceof Uint8Array) stored.set(key, body);
+      else if (typeof body === "string") stored.set(key, new TextEncoder().encode(body));
+      else if (body && typeof body.getReader === "function") stored.set(key, await collect(body));
+      else throw new Error("fake R2: unsupported body");
+    },
+    async list(opts2: { prefix: string; limit: number; cursor?: string }) {
+      const all = [...stored.keys()].filter((k) => k.startsWith(opts2.prefix)).sort();
+      const start = opts2.cursor ? Number(opts2.cursor) : 0;
+      const page = all.slice(start, start + opts2.limit).map((k) => ({ key: k }));
+      const next = start + opts2.limit;
+      return { objects: page, truncated: next < all.length, cursor: String(next) };
+    },
+  };
+  return r2 as unknown as R2Bucket & { stored: Map<string, Uint8Array> };
+}
+
+const pack = (n: number, extra: Record<string, unknown> = {}) =>
+  JSON.stringify({ questions: [{ id: `q${n}`, question: `Q${n}`, options: ["a", "b"], correct: 0, explanation: "e" }], ...extra });
+
+// ─── Type inference ──────────────────────────────────────────────────────
+
+describe("adoptOneBackfillFile type inference", () => {
+  it("covers every engine shape", async () => {
+    const r2 = makeFakeR2();
+    const cases: Array<[string, string, string]> = [
+      ["q.json", JSON.stringify({ questions: [{ id: "q1" }] }), "quiz"],
+      ["b.json", JSON.stringify({ passages: [{ id: "p1", questions: [] }] }), "bank"],
+      ["w.json", JSON.stringify({ prompts: [{ id: "w1" }] }), "written"],
+      ["m.json", JSON.stringify({ questions: [{ id: "q1" }], prompts: [{ id: "w1" }] }), "mixed"],
+      ["t.json", JSON.stringify({ type: "bank", questions: [] }), "bank"],
+      ["c.json", JSON.stringify({ cards: [] }), "flashcard"],
+      ["d.json", JSON.stringify({ decks: [] }), "flashcard"],
+      ["s.json", JSON.stringify({ subdecks: [] }), "flashcard"],
+      ["o.json", JSON.stringify({ stations: [] }), "osce"],
+      ["v.json", JSON.stringify({ videos: [] }), "video"],
+      ["a.md", "# article", "library"],
+      ["a.pdf", "%PDF", "library"],
+    ];
+    for (const [file, body, want] of cases) {
+      const key = `content-files/qbank/x/${file}`;
+      (r2 as any).stored.set(key, new TextEncoder().encode(body));
+      const out = await adoptOneBackfillFile(r2, `id-${file}`, key, "content-files/qbank/x/", "qbank");
+      expect(out.contentType, file).toBe(want);
+    }
+  });
+
+  it("falls back to the category default on empty shapes", async () => {
+    const r2 = makeFakeR2();
+    const key = "content-files/flashcard/x/empty.json";
+    (r2 as any).stored.set(key, new TextEncoder().encode("{}"));
+    const out = await adoptOneBackfillFile(r2, "id-1", key, "content-files/flashcard/x/", "flashcard");
+    expect(out.contentType).toBe("flashcard");
+  });
+
+  it("refuses packs past the managed size cap with a clear error", async () => {
+    const r2 = makeFakeR2({ big: new Map([["content-files/qbank/x/huge.json", MAX_MANAGED_PACK_BYTES + 1]]) });
+    (r2 as any).stored.set("content-files/qbank/x/huge.json", new TextEncoder().encode("{}"));
+    await expect(
+      adoptOneBackfillFile(r2, "id-huge", "content-files/qbank/x/huge.json", "content-files/qbank/x/", "qbank"),
+    ).rejects.toThrow(/30 MB/);
+  });
+});
+
+// ─── 1500-file convergence ───────────────────────────────────────────────
+
+describe("1500-file import converges without loss or duplication", () => {
+  it("adopts everything across budget-starved runs; re-runs adopt nothing", async () => {
+    const r2 = makeFakeR2();
+    const N = 1500;
+    const scope = "content-files/qbank/mega/";
+    for (let i = 0; i < N; i++) {
+      (r2 as any).stored.set(`${scope}pack${i}/questions.json`, new TextEncoder().encode(pack(i)));
+      (r2 as any).stored.set(`${scope}pack${i}/images/fig.png`, Uint8Array.from([1, 2, 3]));
+    }
+    const registry = new Set<string>();
+    let adopted = 0;
+    let runs = 0;
+    // Tiny op budget forces many runs — the production loop in miniature.
+    for (; runs < 200; runs++) {
+      const keys: string[] = [];
+      let cursor: string | undefined = undefined;
+      for (let page = 0; page < 10; page++) {
+        const listed = await (r2 as any).list({ prefix: scope, limit: 1000, cursor });
+        keys.push(...listed.objects.map((o: any) => o.key));
+        if (!listed.truncated) break;
+        cursor = listed.cursor;
+      }
+      const candidates = keys.filter((k: string) => k.endsWith(".json") && !registry.has(k)).slice(0, 20);
+      if (!candidates.length) break;
+      const budget = { used: 0, cap: 100 };
+      for (const key of candidates) {
+        if (budget.used >= 100 - 24) break;
+        const out = await adoptOneBackfillFile(r2, `id-${adopted}`, key, scope, "qbank", 50, budget);
+        expect(out.imagesTruncated).toBe(false);
+        expect((r2 as any).stored.has(`${out.r2Base}/images/fig.png`)).toBe(true);
+        registry.add(key);
+        adopted += 1;
+      }
+    }
+    expect(adopted).toBe(N);
+    expect(runs).toBeLessThan(200);
+    // Idempotency: a full re-pass finds zero candidates.
+    const keys2: string[] = [];
+    let c2: string | undefined = undefined;
+    for (let page = 0; page < 10; page++) {
+      const listed = await (r2 as any).list({ prefix: scope, limit: 1000, cursor: c2 });
+      keys2.push(...listed.objects.map((o: any) => o.key));
+      if (!listed.truncated) break;
+      c2 = listed.cursor;
+    }
+    const leftover = keys2.filter((k: string) => k.endsWith(".json") && !registry.has(k));
+    expect(leftover).toEqual([]);
+  });
+
+  it("a transient fault records an error but the retry adopts the file", async () => {    const key = "content-files/qbank/x/flaky.json";
+    const faults = new Map([[key, 1]]);
+    const r2 = makeFakeR2({ faults });
+    (r2 as any).stored.set(key, new TextEncoder().encode(pack(1)));
+    await expect(adoptOneBackfillFile(r2, "id-1", key, "content-files/qbank/x/", "qbank")).rejects.toThrow(
+      /injected R2 fault/,
+    );
+    const out = await adoptOneBackfillFile(r2, "id-1", key, "content-files/qbank/x/", "qbank");
+    expect(out.contentType).toBe("quiz");
+    expect(out.title).toContain("Flaky");
+  });
+
+  it("image overflow is reported, never silently adopted", async () => {
+    const r2 = makeFakeR2();
+    const scope = "content-files/qbank/x/";
+    (r2 as any).stored.set(`${scope}pack.json`, new TextEncoder().encode(pack(1)));
+    for (let i = 0; i < ADOPT_IMAGE_LIMIT + 5; i++) {
+      (r2 as any).stored.set(`${scope}images/img${i}.png`, Uint8Array.from([9]));
+    }
+    const out = await adoptOneBackfillFile(r2, "id-1", `${scope}pack.json`, scope, "qbank");
+    expect(out.imagesTruncated).toBe(true);
+    expect(out.errors.join("\n")).toMatch(/truncated/);
+  });
+
+  it("free-plan budget (40 ops) still converges — slowly, never dying", async () => {
+    const r2 = makeFakeR2();
+    const N = 100;
+    const scope = "content-files/qbank/free/";
+    for (let i = 0; i < N; i++) {
+      (r2 as any).stored.set(`${scope}pack${i}/questions.json`, new TextEncoder().encode(pack(i)));
+    }
+    // Mirrors the handler's per-run gates with cap 40 / reserve 8: list (1)
+    // + registry (1) + files until used >= 32.
+    const registry = new Set<string>();
+    let adopted = 0;
+    let runs = 0;
+    for (; runs < 100; runs++) {
+      const ledger = { used: 0, cap: 40 };
+      const reserve = 8;
+      const listed = await (r2 as any).list({ prefix: scope, limit: 1000 });
+      ledger.used += 1;
+      ledger.used += 1; // registry query
+      const candidates = listed.objects
+        .map((o: any) => o.key)
+        .filter((k: string) => k.endsWith(".json") && !registry.has(k))
+        .slice(0, 40);
+      if (!candidates.length) break;
+      for (const key of candidates) {
+        if (ledger.used >= ledger.cap - reserve) break;
+        const out = await adoptOneBackfillFile(r2, `id-${adopted}`, key, scope, "qbank", 50, ledger);
+        expect(out.imagesTruncated).toBe(false);
+        registry.add(key);
+        adopted += 1;
+      }
+    }
+    expect(adopted).toBe(N);
+    expect(runs).toBeLessThan(100);
+    // Fewer than ~4 files per run on this budget — free plans trade runs
+    // for survival; the client auto-loops.
+    expect(runs).toBeGreaterThan(N / 10);
+  });
+});
+
+// ─── Metadata parity + convergence ───────────────────────────────────────
+
+describe("metadataForDataFile / mergeFileMetas", () => {
+  it("counts questions, passages, EMQ stems and tags exactly", () => {
+    const body = JSON.stringify({
+      meta: { description: "Cardio pack", lang: "en" },
+      questions: [
+        { id: "q1", tags: ["cardio", "ecg"] },
+        { id: "q2", tags: ["cardio"] },
+      ],
+      emqs: [{ id: "e1", tags: ["emq"], stems: [{ id: "s1", tags: ["stem"] }, { id: "s2" }] }],
+      passages: [{ id: "p1", questions: [{ id: "q3" }, { id: "q4" }] }, { id: "p2", questions: [] }],
+      prompts: [{ id: "w1" }],
+    });
+    const m = metadataForDataFile("questions.json", body)!;
+    // items: questions(2) + emq sets(1) + passages(2) + prompts(1)
+    expect(m.itemCount).toBe(2 + 1 + 2 + 1);
+    // questions: questions(2) + stems(2) + passage sub-questions(2+0) + prompts(1)
+    expect(m.questionCount).toBe(2 + 2 + 2 + 1);
+    expect(m.description).toBe("Cardio pack");
+    expect(m.lang).toBe("en");
+    expect(m.tags).toEqual(["cardio", "ecg", "emq", "stem"]);
+  });
+
+  it("rolls up OSCE station summaries like the generator", () => {
+    const body = JSON.stringify({
+      stations: [
+        { id: "s1", title: "Chest pain", specialty: "EM", difficulty: "hard", type: "management", time: 8 },
+        { id: "s2", title: "SOB", specialty: "Resp", difficulty: "easy", type: "history", time: 6 },
+      ],
+    });
+    const agg = mergeFileMetas([metadataForDataFile("stations.json", body)!]);
+    expect(agg.questionCount).toBe(2);
+    expect(agg.stationSummary).toHaveLength(2);
+    expect(agg.description).toBe("2 stations · EM, Resp");
+    expect(agg.tags).toEqual(expect.arrayContaining(["EM", "management"]));
+    expect(agg.stationTimeMax).toBe(8);
+  });
+
+  it("defers null bodies and counts non-JSON as one item", () => {
+    expect(metadataForDataFile("x.json", null)).toBeNull();
+    expect(metadataForDataFile("a.md", "")).toMatchObject({ questionCount: 0, itemCount: 1 });
+    expect(metadataForDataFile("x.json", "not json{{")).toMatchObject({ questionCount: 0, itemCount: 0 });
+  });
+
+  it("1500 per-file metas merge to the exact total (convergence model)", () => {
+    const parts = [];
+    for (let i = 0; i < 1500; i++) parts.push(metadataForDataFile("q.json", pack(i, { meta: { lang: "en" } }))!);
+    const agg = mergeFileMetas(parts);
+    expect(agg.questionCount).toBe(1500);
+    expect(agg.itemCount).toBe(1500);
+    expect(agg.lang).toBe("en");
+    // Partial merge (first 100) plus the rest equals the whole — the stale
+    // convergence the scoped rebuilder relies on.
+    const head = mergeFileMetas(parts.slice(0, 100));
+    const tail = mergeFileMetas(parts.slice(100));
+    expect(head.questionCount + tail.questionCount).toBe(agg.questionCount);
+    expect(head.itemCount + tail.itemCount).toBe(agg.itemCount);
+  });
+});

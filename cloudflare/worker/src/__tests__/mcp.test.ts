@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { handleRpc } from "../mcp/rpc";
 import { findTool, type McpCtx } from "../mcp/tools";
+import { ledgerFrom } from "../backfill-scope";
 import { PROMPTS, SERVER_INSTRUCTIONS } from "../mcp/instructions";
 
 // Pure tests — dispatch and tool logic against a stub context. No Cloudflare
@@ -38,6 +39,8 @@ function makeCtx(overrides: Partial<McpCtx> = {}): McpCtx {
     r2Get: async (key) => stored.get(key) ?? null,
     r2Put: async (key, text) => void stored.set(key, typeof text === "string" ? text : new TextDecoder().decode(text)),
     r2Delete: async (key) => void stored.delete(key),
+    // Free-safe default: the real host supplies this from BULK_OP_BUDGET.
+    ledger: ledgerFrom({}),
     draftKey: (base) => `${base}/draft.json`,
     pendingKey: (base) => `${base}/pending.json`,
     publishedKey: (base) => `${base}/published.json`,

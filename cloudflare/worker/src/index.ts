@@ -51,8 +51,8 @@ import { buildAdminUsersListQuery } from "./admin-users";
 import { supportThreadsWithMessages } from "./support-threads";
 import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-head";
 import { aggregateClsRoutes, aggregateMetrics, aggregateShiftSources, type VitalRow } from "./web-vitals";
-import { parseBackfillScope, parseCopyPrefix } from "./backfill-scope";
-import { adoptOneBackfillFile } from "./backfill-adopt";
+import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, type OpLedger } from "./backfill-scope";
+import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT, metadataForDataFile, mergeFileMetas, type FileMeta } from "./backfill-adopt";
 import { CATEGORY_TO_DEFAULT_TYPE, guessImageContentType, isArticleMetaFileName } from "./r2-keys";
 import {
   contentWriteKeyError,
@@ -72,6 +72,7 @@ import {
   isStagedKey,
   dedupeStagedKeys,
   publishStagedBatch,
+  MAX_PUBLISH_PER_RUN,
 } from "./publish-staged";
 // Durable Object classes must be reachable from the entry module for the
 // wrangler migration to bind them.
@@ -303,6 +304,11 @@ interface Env {
   TURNSTILE_ENABLED?: string;
   TURNSTILE_SECRET_KEY?: string;
   WORKER_URL: string;
+  /** Per-invocation subrequest budget for bulk admin work. Optional — absent
+   *  means the free-safe default (see backfill-scope.ts opBudget). Paid
+   *  instances (≈1000 subrequests/invocation) should set ~800 so large
+   *  imports converge in a handful of runs instead of dozens. */
+  BULK_OP_BUDGET?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
   RESEND_API_KEY?: string;
@@ -1917,39 +1923,49 @@ async function copyPackAssets(
   srcPrefix: string,
   dstPrefix: string,
   folders: readonly string[],
-): Promise<string[]> {
+  log?: OpLedger,
+): Promise<{ written: string[]; truncated: boolean }> {
   const r2 = env.CONTENT;
   const written: string[] = [];
-  if (!r2) return written;
+  if (!r2) return { written, truncated: false };
+  let truncated = false;
   const CHUNK_SIZE = 8;
+  const reserve = log ? opReserve(log.cap) : 0;
   for (const folder of folders) {
     const srcFolder = `${srcPrefix}${folder}/`;
     let cursor: string | undefined = undefined;
-    for (let page = 0; page < 5; page++) {
+    for (let page = 0; page < (log ? listingPageCap(log, reserve) : 5); page++) {
+      if (log && log.used >= log.cap - reserve) { truncated = true; break; }
+      if (log) log.used += 1;
       const listed: any = await r2.list({ prefix: srcFolder, limit: 1000, cursor });
       const items: any[] = (listed?.objects || []).filter((o: any) => {
         const rel = String(o.key).slice(srcFolder.length);
         return rel && !rel.endsWith("/");
       });
       for (let i = 0; i < items.length; i += CHUNK_SIZE) {
+        if (log && log.used >= log.cap - reserve) { truncated = true; break; }
         const chunk = items.slice(i, i + CHUNK_SIZE);
         await Promise.all(
           chunk.map(async (item: any) => {
             const rel = String(item.key).slice(srcFolder.length);
             const src = await r2.get(item.key);
-            if (!src) return;
-            const buf = await src.arrayBuffer();
+            // Streamed (never arrayBuffer'd): media folders can hold
+            // multi-hundred-megabyte video the worker could never buffer.
+            if (!src || !src.body) return;
             const dstKey = `${dstPrefix}${folder}/${rel}`;
-            await r2.put(dstKey, buf, { httpMetadata: { contentType: guessImageContentType(rel) } });
+            await r2.put(dstKey, src.body, { httpMetadata: { contentType: guessImageContentType(rel) } });
+            if (log) log.used += 2;
             written.push(dstKey);
           }),
         );
       }
+      if (truncated) break;
       if (!listed?.truncated) break;
       cursor = listed.cursor;
     }
+    if (truncated) break;
   }
-  return written;
+  return { written, truncated };
 }
 
 async function r2Get(env: Env, key: string): Promise<string | null> {
@@ -1972,22 +1988,40 @@ async function r2Delete(env: Env, key: string): Promise<void> {
 /** Delete every key under a managed base (content/<type>/<uuid>/), including
  *  the doc keys (draft/pending/published) and any images/ — so a delete never
  *  leaves orphaned managed objects behind. Returns the number of keys removed. */
-async function deleteManagedBase(env: Env, base: string): Promise<number> {
+async function deleteManagedBase(env: Env, base: string, log?: OpLedger): Promise<number> {
   if (!env.CONTENT) return 0;
   let deleted = 0;
   let cursor: string | undefined = undefined;
-  for (let page = 0; page < 10; page++) {
+  // Budget-aware: one managed pack is normally a handful of keys, but an
+  // unbounded page×delete loop can exceed the invocation cap on a pack that
+  // shipped hundreds of images. Stops with the ledger when one is supplied.
+  const reserve = log ? opReserve(log.cap) : 0;
+  for (let page = 0; page < (log ? listingPageCap(log, reserve) : 10); page++) {
+    if (log && log.used >= log.cap - reserve) break;
+    if (log) log.used += 1;
     const listed: any = await env.CONTENT.list({ prefix: base + "/", limit: 1000, cursor });
     if (!listed || !listed.objects) break;
     for (const o of listed.objects) {
       await env.CONTENT.delete(o.key);
+      if (log) log.used += 1;
       deleted += 1;
+      if (log && log.used >= log.cap - reserve) { cursor = undefined; break; }
     }
+    if (log && log.used >= log.cap - reserve) break;
     if (!listed.truncated) break;
     cursor = listed.cursor;
   }
   return deleted;
 }
+
+/**
+ * Objects whose last publish copied only part of their pack assets because
+ * the invocation budget ran out. The publish already succeeded (the body is
+ * live), so the honest signal is a per-object flag the HTTP response and
+ * audit trail can read — a half-copied pack otherwise shows up much later as
+ * images randomly 404ing in the student app.
+ */
+const lastAssetCopyTruncated = new Map<string, boolean>();
 
 const CONTENT_TYPE_TO_CATEGORY: Record<string, string> = {
   quiz: "qbank", bank: "qbank", written: "qbank", mixed: "qbank",
@@ -2093,6 +2127,11 @@ async function hybridPublish(env: Env, obj: any, body: string, targetPath?: stri
   }
 
   const hybridKeys: string[] = [r2Key];
+  let assetCopyTruncated = false;
+  // Asset listing + per-asset get/put draw from this one ledger, so a pack
+  // with hundreds of images stops with headroom left for the DB writes and
+  // manifest rebuild rather than dying on the invocation cap.
+  const hybridLog: OpLedger = ledgerFrom(env);
 
   // ── Copy images (and any other asset files) from the draft's `images/`
   //    and `media/` folders to the published location so they're reachable
@@ -2114,24 +2153,32 @@ async function hybridPublish(env: Env, obj: any, body: string, targetPath?: stri
     const r2 = env.CONTENT;
     if (!r2) throw new Error("Content storage not configured");
     const assetFolders = obj.content_type === "video" ? ["images", "media"] : ["images"];
-    hybridKeys.push(
-      ...(await copyPackAssets(
-        env,
-        `${obj.r2_key_base}/`,
-        `content-files/${category}/${publishedDir}`,
-        assetFolders,
-      )),
+    const assets = await copyPackAssets(
+      env,
+      `${obj.r2_key_base}/`,
+      `content-files/${category}/${publishedDir}`,
+      assetFolders,
+      hybridLog,
     );
+    hybridKeys.push(...assets.written);
+    if (assets.truncated) {
+      // The pack body is already published; its images are not all there yet.
+      // Report it — a half-copied pack is exactly the class of failure that
+      // used to present as "images randomly 404 in the student app".
+      console.warn("asset copy truncated (invocation budget)", obj.id);
+      assetCopyTruncated = true;
+    }
   } catch (e) {
     // Asset copy is best-effort — don't fail the publish if it errors.
     console.error("asset copy failed:", e);
   }
 
   try {
-    await updateManifestIncremental(env, category, [fileSegment]);
+    await updateManifestIncremental(env, category, [fileSegment], hybridLog);
   } catch (e) {
-    try { await regenerateManifestForCategory(env, category); } catch (e2) { console.error("manifest regen failed:", e2); }
+    try { await regenerateManifestForCategory(env, category, hybridLog); } catch (e2) { console.error("manifest regen failed:", e2); }
   }
+  if (assetCopyTruncated) lastAssetCopyTruncated.set(obj.id, true);
   return hybridKeys;
 }
 
@@ -2234,115 +2281,6 @@ async function inferTypeFromContent(env: Env, category: string, folderPath: stri
 function sanitizeSeg(s: string): string { return s.replace(/\s+/g, "-").replace(/[^a-zA-Z0-9_-]/g, "").toLowerCase() || s; }
 function buildUid(type: string, segments: string[]): string { return [type, ...segments.map(sanitizeSeg)].filter(Boolean).join("-"); }
 
-async function manifestMetadataForFiles(env: Env, category: string, folderPath: string, files: string[]) {
-  let questionCount = 0;
-  let itemCount = files.filter((file) => !file.endsWith(".json")).length;
-  let description: string | undefined;
-  let lang: "en" | "ar" | undefined;
-  const tags = new Set<string>();
-
-  // OSCE station summary — captures id/title/specialty/difficulty/type/time so
-  // the lobby can render pack cards from the manifest alone, mirroring the
-  // local generator (scripts/generate-content-manifests.js). Excludes patient
-  // profiles, rubrics, and hidden info so the manifest stays small.
-  const stationSummary: any[] = [];
-  const stationSpecialties = new Set<string>();
-  const stationDifficulties = new Set<string>();
-  const stationTypes = new Set<string>();
-  let stationTimeMax = 0;
-
-  for (const file of files.filter((name) => name.endsWith(".json"))) {
-    try {
-      const object = await env.CONTENT!.get(`content-files/${category}/${folderPath ? `${folderPath}/` : ""}${file}`);
-      if (!object) continue;
-      const data = JSON.parse(await object.text()) as Record<string, any>;
-      const meta = data.meta && typeof data.meta === "object" ? data.meta : {};
-      if (!description && typeof meta.description === "string") description = meta.description;
-      if (!lang && (meta.lang === "en" || meta.lang === "ar")) lang = meta.lang;
-      for (const key of Object.keys(FILE_TYPE_KEYS)) {
-        const entries = Array.isArray(data[key]) ? data[key] : [];
-        itemCount += entries.length;
-        questionCount += key === "passages"
-          ? entries.reduce((count: number, passage: any) => count + (Array.isArray(passage?.questions) ? passage.questions.length : 1), 0)
-          : entries.length;
-        // EMQ sets are not in FILE_TYPE_KEYS (they ship inside questions.json
-        // alongside `questions`), so count their stems explicitly: one point
-        // per stem, mirroring scripts/generate-content-manifests.js.
-        if (key === "questions" && Array.isArray((data as any).emqs)) {
-          const sets = (data as any).emqs as any[];
-          itemCount += sets.length;
-          questionCount += sets.reduce((n: number, s: any) => n + (Array.isArray(s?.stems) ? s.stems.length : 0), 0);
-          for (const set of sets) {
-            if (!set || typeof set !== "object") continue;
-            for (const tag of Array.isArray(set.tags) ? set.tags : []) {
-              if (typeof tag === "string" && tag.trim()) tags.add(tag.trim());
-            }
-            for (const stem of Array.isArray(set.stems) ? set.stems : []) {
-              for (const tag of Array.isArray(stem?.tags) ? stem.tags : []) {
-                if (typeof tag === "string" && tag.trim()) tags.add(tag.trim());
-              }
-            }
-          }
-        }
-        for (const entry of entries) {
-          if (!Array.isArray(entry?.tags)) continue;
-          for (const tag of entry.tags) if (typeof tag === "string" && tag.trim()) tags.add(tag.trim());
-        }
-
-        // OSCE: collect a per-station preview and derive tags/description.
-        if (key === "stations") {
-          for (const station of entries) {
-            if (!station || typeof station !== "object") continue;
-            const id = typeof station.id === "string" ? station.id : undefined;
-            const title = typeof station.title === "string" ? station.title : undefined;
-            const specialty = typeof station.specialty === "string" ? station.specialty : undefined;
-            const difficulty = typeof station.difficulty === "string" ? station.difficulty : undefined;
-            const type = typeof station.type === "string" ? station.type : undefined;
-            const time = typeof station.time === "number" ? station.time : undefined;
-            if (specialty) stationSpecialties.add(specialty);
-            if (difficulty) stationDifficulties.add(difficulty);
-            if (type) stationTypes.add(type);
-            if (typeof time === "number" && time > stationTimeMax) stationTimeMax = time;
-            stationSummary.push({ id, title, specialty, difficulty, type, time });
-          }
-        }
-      }
-    } catch {
-      // A malformed pack must not prevent the admin from rebuilding other entries.
-    }
-  }
-
-  // OSCE packs: derive a description from specialties if none was set on meta.
-  if (!description && stationSummary.length > 0) {
-    const sp = [...stationSpecialties].sort();
-    if (sp.length > 0) {
-      description = `${stationSummary.length} station${stationSummary.length === 1 ? "" : "s"} · ${sp.join(", ")}`;
-    }
-  }
-  // OSCE packs: surface specialties/types as tag chips so the lobby can show
-  // filterable metadata without loading the pack body.
-  if (stationSummary.length > 0) {
-    for (const sp of stationSpecialties) if (typeof sp === "string" && sp.trim()) tags.add(sp.trim());
-    for (const tp of stationTypes) if (typeof tp === "string" && tp.trim()) tags.add(tp.trim());
-  }
-
-  const result: Record<string, any> = {
-    questionCount,
-    itemCount,
-    ...(description ? { description } : {}),
-    ...(lang ? { lang } : {}),
-    ...(tags.size ? { tags: [...tags].sort() } : {}),
-  };
-  if (stationSummary.length > 0) {
-    result.stationSummary = stationSummary;
-    result.stationSpecialties = [...stationSpecialties].sort();
-    result.stationDifficulties = [...stationDifficulties].sort();
-    result.stationTypes = [...stationTypes].sort();
-    if (stationTimeMax > 0) result.stationTimeMax = stationTimeMax;
-  }
-  return result;
-}
-
 /* ── Content versioning ──
  * Every manifest write bumps a tiny version document. Students poll
  * GET /v1/content-version (served no-store, ~40 bytes) and cache-bust their
@@ -2429,31 +2367,40 @@ async function bumpContentVersion(env: Env): Promise<string> {
   return version;
 }
 
-async function regenerateManifestForCategory(env: Env, category: string): Promise<any> {
+async function regenerateManifestForCategory(env: Env, category: string, ledger?: OpLedger): Promise<any> {
+  const log = ledger ?? ledgerFrom(env);
+  const reserve = opReserve(log.cap);
   if (!env.CONTENT) return null;
   const prefix = `content-files/${category}/`;
-  const keys: string[] = [];
+  const objects: any[] = [];
   // list() returns at most 1000 keys per page — a category with more files
   // than that would silently drop entries from the manifest if we only
-  // fetched the first page. Page through the keyspace; each page is one
-  // subrequest and Workers Free allows 50 per invocation, so cap at 10 pages
-  // (10k keys) and let the caller re-invoke for larger keyspaces.
+  // fetched the first page. Page through the keyspace; each page spends from
+  // the shared ledger, so a free plan stops listing early (and reports what
+  // it saw) instead of dying on the cap.
   let cursor: string | undefined = undefined;
-  for (let page = 0; page < 10; page++) {
+  // A truncated listing must NEVER rewrite the tree from a partial scan:
+  // folders past the cap are unseen, not deleted (merge mode below).
+  let listingTruncated = false;
+  for (let page = 0; page < listingPageCap(log, reserve); page++) {
+    if (log.used >= log.cap - reserve) { listingTruncated = true; break; }
+    log.used += 1;
     const listed: any = await env.CONTENT.list({ prefix, limit: 1000, cursor });
     if (!listed || !listed.objects) return null;
-    keys.push(...listed.objects.map((o: any) => o.key));
+    objects.push(...listed.objects);
     if (!listed.truncated) break;
     cursor = listed.cursor;
+    listingTruncated = true;
   }
-  const folders = new Map<string, { files: string[]; images: string[] }>();
-  for (const fullKey of keys) {
+  const folders = new Map<string, { files: string[]; images: string[]; sizes: Record<string, number>; etags: Record<string, string> }>();
+  for (const obj of objects) {
+    const fullKey: string = obj.key;
     const rel = fullKey.slice(prefix.length);
     if (!rel) continue;
     const parts = rel.split("/");
     const file = parts.pop();
     const folderPath = parts.join("/");
-    if (!folders.has(folderPath)) folders.set(folderPath, { files: [], images: [] });
+    if (!folders.has(folderPath)) folders.set(folderPath, { files: [], images: [], sizes: {}, etags: {} });
     const f = folders.get(folderPath)!;
     if (file) {
       if (isArticleMetaFileName(file)) {
@@ -2461,6 +2408,8 @@ async function regenerateManifestForCategory(env: Env, category: string): Promis
         // frontmatter, never listed as a content data file.
       } else if (file.toLowerCase().endsWith(".json") || file.toLowerCase().endsWith(".md") || file.toLowerCase().endsWith(".html") || file.toLowerCase().endsWith(".pdf") || file.toLowerCase().endsWith(".epub")) {
         f.files.push(file);
+        if (typeof obj.size === "number") f.sizes[file] = obj.size;
+        if (typeof obj.etag === "string") f.etags[file] = obj.etag;
       } else if (file.match(/\.(png|jpe?g|gif|svg|webp|avif|bmp|mp3|m4a|mp4|webm|m4v|mov)$/i)) {
         f.images.push(file);
       }
@@ -2483,30 +2432,65 @@ async function regenerateManifestForCategory(env: Env, category: string): Promis
     folders.delete(path);
   }
   const parentType = CATEGORY_TYPE_MAP[category] || null;
+  // Reuse the previous manifest's per-file metadata cache when present: an
+  // unchanged 1000-file category then rebuilds with zero body downloads
+  // (listing only), while new/edited files draw from a bounded budget and
+  // flag their nodes stale for the next pass.
+  const oldNodes = new Map<string, any>();
+  try {
+    const prev = await env.CONTENT.get(`content-manifests/${category}/manifest.json`);
+    log.used += 1;
+    if (prev) {
+      const parsed = JSON.parse(await prev.text());
+      if (parsed && Array.isArray(parsed.items)) {
+        const collect = (nodeList: any[]) => {
+          for (const n of nodeList) {
+            const p = n.path ? n.path.replace(/\/$/, "") : "";
+            oldNodes.set(p, n);
+            if (Array.isArray(n.items)) collect(n.items);
+          }
+        };
+        collect(parsed.items);
+      }
+    }
+  } catch {}
+  const metaBudget: MetaBudget = { used: 0, cap: Math.min(200, Math.max(0, log.cap - log.used - reserve)) };
   const nodes = new Map<string, any>();
-  for (const [fp, info] of folders.entries()) {
-    const byName = parentType || inferTypeFromFileName(info.files);
-    const byContent = !byName && category === "qbank" ? await inferTypeFromContent(env, category, fp, info.files) : null;
-    const inferredType = byName || byContent || "quiz";
+  for (const fp of [...folders.keys()].sort()) {
+    const info = folders.get(fp)!;
     // Uid = <type>-<segments> (no category prefix) — must match the local
     // manifest generator (scripts/generate-content-manifests.js) and its Rust
     // port (tauri-admin/src/manifest.rs) so progress/cache keys stay stable
-    // across sources.
-    const segments = fp ? fp.split("/") : [];
-    const uid = buildUid(inferredType, segments);
-    const files = info.files.sort();
-    nodes.set(fp, {
-      uid,
-      title: fp ? fp.split("/").pop()!.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : category,
-      type: inferredType,
-      path: fp ? `${fp}/` : "",
-      files,
-      images: info.images.sort(),
-      items: [],
-      packCount: 1,
-      ...(await manifestMetadataForFiles(env, category, fp, files)),
-    });
+    // across sources. buildFolderNode derives it from the resolved type.
+    const built = await buildFolderNode(env, category, fp, info, { oldNode: oldNodes.get(fp), metaBudget });
+    nodes.set(fp, built.node);
   }
+  log.used += metaBudget.used;
+  if (listingTruncated && oldNodes.size > 0) {
+    // Partial scan: merge what was seen into the previous tree instead of
+    // rewriting from it. Unseen folders stay exactly as they were (possibly
+    // stale — they converge on later passes) rather than being deleted.
+    for (const [fp, node] of nodes.entries()) oldNodes.set(fp, node);
+    for (const fp of [...oldNodes.keys()]) {
+      if (!fp) continue;
+      const parts = fp.split("/");
+      for (let depth = 1; depth < parts.length; depth++) {
+        const branchPath = parts.slice(0, depth).join("/");
+        if (oldNodes.has(branchPath)) continue;
+        oldNodes.set(branchPath, {
+          uid: buildUid(parentType || "quiz", parts.slice(0, depth)),
+          title: parts[depth - 1].replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+          type: parentType || "quiz",
+          path: `${branchPath}/`,
+          files: [],
+          images: [],
+          items: [],
+        });
+      }
+    }
+    return persistManifestTree(env, category, oldNodes, log);
+  }
+  log.used += metaBudget.used;
   // Synthesize branch nodes for pure grouping folders. `folders` only records
   // paths that directly contain data files, so an intermediate folder like
   // "medical-board-review" (subfolders only, no direct JSON) would otherwise
@@ -2583,6 +2567,7 @@ async function regenerateManifestForCategory(env: Env, category: string): Promis
   await env.CONTENT.put(`content-manifests/${category}/manifest.json`, JSON.stringify(manifest, null, 2), {
     httpMetadata: { contentType: "application/json" },
   });
+  log.used += 3;
   return manifest;
 }
 
@@ -2633,21 +2618,212 @@ function manifestFileNameFor(raw: string): string | null {
   return name;
 }
 
-async function updateManifestIncremental(env: Env, category: string, touchedPaths?: string[]): Promise<any> {
+/** Per-run R2 metadata budget shared across folders (one GET per file). */
+export interface MetaBudget { used: number; cap: number; }
+
+export interface FolderNodeBuild {
+  node: any;
+  /** True when some listed file has no metadata yet — the caller marks the
+   *  manifest partial and the client re-runs to converge. */
+  stale: boolean;
+}
+
+/**
+ * Build one manifest folder node with bounded R2 cost — the 1000-file
+ * enabler. Metadata comes from (in order): preloaded bodies (free, e.g.
+ * files adopted earlier in the same adopt-folder run), the previous node's
+ * persisted `fileCounts` cache (free, converges across runs), or a budgeted
+ * download. Whatever cannot be accounted this run is left out of the counts
+ * and the node is flagged `countsStale` — counts never silently pretend to
+ * be complete, and the next run resumes where this one stopped because the
+ * cache persists in the manifest itself.
+ */
+async function buildFolderNode(
+  env: Env,
+  category: string,
+  /** Category-relative folder path, e.g. `cardio` (no leading/trailing slash). */
+  fp: string,
+  info: { files: string[]; images: string[]; sizes?: Record<string, number>; etags?: Record<string, string> },
+  opts: {
+    oldNode?: any;
+    /** fullKey → body text for files already read this run (adopt bodies). */
+    preloaded?: Map<string, string>;
+    metaBudget?: MetaBudget;
+  } = {},
+): Promise<FolderNodeBuild> {
+  const files = [...info.files].sort();
+  const images = [...info.images].sort();
+  const parentType = CATEGORY_TYPE_MAP[category] || null;
+  const fullKeyOf = (f: string) => `content-files/${category}/${fp ? `${fp}/` : ""}${f}`;
+  // Per-file metadata cache persisted in the manifest node itself. Each
+  // file's full contribution ({q, i} counts plus tags/description/stations)
+  // is stored alongside the R2 size/etag it was computed from, so the folder
+  // aggregate is ALWAYS an exact merge of per-file data — never a guess.
+  // A content edit changes size/etag and invalidates just that file, which
+  // is recomputed (preload/budget) or deferred (stale) below.
+  const oldMetas: Record<string, { meta: FileMeta; size?: number; etag?: string }> =
+    opts.oldNode && typeof opts.oldNode.fileMeta === "object" && opts.oldNode.fileMeta !== null
+      ? opts.oldNode.fileMeta
+      : {};
+  // Legacy nodes predate fileMeta: they may carry fileCounts ({q,i} only).
+  // Honor those counts so the first cached run never regresses numbers it
+  // cannot yet recompute exactly.
+  const legacyCounts: Record<string, { q: number; i: number }> =
+    opts.oldNode && typeof opts.oldNode.fileCounts === "object" && opts.oldNode.fileCounts !== null
+      ? opts.oldNode.fileCounts
+      : {};
+  const freshMetas: Record<string, { meta: FileMeta; size?: number; etag?: string }> = {};
+  let stale = false;
+
+  // Type: filename first (free), then preloaded bodies, then the previous
+  // node, then a budgeted content sniff — never an unbounded scan.
+  let inferredType: string | null = parentType || inferTypeFromFileName(files);
+  if (!inferredType && category === "qbank") {
+    for (const f of files) {
+      if (!f.endsWith(".json")) continue;
+      const pre = opts.preloaded?.get(fullKeyOf(f));
+      if (pre === undefined) continue;
+      try {
+        const j = JSON.parse(pre) as Record<string, any>;
+        const hasMcq = (Array.isArray(j.questions) && j.questions.length > 0) ||
+          (Array.isArray(j.passages) && j.passages.length > 0) ||
+          (Array.isArray(j.emqs) && j.emqs.length > 0);
+        const hasWritten = Array.isArray(j.prompts) && j.prompts.length > 0;
+        if (hasMcq && hasWritten) { inferredType = "mixed"; break; }
+        if (Array.isArray(j.questions) && j.questions.length) { inferredType = "quiz"; break; }
+        if (Array.isArray(j.passages) && j.passages.length) { inferredType = "bank"; break; }
+        if (Array.isArray(j.emqs) && j.emqs.length) { inferredType = "quiz"; break; }
+        if (Array.isArray(j.prompts) && j.prompts.length) { inferredType = "written"; break; }
+      } catch {}
+    }
+  }
+  if (!inferredType && typeof opts.oldNode?.type === "string") inferredType = opts.oldNode.type;
+  if (!inferredType && category === "qbank" && opts.metaBudget && opts.metaBudget.used < opts.metaBudget.cap) {
+    const byContent = await inferTypeFromContent(env, category, fp, files);
+    if (byContent) {
+      inferredType = byContent;
+      opts.metaBudget.used += 1;
+    }
+  }
+  if (!inferredType) { inferredType = "quiz"; stale = files.some((f) => f.endsWith(".json")); }
+  const segments = fp ? fp.split("/") : [];
+  const uid = buildUid(inferredType, segments);
+
+  for (const f of files) {
+    const size = info.sizes?.[f];
+    const etag = info.etags?.[f];
+    const fingerprint = {
+      ...(size !== undefined ? { size } : {}),
+      ...(etag !== undefined ? { etag } : {}),
+    };
+    const pre = opts.preloaded?.get(fullKeyOf(f));
+    if (pre !== undefined) {
+      const m = metadataForDataFile(f, pre);
+      if (m) {
+        freshMetas[f] = { meta: m, ...fingerprint };
+      } else {
+        stale = true;
+      }
+      continue;
+    }
+    const cached = oldMetas[f];
+    // Cache hit only when the bytes are provably unchanged: the R2 size (and
+    // etag when known on both sides) from the listing must match the cached
+    // fingerprint. A content edit changes both and invalidates just that
+    // file, which is recomputed or deferred below — never stuck.
+    if (cached && (size === undefined || cached.size === undefined || cached.size === size) &&
+        (etag === undefined || cached.etag === undefined || cached.etag === etag)) {
+      freshMetas[f] = cached;
+      continue;
+    }
+    // No usable cache (legacy fileCounts-only nodes carry counts but no
+    // per-file metadata): fall through to recompute-or-defer. The bridge
+    // below keeps the transition from ever regressing displayed counts.
+    if (!f.endsWith(".json")) {
+      // Non-JSON data files need no body — always exactly computable.
+      const m = metadataForDataFile(f, "");
+      if (m) freshMetas[f] = { meta: m, ...fingerprint };
+      continue;
+    }
+    if (opts.metaBudget && opts.metaBudget.used < opts.metaBudget.cap) {
+      try {
+        opts.metaBudget.used += 1;
+        const obj = await env.CONTENT!.get(fullKeyOf(f));
+        const m = metadataForDataFile(f, obj ? await obj.text() : null);
+        if (m) {
+          freshMetas[f] = { meta: m, ...fingerprint };
+        } else {
+          stale = true;
+        }
+      } catch {
+        stale = true;
+      }
+      continue;
+    }
+    stale = true;
+  }
+
+  // Aggregate is ALWAYS an exact merge of per-file contributions in sorted
+  // file order (first-wins description/lang deterministic). Files with no
+  // metadata yet are simply absent: counts undercount and `countsStale`
+  // tells the client to run again. Legacy counts bridge the transition —
+  // they are replaced file by file as bodies become available, never wiped.
+  const orderedMetas = Object.keys(freshMetas).sort().map((f) => freshMetas[f].meta);
+  const aggregate = mergeFileMetas(orderedMetas);
+  if (stale) {
+    let legacyQ = 0;
+    let legacyI = 0;
+    let legacyFiles = 0;
+    for (const f of files) {
+      if (!freshMetas[f] && legacyCounts[f]) {
+        legacyQ += legacyCounts[f].q;
+        legacyI += legacyCounts[f].i;
+        legacyFiles += 1;
+      }
+    }
+    if (legacyFiles > 0) {
+      // Files we have neither fresh nor carried-over data for would
+      // otherwise vanish from the counts mid-migration: bridge with the
+      // legacy aggregate instead of showing a regressed number. Converges
+      // away as each file's body becomes available.
+      aggregate.questionCount += legacyQ;
+      aggregate.itemCount += legacyI;
+    }
+  }
+  const node: any = {
+    uid,
+    title: fp ? fp.split("/").pop()!.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : category,
+    type: inferredType,
+    path: fp ? `${fp}/` : "",
+    files,
+    images,
+    items: [],
+    packCount: 1,
+    fileMeta: freshMetas,
+    ...aggregate,
+  };
+  if (stale) node.countsStale = true;
+  return { node, stale };
+}
+
+async function updateManifestIncremental(env: Env, category: string, touchedPaths?: string[], ledger?: OpLedger): Promise<any> {
+  const log = ledger ?? ledgerFrom(env);
+  const reserve = opReserve(log.cap);
   if (!env.CONTENT) return null;
   if (!touchedPaths || touchedPaths.length === 0) {
-    return regenerateManifestForCategory(env, category);
+    return regenerateManifestForCategory(env, category, log);
   }
   const manifestKey = `content-manifests/${category}/manifest.json`;
   const existingObj = await env.CONTENT.get(manifestKey);
-  if (!existingObj) return regenerateManifestForCategory(env, category);
+  log.used += 1;
+  if (!existingObj) return regenerateManifestForCategory(env, category, log);
   let manifest: any;
   try {
     manifest = JSON.parse(await existingObj.text());
   } catch {
-    return regenerateManifestForCategory(env, category);
+    return regenerateManifestForCategory(env, category, log);
   }
-  if (!manifest || !Array.isArray(manifest.items)) return regenerateManifestForCategory(env, category);
+  if (!manifest || !Array.isArray(manifest.items)) return regenerateManifestForCategory(env, category, log);
 
   const parentType = CATEGORY_TYPE_MAP[category] || null;
 
@@ -2668,14 +2844,35 @@ async function updateManifestIncremental(env: Env, category: string, touchedPath
     targetFolders.add(manifestFolderFor(category, raw));
   }
 
+  // One shared metadata budget for the whole incremental pass, sized from
+  // the ledger: each touched folder draws from it, so a multi-folder touch
+  // cannot blow the cap the way the old per-folder unbounded metadata scan
+  // did. Listing pages spend into the shared ledger directly.
+  const metaBudget: MetaBudget = { used: 0, cap: Math.min(60, Math.max(0, log.cap - log.used - reserve)) };
   for (const fp of targetFolders) {
     const prefix = fp ? `content-files/${category}/${fp}/` : `content-files/${category}/`;
-    const listed: any = await env.CONTENT.list({ prefix, limit: 1000 });
-    const keys: string[] = (listed?.objects || []).map((o: any) => o.key);
+    // Paginated: a single flat folder can hold 1000+ packs, and a one-page
+    // list would rebuild the node from a partial file set.
+    const objects: any[] = [];
+    {
+      let cursor: string | undefined = undefined;
+      for (let page = 0; page < 10; page++) {
+        if (log.used >= log.cap - reserve) break;
+        log.used += 1;
+        const listed: any = await env.CONTENT.list({ prefix, limit: 1000, cursor });
+        if (!listed || !listed.objects) break;
+        objects.push(...listed.objects);
+        if (!listed.truncated) break;
+        cursor = listed.cursor;
+      }
+    }
 
     const directFiles: string[] = [];
     const directImages: string[] = [];
-    for (const k of keys) {
+    const sizes: Record<string, number> = {};
+    const etags: Record<string, string> = {};
+    for (const o of objects) {
+      const k: string = o.key;
       const rel = k.slice(prefix.length);
       if (!rel) continue;
       if (rel.startsWith("images/") || rel.startsWith("assets/")) {
@@ -2688,42 +2885,22 @@ async function updateManifestIncremental(env: Env, category: string, touchedPath
         directImages.push(rel);
       } else if (!rel.includes("/")) {
         if (!isArticleMetaFileName(rel)) {
-          if (rel.match(/\.(json|md|html|htm|pdf|epub)$/i)) directFiles.push(rel);
+          if (rel.match(/\.(json|md|html|htm|pdf|epub)$/i)) {
+            directFiles.push(rel);
+            if (typeof o.size === "number") sizes[rel] = o.size;
+            if (typeof o.etag === "string") etags[rel] = o.etag;
+          }
           else if (rel.match(/\.(png|jpe?g|gif|svg|webp|avif|bmp|mp3|m4a|mp4|webm|m4v|mov)$/i)) directImages.push(rel);
         }
       }
     }
 
     if (directFiles.length > 0) {
-      const byName = parentType || inferTypeFromFileName(directFiles);
-      const byContent = !byName && category === "qbank" ? await inferTypeFromContent(env, category, fp, directFiles) : null;
-      const inferredType = byName || byContent || "quiz";
-      const segments = fp ? fp.split("/") : [];
-      const uid = buildUid(inferredType, segments);
-      const metadata = await manifestMetadataForFiles(env, category, fp, directFiles);
-
-      let existing = flatNodes.get(fp);
-      if (!existing) {
-        existing = {
-          uid,
-          title: fp ? fp.split("/").pop()!.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : category,
-          type: inferredType,
-          path: fp ? `${fp}/` : "",
-          files: directFiles.sort(),
-          images: directImages.sort(),
-          items: [],
-          packCount: 1,
-          ...metadata,
-        };
-        flatNodes.set(fp, existing);
-      } else {
-        existing.uid = uid;
-        existing.type = inferredType;
-        existing.files = directFiles.sort();
-        existing.images = directImages.sort();
-        existing.packCount = 1;
-        Object.assign(existing, metadata);
-      }
+      // Bounded node build: cached per-file metadata makes the common
+      // re-touch free; new/edited files draw from the shared budget and the
+      // node is flagged stale when the budget runs out.
+      const built = await buildFolderNode(env, category, fp, { files: directFiles, images: directImages, sizes, etags }, { oldNode: flatNodes.get(fp), metaBudget });
+      flatNodes.set(fp, built.node);
     } else {
       const existing = flatNodes.get(fp);
       if (existing && (!existing.items || existing.items.length === 0)) {
@@ -2775,7 +2952,7 @@ async function updateManifestIncremental(env: Env, category: string, touchedPath
       `updateManifestIncremental: ${raw} exists in R2 but is absent from the ${category} manifest ` +
         `after the incremental pass; falling back to a full rebuild`,
     );
-    await regenerateManifestForCategory(env, category);
+    await regenerateManifestForCategory(env, category, log);
     return;
   }
 
@@ -2799,13 +2976,14 @@ async function updateManifestIncremental(env: Env, category: string, touchedPath
     }
   }
 
-  return persistManifestTree(env, category, flatNodes);
+  log.used += metaBudget.used;
+  return persistManifestTree(env, category, flatNodes, log);
 }
 
 /** Rebuild the manifest tree from a flattened path→node map and persist it.
  *  Shared finalize for the incremental updater and the scoped rebuilder: reset
  *  child lists, reattach parents, roll up counts, bump the content version. */
-async function persistManifestTree(env: Env, category: string, flatNodes: Map<string, any>): Promise<any> {
+async function persistManifestTree(env: Env, category: string, flatNodes: Map<string, any>, ledger?: OpLedger): Promise<any> {
   if (!env.CONTENT) return null;
   const manifestKey = `content-manifests/${category}/manifest.json`;
   const parentType = CATEGORY_TYPE_MAP[category] || null;
@@ -2861,6 +3039,9 @@ async function persistManifestTree(env: Env, category: string, flatNodes: Map<st
   await env.CONTENT.put(manifestKey, JSON.stringify(updatedManifest, null, 2), {
     httpMetadata: { contentType: "application/json" },
   });
+  // Manifest put + version read/write: count the write-side ops so callers
+  // sharing this ledger keep an honest wall.
+  if (ledger) ledger.used += 3;
   return updatedManifest;
 }
 
@@ -2872,38 +3053,65 @@ async function persistManifestTree(env: Env, category: string, flatNodes: Map<st
  * subtree like the full rebuild, but leaves every other branch untouched.
  * Falls back to a full rebuild when no usable manifest exists yet.
  */
-async function regenerateManifestForScope(env: Env, category: string, scopeFolder: string): Promise<any> {
-  if (!env.CONTENT) return null;
+async function regenerateManifestForScope(
+  env: Env,
+  category: string,
+  scopeFolder: string,
+  /** fullKey → body text for files already read this run (adopt bodies —
+   *  metadata for these costs zero R2). */
+  preloaded?: Map<string, string>,
+  /** Shared invocation ledger — defaults to a fresh free-safe budget when
+   *  the caller has none (standalone regen calls). */
+  ledger?: OpLedger,
+): Promise<{ manifest: any; partial: boolean; staleFolders: string[]; listingTruncated: boolean }> {
+  const log = ledger ?? ledgerFrom(env);
+  const reserve = opReserve(log.cap);
+  const emptyResult = { manifest: null, partial: false, staleFolders: [] as string[], listingTruncated: false };
+  if (!env.CONTENT) return emptyResult;
   const clean = scopeFolder.trim().replace(/^\/+|\/+$/g, "");
   // Category root (or empty scope) is just a full rebuild.
-  if (!clean) return regenerateManifestForCategory(env, category);
+  if (!clean) {
+    const m = await regenerateManifestForCategory(env, category, log);
+    return { manifest: m, partial: false, staleFolders: [], listingTruncated: false };
+  }
   if (clean.includes("..") || clean.includes("\\")) throw new Error("Invalid scope folder");
   const scopePrefix = `content-files/${category}/${clean}/`;
-  const keys: string[] = [];
+  const objects: any[] = [];
   let cursor: string | undefined = undefined;
-  for (let page = 0; page < 10; page++) {
+  // A truncated listing must NEVER prune: folders past the cap are unseen,
+  // not deleted. Track it so the merge below goes upsert-only and the scope
+  // marker forces another pass.
+  let listingTruncated = false;
+  for (let page = 0; page < listingPageCap(log, reserve); page++) {
+    if (log.used >= log.cap - reserve) { listingTruncated = true; break; }
+    log.used += 1;
     const listed: any = await env.CONTENT.list({ prefix: scopePrefix, limit: 1000, cursor });
     if (!listed || !listed.objects) break;
-    keys.push(...listed.objects.map((o: any) => o.key));
+    objects.push(...listed.objects);
     if (!listed.truncated) break;
     cursor = listed.cursor;
+    listingTruncated = true;
   }
   // Folder map mirrors regenerateManifestForCategory, keyed by
-  // category-relative folder path.
-  const folders = new Map<string, { files: string[]; images: string[] }>();
-  for (const fullKey of keys) {
+  // category-relative folder path — plus per-file R2 size/etag so the node
+  // builder can validate its persisted metadata cache without re-downloading.
+  const folders = new Map<string, { files: string[]; images: string[]; sizes: Record<string, number>; etags: Record<string, string> }>();
+  for (const obj of objects) {
+    const fullKey: string = obj.key;
     const rel = fullKey.slice(scopePrefix.length);
     if (!rel) continue;
     const parts = rel.split("/");
     const file = parts.pop();
     const folderPath = parts.length ? `${clean}/${parts.join("/")}` : clean;
-    if (!folders.has(folderPath)) folders.set(folderPath, { files: [], images: [] });
+    if (!folders.has(folderPath)) folders.set(folderPath, { files: [], images: [], sizes: {}, etags: {} });
     const f = folders.get(folderPath)!;
     if (file) {
       if (isArticleMetaFileName(file)) {
         // Sidecar metadata — merged client-side, never a content data file.
       } else if (file.toLowerCase().endsWith(".json") || file.toLowerCase().endsWith(".md") || file.toLowerCase().endsWith(".html") || file.toLowerCase().endsWith(".pdf") || file.toLowerCase().endsWith(".epub")) {
         f.files.push(file);
+        if (typeof obj.size === "number") f.sizes[file] = obj.size;
+        if (typeof obj.etag === "string") f.etags[file] = obj.etag;
       } else if (file.match(/\.(png|jpe?g|gif|svg|webp|avif|bmp|mp3|m4a|mp4|webm|m4v|mov)$/i)) {
         f.images.push(file);
       }
@@ -2920,14 +3128,22 @@ async function regenerateManifestForScope(env: Env, category: string, scopeFolde
   }
   const manifestKey = `content-manifests/${category}/manifest.json`;
   const existingObj = await env.CONTENT.get(manifestKey);
-  if (!existingObj) return regenerateManifestForCategory(env, category);
+  log.used += 1;
+  if (!existingObj) {
+    const m = await regenerateManifestForCategory(env, category, log);
+    return { manifest: m, partial: false, staleFolders: [], listingTruncated: false };
+  }
   let manifest: any;
   try {
     manifest = JSON.parse(await existingObj.text());
   } catch {
-    return regenerateManifestForCategory(env, category);
+    const m = await regenerateManifestForCategory(env, category, log);
+    return { manifest: m, partial: false, staleFolders: [], listingTruncated: false };
   }
-  if (!manifest || !Array.isArray(manifest.items)) return regenerateManifestForCategory(env, category);
+  if (!manifest || !Array.isArray(manifest.items)) {
+    const m = await regenerateManifestForCategory(env, category, log);
+    return { manifest: m, partial: false, staleFolders: [], listingTruncated: false };
+  }
   const flatNodes = new Map<string, any>();
   const collectNodes = (nodeList: any[]) => {
     for (const n of nodeList) {
@@ -2938,30 +3154,29 @@ async function regenerateManifestForScope(env: Env, category: string, scopeFolde
   };
   collectNodes(manifest.items);
   // Drop every stale node at-or-under the scope, then insert the fresh scan.
-  for (const p of [...flatNodes.keys()]) {
-    if (p === clean || p.startsWith(`${clean}/`)) flatNodes.delete(p);
+  // Skipped when the listing truncated: unseen folders are not deleted
+  // folders, and pruning them would permanently unlist live packs.
+  if (!listingTruncated) {
+    for (const p of [...flatNodes.keys()]) {
+      if (p === clean || p.startsWith(`${clean}/`)) flatNodes.delete(p);
+    }
   }
   const parentType = CATEGORY_TYPE_MAP[category] || null;
+  // One metadata budget for the whole scope, sized from what the shared
+  // ledger still has left: folders draw from it in sorted order, so a
+  // 1000-file scope converges over runs instead of dying on the cap — and
+  // folders whose files are preloaded (adopt bodies) or cached cost nothing
+  // at all.
+  const metaBudget: MetaBudget = { used: 0, cap: Math.min(60, Math.max(0, log.cap - log.used - reserve)) };
+  const staleFolders: string[] = [];
   const scopedNodes = new Map<string, any>();
-  for (const [fp, info] of folders.entries()) {
-    const byName = parentType || inferTypeFromFileName(info.files);
-    const byContent = !byName && category === "qbank" ? await inferTypeFromContent(env, category, fp, info.files) : null;
-    const inferredType = byName || byContent || "quiz";
-    const segments = fp ? fp.split("/") : [];
-    const uid = buildUid(inferredType, segments);
-    const files = info.files.sort();
-    scopedNodes.set(fp, {
-      uid,
-      title: fp ? fp.split("/").pop()!.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : category,
-      type: inferredType,
-      path: fp ? `${fp}/` : "",
-      files,
-      images: info.images.sort(),
-      items: [],
-      packCount: 1,
-      ...(await manifestMetadataForFiles(env, category, fp, files)),
-    });
+  for (const fp of [...folders.keys()].sort()) {
+    const info = folders.get(fp)!;
+    const built = await buildFolderNode(env, category, fp, info, { oldNode: flatNodes.get(fp), preloaded, metaBudget });
+    scopedNodes.set(fp, built.node);
+    if (built.stale) staleFolders.push(fp);
   }
+  log.used += metaBudget.used;
   // Synthesize branch nodes for grouping folders inside the scope (ancestors
   // above the scope root are assumed present; create them too if missing so a
   // fresh upload onto a bare category still attaches).
@@ -2983,7 +3198,7 @@ async function regenerateManifestForScope(env: Env, category: string, scopeFolde
       scopedNodes.set(branchPath, branch);
     }
   }
-  if (!scopedNodes.has(clean) && !flatNodes.has(clean) && keys.length === 0) {
+  if (!scopedNodes.has(clean) && !flatNodes.has(clean) && objects.length === 0) {
     // Scope vanished from R2 entirely (deleted folder): stale nodes are
     // already dropped above, just persist the prune.
   } else if (!scopedNodes.has(clean) && !flatNodes.has(clean)) {
@@ -2998,7 +3213,14 @@ async function regenerateManifestForScope(env: Env, category: string, scopeFolde
     });
   }
   for (const [fp, node] of scopedNodes.entries()) flatNodes.set(fp, node);
-  return persistManifestTree(env, category, flatNodes);
+  const persisted = await persistManifestTree(env, category, flatNodes, log);
+  // partial blocks completion (metadata still converging — re-running helps
+  // because the per-file cache persists). A truncated listing does NOT block:
+  // re-running lists the same head, so it can never converge that way; it is
+  // reported for the operator to narrow the prefix instead.
+  const partial = staleFolders.length > 0;
+  if (listingTruncated) staleFolders.push(`${clean}/…(listing truncated past 40k keys — narrow the prefix)`);
+  return { manifest: persisted, partial, staleFolders, listingTruncated };
 }
 
 /* Content validators live in ./content-validation.ts — a pure module with no
@@ -5991,6 +6213,36 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         return json({ ok: true, partNumber: part.partNumber, etag: part.etag }, 200, origin, log);
       }
 
+      // Resume probe: which parts did the server durably stage for this
+      // upload? A crashed tab re-reads this (plus its own persisted etags)
+      // and uploads only the missing parts instead of restarting a 200 MB+
+      // transfer from zero. Read-only, same admin gate as the block above.
+      if (action === "/status" && request.method === "GET") {
+        const key = (url.searchParams.get("key") || "").trim();
+        const uploadId = (url.searchParams.get("uploadId") || "").trim();
+        const keyError = contentWriteKeyError(key);
+        if (keyError) return json({ error: keyError }, 400, origin, log);
+        if (!uploadId) return json({ error: "uploadId required" }, 400, origin, log);
+        const tracked = await env.DB.prepare(
+          "SELECT r2_key, declared_size, touched_at FROM content_uploads WHERE upload_id = ?"
+        ).bind(uploadId).first<{ r2_key: string; declared_size: number; touched_at: number }>().catch(() => null);
+        if (!tracked) return json({ error: "unknown upload" }, 404, origin, log);
+        if (tracked.r2_key !== key) return json({ error: "upload does not match key" }, 400, origin, log);
+        const parts = await env.DB.prepare(
+          "SELECT part_number AS partNumber, size_bytes AS size FROM content_upload_parts WHERE upload_id = ? ORDER BY part_number ASC"
+        ).bind(uploadId).all<{ partNumber: number; size: number }>().catch(() => ({ results: [] }));
+        return json({
+          ok: true,
+          key,
+          uploadId,
+          declaredSize: tracked.declared_size,
+          partBytes: MULTIPART_DEFAULT_PART_BYTES,
+          minPartBytes: MULTIPART_MIN_PART_BYTES,
+          maxParts: MULTIPART_MAX_PARTS,
+          parts: parts.results || [],
+        }, 200, origin, log);
+      }
+
       if (action === "/complete" && request.method === "POST") {
         let body: any;
         try { body = await readJson(request); } catch { return json({ error: "Invalid JSON body" }, 400, origin, log); }
@@ -6113,8 +6365,10 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       // to preview staged binary assets like images, which would otherwise
       // come back as corrupted text via the JSON wrapper.
       if (url.searchParams.get("raw") === "1") {
-        const buf = await obj.arrayBuffer();
-        return new Response(buf, {
+        // Streamed, not buffered: a staged video preview can be hundreds of
+        // megabytes the worker could never hold in memory.
+        if (!obj.body) return json({ error: "Empty object" }, 404, origin, log);
+        return new Response(obj.body, {
           status: 200,
           headers: {
             "content-type": obj.httpMetadata?.contentType ?? "application/octet-stream",
@@ -6134,14 +6388,21 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       const body = await readJson(request);
       const keys = Array.isArray(body.keys) ? body.keys.filter(isStagedKey) : [];
       if (!keys.length) return json({ error: "keys required" }, 400, origin, log);
+      // Head-batch sized from the invocation ledger (3 R2 ops per key):
+      // free-safe runs move a few keys and converge via pending-only
+      // re-sends; the manifest regen below shares the same ledger.
+      const pubLedger: OpLedger = ledgerFrom(env);
+      const pubReserve = opReserve(pubLedger.cap);
       const outcome = await publishStagedBatch(env.CONTENT, keys, {
+        maxPerRun: Math.min(MAX_PUBLISH_PER_RUN, Math.max(1, Math.floor((pubLedger.cap - pubReserve - 12) / 3))),
         isCategory: (cat) => cat in CATEGORY_TYPE_MAP,
         contentTypeFor: (rel) => guessImageContentType(rel),
         onError: (key, e) => console.error("publish-staged copy failed:", key, e),
       });
+      pubLedger.used += (outcome.published.length + outcome.failedKeys.length) * 3 + outcome.skippedKeys.length;
       let manifestStale = false;
       for (const cat of outcome.categories) {
-        try { await regenerateManifestForCategory(env, cat); } catch (e) { console.error("manifest regen failed:", e); manifestStale = true; }
+        try { await regenerateManifestForCategory(env, cat, pubLedger); } catch (e) { console.error("manifest regen failed:", e); manifestStale = true; }
       }
       await auditLog(env, session.user.id, "publish_staged", null, { keys: dedupeStagedKeys(keys).length, published: outcome.published.length, failed: outcome.failed }, log);
       return json({ ok: true, published: outcome.published, remaining: outcome.remaining, complete: outcome.complete, failed: outcome.failed, failedKeys: outcome.failedKeys, skippedKeys: outcome.skippedKeys, manifestStale }, 200, origin, log);
@@ -6153,9 +6414,10 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       const body = await readJson(request);
       const keys: string[] = Array.isArray(body.keys) ? body.keys.filter((k: any): k is string => typeof k === "string" && k.startsWith("content-staging/") && !k.includes("..") && !k.includes("\\")) : [];
       if (!keys.length) return json({ error: "keys required" }, 400, origin, log);
-      // One delete subrequest per key — bound the run to stay under the
-      // Workers Free 50-subrequest cap and report the remainder.
-      const MAX_DISCARD_PER_RUN = 40;
+      // One delete subrequest per key — sized from the invocation ledger
+      // (free-safe by default) with the remainder reported for re-invoke.
+      const disLedger: OpLedger = ledgerFrom(env);
+      const MAX_DISCARD_PER_RUN = Math.min(40, Math.max(1, disLedger.cap - opReserve(disLedger.cap) - 4));
       let deleted = 0;
       for (const key of [...new Set(keys)].slice(0, MAX_DISCARD_PER_RUN)) {
         await env.CONTENT.delete(key);
@@ -6179,10 +6441,10 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       if (!from.startsWith("content-files/") || !to.startsWith("content-files/")) return json({ error: "Only content-files/ keys" }, 400, origin, log);
       if (from.includes("..") || from.includes("\\") || to.includes("..") || to.includes("\\")) return json({ error: "Invalid key" }, 400, origin, log);
       const src = await env.CONTENT.get(from);
-      if (!src) return json({ error: "Source key not found" }, 404, origin, log);
-      const buf = await src.arrayBuffer();
+      if (!src || !src.body) return json({ error: "Source key not found" }, 404, origin, log);
       const ct2 = guessImageContentType(to);
-      await env.CONTENT.put(to, buf, { httpMetadata: { contentType: ct2 } });
+      // Streamed copy — a rename must work on 200 MB+ packs, not just images.
+      await env.CONTENT.put(to, src.body, { httpMetadata: { contentType: ct2 } });
       await env.CONTENT.delete(from);
       // Re-point the managed record whose published copy lived at `from`.
       // Without this, R2 and D1 desynchronize: the manifest follows the file,
@@ -6234,11 +6496,13 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
      * regenerated afterwards so the student app stops serving removed keys
      * and picks up the new paths.
      */
-    const listUnderPrefix = async (prefix: string): Promise<string[]> => {
+    const listUnderPrefix = async (prefix: string, ledger?: OpLedger): Promise<string[]> => {
       if (!env.CONTENT) return [];
       const keys: string[] = [];
       let cursor: string | undefined = undefined;
       for (let page = 0; page < 10; page++) {
+        if (ledger && ledger.used >= ledger.cap - opReserve(ledger.cap)) break;
+        if (ledger) ledger.used += 1;
         const listed: any = await env.CONTENT.list({ prefix, limit: 1000, cursor });
         if (!listed || !listed.objects) break;
         keys.push(...listed.objects.map((o: any) => o.key));
@@ -6256,20 +6520,22 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       if (!prefix || prefix.includes("..") || prefix.includes("\\")) return json({ error: "Invalid prefix" }, 400, origin, log);
       const cat = prefix.split("/")[0];
       if (!cat || !(cat in CATEGORY_TYPE_MAP)) return json({ error: "Invalid prefix" }, 400, origin, log);
-      // Each delete is one subrequest; Workers Free caps subrequests at
-      // 50 per invocation (Paid: 1,000), and the list() calls above count too.
-      // A qbank-scale folder (~300 files + images) can never finish in one run,
-      // so bound each run well under the cap and let the caller re-invoke until
-      // complete — already-deleted keys vanish from the list, so resuming is
-      // idempotent. The manifest is regenerated only once the run completes.
-      const MAX_DELETE_PER_RUN = 35;
+      // Each delete is one subrequest; the invocation ledger caps the run
+      // (free-safe by default) and the caller re-invokes until complete —
+      // already-deleted keys vanish from the list, so resuming is
+      // idempotent. The manifest regenerates (sharing the ledger) only once
+      // the run completes.
+      const runLedger: OpLedger = ledgerFrom(env);
+      const runReserve = opReserve(runLedger.cap);
+      const MAX_DELETE_PER_RUN = Math.min(35, Math.max(0, runLedger.cap - runReserve - 12));
       let deleted = 0;
       let remaining = 0;
       for (const scope of ["content-files", "content-staging"]) {
-        const keys = await listUnderPrefix(`${scope}/${prefix}/`);
+        const keys = await listUnderPrefix(`${scope}/${prefix}/`, runLedger);
         const budget = Math.max(0, MAX_DELETE_PER_RUN - deleted);
         for (const key of keys.slice(0, budget)) {
           await env.CONTENT.delete(key);
+          runLedger.used += 1;
           deleted += 1;
         }
         remaining += Math.max(0, keys.length - budget);
@@ -6283,7 +6549,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         const doomed = (rows.results || []).slice(0, Math.max(0, MAX_DELETE_PER_RUN - deleted));
         remaining += Math.max(0, (rows.results || []).length - doomed.length);
         for (const row of doomed) {
-          if (row.r2_key_base) await deleteManagedBase(env, row.r2_key_base);
+          if (row.r2_key_base) await deleteManagedBase(env, row.r2_key_base, runLedger);
           await env.DB.prepare("DELETE FROM content_objects WHERE id = ?").bind(row.id).run();
           await auditLog(env, session.user.id, "delete_content", row.id, { cascadeOf: fullPrefix }, log);
         }
@@ -6294,7 +6560,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       const complete = remaining === 0;
       let manifestStale = false;
       if (complete) {
-        try { await regenerateManifestForCategory(env, cat); } catch (e) { console.error("manifest regen failed:", e); manifestStale = true; }
+        try { await regenerateManifestForCategory(env, cat, runLedger); } catch (e) { console.error("manifest regen failed:", e); manifestStale = true; }
       }
       // Audit every productive run, not just completed ones (same rationale as
       // the rename path above).
@@ -6318,30 +6584,32 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       if (!cat || !(cat in CATEGORY_TYPE_MAP)) return json({ error: "Invalid prefix" }, 400, origin, log);
       const toCat = to.split("/")[0];
       if (toCat !== cat) return json({ error: "Cannot move across categories" }, 400, origin, log);
-      // Each rename costs 3 subrequests (get, put, delete) and Workers Free
-      // caps subrequests at 50 per invocation — so a qbank-scale folder can
-      // never complete in one invocation. Bound each run well under the cap
-      // and let the caller re-invoke until complete. Moved keys leave the
-      // source prefix, so resuming is idempotent. The manifest is regenerated
-      // only once the run completes.
-      const MAX_RENAME_PER_RUN = 12;
+      // Each rename costs 3 subrequests (get, put, delete); the invocation
+      // ledger caps the run (free-safe by default) and the caller re-invokes
+      // until complete. Moved keys leave the source prefix, so resuming is
+      // idempotent. The manifest regenerates (sharing the ledger) only once
+      // the run completes.
+      const runLedger: OpLedger = ledgerFrom(env);
+      const runReserve = opReserve(runLedger.cap);
+      const MAX_RENAME_PER_RUN = Math.min(12, Math.max(0, Math.floor((runLedger.cap - runReserve - 12) / 3)));
       let moved = 0;
       let remaining = 0;
       /** [oldKey, newKey] for the D1 re-point, collected per run. */
       const movedPairs: Array<[string, string]> = [];
       for (const scope of ["content-files", "content-staging"]) {
         const prefix = `${scope}/${from}/`;
-        const keys = await listUnderPrefix(prefix);
+        const keys = await listUnderPrefix(prefix, runLedger);
         const budget = Math.max(0, MAX_RENAME_PER_RUN - moved);
         for (const key of keys.slice(0, budget)) {
           const rel = key.slice(prefix.length);
           if (!rel) continue;
           const dstKey = `${scope}/${to}/${rel}`;
           const src = await env.CONTENT.get(key);
-          if (!src) continue;
-          const buf = await src.arrayBuffer();
-          await env.CONTENT.put(dstKey, buf, { httpMetadata: { contentType: guessImageContentType(dstKey) } });
+          // Streamed copy — folder renames must survive 200 MB+ packs.
+          if (!src || !src.body) continue;
+          await env.CONTENT.put(dstKey, src.body, { httpMetadata: { contentType: guessImageContentType(dstKey) } });
           await env.CONTENT.delete(key);
+          runLedger.used += 3;
           moved += 1;
           // Keep D1 in step with the move. This handler never wrote to
           // content_objects at all, so every published key under a renamed
@@ -6357,7 +6625,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       const complete = remaining === 0;
       let manifestStale = false;
       if (complete) {
-        try { await regenerateManifestForCategory(env, cat); } catch (e) { console.error("manifest regen failed:", e); manifestStale = true; }
+        try { await regenerateManifestForCategory(env, cat, runLedger); } catch (e) { console.error("manifest regen failed:", e); manifestStale = true; }
       }
       // Audit every productive run — not just completed ones. A bounded
       // partial run that relocated files and stopped is a material state
@@ -6410,13 +6678,14 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         if (row.published_r2_key) existingByPub.set(row.published_r2_key, row);
       }
 
-      // R2 op budget: each adopted file costs a get, two puts, an image
+      // Invocation ledger: each adopted file costs a get, two puts, an image
       // listing and one op per image. Stop cleanly with remaining:1 while
       // headroom is left — a run that dies mid-loop on the subrequest cap
-      // returns a 500 with the DB half-written instead.
-      let ops = 0;
-      const OP_BUDGET = 800;
-      const overBudget = () => ops >= OP_BUDGET;
+      // returns a 500 with the DB half-written instead. Sized from
+      // BULK_OP_BUDGET (free-safe default), so free plans converge in small
+      // runs and paid plans in large ones.
+      const ledger: OpLedger = ledgerFrom(env);
+      const reserve = opReserve(ledger.cap);
 
       const walkPrefixes: { prefix: string; cat: string }[] = scope
         ? [{ prefix: scope, cat: scopeCat }]
@@ -6435,8 +6704,8 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         let cursor: string | undefined = undefined;
         let hitCap = false;
         for (let page = 0; page < MAX_LIST_PAGES; page++) {
-          if (overBudget()) { hitCap = true; break; }
-          ops += 1;
+          if (ledger.used >= ledger.cap - reserve) { hitCap = true; break; }
+          ledger.used += 1;
           const listed: any = await env.CONTENT.list({ prefix, limit: 1000, cursor });
           const objects: any[] = listed.objects || [];
           for (const item of objects) {
@@ -6458,7 +6727,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
             }
             scanned += 1;
 
-            if (processed >= maxFilesThisRun || ops >= OP_BUDGET - 24) {
+            if (processed >= maxFilesThisRun || ledger.used >= ledger.cap - reserve) {
               hitCap = true;
               break;
             }
@@ -6468,12 +6737,21 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
               // Single-file adopt core (backfill-adopt.ts): type inference,
               // title override, draft+published staging and sibling image
               // copy live in one place so backfill, adopt-folder and the MCP
-              // tools cannot diverge.
-              if (ops >= OP_BUDGET - 24) { hitCap = true; break; }
-              const budget = { used: ops, cap: OP_BUDGET };
-              const adopted = await adoptOneBackfillFile(env.CONTENT, id(), key, prefix, cat, 50, budget);
-              ops = budget.used;
+              // tools cannot diverge. Spends into the shared ledger, so a
+              // free-plan run adopts a few files and stops cleanly instead
+              // of dying on the cap.
+              if (ledger.used >= ledger.cap - reserve) { hitCap = true; break; }
+              // The core spends file + image ops straight into the shared
+              // ledger (no local copy to drift out of sync).
+              const adopted = await adoptOneBackfillFile(env.CONTENT, id(), key, prefix, cat, ADOPT_IMAGE_LIMIT, ledger);
               if (adopted.errors.length && errors.length < 50) errors.push(...adopted.errors.slice(0, 50 - errors.length));
+              if (adopted.imagesTruncated) {
+                // No D1 row: the pack stays a candidate and the whole file
+                // (idempotent puts) is retried next run with a fresh budget
+                // instead of adopting with silently missing images.
+                hitCap = true;
+                break;
+              }
               const adoptNow = now();
               dbStatements.push(
                 env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, published_r2_key, origin_r2_key, created_by, created_at, updated_at, reviewed_by, reviewed_at) VALUES (?, ?, ?, ?, 'en', 'published', ?, ?, ?, ?, ?, ?, ?)").bind(adopted.objectId, adopted.r2Base, adopted.contentType, adopted.title, key, key, session.user.id, adoptNow, adoptNow, session.user.id, adoptNow)
@@ -6514,11 +6792,12 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       const rows = await env.DB.prepare("SELECT r2_key_base FROM content_objects WHERE r2_key_base IS NOT NULL").all<any>();
       const referenced = new Set<string>();
       for (const row of rows.results || []) if (row.r2_key_base) referenced.add(row.r2_key_base);
-      // Workers Free caps subrequests at 50 per invocation (each delete is
-      // one subrequest and the list() scans above count too). Deletes are
-      // bounded per invocation; already-deleted orphans vanish from the list,
-      // so re-invoking until complete is idempotent.
-      const MAX_ORPHAN_DELETES = 30;
+      // Deletes and list scans share one invocation ledger (free-safe by
+      // default); already-deleted orphans vanish from the list, so
+      // re-invoking until complete is idempotent.
+      const gcLedger: OpLedger = ledgerFrom(env);
+      const gcReserve = opReserve(gcLedger.cap);
+      const MAX_ORPHAN_DELETES = Math.min(30, Math.max(0, gcLedger.cap - gcReserve - 10));
       const prefixes = ["content/quiz/", "content/bank/", "content/written/", "content/mixed/", "content/flashcard/", "content/osce/", "content/library/", "content/video/"];
       let scanned = 0;
       let deleted = 0;
@@ -6527,6 +6806,8 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       for (const pfx of prefixes) {
         let cursor: string | undefined = undefined;
         for (let page = 0; page < 40; page++) {
+          if (gcLedger.used >= gcLedger.cap - gcReserve) { remaining += 1; break; }
+          gcLedger.used += 1;
           const listed: any = await env.CONTENT.list({ prefix: pfx, limit: 1000, cursor });
           if (!listed || !listed.objects) break;
           for (const obj of listed.objects) {
@@ -6538,8 +6819,9 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
             const base = pfx + tail.slice(0, slash);
             scanned += 1;
             if (referenced.has(base)) continue;
-            if (budget > 0) {
+            if (budget > 0 && gcLedger.used < gcLedger.cap - gcReserve) {
               await env.CONTENT.delete(key);
+              gcLedger.used += 1;
               deleted += 1;
               budget -= 1;
             } else {
@@ -6571,7 +6853,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       const keys: string[] = [];
       let cursor: string | undefined = undefined;
       let truncated = false;
-      for (let page = 0; page < 5; page++) {
+      for (let page = 0; page < 20; page++) {
         const listed: any = await env.CONTENT.list({ prefix: scope.scope, limit: 1000, cursor });
         if (!listed || !listed.objects) break;
         for (const o of listed.objects) keys.push(o.key);
@@ -6588,7 +6870,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       const imageFiles = keys.filter((k) => /\.(png|jpe?g|gif|svg|webp|avif|bmp|mp3|m4a|mp4|webm|m4v|mov)$/i.test(k));
       let adopted = 0;
       try {
-        const rows = await env.DB.prepare("SELECT COUNT(*) AS n FROM content_objects WHERE published_r2_key LIKE ?").bind(`${scope.scope}%`).first<any>();
+        const rows = await env.DB.prepare("SELECT COUNT(*) AS n FROM content_objects WHERE published_r2_key LIKE ? ESCAPE '\\'").bind(`${escapeLike(scope.scope)}%`).first<any>();
         adopted = Number(rows?.n ?? 0);
       } catch { adopted = 0; }
       return json({ ok: true, scope: scope.scope, category: scope.cat, keys: keys.length, dataFiles: dataFiles.length, imageFiles: imageFiles.length, adopted, truncated, sample: dataFiles.slice(0, 20) }, 200, origin, log);
@@ -6617,8 +6899,8 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
           // is exactly a full rebuild.
           const folder = scope.scope.slice(`content-files/${scope.cat}/`.length).replace(/\/+$/g, "");
           const res = await regenerateManifestForScope(env, scope.cat, folder);
-          await auditLog(env, session.user.id, "regenerate_manifest_prefix", null, { prefix: scope.scope, category: scope.cat }, log);
-          return json({ ok: true, scope: scope.scope, category: scope.cat, result: res ?? "ok" }, 200, origin, log);
+          await auditLog(env, session.user.id, "regenerate_manifest_prefix", null, { prefix: scope.scope, category: scope.cat, partial: res.partial }, log);
+          return json({ ok: true, scope: scope.scope, category: scope.cat, result: res.manifest ?? "ok", partial: res.partial, staleFolders: res.staleFolders }, 200, origin, log);
         } catch (e: any) {
           return json({ ok: false, error: e.message }, 500, origin, log);
         }
@@ -6626,9 +6908,13 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       if (!cat) return json({ error: "category required" }, 400, origin, log);
       if (cat !== "all" && !(cat in CATEGORY_TYPE_MAP)) return json({ error: "Invalid category" }, 400, origin, log);
       if (cat.includes("..") || cat.includes("\\")) return json({ error: "Invalid category" }, 400, origin, log);
+      // One ledger shared across categories: later categories draw from what
+      // is left (converging via the per-file cache) instead of each spending
+      // a full free-plan budget and dying together.
+      const routeLedger: OpLedger = ledgerFrom(env);
       const categories = cat === "all" ? ["qbank","flashcard","osce","library","videos"] : [cat];
       const results: Record<string, string> = {};
-      for (const c of categories) { try { results[c] = await regenerateManifestForCategory(env, c) ? "ok" : "empty"; } catch (e: any) { results[c] = "error: " + e.message; } }
+      for (const c of categories) { try { results[c] = await regenerateManifestForCategory(env, c, routeLedger) ? "ok" : "empty"; } catch (e: any) { results[c] = "error: " + e.message; } }
       await auditLog(env, session.user.id, "regenerate_manifest", null, { category: cat }, log);
       return json({ ok: true, results }, 200, origin, log);
     }
@@ -6650,20 +6936,33 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       if (!scope) return json({ error: "prefix required, e.g. content-files/qbank/cardio/" }, 400, origin, log);
       const lim = raw?.limit;
       const maxFilesThisRun = Number.isInteger(lim) ? Math.min(40, Math.max(1, lim)) : 20;
-      const OP_BUDGET = 800;
-      const budget = { used: 0, cap: OP_BUDGET };
+      // Shared invocation ledger (free-safe by default): listing, registry,
+      // adopts and the manifest rebuild below all draw from it, so a free
+      // plan adopts a few files per run and converges instead of 500ing.
+      const ledger: OpLedger = ledgerFrom(env);
+      const reserve = opReserve(ledger.cap);
       const keys: string[] = [];
-      let cursor: string | undefined = undefined;
+      // Cursor-resumed listing: enormous prefixes converge across runs
+      // instead of re-scanning the same head forever. The registry check
+      // below makes re-seen keys harmless.
+      let cursor: string | undefined = typeof raw?.cursor === "string" && raw.cursor ? raw.cursor : undefined;
       let truncated = false;
-      for (let page = 0; page < 10; page++) {
-        if (budget.used >= OP_BUDGET - 24) { truncated = true; break; }
-        budget.used += 1;
+      let nextCursor: string | undefined = undefined;
+      // Listing gets at most a quarter of the remaining budget (see
+      // listingPageCap): a listing that eats the whole ledger would advance
+      // the cursor past keys it never adopted and the import would never
+      // converge.
+      const pageCap = listingPageCap(ledger, reserve);
+      for (let page = 0; page < pageCap; page++) {
+        if (ledger.used >= ledger.cap - reserve) { truncated = true; nextCursor = cursor; break; }
+        ledger.used += 1;
         const listed: any = await env.CONTENT.list({ prefix: scope.scope, limit: 1000, cursor });
-        if (!listed || !listed.objects) break;
+        if (!listed || !listed.objects) { nextCursor = undefined; break; }
         for (const o of listed.objects) keys.push(o.key);
-        if (!listed.truncated) break;
+        if (!listed.truncated) { nextCursor = undefined; break; }
         cursor = listed.cursor;
         truncated = true;
+        nextCursor = cursor;
       }
       const isDataFile = (k: string): boolean => {
         const rel = k.slice(scope!.scope.length);
@@ -6674,18 +6973,31 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       };
       const dataFiles = keys.filter(isDataFile);
       const imageFiles = keys.filter((k) => /\.(png|jpe?g|gif|svg|webp|avif|bmp|mp3|m4a|mp4|webm|m4v|mov)$/i.test(k));
-      const regRows = await env.DB.prepare("SELECT published_r2_key FROM content_objects WHERE published_r2_key LIKE ?").bind(`${scope.scope}%`).all<any>().catch(() => ({ results: [] }));
+      const regRows = await env.DB.prepare("SELECT published_r2_key FROM content_objects WHERE published_r2_key LIKE ? ESCAPE '\\'").bind(`${escapeLike(scope.scope)}%`).all<any>().catch(() => ({ results: [] }));
       const have = new Set((regRows.results || []).map((r: any) => r.published_r2_key).filter(Boolean));
       const candidates = dataFiles.filter((k) => !have.has(k));
       let backfilled = 0;
       const errors: string[] = [];
       const dbStatements: any[] = [];
+      // Bodies adopted this run double as zero-cost manifest metadata below.
+      const preloaded = new Map<string, string>();
       const t = now();
       for (const key of candidates.slice(0, maxFilesThisRun)) {
-        if (budget.used >= OP_BUDGET - 24) { truncated = true; break; }
+        if (ledger.used >= ledger.cap - reserve) { truncated = true; break; }
         try {
-          const adopted = await adoptOneBackfillFile(env.CONTENT, id(), key, scope.scope, scope.cat, 50, budget);
+          const adopted = await adoptOneBackfillFile(env.CONTENT, id(), key, scope.scope, scope.cat, ADOPT_IMAGE_LIMIT, ledger);
           if (adopted.errors.length && errors.length < 50) errors.push(...adopted.errors.slice(0, 50 - errors.length));
+          if (adopted.imagesTruncated) {
+            // No D1 row: retried whole next run (idempotent puts) instead of
+            // adopting with silently missing images.
+            truncated = true;
+            break;
+          }
+          // Bodies adopted this run double as zero-cost manifest metadata
+          // below — but only small ones. The map accumulates across the run,
+          // so preloading forty 30 MB packs would OOM the worker; big bodies
+          // cost one budgeted GET in the rebuilder instead.
+          if (adopted.body.length <= 1048576) preloaded.set(key, adopted.body);
           dbStatements.push(
             env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, published_r2_key, origin_r2_key, created_by, created_at, updated_at, reviewed_by, reviewed_at) VALUES (?, ?, ?, ?, 'en', 'published', ?, ?, ?, ?, ?, ?, ?)").bind(adopted.objectId, adopted.r2Base, adopted.contentType, adopted.title, key, key, session.user.id, t, t, session.user.id, t)
           );
@@ -6703,16 +7015,26 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         }
       }
       const remaining = candidates.length - backfilled;
-      const complete = !truncated && remaining <= 0;
       let manifest: unknown = "skipped";
+      let manifestPartial = false;
       try {
         const folder = scope.scope.slice(`content-files/${scope.cat}/`.length).replace(/\/+$/g, "");
-        manifest = await regenerateManifestForScope(env, scope.cat, folder) ? "ok" : "empty";
+        const res = await regenerateManifestForScope(env, scope.cat, folder, preloaded);
+        manifest = res.manifest ? "ok" : "empty";
+        manifestPartial = res.partial;
+        if (manifestPartial) manifest = "partial";
       } catch (e: any) {
         manifest = "error: " + (e?.message ?? e);
       }
-      await auditLog(env, session.user.id, "adopt_folder", null, { prefix: scope.scope, backfilled, remaining, complete, manifest }, log);
-      return json({ ok: true, scope: scope.scope, category: scope.cat, verified: { keys: keys.length, dataFiles: dataFiles.length, imageFiles: imageFiles.length, truncated }, backfilled, errors: errors.slice(0, 50), manifest, complete, remaining: complete ? 0 : Math.max(remaining, truncated ? 1 : 0) }, 200, origin, log);
+      // Complete only when the listing exhausted AND adoption AND the
+      // manifest all converged. A listing that stopped early (budget or
+      // 40-page cap) resumes from nextCursor — but only when nothing seen
+      // was left unadopted; limit-cut leftovers rescan from the top (the
+      // registry skips adopted keys, so rescans converge instead of looping).
+      if (remaining > 0) nextCursor = undefined;
+      const complete = nextCursor === undefined && remaining <= 0 && !manifestPartial;
+      await auditLog(env, session.user.id, "adopt_folder", null, { prefix: scope.scope, backfilled, remaining, manifestPartial, complete, manifest }, log);
+      return json({ ok: true, scope: scope.scope, category: scope.cat, nextCursor, verified: { keys: keys.length, dataFiles: dataFiles.length, imageFiles: imageFiles.length, truncated }, backfilled, errors: errors.slice(0, 50), manifest, manifestPartial, complete, remaining: complete ? 0 : Math.max(remaining, truncated || manifestPartial ? 1 : 0) }, 200, origin, log);
     }
     if (request.method === "POST" && path === "/v1/admin/content/copy-prefix") {
       // Server-side `rclone copy`: duplicate every key under one content-files/
@@ -6733,27 +7055,36 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       }
       const lim = raw?.limit;
       const maxKeys = Number.isInteger(lim) ? Math.min(40, Math.max(1, lim)) : 15;
+      // Shared invocation ledger: get+put per key plus listing pages draw
+      // from it, so free plans copy a few keys per run and converge via the
+      // cursor instead of dying on the cap.
+      const cpLedger: OpLedger = ledgerFrom(env);
+      const cpReserve = opReserve(cpLedger.cap);
       let copied = 0;
       let cursor: string | undefined = typeof raw?.cursor === "string" && raw.cursor ? raw.cursor : undefined;
       let complete = false;
-      for (let page = 0; page < 10; page++) {
-        const listed: any = await env.CONTENT.list({ prefix: parsed.from, limit: 1000, cursor });
-        if (!listed || !listed.objects) { complete = true; break; }
-        for (const o of listed.objects) {
+      // Pages are ATOMIC (fully copied or not started): the page size shrinks
+      // to fit the remaining budget, so the resume cursor never skips a key
+      // it hasn't processed. maxKeys is therefore approximate (up to one page
+      // over) — completion, not the count, is the contract.
+      for (let page = 0; page < 50; page++) {
+        if (copied >= maxKeys) break;
+        if (cpLedger.used >= cpLedger.cap - cpReserve) break;
+        const pageLimit = Math.min(50, Math.max(1, Math.floor((cpLedger.cap - cpReserve - cpLedger.used) / 2)));
+        cpLedger.used += 1;
+        const listed: any = await env.CONTENT.list({ prefix: parsed.from, limit: pageLimit, cursor });
+        if (!listed) { complete = true; break; }
+        const objs: any[] = listed.objects || [];
+        for (const o of objs) {
           const rel: string = String(o.key).slice(parsed.from.length);
           if (!rel || rel.endsWith("/")) continue;
-          if (copied >= maxKeys) break;
           const dstKey = parsed.to + rel;
           const src = await env.CONTENT.get(o.key);
-          if (!src) continue;
-          const buf = await src.arrayBuffer();
-          await env.CONTENT.put(dstKey, buf, { httpMetadata: { contentType: src.httpMetadata?.contentType ?? guessImageContentType(dstKey) } });
+          // Streamed end to end — a 200 MB+ pack must never be buffered.
+          if (!src || !src.body) continue;
+          await env.CONTENT.put(dstKey, src.body, { httpMetadata: { contentType: src.httpMetadata?.contentType ?? guessImageContentType(dstKey) } });
+          cpLedger.used += 2;
           copied += 1;
-        }
-        if (copied >= maxKeys) {
-          complete = false;
-          cursor = listed.cursor;
-          break;
         }
         if (!listed.truncated) { complete = true; cursor = undefined; break; }
         cursor = listed.cursor;
@@ -6761,7 +7092,10 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       let manifestStale = false;
       if (complete) {
         for (const c of new Set([parsed.fromCat, parsed.toCat])) {
-          try { await regenerateManifestForCategory(env, c); }
+          // A category outside the copy's own budget can still regen from the
+          // per-file manifest cache, so a partially spent ledger degrades to
+          // "re-run the call" rather than failing.
+          try { await regenerateManifestForCategory(env, c, cpLedger); }
           catch { manifestStale = true; }
         }
       }
@@ -7017,16 +7351,23 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       // raw tree happening to still hold them at the same location.
       const originFolder = key.slice(0, key.lastIndexOf("/") + 1);
       let adoptedAssetKeys: string[] = [];
+      let adoptAssetsTruncated = false;
+      const adoptLedger: OpLedger = ledgerFrom(env);
       try {
-        adoptedAssetKeys = await copyPackAssets(env, originFolder, `${r2Base}/`, PACK_ASSET_FOLDERS);
+        const copied = await copyPackAssets(env, originFolder, `${r2Base}/`, PACK_ASSET_FOLDERS, adoptLedger);
+        adoptedAssetKeys = copied.written;
+        if (copied.truncated) {
+          console.warn("adopt asset copy truncated (invocation budget)", key);
+          adoptAssetsTruncated = true;
+        }
       } catch (e) {
         // Best-effort, like the publish-side copy: a missing image must not
         // fail the adoption itself.
         console.error("adopt asset copy failed:", e);
       }
       await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at, origin_r2_key) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)").bind(objectId, r2Base, contentType, title.slice(0, 200), language, session.user.id, now(), now(), key).run();
-      await auditLog(env, session.user.id, "adopt_content", objectId, { key, contentType, title, assets: adoptedAssetKeys.length }, log);
-      return json({ id: objectId, r2KeyBase: r2Base, status: "draft", adopted: true, alreadyExisted: false, assets: adoptedAssetKeys.length }, 201, origin, log);
+      await auditLog(env, session.user.id, "adopt_content", objectId, { key, contentType, title, assets: adoptedAssetKeys.length, assetsTruncated: adoptAssetsTruncated }, log);
+      return json({ id: objectId, r2KeyBase: r2Base, status: "draft", adopted: true, alreadyExisted: false, assets: adoptedAssetKeys.length, assetsTruncated: adoptAssetsTruncated }, 201, origin, log);
     }
 
     const cim = path.match(/^\/v1\/admin\/content\/([^/]+)(\/(.+))?$/);
@@ -7198,8 +7539,9 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
           try { await env.DB.prepare("UPDATE content_objects SET published_r2_key = NULL WHERE id = ?").bind(objectId).run(); } catch {}
         }
         await env.DB.prepare("UPDATE content_objects SET status = 'published', reviewed_by = ?, reviewed_at = ?, rejection_reason = NULL, updated_at = ? WHERE id = ?").bind(session.user.id, now(), now(), objectId).run();
-        await auditLog(env, session.user.id, "publish_direct", objectId, { title: obj.title, hybridKeys }, log);
-        return json({ ok: true, status: "published", hybridKeys }, 200, origin, log);
+        const assetsTruncated = lastAssetCopyTruncated.get(objectId) === true;
+        await auditLog(env, session.user.id, "publish_direct", objectId, { title: obj.title, hybridKeys, assetsTruncated }, log);
+        return json({ ok: true, status: "published", hybridKeys, assetsTruncated }, 200, origin, log);
       }
       if (request.method === "POST" && action === "approve") {
         if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
@@ -7212,8 +7554,9 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         if (targetPath) { try { await env.DB.prepare("UPDATE content_objects SET target_path = ? WHERE id = ?").bind(targetPath, objectId).run(); (obj as any).target_path = targetPath; } catch {} }
         const hybridKeys = await hybridPublish(env, obj, pending, targetPath);
         await env.DB.prepare("UPDATE content_objects SET status = 'published', reviewed_by = ?, reviewed_at = ?, rejection_reason = NULL, updated_at = ? WHERE id = ?").bind(session.user.id, now(), now(), objectId).run();
-        await auditLog(env, session.user.id, "approve", objectId, { title: obj.title, hybridKeys }, log);
-        return json({ ok: true, status: "published", hybridKeys }, 200, origin, log);
+        const assetsTruncated = lastAssetCopyTruncated.get(objectId) === true;
+        await auditLog(env, session.user.id, "approve", objectId, { title: obj.title, hybridKeys, assetsTruncated }, log);
+        return json({ ok: true, status: "published", hybridKeys, assetsTruncated }, 200, origin, log);
       }
       if (request.method === "POST" && action === "validate") {
         // Library content is markdown/html/pdf — not JSON-parseable, and
@@ -8415,8 +8758,8 @@ export default {
           publishObject: async (e, id, rev, target) => publishContentObject(e, id, rev, target),
           unpublishObject: async (e, id, act) => unpublishContentObject(e, id, act),
           deleteObject: async (e, id, act) => deleteContentObject(e, id, act),
-          updateManifestIncremental: async (e, cat, paths) => updateManifestIncremental(e, cat, paths),
-          regenerateManifestScope: async (e, cat, folder) => regenerateManifestForScope(e, cat, folder),
+          updateManifestIncremental: async (e, cat, paths, ledger) => updateManifestIncremental(e, cat, paths, ledger),
+          regenerateManifestScope: async (e, cat, folder, preloaded, ledger) => regenerateManifestForScope(e, cat, folder, preloaded, ledger),
           getConfig: async (e) => {
             if (!e.CONTENT) throw new Error("Content storage not configured");
             const obj = await e.CONTENT.get("_osler.config.json");
