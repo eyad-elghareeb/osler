@@ -36,6 +36,7 @@
     "audit:prefix": "node scripts/audit-prefix-parity.mjs",
     "audit:admin-errors": "node scripts/audit-admin-error-surfacing.mjs",
     "audit:admin-jargon": "node scripts/audit-admin-jargon.mjs",
+    "check:instances": "node scripts/check-instance-parity.mjs",
     "generate-manifests": "node scripts/generate-content-manifests.js",
     "generate-social-images": "node scripts/generate-social-images.js",
     "db:push": "echo 'Osler does not use Prisma — skipping db:push'",
