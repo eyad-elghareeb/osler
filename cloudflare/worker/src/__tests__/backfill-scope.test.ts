@@ -15,7 +15,47 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { parseBackfillScope, parseCopyPrefix, opBudget, opReserve, ledgerFrom, listingPageCap, FREE_SAFE_BUDGET, BACKFILL_CATEGORIES } from "../backfill-scope";
+import { parseBackfillScope, parseCopyPrefix, opBudget, opReserve, ledgerFrom, listingPageCap, isBackfillCategory, FREE_SAFE_BUDGET, BACKFILL_CATEGORIES } from "../backfill-scope";
+
+describe("isBackfillCategory", () => {
+  // This is the single membership test behind nine route and MCP checks, which
+  // existed as independent inline `.includes(seg)` lists before. If it ever
+  // accepts something the parsers reject, a category becomes verifiable but not
+  // adoptable — the exact split that made the old duplication dangerous.
+  it("accepts exactly the categories the list declares", () => {
+    for (const cat of BACKFILL_CATEGORIES) expect(isBackfillCategory(cat), cat).toBe(true);
+    expect(BACKFILL_CATEGORIES.length).toBeGreaterThan(0);
+  });
+
+  it("rejects anything that is not one of them", () => {
+    for (const bad of ["", "qbanks", "Qbank", " content-files/qbank", "nope", "quiz", "bank", "mixed", "video"]) {
+      expect(isBackfillCategory(bad), JSON.stringify(bad)).toBe(false);
+    }
+  });
+
+  it("rejects non-strings without throwing — it guards parsed URL/body values", () => {
+    for (const bad of [undefined, null, 0, 1, {}, [], true, Symbol("qbank")]) {
+      expect(isBackfillCategory(bad as unknown)).toBe(false);
+    }
+  });
+
+  it("agrees with the parsers on every category", () => {
+    for (const cat of BACKFILL_CATEGORIES) {
+      expect(parseBackfillScope(`content-files/${cat}/`)?.cat, cat).toBe(cat);
+      expect(parseCopyPrefix(`content-files/${cat}/a/`, `content-files/${cat}/b/`).fromCat, cat).toBe(cat);
+    }
+  });
+
+  it("and the parsers reject exactly what it rejects", () => {
+    // The parsers THROW on a bad category rather than returning null, so the
+    // agreement is asserted through the throw.
+    for (const bad of ["nope", "qbanks", "Qbank", "quiz", "mixed"]) {
+      expect(isBackfillCategory(bad), bad).toBe(false);
+      expect(() => parseBackfillScope(`content-files/${bad}/`), bad).toThrow(/content category/);
+      expect(() => parseCopyPrefix(`content-files/${bad}/a/`, `content-files/qbank/b/`), bad).toThrow(/content category/);
+    }
+  });
+});
 
 describe("parseBackfillScope", () => {
   it("returns null when no prefix is given (full-bucket run)", () => {
