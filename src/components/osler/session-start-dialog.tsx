@@ -97,6 +97,11 @@ export function SessionStartDialog({
   const { t } = useI18n();
   const isBank = content.type === "bank" || content.type === "written" || content.type === "mixed";
   const chapters = React.useMemo(() => getChapters(content), [content]);
+  // Chapters stay collapsed by default for bank/written/mixed packs (large
+  // Block lists would otherwise push the Start button far down); quiz packs
+  // keep them expanded. Reset on every open so the dialog never inherits a
+  // stale toggle from a previous pack.
+  const [chaptersOpen, setChaptersOpen] = React.useState(!isBank);
   // True selection semantics: empty = nothing selected (start disabled).
   // Default to every chapter selected so the dialog opens with the full pool.
   const [selectedChapters, setSelectedChapters] = React.useState<string[]>(() =>
@@ -107,6 +112,7 @@ export function SessionStartDialog({
     if (!open) return;
     const chs = getChapters(content);
     setSelectedChapters(chs.map((c) => c.id));
+    setChaptersOpen(!(content.type === "bank" || content.type === "written" || content.type === "mixed"));
   }, [open, content]);
 
   const rawQuestions = React.useMemo(() => contentToQuestions(content), [content]);
@@ -314,12 +320,38 @@ export function SessionStartDialog({
               </div>
             </SectionItem>
 
-            {/* Chapters section — shown whenever chapters are defined */}
+            {/* Chapters section — collapsible; collapsed by default for
+                bank/written/mixed packs so large Block lists don't push the
+                Start button off-screen. Header always shows the selection
+                count so the collapsed state stays informative. */}
             {chapters.length > 0 && (
               <SectionItem>
                 <div>
                   <div className="flex items-center justify-between mb-2">
-                    <SectionLabel icon={BookmarkCheck}>{t("qbank.chapters.title")}</SectionLabel>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        haptic("selection");
+                        setChaptersOpen((v) => !v);
+                      }}
+                      aria-expanded={chaptersOpen}
+                      className="flex items-center gap-1.5 min-w-0 text-start text-xs font-semibold uppercase tracking-wider text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded-md"
+                    >
+                      <BookmarkCheck className="size-3.5 text-primary shrink-0" />
+                      <span className="truncate">{t("qbank.chapters.title")}</span>
+                      <span className="tabular-nums normal-case tracking-normal">
+                        ({selectedChapters.length}/{chapters.length})
+                      </span>
+                      <span
+                        className={cn(
+                          "text-muted-foreground text-xs transition-transform",
+                          chaptersOpen && "rotate-180",
+                        )}
+                        aria-hidden
+                      >
+                        ▾
+                      </span>
+                    </button>
                     <div className="flex gap-2 text-xs">
                       <button
                         type="button"
@@ -346,6 +378,7 @@ export function SessionStartDialog({
                       </button>
                     </div>
                   </div>
+                  {chaptersOpen && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto osler-scroll pr-1" data-walkthrough="launch-chapters">
                     {chapters.map((ch) => {
                       const isSelected = selectedChapters.includes(ch.id);
@@ -396,6 +429,7 @@ export function SessionStartDialog({
                       );
                     })}
                   </div>
+                  )}
                 </div>
               </SectionItem>
             )}
