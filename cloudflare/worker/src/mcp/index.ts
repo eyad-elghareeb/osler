@@ -21,6 +21,7 @@ export interface McpHost {
   r2Get(env: any, key: string): Promise<string | null>;
   r2Put(env: any, key: string, text: string | Uint8Array, contentType?: string): Promise<void>;
   r2Delete?(env: any, key: string): Promise<void>;
+  r2List?(env: any, prefix: string, limit?: number, cursor?: string): Promise<{ keys: string[]; truncated: boolean; cursor?: string }>;
   validateContent(contentType: string, parsed: unknown): string[];
   publishObject?(env: any, objectId: string, reviewerId: string, targetPath?: string | null): Promise<{ ok: boolean; hybridKeys: string[] }>;
   unpublishObject?(env: any, objectId: string, actorId: string): Promise<{ ok: boolean }>;
@@ -158,6 +159,12 @@ export async function handleMcpRequest(request: Request, env: any & McpEnv, orig
     r2Get: (key) => host.r2Get(env, key),
     r2Put: (key, text, contentType) => host.r2Put(env, key, text, contentType),
     r2Delete: (key) => (host.r2Delete ? host.r2Delete(env, key) : env.CONTENT?.delete(key) ?? Promise.resolve()),
+    r2List: async (prefix, limit, cursor) => {
+      if (host.r2List) return host.r2List(env, prefix, limit, cursor);
+      if (!env.CONTENT) return { keys: [], truncated: false };
+      const listed: any = await env.CONTENT.list({ prefix, limit: limit ?? 1000, cursor });
+      return { keys: (listed?.objects || []).map((o: any) => o.key), truncated: !!listed?.truncated, cursor: listed?.cursor };
+    },
     draftKey,
     pendingKey,
     publishedKey,

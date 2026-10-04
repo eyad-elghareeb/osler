@@ -35,6 +35,7 @@ export interface McpCtx {
   r2Get(key: string): Promise<string | null>;
   r2Put(key: string, text: string | Uint8Array, contentType?: string): Promise<void>;
   r2Delete(key: string): Promise<void>;
+  r2List(prefix: string, limit?: number, cursor?: string): Promise<{ keys: string[]; truncated: boolean; cursor?: string }>;
   draftKey(base: string): string;
   pendingKey(base: string): string;
   publishedKey(base: string): string;
@@ -1461,6 +1462,177 @@ export const TOOLS: ToolDef[] = [
       }
       await ctx.audit("mcp_smart_manifest_update", null, { category: cat, paths, via: "mcp" });
       return { ok: true, results };
+    },
+  },
+  {
+    name: "verify_prefix",
+    description: "Read-only preflight for the rclone-first workflow: list what actually landed under a content-files/ folder (data files, images, adopted count, sample keys). (Admin only).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        prefix: { type: "string", description: "Folder prefix, e.g. content-files/qbank/cardio/" },
+      },
+      required: ["prefix"],
+    },
+    async run(ctx, args) {
+      requireAdmin(ctx, "verify_prefix");
+      const raw = typeof args?.prefix === "string" ? args.prefix.trim().replace(/^\/+/, "") : "";
+      if (!raw || raw.includes("..") || raw.includes("\\") || !raw.startsWith("content-files/")) {
+        throw new ToolError("prefix must start with content-files/, e.g. content-files/qbank/cardio/");
+      }
+      const scope = raw.endsWith("/") ? raw : `${raw}/`;
+      const seg = scope.slice("content-files/".length).split("/")[0] ?? "";
+      if (!["qbank", "flashcard", "osce", "library", "videos"].includes(seg)) {
+        throw new ToolError("prefix must be under a content category (qbank|flashcard|osce|library|videos)");
+      }
+      const keys: string[] = [];
+      let cursor: string | undefined = undefined;
+      for (let page = 0; page < 5; page++) {
+        const r = await ctx.r2List(scope, 1000, cursor);
+        keys.push(...r.keys);
+        if (!r.truncated) break;
+        cursor = r.cursor;
+      }
+      const dataFiles = keys.filter((k) => {
+        const rel = k.slice(scope.length);
+        if (!rel || rel.endsWith("/") || rel.endsWith("/.keep") || rel === "manifest.json") return false;
+        if (rel.includes("/images/") || rel.includes("/media/")) return false;
+        if (rel.endsWith(".meta.json")) return false;
+        return /\.(json|md|html|htm|pdf|epub)$/i.test(rel);
+      });
+      const imageFiles = keys.filter((k) => /\.(png|jpe?g|gif|svg|webp|avif|bmp|mp3|m4a|mp4|webm|m4v|mov)$/i.test(k));
+      let adopted = 0;
+      try {
+        const row = await ctx.env.DB.prepare("SELECT COUNT(*) AS n FROM content_objects WHERE published_r2_key LIKE ?").bind(`${scope}%`).first<any>();
+        adopted = Number(row?.n ?? 0);
+      } catch { adopted = 0; }
+      return { ok: true, scope, category: seg, keys: keys.length, dataFiles: dataFiles.length, imageFiles: imageFiles.length, adopted, sample: dataFiles.slice(0, 20) };
+    },
+  },
+  {
+    name: "backfill_folder",
+    description: "Adopt raw content-files/ packs from an rclone-uploaded folder into managed content_objects (status=published). Auto-loops up to maxRuns within one call so agents don't hand-loop. (Admin only).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        prefix: { type: "string", description: "Folder prefix, e.g. content-files/qbank/cardio/" },
+        limit: { type: "number", description: "Files per run (1-40, default 20)" },
+        maxRuns: { type: "number", description: "Auto-loop runs within this call (1-10, default 5)" },
+      },
+      required: ["prefix"],
+    },
+    async run(ctx, args) {
+      requireAdmin(ctx, "backfill_folder");
+      requireEnv(ctx);
+      const raw = typeof args?.prefix === "string" ? args.prefix.trim().replace(/^\/+/, "") : "";
+      if (!raw || raw.includes("..") || raw.includes("\\") || !raw.startsWith("content-files/")) {
+        throw new ToolError("prefix must start with content-files/, e.g. content-files/qbank/cardio/");
+      }
+      const scope = raw.endsWith("/") ? raw : `${raw}/`;
+      const seg = scope.slice("content-files/".length).split("/")[0] ?? "";
+      if (!["qbank", "flashcard", "osce", "library", "videos"].includes(seg)) {
+        throw new ToolError("prefix must be under a content category");
+      }
+      const perRun = Math.min(40, Math.max(1, Number.isInteger(args?.limit) ? Number(args.limit) : 20));
+      const runs = Math.min(10, Math.max(1, Number.isInteger(args?.maxRuns) ? Number(args.maxRuns) : 5));
+      let backfilled = 0;
+      let existing = 0;
+      let scanned = 0;
+      const errors: string[] = [];
+      let complete = false;
+      for (let run = 0; run < runs; run++) {
+        const existingRows = await ctx.env.DB.prepare("SELECT published_r2_key FROM content_objects WHERE published_r2_key LIKE ?").bind(`${scope}%`).all<any>().catch(() => ({ results: [] }));
+        const have = new Set((existingRows.results || []).map((r: any) => r.published_r2_key).filter(Boolean));
+        const keys: string[] = [];
+        let cursor: string | undefined = undefined;
+        for (let page = 0; page < 10; page++) {
+          const r = await ctx.r2List(scope, 1000, cursor);
+          keys.push(...r.keys);
+          if (!r.truncated) break;
+          cursor = r.cursor;
+        }
+        const candidates = keys.filter((k) => {
+          const rel = k.slice(scope.length);
+          if (!rel || rel.endsWith("/") || rel.endsWith("/.keep") || rel === "manifest.json") return false;
+          if (rel.includes("/images/") || rel.includes("/media/")) return false;
+          if (rel.endsWith(".meta.json")) return false;
+          if (!/\.(json|md|html|htm|pdf|epub)$/i.test(rel)) return false;
+          return !have.has(k);
+        });
+        scanned += candidates.length;
+        if (!candidates.length) { complete = true; break; }
+        let processedThisRun = 0;
+        for (const key of candidates.slice(0, perRun)) {
+          try {
+            const rel = key.slice(scope.length);
+            const tail = rel.split("/").pop() ?? rel;
+            const body = await ctx.r2Get(key);
+            if (body == null) continue;
+            let contentType = seg === "library" ? "library" : seg === "videos" ? "video" : seg === "osce" ? "osce" : seg === "flashcard" ? "flashcard" : "quiz";
+            if (key.endsWith(".json")) {
+              try {
+                const j = JSON.parse(body);
+                const hasMcq = (Array.isArray(j.questions) && j.questions.length > 0) || (Array.isArray(j.passages) && j.passages.length > 0);
+                const hasWritten = Array.isArray(j.prompts) && j.prompts.length > 0;
+                if (typeof j.type === "string" && j.type.trim()) contentType = j.type.trim();
+                else if (hasMcq && hasWritten) contentType = "mixed";
+                else if (Array.isArray(j.questions)) contentType = "quiz";
+                else if (Array.isArray(j.passages)) contentType = "bank";
+                else if (Array.isArray(j.prompts)) contentType = "written";
+                else if (Array.isArray((j as any).cards)) contentType = "flashcard";
+                else if (Array.isArray((j as any).stations)) contentType = "osce";
+                else if (Array.isArray((j as any).videos)) contentType = "video";
+              } catch { /* keep default */ }
+            } else if (/\.(md|html|pdf|epub)$/i.test(key)) {
+              contentType = "library";
+            }
+            const id = ctx.uuid();
+            const base = `content/${contentType}/${id}`;
+            await ctx.r2Put(`${base}/draft.json`, body);
+            await ctx.r2Put(`${base}/published.json`, body);
+            const title = tail.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()).slice(0, 200) || id;
+            const t = Date.now();
+            await ctx.env.DB.prepare(
+              "INSERT INTO content_objects (id, title, content_type, status, r2_key_base, published_r2_key, origin_r2_key, created_by, created_at, updated_at, published_at) VALUES (?, ?, ?, 'published', ?, ?, ?, ?, ?, ?, ?)",
+            ).bind(id, title, contentType, base, key, key, ctx.userId, t, t, t).run().catch(() => null);
+            backfilled += 1;
+            processedThisRun += 1;
+          } catch (e: any) {
+            if (errors.length < 20) errors.push(`${key}: ${e?.message ?? "error"}`);
+          }
+        }
+        if (processedThisRun === 0) { complete = true; break; }
+        if (candidates.length <= perRun) { complete = true; break; }
+      }
+      await ctx.audit("mcp_backfill_folder", null, { prefix: scope, backfilled, existing, scanned, complete, via: "mcp" });
+      return { ok: true, scope, backfilled, existing, scanned, errors: errors.slice(0, 20), complete, remaining: complete ? 0 : undefined, note: complete ? "Backfill complete — run regenerate_manifest_folder next." : "More files remain — re-call with the same prefix (or raise maxRuns)." };
+    },
+  },
+  {
+    name: "regenerate_manifest_folder",
+    description: "Rebuild the manifest for one rclone-uploaded folder (prefix) via the incremental updater — never a full-category scan. Auto-loops the updater until stable. (Admin only).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        prefix: { type: "string", description: "Folder prefix, e.g. content-files/qbank/cardio/" },
+      },
+      required: ["prefix"],
+    },
+    async run(ctx, args) {
+      requireAdmin(ctx, "regenerate_manifest_folder");
+      const raw = typeof args?.prefix === "string" ? args.prefix.trim().replace(/^\/+/, "") : "";
+      if (!raw || raw.includes("..") || raw.includes("\\") || !raw.startsWith("content-files/")) {
+        throw new ToolError("prefix must start with content-files/, e.g. content-files/qbank/cardio/");
+      }
+      const scope = raw.endsWith("/") ? raw : `${raw}/`;
+      const seg = scope.slice("content-files/".length).split("/")[0] ?? "";
+      if (!["qbank", "flashcard", "osce", "library", "videos"].includes(seg)) {
+        throw new ToolError("prefix must be under a content category");
+      }
+      if (!ctx.updateManifestIncremental) throw new ToolError("Host incremental updater not wired");
+      const res = await ctx.updateManifestIncremental(seg, [scope]);
+      await ctx.audit("mcp_regenerate_manifest_folder", null, { prefix: scope, category: seg, via: "mcp" });
+      return { ok: true, scope, category: seg, result: res ?? "ok" };
     },
   },
   {

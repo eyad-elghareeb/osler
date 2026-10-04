@@ -6517,11 +6517,71 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       await auditLog(env, session.user.id, "gc_orphans", null, { scanned, deleted, remaining, complete }, log);
       return json({ ok: true, scanned, deleted, remaining, complete }, 200, origin, log);
     }
+    if (request.method === "POST" && path === "/v1/admin/content/verify-prefix") {
+      // Read-only preflight for the rclone-first workflow (admin only):
+      // confirms what an out-of-band upload actually landed before backfill.
+      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+      let raw: any = {};
+      try { raw = await request.json(); } catch { raw = {}; }
+      let scope: { scope: string; cat: string } | null = null;
+      try {
+        scope = parseBackfillScope(raw?.prefix);
+      } catch (err: any) {
+        return json({ error: err instanceof Error ? err.message : "Invalid prefix" }, 400, origin, log);
+      }
+      if (!scope) return json({ error: "prefix required, e.g. content-files/qbank/cardio/" }, 400, origin, log);
+      const keys: string[] = [];
+      let cursor: string | undefined = undefined;
+      for (let page = 0; page < 5; page++) {
+        const listed: any = await env.CONTENT.list({ prefix: scope.scope, limit: 1000, cursor });
+        if (!listed || !listed.objects) break;
+        for (const o of listed.objects) keys.push(o.key);
+        if (!listed.truncated) break;
+        cursor = listed.cursor;
+      }
+      const dataFiles = keys.filter((k) => {
+        const rel = k.slice(scope!.scope.length);
+        if (!rel || rel.endsWith("/") || rel.endsWith("/.keep") || rel === "manifest.json" || rel.includes("/images/") || rel.includes("/media/")) return false;
+        if (isArticleMetaFileName(rel.split("/").pop() ?? rel)) return false;
+        return /\.(json|md|html|htm|pdf|epub)$/i.test(rel);
+      });
+      const imageFiles = keys.filter((k) => /\.(png|jpe?g|gif|svg|webp|avif|bmp|mp3|m4a|mp4|webm|m4v|mov)$/i.test(k));
+      let adopted = 0;
+      try {
+        const rows = await env.DB.prepare("SELECT COUNT(*) AS n FROM content_objects WHERE published_r2_key LIKE ?").bind(`${scope.scope}%`).first<any>();
+        adopted = Number(rows?.n ?? 0);
+      } catch { adopted = 0; }
+      return json({ ok: true, scope: scope.scope, category: scope.cat, keys: keys.length, dataFiles: dataFiles.length, imageFiles: imageFiles.length, adopted, sample: dataFiles.slice(0, 20) }, 200, origin, log);
+    }
     if (request.method === "POST" && path === "/v1/admin/content/regenerate-manifest") {
       if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       const body = await readJson(request);
       const cat = typeof body.category === "string" ? body.category.trim() : "";
+      // Folder-scoped rebuild (rclone-first workflow): { prefix: "content-files/qbank/cardio/" }
+      // reuses the same scope parser as backfill and routes through the
+      // incremental updater so one folder never triggers a full-category scan.
+      // content_admin cannot trigger rebuilds — admin only (bulk path).
+      const rawPrefix = typeof body.prefix === "string" ? body.prefix : null;
+      let scope: { scope: string; cat: string } | null = null;
+      if (rawPrefix != null && String(rawPrefix).trim() !== "") {
+        try {
+          scope = parseBackfillScope(rawPrefix);
+        } catch (err: any) {
+          return json({ error: err instanceof Error ? err.message : "Invalid prefix" }, 400, origin, log);
+        }
+      }
+      if (scope) {
+        try {
+          const touched = [scope.scope];
+          const res = await updateManifestIncremental(env, scope.cat, touched);
+          await auditLog(env, session.user.id, "regenerate_manifest_prefix", null, { prefix: scope.scope, category: scope.cat }, log);
+          return json({ ok: true, scope: scope.scope, category: scope.cat, result: res ?? "ok" }, 200, origin, log);
+        } catch (e: any) {
+          return json({ ok: false, error: e.message }, 500, origin, log);
+        }
+      }
       if (!cat) return json({ error: "category required" }, 400, origin, log);
       if (cat !== "all" && !(cat in CATEGORY_TYPE_MAP)) return json({ error: "Invalid category" }, 400, origin, log);
       if (cat.includes("..") || cat.includes("\\")) return json({ error: "Invalid category" }, 400, origin, log);
@@ -8169,6 +8229,11 @@ export default {
           r2Get,
           r2Put,
           r2Delete: async (e, k) => { if (e.CONTENT) await e.CONTENT.delete(k); },
+          r2List: async (e, prefix, limit, cursor) => {
+            if (!e.CONTENT) return { keys: [], truncated: false };
+            const listed: any = await e.CONTENT.list({ prefix, limit: limit ?? 1000, cursor });
+            return { keys: (listed?.objects || []).map((o: any) => o.key), truncated: !!listed?.truncated, cursor: listed?.cursor };
+          },
           validateContent,
           publishObject: async (e, id, rev, target) => publishContentObject(e, id, rev, target),
           unpublishObject: async (e, id, act) => unpublishContentObject(e, id, act),

@@ -43,6 +43,7 @@ Your API token has one of two privilege levels:
    - Edit library article sidecar metadata (\`update_article_metadata\`).
    - Read and modify platform site configuration (\`read_config\`, \`update_config\`).
    - Trigger smart incremental manifest updates (\`smart_update_manifest\`).
+   - **rclone-first bulk workflow (admin only):** upload large folders out-of-band with rclone into \content-files/\, then \erify_prefix\ (preflight), \ackfill_folder\ (auto-loops up to maxRuns), \egenerate_manifest_folder\ (folder-scoped rebuild). Recipe: verify, backfill until complete:true, regenerate folder manifest, get_content_version.
    - Admin-only: inspect full audit trails (\`get_audit_trail\`).
    - Admin-only observability: traffic/health aggregates (\`get_analytics_overview\`) and grouped client-side JS errors (\`get_js_errors\`).
 
