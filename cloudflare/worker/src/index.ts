@@ -142,6 +142,19 @@ const RATE_LIMIT_MAX: Record<string, number> = {
   // a 200-seat room and still caps a deliberate hammering loop.
   "media": 1200,
   "admin": 600,
+  // Bulk admin routes get their OWN bucket. They are inherently many requests
+  // (an auto-looper re-invokes a budget-bounded run until it reports complete —
+  // 200+ for a large folder on a free plan), and sharing `admin` meant a long
+  // import ate the interactive admin's budget, so an operator's own clicks and
+  // page loads started 429ing while a background job ran. Separating them keeps
+  // each honest; the shared `ip:global` ceiling still bounds a single client.
+  "admin:bulk": 3000,
+  // The `admin:bulk` bucket covers only loop routes and is admin-gated, but a
+  // stolen admin token can still drive hundreds of calls a minute through it.
+  // It therefore draws on a SHARED allowance rather than only `ip:global`, so a
+  // scripted bulk import degrades (429, which every auto-looper retries) instead
+  // of fully displacing the auth buckets on the same egress IP.
+  "ip:bulk": 2000,
   // Sync steady-state is one HEAD per reconcile plus occasional pushes — a
   // per-IP bucket starves an exam hall behind one NAT (30/min shared by the
   // whole room), while barely slowing a distributed attacker (per-isolate
@@ -962,6 +975,29 @@ function clampPageSize(raw: string | null, fallback: number): number {
   const n = Number(String(raw ?? "").trim());
   if (!Number.isFinite(n) || n < 1) return fallback;
   return clampInt(n, fallback, ADMIN_PAGE_LIMIT_MAX);
+}
+
+/**
+ * Which rate-limit bucket an admin request spends.
+ *
+ * Bulk routes are inherently many requests — an auto-looper re-invokes a
+ * budget-bounded run until it reports complete, which is 200+ calls for a large
+ * folder on a Workers Free plan. Sharing the interactive `admin` bucket meant a
+ * long import ate the operator's own budget and their clicks and page loads
+ * started 429ing while a background job ran.
+ *
+ * Exported and pure so it can be pinned by a test: a regex typo here would
+ * silently put every bulk loop back on the interactive budget, which is the
+ * exact regression the split exists to prevent, and nothing else would notice.
+ */
+export function adminRateBucket(path: string): "admin" | "admin:bulk" {
+  return /^\/v1\/admin\/content\/(adopt-folder|backfill|copy-prefix|gc-orphans|discard-staged|regenerate-manifest|verify-prefix|r2-delete-prefix|upload-multipart)(\/|$|\?)/.test(path) ||
+    // NOT \b: a hyphen is a non-word character, so `/^\/v1\/mcp\b/` also matches
+    // `/v1/mcp-authorize` — the interactive OAuth page — and charged it to the
+    // bulk bucket.
+    /^\/v1\/mcp(\/|$|\?)/.test(path)
+    ? "admin:bulk"
+    : "admin";
 }
 
 function rateLimit(ip: string, bucket: string): boolean {
@@ -5630,7 +5666,19 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
   // without touching legitimate use: admin UI traffic and the sequential
   // bulk loops (backfill/GC/publish-staged, each awaiting its bounded run
   // before re-invoking) are orders of magnitude below it.
-  if (!rateLimit(clientIp(request), "admin")) return json({ error: "Too many requests" }, 429, origin, log);
+  //
+  // Bulk routes are metered on their own bucket (see adminRateBucket).
+  // Two buckets for admin traffic: the loop routes draw on their own pool AND
+  // on a shared `ip:bulk` allowance, so a scripted bulk import degrades (429,
+  // which every auto-looper retries) rather than fully displacing login
+  // capacity on the same egress IP.
+  const adminBucket = adminRateBucket(path);
+  if (!rateLimit(clientIp(request), adminBucket)) {
+    return json({ error: "Too many requests" }, 429, origin, log);
+  }
+  if (adminBucket === "admin:bulk" && !rateLimit(clientIp(request), "ip:bulk")) {
+    return json({ error: "Too many requests" }, 429, origin, log);
+  }
 
   /* ── Analytics (admin only) ── */
   if (path.startsWith("/v1/admin/analytics/")) {
