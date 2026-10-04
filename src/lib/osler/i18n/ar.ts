@@ -3259,6 +3259,7 @@ export const ar = {
     "admin.studio.copy.running": "تم نسخ {copied} مفتاحًا عبر {runs} طلبات…",
     "admin.studio.copy.complete": "اكتمل النسخ. أُعيد بناء الفهارس للمجلدين.",
     "admin.studio.copy.incomplete": "توقف النسخ قبل الانتهاء. أعد تشغيله للمتابعة من حيث توقف.",
+    "admin.studio.copy.cancelled": "تم الإيقاف بعد نسخ {copied} مفتاحًا. أعد تشغيله للمتابعة من حيث توقف.",
     "admin.studio.copy.manifestStale": "اكتمل النسخ لكن إعادة بناء الفهرس قُصِّر بسبب حد الطلب. أعد بناء الفهارس قبل أن يرى الطلاب هذا المجلد.",
     "admin.studio.copy.error.invalid": "لا يمكن أن تحتوي البادئة على '..' أو شرطة مائلة عكسية.",
     "admin.studio.copy.error.keyspace": "يجب أن تبدأ البادئة بـ content-files/.",

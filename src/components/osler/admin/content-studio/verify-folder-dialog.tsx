@@ -48,6 +48,7 @@ export function VerifyFolderDialog({
   const [raw, setRaw] = React.useState(initialPrefix ?? "");
   const [busy, setBusy] = React.useState(false);
   const [report, setReport] = React.useState<Report | null>(null);
+  const [failure, setFailure] = React.useState<string | null>(null);
 
   // Re-prefill on open: the dialog is mounted per-use, and an operator who
   // selects a different folder must not be handed the last one they verified.
@@ -55,6 +56,7 @@ export function VerifyFolderDialog({
     if (open) {
       setRaw(initialPrefix ?? "");
       setReport(null);
+      setFailure(null);
     }
   }, [open, initialPrefix]);
 
@@ -65,11 +67,15 @@ export function VerifyFolderDialog({
     if (!parsed.ok) return;
     setBusy(true);
     setReport(null);
+    setFailure(null);
     try {
       const res = await adminApi.verifyPrefix(parsed.value.prefix);
       setReport(res);
       haptic(res.truncated ? "warning" : "success");
-    } catch {
+    } catch (err) {
+      // Shown inline, not as a toast: this is a modal, and a toast behind it
+      // is both easy to miss and lost the moment the dialog closes.
+      setFailure(err instanceof Error ? err.message : String(err));
       haptic("error");
     } finally {
       setBusy(false);
@@ -98,6 +104,7 @@ export function VerifyFolderDialog({
               onChange={(e) => {
                 setRaw(e.target.value);
                 setReport(null);
+                setFailure(null);
               }}
               onKeyDown={(e) => {
                 if (e.key === "Enter") void run();
@@ -113,6 +120,12 @@ export function VerifyFolderDialog({
               <p className="text-xs text-destructive">{t(errorKey as never)}</p>
             )}
           </div>
+
+          {failure && (
+            <p className="rounded-lg border border-destructive/30 bg-destructive-soft px-3 py-2 text-xs text-destructive">
+              {failure}
+            </p>
+          )}
 
           <Button onClick={() => void run()} disabled={!parsed.ok || busy} className="w-full">
             {busy ? <Loader2 className="size-4 animate-spin" /> : <Search className="size-4" />}

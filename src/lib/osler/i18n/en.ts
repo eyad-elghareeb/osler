@@ -3263,6 +3263,7 @@ export const en = {
     "admin.studio.copy.running": "Copied {copied} keys over {runs} requests…",
     "admin.studio.copy.complete": "Copy complete. Manifests rebuilt for both folders.",
     "admin.studio.copy.incomplete": "Copy stopped before finishing. Re-run it to continue from where it stopped.",
+    "admin.studio.copy.cancelled": "Stopped after copying {copied} keys. Re-run it to continue from where it stopped.",
     "admin.studio.copy.manifestStale": "The copy finished but the manifest rebuild was cut short by the request budget. Rebuild manifests before students see this folder.",
     "admin.studio.copy.error.invalid": "A prefix cannot contain '..' or a backslash.",
     "admin.studio.copy.error.keyspace": "Prefix must start with content-files/.",

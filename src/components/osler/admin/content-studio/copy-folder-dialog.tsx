@@ -53,7 +53,8 @@ export function CopyFolderDialog({
   const [to, setTo] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [progress, setProgress] = React.useState<{ copied: number; runs: number } | null>(null);
-  const [result, setResult] = React.useState<{ complete: boolean; manifestStale: boolean } | null>(null);
+  const [result, setResult] = React.useState<{ complete: boolean; manifestStale: boolean; cancelled: boolean } | null>(null);
+  const [failure, setFailure] = React.useState<string | null>(null);
   const cancelRef = React.useRef(false);
 
   React.useEffect(() => {
@@ -62,6 +63,7 @@ export function CopyFolderDialog({
       setTo("");
       setProgress(null);
       setResult(null);
+      setFailure(null);
       cancelRef.current = false;
     }
   }, [open, initialFrom]);
@@ -80,18 +82,22 @@ export function CopyFolderDialog({
     if (!canCopy || !fromParsed.ok || !toParsed.ok) return;
     setBusy(true);
     setResult(null);
+    setFailure(null);
     cancelRef.current = false;
     try {
       const res = await adminApi.copyR2Folder(fromParsed.value.prefix, toParsed.value.prefix, () => cancelRef.current);
       setProgress({ copied: res.copied, runs: res.runs });
-      setResult({ complete: res.complete, manifestStale: res.manifestStale });
+      // A cancelled run is not a failed one: report what was copied so far and
+      // say it stopped, rather than implying the copy broke.
+      setResult({ complete: res.complete, manifestStale: res.manifestStale, cancelled: res.cancelled });
       if (res.complete && !res.manifestStale) {
         haptic("success");
         onCopied?.();
       } else {
         haptic("warning");
       }
-    } catch {
+    } catch (err) {
+      setFailure(err instanceof Error ? err.message : String(err));
       haptic("error");
     } finally {
       setBusy(false);
@@ -114,7 +120,7 @@ export function CopyFolderDialog({
             id="copy-from"
             label={t("admin.studio.copy.from")}
             value={from}
-            onChange={(v) => { setFrom(v); setResult(null); }}
+            onChange={(v) => { setFrom(v); setResult(null); setFailure(null); }}
             placeholder="content-files/qbank/cardiology/"
             error={fromError ?? fromTooShallow}
             disabled={busy}
@@ -123,7 +129,7 @@ export function CopyFolderDialog({
             id="copy-to"
             label={t("admin.studio.copy.to")}
             value={to}
-            onChange={(v) => { setTo(v); setResult(null); }}
+            onChange={(v) => { setTo(v); setResult(null); setFailure(null); }}
             placeholder="content-files/qbank/cardiology-2/"
             error={toError ?? (conflict ? `admin.studio.copy.error.${conflict}` : null)}
             disabled={busy}
@@ -139,10 +145,20 @@ export function CopyFolderDialog({
             </div>
           )}
 
+          {failure && (
+            <p className="rounded-lg border border-destructive/30 bg-destructive-soft px-3 py-2 text-xs text-destructive">
+              {failure}
+            </p>
+          )}
+
           {result && (
             <div className="space-y-2 rounded-xl border border-border bg-card p-3 text-xs">
               <p className={result.complete ? "text-success" : "text-warning"}>
-                {result.complete ? t("admin.studio.copy.complete") : t("admin.studio.copy.incomplete")}
+                {result.cancelled
+                  ? t("admin.studio.copy.cancelled", { copied: String(progress?.copied ?? 0) })
+                  : result.complete
+                    ? t("admin.studio.copy.complete")
+                    : t("admin.studio.copy.incomplete")}
               </p>
               {result.manifestStale && (
                 <p className="flex items-start gap-2 text-warning">
