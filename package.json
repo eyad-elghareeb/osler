@@ -41,6 +41,7 @@
     "test:flashcard-text": "node scripts/test-flashcard-note-text.mjs",
     "postinstall": "node scripts/fix-safari-lookbehind.mjs",
     "test:route-ready": "node scripts/check-route-ready.mjs",
+    "test:migrations": "python scripts/test-publish-key-unique.py",
     "prebuild": "npm run test:route-ready && npm run audit:i18n"
   },
   "dependencies": {
