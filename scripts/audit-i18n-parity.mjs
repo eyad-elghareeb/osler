@@ -13,15 +13,17 @@
  * Usage: node scripts/audit-i18n-parity.mjs [--verbose]   (exit 1 on failure)
  */
 
-import { readFileSync } from "node:fs";
-import { join, resolve, dirname } from "node:path";
+import { readFileSync, readdirSync } from "node:fs";
+import { join, resolve, dirname, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const VERBOSE = process.argv.includes("--verbose");
 
-/** Flat `"key": "value"` pairs, with string concatenation and escapes handled
- *  well enough for this dictionary. Values may span lines. */
+/** Flat `"key": value` pairs. Values are single- or double-quoted (the
+ *  dictionary uses single quotes when the text contains a double quote, e.g.
+ *  'Type "DELETE" to confirm') and may be concatenated across lines, so both
+ *  quote styles must be read or a key silently disappears from the audit. */
 function parse(src, name) {
   const start = src.indexOf(`export const ${name}`);
   if (start < 0) throw new Error(`no \`export const ${name}\` in the dictionary`);
@@ -39,8 +41,9 @@ function parse(src, name) {
     }
   }
   const body = src.slice(open + 1, end);
+  const Q = String.raw`(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')`;
   const out = new Map();
-  const re = /"((?:[^"\\]|\\.)*)"\s*:\s*("(?:[^"\\]|\\.)*"(?:\s*\+\s*"(?:[^"\\]|\\.)*")*)/g;
+  const re = new RegExp(String.raw`"((?:[^"\\]|\\.)*)"\s*:\s*(${Q}(?:\s*\+\s*${Q})*)`, "g");
   let m;
   while ((m = re.exec(body))) out.set(m[1], m[2]);
   return out;
@@ -48,8 +51,8 @@ function parse(src, name) {
 
 /** `{name}` placeholders in a concatenated value expression. */
 function placeholders(expr) {
-  const text = [...expr.matchAll(/"((?:[^"\\]|\\.)*)"/g)]
-    .map((x) => x[1])
+  const text = [...expr.matchAll(/"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'/g)]
+    .map((x) => x[1] ?? x[2])
     .join("");
   return new Set([...text.matchAll(/\{(\w+)\}/g)].map((x) => x[1]));
 }
@@ -58,6 +61,31 @@ const en = parse(readFileSync(join(ROOT, "src/lib/osler/i18n/en.ts"), "utf8"), "
 const ar = parse(readFileSync(join(ROOT, "src/lib/osler/i18n/ar.ts"), "utf8"), "ar");
 
 const failures = [];
+
+/**
+ * Every `t("…")` key used in source must exist. Parity alone cannot catch this:
+ * a component can reference a key that was never added to either dictionary and
+ * both tables stay perfectly in step. `t()` falls back to the key itself, so the
+ * UI quietly shows `admin.foo.bar` where it should show a label.
+ */
+function sourceFiles(dir, acc = []) {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) sourceFiles(full, acc);
+    else if (/\.(ts|tsx)$/.test(entry.name) && !full.includes(`${sep}__tests__`)) acc.push(full);
+  }
+  return acc;
+}
+
+const usedKeys = new Map(); // key -> first file that references it
+for (const file of sourceFiles(join(ROOT, "src"))) {
+  const src = readFileSync(file, "utf8");
+  for (const m of src.matchAll(/\bt\(\s*"([a-z][\w.]+)"/g)) {
+    if (!usedKeys.has(m[1])) usedKeys.set(m[1], relative(ROOT, file));
+  }
+}
+const unknown = [...usedKeys].filter(([k]) => !en.has(k));
+for (const [key, file] of unknown) failures.push(`t("${key}") used in ${file} but absent from both dictionaries`);
 
 for (const [key] of en) {
   if (!ar.has(key)) failures.push(`missing in ar: ${key}`);
@@ -84,7 +112,7 @@ if (VERBOSE) {
   for (const k of same) console.log("  =", k);
 }
 
-console.log(`en keys: ${en.size}   ar keys: ${ar.size}`);
+console.log(`en keys: ${en.size}   ar keys: ${ar.size}   t() keys referenced: ${usedKeys.size}`);
 if (failures.length) {
   console.error(`\naudit:i18n-parity — FAILED (${failures.length})\n`);
   for (const f of failures) console.error(`  - ${f}`);
