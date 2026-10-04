@@ -518,13 +518,90 @@ export const adminApi = {
     const base = await getApiBase();
     const session = readCloudSession();
     const auth: Record<string, string> = session?.token ? { authorization: `Bearer ${session.token}` } : {};
-    const init = await req<{ uploadId: string; partBytes?: number; minPartBytes?: number }>(
-      "/v1/admin/content/upload-multipart", "POST", { key, size: file.size },
-    );
-    const partSize = Math.max(init.partBytes ?? MULTIPART_PART_BYTES, init.minPartBytes ?? 0);
-    const partCount = Math.max(1, Math.ceil(file.size / partSize));
+    // Crash-resume ledger (localStorage, NOT the storage singleton: this is
+    // ephemeral operational state — part etags for an in-flight upload — that
+    // must survive the exact event (tab crash) the singleton's in-memory
+    // cache does not. Entries carry the key+size they belong to, expire with
+    // the server's 24h MPU sweep, and are deleted on complete/abort, so a
+    // stale entry can only ever cause a cheap status probe, never a bad write.
+    const resumeStore = {
+      load: (): { uploadId: string; partSize: number; etags: Record<string, string> } | null => {
+        try {
+          const raw = localStorage.getItem(`osler-mpu-resume:${key}:${file.size}`);
+          if (!raw) return null;
+          const parsed = JSON.parse(raw);
+          if (!parsed || typeof parsed.uploadId !== "string" || typeof parsed.partSize !== "number") return null;
+          return { uploadId: parsed.uploadId, partSize: parsed.partSize, etags: parsed.etags ?? {} };
+        } catch {
+          return null;
+        }
+      },
+      save: (s: { uploadId: string; partSize: number; etags: Record<string, string> }) => {
+        try {
+          localStorage.setItem(`osler-mpu-resume:${key}:${file.size}`, JSON.stringify(s));
+        } catch {}
+      },
+      clear: () => {
+        try {
+          localStorage.removeItem(`osler-mpu-resume:${key}:${file.size}`);
+        } catch {}
+      },
+    };
+    let uploadId: string;
+    let partSize: number;
     const parts: { partNumber: number; etag: string }[] = [];
+    const done = new Set<number>();
     let sentBytes = 0;
+    // Resume probe: a previous attempt at this exact key+size may have staged
+    // parts before dying. The server is the source of truth for WHAT staged
+    // (D1 part rows); the local ledger is the source of truth for the etags
+    // `complete` requires (R2 exposes no listParts). A part resumes only when
+    // BOTH agree — anything else is re-uploaded (idempotent overwrite).
+    const resumed = resumeStore.load();
+    if (resumed) {
+      try {
+        const status = await req<{ ok: boolean; declaredSize: number; partBytes: number; parts: Array<{ partNumber: number; size: number }> }>(
+          `/v1/admin/content/upload-multipart/status?key=${encodeURIComponent(key)}&uploadId=${encodeURIComponent(resumed.uploadId)}`,
+        );
+        if (status.declaredSize === file.size && status.partBytes === resumed.partSize) {
+          uploadId = resumed.uploadId;
+          partSize = resumed.partSize;
+          for (const p of status.parts) {
+            const etag = resumed.etags[String(p.partNumber)];
+            if (etag) {
+              parts.push({ partNumber: p.partNumber, etag });
+              done.add(p.partNumber - 1);
+              sentBytes += p.size;
+            }
+          }
+        } else {
+          throw new Error("stale resume state");
+        }
+      } catch {
+        // Unknown/expired upload or mismatched state: release the stale
+        // server-side upload (if any) so it does not linger to the 24h
+        // cron sweep, then fall through to fresh.
+        if (resumed) {
+          await req("/v1/admin/content/upload-multipart/abort", "POST", { key, uploadId: resumed.uploadId }).catch(() => {});
+        }
+        resumeStore.clear();
+        const init = await req<{ uploadId: string; partBytes?: number; minPartBytes?: number }>(
+          "/v1/admin/content/upload-multipart", "POST", { key, size: file.size },
+        );
+        uploadId = init.uploadId;
+        partSize = Math.max(init.partBytes ?? MULTIPART_PART_BYTES, init.minPartBytes ?? 0);
+      }
+    } else {
+      const init = await req<{ uploadId: string; partBytes?: number; minPartBytes?: number }>(
+        "/v1/admin/content/upload-multipart", "POST", { key, size: file.size },
+      );
+      uploadId = init.uploadId;
+      partSize = Math.max(init.partBytes ?? MULTIPART_PART_BYTES, init.minPartBytes ?? 0);
+    }
+    const etags: Record<string, string> = {};
+    for (const p of parts) etags[String(p.partNumber)] = p.etag;
+    resumeStore.save({ uploadId, partSize, etags });
+    const partCount = Math.max(1, Math.ceil(file.size / partSize));
     let next = 0;
 
     const uploadPart = async (index: number): Promise<{ partNumber: number; etag: string }> => {
@@ -532,7 +609,7 @@ export const adminApi = {
       const start = index * partSize;
       const end = Math.min(start + partSize, file.size);
       const chunk = file.slice(start, end);
-      const url = `${base}/v1/admin/content/upload-multipart/part?key=${encodeURIComponent(key)}&uploadId=${encodeURIComponent(init.uploadId)}&partNumber=${partNumber}`;
+      const url = `${base}/v1/admin/content/upload-multipart/part?key=${encodeURIComponent(key)}&uploadId=${encodeURIComponent(uploadId)}&partNumber=${partNumber}`;
       let lastError: unknown;
       for (let attempt = 1; attempt <= MULTIPART_PART_ATTEMPTS; attempt++) {
         try {
@@ -561,21 +638,37 @@ export const adminApi = {
         while (true) {
           const index = next++;
           if (index >= partCount) return;
+          if (done.has(index)) {
+            opts.onProgress?.(Math.min(1, sentBytes / file.size));
+            continue;
+          }
           const start = index * partSize;
           const end = Math.min(start + partSize, file.size);
-          parts.push(await uploadPart(index));
+          const res = await uploadPart(index);
+          parts.push(res);
+          etags[String(res.partNumber)] = res.etag;
+          resumeStore.save({ uploadId, partSize, etags });
           sentBytes += end - start;
           opts.onProgress?.(Math.min(1, sentBytes / file.size));
         }
       }));
     } catch (err) {
-      // Release the staged parts so a failed 100 MB upload doesn't linger in the
-      // bucket. Best-effort: the original error is what the caller needs.
-      await req("/v1/admin/content/upload-multipart/abort", "POST", { key, uploadId: init.uploadId }).catch(() => {});
+      // Do NOT abort here: staged parts are durable and resume-able (see
+      // above), and aborting a 200 MB upload over one blip is exactly the
+      // failure mode resume exists to prevent. The ledger entry lets the
+      // next attempt continue where this one stopped. Abort only on
+      // verdict errors (non-retryable 4xx), where retry could never succeed.
+      const status = err instanceof AdminApiError ? err.status : 0;
+      const verdict = status !== 0 && status !== 429 && status < 500;
+      if (verdict) {
+        await req("/v1/admin/content/upload-multipart/abort", "POST", { key, uploadId }).catch(() => {});
+        resumeStore.clear();
+      }
       throw err;
     }
 
-    await req("/v1/admin/content/upload-multipart/complete", "POST", { key, uploadId: init.uploadId, parts });
+    await req("/v1/admin/content/upload-multipart/complete", "POST", { key, uploadId, parts });
+    resumeStore.clear();
     opts.onProgress?.(1);
     return { ok: true, key };
   },
@@ -632,7 +725,7 @@ export const adminApi = {
   /** Rebuild the manifest for one category (or "all"). Pass prefix for a
    *  folder-scoped rebuild (rclone-first workflow), e.g.
    *  "content-files/qbank/cardio/". Admin only. */
-  regenerateManifest: (category: string, prefix?: string) => req<{ ok: boolean; results?: Record<string, string>; scope?: string; category?: string; result?: unknown }>("/v1/admin/content/regenerate-manifest", "POST", prefix ? { prefix } : { category }),
+  regenerateManifest: (category: string, prefix?: string) => req<{ ok: boolean; results?: Record<string, string>; scope?: string; category?: string; result?: unknown; partial?: boolean; staleFolders?: string[] }>("/v1/admin/content/regenerate-manifest", "POST", prefix ? { prefix } : { category }),
 
   /** Read-only preflight for the rclone-first workflow: confirms what an
    *  out-of-band upload landed before backfill. Admin only. */
@@ -640,7 +733,7 @@ export const adminApi = {
 
   /** One-shot rclone-first import: verify-list + adopt + folder manifest in a
    *  single bounded run. Re-call until `complete`. Admin only. */
-  adoptFolder: (prefix: string, limit?: number) => req<{ ok: boolean; scope: string; category: string; verified: { keys: number; dataFiles: number; imageFiles: number; truncated: boolean }; backfilled: number; errors: string[]; manifest: unknown; complete: boolean; remaining: number }>("/v1/admin/content/adopt-folder", "POST", { prefix, limit }),
+  adoptFolder: (prefix: string, limit?: number, cursor?: string) => req<{ ok: boolean; scope: string; category: string; nextCursor?: string; verified: { keys: number; dataFiles: number; imageFiles: number; truncated: boolean }; backfilled: number; errors: string[]; manifest: unknown; manifestPartial?: boolean; complete: boolean; remaining: number }>("/v1/admin/content/adopt-folder", "POST", { prefix, limit, cursor }),
 
   /** Auto-looping one-shot adopt: keeps calling adopt-folder until complete
    *  (or maxRuns / cancel). The single-button path — verify, adopt and
@@ -653,14 +746,24 @@ export const adminApi = {
     const maxRuns = Math.min(150, Math.max(1, opts?.maxRuns ?? 60));
     let backfilled = 0;
     let runs = 0;
+    let cursor: string | undefined = undefined;
+    // No-progress guard: a run that adopts nothing AND changes nothing must
+    // not spin to maxRuns (e.g. a file that errors every time still counts
+    // as examined — errors surface per run — but zero movement twice in a
+    // row means stuck, so stop and report incomplete).
+    let stalled = 0;
     let verified: { keys: number; dataFiles: number; imageFiles: number; truncated: boolean } | null = null;
     for (; runs < maxRuns; runs++) {
       if (opts?.shouldCancel?.()) break;
-      const r = await req<{ ok: boolean; backfilled: number; complete: boolean; verified: { keys: number; dataFiles: number; imageFiles: number; truncated: boolean } }>("/v1/admin/content/adopt-folder", "POST", { prefix, limit: opts?.limit ?? 20 });
+      const r = await req<{ ok: boolean; backfilled: number; complete: boolean; nextCursor?: string; manifestPartial?: boolean; verified: { keys: number; dataFiles: number; imageFiles: number; truncated: boolean } }>("/v1/admin/content/adopt-folder", "POST", { prefix, limit: opts?.limit ?? 20, cursor });
       backfilled += r.backfilled;
       verified = r.verified;
+      if (r.backfilled === 0 && !r.manifestPartial) stalled += 1;
+      else stalled = 0;
+      cursor = r.nextCursor;
       opts?.onProgress?.({ runs: runs + 1, backfilled, complete: r.complete });
       if (r.complete) return { ok: true, backfilled, runs: runs + 1, complete: true as const, verified };
+      if (stalled >= 2) break;
       await new Promise((res) => setTimeout(res, 300));
     }
     return { ok: true, backfilled, runs, complete: false as const, verified };
