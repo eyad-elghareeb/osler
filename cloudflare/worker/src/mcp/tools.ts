@@ -1548,7 +1548,7 @@ export const TOOLS: ToolDef[] = [
       properties: {
         prefix: { type: "string", description: "Folder prefix, e.g. content-files/qbank/cardio/" },
         limit: { type: "number", description: "Files per run (1-40, default 20)" },
-        maxRuns: { type: "number", description: "Auto-loop runs within this call (1-10, default 5)" },
+        maxRuns: { type: "number", description: "Auto-loop runs within this call (1-200, default 25). Raise it on a Workers Free instance, where each run adopts only a few packs." },
       },
       required: ["prefix"],
     },
@@ -1565,7 +1565,12 @@ export const TOOLS: ToolDef[] = [
         throw new ToolError("prefix must be under a content category");
       }
       const perRun = clampInt(args?.limit, 20, 40);
-      const runs = clampInt(args?.maxRuns, 5, 10);
+      // Generous, because a Workers Free instance adopts only a handful of packs per
+      // run where a paid one adopts 40 — a 200-pack folder needs ~50 runs there.
+      // Each run is one HTTP round trip and the whole point of this tool is that
+      // agents do NOT hand-loop, so a low cap just pushes the loop onto the
+      // caller. Matches the admin client's auto-looper backstop.
+      const runs = clampInt(args?.maxRuns, 25, 200);
       const reserve = opReserve(ctx.ledger.cap);
       let backfilled = 0;
       let existing = 0;
