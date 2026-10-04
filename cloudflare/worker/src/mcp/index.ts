@@ -27,6 +27,7 @@ export interface McpHost {
   unpublishObject?(env: any, objectId: string, actorId: string): Promise<{ ok: boolean }>;
   deleteObject?(env: any, objectId: string, actorId: string): Promise<{ ok: boolean }>;
   updateManifestIncremental?(env: any, category: string, touchedPaths?: string[]): Promise<any>;
+  regenerateManifestScope?(env: any, category: string, scopeFolder: string): Promise<any>;
   getConfig?(env: any): Promise<any>;
   putConfig?(env: any, config: any): Promise<void>;
   /** Read-only observability hooks for the MCP context tools. */
@@ -173,6 +174,7 @@ export async function handleMcpRequest(request: Request, env: any & McpEnv, orig
     unpublishObject: host.unpublishObject ? (objectId) => host.unpublishObject!(env, objectId, auth.userId) : undefined,
     deleteObject: host.deleteObject ? (objectId) => host.deleteObject!(env, objectId, auth.userId) : undefined,
     updateManifestIncremental: host.updateManifestIncremental ? (category, paths) => host.updateManifestIncremental!(env, category, paths) : undefined,
+    regenerateManifestScope: host.regenerateManifestScope ? (category, folder) => host.regenerateManifestScope!(env, category, folder) : undefined,
     getConfig: host.getConfig ? () => host.getConfig!(env) : undefined,
     putConfig: host.putConfig ? (cfg) => host.putConfig!(env, cfg) : undefined,
     readContentVersion: host.readContentVersion ? () => host.readContentVersion!(env) : undefined,

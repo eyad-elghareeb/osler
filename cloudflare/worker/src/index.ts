@@ -51,7 +51,9 @@ import { buildAdminUsersListQuery } from "./admin-users";
 import { supportThreadsWithMessages } from "./support-threads";
 import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-head";
 import { aggregateClsRoutes, aggregateMetrics, aggregateShiftSources, type VitalRow } from "./web-vitals";
-import { parseBackfillScope } from "./backfill-scope";
+import { parseBackfillScope, parseCopyPrefix } from "./backfill-scope";
+import { adoptOneBackfillFile } from "./backfill-adopt";
+import { CATEGORY_TO_DEFAULT_TYPE, guessImageContentType, isArticleMetaFileName } from "./r2-keys";
 import {
   contentWriteKeyError,
   planParts,
@@ -2004,16 +2006,6 @@ const CATEGORY_TYPE_TO_TYPE: Record<string, string[]> = {
   videos: ["video"],
 };
 
-/** Last-resort fallback when adopt() can't infer contentType from the
- *  file extension or body shape — pick a sensible default per category. */
-const CATEGORY_TO_DEFAULT_TYPE: Record<string, string | undefined> = {
-  qbank: "quiz",
-  flashcard: "flashcard",
-  osce: "osce",
-  library: "library",
-  videos: "video",
-};
-
 function slugifyTitle(input: string): string {
   const s = input.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80);
   return s || "untitled";
@@ -2203,45 +2195,8 @@ async function deleteContentObject(env: Env, objectId: string, actorId: string):
   return { ok: true };
 }
 
-/** Map a file extension to a Content-Type for binary assets uploaded via
- *  the admin API. Used by hybridPublish() when copying draft images to the
- *  published keyspace. Mirrors the table in /v1/admin/content/upload-file. */
-function guessImageContentType(filename: string): string {
-  const ext = (filename.split(".").pop() ?? "").toLowerCase();
-  switch (ext) {
-    case "json": return "application/json";
-    case "md": return "text/markdown; charset=utf-8";
-    case "html":
-    case "htm": return "text/html; charset=utf-8";
-    case "svg": return "image/svg+xml";
-    case "png": return "image/png";
-    case "jpg":
-    case "jpeg": return "image/jpeg";
-    case "gif": return "image/gif";
-    case "webp": return "image/webp";
-    case "avif": return "image/avif";
-    case "bmp": return "image/bmp";
-    case "ico": return "image/x-icon";
-    case "pdf": return "application/pdf";
-    case "epub": return "application/epub+zip";
-    case "mp3":
-    case "m4a": return "audio/mpeg";
-    case "mp4": return "video/mp4";
-    case "webm": return "video/webm";
-    case "m4v": return "video/x-m4v";
-    case "mov": return "video/quicktime";
-    case "m3u8": return "application/vnd.apple.mpegurl";
-    default: return "application/octet-stream";
-  }
-}
 
 const ASSET_FOLDERS = new Set(["images", "assets", "media"]);
-
-/** Library article sidecar metadata (`<article>.meta.json`) — client-merged
- *  over frontmatter; excluded from manifests and the backfill walk. */
-function isArticleMetaFileName(name: string): boolean {
-  return /\.meta\.json$/i.test(name);
-}
 const CATEGORY_TYPE_MAP: Record<string, string | null> = { qbank: null, flashcard: "flashcard", osce: "osce", library: "library", videos: "video" };
 const FILE_TYPE_KEYS: Record<string, string> = { questions: "quiz", passages: "bank", prompts: "written", cards: "flashcard", videos: "video", stations: "osce" };
 
@@ -2844,6 +2799,16 @@ async function updateManifestIncremental(env: Env, category: string, touchedPath
     }
   }
 
+  return persistManifestTree(env, category, flatNodes);
+}
+
+/** Rebuild the manifest tree from a flattened path→node map and persist it.
+ *  Shared finalize for the incremental updater and the scoped rebuilder: reset
+ *  child lists, reattach parents, roll up counts, bump the content version. */
+async function persistManifestTree(env: Env, category: string, flatNodes: Map<string, any>): Promise<any> {
+  if (!env.CONTENT) return null;
+  const manifestKey = `content-manifests/${category}/manifest.json`;
+  const parentType = CATEGORY_TYPE_MAP[category] || null;
   // Rebuild tree
   for (const n of flatNodes.values()) n.items = [];
   const roots: any[] = [];
@@ -2897,6 +2862,143 @@ async function updateManifestIncremental(env: Env, category: string, touchedPath
     httpMetadata: { contentType: "application/json" },
   });
   return updatedManifest;
+}
+
+/**
+ * Scoped subtree rebuild for the rclone-first workflow: rescan ONE folder
+ * (including nested subpacks) and merge the result into the existing category
+ * manifest. Unlike updateManifestIncremental — which only rescans a folder's
+ * DIRECT children and silently misses nested packs — this walks the whole
+ * subtree like the full rebuild, but leaves every other branch untouched.
+ * Falls back to a full rebuild when no usable manifest exists yet.
+ */
+async function regenerateManifestForScope(env: Env, category: string, scopeFolder: string): Promise<any> {
+  if (!env.CONTENT) return null;
+  const clean = scopeFolder.trim().replace(/^\/+|\/+$/g, "");
+  // Category root (or empty scope) is just a full rebuild.
+  if (!clean) return regenerateManifestForCategory(env, category);
+  if (clean.includes("..") || clean.includes("\\")) throw new Error("Invalid scope folder");
+  const scopePrefix = `content-files/${category}/${clean}/`;
+  const keys: string[] = [];
+  let cursor: string | undefined = undefined;
+  for (let page = 0; page < 10; page++) {
+    const listed: any = await env.CONTENT.list({ prefix: scopePrefix, limit: 1000, cursor });
+    if (!listed || !listed.objects) break;
+    keys.push(...listed.objects.map((o: any) => o.key));
+    if (!listed.truncated) break;
+    cursor = listed.cursor;
+  }
+  // Folder map mirrors regenerateManifestForCategory, keyed by
+  // category-relative folder path.
+  const folders = new Map<string, { files: string[]; images: string[] }>();
+  for (const fullKey of keys) {
+    const rel = fullKey.slice(scopePrefix.length);
+    if (!rel) continue;
+    const parts = rel.split("/");
+    const file = parts.pop();
+    const folderPath = parts.length ? `${clean}/${parts.join("/")}` : clean;
+    if (!folders.has(folderPath)) folders.set(folderPath, { files: [], images: [] });
+    const f = folders.get(folderPath)!;
+    if (file) {
+      if (isArticleMetaFileName(file)) {
+        // Sidecar metadata — merged client-side, never a content data file.
+      } else if (file.toLowerCase().endsWith(".json") || file.toLowerCase().endsWith(".md") || file.toLowerCase().endsWith(".html") || file.toLowerCase().endsWith(".pdf") || file.toLowerCase().endsWith(".epub")) {
+        f.files.push(file);
+      } else if (file.match(/\.(png|jpe?g|gif|svg|webp|avif|bmp|mp3|m4a|mp4|webm|m4v|mov)$/i)) {
+        f.images.push(file);
+      }
+    }
+  }
+  for (const path of [...folders.keys()]) {
+    const seg = path.split("/").pop();
+    if (!seg || !ASSET_FOLDERS.has(seg)) continue;
+    const info = folders.get(path)!;
+    const parentPath = path.slice(0, path.length - seg.length - 1);
+    const parent = folders.get(parentPath);
+    if (parent) parent.images.push(...info.images.map((n) => seg === "media" ? `media/${n}` : n));
+    folders.delete(path);
+  }
+  const manifestKey = `content-manifests/${category}/manifest.json`;
+  const existingObj = await env.CONTENT.get(manifestKey);
+  if (!existingObj) return regenerateManifestForCategory(env, category);
+  let manifest: any;
+  try {
+    manifest = JSON.parse(await existingObj.text());
+  } catch {
+    return regenerateManifestForCategory(env, category);
+  }
+  if (!manifest || !Array.isArray(manifest.items)) return regenerateManifestForCategory(env, category);
+  const flatNodes = new Map<string, any>();
+  const collectNodes = (nodeList: any[]) => {
+    for (const n of nodeList) {
+      const p = n.path ? n.path.replace(/\/$/, "") : "";
+      flatNodes.set(p, n);
+      if (Array.isArray(n.items)) collectNodes(n.items);
+    }
+  };
+  collectNodes(manifest.items);
+  // Drop every stale node at-or-under the scope, then insert the fresh scan.
+  for (const p of [...flatNodes.keys()]) {
+    if (p === clean || p.startsWith(`${clean}/`)) flatNodes.delete(p);
+  }
+  const parentType = CATEGORY_TYPE_MAP[category] || null;
+  const scopedNodes = new Map<string, any>();
+  for (const [fp, info] of folders.entries()) {
+    const byName = parentType || inferTypeFromFileName(info.files);
+    const byContent = !byName && category === "qbank" ? await inferTypeFromContent(env, category, fp, info.files) : null;
+    const inferredType = byName || byContent || "quiz";
+    const segments = fp ? fp.split("/") : [];
+    const uid = buildUid(inferredType, segments);
+    const files = info.files.sort();
+    scopedNodes.set(fp, {
+      uid,
+      title: fp ? fp.split("/").pop()!.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : category,
+      type: inferredType,
+      path: fp ? `${fp}/` : "",
+      files,
+      images: info.images.sort(),
+      items: [],
+      packCount: 1,
+      ...(await manifestMetadataForFiles(env, category, fp, files)),
+    });
+  }
+  // Synthesize branch nodes for grouping folders inside the scope (ancestors
+  // above the scope root are assumed present; create them too if missing so a
+  // fresh upload onto a bare category still attaches).
+  for (const fp of [...scopedNodes.keys()]) {
+    const parts = fp.split("/");
+    for (let depth = 1; depth < parts.length; depth++) {
+      const branchPath = parts.slice(0, depth).join("/");
+      if (scopedNodes.has(branchPath) || flatNodes.has(branchPath)) continue;
+      const branchType = parentType || inferTypeFromFileName(folders.get(branchPath)?.files || []) || "quiz";
+      const branch = {
+        uid: buildUid(branchType, parts.slice(0, depth)),
+        title: parts[depth - 1].replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+        type: branchType,
+        path: `${branchPath}/`,
+        files: [],
+        images: [],
+        items: [],
+      };
+      scopedNodes.set(branchPath, branch);
+    }
+  }
+  if (!scopedNodes.has(clean) && !flatNodes.has(clean) && keys.length === 0) {
+    // Scope vanished from R2 entirely (deleted folder): stale nodes are
+    // already dropped above, just persist the prune.
+  } else if (!scopedNodes.has(clean) && !flatNodes.has(clean)) {
+    scopedNodes.set(clean, {
+      uid: buildUid(parentType || "quiz", clean.split("/")),
+      title: clean.split("/").pop()!.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+      type: parentType || "quiz",
+      path: `${clean}/`,
+      files: [],
+      images: [],
+      items: [],
+    });
+  }
+  for (const [fp, node] of scopedNodes.entries()) flatNodes.set(fp, node);
+  return persistManifestTree(env, category, flatNodes);
 }
 
 /* Content validators live in ./content-validation.ts — a pure module with no
@@ -6363,85 +6465,20 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
             processed += 1;
 
             try {
-              const fileSegment = rel;
-              const tail = fileSegment.split("/").pop() ?? fileSegment;
-              const idBase = tail.replace(/\.[^.]+$/, "");
-              ops += 1;
-              const src = await env.CONTENT.get(key);
-              if (!src) continue;
-              const text = await src.text();
-
-              let contentType: string | undefined;
-              if (fileSegment.endsWith(".md") || fileSegment.endsWith(".html") || fileSegment.endsWith(".pdf") || fileSegment.endsWith(".epub")) {
-                contentType = "library";
-              } else if (fileSegment.endsWith(".json")) {
-                try {
-                  const j = JSON.parse(text);
-                  const jHasMcq = (Array.isArray(j.questions) && j.questions.length > 0) ||
-                    (Array.isArray(j.passages) && j.passages.length > 0);
-                  const jHasWritten = Array.isArray(j.prompts) && j.prompts.length > 0;
-                  if (typeof j.type === "string" && j.type.trim()) contentType = j.type.trim();
-                  else if (jHasMcq && jHasWritten) contentType = "mixed";
-                  else if (Array.isArray(j.questions)) contentType = "quiz";
-                  else if (Array.isArray(j.passages)) contentType = "bank";
-                  else if (Array.isArray(j.prompts)) contentType = "written";
-                  else if (Array.isArray(j.cards) || Array.isArray(j.decks) || Array.isArray(j.subdecks)) contentType = "flashcard";
-                  else if (Array.isArray(j.stations)) contentType = "osce";
-                  else if (Array.isArray(j.videos)) contentType = "video";
-                } catch {}
-              }
-              if (!contentType) {
-                contentType = CATEGORY_TO_DEFAULT_TYPE[cat] || "quiz";
-              }
-
-              const objectId = id();
-              const r2Base = `content/${contentType}/${objectId}`;
-              let title = idBase.replace(/[-_]+/g, " ").replace(/\b\w/g, (c: string) => c.toUpperCase());
-              try {
-                const j = JSON.parse(text);
-                if (typeof j.title === "string" && j.title.trim()) title = j.title.trim().slice(0, 200);
-              } catch {}
-
-              ops += 2;
-              await Promise.all([
-                r2Put(env, r2Draft(r2Base), text),
-                r2Put(env, r2Published(r2Base), text),
-              ]);
-
-              // Copy the pack's sibling images/ so the adopted object is
-              // self-contained. Bounded per pack and failure-tolerant: one
-              // unreadable image must not fail the whole file.
-              const dir = fileSegment.includes("/") ? fileSegment.slice(0, fileSegment.lastIndexOf("/") + 1) : "";
-              const imgPrefix = `${prefix}${dir}images/`;
-              try {
-                ops += 1;
-                const imgListed: any = await env.CONTENT.list({ prefix: imgPrefix, limit: 50 });
-                if (imgListed && imgListed.objects) {
-                  for (const imgObj of imgListed.objects) {
-                    if (ops >= OP_BUDGET - 4) { hitCap = true; break; }
-                    const imgRel = String(imgObj.key).slice(imgPrefix.length);
-                    if (!imgRel || imgRel.endsWith("/")) continue;
-                    try {
-                      ops += 2;
-                      const imgFile = await env.CONTENT.get(imgObj.key);
-                      if (!imgFile) continue;
-                      const imgBuf = await imgFile.arrayBuffer();
-                      await env.CONTENT.put(`${r2Base}/images/${imgRel}`, imgBuf, {
-                        httpMetadata: { contentType: guessImageContentType(imgRel) }
-                      });
-                    } catch (imgErr: any) {
-                      if (errors.length < 50) errors.push(`${imgObj.key}: ${imgErr?.message ?? imgErr}`);
-                    }
-                  }
-                }
-              } catch (imgListErr: any) {
-                if (errors.length < 50) errors.push(`${imgPrefix}: ${imgListErr?.message ?? imgListErr}`);
-              }
-
+              // Single-file adopt core (backfill-adopt.ts): type inference,
+              // title override, draft+published staging and sibling image
+              // copy live in one place so backfill, adopt-folder and the MCP
+              // tools cannot diverge.
+              if (ops >= OP_BUDGET - 24) { hitCap = true; break; }
+              const budget = { used: ops, cap: OP_BUDGET };
+              const adopted = await adoptOneBackfillFile(env.CONTENT, id(), key, prefix, cat, 50, budget);
+              ops = budget.used;
+              if (adopted.errors.length && errors.length < 50) errors.push(...adopted.errors.slice(0, 50 - errors.length));
+              const adoptNow = now();
               dbStatements.push(
-                env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, published_r2_key, created_by, created_at, updated_at, reviewed_by, reviewed_at) VALUES (?, ?, ?, ?, 'en', 'published', ?, ?, ?, ?, ?, ?)").bind(objectId, r2Base, contentType, title, key, session.user.id, now(), now(), session.user.id, now())
+                env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, published_r2_key, origin_r2_key, created_by, created_at, updated_at, reviewed_by, reviewed_at) VALUES (?, ?, ?, ?, 'en', 'published', ?, ?, ?, ?, ?, ?, ?)").bind(adopted.objectId, adopted.r2Base, adopted.contentType, adopted.title, key, key, session.user.id, adoptNow, adoptNow, session.user.id, adoptNow)
               );
-              existingByPub.set(key, { id: objectId });
+              existingByPub.set(key, { id: adopted.objectId });
               backfilled += 1;
             } catch (err: any) {
               if (errors.length < 50) errors.push(`${key}: ${err.message}`);
@@ -6533,12 +6570,14 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       if (!scope) return json({ error: "prefix required, e.g. content-files/qbank/cardio/" }, 400, origin, log);
       const keys: string[] = [];
       let cursor: string | undefined = undefined;
+      let truncated = false;
       for (let page = 0; page < 5; page++) {
         const listed: any = await env.CONTENT.list({ prefix: scope.scope, limit: 1000, cursor });
         if (!listed || !listed.objects) break;
         for (const o of listed.objects) keys.push(o.key);
         if (!listed.truncated) break;
         cursor = listed.cursor;
+        truncated = true;
       }
       const dataFiles = keys.filter((k) => {
         const rel = k.slice(scope!.scope.length);
@@ -6552,7 +6591,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         const rows = await env.DB.prepare("SELECT COUNT(*) AS n FROM content_objects WHERE published_r2_key LIKE ?").bind(`${scope.scope}%`).first<any>();
         adopted = Number(rows?.n ?? 0);
       } catch { adopted = 0; }
-      return json({ ok: true, scope: scope.scope, category: scope.cat, keys: keys.length, dataFiles: dataFiles.length, imageFiles: imageFiles.length, adopted, sample: dataFiles.slice(0, 20) }, 200, origin, log);
+      return json({ ok: true, scope: scope.scope, category: scope.cat, keys: keys.length, dataFiles: dataFiles.length, imageFiles: imageFiles.length, adopted, truncated, sample: dataFiles.slice(0, 20) }, 200, origin, log);
     }
     if (request.method === "POST" && path === "/v1/admin/content/regenerate-manifest") {
       if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
@@ -6560,8 +6599,8 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       const body = await readJson(request);
       const cat = typeof body.category === "string" ? body.category.trim() : "";
       // Folder-scoped rebuild (rclone-first workflow): { prefix: "content-files/qbank/cardio/" }
-      // reuses the same scope parser as backfill and routes through the
-      // incremental updater so one folder never triggers a full-category scan.
+      // reuses the same scope parser as backfill and rescans the whole
+      // subtree (nested subpacks included) without touching other branches.
       // content_admin cannot trigger rebuilds — admin only (bulk path).
       const rawPrefix = typeof body.prefix === "string" ? body.prefix : null;
       let scope: { scope: string; cat: string } | null = null;
@@ -6574,8 +6613,10 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       }
       if (scope) {
         try {
-          const touched = [scope.scope];
-          const res = await updateManifestIncremental(env, scope.cat, touched);
+          // Category-relative folder: empty means the category root, which
+          // is exactly a full rebuild.
+          const folder = scope.scope.slice(`content-files/${scope.cat}/`.length).replace(/\/+$/g, "");
+          const res = await regenerateManifestForScope(env, scope.cat, folder);
           await auditLog(env, session.user.id, "regenerate_manifest_prefix", null, { prefix: scope.scope, category: scope.cat }, log);
           return json({ ok: true, scope: scope.scope, category: scope.cat, result: res ?? "ok" }, 200, origin, log);
         } catch (e: any) {
@@ -6590,6 +6631,142 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       for (const c of categories) { try { results[c] = await regenerateManifestForCategory(env, c) ? "ok" : "empty"; } catch (e: any) { results[c] = "error: " + e.message; } }
       await auditLog(env, session.user.id, "regenerate_manifest", null, { category: cat }, log);
       return json({ ok: true, results }, 200, origin, log);
+    }
+    if (request.method === "POST" && path === "/v1/admin/content/adopt-folder") {
+      // One-shot rclone-first import (admin only): verify-list one folder,
+      // adopt unregistered packs via the shared core, then rebuild just that
+      // folder's manifest branch. Re-call with the same prefix until
+      // `complete:true` — each run is bounded by the subrequest budget.
+      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+      let raw: any = {};
+      try { raw = await request.json(); } catch { raw = {}; }
+      let scope: { scope: string; cat: string } | null = null;
+      try {
+        scope = parseBackfillScope(raw?.prefix);
+      } catch (err: any) {
+        return json({ error: err instanceof Error ? err.message : "Invalid prefix" }, 400, origin, log);
+      }
+      if (!scope) return json({ error: "prefix required, e.g. content-files/qbank/cardio/" }, 400, origin, log);
+      const lim = raw?.limit;
+      const maxFilesThisRun = Number.isInteger(lim) ? Math.min(40, Math.max(1, lim)) : 20;
+      const OP_BUDGET = 800;
+      const budget = { used: 0, cap: OP_BUDGET };
+      const keys: string[] = [];
+      let cursor: string | undefined = undefined;
+      let truncated = false;
+      for (let page = 0; page < 10; page++) {
+        if (budget.used >= OP_BUDGET - 24) { truncated = true; break; }
+        budget.used += 1;
+        const listed: any = await env.CONTENT.list({ prefix: scope.scope, limit: 1000, cursor });
+        if (!listed || !listed.objects) break;
+        for (const o of listed.objects) keys.push(o.key);
+        if (!listed.truncated) break;
+        cursor = listed.cursor;
+        truncated = true;
+      }
+      const isDataFile = (k: string): boolean => {
+        const rel = k.slice(scope!.scope.length);
+        if (!rel || rel.endsWith("/") || rel.endsWith("/.keep") || rel === "manifest.json") return false;
+        if (rel.includes("/images/") || rel.includes("/media/")) return false;
+        if (isArticleMetaFileName(rel.split("/").pop() ?? rel)) return false;
+        return /\.(json|md|html|htm|pdf|epub)$/i.test(rel);
+      };
+      const dataFiles = keys.filter(isDataFile);
+      const imageFiles = keys.filter((k) => /\.(png|jpe?g|gif|svg|webp|avif|bmp|mp3|m4a|mp4|webm|m4v|mov)$/i.test(k));
+      const regRows = await env.DB.prepare("SELECT published_r2_key FROM content_objects WHERE published_r2_key LIKE ?").bind(`${scope.scope}%`).all<any>().catch(() => ({ results: [] }));
+      const have = new Set((regRows.results || []).map((r: any) => r.published_r2_key).filter(Boolean));
+      const candidates = dataFiles.filter((k) => !have.has(k));
+      let backfilled = 0;
+      const errors: string[] = [];
+      const dbStatements: any[] = [];
+      const t = now();
+      for (const key of candidates.slice(0, maxFilesThisRun)) {
+        if (budget.used >= OP_BUDGET - 24) { truncated = true; break; }
+        try {
+          const adopted = await adoptOneBackfillFile(env.CONTENT, id(), key, scope.scope, scope.cat, 50, budget);
+          if (adopted.errors.length && errors.length < 50) errors.push(...adopted.errors.slice(0, 50 - errors.length));
+          dbStatements.push(
+            env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, published_r2_key, origin_r2_key, created_by, created_at, updated_at, reviewed_by, reviewed_at) VALUES (?, ?, ?, ?, 'en', 'published', ?, ?, ?, ?, ?, ?, ?)").bind(adopted.objectId, adopted.r2Base, adopted.contentType, adopted.title, key, key, session.user.id, t, t, session.user.id, t)
+          );
+          have.add(key);
+          backfilled += 1;
+        } catch (e: any) {
+          if (errors.length < 50) errors.push(`${key}: ${e?.message ?? e}`);
+        }
+      }
+      for (let i = 0; i < dbStatements.length; i += 25) {
+        try {
+          await env.DB.batch(dbStatements.slice(i, i + 25));
+        } catch (err: any) {
+          return json({ error: `DB write failed for ${scope.scope}: ${err.message}`, backfilled }, 500, origin, log);
+        }
+      }
+      const remaining = candidates.length - backfilled;
+      const complete = !truncated && remaining <= 0;
+      let manifest: unknown = "skipped";
+      try {
+        const folder = scope.scope.slice(`content-files/${scope.cat}/`.length).replace(/\/+$/g, "");
+        manifest = await regenerateManifestForScope(env, scope.cat, folder) ? "ok" : "empty";
+      } catch (e: any) {
+        manifest = "error: " + (e?.message ?? e);
+      }
+      await auditLog(env, session.user.id, "adopt_folder", null, { prefix: scope.scope, backfilled, remaining, complete, manifest }, log);
+      return json({ ok: true, scope: scope.scope, category: scope.cat, verified: { keys: keys.length, dataFiles: dataFiles.length, imageFiles: imageFiles.length, truncated }, backfilled, errors: errors.slice(0, 50), manifest, complete, remaining: complete ? 0 : Math.max(remaining, truncated ? 1 : 0) }, 200, origin, log);
+    }
+    if (request.method === "POST" && path === "/v1/admin/content/copy-prefix") {
+      // Server-side `rclone copy`: duplicate every key under one content-files/
+      // folder to another path without round-tripping bytes through the
+      // client. Pure file op (admin only) — D1 records are NOT repointed, so
+      // run backfill/adopt-folder on the destination to adopt the copies.
+      // Manifests for both touched categories regenerate on completion.
+      if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
+      if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+      let raw: any = {};
+      try { raw = await request.json(); } catch { raw = {}; }
+      let parsed: { from: string; to: string; fromCat: string; toCat: string };
+      try {
+        parsed = parseCopyPrefix(raw?.from, raw?.to);
+      } catch (err: any) {
+        return json({ error: err instanceof Error ? err.message : "Invalid prefix" }, 400, origin, log);
+      }
+      const lim = raw?.limit;
+      const maxKeys = Number.isInteger(lim) ? Math.min(40, Math.max(1, lim)) : 15;
+      let copied = 0;
+      let cursor: string | undefined = typeof raw?.cursor === "string" && raw.cursor ? raw.cursor : undefined;
+      let complete = false;
+      for (let page = 0; page < 10; page++) {
+        const listed: any = await env.CONTENT.list({ prefix: parsed.from, limit: 1000, cursor });
+        if (!listed || !listed.objects) { complete = true; break; }
+        for (const o of listed.objects) {
+          const rel: string = String(o.key).slice(parsed.from.length);
+          if (!rel || rel.endsWith("/")) continue;
+          if (copied >= maxKeys) break;
+          const dstKey = parsed.to + rel;
+          const src = await env.CONTENT.get(o.key);
+          if (!src) continue;
+          const buf = await src.arrayBuffer();
+          await env.CONTENT.put(dstKey, buf, { httpMetadata: { contentType: src.httpMetadata?.contentType ?? guessImageContentType(dstKey) } });
+          copied += 1;
+        }
+        if (copied >= maxKeys) {
+          complete = false;
+          cursor = listed.cursor;
+          break;
+        }
+        if (!listed.truncated) { complete = true; cursor = undefined; break; }
+        cursor = listed.cursor;
+      }
+      let manifestStale = false;
+      if (complete) {
+        for (const c of new Set([parsed.fromCat, parsed.toCat])) {
+          try { await regenerateManifestForCategory(env, c); }
+          catch { manifestStale = true; }
+        }
+      }
+      await auditLog(env, session.user.id, "copy_prefix", null, { from: parsed.from, to: parsed.to, copied, complete }, log);
+      return json({ ok: true, from: parsed.from, to: parsed.to, copied, complete, remaining: complete ? 0 : 1, cursor, manifestStale }, 200, origin, log);
     }
     if (request.method === "POST" && path === "/v1/admin/content/validate") {
       if (!isAdminOrContent(session)) return json({ error: "Forbidden" }, 403, origin, log);
@@ -8239,6 +8416,7 @@ export default {
           unpublishObject: async (e, id, act) => unpublishContentObject(e, id, act),
           deleteObject: async (e, id, act) => deleteContentObject(e, id, act),
           updateManifestIncremental: async (e, cat, paths) => updateManifestIncremental(e, cat, paths),
+          regenerateManifestScope: async (e, cat, folder) => regenerateManifestForScope(e, cat, folder),
           getConfig: async (e) => {
             if (!e.CONTENT) throw new Error("Content storage not configured");
             const obj = await e.CONTENT.get("_osler.config.json");

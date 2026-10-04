@@ -15,7 +15,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { parseBackfillScope, BACKFILL_CATEGORIES } from "../backfill-scope";
+import { parseBackfillScope, parseCopyPrefix, BACKFILL_CATEGORIES } from "../backfill-scope";
 
 describe("parseBackfillScope", () => {
   it("returns null when no prefix is given (full-bucket run)", () => {
@@ -66,6 +66,36 @@ describe("parseBackfillScope", () => {
     expect([...BACKFILL_CATEGORIES].sort()).toEqual(
       ["flashcard", "library", "osce", "qbank", "videos"].sort(),
     );
+  });
+});
+
+describe("parseCopyPrefix", () => {
+  it("normalizes both sides and reports their categories", () => {
+    expect(parseCopyPrefix("content-files/qbank/cardio", "content-files/qbank/cardio-v2/")).toEqual({
+      from: "content-files/qbank/cardio/",
+      to: "content-files/qbank/cardio-v2/",
+      fromCat: "qbank",
+      toCat: "qbank",
+    });
+  });
+
+  it("allows cross-category copies (reorganization is legitimate)", () => {
+    const p = parseCopyPrefix("content-files/qbank/mixed-pack/", "/content-files/library/mixed-pack/");
+    expect(p.fromCat).toBe("qbank");
+    expect(p.toCat).toBe("library");
+  });
+
+  it("rejects identical and nesting prefixes (self-copy would loop forever)", () => {
+    expect(() => parseCopyPrefix("content-files/qbank/a/", "content-files/qbank/a/")).toThrow("must differ");
+    expect(() => parseCopyPrefix("content-files/qbank/a/", "content-files/qbank/a/b/")).toThrow("must not nest");
+    expect(() => parseCopyPrefix("content-files/qbank/a/b/", "content-files/qbank/a/")).toThrow("must not nest");
+  });
+
+  it("rejects traversal, wrong keyspaces and unknown categories", () => {
+    expect(() => parseCopyPrefix("content-files/qbank/../x/", "content-files/qbank/y/")).toThrow();
+    expect(() => parseCopyPrefix("content-staging/qbank/a/", "content-files/qbank/b/")).toThrow("must start");
+    expect(() => parseCopyPrefix("content-files/qbank/a/", "content-manifests/qbank/")).toThrow("must start");
+    expect(() => parseCopyPrefix("", "content-files/qbank/b/")).toThrow("required");
   });
 });
 

@@ -43,3 +43,42 @@ export function parseBackfillScope(raw: unknown): BackfillScope | null {
   }
   return { scope: norm, cat: seg };
 }
+
+export interface CopyPrefix {
+  /** Normalized source prefix, always ending in "/". */
+  from: string;
+  /** Normalized destination prefix, always ending in "/". */
+  to: string;
+  fromCat: string;
+  toCat: string;
+}
+
+/**
+ * Parse a server-side folder copy (`rclone copy` equivalent) into normalized
+ * prefixes. Both sides must live under `content-files/` (never staging or
+ * manifests), must differ, and must be valid category subtrees. Categories
+ * MAY differ — reorganizing across categories is legitimate; manifests for
+ * both regenerate on completion and the copies are adopted via backfill.
+ */
+export function parseCopyPrefix(fromRaw: unknown, toRaw: unknown): CopyPrefix {
+  const norm = (raw: unknown, label: string): string => {
+    if (typeof raw !== "string" || !raw.trim()) throw new Error(`${label} prefix required`);
+    const trimmed = raw.trim().replace(/^\/+/, "");
+    if (trimmed.includes("..") || trimmed.includes("\\")) throw new Error(`Invalid ${label} prefix`);
+    const n = trimmed.endsWith("/") ? trimmed : `${trimmed}/`;
+    if (!n.startsWith("content-files/")) throw new Error(`${label} prefix must start with content-files/`);
+    const seg = n.slice("content-files/".length).split("/")[0] ?? "";
+    if (!(BACKFILL_CATEGORIES as readonly string[]).includes(seg)) {
+      throw new Error(`${label} prefix must be under a content category`);
+    }
+    return n;
+  };
+  const from = norm(fromRaw, "from");
+  const to = norm(toRaw, "to");
+  if (from === to) throw new Error("from and to must differ");
+  if (to.startsWith(from) || from.startsWith(to)) {
+    throw new Error("from and to must not nest (would copy a folder into itself)");
+  }
+  const catOf = (p: string) => p.slice("content-files/".length).split("/")[0] ?? "";
+  return { from, to, fromCat: catOf(from), toCat: catOf(to) };
+}
