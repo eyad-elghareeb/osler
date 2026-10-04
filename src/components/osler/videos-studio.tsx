@@ -94,6 +94,11 @@ const RESUME_MIN_S = 5;
 const FINISH_MARGIN_S = 10;
 /** Position writes are throttled to this cadence; pause/unmount flush. */
 const PROGRESS_SAVE_MS = 5000;
+/** Sync dirty-marks are throttled to this cadence — the 5s local tick must
+ *  not mark the kind dirty every time (a PUT per ~20s of watching burns
+ *  D1 writes and realtime pokes). Pause / exit flushes always notify, so
+ *  quitting mid-video still resumes everywhere. */
+const PROGRESS_SYNC_MS = 60000;
 
 function clampRate(next: number): number {
   const rounded = Math.round(next * 100) / 100;
@@ -1120,6 +1125,7 @@ function VideoPlayerView({
   // video's position is written before the ref is recycled).
   const posRef = React.useRef<{ t: number; d?: number }>({ t: 0 });
   const lastSaveRef = React.useRef(0);
+  const lastSyncRef = React.useRef(0);
   const writeProgress = React.useCallback((t: number, d?: number, force = false) => {
     if (!Number.isFinite(t) || t < 0) return;
     const dur = Number.isFinite(d) ? (d as number) : undefined;
@@ -1136,12 +1142,17 @@ function VideoPlayerView({
       if (videoProgress.get(video.id)) void videoProgress.clear(video.id);
       return;
     }
+    const now = Date.now();
     if (!force) {
-      const now = Date.now();
       if (now - lastSaveRef.current < PROGRESS_SAVE_MS) return;
       lastSaveRef.current = now;
     }
-    void videoProgress.save(video.id, t, dur);
+    // Notify sync at most once a minute during playback (plus every forced
+    // pause/exit flush) — the local row is always written, only the cloud
+    // dirty-mark is throttled.
+    const notify = force || now - lastSyncRef.current >= PROGRESS_SYNC_MS;
+    if (notify) lastSyncRef.current = now;
+    void videoProgress.save(video.id, t, dur, notify ? undefined : { silent: true });
   }, [video.id]);
 
   // Flush the latest position when leaving the video (close, playlist hop,
@@ -1152,9 +1163,11 @@ function VideoPlayerView({
   }, [writeProgress]);
   React.useEffect(() => {
     // Seed from the resume point so a close before the first tick keeps it
-    // instead of flushing a zero over the saved row.
+    // instead of flushing a zero over the saved row. The sync clock starts
+    // at open so a peek doesn't push until the minute heartbeat or exit.
     posRef.current = { t: resumeAt ?? 0 };
     lastSaveRef.current = 0;
+    lastSyncRef.current = Date.now();
   }, [video.id, resumeAt]);
 
   // ── Playback speed (shared by the YouTube + Plyr backends) ──

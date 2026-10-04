@@ -415,8 +415,11 @@ export const videoProgress = {
     return out;
   },
 
-  /** Record a position; pass non-positive `t` to drop a stale entry. */
-  async save(id: string, t: number, d?: number): Promise<void> {
+  /** Record a position; pass non-positive `t` to drop a stale entry.
+   *  Pass `{ silent: true }` for high-frequency ticks — the row is still
+   *  persisted locally, but no change event fires so cloud sync isn't
+   *  marked dirty (the minute-heartbeat / exit flush notifies instead). */
+  async save(id: string, t: number, d?: number, opts?: { silent?: boolean }): Promise<void> {
     if (!isSafeImportKey(id) || !Number.isFinite(t) || t < 0) return;
     if (t <= 0) {
       await videoProgress.clear(id);
@@ -429,7 +432,7 @@ export const videoProgress = {
     };
     setCached(VIDEO_PROGRESS_STORE, id, entry);
     await idbPut(VIDEO_PROGRESS_STORE, id, entry).catch(console.warn);
-    dispatchChange(VIDEO_PROGRESS_EVENT);
+    if (!opts?.silent) dispatchChange(VIDEO_PROGRESS_EVENT);
   },
 
   /** Drop the saved position (video finished or restarted). Writes a
