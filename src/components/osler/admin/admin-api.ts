@@ -51,6 +51,17 @@ export interface AdminCapabilities {
   viewStats: boolean;
   viewAudit: boolean;
   manageSessions: boolean;
+  /**
+   * Bulk storage operations: adopt-folder, backfill, copy-prefix, gc-orphans,
+   * discard-staged, manifest rebuilds. All of these write straight to the
+   * content R2 bucket and 403 for a `content_admin` on the route.
+   *
+   * Separate from `manageUsers` on purpose — every bulk-storage action in the
+   * studio used to be gated on `manageUsers` as a stand-in for "is admin",
+   * which reads as a coincidence and breaks silently if the set is ever split.
+   * Treated as absent (false) when talking to an older worker.
+   */
+  bulkStorage?: boolean;
 }
 
 export interface AdminIdentity {

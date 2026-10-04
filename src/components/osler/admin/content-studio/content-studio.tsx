@@ -123,6 +123,18 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
   // act on, so ownership is read from the identity, not from a prop.
   const identity = useAdminIdentity();
 
+  /**
+   * Bulk-storage permission, resolved ONCE and declared before every use.
+   *
+   * `bulkStorage` is a newer capability than this client, so an older worker
+   * omits it entirely. Reading it directly would silently remove every bulk
+   * button — adopt, GC, verify, copy — from a full admin the moment the client
+   * deployed ahead of the worker. Falling back to `manageUsers` reproduces
+   * exactly what those older workers granted (both are `isAdmin` today), so the
+   * rollout is invisible and the fallback lives in one place instead of ten.
+   */
+  const canBulkStorage = capabilities.bulkStorage ?? capabilities.manageUsers;
+
   // ── Tree state ────────────────────────────────────────────────────────
   const [unifiedObjects, setUnifiedObjects] = React.useState<ContentObject[]>([]);
   const [unifiedR2ByCat, setUnifiedR2ByCat] = React.useState<Record<string, R2Item[]>>({});
@@ -221,7 +233,7 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
       // Fetch loose R2 keys per category so folders created via `.keep`
       // markers and files outside the managed set still render. Follows the
       // cursor so categories with many keys don't silently truncate.
-      if (capabilities.manageUsers) {
+      if (canBulkStorage) {
         const activeCat = activeFolderRef.current.split("/")[0] || null;
         const ordered = [...CATEGORIES].sort((a, b) =>
           a.folder === activeCat ? -1 : b.folder === activeCat ? 1 : 0);
@@ -282,7 +294,7 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
       if (hydrationCompleted) setHydrated(true);
       if (!background) setUnifiedLoading(false);
     }
-  }, [capabilities.manageUsers, toast, t]);
+  }, [canBulkStorage, toast, t]);
 
   React.useEffect(() => {
     let cancelled = false;
@@ -462,7 +474,7 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
 
   // ── Actions hook (side effects) ───────────────────────────────────────
   const { actions, dialog, setDialog } = useContentActions({
-    capabilities,
+    capabilities: { ...capabilities, bulkStorage: canBulkStorage },
     onMutated: () => { setSelectedIds(new Set()); loadUnified(); },
     onPromoted: (id) => router.push(`/admin/content?id=${encodeURIComponent(id)}`),
     onConverted: (id) => router.push(`/admin/content?id=${encodeURIComponent(id)}`),
@@ -526,7 +538,7 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
     paths: Map<File, string>,
     targetPath?: string,
   ) {
-    if (!capabilities.manageUsers) return;
+    if (!canBulkStorage) return;
     haptic("light");
     const dest = (targetPath || activeFolder || "").trim();
     if (!dest || dest.split("/").includes("__drafts__")) {
@@ -651,7 +663,7 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
         // Ctrl+Shift+N -> New folder
         if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === "n" || e.key === "N")) {
           e.preventDefault();
-          if (capabilities.manageUsers) {
+          if (canBulkStorage) {
             actions.openNewFolderDialog(activeFolder.endsWith("/__drafts__") ? "" : activeFolder);
           }
           return;
@@ -660,7 +672,7 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
         // Ctrl+U -> Upload
         if ((e.ctrlKey || e.metaKey) && (e.key === "u" || e.key === "U")) {
           e.preventDefault();
-          if (capabilities.manageUsers) setUploadOpen(true);
+          if (canBulkStorage) setUploadOpen(true);
           return;
         }
 
@@ -689,7 +701,7 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [actions, activeFolder, selectedNodes, setViewMode, capabilities.manageUsers, studioBindings]);
+  }, [actions, activeFolder, selectedNodes, setViewMode, canBulkStorage, studioBindings]);
 
   // ── Context menu actions (wire the hook into the explorer's shape) ────
   // Irreversible bulk operations confirm first (see `bulkDanger` above).
@@ -871,14 +883,14 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
         onNewFolder={() => actions.openNewFolderDialog(activeFolder.endsWith("/__drafts__") ? "" : activeFolder)}
         onUpload={() => setUploadOpen(true)}
         onNewContent={() => setCreateOpen(true)}
-        onRegenerateManifests={actions.regenerateManifests}
+        onRegenerateManifests={canBulkStorage ? actions.regenerateManifests : undefined}
         regenerating={actions.regenerating}
-        onBackfill={requestBulkConfirm("backfill")}
+        onBackfill={canBulkStorage ? requestBulkConfirm("backfill") : undefined}
         backfilling={actions.backfilling}
-        onGcOrphans={requestBulkConfirm("gcOrphans")}
+        onGcOrphans={canBulkStorage ? requestBulkConfirm("gcOrphans") : undefined}
         gcRunning={actions.gcRunning}
-        onVerifyFolder={capabilities.manageUsers ? () => setVerifyOpen(true) : undefined}
-        onCopyFolder={capabilities.manageUsers ? () => setCopyOpen(true) : undefined}
+        onVerifyFolder={canBulkStorage ? () => setVerifyOpen(true) : undefined}
+        onCopyFolder={canBulkStorage ? () => setCopyOpen(true) : undefined}
         railOpen={railOpen}
         onToggleRail={() => {
           if (window.innerWidth < 768) {

@@ -66,7 +66,10 @@ export interface ExplorerToolbarProps {
   onNewFolder: () => void;
   onUpload: () => void;
   onNewContent: () => void;
-  onRegenerateManifests: () => void;
+  /** Optional so the bulk-storage items can be gated on their own capability
+   *  rather than riding on `canManage`: rebuild, backfill, GC, verify and copy
+   *  all write straight to the content R2 bucket. */
+  onRegenerateManifests?: () => void;
   regenerating?: boolean;
   onBackfill?: () => void;
   backfilling?: boolean;
@@ -309,14 +312,16 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
             <DropdownMenuItem onClick={onNewFile}>
               <FilePlus className="me-2 size-3.5" /> {t("admin.studio.newFile")}
             </DropdownMenuItem>
-            <DropdownMenuItem onClick={onRegenerateManifests} disabled={regenerating}>
-              {regenerating ? (
-                <Loader2 className="me-2 size-3.5 animate-spin" />
-              ) : (
-                <Sparkles className="me-2 size-3.5" />
-              )}
-              {t("admin.studio.regenerateManifests")}
-            </DropdownMenuItem>
+            {onRegenerateManifests && (
+              <DropdownMenuItem onClick={onRegenerateManifests} disabled={regenerating}>
+                {regenerating ? (
+                  <Loader2 className="me-2 size-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="me-2 size-3.5" />
+                )}
+                {t("admin.studio.regenerateManifests")}
+              </DropdownMenuItem>
+            )}
             {onBackfill && (
               <DropdownMenuItem onClick={onBackfill} disabled={backfilling}>
                 {backfilling ? (

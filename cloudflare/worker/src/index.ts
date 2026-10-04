@@ -5646,6 +5646,13 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       manageUsers: isAdmin(session), manageContent: isAdminOrContent(session),
       approveContent: isAdmin(session), publishDirect: isAdmin(session),
       viewStats: isAdmin(session), viewAudit: isAdmin(session), manageSessions: isAdmin(session),
+      // Bulk storage: adopt-folder, backfill, copy-prefix, gc-orphans,
+      // discard-staged, manifest rebuilds. Every one of these writes straight
+      // to the content R2 bucket and is gated behind isAdmin on the route, so
+      // the studio needs its own name for it — gating these on `manageUsers`
+      // was a proxy that read as a coincidence and would break silently if the
+      // capability set were ever split.
+      bulkStorage: isAdmin(session),
     }}, 200, origin, log);
   }
 

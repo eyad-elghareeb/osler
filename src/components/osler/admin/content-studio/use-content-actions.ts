@@ -258,7 +258,7 @@ export function useContentActions({
    * use `invalidateLocalCaches` instead.
    */
   const autoRebuildForCategory = React.useCallback((categoryOrKey: string) => {
-    if (!capabilities.manageUsers || !categoryOrKey) return;
+    if (!capabilities.bulkStorage || !categoryOrKey) return;
     const clean = categoryOrKey
       .replace(/^content-files\//, "")
       .replace(/^content-staging\//, "")
@@ -274,7 +274,7 @@ export function useContentActions({
         console.warn("manifest regen failed:", cat, err);
       });
     }
-  }, [capabilities.manageUsers, invalidateLocalCaches]);
+  }, [capabilities.bulkStorage, invalidateLocalCaches]);
 
   // ── Backfill ──────────────────────────────────────────────────────────
   /**
@@ -288,7 +288,7 @@ export function useContentActions({
    * 5xx mid-sweep resumes instead of failing the whole operation.
    */
   async function backfill(prefix?: string) {
-    if (!capabilities.manageUsers) return;
+    if (!capabilities.bulkStorage) return;
     setBackfilling(true);
     try {
       const scoped = !!prefix;
@@ -371,7 +371,7 @@ export function useContentActions({
 
   // ── Orphan GC ──────────────────────────────────────────────────────────
   async function gcOrphans() {
-    if (!capabilities.manageUsers) return;
+    if (!capabilities.bulkStorage) return;
     setGcRunning(true);
     try {
       const res = await adminApi.gcOrphans();
@@ -623,7 +623,7 @@ export function useContentActions({
   }
 
   async function confirmMove(destinationFolder: string, nodes: ContentTreeNode[]) {
-    if (!capabilities.manageUsers || nodes.length === 0) return;
+    if (!capabilities.bulkStorage || nodes.length === 0) return;
     const destClean = destinationFolder.replace(/^\/+/, "").replace(/\/+$/, "");
     let movedCount = 0;
     const failures: string[] = [];
@@ -959,7 +959,7 @@ export function useContentActions({
 
   // ── Promote (adopt) ───────────────────────────────────────────────────
   async function promote(node: ContentTreeNode) {
-    if (!capabilities.manageUsers) return;
+    if (!capabilities.publishDirect) return;
     if (!node.r2Key) {
       toast({ title: t("admin.studio.actionNeedsFile", { name: node.name }), variant: "destructive" });
       return;
@@ -986,7 +986,7 @@ export function useContentActions({
   // remainder — loop until complete so large staged folders don't publish
   // or discard partially.
   async function publishStaged(target: ContentTreeNode | ContentTreeNode[]) {
-    if (!capabilities.manageUsers) return;
+    if (!capabilities.publishDirect) return;
     // Accept a whole selection: the batch summary passes every staged node,
     // and the staged keys of each are collected together so one publish run
     // covers the lot. Collapsing to the first node meant a 5-folder selection
@@ -1104,7 +1104,7 @@ export function useContentActions({
     }
   }
   async function discardStaged(target: ContentTreeNode | ContentTreeNode[]) {
-    if (!capabilities.manageUsers) return;
+    if (!capabilities.bulkStorage) return;
     const nodes = Array.isArray(target) ? target : [target];
     const keys = nodes.flatMap(collectStagedKeys);
     // A confirmed dialog with no staged keys (selection changed between
@@ -1168,7 +1168,7 @@ export function useContentActions({
     // The one mutator in this file that lacked the capability check every
     // other one has. Both call sites gate on canManage today, so this is
     // defence in depth rather than a live hole.
-    if (!capabilities.manageUsers) return;
+    if (!capabilities.publishDirect) return;
     if (!node.cloudObject) return;
     try {
       // Preserve the object's existing student-facing location: without a
@@ -1186,7 +1186,7 @@ export function useContentActions({
     }
   }
   async function unpublish(node: ContentTreeNode) {
-    if (!capabilities.manageUsers) return;
+    if (!capabilities.publishDirect) return;
     if (!node.cloudObject) return;
     try {
       await adminApi.unpublish(node.cloudObject.id);
@@ -1201,7 +1201,7 @@ export function useContentActions({
 
   // ── Regenerate manifests ──────────────────────────────────────────────
   async function regenerateManifests() {
-    if (!capabilities.manageUsers) return;
+    if (!capabilities.bulkStorage) return;
     setRegenerating(true);
     try {
       const res = await adminApi.regenerateManifest("all");
