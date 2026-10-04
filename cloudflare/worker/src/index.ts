@@ -951,12 +951,17 @@ function clientIp(request: Request): string {
 
 /** Page size for the admin list endpoints (users, tickets, audit).
  *  Client-selectable via Admin Settings -> Behavior; clamped so a bad or
- *  hostile `limit` can't turn one request into a full-table scan. */
+ *  hostile `limit` can't turn one request into a full-table scan.
+ *
+ *  Delegates the parse/floor/cap to `clampInt` (r2-keys.ts), which is the one
+ *  clamp the worker uses. The one thing it keeps for itself: `0` and negatives
+ *  fall back to the default rather than clamping to a single row — for a page
+ *  size, asking for none is a mistake, not an intent. */
 const ADMIN_PAGE_LIMIT_MAX = 100;
 function clampPageSize(raw: string | null, fallback: number): number {
-  const n = Number(raw);
+  const n = Number(String(raw ?? "").trim());
   if (!Number.isFinite(n) || n < 1) return fallback;
-  return Math.min(ADMIN_PAGE_LIMIT_MAX, Math.floor(n));
+  return clampInt(n, fallback, ADMIN_PAGE_LIMIT_MAX);
 }
 
 function rateLimit(ip: string, bucket: string): boolean {
