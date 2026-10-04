@@ -102,6 +102,13 @@ ALLOWED_ORIGIN = "http://localhost:3000"
 TURNSTILE_ENABLED = "false"
 # The Worker callback base URL. Replace after first deployment.
 WORKER_URL = "http://localhost:8787"
+# Per-invocation subrequest budget for bulk admin work (adopt/backfill/copy/
+# publish/manifest rebuilds). Every bulk loop draws from ONE shared ledger
+# per invocation and stops while headroom is left, so the same code converges
+# slowly on Workers Free (~50 subrequests/invocation — leave this commented
+# out for the free-safe default of 40) and fast on paid plans (~1000).
+# Paid instances handling large libraries should set:
+# BULK_OP_BUDGET = "800"
 # Frontend origin used for password-reset / email-verify links and required
 # by the admin email test endpoint. Must match the Pages/custom-domain origin
 # above in practice. Uncomment and set for any instance that sends email:

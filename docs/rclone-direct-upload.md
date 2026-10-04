@@ -47,3 +47,26 @@ preflight), `backfill` (adopt only), `regenerate-manifest {prefix}`
 `regenerate_manifest_folder` (folder manifest only), `copy_prefix`
 (server-side copy with cursor resume). `content_admin` scope gets a hard
 refusal on all of them — mint an `admin` token from Settings → AI Agents.
+
+## 4. Running on Workers Free
+
+Every bulk loop draws from **one per-invocation ledger** (`opBudget` /
+`ledgerFrom` in `src/backfill-scope.ts`) and stops while headroom is left,
+so the same code converges on Free (≈50 subrequests per invocation) and fast
+on a paid plan (≈1000). The default budget is the free-safe **40**; a paid
+instance sets `BULK_OP_BUDGET = "800"` in `wrangler.toml [vars]`. No other
+tuning is needed — the loops, not the caller, size themselves.
+
+Three rules the loops depend on, all covered by tests:
+
+- **`listingPageCap`** — a keyspace walk may spend at most a quarter of the
+  remaining ledger. Without it a walk eats the whole budget, advances its
+  cursor past keys it never adopted, and the import **livelocks**: the next
+  run rescans from the top forever.
+- **Atomic pages** — `copy-prefix` shrinks its page size to fit the budget so
+  a resume cursor never skips an unprocessed key. `copied` is therefore
+  approximate; completion is the contract.
+- **Truncation is reported, never silent** — a stopped copy says
+  `assetsTruncated` / `complete:false`, so a half-copied pack can't
+  masquerade as a published one (the failure that used to surface as images
+  randomly 404ing for students).

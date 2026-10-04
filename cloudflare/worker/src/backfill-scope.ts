@@ -44,6 +44,61 @@ export function parseBackfillScope(raw: unknown): BackfillScope | null {
   return { scope: norm, cat: seg };
 }
 
+/** Escape `%`, `_` and `\` so a folder prefix with wildcard characters only
+ *  ever matches itself in a `LIKE … ESCAPE '\'` registry query. */
+export function escapeLike(value: string): string {
+  return String(value).replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_");
+}
+
+/**
+ * Per-invocation subrequest budget for bulk work.
+ *
+ * Workers Free allows ~50 subrequests per invocation (each R2/D1 call counts
+ * about one); paid plans allow ~1000. Every bounded loop in the bulk surface
+ * sizes itself from ONE ledger per invocation and stops while headroom is
+ * left, so the same code converges slowly on free and fast on paid instead
+ * of dying mid-loop on the cap. Set BULK_OP_BUDGET in wrangler `[vars]`
+ * (or dashboard) for paid instances; the default (40) is free-safe.
+ */
+export const FREE_SAFE_BUDGET = 40;
+
+export function opBudget(env: unknown): number {
+  const raw = (env as Record<string, unknown> | null | undefined)?.BULK_OP_BUDGET;
+  const n = typeof raw === "string" ? Number(raw) : typeof raw === "number" ? raw : NaN;
+  if (!Number.isFinite(n)) return FREE_SAFE_BUDGET;
+  return Math.min(2000, Math.max(20, Math.floor(n)));
+}
+
+/** Shared spend ledger: `used` counts logical R2/D1 ops, `cap` is the wall.
+ *  Loops check `used >= cap - reserve()` before spending, never after. */
+export interface OpLedger {
+  used: number;
+  cap: number;
+}
+
+export function opReserve(cap: number): number {
+  return Math.min(32, Math.max(8, Math.floor(cap / 8)));
+}
+
+export function ledgerFrom(env: unknown): OpLedger {
+  return { used: 0, cap: opBudget(env) };
+}
+
+/**
+ * How many list() pages a keyspace walk may spend from a ledger.
+ *
+ * Listing at the full budget livelocks a cursor-resumed import: the walk
+ * advances its cursor past keys it never had budget to adopt, the next run
+ * rescans from the top, and the import never converges. Capping the listing
+ * at a quarter of what is left guarantees each run can still do real work —
+ * and still advances the cursor, because keys seen in a page are processed
+ * (the registry skips already-adopted ones).
+ */
+export function listingPageCap(ledger: OpLedger, reserve: number): number {
+  const avail = ledger.cap - reserve - ledger.used;
+  return Math.max(1, Math.min(40, Math.floor(avail / 4)));
+}
+
 export interface CopyPrefix {
   /** Normalized source prefix, always ending in "/". */
   from: string;

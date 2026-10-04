@@ -15,7 +15,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { parseBackfillScope, parseCopyPrefix, BACKFILL_CATEGORIES } from "../backfill-scope";
+import { parseBackfillScope, parseCopyPrefix, opBudget, opReserve, ledgerFrom, listingPageCap, FREE_SAFE_BUDGET, BACKFILL_CATEGORIES } from "../backfill-scope";
 
 describe("parseBackfillScope", () => {
   it("returns null when no prefix is given (full-bucket run)", () => {
@@ -66,6 +66,55 @@ describe("parseBackfillScope", () => {
     expect([...BACKFILL_CATEGORIES].sort()).toEqual(
       ["flashcard", "library", "osce", "qbank", "videos"].sort(),
     );
+  });
+});
+
+describe("opBudget / ledgerFrom", () => {
+  it("defaults to the free-safe budget without configuration", () => {
+    expect(opBudget({})).toBe(FREE_SAFE_BUDGET);
+    expect(opBudget(null)).toBe(FREE_SAFE_BUDGET);
+    expect(opBudget(undefined)).toBe(FREE_SAFE_BUDGET);
+    expect(ledgerFrom({})).toEqual({ used: 0, cap: FREE_SAFE_BUDGET });
+  });
+
+  it("reads BULK_OP_BUDGET for paid instances, clamped to sanity", () => {
+    expect(opBudget({ BULK_OP_BUDGET: "800" })).toBe(800);
+    expect(opBudget({ BULK_OP_BUDGET: 800 })).toBe(800);
+    expect(opBudget({ BULK_OP_BUDGET: "nope" })).toBe(FREE_SAFE_BUDGET);
+    expect(opBudget({ BULK_OP_BUDGET: 5 })).toBe(20);
+    expect(opBudget({ BULK_OP_BUDGET: 99999 })).toBe(2000);
+  });
+
+  it("reserve scales with the cap but never starves small budgets", () => {
+    expect(opReserve(40)).toBe(8);
+    expect(opReserve(800)).toBe(32);
+    expect(opReserve(20)).toBe(8);
+    expect(opReserve(2000)).toBe(32);
+  });
+});
+
+describe("listingPageCap", () => {
+  /**
+   * THE livelock guard. A keyspace walk that may spend the whole ledger never
+   * reaches the work: it advances its cursor past keys it had no budget to
+   * adopt, the next run rescans from the top, and the import never converges.
+   * The cap leaves at least three quarters of what remains for real work.
+   */
+  it("always leaves most of the ledger for work", () => {
+    expect(listingPageCap({ used: 0, cap: 40 }, 8)).toBe(8);
+    expect(listingPageCap({ used: 0, cap: 800 }, 32)).toBe(40); // hard ceiling
+    expect(listingPageCap({ used: 30, cap: 40 }, 8)).toBe(1); // nearly spent
+  });
+
+  it("never returns zero (a walk of zero pages cannot advance anything)", () => {
+    expect(listingPageCap({ used: 100, cap: 40 }, 8)).toBe(1);
+    expect(listingPageCap({ used: 0, cap: 1 }, 0)).toBe(1);
+  });
+
+  it("scales the ceiling with the plan: free walks less than paid", () => {
+    const free = listingPageCap({ used: 0, cap: 40 }, 8);
+    const paid = listingPageCap({ used: 0, cap: 800 }, 32);
+    expect(free).toBeLessThan(paid);
   });
 });
 
