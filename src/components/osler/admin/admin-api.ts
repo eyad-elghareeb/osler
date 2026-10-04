@@ -636,7 +636,55 @@ export const adminApi = {
 
   /** Read-only preflight for the rclone-first workflow: confirms what an
    *  out-of-band upload landed before backfill. Admin only. */
-  verifyPrefix: (prefix: string) => req<{ ok: boolean; scope: string; category: string; keys: number; dataFiles: number; imageFiles: number; adopted: number; sample: string[] }>("/v1/admin/content/verify-prefix", "POST", { prefix }),
+  verifyPrefix: (prefix: string) => req<{ ok: boolean; scope: string; category: string; keys: number; dataFiles: number; imageFiles: number; adopted: number; truncated: boolean; sample: string[] }>("/v1/admin/content/verify-prefix", "POST", { prefix }),
+
+  /** One-shot rclone-first import: verify-list + adopt + folder manifest in a
+   *  single bounded run. Re-call until `complete`. Admin only. */
+  adoptFolder: (prefix: string, limit?: number) => req<{ ok: boolean; scope: string; category: string; verified: { keys: number; dataFiles: number; imageFiles: number; truncated: boolean }; backfilled: number; errors: string[]; manifest: unknown; complete: boolean; remaining: number }>("/v1/admin/content/adopt-folder", "POST", { prefix, limit }),
+
+  /** Auto-looping one-shot adopt: keeps calling adopt-folder until complete
+   *  (or maxRuns / cancel). The single-button path — verify, adopt and
+   *  manifest happen server-side per run, so one client call usually finishes
+   *  a folder. Admin only. */
+  adoptFolderAuto: async (
+    prefix: string,
+    opts?: { limit?: number; maxRuns?: number; onProgress?: (s: { runs: number; backfilled: number; complete: boolean }) => void; shouldCancel?: () => boolean },
+  ) => {
+    const maxRuns = Math.min(150, Math.max(1, opts?.maxRuns ?? 60));
+    let backfilled = 0;
+    let runs = 0;
+    let verified: { keys: number; dataFiles: number; imageFiles: number; truncated: boolean } | null = null;
+    for (; runs < maxRuns; runs++) {
+      if (opts?.shouldCancel?.()) break;
+      const r = await req<{ ok: boolean; backfilled: number; complete: boolean; verified: { keys: number; dataFiles: number; imageFiles: number; truncated: boolean } }>("/v1/admin/content/adopt-folder", "POST", { prefix, limit: opts?.limit ?? 20 });
+      backfilled += r.backfilled;
+      verified = r.verified;
+      opts?.onProgress?.({ runs: runs + 1, backfilled, complete: r.complete });
+      if (r.complete) return { ok: true, backfilled, runs: runs + 1, complete: true as const, verified };
+      await new Promise((res) => setTimeout(res, 300));
+    }
+    return { ok: true, backfilled, runs, complete: false as const, verified };
+  },
+
+  /** Server-side folder copy (`rclone copy` equivalent): duplicates every key
+   *  under one content-files/ folder to another without client bandwidth.
+   *  Copies are loose files — run backfill/adopt on the destination after.
+   *  Loops on the server cursor until complete. Admin only. */
+  copyR2Folder: async (from: string, to: string) => {
+    let copied = 0;
+    let runs = 0;
+    let cursor: string | undefined = undefined;
+    let manifestStale = false;
+    for (;;) {
+      const r = await req<{ ok: boolean; copied: number; complete: boolean; cursor?: string; manifestStale?: boolean }>("/v1/admin/content/copy-prefix", "POST", { from, to, limit: 15, cursor });
+      copied += r.copied;
+      runs += 1;
+      if (r.manifestStale) manifestStale = true;
+      if (r.complete || runs >= 150) return { ok: true, copied, runs, complete: r.complete, manifestStale };
+      cursor = r.cursor;
+      await new Promise((res) => setTimeout(res, 300));
+    }
+  },
 
   /** Sweep orphaned managed R2 objects (content/<type>/<uuid>/ keys with no
    *  content_objects row — debris from failed backfill runs). Bounded per
@@ -732,7 +780,8 @@ export const adminApi = {
   /** Auto-looping backfill for the rclone-first workflow: verify → backfill
    *  until complete (or maxRuns / cancel). Reports per-run progress via
    *  onProgress so the UI can render a real progress bar instead of a
-   *  toast-only fire-and-forget. Admin only. */
+   *  toast-only fire-and-forget. Transient 5xx/429/network failures retry
+   *  with backoff instead of failing the whole sweep. Admin only. */
   backfillFolderAuto: async (
     prefix: string,
     opts?: { limit?: number; maxRuns?: number; onProgress?: (s: { runs: number; backfilled: number; complete: boolean }) => void; shouldCancel?: () => boolean },
@@ -742,10 +791,25 @@ export const adminApi = {
     let runs = 0;
     for (; runs < maxRuns; runs++) {
       if (opts?.shouldCancel?.()) break;
-      const r = await adminApi.backfillContent({ prefix, limit: opts?.limit ?? 20 });
-      backfilled += r.backfilled;
-      opts?.onProgress?.({ runs: runs + 1, backfilled, complete: r.complete });
-      if (r.complete) return { ok: true, backfilled, runs: runs + 1, complete: true as const };
+      let lastErr: unknown = null;
+      let done = false;
+      for (let attempt = 1; attempt <= 3 && !done; attempt++) {
+        try {
+          const r = await adminApi.backfillContent({ prefix, limit: opts?.limit ?? 20 });
+          backfilled += r.backfilled;
+          opts?.onProgress?.({ runs: runs + 1, backfilled, complete: r.complete });
+          if (r.complete) return { ok: true, backfilled, runs: runs + 1, complete: true as const };
+          done = true;
+        } catch (err) {
+          lastErr = err;
+          const status = err instanceof AdminApiError ? err.status : 0;
+          const retryable = status === 0 || status === 429 || status >= 500;
+          if (!retryable || attempt === 3) throw err;
+          await new Promise((res) => setTimeout(res, 400 * attempt));
+        }
+      }
+      if (!done && lastErr) throw lastErr;
+      await new Promise((res) => setTimeout(res, 300));
     }
     return { ok: true, backfilled, runs, complete: false as const };
   },

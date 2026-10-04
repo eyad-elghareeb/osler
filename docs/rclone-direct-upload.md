@@ -1,51 +1,49 @@
-# rclone direct upload (large content) — first-class workflow
+# Bulk content workflow — worker-native file management
 
 Staged upload (`content-staging/` → publish) doubles R2 ops and dies on
-large trees under the free-plan subrequest cap. For anything large, upload
-straight into `content-files/` with rclone, then adopt + manifest from the
-admin panel (or MCP). All bulk steps are **admin only** — `content_admin`
-tokens are refused server-side.
+large trees under the subrequest cap. The worker now ships rclone-like
+server-side operations, so large folders move through **one-button flows**
+with no client bandwidth and no hand-looping. All bulk steps are
+**admin only** — `content_admin` tokens are refused server-side.
 
-## 1. Upload with rclone
+## 1. Getting bytes into R2
 
-R2 credentials: Cloudflare dashboard → R2 → `osler-content` → S3 API tokens.
-Configure an `osler` remote (`rclone config` → S3 → Cloudflare R2 endpoint),
-then:
+- **First ingest (external machine → R2):** plain `rclone copy` straight
+  into `content-files/` remains the fastest path:
+  `rclone copy ./my-pack osler:osler-content/content-files/qbank/my-pack`.
+  Destination MUST be under
+  `content-files/<qbank|flashcard|osce|library|videos>/…` — never
+  `content-staging/` (invisible until published) or `content-manifests/`
+  (owned by the manifest writer). Keep `images/` / `media/` beside the
+  data files.
+- **Reorganizing inside R2:** use server-side `copy-prefix`
+  (`POST /v1/admin/content/copy-prefix {from, to}`) — no download,
+  cursor-resumed, manifests for both categories regenerate on completion.
+  Copies are loose files: adopt the destination afterwards.
+- `isManagedOnly` instances refuse direct R2 writes — these flows need it OFF.
 
-```bash
-# Dry run first
-rclone copy ./my-pack osler:osler-content/content-files/qbank/my-pack --dry-run
-# Real upload (never delete remote extras with copy; use sync only deliberately)
-rclone copy ./my-pack osler:osler-content/content-files/qbank/my-pack --transfers 8 --checkers 8 --progress
-```
+## 2. One-shot folder adopt (replaces verify → backfill → manifest)
 
-Rules:
-- Destination MUST be under `content-files/<qbank|flashcard|osce|library|videos>/…`.
-- Never upload into `content-staging/` (invisible until published) or
-  `content-manifests/` (owned by the manifest writer).
-- Keep `images/` / `media/` beside the data files; the adopt/manifest steps
-  roll them up automatically.
-- `isManagedOnly` instances refuse direct R2 writes — this workflow needs it OFF.
+`POST /v1/admin/content/adopt-folder {prefix, limit:20}` does all three
+server-side per run — verify-list, adopt via the shared core (identical
+type inference, title override and sibling `images/` copy to the backfill
+path), then a **scoped subtree manifest rebuild** (nested subpacks
+included; other branches untouched). Re-call until `complete:true`:
 
-## 2. Verify → backfill → folder manifest
+Admin panel → Content Studio → folder “Backfill” (now one button), or MCP
+`adopt_folder`. The response carries `verified` counts, `backfilled`,
+`manifest` and `remaining` — an empty folder reports its listing instead
+of a hollow success.
 
-Admin panel → Content Studio → folder context menu (or prefix field):
-
-1. **Verify** `POST /v1/admin/content/verify-prefix {prefix}` — read-only
-   preflight: `{keys, dataFiles, imageFiles, adopted, sample}`. Zero
-   `dataFiles` = wrong prefix, don't backfill.
-2. **Backfill** `POST /v1/admin/content/backfill {prefix, limit:20}` —
-   auto-loops (up to 60 runs for a folder) until `complete:true`. Adopts raw
-   packs to managed `content_objects` with `status='published'`.
-3. **Folder manifest** `POST /v1/admin/content/regenerate-manifest {prefix}` —
-   incremental rebuild of just that subtree (never a full-category scan).
-4. Confirm the content version stamp moved (`get_content_version` / admin
-   dashboard) so student clients cache-bust.
+Legacy granular endpoints still exist: `verify-prefix` (read-only
+preflight), `backfill` (adopt only), `regenerate-manifest {prefix}`
+(folder manifest only).
 
 ## 3. MCP (agent) recipe — admin token only
 
-`verify_prefix` → `backfill_folder {prefix, limit:20, maxRuns:5}` (re-call
-until `complete:true`) → `regenerate_manifest_folder {prefix}` →
-`get_content_version`. `backfill_folder` auto-loops inside one call; large
-folders still need 2–3 calls. `content_admin` scope gets a hard refusal on
-all three — mint an `admin` token from Settings → AI Agents.
+`adopt_folder {prefix, limit:20}` until `complete:true`, then
+`get_content_version` to confirm the stamp moved. Supporting tools:
+`verify_prefix` (preflight), `backfill_folder` (adopt only, auto-loops),
+`regenerate_manifest_folder` (folder manifest only), `copy_prefix`
+(server-side copy with cursor resume). `content_admin` scope gets a hard
+refusal on all of them — mint an `admin` token from Settings → AI Agents.

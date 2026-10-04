@@ -8,6 +8,7 @@ import {
   BookmarkCheck,
   BookOpen,
   CheckCircle2,
+  ChevronDown,
   ClipboardCheck,
   Clock,
   Flag,
@@ -342,15 +343,13 @@ export function SessionStartDialog({
                       <span className="tabular-nums normal-case tracking-normal">
                         ({selectedChapters.length}/{chapters.length})
                       </span>
-                      <span
+                      <ChevronDown
                         className={cn(
-                          "text-muted-foreground text-xs transition-transform",
+                          "size-3.5 text-muted-foreground transition-transform",
                           chaptersOpen && "rotate-180",
                         )}
                         aria-hidden
-                      >
-                        ▾
-                      </span>
+                      />
                     </button>
                     <div className="flex gap-2 text-xs">
                       <button

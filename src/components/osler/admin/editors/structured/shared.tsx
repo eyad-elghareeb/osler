@@ -1516,26 +1516,29 @@ export function ChaptersEditor({ value, onChange, readOnly }: StructuredEditorPr
     }
     setClearArmed(false);
     haptic("warning");
-    const strip = (item: any) => {
-      if (item && typeof item === "object") {
-        delete item.chapter;
-        delete item.chapterId;
-      }
-      return item;
+    // Copy before stripping: questions/prompts/passages are live editor
+    // state and strip() deletes keys, so mutating the originals in place
+    // would corrupt the form before onChange replaces it.
+    const stripCopy = (item: any) => {
+      if (!item || typeof item !== "object") return item;
+      const next = { ...item };
+      delete next.chapter;
+      delete next.chapterId;
+      return next;
     };
     const next: any = { ...value, chapters: [] };
-    if (Array.isArray(next.questions)) next.questions = next.questions.map(strip);
-    if (Array.isArray(next.prompts)) next.prompts = next.prompts.map(strip);
+    if (Array.isArray(next.questions)) next.questions = next.questions.map(stripCopy);
+    if (Array.isArray(next.prompts)) next.prompts = next.prompts.map(stripCopy);
     if (Array.isArray(next.passages)) {
       next.passages = next.passages.map((p: any) => ({
-        ...strip({ ...p }),
-        questions: Array.isArray(p?.questions) ? p.questions.map(strip) : p?.questions,
+        ...stripCopy({ ...p }),
+        questions: Array.isArray(p?.questions) ? p.questions.map(stripCopy) : p?.questions,
       }));
     }
     if (Array.isArray(next.emqs)) {
       next.emqs = next.emqs.map((s: any) => ({
-        ...strip({ ...s }),
-        stems: Array.isArray(s?.stems) ? s.stems.map(strip) : s?.stems,
+        ...stripCopy({ ...s }),
+        stems: Array.isArray(s?.stems) ? s.stems.map(stripCopy) : s?.stems,
       }));
     }
     onChange(next);

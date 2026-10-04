@@ -296,33 +296,50 @@ export function useContentActions({
     setBackfilling(true);
     try {
       const scoped = !!prefix;
-      // rclone-first preflight: confirm the out-of-band upload landed before
-      // adopting anything. A zero-file verify is a path typo, not a backfill.
+      // One-shot server-side adopt: verify-list, adopt via the shared core
+      // and folder manifest rebuild happen per run on the worker, so one
+      // client call usually finishes a folder. Falls back to the legacy
+      // two-step path for whole-bucket runs (no prefix).
       if (scoped && prefix) {
-        try {
-          const v = await callWithRetry(() => adminApi.verifyPrefix(prefix));
-          if (v.dataFiles === 0) {
-            haptic("warning");
-            toast({
-              title: t("admin.toast.backfillEmpty"),
-              description: `${prefix} — ${t("admin.toast.backfillEmptyDesc", { keys: String(v.keys) })}`,
-              variant: "destructive",
-            });
-            return;
-          }
-        } catch {
-          // Verify is best-effort — a failure here must not block the adopt.
+        const res = await adminApi.adoptFolderAuto(prefix, { limit: 20, maxRuns: 60 });
+        // A zero-file verify is a path typo, not a backfill — the server
+        // reports its listing, so surface it instead of a hollow success.
+        if (res.verified && res.verified.dataFiles === 0) {
+          haptic("warning");
+          toast({
+            title: t("admin.toast.backfillEmpty"),
+            description: `${prefix} — ${t("admin.toast.backfillEmptyDesc", { keys: String(res.verified.keys) })}`,
+            variant: "destructive",
+          });
+          return;
         }
+        haptic(res.complete ? "success" : "warning");
+        toast({
+          title: res.complete
+            ? t("admin.toast.backfillSuccess")
+            : t("admin.toast.backfillTruncated"),
+          description:
+            `${prefix} — ` +
+            t("admin.toast.backfillSuccessDesc", {
+              backfilled: String(res.backfilled),
+              existing: String(0),
+            }) +
+            (res.complete ? "" : ` (${t("admin.toast.backfillRuns", { runs: String(res.runs) })})`),
+          variant: res.complete ? "default" : "destructive",
+        });
+        invalidateLocalCaches();
+        onMutated();
+        return;
       }
-      const res = await adminApi.backfillFolderAuto(prefix ?? "", {
+      // Legacy whole-bucket path (no prefix reaching here): the shared
+      // backfill endpoint loops until complete, then manifests rebuild.
+      const res = await adminApi.backfillFolderAuto("", {
         limit: 20,
-        maxRuns: scoped ? 60 : 150,
+        maxRuns: 150,
       });
-      // Folder-scoped manifest rebuild (never a full-category scan for a
-      // folder backfill). Whole-bucket runs keep the legacy full rebuild.
+      // Whole-bucket runs keep the legacy full rebuild.
       try {
-        if (scoped && prefix) await adminApi.regenerateManifest("", prefix);
-        else autoRebuildForCategory("all");
+        autoRebuildForCategory("all");
       } catch {
         // Manifest rebuild failure must not mask a successful adopt.
       }
@@ -332,7 +349,6 @@ export function useContentActions({
           ? t("admin.toast.backfillSuccess")
           : t("admin.toast.backfillTruncated"),
         description:
-          (scoped ? `${prefix} — ` : "") +
           t("admin.toast.backfillSuccessDesc", {
             backfilled: String(res.backfilled),
             existing: String(0),
