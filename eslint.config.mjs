@@ -47,7 +47,8 @@ const eslintConfig = [...nextCoreWebVitals, ...nextTypescript, {
     "no-useless-escape": "off",
   },
 }, {
-  ignores: ["node_modules/**", ".next/**", "out/**", "build/**", "next-env.d.ts", "examples/**", "skills", "workspace/**", "upload/**", "download/**", "mini-services/**", "scripts/**", ".zscripts/**", ".rebase-staging/**", "work/**", "tauri-admin/target/**", "tauri-admin/gen/**", "cloudflare/worker/dist/**", "public/sw.js", "public/sw.js.map"]
+  ignores: ["node_modules/**", ".next/**", "out/**", "build/**", "next-env.d.ts", "examples/**", "skills", "workspace/**", "upload/**", "download/**", "mini-services/**", "scripts/**", ".zscripts/**", ".rebase-staging/**", "work/**", "tauri-admin/target/**", "tauri-admin/gen/**", "cloudflare/worker/dist/**", "public/sw.js", "public/sw.js.map", // Miniflare's generated workerd bundle — gitignored, and its size blows the parser's stack. Needs the leading `**/` to reach the worker's copy, not just a root-level one.
+    "**/.wrangler/**"]
 }];
 
 export default eslintConfig;

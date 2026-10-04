@@ -31,7 +31,7 @@
     "audit:themes": "node scripts/audit-theme-injection.mjs",
     "audit:guard": "node scripts/audit-theme-guard.mjs",
     "audit:button-fills": "node scripts/audit-button-fills.mjs src",
-    "i18n:check": "node tauri-admin/scripts/check-i18n-parity.js",
+    "i18n:check": "node tauri-admin/scripts/check-i18n-parity.mjs",
     "audit:i18n": "node scripts/audit-i18n-parity.mjs",
     "audit:prefix": "node scripts/audit-prefix-parity.mjs",
     "generate-manifests": "node scripts/generate-content-manifests.js",

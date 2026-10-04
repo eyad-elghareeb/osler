@@ -1,7 +1,15 @@
 // Parity check: every key in the `en` table must exist in `ar`, and vice versa.
 // Run from tauri-admin/: node scripts/check-i18n-parity.js
-const fs = require("fs");
-const path = require("path");
+//
+// ESM rather than CommonJS: the repo's eslint config bans `require()`, and a
+// linted source file that fails `npm run lint` from the repo root gets the whole
+// lint gate ignored. `.mjs` makes the module type explicit rather than relying
+// on the absence of a "type" field.
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 const file = path.join(__dirname, "..", "frontend", "i18n.js");
 const src = fs.readFileSync(file, "utf8");
