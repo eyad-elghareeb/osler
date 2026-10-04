@@ -88,6 +88,35 @@ never alias and re-runs are idempotent.
 the destination after. Renames repoint D1; copies do not. Neither nests
 (a folder can never be copied/moved into itself).
 
+**From the Content Studio:** *More → Verify folder* and *More → Copy
+folder*, both admin-gated and prefilled from the folder on screen. Verify is
+read-only and reports keys / content files / media files / already-adopted plus
+a sample, which is the preflight worth doing first — on Free a single adopt call
+handles a handful of packs, so a wrong target otherwise surfaces runs later.
+Copy drives the server-side loop with progress and a working **Stop**; a stopped
+run reports how many keys landed. Both validate the prefix locally
+(`folder-prefix.ts`) for instant feedback; `npm run audit:prefix` keeps that
+mirror honest against the worker's parser.
+
+## 2b. Required migration
+
+`0014_content_published_key_unique.sql` adds a partial UNIQUE index on
+`published_r2_key`, so a code path that forgets the adopt registry guard fails
+at write time instead of silently shadowing a published pack. It **dedupes
+first** — creating the index over existing duplicates would abort mid-migration
+— keeping the row that owns the published copy, then the oldest, with `id` as a
+deterministic tie-break.
+
+```bash
+cd cloudflare/worker && npm run db:migrate      # or db:migrate:local
+```
+
+Losers' managed working copies (`content/<type>/<uuid>/…`) become unreferenced
+and are swept by `gc-orphans`. Nothing under `content-files/` is touched: that
+key is still served, from the survivor. Prove it before you apply it:
+`npm run test:migrations` in the repo root runs the real migration against real
+SQLite with seeded duplicates.
+
 ## 3. Failure recovery
 
 - Upload stalls mid-file → retry the same action; resume continues it.
@@ -139,3 +168,8 @@ the listing capped — narrow the prefix).
 - **`copied` is approximate; completion is the contract.** Copy pages are
   atomic so a resume cursor never skips a key, which means the per-run count
   can overshoot `maxKeys` by up to one page.
+- **The category list lives once.** `BACKFILL_CATEGORIES` is the source of
+  truth; `CATEGORY_TYPE_MAP` in `r2-keys.ts` is the table and is tied to it by
+  a compile-time assertion in both directions. `npm run audit:prefix` asserts
+  the client-side mirror in the admin dialogs still agrees. Adding a category to
+  one place and not another fails `tsc` or the audit, never a support ticket.
