@@ -1106,7 +1106,8 @@ function VideoPlayerView({
     if (legacyId) void videoWatch.unmark(legacyId);
   }, [video.id, legacyId]);
 
-  // ── Resume position (local-only videoProgress store) ──
+  // ── Resume position (synced videoProgress store — newest-updatedAt-wins
+  // across devices, so opening the same video elsewhere resumes here) ──
   // Offset to seek to on boot, or undefined for a fresh/finished video.
   // Memoized per video so mid-playback saves never re-trigger a seek.
   const resumeAt = React.useMemo(

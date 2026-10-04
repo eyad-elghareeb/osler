@@ -345,38 +345,65 @@ export const videoWatch = {
   },
 };
 
-/* ── Video resume positions (local-only, never synced) ─────────────── *
+/* ── Video resume positions (synced, newest-wins) ──────────────── *
  *  Stored in the `videoProgress` IndexedDB store as `{ key: videoId,
- *  value: { t: seconds, d?: durationSeconds, updatedAt } }`. Unlike
- *  `videoWatch` this state is device-local by design: it never enters
- *  SYNC_KINDS, export snapshots, backups, or import merges — only
- *  `resetAll` (full local wipe) clears it. Reads are synchronous off the
- *  hydrated memory cache; callers throttle writes (per-5s ticks + pause /
+ *  value: { t: seconds, d?: durationSeconds, updatedAt, deletedAt? } }`.
+ *  Finished videos leave a tombstone (`deletedAt`) instead of a deleted
+ *  row so the "no resume" state propagates: the cloud merge is per-key
+ *  newest-`updatedAt`-wins (see `videoProgress` in the worker's
+ *  TIMESTAMP_KIND), and a plain delete would be resurrected by the next
+ *  pull from a device that still holds the position. Readers (`get` /
+ *  `all`) filter tombstones out. Reads are synchronous off the hydrated
+ *  memory cache; callers throttle writes (per-5s ticks + pause /
  *  unmount flushes). */
 
-/** Resume position for one video, in seconds. */
+/** Resume position for one video, in seconds. A `deletedAt` set marks a
+ *  tombstone: the video was finished (or rewound to the start) and has
+ *  no resume position on any replica holding this record. */
 export interface VideoProgressEntry {
   /** Last watched position. */
   t: number;
   /** Media duration when recorded (absent for backends that hide it). */
   d?: number;
   updatedAt: number;
+  /** Tombstone — set when the position was cleared (finished / restarted). */
+  deletedAt?: number;
 }
 
 export const VIDEO_PROGRESS_EVENT = "osler-video-progress-changed";
 
 const VIDEO_PROGRESS_STORE = "videoProgress";
 
+function isLiveVideoProgress(e: VideoProgressEntry | null | undefined): boolean {
+  return !!e && e.deletedAt == null;
+}
+
 export const videoProgress = {
-  /** Last saved position for a video (null when never started or finished). */
+  /** Last saved position for a video (null when never started, finished,
+   *  or cleared — tombstones included). */
   get(id: string): VideoProgressEntry | null {
-    return getCached<VideoProgressEntry>(VIDEO_PROGRESS_STORE, id);
+    const e = getCached<VideoProgressEntry>(VIDEO_PROGRESS_STORE, id);
+    return isLiveVideoProgress(e) ? e : null;
   },
 
-  /** Every saved resume position (device-local). Powers the dashboard
-   *  continue card — finished videos clear their entry in the player, so
-   *  the remaining entries are all genuinely resumable. */
+  /** Every saved resume position. Powers the dashboard
+   *  continue card — finished videos leave tombstones (filtered here),
+   *  so the remaining entries are all genuinely resumable. */
   all(): Record<string, VideoProgressEntry> {
+    const out: Record<string, VideoProgressEntry> = {};
+    for (const [k, v] of memoryCache) {
+      if (!k.startsWith(`${VIDEO_PROGRESS_STORE}:`)) continue;
+      const e = v as VideoProgressEntry;
+      if (e && typeof e === "object" && typeof e.t === "number" && typeof e.updatedAt === "number" && e.deletedAt == null) {
+        out[k.replace(`${VIDEO_PROGRESS_STORE}:`, "")] = e;
+      }
+    }
+    return out;
+  },
+
+  /** Full raw state (live entries + tombstones) — for sync snapshots,
+   *  backups, and exports so clears propagate instead of resurrecting. */
+  state(): Record<string, VideoProgressEntry> {
     const out: Record<string, VideoProgressEntry> = {};
     for (const [k, v] of memoryCache) {
       if (!k.startsWith(`${VIDEO_PROGRESS_STORE}:`)) continue;
@@ -405,13 +432,44 @@ export const videoProgress = {
     dispatchChange(VIDEO_PROGRESS_EVENT);
   },
 
-  /** Drop the saved position (video finished or restarted). */
+  /** Drop the saved position (video finished or restarted). Writes a
+   *  tombstone instead of deleting so the clear wins on every replica
+   *  holding an older live position (newest-`updatedAt`-wins). */
   async clear(id: string): Promise<void> {
     if (!isSafeImportKey(id)) return;
-    if (!getCached<VideoProgressEntry>(VIDEO_PROGRESS_STORE, id)) return;
-    deleteCached(VIDEO_PROGRESS_STORE, id);
-    await idbDelete(VIDEO_PROGRESS_STORE, id).catch(console.warn);
+    const cur = getCached<VideoProgressEntry>(VIDEO_PROGRESS_STORE, id);
+    if (!cur) return;
+    if (cur.deletedAt != null) return;
+    const now = Date.now();
+    const tombstone: VideoProgressEntry = { t: 0, updatedAt: now, deletedAt: now };
+    setCached(VIDEO_PROGRESS_STORE, id, tombstone);
+    await idbPut(VIDEO_PROGRESS_STORE, id, tombstone).catch(console.warn);
     dispatchChange(VIDEO_PROGRESS_EVENT);
+  },
+
+  /** Newest-`updatedAt`-wins merge of a remote progress doc into the local
+   *  state (used by cloud pulls and P2P/file/QR imports). Tombstones are
+   *  carried like live entries so a finish on one device clears the
+   *  position everywhere; ties go to the incoming record so replicas
+   *  converge on the same value. */
+  async merge(state: Record<string, VideoProgressEntry>): Promise<boolean> {
+    const changed: Array<{ key: string; value: VideoProgressEntry }> = [];
+    for (const [id, inc] of Object.entries(state)) {
+      if (typeof id !== "string" || !isSafeImportKey(id) || !inc || typeof inc !== "object") continue;
+      if (typeof inc.t !== "number" || typeof inc.updatedAt !== "number") continue;
+      const cur = getCached<VideoProgressEntry>(VIDEO_PROGRESS_STORE, id);
+      if (!cur || (inc.updatedAt ?? 0) >= (cur.updatedAt ?? 0)) {
+        if (JSON.stringify(cur) !== JSON.stringify(inc)) {
+          changed.push({ key: id, value: inc });
+        }
+      }
+    }
+    if (changed.length) {
+      for (const e of changed) setCached(VIDEO_PROGRESS_STORE, e.key, e.value);
+      await idbPutBatch(VIDEO_PROGRESS_STORE, changed).catch(console.warn);
+      dispatchChange(VIDEO_PROGRESS_EVENT);
+    }
+    return changed.length > 0;
   },
 };
 
@@ -427,6 +485,7 @@ export const SYNC_KINDS = [
   "articleHighlights",
   "bookmarks",
   "videos",
+  "videoProgress",
   "achievements",
   "settings",
 ] as const;
@@ -568,16 +627,16 @@ function openDB(): Promise<IDBDatabase> {
         db.createObjectStore("videoWatch", { keyPath: "key" });
       }
       // v8: per-video resume positions — `{ key: videoId, value: { t, d?,
-      // updatedAt } }`. Deliberately LOCAL-ONLY: never added to SYNC_KINDS,
-      // export snapshots, or import merges, so watch positions stay on the
-      // device that recorded them.
+      // updatedAt, deletedAt? } }`. Synced as the `videoProgress` kind
+      // (per-video newest-`updatedAt`-wins; clears leave tombstones so a
+      // finish on one device clears the position everywhere).
       if (!db.objectStoreNames.contains("videoProgress")) {
         db.createObjectStore("videoProgress", { keyPath: "key" });
       }
       // v9: note folders — user-created nested folders organizing notes.
-      // Deliberately LOCAL-ONLY (same precedent as videoProgress): the
-      // worker's SYNC_KINDS mirror lives outside this repo, so a new cloud
-      // kind can't be added safely from here. Notes themselves still sync
+      // Deliberately LOCAL-ONLY: the worker's SYNC_KINDS mirror lives in
+      // cloudflare/worker/src/sync-docs.ts, so a new cloud kind needs a
+      // worker change in the same repo. Notes themselves still sync
       // (folderId rides inside each note record); file/QR/P2P backups carry
       // folders via `osler_note_folders` in importData/buildExportPayload.
       if (!db.objectStoreNames.contains("noteFolders")) {
@@ -1482,6 +1541,9 @@ export const storage = {
     if (shouldExport("videos")) {
       snapshot.videos = { records: readVideoWatchState() as unknown as Record<string, unknown> };
     }
+    if (shouldExport("videoProgress")) {
+      snapshot.videoProgress = { records: videoProgress.state() as unknown as Record<string, unknown> };
+    }
     if (shouldExport("achievements")) {
       snapshot.achievements = { records: achievements.getAll() as unknown as Record<string, unknown> };
     }
@@ -1568,6 +1630,13 @@ export const storage = {
     const videoRecords = snapshot.videos?.records;
     if (videoRecords && typeof videoRecords === "object") {
       await videoWatch.merge(videoRecords as Record<string, VideoWatchEntry>);
+    }
+
+    // videoProgress: per-video newest-updatedAt-wins (tombstones included,
+    // so a finish on one device clears the position everywhere).
+    const videoProgressRecords = snapshot.videoProgress?.records;
+    if (videoProgressRecords && typeof videoProgressRecords === "object") {
+      await videoProgress.merge(videoProgressRecords as Record<string, VideoProgressEntry>);
     }
 
     // achievements: union by id, newest unlockedAt wins.
@@ -1805,6 +1874,13 @@ export const storage = {
     if (videoWatchMap && typeof videoWatchMap === "object" && !Array.isArray(videoWatchMap)) {
       await videoWatch.merge(videoWatchMap as Record<string, VideoWatchEntry>);
     }
+
+    // 6b. Video resume positions (videoId → { t, d?, updatedAt, deletedAt? },
+    // newest-updatedAt-wins so a finish on one device clears it everywhere).
+    const videoProgressMap = data["osler_video_progress"];
+    if (videoProgressMap && typeof videoProgressMap === "object" && !Array.isArray(videoProgressMap)) {
+      await videoProgress.merge(videoProgressMap as Record<string, VideoProgressEntry>);
+    }
   },
 
   /**
@@ -1813,7 +1889,7 @@ export const storage = {
    * detection so the UI can decide whether to prompt the user.
    * (Bookmarks and video-watch state merge by grow-only union on both the
    * P2P and cloud paths, so they can never surprise-merge — they're excluded
-   * from the conflict heuristic.)
+   * from the conflict heuristic, as are video resume positions.)
    */
   getLocalDataSummary(): DataSummary {
     let qbank = 0;

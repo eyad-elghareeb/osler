@@ -219,9 +219,47 @@ describe("mergeKind — account-scoped notifications", () => {
   });
 });
 
+describe("mergeKind — videoProgress", () => {
+  it("keeps the newest position per video on updatedAt", () => {
+    const remote = { "vid-1": { t: 120, updatedAt: 100 } };
+    const local = { "vid-1": { t: 300, updatedAt: 200 } };
+    const r = mergeKind(remote, local, "videoProgress");
+    expect(r.records["vid-1"].t).toBe(300);
+    expect(r.changed).toBe(true);
+  });
+
+  it("ignores stale positions and reports no change on a no-op re-push", () => {
+    const remote = { "vid-1": { t: 300, updatedAt: 200 } };
+    const stale = mergeKind(remote, { "vid-1": { t: 120, updatedAt: 100 } }, "videoProgress");
+    expect(stale.records["vid-1"].t).toBe(300);
+    expect(stale.changed).toBe(false);
+  });
+
+  it("a finish tombstone (newer updatedAt) clears the position on every replica", () => {
+    const now = Date.now();
+    const live = { t: 300, d: 600, updatedAt: now - 60_000 };
+    const tombstone = { t: 0, updatedAt: now, deletedAt: now };
+    const pushed = mergeKind({ "vid-1": live }, { "vid-1": tombstone }, "videoProgress");
+    expect(pushed.records["vid-1"].deletedAt).toBe(now);
+    expect(pushed.changed).toBe(true);
+    // A stale device re-pushes its live copy — the tombstone wins.
+    const stale = mergeKind({ "vid-1": tombstone }, { "vid-1": live }, "videoProgress");
+    expect(stale.records["vid-1"].deletedAt).toBe(now);
+  });
+
+  it("a newer save after a finish revives the position", () => {
+    const now = Date.now();
+    const tombstone = { t: 0, updatedAt: now - 60_000, deletedAt: now - 60_000 };
+    const resumed = { t: 45, updatedAt: now };
+    const r = mergeKind({ "vid-1": tombstone }, { "vid-1": resumed }, "videoProgress");
+    expect(r.records["vid-1"].t).toBe(45);
+    expect(r.records["vid-1"].deletedAt).toBeUndefined();
+  });
+});
+
 describe("SYNC_KINDS", () => {
   it("covers every kind merged by the worker (session-bound data rides in `sessions`)", () => {
-    expect(SYNC_KINDS).toEqual(["qbank", "flashcards", "sessions", "notes", "articleHighlights", "bookmarks", "videos", "achievements", "settings"]);
+    expect(SYNC_KINDS).toEqual(["qbank", "flashcards", "sessions", "notes", "articleHighlights", "bookmarks", "videos", "videoProgress", "achievements", "settings"]);
   });
 });
 

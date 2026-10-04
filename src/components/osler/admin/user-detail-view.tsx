@@ -84,6 +84,7 @@ const KIND_META: Array<{
   { kind: "articleHighlights", icon: Highlighter, color: "primary" },
   { kind: "bookmarks", icon: Bookmark, color: "info" },
   { kind: "videos", icon: MonitorPlay, color: "success" },
+  { kind: "videoProgress", icon: Monitor, color: "info" },
   { kind: "achievements", icon: Trophy, color: "warning" },
   { kind: "settings", icon: Settings2, color: "primary" },
 ];

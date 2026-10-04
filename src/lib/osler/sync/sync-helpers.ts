@@ -1,4 +1,4 @@
-import { storage, videoWatch } from "@/lib/osler/storage";
+import { storage, videoProgress, videoWatch } from "@/lib/osler/storage";
 import type { SyncPayload } from "./sync-protocol";
 
 export async function buildExportPayload(): Promise<SyncPayload> {
@@ -53,6 +53,13 @@ export async function buildExportPayload(): Promise<SyncPayload> {
   const videoWatchState = videoWatch.state();
   if (Object.keys(videoWatchState).length > 0) {
     data["osler_video_watch"] = videoWatchState;
+  }
+
+  // Video resume positions (videoId → { t, d?, updatedAt, deletedAt? };
+  // newest-updatedAt-wins, tombstones included so finishes propagate)
+  const videoProgressState = videoProgress.state();
+  if (Object.keys(videoProgressState).length > 0) {
+    data["osler_video_progress"] = videoProgressState;
   }
 
   return {

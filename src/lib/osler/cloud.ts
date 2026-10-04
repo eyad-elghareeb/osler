@@ -1087,6 +1087,7 @@ const EVENT_TO_KIND: Record<string, SyncKind> = {
   "osler-article-highlights-changed": "articleHighlights",
   "osler-bookmarks-changed": "bookmarks",
   "osler-video-watch-changed": "videos",
+  "osler-video-progress-changed": "videoProgress",
   "osler-achievements-changed": "achievements",
   "osler-settings-changed": "settings",
   "osler-quiz-settings-changed": "settings",

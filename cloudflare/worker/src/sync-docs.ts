@@ -24,6 +24,7 @@ export const SYNC_KINDS = [
   "articleHighlights",
   "bookmarks",
   "videos",
+  "videoProgress",
   "achievements",
   "settings",
 ] as const;
@@ -55,6 +56,7 @@ const TIMESTAMP_KIND: Record<string, { field: string; fallback?: string }> = {
   flashcards: { field: "lastReviewed" },
   sessions: { field: "completedAt", fallback: "startedAt" },
   notes: { field: "updatedAt" },
+  videoProgress: { field: "updatedAt" },
   achievements: { field: "unlockedAt" },
 };
 
