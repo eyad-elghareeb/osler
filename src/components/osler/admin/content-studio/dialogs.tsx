@@ -68,7 +68,8 @@ import {
   uploadStagedFile,
   type DroppedFile,
 } from "@/components/osler/admin/content-dropzone";
-import { CATEGORIES, folderPathOf } from "./types";
+import { CATEGORIES, folderPathOf, isDraftsFolder } from "./types";
+import { parseContentPrefix } from "./folder-prefix";
 import type { DialogState } from "./use-content-actions";
 import type { ContentTreeNode } from "@/components/osler/admin/content-tree-pane";
 
@@ -161,6 +162,39 @@ export function DeleteConfirmDialog({
   const { t } = useI18n();
   const many = nodes.length > 1;
   const first = nodes[0];
+  const singleFolder = !many && first?.kind === "folder" && !isDraftsFolder(first);
+  // Blast radius for a folder delete. The client CANNOT know this: the explorer
+  // lists lazily, so `first.items` holds only what happens to be loaded, and
+  // the delete sweeps content-files/ AND content-staging/ recursively. Guessing
+  // from the tree would understate a 400-file folder as "3 items" — so ask the
+  // worker, which is the only thing that actually knows. One cheap read-only
+  // request, and it reuses the endpoint the Verify dialog already uses.
+  const [folderCount, setFolderCount] = React.useState<{ keys: number; truncated: boolean } | null>(null);
+  React.useEffect(() => {
+    if (!open || !singleFolder || !first) {
+      setFolderCount(null);
+      return;
+    }
+    let cancelled = false;
+    const parsed = parseContentPrefix(`content-files/${folderPathOf(first)}`);
+    if (!parsed.ok) {
+      setFolderCount(null);
+      return;
+    }
+    adminApi
+      .verifyPrefix(parsed.value.prefix)
+      .then((r) => {
+        if (!cancelled) setFolderCount({ keys: r.keys, truncated: r.truncated });
+      })
+      // A failed count must not block the delete — fall back to the previous
+      // wording, which names the path and warns there is no undo.
+      .catch(() => {
+        if (!cancelled) setFolderCount(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, singleFolder, first]);
   return (
     <AlertDialog
       open={open}
@@ -202,7 +236,29 @@ export function DeleteConfirmDialog({
                   </p>
                 </>
               ) : first?.kind === "folder" ? (
-                <p>{t("admin.content.confirmDeleteFolder", { key: folderPathOf(first) })}</p>
+                <div className="space-y-1.5">
+                  <p>{t("admin.content.confirmDeleteFolder", { key: folderPathOf(first) })}</p>
+                  {/* The count is the point of the dialog: "delete this folder"
+                      is unbounded to the reader, and the sweep is recursive
+                      across both keyspaces. Renders only once known — a
+                      spinner or a guess would be worse than the plain wording. */}
+                  {folderCount != null && (
+                    <p className={folderCount.keys > 0 ? "font-medium text-destructive tabular-nums" : "text-muted-foreground"}>
+                      {folderCount.keys === 0
+                        ? t("admin.studio.deleteFolderEmpty")
+                        : // A truncated listing is a LOWER BOUND, and understating
+                          // what a permanent delete will remove is exactly
+                          // backwards. Say "at least" rather than show a number
+                          // that reads as exact.
+                          t(
+                            folderCount.truncated
+                              ? "admin.studio.deleteFolderAffectsAtLeast"
+                              : "admin.studio.deleteFolderAffects",
+                            { n: String(folderCount.keys) },
+                          )}
+                    </p>
+                  )}
+                </div>
               ) : first?.managed ? (
                 // A managed draft has no R2 key, so the R2 template rendered
                 // "Delete  ? This cannot be undone." Name the object instead.
