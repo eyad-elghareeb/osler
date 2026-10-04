@@ -59,6 +59,7 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import {
   adminApi,
+  errText,
   type ContentType,
 } from "@/components/osler/admin/admin-api";
 import {
@@ -258,8 +259,8 @@ export function CreateContentDialog({
       });
       toast({ title: t("admin.content.saved") });
       onCreated(res.id);
-    } catch {
-      toast({ title: t("admin.toast.failedCreateContent"), variant: "destructive" });
+    } catch (err) {
+      toast({ title: t("admin.toast.failedCreateContent"), description: errText(err), variant: "destructive" });
     } finally {
       setBusy(false);
     }

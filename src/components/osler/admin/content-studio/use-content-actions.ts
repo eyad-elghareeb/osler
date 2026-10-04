@@ -23,6 +23,7 @@ import { haptic } from "@/lib/osler/native";
 import {
   adminApi,
   AdminApiError,
+  errText,
   type AdminCapabilities,
 } from "@/components/osler/admin/admin-api";
 import { r2KeyToWorkerUrl } from "@/components/osler/admin/editors/image-upload";
@@ -48,13 +49,8 @@ export function deriveTargetPath(node: ContentTreeNode): string | undefined {
   return withoutCat || undefined;
 }
 
-/** Readable text for a caught request error. AdminApiError already carries the
- *  server's bare message (status lives on `.status`), so this just guards
- *  against empty/unknown shapes. */
-function errText(err: unknown): string {
-  const raw = err instanceof Error ? err.message : String(err);
-  return raw.replace(/^AdminApiError:\s*/, "").trim() || "unknown error";
-}
+/** Readable text for a caught request error — shared from admin-api beside
+ *  AdminApiError, which defines the shape it reads. */
 
 /** Retry a bounded-run request up to 3 attempts with linear backoff. A single
  *  transient 5xx/timeout mid-folder must not abort a 20-run publish loop and

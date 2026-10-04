@@ -226,6 +226,25 @@ export class AdminApiError extends Error {
   }
 }
 
+/**
+ * Readable text for a caught request error, for a toast description or an
+ * `{ error }` placeholder.
+ *
+ * Lives here, beside the error class that defines its shape: `AdminApiError`
+ * already carries the worker's bare message (the status is on `.status`), so
+ * this only strips the name prefix and guards against empty/unknown values.
+ * Every admin failure path should pass the caught error through this — the
+ * worker returns the actionable reason ("Forbidden", "Content storage not
+ * configured", "DB write failed for content-files/qbank/x"), and a toast that
+ * says only "Save failed" throws it away.
+ *
+ * `npm run audit:admin-errors` fails if a destructive admin toast stops doing so.
+ */
+export function errText(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  return raw.replace(/^AdminApiError:\s*/, "").trim() || "unknown error";
+}
+
 // ── Large-file upload ─────────────────────────────────────────────────────────
 
 /** Part size for the multipart path. R2 requires every part except the last to

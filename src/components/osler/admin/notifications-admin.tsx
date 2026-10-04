@@ -16,7 +16,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
 import { randomId } from "@/lib/osler/random";
-import { adminApi, AdminApiError, type AdminUser } from "@/components/osler/admin/admin-api";
+import { adminApi, AdminApiError, errText, type AdminUser } from "@/components/osler/admin/admin-api";
 import {
   ANNOUNCEMENTS_R2_KEY,
   NOTIF_SETTINGS_R2_KEY,
@@ -171,9 +171,9 @@ export function NotificationsAdmin() {
       setBodyAr("");
       setTarget("");
       load();
-    } catch {
+    } catch (err) {
       haptic("error");
-      toast({ title: t("admin.notif.publishFailed"), variant: "destructive" });
+      toast({ title: t("admin.notif.publishFailed"), description: errText(err), variant: "destructive" });
     } finally {
       setPublishing(false);
     }
@@ -187,9 +187,9 @@ export function NotificationsAdmin() {
       haptic("success");
       toast({ title: t("admin.notif.deletedToast") });
       load();
-    } catch {
+    } catch (err) {
       haptic("error");
-      toast({ title: t("admin.notif.deleteFailed"), variant: "destructive" });
+      toast({ title: t("admin.notif.deleteFailed"), description: errText(err), variant: "destructive" });
     } finally {
       setDeletingId(null);
     }
@@ -206,9 +206,9 @@ export function NotificationsAdmin() {
       setAlertsEnabled(next);
       haptic("success");
       toast({ title: t("admin.notif.alertsSaved") });
-    } catch {
+    } catch (err) {
       haptic("error");
-      toast({ title: t("admin.notif.alertsSaveFailed"), variant: "destructive" });
+      toast({ title: t("admin.notif.alertsSaveFailed"), description: errText(err), variant: "destructive" });
     } finally {
       setSavingAlerts(false);
     }

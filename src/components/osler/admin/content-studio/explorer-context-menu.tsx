@@ -35,6 +35,7 @@ import {
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
+import { errText } from "@/components/osler/admin/admin-api";
 import {
   ContextMenuItem,
   ContextMenuSeparator,
@@ -58,11 +59,11 @@ export function ExplorerContextMenu({ node, canManage, actions }: ExplorerContex
     try {
       await navigator.clipboard.writeText(text);
       toast({ title: t(labelKey as any) });
-    } catch {
+    } catch (err) {
       // Denied (permissions, insecure context): the old code toasted success
       // before the write even completed, so a denial read as a success.
       haptic("error");
-      toast({ title: t("admin.studio.context.copyFailed"), variant: "destructive" });
+      toast({ title: t("admin.studio.context.copyFailed"), description: errText(err), variant: "destructive" });
     }
   }
 

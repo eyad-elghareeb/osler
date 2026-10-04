@@ -34,6 +34,7 @@
     "i18n:check": "node tauri-admin/scripts/check-i18n-parity.mjs",
     "audit:i18n": "node scripts/audit-i18n-parity.mjs",
     "audit:prefix": "node scripts/audit-prefix-parity.mjs",
+    "audit:admin-errors": "node scripts/audit-admin-error-surfacing.mjs",
     "generate-manifests": "node scripts/generate-content-manifests.js",
     "generate-social-images": "node scripts/generate-social-images.js",
     "db:push": "echo 'Osler does not use Prisma — skipping db:push'",
@@ -43,7 +44,7 @@
     "postinstall": "node scripts/fix-safari-lookbehind.mjs",
     "test:route-ready": "node scripts/check-route-ready.mjs",
     "test:migrations": "python scripts/test-publish-key-unique.py",
-    "prebuild": "npm run test:route-ready && npm run audit:i18n && npm run audit:prefix"
+    "prebuild": "npm run test:route-ready && npm run audit:i18n && npm run audit:prefix && npm run audit:admin-errors"
   },
   "dependencies": {
     "@milkdown/crepe": "^7.22.1",

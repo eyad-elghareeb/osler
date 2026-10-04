@@ -43,6 +43,7 @@ import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import {
   adminApi,
+  errText,
   type ContentObject,
   type AdminCapabilities,
 } from "@/components/osler/admin/admin-api";
@@ -536,8 +537,8 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
     let dropped: DroppedFile[];
     try {
       dropped = await filesToDropped(files, paths);
-    } catch {
-      toast({ title: t("admin.toast.failedReadFiles"), variant: "destructive" });
+    } catch (err) {
+      toast({ title: t("admin.toast.failedReadFiles"), description: errText(err), variant: "destructive" });
       return;
     }
     // Deduplicate by the exact staging key a re-drop would overwrite.

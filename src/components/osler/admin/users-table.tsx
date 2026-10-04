@@ -23,7 +23,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
-import { adminApi, type AdminUser, type AdminGuest, type AdminUsersFilter } from "@/components/osler/admin/admin-api";
+import { adminApi, errText, type AdminUser, type AdminGuest, type AdminUsersFilter } from "@/components/osler/admin/admin-api";
 import { Label } from "@/components/ui/label";
 import { EmptyState, SectionHeading } from "@/components/osler/ui-primitives";
 import { useAdminSettings } from "@/components/osler/admin/admin-settings-context";
@@ -208,8 +208,8 @@ export function UsersTable() {
       const updated = await adminApi.updateUser(user.id, { role });
       setUsers((prev) => prev.map((u) => u.id === updated.id ? updated : u));
       toast({ title: t("admin.users.changeRole"), description: `${user.displayName} → ${t(`admin.users.roles.${role}` as any)}` });
-    } catch {
-      toast({ title: t("admin.toast.failedUpdateRole"), variant: "destructive" });
+    } catch (err) {
+      toast({ title: t("admin.toast.failedUpdateRole"), description: errText(err), variant: "destructive" });
     } finally {
       setRoleTarget(null);
     }
@@ -223,8 +223,8 @@ export function UsersTable() {
       setUsers((prev) => prev.filter((u) => u.id !== deleteTarget.id));
       setTotal((n) => n - 1);
       toast({ title: t("admin.users.deleteUser") });
-    } catch {
-      toast({ title: t("admin.toast.failedDeleteUser"), variant: "destructive" });
+    } catch (err) {
+      toast({ title: t("admin.toast.failedDeleteUser"), description: errText(err), variant: "destructive" });
     } finally {
       setDeleteTarget(null);
     }
@@ -239,8 +239,8 @@ export function UsersTable() {
       toast({ title: t("admin.users.resetSuccess") });
       setResetTarget(null);
       setNewPassword("");
-    } catch {
-      toast({ title: t("admin.toast.failedResetPassword"), variant: "destructive" });
+    } catch (err) {
+      toast({ title: t("admin.toast.failedResetPassword"), description: errText(err), variant: "destructive" });
     } finally {
       setResetting(false);
     }

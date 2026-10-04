@@ -60,6 +60,7 @@ import { clearContentCache } from "@/lib/osler/content";
 import { invalidateContentVersion } from "@/lib/osler/content-version";
 import {
   adminApi,
+  errText,
   type ContentObject,
   type AdminCapabilities,
   type ContentType,
@@ -654,8 +655,7 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
         setDirty(false);
         setLastSavedAt(Date.now());
         toast({ title: t("admin.content.saved") });
-      } catch {
-        toast({ title: t("admin.toast.saveFailed"), variant: "destructive" });
+      } catch (err) {              toast({ title: t("admin.toast.saveFailed"), description: errText(err), variant: "destructive" });
       } finally {
         setSaving(false);
       }
@@ -680,8 +680,7 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
       setDirty(false);
       setLastSavedAt(Date.now());
       toast({ title: t("admin.content.saved") });
-    } catch {
-      toast({ title: t("admin.toast.saveFailed"), variant: "destructive" });
+    } catch (err) {          toast({ title: t("admin.toast.saveFailed"), description: errText(err), variant: "destructive" });
     } finally {
       savingRef.current = false;
       setSaving(false);
@@ -781,8 +780,7 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
       setDirty(false);
       setLastSavedAt(Date.now());
       toast({ title: t("admin.content.submitted") });
-    } catch {
-      toast({ title: t("admin.toast.submitFailed"), variant: "destructive" });
+    } catch (err) {          toast({ title: t("admin.toast.submitFailed"), description: errText(err), variant: "destructive" });
     }
   }
 
@@ -815,8 +813,7 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
           ? t("admin.content.syncedToStudent", { count: res.hybridKeys.length })
           : undefined,
       });
-    } catch {
-      toast({ title: t("admin.toast.publishFailed"), variant: "destructive" });
+    } catch (err) {          toast({ title: t("admin.toast.publishFailed"), description: errText(err), variant: "destructive" });
     }
   }
 
@@ -899,8 +896,7 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
       setValidationErrors(res.errors);
       if (res.errors.length === 0) toast({ title: t("admin.content.valid") });
       else toast({ title: t("admin.content.validationIssues", { n: String(res.errors.length) }), variant: "destructive" });
-    } catch {
-      toast({ title: t("admin.toast.saveFailed"), variant: "destructive" });
+    } catch (err) {          toast({ title: t("admin.toast.saveFailed"), description: errText(err), variant: "destructive" });
     } finally {
       setValidating(false);
     }
@@ -917,8 +913,7 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
       await adminApi.deleteContent(id);
       if (pubKey) autoRebuildForCategory(pubKey);
       router.push("/admin/content");
-    } catch {
-      toast({ title: t("admin.toast.deleteFailed"), variant: "destructive" });
+    } catch (err) {          toast({ title: t("admin.toast.deleteFailed"), description: errText(err), variant: "destructive" });
     }
   }
 

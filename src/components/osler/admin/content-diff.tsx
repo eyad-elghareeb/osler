@@ -13,7 +13,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { LoadingState } from "@/components/osler/ui-primitives";
 import { LoadFailedState } from "@/components/osler/admin/load-failed-state";
-import { adminApi, type ContentObject } from "@/components/osler/admin/admin-api";
+import { adminApi, errText, type ContentObject } from "@/components/osler/admin/admin-api";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 
@@ -73,8 +73,8 @@ export function ContentDiff({ id }: ContentDiffProps) {
       await adminApi.approveContent(id);
       toast({ title: t("admin.review.approve") });
       router.push("/admin/review");
-    } catch {
-      toast({ title: t("admin.toast.approveFailed"), variant: "destructive" });
+    } catch (err) {
+      toast({ title: t("admin.toast.approveFailed"), description: errText(err), variant: "destructive" });
     } finally {
       setBusy(false);
     }
@@ -87,8 +87,8 @@ export function ContentDiff({ id }: ContentDiffProps) {
       await adminApi.rejectContent(id, reason);
       toast({ title: t("admin.review.reject") });
       router.push("/admin/review");
-    } catch {
-      toast({ title: t("admin.toast.rejectFailed"), variant: "destructive" });
+    } catch (err) {
+      toast({ title: t("admin.toast.rejectFailed"), description: errText(err), variant: "destructive" });
     } finally {
       setBusy(false);
       setRejectOpen(false);

@@ -40,7 +40,7 @@ import type { StringKey } from "@/lib/osler/i18n";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
-import { adminApi, AdminApiError, type AdminSupportTicket, type TicketStatusFilter } from "@/components/osler/admin/admin-api";
+import { adminApi, AdminApiError, errText, type AdminSupportTicket, type TicketStatusFilter } from "@/components/osler/admin/admin-api";
 import { useAdminSettings } from "@/components/osler/admin/admin-settings-context";
 import { TICKET_CATEGORY_I18N, TICKET_STATUS_I18N } from "@/lib/osler/support";
 import { loadNodeByUid } from "@/lib/osler/content";
@@ -361,9 +361,9 @@ function TicketDetailDialog({ ticket, thread, onClose, onUpdated, onDeleted }: {
       haptic("success");
       toast({ title: t("admin.tickets.deletedToast") });
       onDeleted(ticket.id);
-    } catch {
+    } catch (err) {
       haptic("error");
-      toast({ title: t("admin.tickets.deleteFailed"), variant: "destructive" });
+      toast({ title: t("admin.tickets.deleteFailed"), description: errText(err), variant: "destructive" });
     } finally {
       setDeleting(false);
       setConfirmDelete(false);

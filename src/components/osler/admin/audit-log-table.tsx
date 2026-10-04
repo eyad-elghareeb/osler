@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
-import { adminApi, type AdminAuditEntry } from "@/components/osler/admin/admin-api";
+import { adminApi, errText, type AdminAuditEntry } from "@/components/osler/admin/admin-api";
 import { AdminTable } from "@/components/osler/admin/admin-table";
 import { useAdminSettings } from "@/components/osler/admin/admin-settings-context";
 import { useToast } from "@/hooks/use-toast";
@@ -140,8 +140,8 @@ export function AuditLogTable() {
       const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
       downloadBlob(blob, `osler-audit-${new Date().toISOString().slice(0, 10)}.csv`);
       toast({ title: t("admin.audit.exported", { n: String(rows.length) }) });
-    } catch {
-      toast({ title: t("admin.audit.exportFailed"), variant: "destructive" });
+    } catch (err) {
+      toast({ title: t("admin.audit.exportFailed"), description: errText(err), variant: "destructive" });
     } finally {
       setExporting(false);
     }

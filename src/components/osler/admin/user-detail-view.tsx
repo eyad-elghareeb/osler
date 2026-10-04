@@ -59,6 +59,7 @@ import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
 import {
   adminApi,
+  errText,
   type AdminUserDetail,
   type UserProgressSummary,
   type AdminSession,
@@ -132,8 +133,8 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
       await adminApi.setUserEmailVerified(user.id, next);
       setUser((prev) => (prev ? { ...prev, emailVerified: next } : prev));
       toast({ title: next ? t("admin.userDetail.field.emailVerifiedToast") : t("admin.userDetail.field.emailUnverifiedToast") });
-    } catch {
-      toast({ title: t("admin.userDetail.field.emailVerifyFailed"), variant: "destructive" });
+    } catch (err) {
+      toast({ title: t("admin.userDetail.field.emailVerifyFailed"), description: errText(err), variant: "destructive" });
     } finally {
       setVerifying(false);
     }
@@ -146,8 +147,8 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
       const updated = await adminApi.updateUser(user.id, { role });
       setUser((prev) => (prev ? { ...prev, role: updated.role } : prev));
       toast({ title: t("admin.users.changeRole"), description: `${updated.displayName} → ${t(`admin.users.roles.${role}` as any)}` });
-    } catch {
-      toast({ title: t("admin.toast.failedUpdateRole"), variant: "destructive" });
+    } catch (err) {
+      toast({ title: t("admin.toast.failedUpdateRole"), description: errText(err), variant: "destructive" });
     } finally {
       setRoleConfirm(null);
     }
@@ -162,8 +163,8 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
       toast({ title: t("admin.users.resetSuccess") });
       setResetOpen(false);
       setNewPassword("");
-    } catch {
-      toast({ title: t("admin.toast.failedResetPassword"), variant: "destructive" });
+    } catch (err) {
+      toast({ title: t("admin.toast.failedResetPassword"), description: errText(err), variant: "destructive" });
     } finally {
       setResetting(false);
     }
@@ -177,8 +178,8 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
       await adminApi.deleteUser(user.id);
       toast({ title: t("admin.users.deleteUser") });
       router.push("/admin/users");
-    } catch {
-      toast({ title: t("admin.toast.failedDeleteUser"), variant: "destructive" });
+    } catch (err) {
+      toast({ title: t("admin.toast.failedDeleteUser"), description: errText(err), variant: "destructive" });
       setDeleting(false);
     }
   }
@@ -241,8 +242,8 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
       setUser((prev) => (prev ? { ...prev, hasGeminiKey: false, geminiModel: null, geminiMaxWait: null } : prev));
       toast({ title: t("admin.userDetail.gemini.cleared") });
       setClearKeyOpen(false);
-    } catch {
-      toast({ title: t("admin.userDetail.gemini.clearFailed"), variant: "destructive" });
+    } catch (err) {
+      toast({ title: t("admin.userDetail.gemini.clearFailed"), description: errText(err), variant: "destructive" });
     } finally {
       setClearing(false);
     }
