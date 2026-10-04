@@ -743,7 +743,10 @@ export const adminApi = {
     prefix: string,
     opts?: { limit?: number; maxRuns?: number; onProgress?: (s: { runs: number; backfilled: number; complete: boolean }) => void; shouldCancel?: () => boolean },
   ) => {
-    const maxRuns = Math.min(150, Math.max(1, opts?.maxRuns ?? 60));
+    // The cap is a backstop against a server that never reports complete, not a
+    // budget: each run is one HTTP round trip, and a Workers Free instance
+    // needs far more passes than a paid one for the same folder.
+    const maxRuns = Math.min(500, Math.max(1, opts?.maxRuns ?? 200));
     let backfilled = 0;
     let runs = 0;
     let cursor: string | undefined = undefined;
@@ -778,15 +781,18 @@ export const adminApi = {
     let runs = 0;
     let cursor: string | undefined = undefined;
     let manifestStale = false;
-    for (;;) {
-      const r = await req<{ ok: boolean; copied: number; complete: boolean; cursor?: string; manifestStale?: boolean }>("/v1/admin/content/copy-prefix", "POST", { from, to, limit: 15, cursor });
+    // Backstop only — a free-plan run copies a few keys, a paid one 40.
+    for (let run = 0; run < 400; run++) {
+      const r = await req<{ ok: boolean; copied: number; complete: boolean; cursor?: string; manifestStale?: boolean }>("/v1/admin/content/copy-prefix", "POST", { from, to, limit: 40, cursor });
       copied += r.copied;
       runs += 1;
       if (r.manifestStale) manifestStale = true;
-      if (r.complete || runs >= 150) return { ok: true, copied, runs, complete: r.complete, manifestStale };
+      if (r.complete) return { ok: true, copied, runs, complete: true as const, manifestStale };
+      if (r.copied === 0 && run > 2) return { ok: true, copied, runs, complete: false as const, manifestStale };
       cursor = r.cursor;
       await new Promise((res) => setTimeout(res, 300));
     }
+    return { ok: true, copied, runs, complete: false as const, manifestStale };
   },
 
   /** Sweep orphaned managed R2 objects (content/<type>/<uuid>/ keys with no
@@ -799,7 +805,11 @@ export const adminApi = {
       const r = await req<{ ok: boolean; scanned: number; deleted: number; remaining: number; complete: boolean }>("/v1/admin/content/gc-orphans", "POST");
       deleted += r.deleted;
       runs += 1;
-      if (r.complete || runs >= 25) return { ok: true, deleted, runs, remaining: r.complete ? 0 : r.remaining };
+      // Already-deleted orphans vanish from the listing, so a run that
+      // deletes nothing while claiming work remains is stuck, not slow.
+      if (r.complete) return { ok: true, deleted, runs, remaining: 0 };
+      if (r.deleted === 0 && runs >= 3) return { ok: true, deleted, runs, remaining: r.remaining };
+      if (runs >= 200) return { ok: true, deleted, runs, remaining: r.remaining };
     }
   },
 
@@ -889,7 +899,9 @@ export const adminApi = {
     prefix: string,
     opts?: { limit?: number; maxRuns?: number; onProgress?: (s: { runs: number; backfilled: number; complete: boolean }) => void; shouldCancel?: () => boolean },
   ) => {
-    const maxRuns = Math.min(150, Math.max(1, opts?.maxRuns ?? 60));
+    // Same backstop-not-budget cap as adoptFolderAuto: a free-plan instance
+    // adopts a handful of packs per run where a paid plan adopts 40.
+    const maxRuns = Math.min(500, Math.max(1, opts?.maxRuns ?? 200));
     let backfilled = 0;
     let runs = 0;
     for (; runs < maxRuns; runs++) {

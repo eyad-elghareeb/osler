@@ -301,7 +301,11 @@ export function useContentActions({
       // client call usually finishes a folder. Falls back to the legacy
       // two-step path for whole-bucket runs (no prefix).
       if (scoped && prefix) {
-        const res = await adminApi.adoptFolderAuto(prefix, { limit: 20, maxRuns: 60 });
+        // 200 runs, not 60: a Workers Free instance spends ~40 subrequests per
+        // run, so it adopts a handful of packs where a paid plan adopts 40. A
+        // large folder needs more passes there, and the loop is cheap (300 ms
+        // spacing) next to having the operator click again.
+        const res = await adminApi.adoptFolderAuto(prefix, { limit: 20, maxRuns: 200 });
         // A zero-file verify is a path typo, not a backfill — the server
         // reports its listing, so surface it instead of a hollow success.
         if (res.verified && res.verified.dataFiles === 0) {
