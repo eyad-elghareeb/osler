@@ -548,16 +548,42 @@ export const adminApi = {
     const base = await getApiBase();
     const session = readCloudSession();
     const auth: Record<string, string> = session?.token ? { authorization: `Bearer ${session.token}` } : {};
+    // Floor: a malformed init (partBytes 0/negative from an old worker) must
+    // not produce partSize 0 — Math.ceil(size/0) is Infinity and the upload
+    // loop never terminates.
+    const sanePartSize = (n: unknown, fallback: number): number => {
+      const v = typeof n === "number" && Number.isFinite(n) ? Math.trunc(n) : fallback;
+      return Math.max(1024 * 1024, v);
+    };
     // Crash-resume ledger (localStorage, NOT the storage singleton: this is
     // ephemeral operational state — part etags for an in-flight upload — that
     // must survive the exact event (tab crash) the singleton's in-memory
     // cache does not. Entries carry the key+size they belong to, expire with
     // the server's 24h MPU sweep, and are deleted on complete/abort, so a
     // stale entry can only ever cause a cheap status probe, never a bad write.
+    // The ledger is keyed on key+size+lastModified: same key and same byte
+    // size but different bytes (edited file re-uploaded after a crash) must
+    // NOT resume parts staged from the old content — complete would assemble a
+    // corrupt file from mixed generations. File inputs carry lastModified; a
+    // bare Blob has none and keeps the old keying (documented limitation).
+    const fileMod = (file as File).lastModified ?? 0;
+    const resumeKey = `osler-mpu-resume:${key}:${file.size}:${fileMod}`;
+    // One-time migration: entries written before lastModified joined the key
+    // (`…:${key}:${size}`) are never read again. Remove them best-effort so a
+    // machine that crashed many uploads does not accumulate dead entries.
+    try {
+      const oldPrefix = `osler-mpu-resume:${key}:${file.size}:`;
+      const dead: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith("osler-mpu-resume:") && k !== resumeKey && (k === `osler-mpu-resume:${key}:${file.size}` || k.startsWith(oldPrefix))) dead.push(k);
+      }
+      for (const k of dead) localStorage.removeItem(k);
+    } catch {}
     const resumeStore = {
       load: (): { uploadId: string; partSize: number; etags: Record<string, string> } | null => {
         try {
-          const raw = localStorage.getItem(`osler-mpu-resume:${key}:${file.size}`);
+          const raw = localStorage.getItem(resumeKey);
           if (!raw) return null;
           const parsed = JSON.parse(raw);
           if (!parsed || typeof parsed.uploadId !== "string" || typeof parsed.partSize !== "number") return null;
@@ -568,12 +594,12 @@ export const adminApi = {
       },
       save: (s: { uploadId: string; partSize: number; etags: Record<string, string> }) => {
         try {
-          localStorage.setItem(`osler-mpu-resume:${key}:${file.size}`, JSON.stringify(s));
+          localStorage.setItem(resumeKey, JSON.stringify(s));
         } catch {}
       },
       clear: () => {
         try {
-          localStorage.removeItem(`osler-mpu-resume:${key}:${file.size}`);
+          localStorage.removeItem(resumeKey);
         } catch {}
       },
     };
@@ -619,14 +645,14 @@ export const adminApi = {
           "/v1/admin/content/upload-multipart", "POST", { key, size: file.size },
         );
         uploadId = init.uploadId;
-        partSize = Math.max(init.partBytes ?? MULTIPART_PART_BYTES, init.minPartBytes ?? 0);
+        partSize = sanePartSize(Math.max(init.partBytes ?? MULTIPART_PART_BYTES, init.minPartBytes ?? 0), MULTIPART_PART_BYTES);
       }
     } else {
       const init = await req<{ uploadId: string; partBytes?: number; minPartBytes?: number }>(
         "/v1/admin/content/upload-multipart", "POST", { key, size: file.size },
       );
       uploadId = init.uploadId;
-      partSize = Math.max(init.partBytes ?? MULTIPART_PART_BYTES, init.minPartBytes ?? 0);
+      partSize = sanePartSize(Math.max(init.partBytes ?? MULTIPART_PART_BYTES, init.minPartBytes ?? 0), MULTIPART_PART_BYTES);
     }
     const etags: Record<string, string> = {};
     for (const p of parts) etags[String(p.partNumber)] = p.etag;
