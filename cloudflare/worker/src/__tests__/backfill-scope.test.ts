@@ -15,7 +15,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { parseBackfillScope, parseCopyPrefix, opBudget, opReserve, ledgerFrom, listingPageCap, isBackfillCategory, FREE_SAFE_BUDGET, BACKFILL_CATEGORIES } from "../backfill-scope";
+import { parseBackfillScope, parseCopyPrefix, opBudget, opReserve, ledgerFrom, listingPageCap, copyPageSize, COPY_PAGE_MIN_COST, isBackfillCategory, FREE_SAFE_BUDGET, BACKFILL_CATEGORIES } from "../backfill-scope";
 
 describe("isBackfillCategory", () => {
   // This is the single membership test behind nine route and MCP checks, which
@@ -130,6 +130,60 @@ describe("opBudget / ledgerFrom", () => {
     expect(opReserve(800)).toBe(32);
     expect(opReserve(20)).toBe(8);
     expect(opReserve(2000)).toBe(32);
+  });
+});
+
+describe("copyPageSize never overspends the ledger", () => {
+  /** A page costs one list() plus a get and a put per key. */
+  const pageCost = (size: number) => 1 + 2 * size;
+
+  it("keeps 1 + 2*pageSize within the budget for every starting point", () => {
+    for (const cap of [20, 40, 64, 200, 800, 2000]) {
+      const reserve = opReserve(cap);
+      for (let used = 0; used < cap - reserve; used++) {
+        const size = copyPageSize({ used, cap }, reserve);
+        if (size === 0) continue;
+        expect(pageCost(size)).toBeLessThanOrEqual(cap - reserve - used);
+      }
+    }
+  });
+
+  it("returns 0 rather than forcing a page it cannot afford", () => {
+    // 1-2 available is below the cost of a minimal page.
+    for (const avail of [0, 1, 2, COPY_PAGE_MIN_COST - 1]) {
+      expect(copyPageSize({ used: 40 - 8 - avail, cap: 40 }, 8)).toBe(0);
+    }
+    expect(copyPageSize({ used: 40 - 8 - COPY_PAGE_MIN_COST, cap: 40 }, 8)).toBe(1);
+  });
+
+  it("leaves headroom rather than consuming all of it", () => {
+    // The free-safe default is the case that regressed: 32 available, and the
+    // old floor(avail/2) took 16 keys, costing 33 — one over budget on the very
+    // first page of every run.
+    const size = copyPageSize({ used: 0, cap: FREE_SAFE_BUDGET }, 8);
+    expect(pageCost(size)).toBeLessThanOrEqual(32);
+  });
+
+  it("converges when the listing is always full", () => {
+    // Simulate the copy loop: every page is full, so the ledger must be drawn
+    // down and the loop must end without exceeding cap - reserve.
+    for (const cap of [FREE_SAFE_BUDGET, 800]) {
+      const reserve = opReserve(cap);
+      const ledger = { used: 0, cap };
+      let pages = 0;
+      for (;;) {
+        const size = copyPageSize(ledger, reserve);
+        if (size === 0 || pages >= 50) break;
+        ledger.used += pageCost(size);
+        pages++;
+      }
+      expect(ledger.used).toBeLessThanOrEqual(cap - reserve);
+      expect(pages).toBeGreaterThan(0);
+    }
+  });
+
+  it("honours a caller page ceiling", () => {
+    expect(copyPageSize({ used: 0, cap: 800 }, 32, 5)).toBe(5);
   });
 });
 

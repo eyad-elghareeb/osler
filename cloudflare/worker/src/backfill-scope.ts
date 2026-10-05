@@ -110,6 +110,31 @@ export function listingPageCap(ledger: OpLedger, reserve: number): number {
   return Math.max(1, Math.min(40, Math.floor(avail / 4)));
 }
 
+/**
+ * Minimum viable `copy-prefix` page: one `list()` plus one key's `get` + `put`.
+ */
+export const COPY_PAGE_MIN_COST = 3;
+
+/**
+ * How many keys a single `copy-prefix` listing page may take.
+ *
+ * A page costs ONE subrequest to list plus TWO per key (get + put), so the page
+ * must satisfy `1 + 2 * pageSize <= available`. Dividing the availability by 2
+ * alone overspends by the listing call itself: on the free-safe default budget
+ * (cap 40, reserve 8 → 32 available) the first page took 16 keys and spent 33,
+ * one over budget. `max(1, …)` made the tail worse — with 1–2 available it
+ * forced a 3-cost page, overspending by up to 2.
+ *
+ * Returns 0 when not even one key fits, so the caller stops cleanly instead of
+ * committing to a page it cannot afford. The invariant callers rely on: after
+ * this call, `1 + 2 * pageSize` never exceeds `cap - reserve - used`.
+ */
+export function copyPageSize(ledger: OpLedger, reserve: number, maxPage: number = 50): number {
+  const avail = ledger.cap - reserve - ledger.used;
+  if (avail < COPY_PAGE_MIN_COST) return 0;
+  return Math.min(maxPage, Math.max(1, Math.floor((avail - 1) / 2)));
+}
+
 export interface CopyPrefix {
   /** Normalized source prefix, always ending in "/". */
   from: string;

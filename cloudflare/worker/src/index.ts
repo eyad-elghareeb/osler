@@ -51,7 +51,7 @@ import { buildAdminUsersListQuery } from "./admin-users";
 import { supportThreadsWithMessages } from "./support-threads";
 import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-head";
 import { aggregateClsRoutes, aggregateMetrics, aggregateShiftSources, type VitalRow } from "./web-vitals";
-import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, isBackfillCategory, BACKFILL_CATEGORIES, type OpLedger } from "./backfill-scope";
+import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, copyPageSize, isBackfillCategory, BACKFILL_CATEGORIES, type OpLedger } from "./backfill-scope";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT, metadataForDataFile, mergeFileMetas, type FileMeta } from "./backfill-adopt";
 import { CATEGORY_TO_DEFAULT_TYPE, CATEGORY_TYPE_MAP, clampInt, guessImageContentType, isArticleMetaFileName } from "./r2-keys";
 import {
@@ -7186,8 +7186,10 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       // over) — completion, not the count, is the contract.
       for (let page = 0; page < 50; page++) {
         if (copied >= maxKeys) break;
-        if (cpLedger.used >= cpLedger.cap - cpReserve) break;
-        const pageLimit = Math.min(50, Math.max(1, Math.floor((cpLedger.cap - cpReserve - cpLedger.used) / 2)));
+        // 0 means the ledger cannot afford a minimal page — stop rather than
+        // `max(1, …)` forcing one that overspends (see copyPageSize).
+        const pageLimit = copyPageSize(cpLedger, cpReserve);
+        if (pageLimit <= 0) break;
         cpLedger.used += 1;
         const listed: any = await env.CONTENT.list({ prefix: parsed.from, limit: pageLimit, cursor });
         if (!listed) { complete = true; break; }

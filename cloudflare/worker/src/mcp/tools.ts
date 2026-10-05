@@ -12,7 +12,7 @@ import { decodePdfInput, extractPdfPages } from "./pdf-text";
 import { parseMcqText, parseWrittenText } from "./pdf-structure";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT } from "../backfill-adopt";
 import { clampInt } from "../r2-keys";
-import { escapeLike, ledgerFrom, listingPageCap, opReserve, isBackfillCategory, BACKFILL_CATEGORIES, type OpLedger } from "../backfill-scope";
+import { escapeLike, ledgerFrom, listingPageCap, copyPageSize, opReserve, isBackfillCategory, BACKFILL_CATEGORIES, type OpLedger } from "../backfill-scope";
 
 export interface McpLog {
   info(msg: string, extra?: Record<string, unknown>): void;
@@ -1797,8 +1797,11 @@ export const TOOLS: ToolDef[] = [
       // it hasn't processed. maxKeys is approximate (up to one page over).
       for (let page = 0; page < 50; page++) {
         if (copied >= maxKeys) break;
-        if (ctx.ledger.used >= ctx.ledger.cap - reserve) break;
-        const pageLimit = Math.min(50, Math.max(1, Math.floor((ctx.ledger.cap - reserve - ctx.ledger.used) / 2)));
+        // 0 means the ledger cannot afford a minimal page — stop rather than
+        // `max(1, …)` forcing one that overspends (see copyPageSize).
+        const pageLimit = copyPageSize(ctx.ledger, reserve);
+        if (pageLimit <= 0) break;
+        ctx.ledger.used += 1;
         const listed: any = await bucket.list({ prefix: from, limit: pageLimit, cursor });
         const objs: any[] = listed?.objects || [];
         if (!objs.length && !listed?.truncated) { complete = true; break; }
