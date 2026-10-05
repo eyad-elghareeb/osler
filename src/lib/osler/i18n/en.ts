@@ -568,6 +568,8 @@ export const en = {
     "qbank.settings.autoSubmit.desc": "When on, selecting a choice instantly submits and reveals the explanation — no need to click Submit. Works only in tutor mode.",
     "qbank.settings.autoAdvance": "Auto-advance to next question",
     "qbank.settings.autoAdvance.desc": "After answering in tutor mode, jump to the next question automatically after a short pause.",
+    "qbank.settings.allowRetry": "Allow retrying a question",
+    "qbank.settings.allowRetry.desc": "Show a retry button after answering in tutor mode. Off keeps the test forward-only.",
     "qbank.settings.confirmFinish": "Confirm before ending the test",
     "qbank.settings.confirmFinish.desc": "Show a confirmation step when you tap End Test on the last question, so a stray tap can't finish the session.",
     "qbank.settings.timerWarn": "Low-time warning",

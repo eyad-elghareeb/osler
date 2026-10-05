@@ -60,14 +60,14 @@ import { formatTime, sessionDurationSec } from "@/lib/osler/format";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Sheet, SheetContent } from "@/components/ui/sheet";
+import { Sheet } from "@/components/ui/sheet";
 import {
   EmptyState,
   LoadingState,
   PageHeader,
   PackSheetHeader,
   SectionHeading,
-  SwipeableSideSheet,
+  SwipeableSideSheetContent,
 } from "./ui-primitives";
 import { cn } from "@/lib/utils";
 
@@ -757,12 +757,13 @@ function SessionsSheet({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent
+      <SwipeableSideSheetContent
         side="right"
+        onClose={() => onOpenChange(false)}
+        rtl={rtl}
         dir={rtl ? "rtl" : "ltr"}
         className="w-full gap-0 bg-background p-0 sm:max-w-xl"
       >
-        <SwipeableSideSheet onClose={() => onOpenChange(false)} rtl={rtl} className="gap-0">
         <PackSheetHeader
           title={t("qbank.history.sessionsForPack", { title: shownPack.title })}
           meta={
@@ -807,8 +808,7 @@ function SessionsSheet({
             )}
           </div>
         </ScrollArea>
-        </SwipeableSideSheet>
-      </SheetContent>
+      </SwipeableSideSheetContent>
     </Sheet>
   );
 }

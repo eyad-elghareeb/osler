@@ -273,6 +273,17 @@ export function QuizSettingsPanel({
             </Field>
 
             <Field
+              label={t("qbank.settings.allowRetry")}
+              description={t("qbank.settings.allowRetry.desc")}
+              row
+            >
+              <Switch
+                checked={settings.allowRetry ?? false}
+                onCheckedChange={(v) => update({ allowRetry: v })}
+              />
+            </Field>
+
+            <Field
               label={t("qbank.settings.confirmFinish")}
               description={t("qbank.settings.confirmFinish.desc")}
               row

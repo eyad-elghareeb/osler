@@ -13,9 +13,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Sheet, SheetContent } from "@/components/ui/sheet";
+import { Sheet } from "@/components/ui/sheet";
 import { useI18n } from "./i18n-provider";
-import { EmptyState, PackSheetHeader, PackSheetFooter, SwipeableSideSheet } from "./ui-primitives";
+import { EmptyState, PackSheetHeader, PackSheetFooter, SwipeableSideSheetContent } from "./ui-primitives";
 import { disclosureVariants } from "@/lib/osler/motion";
 import { formatMs } from "@/lib/osler/format";
 import { choiceLetter } from "@/components/osler/qbank/shared";
@@ -218,12 +218,13 @@ export function TrackerPreviewSheet({
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
-      <SheetContent
+      <SwipeableSideSheetContent
         side="right"
+        onClose={() => onOpenChange(false)}
+        rtl={rtl}
         dir={rtl ? "rtl" : "ltr"}
         className="w-full gap-0 bg-background p-0 sm:max-w-xl"
       >
-        <SwipeableSideSheet onClose={() => onOpenChange(false)} rtl={rtl} className="gap-0">
           <PackSheetHeader
             title={shownPack.title}
             meta={
@@ -288,8 +289,7 @@ export function TrackerPreviewSheet({
               </Button>
             </div>
           </PackSheetFooter>
-        </SwipeableSideSheet>
-      </SheetContent>
+      </SwipeableSideSheetContent>
     </Sheet>
   );
 }

@@ -2996,6 +2996,7 @@ export interface QuizSettings {
   textAffectsChoices: boolean;
   autoSubmit: boolean;       // tutor mode: auto-reveal on choice select
   autoAdvance: boolean;      // tutor mode: jump to next question after answering
+  allowRetry: boolean;       // tutor mode: show the retry-question button after answering (off: forces forward-only discipline)
   confirmFinish: boolean;    // confirm before ending the test
   timerWarnSec: number;      // timed-mode danger threshold in seconds
   explanationMode: ExplanationMode;
@@ -3010,6 +3011,7 @@ export const DEFAULT_QUIZ_SETTINGS: QuizSettings = {
   textAffectsChoices: true,
   autoSubmit: true,
   autoAdvance: false,
+  allowRetry: false,
   confirmFinish: true,
   timerWarnSec: 300,
   explanationMode: "split",

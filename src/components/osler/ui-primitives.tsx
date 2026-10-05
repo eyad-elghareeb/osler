@@ -1966,45 +1966,81 @@ export function SwipeableSheetContent({ onClose, className, children, ...props }
   );
 }
 
-/* ─── SwipeableSideSheet ──────────────────────────────────────────────
- * Wraps the content of a side sheet (right or left) so the user can
- * swipe horizontally to dismiss it — the same gesture iOS Settings uses.
+/* ─── SwipeableSideSheetContent ───────────────────────────────────────
+ * Whole-shell side sheet (left/right) with the AI-assistant swipe: the
+ * ENTIRE panel — border, shadow, close button and content — follows the
+ * finger. Replaces a wrapper that dragged only the inner content out of a
+ * parked shell, which read as broken (the shell, its shadow and its close
+ * button stayed put while the body slid away).
  *
- * Unlike SwipeableSheetContent (which drags the sheet shell itself), the
- * horizontal case keeps the gesture on a wrapper that goes *inside* the
- * SheetContent and drags the inner content. When the drag commits, it
- * calls `onClose` which triggers the Radix exit animation.
+ * Mirrors the side recipes in @/components/ui/sheet — keep in sync. Two
+ * deliberate deviations, same as SwipeableSheetContent: `transition` is
+ * dropped (Tailwind's transition-property includes `transform`, which
+ * would lag framer's per-frame drag updates behind the finger) and
+ * `fill-mode-both` is scoped to the closed state (a forwards-filling
+ * ENTER animation keeps claiming `transform` while open and would mask
+ * the drag offset).
  *
- * Usage:
- *   <SheetContent side="right" ...>
- *     <SwipeableSideSheet onClose={() => setOpen(false)} rtl={rtl}>
- *       ...sheet body...
- *     </SwipeableSideSheet>
- *   </SheetContent>
+ * Usage instead of <SheetContent side="right">:
+ *   <SwipeableSideSheetContent side="right" onClose={() => setOpen(false)} rtl={rtl}>
+ *     ...sheet body...
+ *   </SwipeableSideSheetContent>
+ * (Render inside <Sheet open onOpenChange> like any sheet content.)
  */
 
-interface SwipeableSideSheetProps {
-  onClose: () => void;
-  rtl?: boolean;
-  className?: string;
-  children: React.ReactNode;
+const MotionSideSheetContent = motion.create(
+  SheetPrimitive.Content as React.ForwardRefExoticComponent<
+    SheetContentProps & React.RefAttributes<HTMLDivElement>
+  >,
+);
+
+function swipeableSideSheetClasses(side: "left" | "right"): string {
+  return cn(
+    "bg-card data-[state=open]:animate-in data-[state=closed]:animate-out fixed z-50 flex flex-col shadow-e3",
+    "data-[state=open]:duration-[280ms] data-[state=closed]:duration-200 data-[state=closed]:[animation-fill-mode:both]",
+    side === "right"
+      ? "data-[state=closed]:slide-out-to-right data-[state=open]:slide-in-from-right inset-y-0 right-0 h-full w-3/4 border-l sm:max-w-sm"
+      : "data-[state=closed]:slide-out-to-left data-[state=open]:slide-in-from-left inset-y-0 left-0 h-full w-3/4 border-r sm:max-w-sm",
+  );
 }
 
-export function SwipeableSideSheet({ onClose, rtl = false, className, children }: SwipeableSideSheetProps) {
+interface SwipeableSideSheetContentProps extends SheetContentProps {
+  side?: "left" | "right";
+  /** Called when the user drags or flicks far enough to close the sheet. */
+  onClose: () => void;
+  rtl?: boolean;
+}
+
+export function SwipeableSideSheetContent({
+  side = "right",
+  onClose,
+  rtl = false,
+  className,
+  children,
+  ...props
+}: SwipeableSideSheetContentProps) {
+  const { t } = useI18n();
   const dismiss = useSwipeBackDismiss({
     onDismiss: onClose,
     direction: "horizontal",
     rtl,
-    threshold: 100,
-    velocityThreshold: 400,
   });
 
   return (
-    <motion.div
-      {...dismiss}
-      className={cn("flex flex-col h-full", className)}
-    >
-      {children}
-    </motion.div>
+    <SheetPortal>
+      <SheetOverlay />
+      <MotionSideSheetContent
+        data-slot="sheet-content"
+        className={cn(swipeableSideSheetClasses(side), className)}
+        {...dismiss}
+        {...props}
+      >
+        {children}
+        <SheetPrimitive.Close className="ring-offset-background focus:ring-ring data-[state=open]:bg-secondary absolute top-4 right-4 rounded-xs opacity-70 transition-opacity hover:opacity-100 focus:ring-2 focus:ring-offset-2 focus:outline-hidden disabled:pointer-events-none">
+          <XIcon className="size-4" />
+          <span className="sr-only">{t("common.close")}</span>
+        </SheetPrimitive.Close>
+      </MotionSideSheetContent>
+    </SheetPortal>
   );
 }

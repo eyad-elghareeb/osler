@@ -1322,7 +1322,9 @@ export function QuizView({
         case "qbank.calculator": e.preventDefault(); onToggleCalculator(); break;
         case "qbank.labValues": e.preventDefault(); onToggleLabValues(); break;
         case "qbank.retry":
-          if (!isExamMode && submitted) { e.preventDefault(); onRetry(); }
+          // Gated like the button: a hidden retry must not stay triggerable
+          // from the keyboard, or the setting is theater.
+          if (!isExamMode && submitted && quizSettingsState.allowRetry) { e.preventDefault(); onRetry(); }
           break;
         case "qbank.endTest": e.preventDefault(); onFinish(); break;
         case "qbank.goHome": e.preventDefault(); onExitRequest(); break;
@@ -1340,7 +1342,7 @@ export function QuizView({
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [q, isMCQ, submitted, selected, isExamMode, isPausedOrLocked, togglePause, flagWithHaptic, goPrev, goNext, selectWithHaptic, submitWithHaptic, onToggleAiAssistant, onToggleNotes, onNewNote, onToggleQuizSettings, onToggleCalculator, onToggleLabValues, onRetry, onFinish, onExitRequest, setTool, readonly, bindings]);
+  }, [q, isMCQ, submitted, selected, isExamMode, isPausedOrLocked, togglePause, flagWithHaptic, goPrev, goNext, selectWithHaptic, submitWithHaptic, onToggleAiAssistant, onToggleNotes, onNewNote, onToggleQuizSettings, onToggleCalculator, onToggleLabValues, onRetry, onFinish, onExitRequest, setTool, readonly, bindings, quizSettingsState.allowRetry]);
 
   const currentHighlights = session.highlights?.[session.current] ?? [];
   const strikethroughs = session.strikethroughs[session.current] ?? [];
@@ -1962,7 +1964,7 @@ export function QuizView({
                     {session.engine === "flashcard" ? t("qbank.session.revealAnswer") : t("qbank.session.submitSelfGrade")}
                   </Button>
                 )}
-                {submitted && session.mode === "tutor" && (
+                {submitted && session.mode === "tutor" && quizSettingsState.allowRetry && (
                   <Button variant="outline" size="sm" onClick={onRetry} className="h-9 rounded-lg" title={withKey(t("qbank.session.retryQuestion"), "qbank.retry")}>
                     <RotateCcw className="size-4 me-1" />
                     <span className="hidden sm:inline">{t("qbank.session.retry")}</span>
@@ -2082,7 +2084,7 @@ export function QuizView({
                         active={notesOpen}
                         onClick={() => { haptic("light"); setToolsOpen(false); onToggleNotes(); }}
                       />
-                      {submitted && session.mode === "tutor" && (
+                      {submitted && session.mode === "tutor" && quizSettingsState.allowRetry && (
                         <SessionToolRow
                           icon={RotateCcw}
                           label={t("qbank.session.retry")}

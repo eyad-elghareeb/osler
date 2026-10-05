@@ -403,14 +403,16 @@ export function AiAssistant({
 
   const content = (
     <div className="flex flex-col h-full">
-      {/* Header (padding-grown, so safe-pt only extends it below the notch) */}
-      <div className="flex items-center gap-3 px-4 md:px-6 py-3 border-b border-border bg-card shrink-0 safe-pt">
-        <div className="w-9 h-9 rounded-full bg-primary/15 text-primary flex items-center justify-center">
-          <Bot className="size-5" />
+      {/* Header follows the in-session top-bar recipe (h-12, standard
+          padding): a custom py-3/padding-grown header stood taller than every
+          other session bar and left a visible step at the panel top. */}
+      <div className="h-12 flex items-center px-3 sm:px-4 gap-2 shrink-0 border-b border-border bg-card/60 backdrop-blur-md safe-pt">
+        <div className="size-8 rounded-full bg-primary/15 text-primary flex items-center justify-center shrink-0">
+          <Bot className="size-4" />
         </div>
         <div className="flex-1 min-w-0">
-          <h3 className="text-sm font-semibold">{t("ai.title")}</h3>
-          <p className="text-[11px] text-muted-foreground">
+          <h3 className="text-sm font-semibold leading-tight truncate">{t("ai.title")}</h3>
+          <p className="text-[11px] text-muted-foreground leading-tight truncate">
             {questionContext
               ? t("ai.subtitle.context", { engine: questionContext.engine })
               : t("ai.subtitle.general")}

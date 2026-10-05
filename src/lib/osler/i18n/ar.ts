@@ -569,6 +569,8 @@ export const ar = {
     "qbank.settings.autoSubmit.desc": "عند التفعيل، يُرسِل اختيار الإجابة تلقائيًا ويكشف الشرح فورًا — دون الحاجة للضغط على إرسال. يعمل في وضع المعلم فقط.",
     "qbank.settings.autoAdvance": "التقدم التلقائي للسؤال التالي",
     "qbank.settings.autoAdvance.desc": "بعد الإجابة في وضع المعلم، انتقل للسؤال التالي تلقائيًا بعد وقفة قصيرة.",
+    "qbank.settings.allowRetry": "السماح بإعادة المحاولة",
+    "qbank.settings.allowRetry.desc": "إظهار زر إعادة المحاولة بعد الإجابة في وضع المعلم. عند الإيقاف يبقى الاختبار للأمام فقط.",
     "qbank.settings.confirmFinish": "التأكيد قبل إنهاء الاختبار",
     "qbank.settings.confirmFinish.desc": "اعرض خطوة تأكيد عند الضغط على إنهاء الاختبار في السؤال الأخير، حتى لا تُنهي ضغطة عابرة الجلسة.",
     "qbank.settings.timerWarn": "تحذير انخفاض الوقت",
