@@ -2546,6 +2546,12 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
     const built = await buildFolderNode(env, category, fp, info, { oldNode: oldNodes.get(fp), metaBudget });
     nodes.set(fp, built.node);
   }
+  // Charged ONCE here, for both paths below. This line used to be duplicated
+  // after the truncated-merge branch, which double-charged whenever the listing
+  // was truncated AND there was no previous manifest to merge into — a first
+  // build of a category too large for one listing pass. It only wasted budget,
+  // but the duplicated charge was a trap for any later edit that gated work on
+  // the ledger.
   log.used += metaBudget.used;
   if (listingTruncated && oldNodes.size > 0) {
     // Partial scan: merge what was seen into the previous tree instead of
@@ -2571,7 +2577,6 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
     }
     return persistManifestTree(env, category, oldNodes, log);
   }
-  log.used += metaBudget.used;
   // Synthesize branch nodes for pure grouping folders. `folders` only records
   // paths that directly contain data files, so an intermediate folder like
   // "medical-board-review" (subfolders only, no direct JSON) would otherwise
