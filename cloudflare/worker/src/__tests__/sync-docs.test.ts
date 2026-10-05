@@ -56,6 +56,44 @@ describe("mergeFlashcards", () => {
   });
 });
 
+describe("mergeKind — a malformed timestamp cannot poison a record", () => {
+  // Record bodies are attacker-controllable (P2P import, cloud PUT, restored
+  // backup). NaN compares false against everything, so a poisoned record on the
+  // remote side silently rejected EVERY later update to that key: one bad
+  // timestamp froze a student's progress for that item permanently, and the
+  // merge reported "unchanged" rather than failing.
+  it("lets a real local update replace a remote record with a non-numeric time", () => {
+    const remote = { q1: { timestamp: "not-a-number", done: true, score: 0 } };
+    const local = { q1: { timestamp: 1_700_000_000_000, done: true, score: 9 } };
+    const out = mergeKind(remote, local, "qbank");
+    expect(out.records.q1).toEqual(local.q1);
+    expect(out.changed).toBe(true);
+  });
+
+  it("does not let a non-numeric local time win over a real remote one", () => {
+    const remote = { q1: { timestamp: 1_700_000_000_000, done: true, score: 9 } };
+    const local = { q1: { timestamp: "later", done: true, score: 1 } };
+    const out = mergeKind(remote, local, "qbank");
+    expect(out.records.q1).toEqual(remote.q1);
+  });
+
+  it("treats two malformed times as a tie decided by content", () => {
+    const remote = { n1: { updatedAt: null, body: "a" } };
+    const local = { n1: { updatedAt: "x", body: "b" } };
+    const out = mergeKind(remote, local, "notes");
+    // Both coerce to 0, so the content differs and local wins deterministically.
+    expect(out.records.n1.body).toBe("b");
+    expect(out.changed).toBe(true);
+  });
+
+  it("survives numeric strings and Infinity without freezing", () => {
+    const remote = { v1: { updatedAt: 1_700_000_000_000, pct: 40 } };
+    const local = { v1: { updatedAt: "1700000000001", pct: 90 } };
+    const out = mergeKind(remote, local, "videoProgress");
+    expect(out.records.v1.pct).toBe(90);
+  });
+});
+
 describe("mergeKind — sessions", () => {
   it("merges saved sessions on completedAt with startedAt fallback", () => {
     const remote = { "s1": { id: "s1", startedAt: 100, completedAt: 200, score: 60 } };

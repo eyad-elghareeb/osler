@@ -67,10 +67,26 @@ function isSafeRecordKey(key: string): boolean {
   return key !== "__proto__" && key !== "constructor" && key !== "prototype";
 }
 
+/**
+ * The merge time for one record, coerced to a finite number.
+ *
+ * Record bodies are attacker-controllable — they arrive from a P2P import, a
+ * cloud PUT, or a restored backup — so the timestamp field cannot be assumed
+ * numeric. `Number("not-a-number")` is NaN, and NaN compares false against
+ * everything: `tLocal > NaN` is false and `tLocal === NaN` is false, so a
+ * poisoned record on the REMOTE side silently rejected every later update to
+ * that key. One malformed timestamp froze a student's progress for that item
+ * permanently, with no error anywhere — the merge simply reported "unchanged".
+ *
+ * Coercing a non-finite value to 0 makes such a record maximally old, so any
+ * real update replaces it and a genuinely concurrent tie still resolves on
+ * content.
+ */
 function itemTime(value: any, cfg: { field: string; fallback?: string }): number {
   let t = value?.[cfg.field];
   if ((t === undefined || t === null || t === 0) && cfg.fallback) t = value?.[cfg.fallback];
-  return Number(t || 0);
+  const n = Number(t || 0);
+  return Number.isFinite(n) ? n : 0;
 }
 
 function mergeBy(remote: Record<string, any>, local: Record<string, any>, cfg: { field: string; fallback?: string }): MergeResult {
