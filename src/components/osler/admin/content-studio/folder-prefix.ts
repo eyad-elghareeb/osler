@@ -75,7 +75,10 @@ export function copyConflict(from: string, to: string): "same" | "nested" | null
   return null;
 }
 
-/** Build a prefix from a category and folder, for prefill. */
+/** Build a prefix from a category and folder, for prefill. A leading slash in
+ *  the folder is a typo, not a path — without stripping it the prefix grows a
+ *  double slash (`qbank//cardio`) that verifies as an empty folder and the
+ *  operator cannot tell why. */
 export function buildPrefix(category: ContentCategory, folder = ""): string {
-  return `content-files/${category}/${folder}`.replace(/\/+$/, "/");
+  return `content-files/${category}/${folder.replace(/^\/+/, "")}`.replace(/\/+$/, "/");
 }
