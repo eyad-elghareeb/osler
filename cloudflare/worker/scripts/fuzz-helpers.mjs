@@ -23,8 +23,8 @@ const check = (name, fn) => {
   catch (e) { results.push(["FAIL", name, e.message]); }
 };
 
-// ── clampInt ────────────────────────────────────────────────────────────
-const { clampInt } = await load("src/r2-keys.ts");
+// ── clampInt / r2KeyTooLong ───────────────────────────────────────────────
+const { clampInt, r2KeyTooLong, R2_MAX_KEY_BYTES } = await load("src/r2-keys.ts");
 {
   const inputs = [undefined, null, "", " ", "0", "-0", "-1", "1", "3.9", "-3.9",
     "1e3", "1e21", "Infinity", "-Infinity", "NaN", "abc", "12abc", "0x10", "1e-9",
@@ -44,6 +44,20 @@ const { clampInt } = await load("src/r2-keys.ts");
       const b = clampInt(a, 20, 100);
       if (a !== b) throw new Error(`${i}: ${a} then ${b}`);
     }
+  });
+  check("r2KeyTooLong trips exactly past 1024 UTF-8 bytes, not characters", () => {
+    if (R2_MAX_KEY_BYTES !== 1024) throw new Error(`limit moved to ${R2_MAX_KEY_BYTES}`);
+    // ASCII boundary: byte length equals char length.
+    if (r2KeyTooLong("a".repeat(1024))) throw new Error("1024 ASCII bytes flagged");
+    if (!r2KeyTooLong("a".repeat(1025))) throw new Error("1025 ASCII bytes passed");
+    // Multi-byte: 600 Arabic chars are ~1200 bytes — flagged far below 1024 chars.
+    if (!r2KeyTooLong("م".repeat(600))) throw new Error("600 Arabic chars passed");
+    if (r2KeyTooLong("م".repeat(400))) throw new Error("400 Arabic chars flagged");
+    // Composition: two bounded halves can still exceed the limit together.
+    const to = "content-files/qbank/dest/";
+    const rel = `${"b".repeat(1000)}/pack.json`;
+    if (!r2KeyTooLong(to + rel)) throw new Error("bounded prefix + long relative passed");
+    if (r2KeyTooLong(`${to}pack.json`)) throw new Error("ordinary key flagged");
   });
   check("clampInt honours a default under 1 and above max", () => {
     for (const [def, max] of [[0, 5], [99, 3], [-4, 10]]) {
