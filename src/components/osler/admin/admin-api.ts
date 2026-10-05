@@ -675,10 +675,16 @@ export const adminApi = {
       for (let attempt = 1; attempt <= MULTIPART_PART_ATTEMPTS; attempt++) {
         try {
           // R2 returns the part's etag, which `complete` requires — a part
-          // cannot be acknowledged without it.
-          return await putBinaryWithProgress<{ partNumber: number; etag: string }>(
+          // cannot be acknowledged without it. Validated HERE, not at
+          // complete time: an etag-less 200 would otherwise upload every
+          // remaining part before R2 rejected the completion.
+          const res = await putBinaryWithProgress<{ partNumber: number; etag: string }>(
             url, chunk, { ...auth, "content-type": "application/octet-stream" },
           );
+          if (typeof res?.etag !== "string" || !res.etag) {
+            throw new AdminApiError(500, `Part ${partNumber} uploaded but returned no etag`);
+          }
+          return res;
         } catch (err) {
           lastError = err;
           const status = err instanceof AdminApiError ? err.status : 0;
