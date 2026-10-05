@@ -15,7 +15,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { parseBackfillScope, parseCopyPrefix, opBudget, opReserve, ledgerFrom, listingPageCap, copyPageSize, COPY_PAGE_MIN_COST, isBackfillCategory, FREE_SAFE_BUDGET, BACKFILL_CATEGORIES, MAX_PREFIX_CHARS } from "../backfill-scope";
+import { parseBackfillScope, parseCopyPrefix, opBudget, opReserve, ledgerFrom, listingPageCap, copyPageSize, COPY_PAGE_MIN_COST, isBackfillCategory, escapeLike, FREE_SAFE_BUDGET, BACKFILL_CATEGORIES, MAX_PREFIX_CHARS } from "../backfill-scope";
 
 describe("isBackfillCategory", () => {
   // This is the single membership test behind nine route and MCP checks, which
@@ -279,6 +279,18 @@ describe("parseCopyPrefix", () => {
     expect(() => parseCopyPrefix("content-staging/qbank/a/", "content-files/qbank/b/")).toThrow("must start");
     expect(() => parseCopyPrefix("content-files/qbank/a/", "content-manifests/qbank/")).toThrow("must start");
     expect(() => parseCopyPrefix("", "content-files/qbank/b/")).toThrow("required");
+  });
+});
+
+describe("escapeLike", () => {
+  it("escapes backslash first, then wildcards, so a folder name matches only itself", () => {
+    // Order matters: the backslash must be doubled before \% and \_ are
+    // introduced, or the escape characters themselves get re-escaped.
+    expect(escapeLike("cardio%")).toBe("cardio\\%");
+    expect(escapeLike("ch_1")).toBe("ch\\_1");
+    expect(escapeLike("a\\b")).toBe("a\\\\b");
+    expect(escapeLike("100%_x\\y")).toBe("100\\%\\_x\\\\y");
+    expect(escapeLike("plain")).toBe("plain");
   });
 });
 
