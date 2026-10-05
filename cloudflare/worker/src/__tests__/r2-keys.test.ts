@@ -55,3 +55,14 @@ describe("clampInt", () => {
     expect(clampInt(" 7 ", 20, 100)).toBe(7);
   });
 });
+
+describe("r2KeyTooLong", () => {
+  it("measures UTF-8 bytes, not characters", async () => {
+    const { r2KeyTooLong, R2_MAX_KEY_BYTES } = await import("../r2-keys");
+    expect(R2_MAX_KEY_BYTES).toBe(1024);
+    // 600 Arabic chars are ~1200 bytes: fits in characters, not in bytes.
+    expect(r2KeyTooLong(`content-files/qbank/${"م".repeat(600)}/pack.json`)).toBe(true);
+    expect(r2KeyTooLong("content-files/qbank/cardio/pack.json")).toBe(false);
+    expect(r2KeyTooLong(`content-files/qbank/${"a".repeat(1010)}/x`)).toBe(true);
+  });
+});

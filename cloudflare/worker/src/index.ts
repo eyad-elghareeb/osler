@@ -53,7 +53,7 @@ import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-he
 import { aggregateClsRoutes, aggregateMetrics, aggregateShiftSources, type VitalRow } from "./web-vitals";
 import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, copyPageSize, isBackfillCategory, BACKFILL_CATEGORIES, type OpLedger } from "./backfill-scope";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT, metadataForDataFile, mergeFileMetas, type FileMeta } from "./backfill-adopt";
-import { CATEGORY_TO_DEFAULT_TYPE, CATEGORY_TYPE_MAP, clampInt, guessImageContentType, isArticleMetaFileName } from "./r2-keys";
+import { CATEGORY_TO_DEFAULT_TYPE, CATEGORY_TYPE_MAP, clampInt, guessImageContentType, isArticleMetaFileName, r2KeyTooLong } from "./r2-keys";
 import {
   contentWriteKeyError,
   planParts,
@@ -7223,6 +7223,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       const cpLedger: OpLedger = ledgerFrom(env);
       const cpReserve = opReserve(cpLedger.cap);
       let copied = 0;
+      let skippedLongKeys = 0;
       let cursor: string | undefined = typeof raw?.cursor === "string" && raw.cursor ? raw.cursor : undefined;
       let complete = false;
       // Pages are ATOMIC (fully copied or not started): the page size shrinks
@@ -7243,6 +7244,10 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
           const rel: string = String(o.key).slice(parsed.from.length);
           if (!rel || rel.endsWith("/")) continue;
           const dstKey = parsed.to + rel;
+          // A long source relative path can still push the destination past
+          // R2's 1024-byte key limit even though both prefixes were bounded.
+          // Skipping one key loudly beats failing the whole copy at PUT time.
+          if (r2KeyTooLong(dstKey)) { skippedLongKeys += 1; continue; }
           const src = await env.CONTENT.get(o.key);
           // Streamed end to end — a 200 MB+ pack must never be buffered.
           if (!src || !src.body) continue;
@@ -7263,8 +7268,8 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
           catch { manifestStale = true; }
         }
       }
-      await auditLog(env, session.user.id, "copy_prefix", null, { from: parsed.from, to: parsed.to, copied, complete }, log);
-      return json({ ok: true, from: parsed.from, to: parsed.to, copied, complete, remaining: complete ? 0 : 1, cursor, manifestStale }, 200, origin, log);
+      await auditLog(env, session.user.id, "copy_prefix", null, { from: parsed.from, to: parsed.to, copied, skippedLongKeys, complete }, log);
+      return json({ ok: true, from: parsed.from, to: parsed.to, copied, skippedLongKeys, complete, remaining: complete ? 0 : 1, cursor, manifestStale }, 200, origin, log);
     }
     if (request.method === "POST" && path === "/v1/admin/content/validate") {
       if (!isAdminOrContent(session)) return json({ error: "Forbidden" }, 403, origin, log);

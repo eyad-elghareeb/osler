@@ -11,8 +11,8 @@ import type { McpEnv } from "./auth";
 import { decodePdfInput, extractPdfPages } from "./pdf-text";
 import { parseMcqText, parseWrittenText } from "./pdf-structure";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT } from "../backfill-adopt";
-import { clampInt } from "../r2-keys";
-import { escapeLike, ledgerFrom, listingPageCap, copyPageSize, opReserve, isBackfillCategory, BACKFILL_CATEGORIES, type OpLedger } from "../backfill-scope";
+import { clampInt, r2KeyTooLong } from "../r2-keys";
+import { escapeLike, ledgerFrom, listingPageCap, copyPageSize, opReserve, isBackfillCategory, BACKFILL_CATEGORIES, parseCopyPrefix, type OpLedger } from "../backfill-scope";
 
 export interface McpLog {
   info(msg: string, extra?: Record<string, unknown>): void;
@@ -1771,27 +1771,21 @@ export const TOOLS: ToolDef[] = [
     async run(ctx, args) {
       requireAdmin(ctx, "copy_prefix");
       const bucket = requireEnv(ctx);
-      const norm = (v: unknown, label: string): string => {
-        const s = typeof v === "string" ? v.trim().replace(/^\/+/, "") : "";
-        if (!s || s.includes("..") || s.includes("\\") || !s.startsWith("content-files/")) {
-          throw new ToolError(`${label} prefix must start with content-files/`);
-        }
-        const n = s.endsWith("/") ? s : `${s}/`;
-        const seg = n.slice("content-files/".length).split("/")[0] ?? "";
-        if (!isBackfillCategory(seg)) {
-          throw new ToolError(`${label} prefix must be under a content category`);
-        }
-        return n;
-      };
-      const from = norm(args?.from, "from");
-      const to = norm(args?.to, "to");
-      if (from === to) throw new ToolError("from and to must differ");
-      if (to.startsWith(from) || from.startsWith(to)) {
-        throw new ToolError("from and to must not nest (would copy a folder into itself)");
+      // One parser for both surfaces: the inline copy used to skip the
+      // control-character and length guards, so a prefix refused by HTTP was
+      // accepted here.
+      let parsed: { from: string; to: string };
+      try {
+        parsed = parseCopyPrefix(args?.from, args?.to);
+      } catch (err) {
+        throw new ToolError(err instanceof Error ? err.message : "Invalid prefix");
       }
+      const from = parsed.from;
+      const to = parsed.to;
       const maxKeys = clampInt(args?.limit, 15, 40);
       const reserve = opReserve(ctx.ledger.cap);
       let copied = 0;
+      let skippedLongKeys = 0;
       let cursor: string | undefined = typeof args?.cursor === "string" && args.cursor ? args.cursor : undefined;
       let complete = false;
       // Pages are ATOMIC (fully copied or not started): the page size shrinks
@@ -1810,18 +1804,20 @@ export const TOOLS: ToolDef[] = [
         for (const o of objs) {
           const rel: string = String(o.key).slice(from.length);
           if (!rel || rel.endsWith("/")) continue;
+          const dstKey = to + rel;
+          if (r2KeyTooLong(dstKey)) { skippedLongKeys += 1; continue; }
           const src = await bucket.get(o.key);
           // Streamed end to end — a 200 MB+ pack must never be buffered.
           if (!src || !src.body) continue;
-          await bucket.put(to + rel, src.body, { httpMetadata: { contentType: (src as any).httpMetadata?.contentType ?? "application/octet-stream" } });
+          await bucket.put(dstKey, src.body, { httpMetadata: { contentType: (src as any).httpMetadata?.contentType ?? "application/octet-stream" } });
           ctx.ledger.used += 2;
           copied += 1;
         }
         if (!listed?.truncated) { complete = true; cursor = undefined; break; }
         cursor = listed.cursor;
       }
-      await ctx.audit("mcp_copy_prefix", null, { from, to, copied, complete, via: "mcp" });
-      return { ok: true, from, to, copied, complete, remaining: complete ? 0 : 1, cursor, note: complete ? "Copies are loose files — run backfill_folder/adopt_folder on the destination to adopt them." : "More keys remain — re-call with the same from/to plus cursor." };
+      await ctx.audit("mcp_copy_prefix", null, { from, to, copied, skippedLongKeys, complete, via: "mcp" });
+      return { ok: true, from, to, copied, skippedLongKeys, complete, remaining: complete ? 0 : 1, cursor, note: complete ? "Copies are loose files — run backfill_folder/adopt_folder on the destination to adopt them." : "More keys remain — re-call with the same from/to plus cursor." };
     },
   },
   {

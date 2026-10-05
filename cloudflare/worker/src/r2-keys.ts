@@ -84,6 +84,16 @@ export function isArticleMetaFileName(name: string): boolean {
   return /\.meta\.json$/i.test(name);
 }
 
+/** R2 caps an object key at 1024 bytes. copy-prefix APPENDS the source's
+ *  relative path to the destination prefix, so a prefix-length bound alone
+ *  cannot guarantee the result fits — each destination key must be checked.
+ *  Measured in UTF-8 bytes, not characters: Arabic folder names are multi-byte. */
+export const R2_MAX_KEY_BYTES = 1024;
+
+export function r2KeyTooLong(key: string): boolean {
+  return new TextEncoder().encode(key).length > R2_MAX_KEY_BYTES;
+}
+
 /**
  * Clamp a caller-supplied page/limit to `[1, max]`, falling back to `def`.
  *
