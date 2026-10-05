@@ -764,7 +764,7 @@ async function readJson(request: Request): Promise<any> {
  * here: it is a browser navigation, so it cannot return a status body and
  * redirects to a failure page instead.
  */
-async function readAuthJson(request: Request): Promise<any | null> {
+async function readBodyOrNull(request: Request): Promise<any | null> {
   try {
     return await readJson(request);
   } catch {
@@ -5930,7 +5930,8 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       return json({ tickets: (rows.results || []).map(mapTicketRow) }, 200, origin, log);
     }
     if (request.method === "PATCH" && ticketPatch) {
-      const body = await readJson(request);
+      const body = await readBodyOrNull(request);
+        if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
       if (!Number.isInteger(body.expectedVersion)) return json({ error: "expectedVersion is required" }, 400, origin, log);
       const expectedVersion = body.expectedVersion as number;
       const status = typeof body.status === "string" && TICKET_STATUSES.has(body.status) ? body.status : null;
@@ -6118,7 +6119,8 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         return json({ ...adminPublicUser(user), hasPassword: !!user.has_password, hasGeminiKey: !!user.gemini_api_key, geminiModel: user.gemini_model ?? null, geminiMaxWait: user.gemini_max_wait ?? null, emailVerified: !!user.email_verified_at && user.email_verified_at > 0, activeSessionCount: (sessions as any)?.n ?? 0, content: (content.results || []).map((c: any) => ({ id: c.id, title: c.title, status: c.status, contentType: c.content_type, updatedAt: c.updated_at })) }, 200, origin, log);
       }
       if (request.method === "PATCH") {
-        const body = await readJson(request);
+        const body = await readBodyOrNull(request);
+        if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(targetId).first<any>();
         if (!user) return json({ error: "User not found" }, 404, origin, log);
         const validRoles = new Set(["student", "admin", "content_admin"]);
@@ -6158,7 +6160,8 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
     }
     if (resetPasswordMatch && request.method === "POST") {
       const targetId = resetPasswordMatch[1];
-      const body = await readJson(request);
+      const body = await readBodyOrNull(request);
+        if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
       const password = typeof body.password === "string" && validPassword(body.password) ? body.password : null;
       if (!password) return json({ error: "Password must be at least 8 characters with 2 character classes" }, 400, origin, log);
       const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(targetId).first<any>();
@@ -6187,7 +6190,8 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
     // blocks Google sign-in linking (anti-account-jacking guard).
     if (emailVerifyMatch && request.method === "PATCH") {
       const targetId = emailVerifyMatch[1];
-      const body = await readJson(request);
+      const body = await readBodyOrNull(request);
+        if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
       if (typeof body.verified !== "boolean") return json({ error: "verified boolean required" }, 400, origin, log);
       const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(targetId).first<any>();
       if (!user) return json({ error: "User not found" }, 404, origin, log);
@@ -8394,7 +8398,7 @@ export default {
       }
       if (request.method === "POST" && url.pathname === "/v1/auth/google/consume") {
         if (!rateLimit(ip, "auth:google:consume")) return json({ error: "Too many attempts" }, 429, origin, log);
-        const body = await readAuthJson(request);
+        const body = await readBodyOrNull(request);
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         const ticket = typeof body.ticket === "string" ? body.ticket : "";
         const handoff = ticket && await env.DB.prepare("SELECT * FROM auth_handoffs WHERE ticket_hash = ? AND used_at IS NULL AND expires_at > ?").bind(await sha256(ticket), now()).first<any>();
@@ -8423,7 +8427,7 @@ export default {
       // ── Registration ──
       if (request.method === "POST" && url.pathname === "/v1/auth/register") {
         if (!rateLimit(ip, "auth:register")) return json({ error: "Too many registration attempts" }, 429, origin, log);
-        const body = await readAuthJson(request);
+        const body = await readBodyOrNull(request);
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         const username = String(body.username || "").trim();
         const email = body.email ? String(body.email).trim().toLowerCase() : null;
@@ -8451,7 +8455,7 @@ export default {
       // ── Login ──
       if (request.method === "POST" && url.pathname === "/v1/auth/login") {
         if (!rateLimit(ip, "auth:login")) return json({ error: "Too many login attempts" }, 429, origin, log);
-        const body = await readAuthJson(request);
+        const body = await readBodyOrNull(request);
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         const identifier = String(body.identifier || "").trim();
         if (!identifier || !validPassword(body.password)) return json({ error: "Invalid username or password" }, 401, origin, log);
@@ -8524,7 +8528,7 @@ export default {
       // proactive loop, sync 401) without ever bothering the user.
       if (request.method === "POST" && url.pathname === "/v1/auth/refresh-token") {
         if (!rateLimit(ip, "auth:refresh")) return json({ error: "Too many attempts" }, 429, origin, log);
-        const body = await readAuthJson(request);
+        const body = await readBodyOrNull(request);
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         const rotated = await rotateViaRefreshToken(String(body.refreshToken || ""), env, request.headers.get("user-agent"));
         if (!rotated) return json({ error: "Session is no longer valid — please sign in again", code: "refresh_revoked" }, 401, origin, log);
@@ -8534,7 +8538,7 @@ export default {
       // ── Password reset ──
       if (request.method === "POST" && url.pathname === "/v1/auth/reset/request") {
         if (!rateLimit(ip, "auth:reset")) return json({ error: "Too many reset attempts" }, 429, origin, log);
-        const body = await readAuthJson(request);
+        const body = await readBodyOrNull(request);
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         const email = String(body.email || "").trim().toLowerCase();
         // Fail closed on the challenge regardless of email validity so a bot
@@ -8570,7 +8574,7 @@ export default {
       }
       if (request.method === "POST" && url.pathname === "/v1/auth/reset/confirm") {
         if (!rateLimit(ip, "auth:reset")) return json({ error: "Too many reset attempts" }, 429, origin, log);
-        const body = await readAuthJson(request);
+        const body = await readBodyOrNull(request);
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         // Setting a new password is a high-value action — require a fresh
         // challenge even though the reset link itself is already a bearer of intent.
@@ -8591,7 +8595,7 @@ export default {
       // ── Email verification ──
       if (request.method === "POST" && url.pathname === "/v1/auth/verify/request") {
         if (!rateLimit(ip, "auth:register")) return json({ error: "Too many attempts" }, 429, origin, log);
-        const body = await readAuthJson(request);
+        const body = await readBodyOrNull(request);
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         // Verifying sends an email that could otherwise be used to mail-bomb a
         // victim — gate it on the challenge like every other unauthenticated
@@ -8608,7 +8612,7 @@ export default {
       }
       if (request.method === "POST" && url.pathname === "/v1/auth/verify/confirm") {
         if (!rateLimit(ip, "auth:register")) return json({ error: "Too many attempts" }, 429, origin, log);
-        const body = await readAuthJson(request);
+        const body = await readBodyOrNull(request);
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         if (typeof body.token !== "string" || !body.token) return json({ error: "Invalid verification request" }, 400, origin, log);
         const row = await env.DB.prepare("SELECT * FROM email_verify_tokens WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?").bind(await sha256(body.token), now()).first<any>();
@@ -9106,7 +9110,8 @@ export default {
         return json({ ok: true }, 200, origin, log);
       }
       if (request.method === "PATCH" && url.pathname === "/v1/account") {
-        const body = await readJson(request);
+        const body = await readBodyOrNull(request);
+        if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         const displayName = typeof body.displayName === "string" ? body.displayName.trim().slice(0, 80) : session.user.display_name;
         const email = body.email === null || body.email === "" ? null : typeof body.email === "string" ? body.email.trim().toLowerCase() : session.user.email;
         if (!displayName || !validEmail(email)) return json({ error: "Invalid account details" }, 400, origin, log);
@@ -9144,7 +9149,8 @@ export default {
         return json({ ok: true }, 200, origin, log);
       }
       if (request.method === "POST" && url.pathname === "/v1/account/password") {
-        const body = await readJson(request);
+        const body = await readBodyOrNull(request);
+        if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         if (!validPassword(body.password)) return json({ error: "Password must be at least 8 characters with 2 character classes" }, 400, origin, log);
         if (Number(session.user.has_password ?? 1) === 1 && !await passwordMatches(String(body.currentPassword || ""), session.user.password_salt, session.user.password_hash)) return json({ error: "Current password is incorrect" }, 401, origin, log);
         const password = await passwordHash(body.password);
@@ -9165,7 +9171,8 @@ export default {
         return json({ account: await accountPayload(env, session.user), progress: docs, exportedAt: now() }, 200, origin, log);
       }
       if (request.method === "DELETE" && url.pathname === "/v1/account") {
-        const body = await readJson(request);
+        const body = await readBodyOrNull(request);
+        if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         if (body.confirm !== "DELETE") return json({ error: "Type DELETE to confirm account deletion" }, 400, origin, log);
         if (Number(session.user.has_password ?? 1) === 1 && !await passwordMatches(String(body.password || ""), session.user.password_salt, session.user.password_hash)) return json({ error: "Current password is incorrect" }, 401, origin, log);
         await env.DB.batch([
@@ -9191,7 +9198,8 @@ export default {
         return json({ apiKey: key, model: row?.gemini_model ?? null, maxWait: row?.gemini_max_wait ?? null, hasKey: !!key }, 200, origin, log);
       }
       if (request.method === "PUT" && url.pathname === "/v1/account/gemini-key") {
-        const body = await readJson(request);
+        const body = await readBodyOrNull(request);
+        if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         const apiKey = typeof body.apiKey === "string" ? body.apiKey.trim().slice(0, 200) : "";
         const model = typeof body.model === "string" ? body.model.trim().slice(0, 80) : null;
         const maxWait = Number.isFinite(body.maxWait) ? Math.min(120, Math.max(5, body.maxWait)) : null;
@@ -9213,7 +9221,8 @@ export default {
         const row = await env.DB.prepare("SELECT gemini_api_key, gemini_model FROM users WHERE id = ?").bind(session.user.id).first<any>();
         const decryptedKey = row?.gemini_api_key ? await decryptField(row.gemini_api_key, env.GEMINI_ENCRYPTION_KEY) : null;
         if (!decryptedKey) return json({ error: "No Gemini API key saved" }, 400, origin, log);
-        const body = await readJson(request);
+        const body = await readBodyOrNull(request);
+        if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         const endpoint = typeof body.endpoint === "string" ? body.endpoint : "generateContent";
         const model = (typeof body.model === "string" && body.model.trim()) || row.gemini_model || "gemini-3.5-flash-lite";
         if (!/^[a-zA-Z0-9._-]+$/.test(model)) return json({ error: "Invalid model name" }, 400, origin, log);

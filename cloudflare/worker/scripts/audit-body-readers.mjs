@@ -1,0 +1,84 @@
+/**
+ * No USER-FACING route may answer 500 because a request body was malformed.
+ *
+ * readJson / readJsonLarge / readJsonBody THROW on a malformed body. A call
+ * that lets that escape reaches the single top-level catch and answers 500,
+ * which the client renders as "our servers hiccuped — wait a moment and retry".
+ * That is advice that cannot work: the request will fail identically on every
+ * retry, and it blames the server for the client's own fault. The honest status
+ * is 400, and the fix is the non-throwing readBodyOrNull.
+ *
+ * SCOPE, deliberately: routes a real user's browser can reach — auth, account,
+ * guest and support tickets. Admin routes are NOT in scope, because their bodies
+ * come from our own admin-api, which always serialises valid JSON; converting 19
+ * admin call sites right before a release would add diff and risk for a fault
+ * that cannot occur in practice. Widening the list below is a one-line change
+ * if that ever stops being true.
+ *
+ * Checked PER CALL SITE, not per route: one route block can hold several body
+ * reads and only some need guarding, so a block-level check either misses a
+ * second unguarded read or skips the whole block because another read in it
+ * already used readBodyOrNull.
+ *
+ * Acceptable guards, in the forms this codebase actually uses:
+ *   1. readBodyOrNull instead of a throwing reader,
+ *   2. `if (!body)` / `if (!body || …)` on the following lines,
+ *   3. `.catch(…)` attached to the call (the body is optional there),
+ *   4. an inline try/catch that answers a 4xx.
+ * All four are recognised — an audit that flags correct code stops being read.
+ */
+import { readFileSync } from "node:fs";
+
+const IN_SCOPE = [/^\/v1\/auth\//, /^\/v1\/account/, /^\/v1\/guest\//, /^\/v1\/admin\/tickets/];
+
+const src = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
+const lines = src.split(/\r?\n/);
+
+/** The route string nearest above `idx`, for a readable failure message. */
+function routeFor(idx) {
+  for (let i = idx; i >= 0 && i > idx - 400; i--) {
+    const m = /url\.pathname === "([^"]+)"|path\.startsWith\("([^"]+)"\)/.exec(lines[i]);
+    if (m) return m[1] ?? m[2];
+  }
+  return "(unresolved)";
+}
+
+const CALL = /await (readJsonLarge|readJsonBody|readJson)\(request\)/;
+const failures = [];
+let checked = 0;
+
+for (let i = 0; i < lines.length; i++) {
+  const line = lines[i];
+  const call = CALL.exec(line);
+  if (!call) continue;
+
+  const route = routeFor(i);
+  if (!IN_SCOPE.some((re) => re.test(route))) continue;
+  // A path.startsWith block reports its prefix; anything under it is in scope
+  // only if that prefix matches.
+  checked++;
+
+  const reader = call[1];
+  const name = /const (\w+) =/.exec(line)?.[1] ?? "body";
+  const window = [line, ...lines.slice(i + 1, i + 3)].join("\n");
+
+  const attachedCatch = /await \w+\(request\)\s*\.catch\(/.test(line);
+  const nullGuard = new RegExp(`if \\(!${name}\\b`).test(window);
+  const inlineCatch = new RegExp(
+    `try\\s*\\{[^}]*await ${reader}\\(request\\)[\\s\\S]{0,240}?catch[\\s\\S]{0,240}?\\b4\\d\\d\\b`,
+  ).test([lines[i - 1] ?? "", line, ...lines.slice(i + 1, i + 4)].join("\n"));
+
+  if (attachedCatch || nullGuard || inlineCatch) continue;
+
+  failures.push(
+    `${route} (L${i + 1}) calls the throwing ${reader} with no guard — a malformed body answers 500`,
+  );
+}
+
+if (failures.length) {
+  console.error("audit:body-readers — FAILED\n");
+  for (const f of failures) console.error(`  ${f}`);
+  console.error(`\n${failures.length} failure(s) of ${checked} in-scope body reads`);
+  process.exit(1);
+}
+console.log(`OK  - all ${checked} user-facing body reads are guarded; none can answer 500 on a bad body`);
