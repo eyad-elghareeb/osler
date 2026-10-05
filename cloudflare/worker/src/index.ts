@@ -6528,6 +6528,12 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
           } as any,
         });
       }
+      // The raw path above streams; this one buffers the whole object as text.
+      // A misclick on a hundreds-of-MB staged file would otherwise pull it all
+      // into isolate memory. Refuse up front — size is free metadata.
+      if ((obj.size ?? 0) > 10_000_000) {
+        return json({ error: "File too large to preview as text — download it instead" }, 413, origin, log);
+      }
       const body = await obj.text();
       return json({ body, contentType: obj.httpMetadata?.contentType ?? "application/octet-stream" }, 200, origin, log);
     }
