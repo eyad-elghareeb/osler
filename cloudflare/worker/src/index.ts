@@ -51,7 +51,7 @@ import { buildAdminUsersListQuery } from "./admin-users";
 import { supportThreadsWithMessages } from "./support-threads";
 import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-head";
 import { aggregateClsRoutes, aggregateMetrics, aggregateShiftSources, type VitalRow } from "./web-vitals";
-import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, copyPageSize, isBackfillCategory, escapeLike, BACKFILL_CATEGORIES, type OpLedger } from "./backfill-scope";
+import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, copyPageSize, isBackfillCategory, escapeLike, BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, type OpLedger } from "./backfill-scope";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT, metadataForDataFile, mergeFileMetas, type FileMeta } from "./backfill-adopt";
 import { CATEGORY_TO_DEFAULT_TYPE, CATEGORY_TYPE_MAP, clampInt, guessImageContentType, isArticleMetaFileName, r2KeyTooLong } from "./r2-keys";
 import {
@@ -6736,6 +6736,10 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       if (!cat || !(cat in CATEGORY_TYPE_MAP)) return json({ error: "Invalid prefix" }, 400, origin, log);
       const toCat = to.split("/")[0];
       if (toCat !== cat) return json({ error: "Cannot move across categories" }, 400, origin, log);
+      // The destination grows by every source relative path appended to it, so
+      // an over-long `to` fails every key at PUT time — refuse it up front
+      // instead of running a full listing pass that moves nothing.
+      if (to.length > MAX_PREFIX_CHARS) return json({ error: "Destination path is too long" }, 400, origin, log);
       // Each rename costs 3 subrequests (get, put, delete); the invocation
       // ledger caps the run (free-safe by default) and the caller re-invokes
       // until complete. Moved keys leave the source prefix, so resuming is
@@ -6745,6 +6749,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       const runReserve = opReserve(runLedger.cap);
       const MAX_RENAME_PER_RUN = Math.min(12, Math.max(0, Math.floor((runLedger.cap - runReserve - 12) / 3)));
       let moved = 0;
+      let skippedLongKeys = 0;
       let remaining = 0;
       /** [oldKey, newKey] for the D1 re-point, collected per run. */
       const movedPairs: Array<[string, string]> = [];
@@ -6756,6 +6761,11 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
           const rel = key.slice(prefix.length);
           if (!rel) continue;
           const dstKey = `${scope}/${to}/${rel}`;
+          // Same overflow class as copy-prefix: a long source relative path
+          // can push the destination past R2's 1024-byte key limit. Skipping
+          // loudly beats failing at PUT — and unlike copy the source keys
+          // stay listed, so an unreported skip would ALSO read as a stall.
+          if (r2KeyTooLong(dstKey)) { skippedLongKeys += 1; continue; }
           const src = await env.CONTENT.get(key);
           // Streamed copy — folder renames must survive 200 MB+ packs.
           if (!src || !src.body) continue;
@@ -6783,9 +6793,9 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       // partial run that relocated files and stopped is a material state
       // change with no trail otherwise. No-op resumptions stay quiet.
       if (moved > 0 || complete) {
-        await auditLog(env, session.user.id, "rename_r2_folder", null, { from, to, moved, remaining, complete }, log);
+        await auditLog(env, session.user.id, "rename_r2_folder", null, { from, to, moved, skippedLongKeys, remaining, complete }, log);
       }
-      return json({ ok: true, moved, remaining, complete, manifestStale }, 200, origin, log);
+      return json({ ok: true, moved, skippedLongKeys, remaining, complete, manifestStale }, 200, origin, log);
     }
     if (request.method === "POST" && path === "/v1/admin/content/backfill") {
       if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);

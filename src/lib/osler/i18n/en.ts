@@ -3421,6 +3421,7 @@ export const en = {
     "admin.studio.move.noKey": "no storage key",
     "admin.studio.move.folderCategoryLocked": "Folders cannot change category — the Worker only moves them within one. Move the files individually to change category.",
     "admin.studio.move.intoItself": "{name} cannot be moved into itself or into one of its own subfolders.",
+    "admin.studio.move.skippedLongKeys": "{n} file(s) of {name} were skipped: their names are too long for the new location. Shorten them and move again.",
     "admin.studio.stagedBusy": "A staged publish or discard is already running. Wait for it to finish.",
     "admin.studio.convertFirstOnly": "Converts only “{name}” — Convert works on one item at a time.",
     "admin.studio.actionNeedsFile": "{name} is a managed draft with no stored file yet. Publish it first, then use this action.",

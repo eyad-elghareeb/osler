@@ -421,34 +421,39 @@ async function listAllContent(status: string = "all"): Promise<ContentObject[]> 
  *  manifest on a completed run, the manifest is left stale too. Callers must
  *  report that instead of reporting a clean success. */
 async function loopBoundedRun<T>(
-  run: () => Promise<T & { complete: boolean; remaining: number; manifestStale?: boolean }>,
-  progress: (r: T & { complete: boolean; remaining: number; manifestStale?: boolean }) => number,
+  run: () => Promise<T & { complete: boolean; remaining: number; manifestStale?: boolean; skippedLongKeys?: number }>,
+  progress: (r: T & { complete: boolean; remaining: number; manifestStale?: boolean; skippedLongKeys?: number }) => number,
   maxRuns = 25
-): Promise<{ total: number; runs: number; remaining: number; complete: boolean; manifestStale: boolean }> {
+): Promise<{ total: number; runs: number; remaining: number; complete: boolean; manifestStale: boolean; skippedLongKeys: number }> {
   let total = 0;
   let runs = 0;
   let remaining = 0;
   let complete = false;
   let manifestStale = false;
+  let skippedLongKeys = 0;
   // A run that makes no progress is not proof that no future run would. The
   // per-invocation budget is spent across BOTH keyspaces, so a run can exhaust
   // it on content-files and reach content-staging with nothing left - the next
   // run, with a fresh budget, then makes real progress. Two consecutive
-  // no-progress runs is a reliable signal; one is not.
+  // no-progress runs is a reliable signal; one is not. Classified skips count
+  // as progress here: a skipped key was examined and deliberately left, not
+  // stuck — and for rename the source keys stay listed, so skip-only runs
+  // would otherwise read as a stall forever.
   let stalled = 0;
   for (; runs < maxRuns; runs++) {
     const r = await run();
     total += progress(r);
+    skippedLongKeys += r.skippedLongKeys ?? 0;
     remaining = r.remaining;
     if (r.manifestStale) manifestStale = true;
     if (r.complete) { complete = true; break; }
-    if (progress(r) === 0) {
+    if (progress(r) === 0 && (r.skippedLongKeys ?? 0) === 0) {
       if (++stalled >= 2) break;
     } else {
       stalled = 0;
     }
   }
-  return { total, runs, remaining, complete, manifestStale };
+  return { total, runs, remaining, complete, manifestStale, skippedLongKeys };
 }
 
 // ── Public API surface ───────────────────────────────────────────────────────
@@ -758,11 +763,11 @@ export const adminApi = {
    *  "library/cardiology" → "library/cardio". The worker bounds each run to
    *  fit the free-plan subrequest cap, so the helper loops until complete. */
   renameR2Folder:  async (from: string, to: string) => {
-    const { total, runs, remaining, complete, manifestStale } = await loopBoundedRun(
-      () => req<{ ok: boolean; moved: number; remaining: number; complete: boolean; manifestStale?: boolean }>("/v1/admin/content/r2-rename-prefix", "POST", { from, to }),
+    const { total, runs, remaining, complete, manifestStale, skippedLongKeys } = await loopBoundedRun(
+      () => req<{ ok: boolean; moved: number; remaining: number; complete: boolean; manifestStale?: boolean; skippedLongKeys?: number }>("/v1/admin/content/r2-rename-prefix", "POST", { from, to }),
       (r) => r.moved
     );
-    return { ok: true, moved: total, runs, remaining, complete, manifestStale };
+    return { ok: true, moved: total, runs, remaining, complete, manifestStale, skippedLongKeys };
   },
   /** Recursively delete every key under a content-files/ (and content-staging/)
    *  prefix, then regenerate the category manifest. `prefix` is the folder
@@ -770,11 +775,11 @@ export const adminApi = {
    *  each run to fit the free-plan subrequest cap, so the helper loops until
    *  complete. */
   deleteR2Folder:  async (prefix: string) => {
-    const { total, runs, remaining, complete, manifestStale } = await loopBoundedRun(
-      () => req<{ ok: boolean; deleted: number; remaining: number; complete: boolean; manifestStale?: boolean }>("/v1/admin/content/r2-delete-prefix", "POST", { prefix }),
+    const { total, runs, remaining, complete, manifestStale, skippedLongKeys } = await loopBoundedRun(
+      () => req<{ ok: boolean; deleted: number; remaining: number; complete: boolean; manifestStale?: boolean; skippedLongKeys?: number }>("/v1/admin/content/r2-delete-prefix", "POST", { prefix }),
       (r) => r.deleted
     );
-    return { ok: true, deleted: total, runs, remaining, complete, manifestStale };
+    return { ok: true, deleted: total, runs, remaining, complete, manifestStale, skippedLongKeys };
   },
   /** Create an "empty folder" by writing a `.keep` placeholder. */
   createR2Folder:  (path: string)                => req<{ ok: boolean; key: string }>("/v1/admin/content/r2-folder", "POST", { path }),

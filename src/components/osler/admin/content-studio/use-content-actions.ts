@@ -645,7 +645,11 @@ export function useContentActions({
             });
             return;
           }
-          toast({ title: t("admin.toast.renamedFolder", { path: d.pathInput }), description: res.manifestStale ? t("admin.studio.manifestStaleWarning") : undefined, variant: res.manifestStale ? "destructive" : "default" });
+          const renameNotes = [
+            res.manifestStale ? t("admin.studio.manifestStaleWarning") : null,
+            res.skippedLongKeys > 0 ? t("admin.studio.move.skippedLongKeys", { name: fromFolder, n: String(res.skippedLongKeys) }) : null,
+          ].filter((s): s is string => !!s);
+          toast({ title: t("admin.toast.renamedFolder", { path: d.pathInput }), description: renameNotes.length ? renameNotes.join("\n") : undefined, variant: renameNotes.length ? "destructive" : "default" });
           // The Worker regenerates the manifest when the bounded run completes.
         } else {
           const res = await adminApi.renameR2Key(d.pathParent, to);
@@ -721,6 +725,9 @@ export function useContentActions({
             continue;
           }
           staleManifest = staleManifest || res.manifestStale;
+          if (res.skippedLongKeys > 0) {
+            failures.push(t("admin.studio.move.skippedLongKeys", { name: node.name, n: String(res.skippedLongKeys) }));
+          }
           movedCount++;
         } else {
           const rawKey = node.r2Key ?? "";

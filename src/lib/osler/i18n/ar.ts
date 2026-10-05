@@ -3417,6 +3417,7 @@ export const ar = {
     "admin.studio.move.noKey": "لا يوجد مفتاح تخزين",
     "admin.studio.move.folderCategoryLocked": "المجلدات لا يمكنها تغيير الفئة — الخادم ينقلها داخل فئة واحدة فقط. انقل الملفات فرادى لتغيير الفئة.",
     "admin.studio.move.intoItself": "لا يمكن نقل {name} إلى نفسه أو إلى أحد مجلداته الفرعية.",
+    "admin.studio.move.skippedLongKeys": "تم تخطي {n} ملف من {name}: أسماؤها طويلة جدًا بحيث لا تناسب الموقع الجديد. اختصرها ثم انقل مجددًا.",
     "admin.studio.stagedBusy": "هناك نشر أو حذف للملفات المرحّلة قيد التنفيذ بالفعل. انتظر حتى ينتهي.",
     "admin.studio.convertFirstOnly": "يحوّل «{name}» فقط — يعمل التحويل على عنصر واحد في كل مرة.",
     "admin.studio.actionNeedsFile": "{name} مسودة مُدارة ليس لها ملف مخزّن بعد. انشرها أولًا ثم استخدم هذا الإجراء.",
