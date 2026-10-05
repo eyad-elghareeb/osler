@@ -215,6 +215,12 @@ describe("mergeKind — bookmarks", () => {
     const r = mergeKind(remote, { "b": { a: 2 } }, "bookmarks");
     expect(r.changed).toBe(false);
   });
+
+  it("drops a non-finite deletedAt instead of storing NaN", () => {
+    const r = mergeKind({ "a": { a: 100 } }, { "a": { a: 100, d: "abc" as any } }, "bookmarks");
+    expect(r.records["a"]).toEqual({ a: 100 });
+    expect(JSON.stringify(r.records)).not.toContain("null");
+  });
 });
 
 describe("mergeKind — videos", () => {

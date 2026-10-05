@@ -257,9 +257,15 @@ function mergeBookmarkEntries(remote: Record<string, any>, local: Record<string,
   return { records: out, changed, json };
 }
 
-/** Legacy bookmarks stored bare `1`s; treat anything without `a` as added at 0. */
+/** Legacy bookmarks stored bare `1`s; treat anything without `a` as added at 0.
+ *  Both counters are attacker-controllable, so a non-finite `d` must not survive
+ *  as NaN: Math.max(NaN, x) is NaN, which JSON stores as null and the live check
+ *  `a > (d ?? 0)` then reads as deleted. */
 function normalizeBookmarkEntry(v: any): { a?: number; d?: number } {
-  if (v && typeof v === "object") return { a: Number(v.a) || 0, ...(v.d ? { d: Number(v.d) } : {}) };
+  if (v && typeof v === "object") {
+    const d = Number(v.d);
+    return { a: Number(v.a) || 0, ...(v.d && Number.isFinite(d) && d ? { d } : {}) };
+  }
   return { a: 0 };
 }
 
