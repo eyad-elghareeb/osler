@@ -837,18 +837,24 @@ export const adminApi = {
   /** Sweep orphaned managed R2 objects (content/<type>/<uuid>/ keys with no
    *  content_objects row — debris from failed backfill runs). Bounded per
    *  invocation; loops until complete. Returns total deleted + remaining. */
-  gcOrphans:       async () => {
+  gcOrphans:       async (opts?: { shouldCancel?: () => boolean; onProgress?: (p: { runs: number; deleted: number }) => void }) => {
     let deleted = 0;
     let runs = 0;
     for (;;) {
+      if (opts?.shouldCancel?.()) return { ok: true, deleted, runs, remaining: 0, cancelled: true as const };
       const r = await req<{ ok: boolean; scanned: number; deleted: number; remaining: number; complete: boolean }>("/v1/admin/content/gc-orphans", "POST");
       deleted += r.deleted;
       runs += 1;
+      opts?.onProgress?.({ runs, deleted });
       // Already-deleted orphans vanish from the listing, so a run that
       // deletes nothing while claiming work remains is stuck, not slow.
-      if (r.complete) return { ok: true, deleted, runs, remaining: 0 };
-      if (r.deleted === 0 && runs >= 3) return { ok: true, deleted, runs, remaining: r.remaining };
-      if (runs >= 200) return { ok: true, deleted, runs, remaining: r.remaining };
+      if (r.complete) return { ok: true, deleted, runs, remaining: 0, cancelled: false as const };
+      if (r.deleted === 0 && runs >= 3) return { ok: true, deleted, runs, remaining: r.remaining, cancelled: false as const };
+      if (runs >= 200) return { ok: true, deleted, runs, remaining: r.remaining, cancelled: false as const };
+      // Same pacing as the other auto-loopers: without it this fired requests
+      // as fast as round-trips allowed, and 200 of them is a rate-limit
+      // problem rather than a cleanup.
+      await new Promise((res) => setTimeout(res, 300));
     }
   },
 

@@ -78,6 +78,9 @@ export interface ExplorerToolbarProps {
   onCancelBackfill?: () => void;
   onGcOrphans?: () => void;
   gcRunning?: boolean;
+  /** Live orphan-sweep counts. */
+  gcProgress?: { runs: number; deleted: number } | null;
+  onCancelGc?: () => void;
   onVerifyFolder?: () => void;
   onCopyFolder?: () => void;
   railOpen: boolean;
@@ -99,7 +102,7 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
     onNewFile, onNewFolder, onUpload, onNewContent,
     onRegenerateManifests, regenerating,
     onBackfill, backfilling, backfillProgress, onCancelBackfill,
-    onGcOrphans, gcRunning,
+    onGcOrphans, gcRunning, gcProgress, onCancelGc,
     onVerifyFolder, onCopyFolder,
     railOpen, onToggleRail, detailOpen, onToggleDetail, className,
   } = props;
@@ -305,15 +308,15 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
                   items: String(backfillProgress?.backfilled ?? 0),
                   runs: String(backfillProgress?.runs ?? 0),
                 })
-              : t("admin.studio.sweepingOrphans")}
-          {/* Interruptible: an import can be hundreds of round trips, and every
-              run is idempotent, so stopping costs only the current run. */}
-          {backfilling && onCancelBackfill && (
+              : t("admin.studio.gcProgress", { files: String(gcProgress?.deleted ?? 0) })}
+          {/* Interruptible: every long sweep is idempotent per run, so stopping
+              costs at most the run in flight. */}
+          {((backfilling && onCancelBackfill) || (gcRunning && onCancelGc)) && (
             <button
               type="button"
-              onClick={onCancelBackfill}
-              aria-label={t("admin.studio.stopImport")}
-              title={t("admin.studio.stopImport")}
+              onClick={backfilling ? onCancelBackfill : onCancelGc}
+              aria-label={t("admin.studio.stopSweep")}
+              title={t("admin.studio.stopSweep")}
               className="-me-0.5 ms-0.5 inline-flex size-4 items-center justify-center rounded-full hover:bg-primary/20 focus-visible:ring-2 focus-visible:ring-primary/40"
             >
               <X className="size-3" />

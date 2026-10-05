@@ -185,6 +185,9 @@ export interface ContentActions {
   gcOrphans: () => Promise<void>;
   /** Whether an orphan sweep is in flight. */
   gcRunning: boolean;
+  /** Live counts while the orphan sweep runs. */
+  gcProgress: { runs: number; deleted: number } | null;
+  cancelGc: () => void;
   /** A staged publish/discard is in flight. */
   publishingStaged: boolean;
   /** Whether a confirm-dialog mutation (delete / path submit) is in flight. */
@@ -233,6 +236,8 @@ export function useContentActions({
   const [backfillProgress, setBackfillProgress] = React.useState<{ runs: number; backfilled: number } | null>(null);
   const backfillCancel = React.useRef(false);
   const [gcRunning, setGcRunning] = React.useState(false);
+  const [gcProgress, setGcProgress] = React.useState<{ runs: number; deleted: number } | null>(null);
+  const gcCancel = React.useRef(false);
   /** A staged publish/discard is in flight. These are the most consequential
    *  operations in the studio (they move files into or out of the
    *  student-facing keyspace) and previously had no state at all, so the
@@ -406,15 +411,22 @@ export function useContentActions({
   async function gcOrphans() {
     if (!capabilities.bulkStorage) return;
     setGcRunning(true);
+    gcCancel.current = false;
+    setGcProgress({ runs: 0, deleted: 0 });
     try {
-      const res = await adminApi.gcOrphans();
-      haptic("success");
+      const res = await adminApi.gcOrphans({
+        shouldCancel: () => gcCancel.current,
+        onProgress: (p) => setGcProgress({ runs: p.runs, deleted: p.deleted }),
+      });
+      haptic(res.cancelled ? "warning" : "success");
       toast({
         title: t("admin.toast.gcOrphansSuccess"),
-        description: t("admin.toast.gcOrphansSuccessDesc", {
-          deleted: String(res.deleted),
-          remaining: String(res.remaining),
-        }),
+        description:
+          t("admin.toast.gcOrphansSuccessDesc", {
+            deleted: String(res.deleted),
+            remaining: String(res.remaining),
+          }) +
+          (res.cancelled ? ` ${t("admin.studio.cancelledEarly")}` : ""),
       });
       onMutated();
     } catch (err) {
@@ -422,7 +434,14 @@ export function useContentActions({
       toast({ title: t("admin.toast.gcOrphansFailed"), description: errText(err), variant: "destructive" });
     } finally {
       setGcRunning(false);
+      setGcProgress(null);
+      gcCancel.current = false;
     }
+  }
+
+  /** Stop the orphan sweep between runs. Deleted files stay deleted. */
+  function cancelGc() {
+    gcCancel.current = true;
   }
 
   // ── Path validation ───────────────────────────────────────────────────
@@ -1284,6 +1303,8 @@ export function useContentActions({
     cancelBackfill,
     gcOrphans,
     gcRunning,
+    gcProgress,
+    cancelGc,
     publishingStaged,
     mutating,
   }), [capabilities, onMutated, onPromoted, adopting, regenerating, backfilling, gcRunning, publishingStaged, mutating, t, toast, router, autoRebuildForCategory]);
