@@ -80,7 +80,7 @@ export function useFolderFields(initial?: { category: ContentCategory; folder: s
     /** True once there is enough to act on. A bare category root is allowed for
      *  Verify (a whole-category count is useful) but not for Copy. */
     error,
-    isValid: !!error,
+    isValid: !error,
   };
 }
 
