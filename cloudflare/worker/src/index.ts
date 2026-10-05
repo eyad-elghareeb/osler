@@ -9276,7 +9276,22 @@ export default {
         }
         const syncShard = userSyncShard(session.user);
         await ensureShardSchema(env, "sync", syncShard);
-        const body = await readJsonBody(request, MAX_GZIP_BODY_BYTES); const statements: any[] = []; const changedKinds: string[] = []; const response: Record<string, any> = {};
+        let body: any;
+        try {
+          body = await readJsonBody(request, MAX_GZIP_BODY_BYTES);
+        } catch (error: any) {
+          // A malformed, corrupt or oversized sync payload is the client's
+          // fault, never a 500: without this the top-level catch answers
+          // "our servers hiccuped" for a request that fails identically retry.
+          const tooLarge = /too large/i.test(String(error?.message || ""));
+          return json(
+            { error: tooLarge ? "Request body too large" : "Invalid request" },
+            tooLarge ? 413 : 400,
+            origin,
+            log,
+          );
+        }
+        const statements: any[] = []; const changedKinds: string[] = []; const response: Record<string, any> = {};
         const bodyKinds = new Set<string>();
         for (const kind of SYNC_KINDS) if (body[kind] && typeof body[kind] === "object") bodyKinds.add(kind);
         const kindsToSync = SYNC_KINDS.filter((kind) => bodyKinds.has(kind));

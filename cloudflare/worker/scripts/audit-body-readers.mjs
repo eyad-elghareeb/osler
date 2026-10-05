@@ -29,7 +29,7 @@
  */
 import { readFileSync } from "node:fs";
 
-const IN_SCOPE = [/^\/v1\/auth\//, /^\/v1\/account/, /^\/v1\/guest\//, /^\/v1\/admin\/tickets/];
+const IN_SCOPE = [/^\/v1\/auth\//, /^\/v1\/account/, /^\/v1\/guest\//, /^\/v1\/admin\/tickets/, /^\/v1\/sync$/];
 
 const src = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
 const lines = src.split(/\r?\n/);
@@ -43,7 +43,7 @@ function routeFor(idx) {
   return "(unresolved)";
 }
 
-const CALL = /await (readJsonLarge|readJsonBody|readJson)\(request\)/;
+const CALL = /await (readJsonLarge|readJsonBody|readJson)\(request(?:,\s*[^)]+)?\)/;
 const failures = [];
 let checked = 0;
 
@@ -65,8 +65,8 @@ for (let i = 0; i < lines.length; i++) {
   const attachedCatch = /await \w+\(request\)\s*\.catch\(/.test(line);
   const nullGuard = new RegExp(`if \\(!${name}\\b`).test(window);
   const inlineCatch = new RegExp(
-    `try\\s*\\{[^}]*await ${reader}\\(request\\)[\\s\\S]{0,240}?catch[\\s\\S]{0,240}?\\b4\\d\\d\\b`,
-  ).test([lines[i - 1] ?? "", line, ...lines.slice(i + 1, i + 4)].join("\n"));
+    `try\\s*\\{[^}]*await ${reader}\\(request(?:,\\s*[^)]+)?\\)[\\s\\S]{0,200}?catch[\\s\\S]{0,900}?\\b4\\d\\d\\b`,
+  ).test([lines[i - 2] ?? "", lines[i - 1] ?? "", line, ...lines.slice(i + 1, i + 14)].join("\n"));
 
   if (attachedCatch || nullGuard || inlineCatch) continue;
 
