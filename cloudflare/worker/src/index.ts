@@ -753,14 +753,13 @@ async function readJson(request: Request): Promise<any> {
   return readJsonBody(request, 1_000_000);
 }
 /**
- * Body reader for the AUTH routes, which returns null instead of throwing.
+ * Body reader for user-facing routes, which returns null instead of throwing.
  *
- * readJson throws on a malformed body, and an auth route that lets that escape
+ * readJson throws on a malformed body, and a route that lets that escape
  * reaches the top-level catch and answers 500. The user then sees "our servers
  * hiccuped" for what is purely a bad request — one that will fail identically
- * on every retry, which is the worst possible advice to give someone. This was
- * the only route to a 500 from a client-side fault on the login, register,
- * refresh, reset, verify and Google-consume paths.
+ * on every retry, which is the worst possible advice to give someone. Used by
+ * the auth, account, guest and ticket routes (see audit:body-readers).
  *
  * Callers answer 400. The Google CALLBACK is deliberately not routed through
  * here: it is a browser navigation, so it cannot return a status body and

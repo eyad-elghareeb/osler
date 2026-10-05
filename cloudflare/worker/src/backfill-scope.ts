@@ -146,6 +146,12 @@ export function ledgerFrom(env: unknown): OpLedger {
  */
 export function listingPageCap(ledger: OpLedger, reserve: number): number {
   const avail = ledger.cap - reserve - ledger.used;
+  // Floor of 1 is deliberate: every caller MUST pre-check
+  // `used >= cap - reserve` before spending a list() inside the loop, so an
+  // exhausted ledger enters the loop once, hits the guard, marks truncated and
+  // breaks without spending. Returning 0 instead would skip the loop entirely
+  // and report a complete scan of nothing — a false-complete that can rewrite
+  // a manifest from an empty listing.
   return Math.max(1, Math.min(40, Math.floor(avail / 4)));
 }
 
@@ -195,10 +201,10 @@ export function parseCopyPrefix(fromRaw: unknown, toRaw: unknown): CopyPrefix {
     if (typeof raw !== "string" || !raw.trim()) throw new Error(`${label} prefix required`);
     const trimmed = raw.trim().replace(/^\/+/, "");
     if (trimmed.includes("..") || trimmed.includes("\\")) throw new Error(`Invalid ${label} prefix`);
-    // Same two rules as parseBackfillScope, for the same reasons.
+    // Same two rules as parseBackfillScope, for the same reasons: control
+    // characters would land in written keys and manifests, and an over-long
+    // destination produces keys R2 rejects at PUT.
     if (hasControlChars(trimmed)) throw new Error(`Invalid ${label} prefix`);
-    // Same two rules as parseBackfillScope, for the same reasons.
-
     if (trimmed.length > MAX_PREFIX_CHARS) throw new Error(`${label} prefix is too long`);
     const n = trimmed.endsWith("/") ? trimmed : `${trimmed}/`;
     if (!n.startsWith("content-files/")) throw new Error(`${label} prefix must start with content-files/`);

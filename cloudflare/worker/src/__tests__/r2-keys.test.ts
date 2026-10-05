@@ -40,6 +40,8 @@ describe("clampInt", () => {
   it("clamps the default itself, so a bad default cannot escape the range", () => {
     expect(clampInt("abc", 500, 100)).toBe(100);
     expect(clampInt("abc", 0, 100)).toBe(1);
+    expect(clampInt("abc", Number.NaN, 100)).toBe(1);
+    expect(clampInt(Number.NaN, Number.NaN, 100)).toBe(1);
   });
 
   it("handles 0 as a real value where callers allow it (maxChars === 0 means unlimited)", () => {

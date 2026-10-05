@@ -102,15 +102,18 @@ export function isArticleMetaFileName(name: string): boolean {
  * ask for less, and clamping those to 1 is the friendlier reading.
  */
 export function clampInt(raw: unknown, def: number, max: number): number {
+  // The default itself must be sane: a NaN def would otherwise propagate NaN
+  // through Math.min/Math.max untouched and return NaN to the caller.
+  const safeDef = Number.isFinite(def) ? Math.min(max, Math.max(1, Math.trunc(def))) : 1;
   if (typeof raw === "number") {
-    return Number.isFinite(raw) ? Math.min(max, Math.max(1, Math.trunc(raw))) : clampInt(undefined, def, max);
+    return Number.isFinite(raw) ? Math.min(max, Math.max(1, Math.trunc(raw))) : safeDef;
   }
   // A blank or whitespace-only value is MISSING, not zero. `Number("  ")` is 0,
   // which would otherwise clamp a `?limit=%20%20` down to a single row instead
   // of honouring the default.
   const text = String(raw ?? "").trim();
-  if (!text) return Math.min(Math.max(1, def), max);
+  if (!text) return safeDef;
   const n = Number(text);
-  if (!Number.isFinite(n)) return Math.min(Math.max(1, def), max);
+  if (!Number.isFinite(n)) return safeDef;
   return Math.min(max, Math.max(1, Math.trunc(n)));
 }
