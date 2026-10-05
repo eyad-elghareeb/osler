@@ -13,8 +13,9 @@
     "tail": "wrangler tail",
     "secret:list": "wrangler secret list",
     "seed-admin": "npx tsx seed-admin.ts",
-    "test": "npm run audit:content-inserts && vitest run",
+    "test": "npm run audit:content-inserts && npm run audit:auth-bodies && vitest run",
     "audit:content-inserts": "node scripts/audit-content-inserts.mjs",
+    "audit:auth-bodies": "node scripts/audit-auth-bodies.mjs",
     "test:watch": "vitest"
   },
   "devDependencies": {

@@ -750,6 +750,27 @@ async function requestBodyText(request: Request, maxTextBytes: number): Promise<
 async function readJson(request: Request): Promise<any> {
   return readJsonBody(request, 1_000_000);
 }
+/**
+ * Body reader for the AUTH routes, which returns null instead of throwing.
+ *
+ * readJson throws on a malformed body, and an auth route that lets that escape
+ * reaches the top-level catch and answers 500. The user then sees "our servers
+ * hiccuped" for what is purely a bad request — one that will fail identically
+ * on every retry, which is the worst possible advice to give someone. This was
+ * the only route to a 500 from a client-side fault on the login, register,
+ * refresh, reset, verify and Google-consume paths.
+ *
+ * Callers answer 400. The Google CALLBACK is deliberately not routed through
+ * here: it is a browser navigation, so it cannot return a status body and
+ * redirects to a failure page instead.
+ */
+async function readAuthJson(request: Request): Promise<any | null> {
+  try {
+    return await readJson(request);
+  } catch {
+    return null;
+  }
+}
 
 /** Like readJson but with an explicit decompressed-size cap. Used by the sync
  *  PUT where gzip'd progress snapshots can legitimately exceed 1MB raw. */
@@ -1325,8 +1346,22 @@ async function issueRefreshToken(env: Env, userId: string, sessionId: string | n
 async function issueSessionWithRefresh(user: UserRow, env: Env, userAgent?: string | null) {
   const session = await issueSession(user, env, userAgent);
   const claims = JSON.parse(decoder.decode(unb64url(session.token.split(".")[0]))) as { sid?: string };
-  const refresh = await issueRefreshToken(env, user.id, claims.sid ?? null, userAgent);
-  return { ...session, ...refresh };
+  try {
+    const refresh = await issueRefreshToken(env, user.id, claims.sid ?? null, userAgent);
+    return { ...session, ...refresh };
+  } catch (error) {
+    // Two sequential writes with nothing between them: if the refresh-token
+    // insert fails, the session row is live but was never delivered to anyone.
+    // It would sit there as an unreachable session for the full TTL while the
+    // user gets a 500 they cannot act on. Drop the orphan and rethrow so the
+    // route's own error handling still decides what they see.
+    try {
+      await env.DB.prepare("DELETE FROM sessions WHERE id = ?").bind(claims.sid ?? "").run();
+    } catch (cleanupError) {
+      console.error("orphan session cleanup failed:", cleanupError);
+    }
+    throw error;
+  }
 }
 
 /**
@@ -8359,7 +8394,8 @@ export default {
       }
       if (request.method === "POST" && url.pathname === "/v1/auth/google/consume") {
         if (!rateLimit(ip, "auth:google:consume")) return json({ error: "Too many attempts" }, 429, origin, log);
-        const body = await readJson(request);
+        const body = await readAuthJson(request);
+        if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         const ticket = typeof body.ticket === "string" ? body.ticket : "";
         const handoff = ticket && await env.DB.prepare("SELECT * FROM auth_handoffs WHERE ticket_hash = ? AND used_at IS NULL AND expires_at > ?").bind(await sha256(ticket), now()).first<any>();
         if (!handoff) return json({ error: "This sign-in link is invalid or expired" }, 400, origin, log);
@@ -8387,7 +8423,8 @@ export default {
       // ── Registration ──
       if (request.method === "POST" && url.pathname === "/v1/auth/register") {
         if (!rateLimit(ip, "auth:register")) return json({ error: "Too many registration attempts" }, 429, origin, log);
-        const body = await readJson(request);
+        const body = await readAuthJson(request);
+        if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         const username = String(body.username || "").trim();
         const email = body.email ? String(body.email).trim().toLowerCase() : null;
         const displayName = String(body.displayName || username).trim().slice(0, 80);
@@ -8414,7 +8451,9 @@ export default {
       // ── Login ──
       if (request.method === "POST" && url.pathname === "/v1/auth/login") {
         if (!rateLimit(ip, "auth:login")) return json({ error: "Too many login attempts" }, 429, origin, log);
-        const body = await readJson(request); const identifier = String(body.identifier || "").trim();
+        const body = await readAuthJson(request);
+        if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
+        const identifier = String(body.identifier || "").trim();
         if (!identifier || !validPassword(body.password)) return json({ error: "Invalid username or password" }, 401, origin, log);
         // Distributed brute-force guard: identifier+IP pairs locked in D1
         // after repeated consecutive failures (shared across all isolates).
@@ -8485,7 +8524,8 @@ export default {
       // proactive loop, sync 401) without ever bothering the user.
       if (request.method === "POST" && url.pathname === "/v1/auth/refresh-token") {
         if (!rateLimit(ip, "auth:refresh")) return json({ error: "Too many attempts" }, 429, origin, log);
-        const body = await readJson(request);
+        const body = await readAuthJson(request);
+        if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         const rotated = await rotateViaRefreshToken(String(body.refreshToken || ""), env, request.headers.get("user-agent"));
         if (!rotated) return json({ error: "Session is no longer valid — please sign in again", code: "refresh_revoked" }, 401, origin, log);
         return json(rotated, 200, origin, log);
@@ -8494,7 +8534,9 @@ export default {
       // ── Password reset ──
       if (request.method === "POST" && url.pathname === "/v1/auth/reset/request") {
         if (!rateLimit(ip, "auth:reset")) return json({ error: "Too many reset attempts" }, 429, origin, log);
-        const body = await readJson(request); const email = String(body.email || "").trim().toLowerCase();
+        const body = await readAuthJson(request);
+        if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
+        const email = String(body.email || "").trim().toLowerCase();
         // Fail closed on the challenge regardless of email validity so a bot
         // can't probe or mail-bomb the endpoint without first solving
         // Turnstile. Account existence is still never revealed (ok:true below).
@@ -8528,7 +8570,8 @@ export default {
       }
       if (request.method === "POST" && url.pathname === "/v1/auth/reset/confirm") {
         if (!rateLimit(ip, "auth:reset")) return json({ error: "Too many reset attempts" }, 429, origin, log);
-        const body = await readJson(request);
+        const body = await readAuthJson(request);
+        if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         // Setting a new password is a high-value action — require a fresh
         // challenge even though the reset link itself is already a bearer of intent.
         if (!await verifyTurnstile(body.turnstileToken, env)) return json({ error: "Verification failed" }, 400, origin, log);
@@ -8548,7 +8591,8 @@ export default {
       // ── Email verification ──
       if (request.method === "POST" && url.pathname === "/v1/auth/verify/request") {
         if (!rateLimit(ip, "auth:register")) return json({ error: "Too many attempts" }, 429, origin, log);
-        const body = await readJson(request);
+        const body = await readAuthJson(request);
+        if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         // Verifying sends an email that could otherwise be used to mail-bomb a
         // victim — gate it on the challenge like every other unauthenticated
         // mail-triggering endpoint.
@@ -8564,7 +8608,8 @@ export default {
       }
       if (request.method === "POST" && url.pathname === "/v1/auth/verify/confirm") {
         if (!rateLimit(ip, "auth:register")) return json({ error: "Too many attempts" }, 429, origin, log);
-        const body = await readJson(request);
+        const body = await readAuthJson(request);
+        if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         if (typeof body.token !== "string" || !body.token) return json({ error: "Invalid verification request" }, 400, origin, log);
         const row = await env.DB.prepare("SELECT * FROM email_verify_tokens WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?").bind(await sha256(body.token), now()).first<any>();
         if (!row) return json({ error: "This verification link is invalid or expired" }, 400, origin, log);
