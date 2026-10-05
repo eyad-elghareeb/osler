@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
+import { hasControlChars } from "./folder-prefix";
 import { haptic } from "@/lib/osler/native";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -116,6 +117,10 @@ export function MoveContentDialog({
 
   const cleanDestination = subfolderPath.trim().replace(/^\/+/, "").replace(/\/+$/, "");
   const fullDestinationPath = cleanDestination ? `${selectedCategory}/${cleanDestination}` : selectedCategory;
+  // Flagged inline so a typo fails HERE with a readable message, not as a
+  // worker 400 ("Invalid key") after the dialog closes. Same rule as the
+  // folder fields (no `..`, no backslash, no control characters).
+  const destinationInvalid = cleanDestination.includes("..") || cleanDestination.includes("\\") || hasControlChars(cleanDestination);
 
   async function handleMove() {
     haptic("light");
@@ -250,6 +255,9 @@ export function MoveContentDialog({
                 className="h-6 min-w-0 flex-1 border-0 bg-transparent p-0 text-xs text-foreground font-mono focus-visible:ring-0 shadow-none"
               />
             </div>
+            {destinationInvalid && (
+              <p className="text-xs text-destructive">{t("admin.studio.folder.error.invalid")}</p>
+            )}
           </div>
         </div>
 
@@ -257,7 +265,7 @@ export function MoveContentDialog({
           <Button variant="outline" size="sm" onClick={onClose} disabled={busy}>
             {t("common.cancel")}
           </Button>
-          <Button size="sm" onClick={handleMove} disabled={busy}>
+          <Button size="sm" onClick={handleMove} disabled={busy || destinationInvalid}>
             {busy ? (
               <>
                 <Loader2 className="me-1.5 size-3.5 animate-spin" />
