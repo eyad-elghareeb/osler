@@ -978,6 +978,10 @@ export const adminApi = {
     const maxRuns = Math.min(500, Math.max(1, opts?.maxRuns ?? 200));
     let backfilled = 0;
     let runs = 0;
+    // Per-file problems the server reported. Dropping them meant a successful
+    // sweep could hide half-adopted packs — the toast is the only place an
+    // operator will ever see them (same shape as adoptFolderAuto).
+    const errors: string[] = [];
     for (; runs < maxRuns; runs++) {
       if (opts?.shouldCancel?.()) break;
       let lastErr: unknown = null;
@@ -986,8 +990,9 @@ export const adminApi = {
         try {
           const r = await adminApi.backfillContent({ prefix, limit: opts?.limit ?? 20 });
           backfilled += r.backfilled;
+          if (r.errors?.length) errors.push(...r.errors);
           opts?.onProgress?.({ runs: runs + 1, backfilled, complete: r.complete });
-          if (r.complete) return { ok: true, backfilled, runs: runs + 1, complete: true as const };
+          if (r.complete) return { ok: true, backfilled, runs: runs + 1, complete: true as const, errors };
           done = true;
         } catch (err) {
           lastErr = err;
@@ -1000,7 +1005,7 @@ export const adminApi = {
       if (!done && lastErr) throw lastErr;
       await new Promise((res) => setTimeout(res, 300));
     }
-    return { ok: true, backfilled, runs, complete: false as const };
+    return { ok: true, backfilled, runs, complete: false as const, errors };
   },
 
   // Review (admin only)

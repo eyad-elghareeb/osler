@@ -361,19 +361,23 @@ export function useContentActions({
         onMutated();
         return;
       }
-      // Legacy whole-bucket path (no prefix reaching here): the shared
+      // Legacy whole-bucket path (toolbar entry with no folder): the shared
       // backfill endpoint loops until complete, then manifests rebuild.
       const res = await adminApi.backfillFolderAuto("", {
         limit: 20,
-        maxRuns: 150,
+        maxRuns: 200,
       });
-      // Whole-bucket runs keep the legacy full rebuild.
+      // Whole-bucket runs keep the legacy full rebuild. A rebuild failure must
+      // not mask a successful adopt — but it must be SAID: otherwise the toast
+      // reports success while the student-facing index is stale.
+      let rebuildFailed = false;
       try {
         autoRebuildForCategory("all");
       } catch {
-        // Manifest rebuild failure must not mask a successful adopt.
+        rebuildFailed = true;
       }
-      haptic(res.complete ? "success" : "warning");
+      const hasProblems = res.errors.length > 0 || rebuildFailed;
+      haptic(res.complete && !hasProblems ? "success" : "warning");
       toast({
         title: res.complete
           ? t("admin.toast.backfillSuccess")
@@ -383,8 +387,12 @@ export function useContentActions({
             backfilled: String(res.backfilled),
             existing: String(0),
           }) +
-          (res.complete ? "" : ` (${t("admin.toast.backfillRuns", { runs: String(res.runs) })})`),
-        variant: res.complete ? "default" : "destructive",
+          (res.complete ? "" : ` (${t("admin.toast.backfillRuns", { runs: String(res.runs) })})`) +
+          (res.errors.length
+            ? ` ${t("admin.toast.backfillProblems", { n: String(res.errors.length) })}: ${res.errors[0]}`
+            : "") +
+          (rebuildFailed ? ` ${t("admin.toast.backfillManifestStale")}` : ""),
+        variant: res.complete && !hasProblems ? "default" : "destructive",
       });
       invalidateLocalCaches();
       onMutated();

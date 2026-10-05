@@ -2704,6 +2704,7 @@ export const ar = {
     "admin.toast.backfillEmptyDesc": "تم العثور على {keys} ملفًا، لكن لا يوجد بينها محتوى. تحقق من المجلد.",
     "admin.toast.backfillRuns": "{runs} جولات",
     "admin.toast.backfillProblems": "{n} عنصر يحتاج إلى انتباه",
+    "admin.toast.backfillManifestStale": "تعذّرت إعادة بناء فهرس المحتوى — أعد بناءه قبل أن يرى الطلاب هذه المجلدات.",
     "admin.toast.gcOrphansSuccess": "اكتمل التنظيف",
     "admin.toast.gcOrphansSuccessDesc": "تم حذف {deleted} ملفًا متبقيًا. لا يزال {remaining} بحاجة إلى مراجعة.",
     "admin.toast.gcOrphansFailed": "فشل التنظيف",

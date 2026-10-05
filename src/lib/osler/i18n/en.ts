@@ -2708,6 +2708,7 @@ export const en = {
     "admin.toast.backfillEmptyDesc": "{keys} files found, but none of them are content. Check the folder.",
     "admin.toast.backfillRuns": "{runs} runs",
     "admin.toast.backfillProblems": "{n} item(s) need attention",
+    "admin.toast.backfillManifestStale": "The content index could not be rebuilt — rebuild it before students see these folders.",
     "admin.toast.gcOrphansSuccess": "Clean-up complete",
     "admin.toast.gcOrphansSuccessDesc": "Deleted {deleted} leftover file(s). {remaining} still need review.",
     "admin.toast.gcOrphansFailed": "Clean-up failed",
