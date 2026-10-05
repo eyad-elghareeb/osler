@@ -1146,10 +1146,17 @@ async function verifyTurnstile(token: string | undefined, env: Env): Promise<boo
   // Deliberately no `remoteip`: Cloudflare's siteverify docs warn that IP
   // binding makes legit solves fail behind proxies/VPNs, and Turnstile tokens
   // are single-use — replay across IPs is already impossible.
-  const result = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", { method: "POST", body: fb });
-  if (!result.ok) return false;
-  const payload = await result.json() as { success: boolean };
-  return payload.success === true;
+  // Transport failures fail CLOSED (false → the caller's 400), never escape
+  // as a 500: a siteverify outage must read as "verification failed, retry",
+  // not "our servers hiccuped".
+  try {
+    const result = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", { method: "POST", body: fb });
+    if (!result.ok) return false;
+    const payload = await result.json() as { success: boolean };
+    return payload.success === true;
+  } catch {
+    return false;
+  }
 }
 
 /**
