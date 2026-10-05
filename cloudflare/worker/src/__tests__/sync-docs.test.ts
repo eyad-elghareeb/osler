@@ -348,6 +348,51 @@ describe("gzip codec", () => {
     await expect(gunzipBytesBounded(bytes, 100)).rejects.toThrow("Request body is too large");
   });
 
+  it("gunzipBytesBounded accepts a stream and never buffers it whole", async () => {
+    const text = "some large payload ".repeat(1000);
+    const bytes = Uint8Array.from(atob(await gzipString(text)), (c) => c.charCodeAt(0));
+    // A chunked request has no content-length, so the stream form is the only
+    // way to bound the compressed bytes before they are read.
+    const stream = new ReadableStream<Uint8Array>({
+      start(c) {
+        // Deliberately dribbled out so a whole-body buffer would be required to
+        // get past the first chunk.
+        c.enqueue(bytes.subarray(0, 20));
+        c.enqueue(bytes.subarray(20));
+        c.close();
+      },
+    });
+    expect(await gunzipBytesBounded(stream, text.length)).toBe(text);
+  });
+
+  it("gunzipBytesBounded rejects an oversized stream without decompressing it", async () => {
+    // Incompressible bytes: the COMPRESSED size exceeds the cap, so the bound
+    // must fire on the compressed meter rather than waiting for the output.
+    const raw = new Uint8Array(4000).map((_, i) => (i * 2654435761) % 251);
+    const gz = new Uint8Array(
+      await new Response(new Blob([raw]).stream().pipeThrough(new CompressionStream("gzip"))).arrayBuffer(),
+    );
+    expect(gz.byteLength).toBeGreaterThan(100);
+    await expect(gunzipBytesBounded(gz, 100)).rejects.toThrow("Request body is too large");
+  });
+
+  it("gunzipBytesBounded treats a NaN or non-positive cap as zero, not as no limit", async () => {
+    // `total > NaN` is false for every total, so an unvalidated cap silently
+    // disabled the entire bound — the one failure mode this function exists to
+    // prevent.
+    const bytes = Uint8Array.from(atob(await gzipString("payload ".repeat(500))), (c) => c.charCodeAt(0));
+    for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, -1, 0]) {
+      await expect(gunzipBytesBounded(bytes, bad)).rejects.toThrow("Request body is too large");
+    }
+  });
+
+  it("gunzipBytesBounded still surfaces a corrupt gzip as itself, not as 'too large'", async () => {
+    const bytes = Uint8Array.from(atob(await gzipString("hello ".repeat(200))), (c) => c.charCodeAt(0));
+    bytes[12] = 0xff; // corrupt a mid-stream byte
+    await expect(gunzipBytesBounded(bytes, 10_000)).rejects.toThrow();
+    await expect(gunzipBytesBounded(bytes, 10_000)).rejects.not.toThrow("Request body is too large");
+  });
+
   it("compresses repetitive content well below raw size", async () => {
     const text = JSON.stringify({ records: Object.fromEntries(
       Array.from({ length: 500 }, (_, i) => [`u:q${i}`, { uid: "u", qid: `q${i}`, correct: i % 2 === 0, flagged: false, timestamp: 1_000_000_000 + i }]),

@@ -318,20 +318,62 @@ export async function gunzipBytes(bytes: Uint8Array): Promise<string> {
 
 /** gunzip with a hard cap on the DECOMPRESSED size, enforced while streaming
  *  so a gzip bomb is aborted at `maxBytes` instead of buffering unbounded
- *  output into isolate memory. Used for untrusted request bodies. */
-export async function gunzipBytesBounded(bytes: Uint8Array, maxBytes: number): Promise<string> {
-  const reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip")).getReader();
+ *  output into isolate memory. Used for untrusted request bodies.
+ *
+ *  Accepts a stream so the COMPRESSED bytes are never buffered whole either.
+ *  That matters: a chunked upload carries no `content-length`, so the cheap
+ *  up-front size test is unavailable, and buffering a 100 MB body into a 128 MB
+ *  isolate is an out-of-memory crash reachable from the student sync route. The
+ *  compressed size is bounded by the same limit, which is sound because gzip
+ *  never expands — a body already past the limit compressed cannot decompress
+ *  into something within it. */
+export async function gunzipBytesBounded(
+  input: ReadableStream<Uint8Array> | Uint8Array,
+  maxBytes: number,
+): Promise<string> {
+  // Validate the limit itself. `total > NaN` is false for every total, so a NaN
+  // or non-finite cap silently disables the whole bound — exactly the case this
+  // function exists to prevent.
+  const limit = Number.isFinite(maxBytes) && maxBytes > 0 ? Math.floor(maxBytes) : 0;
+
+  const source = input instanceof Uint8Array ? new Blob([input]).stream() : input;
+
+  let compressed = 0;
+  let overLimit = false;
+  const meter = new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, controller) {
+      compressed += chunk.byteLength;
+      if (compressed > limit) {
+        overLimit = true;
+        controller.error(new Error("Request body is too large"));
+        return;
+      }
+      controller.enqueue(chunk);
+    },
+  });
+
+  const reader = source
+    .pipeThrough(meter)
+    .pipeThrough(new DecompressionStream("gzip"))
+    .getReader();
+
   const chunks: Uint8Array[] = [];
   let total = 0;
   const decoder = new TextDecoder();
   try {
-    while (true) {
+    for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
       total += value.byteLength;
-      if (total > maxBytes) throw new Error("Request body is too large");
+      if (total > limit) throw new Error("Request body is too large");
       chunks.push(value);
     }
+  } catch (err) {
+    // The meter errors the pipe, so surface the size reason rather than the
+    // downstream stream's generic failure. A genuinely corrupt gzip keeps its
+    // own error.
+    if (overLimit) throw new Error("Request body is too large");
+    throw err;
   } finally {
     await reader.cancel().catch(() => {});
   }

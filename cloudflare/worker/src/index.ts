@@ -712,7 +712,7 @@ async function decryptField(data: string | null | undefined, encryptionKey?: str
 /** Read a request body as text, transparently decompressing gzip bodies
  *  (sent by the sync client when the payload is large enough to be worth it).
  *  `maxTextBytes` bounds the DECOMPRESSED size. */
-async function requestBodyText(request: Request, maxTextBytes: number): Promise<string> {
+export async function requestBodyText(request: Request, maxTextBytes: number): Promise<string> {
   const encoding = request.headers.get("content-encoding") ?? "";
   // Reject oversized bodies on Content-Length BEFORE buffering, so a huge
   // plain request never gets read into memory just to be thrown away. gzip is
@@ -720,9 +720,11 @@ async function requestBodyText(request: Request, maxTextBytes: number): Promise<
   const declaredLength = Number(request.headers.get("content-length") || "0");
   if (declaredLength > maxTextBytes) throw new Error("Request body is too large");
   if (encoding.includes("gzip")) {
-    const buf = await request.arrayBuffer();
-    if (buf.byteLength > maxTextBytes) throw new Error("Request body is too large");
-    return await gunzipBytesBounded(new Uint8Array(buf), maxTextBytes);
+    // Stream rather than buffer: a chunked upload has no content-length to test
+    // up front, and request.arrayBuffer() would pull the whole compressed body
+    // into isolate memory before the size check could reject it.
+    if (!request.body) return "";
+    return await gunzipBytesBounded(request.body, maxTextBytes);
   }
   const body = request.body;
   if (!body) return "";
