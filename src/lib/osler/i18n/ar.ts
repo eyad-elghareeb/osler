@@ -3378,6 +3378,7 @@ export const ar = {
     "admin.studio.confirm.unpublish.body": "يفقد الطلاب الوصول فورًا. يُحفظ تقدّمهم، لكن يختفي المحتوى من كل الواجهات حتى تعيد النشر.",
     "admin.studio.confirm.affects": "يؤثّر في {n} عنصرًا.",
     "admin.studio.confirm.noUndo": "لا يمكن التراجع عن هذا.",
+    "admin.studio.confirm.reversible": "لا يتم حذف أي شيء — يمكنك إزالتها لاحقًا.",
     "admin.studio.confirm.proceed": "نعم، متابعة",
     "admin.studio.confirm.proceed.discardStaged": "نعم، احذفها",
     "admin.studio.confirm.proceed.unpublish": "نعم، ألغِ النشر",

@@ -12,7 +12,8 @@
  */
 
 import * as React from "react";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, Download } from "lucide-react";
+import { cn } from "@/lib/utils";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { Button, buttonVariants } from "@/components/ui/button";
 import {
@@ -27,6 +28,13 @@ import {
 } from "@/components/ui/alert-dialog";
 
 export type BulkDanger = "discardStaged" | "gcOrphans" | "backfill" | "unpublish";
+
+/** Actions that destroy something. Everything else is additive and reversible —
+ *  importing creates records that can be deleted again, so it must NOT be
+ *  dressed in the same red "cannot be undone" as a delete. Over-warning a
+ *  reversible action is how an operator learns to click straight through the
+ *  one dialog that actually matters. */
+const DESTRUCTIVE: ReadonlySet<BulkDanger> = new Set<BulkDanger>(["discardStaged", "gcOrphans", "unpublish"]);
 
 export function BulkConfirmDialog({
   danger,
@@ -47,14 +55,18 @@ export function BulkConfirmDialog({
 }) {
   const { t } = useI18n();
   if (!danger) return null;
+  const destructive = DESTRUCTIVE.has(danger);
 
   return (
     <AlertDialog open onOpenChange={(open) => { if (!open) onCancel(); }}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle className="flex items-center gap-2">
-            <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-destructive-soft text-destructive">
-              <AlertTriangle className="size-4" />
+            <span className={cn(
+              "flex size-7 shrink-0 items-center justify-center rounded-lg",
+              destructive ? "bg-destructive-soft text-destructive" : "bg-primary-soft text-primary",
+            )}>
+              {destructive ? <AlertTriangle className="size-4" /> : <Download className="size-4" />}
             </span>
             {t(`admin.studio.confirm.${danger}.title` as never)}
           </AlertDialogTitle>
@@ -67,12 +79,12 @@ export function BulkConfirmDialog({
                 </p>
               )}
               {count != null && count > 1 && (
-                <p className="text-xs font-medium text-destructive tabular-nums">
+                <p className={cn("text-xs font-medium tabular-nums", destructive ? "text-destructive" : "text-primary")}>
                   {t("admin.studio.confirm.affects", { n: String(count) })}
                 </p>
               )}
               <p className="text-xs text-muted-foreground">
-                {t("admin.studio.confirm.noUndo")}
+                {destructive ? t("admin.studio.confirm.noUndo") : t("admin.studio.confirm.reversible")}
               </p>
             </div>
           </AlertDialogDescription>

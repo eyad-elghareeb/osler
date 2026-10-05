@@ -3382,6 +3382,7 @@ export const en = {
     "admin.studio.confirm.unpublish.body": "Students lose access immediately. Their saved progress is kept, but the content disappears from every hub until you publish again.",
     "admin.studio.confirm.affects": "Affects {n} items.",
     "admin.studio.confirm.noUndo": "This cannot be undone.",
+    "admin.studio.confirm.reversible": "Nothing is deleted — you can remove these again later.",
     "admin.studio.confirm.proceed": "Yes, continue",
     "admin.studio.confirm.proceed.discardStaged": "Yes, discard them",
     "admin.studio.confirm.proceed.unpublish": "Yes, unpublish",
