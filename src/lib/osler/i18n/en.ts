@@ -3283,6 +3283,7 @@ export const en = {
     "admin.studio.copy.incomplete": "Copy stopped before finishing. Re-run it to continue from where it stopped.",
     "admin.studio.copy.cancelled": "Stopped after copying {copied} keys. Re-run it to continue from where it stopped.",
     "admin.studio.copy.manifestStale": "The copy finished, but the content index could not be rebuilt — there were too many files for one pass. Rebuild it before students see this folder.",
+    "admin.studio.copy.skippedLongKeys": "{n} file(s) were skipped: their names are too long to copy to the new folder. Shorten them and copy again.",
     "admin.studio.copy.error.invalid": "A folder path cannot contain '..' or a backslash.",
     "admin.studio.copy.error.keyspace": "Pick a folder inside the published library.",
     "admin.studio.copy.error.category": "Pick a folder inside one of: library, qbank, flashcard, osce, videos.",

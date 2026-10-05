@@ -840,24 +840,27 @@ export const adminApi = {
    *  Loops on the server cursor until complete. Admin only. */
   copyR2Folder: async (from: string, to: string, shouldCancel?: () => boolean) => {
     let copied = 0;
+    let skippedLongKeys = 0;
     let runs = 0;
     let cursor: string | undefined = undefined;
     let manifestStale = false;
     // Backstop only — a free-plan run copies a few keys, a paid one 40.
     for (let run = 0; run < 400; run++) {
-      if (shouldCancel?.()) return { ok: true, copied, runs, complete: false as const, manifestStale, cancelled: true as const };
-      const r = await req<{ ok: boolean; copied: number; complete: boolean; cursor?: string; manifestStale?: boolean }>("/v1/admin/content/copy-prefix", "POST", { from, to, limit: 40, cursor });
+      if (shouldCancel?.()) return { ok: true, copied, skippedLongKeys, runs, complete: false as const, manifestStale, cancelled: true as const };
+      const r = await req<{ ok: boolean; copied: number; skippedLongKeys?: number; complete: boolean; cursor?: string; manifestStale?: boolean }>("/v1/admin/content/copy-prefix", "POST", { from, to, limit: 40, cursor });
       copied += r.copied;
+      skippedLongKeys += r.skippedLongKeys ?? 0;
       runs += 1;
       if (r.manifestStale) manifestStale = true;
-      if (r.complete) return { ok: true, copied, runs, complete: true as const, manifestStale, cancelled: false as const };
-      // A run that copied nothing while claiming work remains is stuck, not
-      // slow — resuming from the top would spin until the backstop.
-      if (r.copied === 0 && run > 2) return { ok: true, copied, runs, complete: false as const, manifestStale, cancelled: false as const };
+      if (r.complete) return { ok: true, copied, skippedLongKeys, runs, complete: true as const, manifestStale, cancelled: false as const };
+      // A run that copied AND skipped nothing while claiming work remains is
+      // stuck, not slow — resuming from the top would spin until the backstop.
+      // Skip-only runs still advance the cursor past the over-long keys.
+      if (r.copied === 0 && (r.skippedLongKeys ?? 0) === 0 && run > 2) return { ok: true, copied, skippedLongKeys, runs, complete: false as const, manifestStale, cancelled: false as const };
       cursor = r.cursor;
       await new Promise((res) => setTimeout(res, 300));
     }
-    return { ok: true, copied, runs, complete: false as const, manifestStale, cancelled: false as const };
+    return { ok: true, copied, skippedLongKeys, runs, complete: false as const, manifestStale, cancelled: false as const };
   },
 
   /** Sweep orphaned managed R2 objects (content/<type>/<uuid>/ keys with no

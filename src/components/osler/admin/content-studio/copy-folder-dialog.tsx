@@ -59,7 +59,7 @@ export function CopyFolderDialog({
   });
   const [busy, setBusy] = React.useState(false);
   const [progress, setProgress] = React.useState<{ copied: number; runs: number } | null>(null);
-  const [result, setResult] = React.useState<{ complete: boolean; manifestStale: boolean; cancelled: boolean } | null>(null);
+  const [result, setResult] = React.useState<{ complete: boolean; manifestStale: boolean; cancelled: boolean; skippedLongKeys: number } | null>(null);
   const [failure, setFailure] = React.useState<string | null>(null);
   const cancelRef = React.useRef(false);
 
@@ -99,7 +99,7 @@ export function CopyFolderDialog({
       setProgress({ copied: res.copied, runs: res.runs });
       // A cancelled run is not a failed one: report what was copied so far and
       // say it stopped, rather than implying the copy broke.
-      setResult({ complete: res.complete, manifestStale: res.manifestStale, cancelled: res.cancelled });
+      setResult({ complete: res.complete, manifestStale: res.manifestStale, cancelled: res.cancelled, skippedLongKeys: res.skippedLongKeys });
       if (res.complete && !res.manifestStale) {
         haptic("success");
         onCopied?.();
@@ -189,6 +189,12 @@ export function CopyFolderDialog({
                 <p className="flex items-start gap-2 text-warning">
                   <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
                   {t("admin.studio.copy.manifestStale")}
+                </p>
+              )}
+              {result.skippedLongKeys > 0 && (
+                <p className="flex items-start gap-2 text-warning">
+                  <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
+                  {t("admin.studio.copy.skippedLongKeys", { n: String(result.skippedLongKeys) })}
                 </p>
               )}
             </div>

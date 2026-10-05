@@ -3279,6 +3279,7 @@ export const ar = {
     "admin.studio.copy.incomplete": "توقف النسخ قبل الانتهاء. أعد تشغيله للمتابعة من حيث توقف.",
     "admin.studio.copy.cancelled": "تم الإيقاف بعد نسخ {copied} مفتاحًا. أعد تشغيله للمتابعة من حيث توقف.",
     "admin.studio.copy.manifestStale": "اكتمل النسخ، لكن تعذّرت إعادة بناء فهرس المحتوى لأن عدد الملفات أكبر مما يمكن معالجته في مرة واحدة. أعد بناءه قبل أن يرى الطلاب هذا المجلد.",
+    "admin.studio.copy.skippedLongKeys": "تم تخطي {n} ملف: أسماؤها طويلة جدًا بحيث لا يمكن نسخها إلى المجلد الجديد. اختصرها ثم انسخ مجددًا.",
     "admin.studio.copy.error.invalid": "لا يمكن أن يحتوي مسار المجلد على '..' أو شرطة مائلة عكسية.",
     "admin.studio.copy.error.keyspace": "اختر مجلدًا داخل المكتبة المنشورة.",
     "admin.studio.copy.error.category": "اختر مجلدًا داخل أحد المجلدات: library أو qbank أو flashcard أو osce أو videos.",
