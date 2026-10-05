@@ -75,6 +75,17 @@ const REJECT = [
   ["content-files", "category"],
   ["content-files/qbank/../../etc", "invalid"],
   ["content-files\\qbank\\x", "invalid"],
+  // Control characters are never a real folder name. They would land inside
+  // written R2 keys and student-facing manifest entries, and a CR/LF in an
+  // audit detail makes log lines forgeable.
+  ["content-files/qbank/x\u0000y", "invalid"],
+  ["content-files/qbank/x\ny", "invalid"],
+  ["content-files/qbank/x\ry", "invalid"],
+  ["content-files/qbank/x\u0007y", "invalid"],
+  ["content-files/qbank/x\u001by", "invalid"],
+  // An over-long prefix would produce R2 keys the worker rejects at PUT, so a
+  // copy would fail at the very end, after every key had already been read.
+  [`content-files/qbank/${"a".repeat(600)}`, "toolong"],
   [42, "invalid"],
   [null, "invalid"],
 ];
@@ -112,6 +123,11 @@ const workerMust = [
   [/from and to must not nest/, "worker lost the copy nesting guard"],
   [/from and to must differ/, "worker lost the identical-prefix guard"],
   [/Prefix must start with content-files\//, "worker lost the keyspace guard"],
+  [/MAX_PREFIX_CHARS/, "worker lost the prefix length bound"],
+  // The guard is a char-code loop, not a hex-escape class — see the note on
+  // hasControlChars. Asserting the symbol rather than a regex literal is also
+  // what lets this audit survive a rewrite of the check itself.
+  [/hasControlChars/, "worker lost the control-character guard"],
 ];
 for (const [re, msg] of workerMust) if (!re.test(workerSrc)) fail(msg);
 

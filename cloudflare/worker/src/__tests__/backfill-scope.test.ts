@@ -15,7 +15,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { parseBackfillScope, parseCopyPrefix, opBudget, opReserve, ledgerFrom, listingPageCap, copyPageSize, COPY_PAGE_MIN_COST, isBackfillCategory, FREE_SAFE_BUDGET, BACKFILL_CATEGORIES } from "../backfill-scope";
+import { parseBackfillScope, parseCopyPrefix, opBudget, opReserve, ledgerFrom, listingPageCap, copyPageSize, COPY_PAGE_MIN_COST, isBackfillCategory, FREE_SAFE_BUDGET, BACKFILL_CATEGORIES, MAX_PREFIX_CHARS } from "../backfill-scope";
 
 describe("isBackfillCategory", () => {
   // This is the single membership test behind nine route and MCP checks, which
@@ -54,6 +54,46 @@ describe("isBackfillCategory", () => {
       expect(() => parseBackfillScope(`content-files/${bad}/`), bad).toThrow(/content category/);
       expect(() => parseCopyPrefix(`content-files/${bad}/a/`, `content-files/qbank/b/`), bad).toThrow(/content category/);
     }
+  });
+});
+
+describe("prefixes reject control characters and over-long paths", () => {
+  // Found by the property harness, not by reading: every ASCII control
+  // character used to survive normalisation and land inside R2 keys written by
+  // copy-prefix and inside the manifest entries served to every student. A
+  // CR/LF in an audit detail also makes log lines forgeable.
+  const CONTROL = ["\u0000", "\u0007", "\u0008", "\u000b", "\u000c", "\u000e", "\u001f", "\u007f"];
+  for (const ch of CONTROL) {
+    const label = `U+${ch.charCodeAt(0).toString(16).padStart(4, "0")}`;
+    it(`parseBackfillScope rejects ${label}`, () => {
+      expect(() => parseBackfillScope(`content-files/qbank/x${ch}y`)).toThrow(/Invalid prefix/);
+    });
+    it(`parseCopyPrefix rejects ${label} on both sides`, () => {
+      expect(() => parseCopyPrefix(`content-files/qbank/x${ch}y/`, "content-files/qbank/dst/")).toThrow(/Invalid/);
+      expect(() => parseCopyPrefix("content-files/qbank/src/", `content-files/qbank/d${ch}st/`)).toThrow(/Invalid/);
+    });
+  }
+
+  it("still accepts spaces and ordinary punctuation", () => {
+    expect(parseBackfillScope("content-files/qbank/cardiac & vascular/").cat).toBe("qbank");
+    expect(parseBackfillScope("content-files/library/year 1 - notes/").cat).toBe("library");
+  });
+
+  it("rejects a prefix that would produce keys R2 cannot hold", () => {
+    // R2 caps a key at 1024 bytes and copy-prefix APPENDS a relative path to
+    // this prefix, so an over-long one failed the copy at the very END — after
+    // every key had already been read.
+    const long = `content-files/qbank/${"a".repeat(600)}`;
+    expect(() => parseBackfillScope(long)).toThrow(/too long/);
+    expect(() => parseCopyPrefix(long, "content-files/qbank/dst/")).toThrow(/too long/);
+    expect(() => parseCopyPrefix("content-files/qbank/src/", long)).toThrow(/too long/);
+  });
+
+  it("accepts a prefix right at the bound", () => {
+    const head = "content-files/qbank/";
+    const atLimit = head + "a".repeat(MAX_PREFIX_CHARS - head.length);
+    expect(parseBackfillScope(atLimit).scope.endsWith("/")).toBe(true);
+    expect(() => parseBackfillScope(`${atLimit}a`)).toThrow(/too long/);
   });
 });
 

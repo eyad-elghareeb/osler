@@ -13,9 +13,10 @@
     "tail": "wrangler tail",
     "secret:list": "wrangler secret list",
     "seed-admin": "npx tsx seed-admin.ts",
-    "test": "npm run audit:content-inserts && npm run audit:body-readers && vitest run",
+    "test": "npm run audit:content-inserts && npm run audit:body-readers && npm run test:properties && vitest run",
     "audit:content-inserts": "node scripts/audit-content-inserts.mjs",
     "audit:body-readers": "node scripts/audit-body-readers.mjs",
+    "test:properties": "node scripts/fuzz-helpers.mjs",
     "test:watch": "vitest"
   },
   "devDependencies": {

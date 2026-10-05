@@ -33,6 +33,17 @@ export function parseBackfillScope(raw: unknown): BackfillScope | null {
   if (trimmed.includes("..") || trimmed.includes("\\")) {
     throw new Error("Invalid prefix");
   }
+  if (hasControlChars(trimmed)) {
+    throw new Error("Invalid prefix");
+  }
+
+  // R2 caps a key at 1024 bytes and copy-prefix APPENDS the source's relative
+  // path to this prefix, so an over-long prefix produced keys R2 rejected at PUT
+  // time — the copy failed at the very end, after every key had been read.
+  // Refusing up front turns that into a clear 400.
+  if (trimmed.length > MAX_PREFIX_CHARS) {
+    throw new Error("Prefix is too long");
+  }
   const norm = trimmed.endsWith("/") ? trimmed : `${trimmed}/`;
   if (!norm.startsWith("content-files/")) {
     throw new Error("Prefix must start with content-files/");
@@ -53,6 +64,34 @@ export function parseBackfillScope(raw: unknown): BackfillScope | null {
  */
 export function isBackfillCategory(seg: unknown): seg is (typeof BACKFILL_CATEGORIES)[number] {
   return typeof seg === "string" && (BACKFILL_CATEGORIES as readonly string[]).includes(seg);
+}
+
+/**
+ * Longest accepted prefix. R2 caps a key at 1024 bytes and copy-prefix appends a
+ * relative path to the prefix, so this leaves ample room for real folder paths
+ * while keeping every key the worker can produce valid.
+ */
+export const MAX_PREFIX_CHARS = 512;
+
+/**
+ * True when the string holds an ASCII control character (U+0000–U+001F, U+007F).
+ *
+ * These are never legitimate in a folder name, and every one of them used to
+ * survive prefix normalisation — landing inside the R2 keys copy-prefix writes
+ * and inside the manifest entries served to every student's client. A CR or LF
+ * in an audit detail additionally makes log lines forgeable. Spaces are fine:
+ * real content folders have them.
+ *
+ * Written as a char-code loop rather than a regex on purpose — a hex-escape
+ * character class is easy to corrupt in transit, and a silent no-op guard is
+ * worse than no guard.
+ */
+export function hasControlChars(s: string): boolean {
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 32 || c === 127) return true;
+  }
+  return false;
 }
 
 /** Escape `%`, `_` and `\` so a folder prefix with wildcard characters only
@@ -156,6 +195,11 @@ export function parseCopyPrefix(fromRaw: unknown, toRaw: unknown): CopyPrefix {
     if (typeof raw !== "string" || !raw.trim()) throw new Error(`${label} prefix required`);
     const trimmed = raw.trim().replace(/^\/+/, "");
     if (trimmed.includes("..") || trimmed.includes("\\")) throw new Error(`Invalid ${label} prefix`);
+    // Same two rules as parseBackfillScope, for the same reasons.
+    if (hasControlChars(trimmed)) throw new Error(`Invalid ${label} prefix`);
+    // Same two rules as parseBackfillScope, for the same reasons.
+
+    if (trimmed.length > MAX_PREFIX_CHARS) throw new Error(`${label} prefix is too long`);
     const n = trimmed.endsWith("/") ? trimmed : `${trimmed}/`;
     if (!n.startsWith("content-files/")) throw new Error(`${label} prefix must start with content-files/`);
     const seg = n.slice("content-files/".length).split("/")[0] ?? "";
