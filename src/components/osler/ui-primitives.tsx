@@ -22,6 +22,7 @@
  *   - <MetricBar>            compact labelled progress bar
  *   - <ChartCard>            wrapper for Recharts/TanStack chart surfaces
  *   - <ContentUnavailableState>  honest "couldn't load" surface for content hubs
+ *   - <FormNotice>           inline error / warning / success line, with ARIA
  *
  * Why a separate file: every hub view (Dashboard, Learn, QBank, Flashcards,
  * OSCE, Videos, Profile, Settings) used to hand-roll its own version of
@@ -30,7 +31,7 @@
  */
 
 import * as React from "react";
-import { Loader2, ChevronRight, Check, ChevronsUpDown, Construction, CloudOff, X as XIcon, type LucideIcon } from "lucide-react";
+import { Loader2, ChevronRight, Check, ChevronsUpDown, Construction, CloudOff, X as XIcon, AlertTriangle, CheckCircle2, Info, type LucideIcon } from "lucide-react";
 import * as SheetPrimitive from "@radix-ui/react-dialog";
 import { SheetOverlay, SheetPortal } from "@/components/ui/sheet";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
@@ -246,6 +247,51 @@ export function SectionLabel({ icon: Icon, children, className }: SectionLabelPr
  * lies on iOS after sleep and network switches, so a message chosen from it
  * can contradict what just happened.
  */
+/**
+ * One inline status line for a form: error, warning, success or info.
+ *
+ * Every failure surface used to hand-roll this, and they were all bare 12px
+ * coloured text — no icon, no container, and no ARIA. So a failed sign-in, a
+ * rejected account deletion and a revoked session all looked like a footnote,
+ * and a screen reader announced none of them. Four sites, four slightly
+ * different renderings.
+ *
+ * `role="alert"` on the error so it is announced the moment it renders;
+ * `aria-live="polite"` on the softer tones, which are confirmations rather than
+ * interruptions. The label is the status colour on that colour's own soft tint
+ * — the documented badge pairing, not a fill.
+ */
+export function FormNotice({
+  tone,
+  message,
+  className,
+}: {
+  tone: "error" | "warning" | "success" | "info";
+  message: React.ReactNode;
+  className?: string;
+}) {
+  if (!message) return null;
+  const Icon =
+    tone === "error" ? AlertTriangle : tone === "warning" ? AlertTriangle : tone === "success" ? CheckCircle2 : Info;
+  return (
+    <div
+      role={tone === "error" ? "alert" : "status"}
+      aria-live={tone === "error" ? "assertive" : "polite"}
+      className={cn(
+        "flex items-start gap-2 rounded-lg border px-3 py-2 text-xs",
+        tone === "error" && "border-destructive/30 bg-destructive-soft text-destructive",
+        tone === "warning" && "border-warning/30 bg-warning-soft text-warning",
+        tone === "success" && "border-success/30 bg-success-soft text-success",
+        tone === "info" && "border-info/30 bg-info-soft text-info",
+        className,
+      )}
+    >
+      <Icon className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+      <span className="min-w-0">{message}</span>
+    </div>
+  );
+}
+
 export function ContentUnavailableState({
   onRetry,
   className,

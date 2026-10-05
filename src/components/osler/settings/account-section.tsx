@@ -13,6 +13,7 @@ import { readCloudSession, getCloudAccount, updateCloudAccount, changeCloudPassw
 import { getConfig } from "@/lib/osler/config";
 import { dailyGoal } from "@/lib/osler/storage";
 import { downloadBlob } from "@/lib/osler/download";
+import { FormNotice } from "@/components/osler/ui-primitives";
 
 export function AccountSettingsSection() {
   const { t } = useI18n();
@@ -559,7 +560,7 @@ export function AccountSettingsSection() {
                 </div>
               )}
 
-              {deleteError && <p className="text-xs text-destructive">{deleteError}</p>}
+              {deleteError && <FormNotice tone="error" message={deleteError} />}
 
               <div className="flex items-center justify-end gap-2 pt-2">
                 <Button variant="ghost" size="sm" onClick={() => { setDeleteOpen(false); setDeleteConfirmText(""); setDeletePassword(""); setDeleteError(""); }}>

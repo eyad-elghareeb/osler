@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import { useOslerSession, type ConflictResolution, type PendingConflict } from "@/lib/osler/session-context";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
+import { FormNotice } from "@/components/osler/ui-primitives";
 
 /**
  * AccountConflictDialog — surfaces when the session context detects that a
@@ -88,7 +89,7 @@ export function AccountConflictDialog() {
             <SummaryGrid summary={pendingConflict.remote} title={t("conflict.cloudTitle")} icon={CloudDownload} />
 
             {error && (
-              <p className="text-xs text-destructive">{error}</p>
+              <FormNotice tone="error" message={error} />
             )}
 
             <div className="grid gap-2">

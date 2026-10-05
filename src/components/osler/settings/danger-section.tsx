@@ -10,6 +10,7 @@ import { useOslerRouter } from "@/lib/osler/navigation";
 import { toast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { FormNotice } from "@/components/osler/ui-primitives";
 
 const GUIDE_REPLAYS: Array<{ tour: TourId; view: "dashboard" | "qbank" | "library" | "osce" | "flashcards"; icon: typeof GraduationCap; titleKey: "settings.guides.dashboard" | "settings.guides.qbank" | "settings.guides.session" | "settings.guides.library" | "settings.guides.osce" | "settings.guides.flashcards"; subKey: "settings.guides.dashboardSub" | "settings.guides.qbankSub" | "settings.guides.sessionSub" | "settings.guides.librarySub" | "settings.guides.osceSub" | "settings.guides.flashcardsSub" }> = [
   { tour: "dashboard", view: "dashboard", icon: House, titleKey: "settings.guides.dashboard", subKey: "settings.guides.dashboardSub" },
@@ -203,7 +204,7 @@ export function DangerZoneSection() {
               className="w-full h-9 px-3 bg-background border border-destructive/40 rounded-md text-sm outline-none focus:border-destructive font-[var(--font-code)]"
             />
             {resetError && (
-              <p className="text-xs text-destructive">{resetError}</p>
+              <FormNotice tone="error" message={resetError} />
             )}
             <div className="flex items-center gap-2">
               <Button
