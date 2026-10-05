@@ -51,7 +51,7 @@ import { buildAdminUsersListQuery } from "./admin-users";
 import { supportThreadsWithMessages } from "./support-threads";
 import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-head";
 import { aggregateClsRoutes, aggregateMetrics, aggregateShiftSources, type VitalRow } from "./web-vitals";
-import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, copyPageSize, isBackfillCategory, BACKFILL_CATEGORIES, type OpLedger } from "./backfill-scope";
+import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, copyPageSize, isBackfillCategory, escapeLike, BACKFILL_CATEGORIES, type OpLedger } from "./backfill-scope";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT, metadataForDataFile, mergeFileMetas, type FileMeta } from "./backfill-adopt";
 import { CATEGORY_TO_DEFAULT_TYPE, CATEGORY_TYPE_MAP, clampInt, guessImageContentType, isArticleMetaFileName, r2KeyTooLong } from "./r2-keys";
 import {
@@ -1210,9 +1210,7 @@ function publicUser(user: UserRow) {
   return { id: user.id, username: user.username, displayName: user.display_name, role: user.role, email: user.email ?? null };
 }
 
-function escapeLike(value: string): string {
-  return String(value).replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_");
-}
+// escapeLike lives in backfill-scope.ts (single copy — imported below).
 
 // ─── Session management ──────────────────────────────────────────────────────
 
@@ -6690,8 +6688,12 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       // this folder — otherwise they survive as orphaned drafts and reappear
       // in the tree after reload. Bounded like the R2 deletes above.
       const fullPrefix = `content-files/${prefix}`;
+      let cascadeFailed = false;
       try {
-        const rows = await env.DB.prepare("SELECT id, r2_key_base, published_r2_key FROM content_objects WHERE published_r2_key LIKE ?").bind(fullPrefix + "/%").all<any>();
+        // The prefix is operator-typed: without escapeLike a folder named
+        // `100%` matches `100-anything` too, and the cascade deletes rows for
+        // packs outside the folder (same class as the registry guard).
+        const rows = await env.DB.prepare("SELECT id, r2_key_base, published_r2_key FROM content_objects WHERE published_r2_key LIKE ? ESCAPE '\\'").bind(escapeLike(fullPrefix) + "/%").all<any>();
         const doomed = (rows.results || []).slice(0, Math.max(0, MAX_DELETE_PER_RUN - deleted));
         remaining += Math.max(0, (rows.results || []).length - doomed.length);
         for (const row of doomed) {
@@ -6702,8 +6704,12 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       } catch (e) {
         // origin/published columns may predate migration — best-effort.
         console.error("folder-delete managed cascade failed:", e);
+        // ...but never reported as complete: the R2 files are gone while the
+        // rows still point at them, so claiming completion strands orphan rows
+        // that reappear in the tree pointing at nothing. Re-running retries it.
+        cascadeFailed = true;
       }
-      const complete = remaining === 0;
+      const complete = remaining === 0 && !cascadeFailed;
       let manifestStale = false;
       if (complete) {
         try { await regenerateManifestForCategory(env, cat, runLedger); } catch (e) { console.error("manifest regen failed:", e); manifestStale = true; }
