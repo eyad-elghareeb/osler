@@ -28,11 +28,22 @@ export interface AdoptedFile {
   ops: number;
   /** Non-fatal notes (image copy failures) — capped by the caller. */
   errors: string[];
-  /** True when the sibling image copy stopped early (list cap or budget).
-   *  Callers must SKIP the D1 insert when set, so the file is retried next
-   *  run (puts are idempotent) instead of adopting a pack with silently
-   *  missing images. */
+  /** True when the sibling image copy stopped EARLY for a reason another run
+   *  can fix: the subrequest budget ran out mid-folder. Callers must SKIP the
+   *  D1 insert so the file is retried whole (puts are idempotent) rather than
+   *  adopting a working copy missing images.
+   *
+   *  This is deliberately NOT set when the pack simply has more images than
+   *  `imageLimit` — see `imagesOverLimit`. */
   imagesTruncated: boolean;
+  /** Images beyond `imageLimit` that were NOT copied into the working copy,
+   *  because the pack has more siblings than one adopt may take. This is a
+   *  LOWER BOUND: the listing stops at `imageLimit + 1`, so the true shortfall
+   *  can be larger and R2 never reports the total. Retryable never: the limit is
+   *  configuration, so the file is adopted anyway and the shortfall reported.
+   *  The published `content-files/` copy is untouched, so this degrades the
+   *  editor preview, not what students read. */
+  imagesOverLimit: number;
 }
 
 /** Managed packs are parsed, validated and served as JSON — a single file
@@ -304,13 +315,25 @@ export async function adoptOneBackfillFile(
   // the invocation cap. Streamed end to end — image bytes are never buffered.
   const errors: string[] = [];
   let imagesTruncated = false;
+  let imagesOverLimit = 0;
   const dir = fileSegment.includes("/") ? fileSegment.slice(0, fileSegment.lastIndexOf("/") + 1) : "";
   const imgPrefix = `${prefix}${dir}images/`;
   try {
     spend(1);
     const imgListed: any = await r2.list({ prefix: imgPrefix, limit: imageLimit + 1 });
     const imgObjs: any[] = imgListed?.objects || [];
-    if (imgObjs.length > imageLimit || imgListed?.truncated) imagesTruncated = true;
+    // Two DIFFERENT conditions, previously conflated into one flag:
+    //
+    //  - The pack has more siblings than imageLimit. No number of retries
+    //    changes that, so treating it as "truncated, retry me" livelocked every
+    //    pack over the limit: the caller skipped the insert, the next run
+    //    measured the same count, forever. It is configuration, so adopt
+    //    anyway and report the shortfall.
+    //  - The subrequest budget ran out partway. That genuinely is retryable,
+    //    and skipping the insert is what lets the next run finish the folder.
+    if (imgObjs.length > imageLimit || imgListed?.truncated) {
+      imagesOverLimit = imgObjs.length > imageLimit ? imgObjs.length - imageLimit : 1;
+    }
     if (imgListed && imgListed.objects) {
       for (const imgObj of imgObjs.slice(0, imageLimit)) {
         if (!headroom(4)) { imagesTruncated = true; break; }
@@ -331,9 +354,18 @@ export async function adoptOneBackfillFile(
   } catch (imgListErr: any) {
     if (errors.length < 50) errors.push(`${imgPrefix}: ${imgListErr?.message ?? imgListErr}`);
   }
-  if (imagesTruncated && errors.length < 50) {
-    errors.push(`${imgPrefix}: image copy truncated at ${imageLimit} files — pack will be retried next run`);
+  if (imagesOverLimit > 0) {
+    // Never "will be retried": another run would measure the same count. The
+    // figure is a lower bound — the listing stops one past the limit, so the
+    // real shortfall can be larger and saying so is the point.
+    if (errors.length < 50) {
+      errors.push(
+        `${imgPrefix}: at least ${imagesOverLimit} image(s) past the ${imageLimit}-image adopt limit were not copied into the working copy — the published copy is unaffected. Raise ADOPT_IMAGE_LIMIT or host these images with the pack.`,
+      );
+    }
+  } else if (imagesTruncated && errors.length < 50) {
+    errors.push(`${imgPrefix}: image copy ran out of request budget — pack will be retried next run`);
   }
 
-  return { objectId, r2Base, contentType, title, key, body: text, ops: ledger.used - startOps, errors, imagesTruncated };
+  return { objectId, r2Base, contentType, title, key, body: text, ops: ledger.used - startOps, errors, imagesTruncated, imagesOverLimit };
 }

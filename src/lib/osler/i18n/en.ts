@@ -2706,6 +2706,7 @@ export const en = {
     "admin.toast.backfillEmpty": "Nothing to adopt under that folder",
     "admin.toast.backfillEmptyDesc": "{keys} files found, but none of them are content. Check the folder.",
     "admin.toast.backfillRuns": "{runs} runs",
+    "admin.toast.backfillProblems": "{n} item(s) need attention",
     "admin.toast.gcOrphansSuccess": "Clean-up complete",
     "admin.toast.gcOrphansSuccessDesc": "Deleted {deleted} leftover file(s). {remaining} still need review.",
     "admin.toast.gcOrphansFailed": "Clean-up failed",

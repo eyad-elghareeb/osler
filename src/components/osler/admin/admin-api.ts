@@ -786,20 +786,26 @@ export const adminApi = {
     // row means stuck, so stop and report incomplete).
     let stalled = 0;
     let verified: { keys: number; dataFiles: number; imageFiles: number; truncated: boolean } | null = null;
+    // The worker reports per-file problems (an unreadable pack, a working copy
+    // missing images past the adopt limit). Dropping them meant a successful
+    // import could hide a half-copied pack — the operator has no other way to
+    // see it, so the toast is the only place it can surface.
+    const errors: string[] = [];
     for (; runs < maxRuns; runs++) {
       if (opts?.shouldCancel?.()) break;
-      const r = await req<{ ok: boolean; backfilled: number; complete: boolean; nextCursor?: string; manifestPartial?: boolean; verified: { keys: number; dataFiles: number; imageFiles: number; truncated: boolean } }>("/v1/admin/content/adopt-folder", "POST", { prefix, limit: opts?.limit ?? 20, cursor });
+      const r = await req<{ ok: boolean; backfilled: number; complete: boolean; nextCursor?: string; manifestPartial?: boolean; errors?: string[]; verified: { keys: number; dataFiles: number; imageFiles: number; truncated: boolean } }>("/v1/admin/content/adopt-folder", "POST", { prefix, limit: opts?.limit ?? 20, cursor });
       backfilled += r.backfilled;
       verified = r.verified;
+      if (r.errors?.length) errors.push(...r.errors);
       if (r.backfilled === 0 && !r.manifestPartial) stalled += 1;
       else stalled = 0;
       cursor = r.nextCursor;
       opts?.onProgress?.({ runs: runs + 1, backfilled, complete: r.complete });
-      if (r.complete) return { ok: true, backfilled, runs: runs + 1, complete: true as const, verified };
+      if (r.complete) return { ok: true, backfilled, runs: runs + 1, complete: true as const, verified, errors };
       if (stalled >= 2) break;
       await new Promise((res) => setTimeout(res, 300));
     }
-    return { ok: true, backfilled, runs, complete: false as const, verified };
+    return { ok: true, backfilled, runs, complete: false as const, verified, errors };
   },
 
   /** Server-side folder copy (`rclone copy` equivalent): duplicates every key

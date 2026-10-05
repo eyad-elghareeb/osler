@@ -1613,9 +1613,11 @@ export const TOOLS: ToolDef[] = [
             const adopted = await adoptOneBackfillFile(bucket, ctx.uuid(), key, scope, seg, ADOPT_IMAGE_LIMIT, ctx.ledger);
             if (adopted.errors.length && errors.length < 20) errors.push(...adopted.errors.slice(0, 20 - errors.length));
             if (adopted.imagesTruncated) {
-              // No D1 row: retried whole next run (idempotent puts) instead
-              // of adopting with silently missing images. Must NOT read as
-              // completion (see below).
+              // Budget ran out mid-image-folder, so no D1 row: the whole file is
+              // retried next run (puts are idempotent) rather than adopted with
+              // a half-copied working copy. Must NOT read as completion.
+              // An over-LIMIT shortfall is deliberately NOT deferred — retrying
+              // cannot clear a fixed limit; it is adopted and named in errors.
               deferredThisRun += 1;
               continue;
             }

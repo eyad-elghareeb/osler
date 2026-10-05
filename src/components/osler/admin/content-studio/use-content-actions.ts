@@ -324,8 +324,14 @@ export function useContentActions({
               backfilled: String(res.backfilled),
               existing: String(0),
             }) +
-            (res.complete ? "" : ` (${t("admin.toast.backfillRuns", { runs: String(res.runs) })})`),
-          variant: res.complete ? "default" : "destructive",
+            (res.complete ? "" : ` (${t("admin.toast.backfillRuns", { runs: String(res.runs) })})`) +
+            // Per-file problems the server reported. A successful import can
+            // still have adopted a pack whose working copy is missing images,
+            // and the toast is the only place an operator will ever see it.
+            (res.errors.length
+              ? ` ${t("admin.toast.backfillProblems", { n: String(res.errors.length) })}: ${res.errors[0]}`
+              : ""),
+          variant: res.complete && !res.errors.length ? "default" : "destructive",
         });
         invalidateLocalCaches();
         onMutated();

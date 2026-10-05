@@ -8,8 +8,9 @@
  *  - A transient R2 fault on one file records an error and does not poison
  *    its neighbors; the retry adopts it.
  *  - Oversized packs are refused with a clear error, never OOM.
- *  - Image overflow is REPORTED (imagesTruncated) so callers retry instead
- *    of adopting imageless packs.
+ *  - Image shortfall is always REPORTED, and only a budget-caused one makes the
+ *    caller retry: a pack over ADOPT_IMAGE_LIMIT is adopted with the gap named,
+ *    because no retry can ever clear a fixed limit.
  *  - Per-file metadata aggregates exactly like the manifest generator.
  */
 
@@ -132,6 +133,60 @@ describe("adoptOneBackfillFile type inference", () => {
 
 // ─── 1500-file convergence ───────────────────────────────────────────────
 
+describe("a pack with more images than the limit is adopted, not retried forever", () => {
+  const seed = (imageCount: number) => {
+    const fake = makeFakeR2();
+    fake.put("content-files/qbank/big/pack.json", JSON.stringify({ questions: [{ id: "q1" }] }));
+    for (let i = 0; i < imageCount; i++) {
+      fake.put(`content-files/qbank/big/images/img-${String(i).padStart(4, "0")}.png`, new Uint8Array([1, 2, 3]));
+    }
+    return fake;
+  };
+
+  it("does not set imagesTruncated when the count is at the limit", async () => {
+    const fake = seed(ADOPT_IMAGE_LIMIT);
+    const a = await adoptOneBackfillFile(fake, "id-1", "content-files/qbank/big/pack.json", "content-files/qbank/big/", "qbank", ADOPT_IMAGE_LIMIT, { used: 0, cap: 10_000 });
+    expect(a.imagesTruncated).toBe(false);
+    expect(a.imagesOverLimit).toBe(0);
+    expect(a.errors).toHaveLength(0);
+  });
+
+  it("adopts a pack over the limit and reports the shortfall", async () => {
+    // The regression: `imagesTruncated` used to be set whenever the count
+    // exceeded the limit, so the caller skipped the D1 insert, the next run
+    // measured the same count, and the pack was NEVER adopted — the auto-looper
+    // spun to its cap forever on an error that said "will be retried next run".
+    const fake = seed(ADOPT_IMAGE_LIMIT + 17);
+    const a = await adoptOneBackfillFile(fake, "id-2", "content-files/qbank/big/pack.json", "content-files/qbank/big/", "qbank", ADOPT_IMAGE_LIMIT, { used: 0, cap: 10_000 });
+    // A LOWER BOUND, not the true 17: the listing stops at limit + 1, so R2 only
+    // ever told us there were more than 200.
+    expect(a.imagesOverLimit).toBeGreaterThanOrEqual(1);
+    // Not retryable: the insert must proceed.
+    expect(a.imagesTruncated).toBe(false);
+    expect(a.errors.join(" ")).toMatch(/at least \d+ image\(s\) past the 200-image adopt limit/);
+    // And the message must NOT claim a retry will fix it.
+    expect(a.errors.join(" ")).not.toMatch(/retried next run/);
+  });
+
+  it("still copies the images that fit", async () => {
+    const fake = seed(ADOPT_IMAGE_LIMIT + 5);
+    const a = await adoptOneBackfillFile(fake, "id-3", "content-files/qbank/big/pack.json", "content-files/qbank/big/", "qbank", ADOPT_IMAGE_LIMIT, { used: 0, cap: 1_000_000 });
+    // Count only the MANAGED working copy, not the source images still in place.
+    const copied = [...fake.stored.keys()].filter((k) => k.startsWith(`${a.r2Base}/images/`));
+    expect(copied).toHaveLength(ADOPT_IMAGE_LIMIT);
+  });
+
+  it("sets imagesTruncated when the BUDGET runs out, which a retry can fix", async () => {
+    const fake = seed(40);
+    // Room for the get + the two puts, then almost nothing: the image copy has
+    // to stop early.
+    const a = await adoptOneBackfillFile(fake, "id-4", "content-files/qbank/big/pack.json", "content-files/qbank/big/", "qbank", ADOPT_IMAGE_LIMIT, { used: 0, cap: 8 });
+    expect(a.imagesTruncated).toBe(true);
+    expect(a.imagesOverLimit).toBe(0);
+    expect(a.errors.join(" ")).toMatch(/ran out of request budget/);
+  });
+});
+
 describe("1500-file import converges without loss or duplication", () => {
   it("adopts everything across budget-starved runs; re-runs adopt nothing", async () => {
     const r2 = makeFakeR2();
@@ -193,7 +248,12 @@ describe("1500-file import converges without loss or duplication", () => {
     expect(out.title).toContain("Flaky");
   });
 
-  it("image overflow is reported, never silently adopted", async () => {
+  it("image overflow is reported, and the pack is still adopted", async () => {
+    // This test used to assert `imagesTruncated === true` here, which is what
+    // made the overflow livelock deliberate-looking: the caller skipped the D1
+    // insert, the next run measured the same count, and the pack was never
+    // adopted. Reporting the shortfall was always the requirement; refusing to
+    // adopt was the bug.
     const r2 = makeFakeR2();
     const scope = "content-files/qbank/x/";
     (r2 as any).stored.set(`${scope}pack.json`, new TextEncoder().encode(pack(1)));
@@ -201,8 +261,9 @@ describe("1500-file import converges without loss or duplication", () => {
       (r2 as any).stored.set(`${scope}images/img${i}.png`, Uint8Array.from([9]));
     }
     const out = await adoptOneBackfillFile(r2, "id-1", `${scope}pack.json`, scope, "qbank");
-    expect(out.imagesTruncated).toBe(true);
-    expect(out.errors.join("\n")).toMatch(/truncated/);
+    expect(out.imagesOverLimit).toBeGreaterThan(0);
+    expect(out.imagesTruncated).toBe(false);
+    expect(out.errors.join("\n")).toMatch(/adopt limit/);
   });
 
   it("free-plan budget (40 ops) still converges — slowly, never dying", async () => {

@@ -2702,6 +2702,7 @@ export const ar = {
     "admin.toast.backfillEmpty": "لا يوجد ما يُعتمد تحت هذا المجلد",
     "admin.toast.backfillEmptyDesc": "تم العثور على {keys} ملفًا، لكن لا يوجد بينها محتوى. تحقق من المجلد.",
     "admin.toast.backfillRuns": "{runs} جولات",
+    "admin.toast.backfillProblems": "{n} عنصر يحتاج إلى انتباه",
     "admin.toast.gcOrphansSuccess": "اكتمل التنظيف",
     "admin.toast.gcOrphansSuccessDesc": "تم حذف {deleted} ملفًا متبقيًا. لا يزال {remaining} بحاجة إلى مراجعة.",
     "admin.toast.gcOrphansFailed": "فشل التنظيف",
