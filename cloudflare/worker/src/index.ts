@@ -7026,16 +7026,22 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       // invocation mid-adopt.
       const vLedger = ledgerFrom(env);
       const vReserve = opReserve(vLedger.cap);
+      // truncated means the walk STOPPED with R2 pages unseen — not merely
+      // that it took several pages. Setting it on every continued page cried
+      // "capped" for any folder over 1000 keys even when fully walked, and the
+      // delete dialog then understated its count as a lower bound for no reason.
+      let lastHadMore = false;
       for (let page = 0; page < listingPageCap(vLedger, vReserve); page++) {
         if (vLedger.used >= vLedger.cap - vReserve) { truncated = true; break; }
         vLedger.used += 1;
         const listed: any = await env.CONTENT.list({ prefix: scope.scope, limit: 1000, cursor });
-        if (!listed || !listed.objects) break;
+        if (!listed || !listed.objects) { lastHadMore = false; break; }
         for (const o of listed.objects) keys.push(o.key);
+        lastHadMore = !!listed.truncated;
         if (!listed.truncated) break;
         cursor = listed.cursor;
-        truncated = true;
       }
+      truncated = truncated || lastHadMore;
       const dataFiles = keys.filter((k) => {
         const rel = k.slice(scope!.scope.length);
         if (!rel || rel.endsWith("/") || rel.endsWith("/.keep") || rel === "manifest.json" || rel.includes("/images/") || rel.includes("/media/")) return false;

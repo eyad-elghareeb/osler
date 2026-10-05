@@ -12,7 +12,7 @@ import { decodePdfInput, extractPdfPages } from "./pdf-text";
 import { parseMcqText, parseWrittenText } from "./pdf-structure";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT } from "../backfill-adopt";
 import { clampInt, r2KeyTooLong } from "../r2-keys";
-import { escapeLike, ledgerFrom, listingPageCap, copyPageSize, opReserve, isBackfillCategory, BACKFILL_CATEGORIES, parseCopyPrefix, type OpLedger } from "../backfill-scope";
+import { escapeLike, ledgerFrom, listingPageCap, copyPageSize, opReserve, isBackfillCategory, BACKFILL_CATEGORIES, parseBackfillScope, parseCopyPrefix, type OpLedger } from "../backfill-scope";
 
 export interface McpLog {
   info(msg: string, extra?: Record<string, unknown>): void;
@@ -1505,25 +1505,33 @@ export const TOOLS: ToolDef[] = [
     },
     async run(ctx, args) {
       requireAdmin(ctx, "verify_prefix");
-      const raw = typeof args?.prefix === "string" ? args.prefix.trim().replace(/^\/+/, "") : "";
-      if (!raw || raw.includes("..") || raw.includes("\\") || !raw.startsWith("content-files/")) {
-        throw new ToolError("prefix must start with content-files/, e.g. content-files/qbank/cardio/");
+      // One parser for both surfaces (see copy_prefix): the inline copy used
+      // to skip the control-character and length guards.
+      let parsed;
+      try {
+        parsed = parseBackfillScope(args?.prefix);
+      } catch (err) {
+        throw new ToolError(err instanceof Error ? err.message : "Invalid prefix");
       }
-      const scope = raw.endsWith("/") ? raw : `${raw}/`;
-      const seg = scope.slice("content-files/".length).split("/")[0] ?? "";
-      if (!isBackfillCategory(seg)) {
-        throw new ToolError("prefix must be under a content category (qbank|flashcard|osce|library|videos)");
-      }
+      if (!parsed) throw new ToolError("prefix required, e.g. content-files/qbank/cardio/");
+      const scope = parsed.scope;
+      const seg = parsed.cat;
       const keys: string[] = [];
       let cursor: string | undefined = undefined;
       let truncated = false;
-      for (let page = 0; page < 20; page++) {
+      // Budgeted like the HTTP twin: an unbudgeted 20-page walk can itself
+      // exhaust a free-plan invocation, and truncated must mean pages unseen.
+      const reserve = opReserve(ctx.ledger.cap);
+      let lastHadMore = false;
+      for (let page = 0; page < listingPageCap(ctx.ledger, reserve); page++) {
+        if (ctx.ledger.used >= ctx.ledger.cap - reserve) { truncated = true; break; }
         const r = await ctx.r2List(scope, 1000, cursor);
         keys.push(...r.keys);
+        lastHadMore = !!r.truncated;
         if (!r.truncated) break;
         cursor = r.cursor;
-        truncated = true;
       }
+      truncated = truncated || lastHadMore;
       const dataFiles = keys.filter((k) => {
         const rel = k.slice(scope.length);
         if (!rel || rel.endsWith("/") || rel.endsWith("/.keep") || rel === "manifest.json") return false;
@@ -1555,15 +1563,17 @@ export const TOOLS: ToolDef[] = [
     async run(ctx, args) {
       requireAdmin(ctx, "backfill_folder");
       const bucket = requireEnv(ctx);
-      const raw = typeof args?.prefix === "string" ? args.prefix.trim().replace(/^\/+/, "") : "";
-      if (!raw || raw.includes("..") || raw.includes("\\") || !raw.startsWith("content-files/")) {
-        throw new ToolError("prefix must start with content-files/, e.g. content-files/qbank/cardio/");
+      // Single parser for both surfaces: the inline copies skipped the
+      // control-character and length guards.
+      let parsedScope;
+      try {
+        parsedScope = parseBackfillScope(args?.prefix);
+      } catch (err) {
+        throw new ToolError(err instanceof Error ? err.message : "Invalid prefix");
       }
-      const scope = raw.endsWith("/") ? raw : `${raw}/`;
-      const seg = scope.slice("content-files/".length).split("/")[0] ?? "";
-      if (!isBackfillCategory(seg)) {
-        throw new ToolError("prefix must be under a content category");
-      }
+      if (!parsedScope) throw new ToolError("prefix required, e.g. content-files/qbank/cardio/");
+      const scope = parsedScope.scope;
+      const seg = parsedScope.cat;
       const perRun = clampInt(args?.limit, 20, 40);
       // Generous, because a Workers Free instance adopts only a handful of packs per
       // run where a paid one adopts 40 — a 200-pack folder needs ~50 runs there.
@@ -1669,15 +1679,17 @@ export const TOOLS: ToolDef[] = [
       requireAdmin(ctx, "adopt_folder");
       const bucket = requireEnv(ctx);
       if (!ctx.regenerateManifestScope) throw new ToolError("Host scoped manifest rebuilder not wired");
-      const raw = typeof args?.prefix === "string" ? args.prefix.trim().replace(/^\/+/, "") : "";
-      if (!raw || raw.includes("..") || raw.includes("\\") || !raw.startsWith("content-files/")) {
-        throw new ToolError("prefix must start with content-files/, e.g. content-files/qbank/cardio/");
+      // Single parser for both surfaces: the inline copies skipped the
+      // control-character and length guards.
+      let parsedScope;
+      try {
+        parsedScope = parseBackfillScope(args?.prefix);
+      } catch (err) {
+        throw new ToolError(err instanceof Error ? err.message : "Invalid prefix");
       }
-      const scope = raw.endsWith("/") ? raw : `${raw}/`;
-      const seg = scope.slice("content-files/".length).split("/")[0] ?? "";
-      if (!isBackfillCategory(seg)) {
-        throw new ToolError("prefix must be under a content category");
-      }
+      if (!parsedScope) throw new ToolError("prefix required, e.g. content-files/qbank/cardio/");
+      const scope = parsedScope.scope;
+      const seg = parsedScope.cat;
       const maxFiles = clampInt(args?.limit, 20, 40);
       const reserve = opReserve(ctx.ledger.cap);
       const keys: string[] = [];
@@ -1832,15 +1844,17 @@ export const TOOLS: ToolDef[] = [
     },
     async run(ctx, args) {
       requireAdmin(ctx, "regenerate_manifest_folder");
-      const raw = typeof args?.prefix === "string" ? args.prefix.trim().replace(/^\/+/, "") : "";
-      if (!raw || raw.includes("..") || raw.includes("\\") || !raw.startsWith("content-files/")) {
-        throw new ToolError("prefix must start with content-files/, e.g. content-files/qbank/cardio/");
+      // Single parser for both surfaces: the inline copies skipped the
+      // control-character and length guards.
+      let parsedScope;
+      try {
+        parsedScope = parseBackfillScope(args?.prefix);
+      } catch (err) {
+        throw new ToolError(err instanceof Error ? err.message : "Invalid prefix");
       }
-      const scope = raw.endsWith("/") ? raw : `${raw}/`;
-      const seg = scope.slice("content-files/".length).split("/")[0] ?? "";
-      if (!isBackfillCategory(seg)) {
-        throw new ToolError("prefix must be under a content category");
-      }
+      if (!parsedScope) throw new ToolError("prefix required, e.g. content-files/qbank/cardio/");
+      const scope = parsedScope.scope;
+      const seg = parsedScope.cat;
       if (!ctx.regenerateManifestScope) throw new ToolError("Host scoped manifest rebuilder not wired");
       const folder = scope.slice(`content-files/${seg}/`.length).replace(/\/+$/g, "");
       const res = await ctx.regenerateManifestScope(seg, folder);
