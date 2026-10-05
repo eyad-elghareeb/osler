@@ -12,6 +12,8 @@ import {
   Eye,
   EyeOff,
   X,
+  AlertTriangle,
+  CheckCircle2,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -24,6 +26,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { OslerMark } from "@/components/osler/osler-mark";
+import { FormNotice } from "@/components/osler/ui-primitives";
 import { useI18n } from "./i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
@@ -82,6 +85,8 @@ const MODE_COPY = {
   reset: { title: "login.modeResetTitle", desc: "login.modeResetDesc" },
   verify: { title: "login.modeVerifyTitle", desc: "login.modeVerifyDesc" },
 } as const;
+
+/** FormNotice is the canonical status line — see ui-primitives. */
 
 export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo }: LoginScreenProps) {
   const { t, rtl } = useI18n();
@@ -148,6 +153,11 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
   // challenge lives in the guest dialog. Mirror the main widget's render logic
   // but scoped to the dialog's container (rendered only while it's open).
   const guestTurnstileEnabled = cloudActive && !!getConfig().cloud.turnstileSiteKey;
+  /** The main form's security check gates submit. Self-hosters without a site
+   *  key are never blocked — the worker does not demand a token in that case
+   *  either, so gating here would lock them out of their own instance. */
+  const turnstileRequired = cloudActive && !!getConfig().cloud.turnstileSiteKey;
+  const turnstilePending = turnstileRequired && !turnstileToken;
   const emailEnabled = getConfig().email?.enabled !== false;
 
   React.useEffect(() => {
@@ -772,15 +782,12 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
           )}
 
 
-          {cloudError && <p className="text-xs text-destructive">{cloudError}</p>}
+          {cloudError && <FormNotice tone="error" message={cloudError} />}
           {unverified && cloudMode === "login" && (
-            <div className="flex items-start gap-1.5 text-xs text-warning">
-              <MailWarning className="size-3.5 shrink-0 mt-0.5" />
-              <span>{t("login.unverified")} {t("login.checkSpam")}</span>
-            </div>
+            <FormNotice tone="warning" message={`${t("login.unverified")} ${t("login.checkSpam")}`} />
           )}
-          {resetSent && <p className="text-xs text-success">{t("login.resetSent")}</p>}
-          {verifySent && <p className="text-xs text-success">{t("login.verifySent")}</p>}
+          {resetSent && <FormNotice tone="success" message={t("login.resetSent")} />}
+          {verifySent && <FormNotice tone="success" message={t("login.verifySent")} />}
           {(resetSent || verifySent) && <p className="text-xs text-muted-foreground">{t("login.checkSpam")}</p>}
           {verifyState !== "idle" && (
             <div className={cn("flex items-start gap-1.5 text-xs", verifyState === "success" ? "text-success" : "text-destructive")}>
@@ -798,9 +805,19 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
           )}
           {/* min-h reserves the widget's height so the form doesn't jump when
               the challenge iframe loads a beat after the form paints. */}
-          {cloudActive && getConfig().cloud.turnstileSiteKey && <div ref={turnstileRef} className="flex justify-center min-h-[65px]" />}
+          {turnstileRequired && (
+            <>
+              <div ref={turnstileRef} className="flex justify-center min-h-[65px]" />
+              {/* Why the button is disabled. An unexplained disabled control is a
+                  dead end; the widget alone does not say "I am the thing you are
+                  waiting for". */}
+              {turnstilePending && (
+                <p className="text-center text-xs text-muted-foreground">{t("login.turnstilePending")}</p>
+              )}
+            </>
+          )}
 
-          <Button type="submit" size="lg" disabled={cloudBusy || coolingLink} className="w-full gap-2">
+          <Button type="submit" size="lg" disabled={cloudBusy || coolingLink || turnstilePending} className="w-full gap-2">
             {cloudBusy ? <Loader2 className="size-4 animate-spin" /> : null}
             {coolingLink
               ? t("login.resendIn", { s: cooldownLeft })
@@ -914,16 +931,21 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
                 />
               </div>
               {guestTurnstileEnabled && (
-                <div ref={guestTurnstileRef} className="flex justify-center min-h-[65px]" />
+                <>
+                  <div ref={guestTurnstileRef} className="flex justify-center min-h-[65px]" />
+                  {!guestTurnstileToken && (
+                    <p className="text-center text-xs text-muted-foreground">{t("login.turnstilePending")}</p>
+                  )}
+                </>
               )}
-              {guestError && <p className="text-xs text-destructive">{guestError}</p>}
+              {guestError && <FormNotice tone="error" message={guestError} />}
             </div>
             <DialogFooter>
               <Button
                 type="button"
                 size="lg"
                 onClick={handleGuestContinue}
-                disabled={guestVerifying || !guestName.trim()}
+                disabled={guestVerifying || !guestName.trim() || (guestTurnstileEnabled && !guestTurnstileToken)}
                 className="w-full gap-2"
               >
                 {guestVerifying && <Loader2 className="size-4 animate-spin" />}
