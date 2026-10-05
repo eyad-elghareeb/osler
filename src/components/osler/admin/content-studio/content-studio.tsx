@@ -887,6 +887,8 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
         regenerating={actions.regenerating}
         onBackfill={canBulkStorage ? requestBulkConfirm("backfill") : undefined}
         backfilling={actions.backfilling}
+        backfillProgress={actions.backfillProgress}
+        onCancelBackfill={canBulkStorage ? actions.cancelBackfill : undefined}
         onGcOrphans={canBulkStorage ? requestBulkConfirm("gcOrphans") : undefined}
         gcRunning={actions.gcRunning}
         onVerifyFolder={canBulkStorage ? () => setVerifyOpen(true) : undefined}

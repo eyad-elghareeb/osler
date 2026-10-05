@@ -3234,6 +3234,8 @@ export const ar = {
     "admin.studio.backfilling": "جارٍ استيراد المحتوى…",
     "admin.studio.sweepingOrphans": "جارٍ التنظيف…",
     "admin.studio.backfillContent": "استيراد المحتوى الموجود",
+    "admin.studio.backfillProgress": "جارٍ الاستيراد — {items} عنصر ({runs} جولة)",
+    "admin.studio.stopImport": "إيقاف الاستيراد",
     "admin.studio.backfillFolder": "استيراد هذا المجلد",
     "admin.studio.gcOrphans": "تنظيف الملفات المتبقية",
     "admin.studio.verifyFolder": "فحص المجلد",

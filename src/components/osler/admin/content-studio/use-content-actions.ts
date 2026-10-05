@@ -178,6 +178,9 @@ export interface ContentActions {
   backfill: (prefix?: string) => Promise<void>;
   /** Whether a backfill is in flight. */
   backfilling: boolean;
+  /** Non-null while an import sweep runs: live counts plus a Stop affordance. */
+  backfillProgress: { runs: number; backfilled: number } | null;
+  cancelBackfill: () => void;
   /** Sweep orphaned managed R2 objects (failed-backfill debris). */
   gcOrphans: () => Promise<void>;
   /** Whether an orphan sweep is in flight. */
@@ -225,6 +228,10 @@ export function useContentActions({
   const [adopting, setAdopting] = React.useState(false);
   const [regenerating, setRegenerating] = React.useState(false);
   const [backfilling, setBackfilling] = React.useState(false);
+  /** Live counts for the import sweep. There is no honest total — the server's
+   *  listing is itself budget-limited — so counts, not a fake progress bar. */
+  const [backfillProgress, setBackfillProgress] = React.useState<{ runs: number; backfilled: number } | null>(null);
+  const backfillCancel = React.useRef(false);
   const [gcRunning, setGcRunning] = React.useState(false);
   /** A staged publish/discard is in flight. These are the most consequential
    *  operations in the studio (they move files into or out of the
@@ -290,6 +297,13 @@ export function useContentActions({
   async function backfill(prefix?: string) {
     if (!capabilities.bulkStorage) return;
     setBackfilling(true);
+    // A large folder is many sequential round trips — up to 200 on a free plan.
+    // An operator watching a bare "Importing…" spinner for a minute with no
+    // counts and no way out is the failure mode here, so the loop reports as it
+    // goes and stays interruptible: shouldCancel is polled between runs, and
+    // every run is idempotent, so stopping mid-sweep loses nothing.
+    backfillCancel.current = false;
+    setBackfillProgress({ runs: 0, backfilled: 0 });
     try {
       const scoped = !!prefix;
       // One-shot server-side adopt: verify-list, adopt via the shared core
@@ -301,7 +315,12 @@ export function useContentActions({
         // run, so it adopts a handful of packs where a paid plan adopts 40. A
         // large folder needs more passes there, and the loop is cheap (300 ms
         // spacing) next to having the operator click again.
-        const res = await adminApi.adoptFolderAuto(prefix, { limit: 20, maxRuns: 200 });
+        const res = await adminApi.adoptFolderAuto(prefix, {
+          limit: 20,
+          maxRuns: 200,
+          shouldCancel: () => backfillCancel.current,
+          onProgress: (p) => setBackfillProgress({ runs: p.runs, backfilled: p.backfilled }),
+        });
         // A zero-file verify is a path typo, not a backfill — the server
         // reports its listing, so surface it instead of a hollow success.
         if (res.verified && res.verified.dataFiles === 0) {
@@ -372,7 +391,15 @@ export function useContentActions({
       toast({ title: t("admin.toast.backfillFailed"), description: errText(err), variant: "destructive" });
     } finally {
       setBackfilling(false);
+      setBackfillProgress(null);
+      backfillCancel.current = false;
     }
+  }
+
+  /** Stop the import sweep between runs. Already-imported items stay imported;
+   *  re-running resumes rather than repeating. */
+  function cancelBackfill() {
+    backfillCancel.current = true;
   }
 
   // ── Orphan GC ──────────────────────────────────────────────────────────
@@ -1253,6 +1280,8 @@ export function useContentActions({
     adopting,
     backfill,
     backfilling,
+    backfillProgress,
+    cancelBackfill,
     gcOrphans,
     gcRunning,
     publishingStaged,

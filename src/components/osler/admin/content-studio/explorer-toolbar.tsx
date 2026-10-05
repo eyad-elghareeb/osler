@@ -21,7 +21,7 @@ import {
   ChevronLeft, ChevronRight, ArrowUp, RefreshCw, Search,
   LayoutGrid, List as ListIcon, ListTree, FolderPlus, FilePlus, Upload,
   Plus, Sparkles, Loader2, Home, PanelLeft, PanelRight, MoreHorizontal,
-  Trash2, Filter, FolderSearch, Copy,
+  Trash2, Filter, FolderSearch, Copy, X,
 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
@@ -73,6 +73,9 @@ export interface ExplorerToolbarProps {
   regenerating?: boolean;
   onBackfill?: () => void;
   backfilling?: boolean;
+  /** Live import counts while a sweep runs. */
+  backfillProgress?: { runs: number; backfilled: number } | null;
+  onCancelBackfill?: () => void;
   onGcOrphans?: () => void;
   gcRunning?: boolean;
   onVerifyFolder?: () => void;
@@ -95,7 +98,7 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
     onRefresh, loading, canManage,
     onNewFile, onNewFolder, onUpload, onNewContent,
     onRegenerateManifests, regenerating,
-    onBackfill, backfilling,
+    onBackfill, backfilling, backfillProgress, onCancelBackfill,
     onGcOrphans, gcRunning,
     onVerifyFolder, onCopyFolder,
     railOpen, onToggleRail, detailOpen, onToggleDetail, className,
@@ -295,8 +298,27 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
           {regenerating
             ? t("admin.studio.rebuildingManifests")
             : backfilling
-              ? t("admin.studio.backfilling")
+              ? // Counts, not a progress bar: the server's own listing is
+                // budget-limited, so there is no honest total to fill a bar
+                // toward. A bar that never reaches the end would be a lie.
+                t("admin.studio.backfillProgress", {
+                  items: String(backfillProgress?.backfilled ?? 0),
+                  runs: String(backfillProgress?.runs ?? 0),
+                })
               : t("admin.studio.sweepingOrphans")}
+          {/* Interruptible: an import can be hundreds of round trips, and every
+              run is idempotent, so stopping costs only the current run. */}
+          {backfilling && onCancelBackfill && (
+            <button
+              type="button"
+              onClick={onCancelBackfill}
+              aria-label={t("admin.studio.stopImport")}
+              title={t("admin.studio.stopImport")}
+              className="-me-0.5 ms-0.5 inline-flex size-4 items-center justify-center rounded-full hover:bg-primary/20 focus-visible:ring-2 focus-visible:ring-primary/40"
+            >
+              <X className="size-3" />
+            </button>
+          )}
         </span>
       )}
 

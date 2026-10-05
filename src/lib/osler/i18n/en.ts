@@ -3238,6 +3238,8 @@ export const en = {
     "admin.studio.backfilling": "Backfilling content…",
     "admin.studio.sweepingOrphans": "Cleaning up…",
     "admin.studio.backfillContent": "Import existing content",
+    "admin.studio.backfillProgress": "Importing — {items} items ({runs} passes)",
+    "admin.studio.stopImport": "Stop importing",
     "admin.studio.backfillFolder": "Import this folder",
     "admin.studio.gcOrphans": "Clean up leftover files",
     "admin.studio.verifyFolder": "Verify folder",
