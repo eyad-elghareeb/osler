@@ -9,20 +9,26 @@
  */
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const OSLER = "D:/Study/Projects/osler";
-const MU61 = "D:/Study/Projects/osler-mu61";
+const OSLER = process.env.OSLER_ROOT ?? resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const MU61 = process.env.MU61_ROOT ?? resolve(OSLER, "..", "osler-mu61");
 const VERBOSE = process.argv.includes("--verbose");
 
-/** Files that MUST match across instances. */
+/** Files that MUST match across instances. Covers every file the hardening pass
+ *  touched, except the two per-instance configs below. If a new shared file is
+ *  added without listing it here, drift goes unnoticed — so keep this complete. */
 const SHARED = [
+  "src/components/osler/account-conflict-dialog.tsx",
   "src/components/osler/admin/admin-api.ts",
   "src/components/osler/admin/content-editor.tsx",
   "src/components/osler/admin/content-diff.tsx",
+  "src/components/osler/admin/content-studio/bulk-confirm-dialog.tsx",
   "src/components/osler/admin/content-studio/content-studio.tsx",
   "src/components/osler/admin/content-studio/use-content-actions.ts",
   "src/components/osler/admin/content-studio/explorer-toolbar.tsx",
+  "src/components/osler/admin/content-studio/explorer-context-menu.tsx",
   "src/components/osler/admin/content-studio/dialogs.tsx",
   "src/components/osler/admin/content-studio/folder-fields.tsx",
   "src/components/osler/admin/content-studio/folder-prefix.ts",
@@ -30,35 +36,55 @@ const SHARED = [
   "src/components/osler/admin/content-studio/copy-folder-dialog.tsx",
   "src/components/osler/admin/content-studio/converters.ts",
   "src/components/osler/admin/content-studio/convert-dialog.tsx",
+  "src/components/osler/admin/editors/structured/shared.tsx",
   "src/components/osler/admin/user-detail-view.tsx",
   "src/components/osler/admin/users-table.tsx",
   "src/components/osler/admin/support-tickets-table.tsx",
   "src/components/osler/admin/notifications-admin.tsx",
   "src/components/osler/admin/audit-log-table.tsx",
+  "src/components/osler/login-screen.tsx",
   "src/components/osler/session-start-dialog.tsx",
+  "src/components/osler/settings/account-section.tsx",
+  "src/components/osler/settings/danger-section.tsx",
+  "src/components/osler/ui-primitives.tsx",
   "src/lib/osler/i18n/en.ts",
   "src/lib/osler/i18n/ar.ts",
+  "cloudflare/worker/package.json",
   "cloudflare/worker/src/index.ts",
   "cloudflare/worker/src/backfill-scope.ts",
   "cloudflare/worker/src/backfill-adopt.ts",
   "cloudflare/worker/src/r2-keys.ts",
   "cloudflare/worker/src/publish-staged.ts",
+  "cloudflare/worker/src/sync-docs.ts",
   "cloudflare/worker/src/mcp/tools.ts",
   "cloudflare/worker/src/mcp/index.ts",
   "cloudflare/worker/src/mcp/instructions.ts",
   "cloudflare/worker/migrations/0014_content_published_key_unique.sql",
+  "cloudflare/worker/scripts/audit-body-readers.mjs",
   "cloudflare/worker/scripts/audit-content-inserts.mjs",
+  "cloudflare/worker/scripts/fuzz-helpers.mjs",
   "cloudflare/worker/src/__tests__/admin-rate-bucket.test.ts",
   "cloudflare/worker/src/__tests__/adopt-registry-guard.test.ts",
   "cloudflare/worker/src/__tests__/backfill-adopt.test.ts",
-  "cloudflare/worker/src/__tests__/r2-keys.test.ts",
   "cloudflare/worker/src/__tests__/backfill-scope.test.ts",
+  "cloudflare/worker/src/__tests__/mcp.test.ts",
+  "cloudflare/worker/src/__tests__/publish-staged.test.ts",
+  "cloudflare/worker/src/__tests__/r2-keys.test.ts",
+  "cloudflare/worker/src/__tests__/request-body.test.ts",
+  "cloudflare/worker/src/__tests__/sync-docs.test.ts",
   "scripts/audit-i18n-parity.mjs",
   "scripts/audit-prefix-parity.mjs",
   "scripts/audit-admin-error-surfacing.mjs",
   "scripts/audit-admin-jargon.mjs",
+  "scripts/check-instance-parity.mjs",
+  "scripts/mirror-commit-to-instance.mjs",
+  "scripts/rewrite-admin-jargon.mjs",
   "scripts/test-publish-key-unique.py",
   "docs/bulk-ops-runbook.md",
+  "docs/rclone-direct-upload.md",
+  "docs/plan-upload-manifest-conversion-chapters.md",
+  "eslint.config.mjs",
+  "tauri-admin/scripts/check-i18n-parity.mjs",
 ];
 
 /** Files that are DELIBERATELY different per instance. Listed so the absence of
