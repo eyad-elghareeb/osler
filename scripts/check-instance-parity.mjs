@@ -12,8 +12,18 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const OSLER = process.env.OSLER_ROOT ?? resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const MU61 = process.env.MU61_ROOT ?? resolve(OSLER, "..", "osler-mu61");
+let OSLER = process.env.OSLER_ROOT ?? resolve(dirname(fileURLToPath(import.meta.url)), "..");
+let MU61 = process.env.MU61_ROOT ?? resolve(OSLER, "..", "osler-mu61");
+// The script lives in BOTH instances: run from mu61, the defaults above point
+// at mu61 twice. Detect that and flip to the sibling instead of comparing a
+// directory to itself (which reports every instance file as "overwritten").
+if (MU61 === OSLER || !existsSync(MU61)) {
+  const sibling = resolve(OSLER, "..", "osler");
+  if (existsSync(sibling) && sibling !== OSLER) {
+    MU61 = OSLER;
+    OSLER = sibling;
+  }
+}
 const VERBOSE = process.argv.includes("--verbose");
 
 /** Files that MUST match across instances. Covers every file the hardening pass
