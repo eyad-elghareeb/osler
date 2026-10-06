@@ -212,7 +212,7 @@ export function DeleteConfirmDialog({
               : t("admin.content.deleteR2Title")}
           </AlertDialogTitle>
           <AlertDialogDescription asChild>
-            <div className="space-y-1.5">
+            <div className="min-w-0 space-y-1.5">
               {many ? (
                 <>
                   {/* A batch selection must say so and enumerate what it will
@@ -221,9 +221,9 @@ export function DeleteConfirmDialog({
                   <p className="font-medium text-foreground tabular-nums">
                     {t("admin.studio.deleteBatch.title", { n: String(nodes.length) })}
                   </p>
-                  <ul className="max-h-40 space-y-0.5 overflow-y-auto text-xs">
+                  <ul className="max-h-40 min-w-0 max-w-full space-y-0.5 overflow-x-hidden overflow-y-auto text-xs">
                     {nodes.slice(0, 12).map((n) => (
-                      <li key={n.id} className="truncate font-mono">{n.name}</li>
+                      <li key={n.id} className="max-w-full truncate font-mono">{n.name}</li>
                     ))}
                     {nodes.length > 12 && (
                       <li className="text-muted-foreground">
@@ -517,18 +517,18 @@ export function UploadDialog({
           />
 
           {dropped.length > 0 && (
-            <div className="space-y-1.5">
+            <div className="min-w-0 space-y-1.5">
               <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                 {t("admin.content.queuedFiles", { n: dropped.length })}
               </p>
-              <div className="max-h-40 overflow-y-auto osler-scroll-y space-y-1">
+              <div className="max-h-40 min-w-0 space-y-1 overflow-x-hidden overflow-y-auto osler-scroll-y">
                 {dropped.map((d, i) => (
                   <div
                     key={i}
-                    className="flex items-center gap-2 px-2 py-1 border border-border rounded-md bg-card/60 text-xs"
+                    className="flex min-w-0 items-center gap-2 overflow-hidden px-2 py-1 border border-border rounded-md bg-card/60 text-xs"
                   >
                     <FilePlus className="size-3 text-muted-foreground shrink-0" />
-                    <span className="flex-1 truncate font-mono">
+                    <span className="min-w-0 max-w-full flex-1 truncate font-mono">
                       {destinationLabel}{d.relativePath ?? d.file.name}
                     </span>
                     <Button

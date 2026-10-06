@@ -108,7 +108,7 @@ export function VerifyFolderDialog({
           <DialogDescription>{t("admin.studio.verify.description")}</DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-3">
+        <div className="min-w-0 space-y-3">
           <CategoryFolderFields
             idPrefix="verify"
             category={fields.category}
@@ -131,27 +131,27 @@ export function VerifyFolderDialog({
           </Button>
 
           {report && (
-            <div className="space-y-3 rounded-xl border border-border bg-card p-3">
+            <div className="min-w-0 space-y-3 overflow-hidden rounded-xl border border-border bg-card p-3">
               {report.truncated && (
                 <p className="flex items-start gap-2 text-xs text-warning">
                   <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
                   {t("admin.studio.verify.truncated")}
                 </p>
               )}
-              <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
+              <dl className="grid min-w-0 grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
                 <Stat label={t("admin.studio.verify.keys")} value={report.keys} />
                 <Stat label={t("admin.studio.verify.adopted")} value={report.adopted} />
                 <Stat label={t("admin.studio.verify.dataFiles")} value={report.dataFiles} />
                 <Stat label={t("admin.studio.verify.imageFiles")} value={report.imageFiles} />
               </dl>
               {report.sample.length > 0 && (
-                <div className="space-y-1">
+                <div className="min-w-0 space-y-1">
                   <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
                     {t("admin.studio.verify.sample")}
                   </p>
-                  <ul className="max-h-32 space-y-0.5 overflow-y-auto" dir="ltr">
+                  <ul className="max-h-32 min-w-0 max-w-full space-y-0.5 overflow-x-hidden overflow-y-auto" dir="ltr">
                     {report.sample.map((k) => (
-                      <li key={k} className="truncate font-[var(--font-code)] text-[11px] text-muted-foreground">
+                      <li key={k} className="max-w-full truncate font-[var(--font-code)] text-[11px] text-muted-foreground">
                         {k}
                       </li>
                     ))}

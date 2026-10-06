@@ -71,10 +71,10 @@ export function BulkConfirmDialog({
             {t(`admin.studio.confirm.${danger}.title` as never)}
           </AlertDialogTitle>
           <AlertDialogDescription asChild>
-            <div className="space-y-2 text-start">
+            <div className="min-w-0 space-y-2 text-start">
               <p>{t(`admin.studio.confirm.${danger}.body` as never)}</p>
               {targetName && (
-                <p className="truncate font-mono text-xs text-foreground" title={targetName}>
+                <p className="max-w-full truncate font-mono text-xs text-foreground" title={targetName}>
                   {targetName}
                 </p>
               )}

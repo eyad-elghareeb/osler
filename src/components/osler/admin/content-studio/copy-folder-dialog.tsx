@@ -125,7 +125,7 @@ export function CopyFolderDialog({
           <DialogDescription>{t("admin.studio.copy.description")}</DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4">
+        <div className="min-w-0 space-y-4">
           <div className="space-y-1.5">
             <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               {t("admin.studio.copy.from")}
@@ -161,7 +161,7 @@ export function CopyFolderDialog({
           </div>
 
           {busy && (
-            <div className="flex items-center gap-2 rounded-xl border border-border bg-card px-3 py-2 text-xs text-muted-foreground">
+            <div className="flex min-w-0 items-center gap-2 overflow-hidden rounded-xl border border-border bg-card px-3 py-2 text-xs text-muted-foreground">
               <Loader2 className="size-3.5 animate-spin" />
               {t("admin.studio.copy.running", {
                 copied: String(progress?.copied ?? 0),
@@ -177,7 +177,7 @@ export function CopyFolderDialog({
           )}
 
           {result && (
-            <div className="space-y-2 rounded-xl border border-border bg-card p-3 text-xs">
+            <div className="min-w-0 space-y-2 overflow-hidden rounded-xl border border-border bg-card p-3 text-xs">
               <p className={result.complete ? "text-success" : "text-warning"}>
                 {result.cancelled
                   ? t("admin.studio.copy.cancelled", { copied: String(progress?.copied ?? 0) })
