@@ -7,6 +7,8 @@ import {
   Upload,
   Trash2,
   ArrowLeft,
+  ArrowUp,
+  ArrowDown,
   Code2,
   FormInput,
   CheckCircle2,
@@ -198,6 +200,48 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
   // save and revert the draft).
   const bodyRef = React.useRef(body);
   const savingRef = React.useRef(false);
+
+  // Floating scroll shortcuts — the form list and the code textarea scroll
+  // internally, and modes unmount the container, so resolve it from the
+  // root on each use instead of holding a stale element ref.
+  const editorRootRef = React.useRef<HTMLDivElement | null>(null);
+  const resolveScrollEl = React.useCallback((): HTMLElement | null => {
+    const root = editorRootRef.current;
+    if (!root) return null;
+    // Form inputs contain their own textareas — never mistake one for the
+    // pane. Only code mode scrolls a textarea.
+    const el = mode === "code"
+      ? root.querySelector("textarea")
+      : root.querySelector("[data-editor-scroll]");
+    return el instanceof HTMLElement ? el : null;
+  }, [mode]);
+  // Each shortcut shows only while its direction can actually scroll, so
+  // short packs show nothing and long ones show exactly what's useful.
+  const [scrollEdges, setScrollEdges] = React.useState({ top: false, bottom: false });
+  React.useEffect(() => {
+    const el = resolveScrollEl();
+    if (!el) {
+      setScrollEdges({ top: false, bottom: false });
+      return;
+    }
+    const update = () => {
+      const max = el.scrollHeight - el.clientHeight;
+      setScrollEdges({ top: el.scrollTop > 300, bottom: max - el.scrollTop > 300 });
+    };
+    update();
+    el.addEventListener("scroll", update, { passive: true });
+    return () => el.removeEventListener("scroll", update);
+  }, [resolveScrollEl, body.length]);
+
+  function scrollEditorTo(edge: "top" | "bottom") {
+    haptic("light");
+    const el = resolveScrollEl();
+    if (!el) return;
+    const reduce = typeof window !== "undefined"
+      && typeof window.matchMedia === "function"
+      && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollTo({ top: edge === "top" ? 0 : el.scrollHeight, behavior: reduce ? "auto" : "smooth" });
+  }
 
   // ── Large-file handling ──────────────────────────────────────────────
   // Three rules keep 400KB+ documents responsive:
@@ -1047,7 +1091,7 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
   })();
 
   return (
-    <div className="flex h-full flex-col">
+    <div ref={editorRootRef} className="relative flex h-full flex-col">
       {/* Top bar */}
       <div className="flex h-12 shrink-0 items-center gap-1.5 border-b border-border bg-card/60 px-3 sm:px-4 backdrop-blur-md safe-pt">
         <Button variant="ghost" size="iconXs" aria-label={t("common.back")} title={t("common.back")} onClick={() => {
@@ -1436,7 +1480,7 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
         {/* Editor main pane */}
         <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
           {mode === "form" ? (
-            <div className={cn(
+            <div data-editor-scroll className={cn(
               "flex-1",
               isLibrary ? "min-h-0 p-3 sm:p-4 flex flex-col overflow-hidden" : "overflow-y-auto osler-scroll-y p-3 sm:p-4"
             )}>
@@ -1504,6 +1548,38 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
           )}
         </div>
       </div>
+
+      {/* Floating scroll shortcuts — jump the active pane (form list or
+          code textarea) to top / bottom. Each shows only while its
+          direction can actually scroll. */}
+      {(scrollEdges.top || scrollEdges.bottom) && (
+        <div className="absolute bottom-4 end-4 z-30 flex flex-col gap-2">
+          {scrollEdges.top && (
+            <Button
+              variant="secondary"
+              size="icon"
+              className="rounded-full shadow-e2 border border-border osler-fade-in"
+              aria-label={t("admin.content.editor.scrollTop")}
+              title={t("admin.content.editor.scrollTop")}
+              onClick={() => scrollEditorTo("top")}
+            >
+              <ArrowUp className="size-4" />
+            </Button>
+          )}
+          {scrollEdges.bottom && (
+            <Button
+              variant="secondary"
+              size="icon"
+              className="rounded-full shadow-e2 border border-border osler-fade-in"
+              aria-label={t("admin.content.editor.scrollBottom")}
+              title={t("admin.content.editor.scrollBottom")}
+              onClick={() => scrollEditorTo("bottom")}
+            >
+              <ArrowDown className="size-4" />
+            </Button>
+          )}
+        </div>
+      )}
 
       {/* Delete dialog — managed mode only (raw mode has no delete button) */}
       {!isRawMode && (

@@ -2547,6 +2547,8 @@ export const ar = {
     "admin.content.editor.form": "نموذج",
     "admin.content.editor.mode": "وضع المحرر",
     "admin.content.editor.validate": "تحقق",
+    "admin.content.editor.scrollTop": "التمرير إلى الأعلى",
+    "admin.content.editor.scrollBottom": "التمرير إلى الأسفل",
     "admin.content.editor.convert": "تحويل",
     "admin.content.editor.valid": "JSON صالح",
     "admin.content.editor.invalid": "JSON غير صالح: {msg}",

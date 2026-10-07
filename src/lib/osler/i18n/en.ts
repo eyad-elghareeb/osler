@@ -2551,6 +2551,8 @@ export const en = {
     "admin.content.editor.form": "Form",
     "admin.content.editor.mode": "Editor mode",
     "admin.content.editor.validate": "Validate",
+    "admin.content.editor.scrollTop": "Scroll to top",
+    "admin.content.editor.scrollBottom": "Scroll to bottom",
     "admin.content.editor.convert": "Convert",
     "admin.content.editor.valid": "Valid JSON",
     "admin.content.editor.invalid": "Invalid JSON: {msg}",
