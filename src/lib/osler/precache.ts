@@ -143,7 +143,9 @@ const VIEW_DATA_WARMERS: Record<string, () => unknown[]> = {
   osce: () => [import("./content").then((m) => m.loadCategoryTree("osce"))],
   videos: () => [
     import("./content").then((m) => m.loadCategoryTree("video")),
-    import("./videos").then((m) => m.listAllVideos()),
+    // NOTE: no listAllVideos() here — that is one fetch per leaf pack
+    // (60+ on large instances) on a mere nav hover. Leaves load on folder
+    // open and on folder-card hover instead; the tree alone paints the hub.
   ],
   library: () => [import("./articles").then((m) => m.listAllArticles())],
   // Settings panes are code-split (settings.tsx mkSection): warm every

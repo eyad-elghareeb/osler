@@ -66,7 +66,7 @@ import {
   haptic,
 } from "@/lib/osler/native";
 import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
-import { staggerContainer, fadeUp, MOTION_TRANSITION } from "@/lib/osler/motion";
+import { staggerContainer, staggerContainerFlat, fadeUp, MOTION_TRANSITION } from "@/lib/osler/motion";
 
 /* ── Constants ─────────────────────────────────────────────────────── */
 
@@ -283,12 +283,10 @@ export function VideosStudio({
           const pruned = curr.filter((uid) => findNodeByUid(treeData, uid) !== null);
           return pruned.length === curr.length ? curr : pruned;
         });
-        // Warm every leaf's videos in the background so the first paint and
-        // later folder switches read from cache instead of chaining serial
-        // network round trips (tree → leaf JSON → thumbnails).
-        void Promise.all(treeData.flatMap(collectLeaves).map((leaf) => loadNodeVideos(leaf))).catch(() => {
-          // Best-effort only — the hub loads each folder on demand anyway.
-        });
+        // No background warm of every leaf here: with dozens of packs that
+        // is a 60+ request burst fighting the folder the user actually
+        // opens for connections. Leaves load on folder open (cached) and
+        // on folder-card hover (see warmFolderLeaves below) instead.
       } catch (e) {
         console.error("Failed to load videos tree:", e);
         setTreeError(true);
@@ -326,8 +324,10 @@ export function VideosStudio({
   );
   const currentUid = pathNodes.at(-1)?.uid ?? null;
 
-  // Load videos in the current folder. Branch nodes aggregate every
-  // descendant leaf (nested folders act as playlists). Each video is
+  // Load videos in the current folder. Only leaf folders fetch: branch
+  // layers render subfolder cards (counts come from the manifest), so
+  // fetching every descendant leaf on open is pure waste — leaves fetch
+  // on open and on card hover (warmFolderLeaves) instead. Each video is
   // stamped with its leaf's uid/path so the player can rebuild the
   // playlist for "Up next". Stale responses are dropped so rapid folder
   // switches can't overwrite the grid with the wrong folder's videos.
@@ -346,6 +346,16 @@ export function VideosStudio({
     const node = findNodeByUid(tree, currentUid);
     if (!node) {
       setFolderVideos([]);
+      return;
+    }
+    // Branch layers show subfolder cards only — don't fetch descendant
+    // videos the grid never renders (opening Awwad used to fire 24 leaf
+    // fetches for cards nobody sees).
+    if (node.items.length > 0) {
+      folderReqRef.current += 1;
+      loadedFolderRef.current = currentUid;
+      setFolderVideos([]);
+      setFolderLoading(false);
       return;
     }
     folderReqRef.current += 1;
@@ -416,9 +426,8 @@ export function VideosStudio({
     // hub mount preload (single-flight — free when already loaded).
     void ensureYouTubeApiLoaded();
     // Build playlist: videos in the same folder as `video`. Each entry is
-    // stamped with its own leaf (a branch folder aggregates several leaves —
-    // flattening raw videos would attach the wrong pack to r2 sources and
-    // collapse same-slug ids again).
+    // stamped with its own leaf, so same-slug videos in sibling packs stay
+    // distinct (and r2 sources resolve against the right pack folder).
     if (folderVideos.some((v) => v.id === item.id)) {
       // Opened from the current folder grid — its videos are already loaded;
       // reuse them instead of refetching every leaf JSON for the playlist.
@@ -482,11 +491,13 @@ export function VideosStudio({
     setWatchFilter(f);
   }, []);
 
-  // Warm thumbnail bytes as soon as the folder's videos resolve so card
-  // images paint from cache instead of starting after mount + lazy.
+  // Warm thumbnail bytes for the above-fold cards as soon as the folder's
+  // videos resolve so they paint from cache. Capped: prewarming the whole
+  // list (100+ on big folders) defeats the cards' own lazy loading and
+  // fires a thumbnail avalanche on every folder open.
   React.useEffect(() => {
     if (typeof Image === "undefined") return;
-    for (const v of displayVideos) {
+    for (const v of displayVideos.slice(0, 8)) {
       const t = resolveThumbnail(v);
       if (t) {
         const im = new Image();
@@ -510,6 +521,18 @@ export function VideosStudio({
     },
     [contentFilter],
   );
+
+  // Prefetch a folder's leaf videos on hover/focus so opening it usually
+  // reads from cache. Single-flight via loadNodeVideos' inflight map —
+  // repeat hovers and races with the folder-open fetch cost nothing.
+  const warmFolderLeaves = React.useCallback((node: ContentTreeNode) => {
+    if (typeof window === "undefined") return;
+    try {
+      void Promise.all(collectLeaves(node).map((leaf) => loadNodeVideos(leaf))).catch(() => {});
+    } catch {
+      /* best-effort only */
+    }
+  }, []);
 
   const pushFolder = React.useCallback((node: ContentTreeNode) => {
     haptic("selection");
@@ -601,6 +624,8 @@ export function VideosStudio({
         key={node.uid}
         type="button"
         onClick={() => pushFolder(node)}
+        onMouseEnter={() => warmFolderLeaves(node)}
+        onFocus={() => warmFolderLeaves(node)}
         aria-label={node.title}
         className="osler-fade-in text-start bg-card border border-border rounded-xl p-5 hover:border-primary/40 hover:shadow-e2 transition-all group flex flex-col gap-3 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 w-full"
         style={{ animationDelay: `${Math.min(idx, 10) * 0.04}s` }}
@@ -665,12 +690,16 @@ export function VideosStudio({
       }
       return <ComingSoonState icon={VideoIcon} />;
     }
+    // Large folders hold 100+ videos: a per-card stagger makes the tail
+    // start seconds late and reads as "still loading", so big grids paint
+    // in one sweep instead (same fadeUp, zero stagger).
+    const staggerGrid = displayVideos.length <= 24;
     return (
       // Same card animation as the dashboard grids: a shared stagger
       // container orchestrates per-card fadeUp entrances (no hand-rolled
       // per-card delays), with a subtle hover lift + tap scale.
       <motion.div
-        variants={staggerContainer}
+        variants={staggerGrid ? staggerContainer : staggerContainerFlat}
         initial="hidden"
         animate="visible"
         className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4"

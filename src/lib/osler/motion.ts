@@ -212,6 +212,21 @@ export const staggerContainerSlow: Variants = {
   },
 };
 
+/**
+ * Zero-stagger container — children with `variants={fadeUp}` all animate
+ * together in one sweep. Use for large grids (50+ cards) where a per-card
+ * stagger makes the tail start seconds late and reads as still loading.
+ */
+export const staggerContainerFlat: Variants = {
+  hidden: {},
+  visible: {
+    transition: {
+      staggerChildren: 0,
+      delayChildren: 0,
+    },
+  },
+};
+
 /* ───────────────────────── Motion-Primitives-inspired recipes ────────
  * Adapted from Motion Primitives patterns (motion-primitives.com) per
  * `docs/design-library-roadmap.md` § "Establish an interaction layer".
