@@ -3578,6 +3578,7 @@ export const en = {
     "admin.userDetail.activity.kind.articleHighlights": "Highlights",
     "admin.userDetail.activity.kind.bookmarks": "Bookmarks",
     "admin.userDetail.activity.kind.videos": "Videos",
+    "admin.userDetail.activity.kind.videoProgress": "Video progress",
     "admin.userDetail.activity.kind.achievements": "Achievements",
     "admin.userDetail.activity.kind.settings": "Settings",
     "admin.userDetail.gemini.clearKey": "Clear API key",

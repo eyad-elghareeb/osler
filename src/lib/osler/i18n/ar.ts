@@ -3574,6 +3574,7 @@ export const ar = {
     "admin.userDetail.activity.kind.articleHighlights": "التظليلات",
     "admin.userDetail.activity.kind.bookmarks": "المرجعيات",
     "admin.userDetail.activity.kind.videos": "الفيديوهات",
+    "admin.userDetail.activity.kind.videoProgress": "تقدم الفيديو",
     "admin.userDetail.activity.kind.achievements": "الإنجازات",
     "admin.userDetail.activity.kind.settings": "الإعدادات",
     "admin.userDetail.gemini.clearKey": "مسح مفتاح API",
