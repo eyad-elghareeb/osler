@@ -141,24 +141,24 @@
    * (radius-md) at 10px. Fixed radii (chat bubbles, chips, indicators)
    * are unaffected. */
   --radius: 0.75rem;
-  --background: oklch(0.125 0.024 260);
+  --background: oklch(0.14 0.018 260);
   --foreground: oklch(0.96 0.005 240);
-  --card: oklch(0.2 0.032 260);
+  --card: oklch(0.19 0.022 260);
   --card-foreground: oklch(0.96 0.005 240);
-  --popover: oklch(0.23 0.032 260);
+  --popover: oklch(0.21 0.024 260);
   --popover-foreground: oklch(0.96 0.005 240);
-  --primary: oklch(0.545 0.19 245);
+  --primary: oklch(0.54 0.15 245);
   --primary-foreground: oklch(0.99 0 0);
-  --primary-hover: oklch(0.495 0.19 245);
+  --primary-hover: oklch(0.49 0.16 245);
   /* Lifted primary for small text on dark surfaces — the fill primary
-   * only reaches ~2.7:1 on card backgrounds, so text usages
+   * (0.54) only reaches ~2.7:1 on card backgrounds, so text usages
    * (active nav, link buttons, stat accents) read this token instead.
    * 7.5:1+ on every dark surface; light theme reuses --primary. */
   --primary-bright: oklch(0.72 0.14 245);
-  --secondary: oklch(0.27 0.03 260);
+  --secondary: oklch(0.26 0.025 260);
   --secondary-foreground: oklch(0.96 0.005 240);
-  --muted: oklch(0.25 0.028 260);
-  --muted-foreground: oklch(0.74 0.015 240);
+  --muted: oklch(0.24 0.02 260);
+  --muted-foreground: oklch(0.7 0.015 240);
   /* accent is shadcn's NEUTRAL interactive-surface wash, not a brand fill:
    * it backs the outline/ghost button hover, focused menu / command / select
    * rows, and the calendar range fill. It was a saturated brand blue
@@ -170,28 +170,28 @@
   --accent-foreground: oklch(0.96 0.005 240);
   --destructive: oklch(0.68 0.21 22);
   --destructive-foreground: oklch(0.14 0.018 260);
-  --border: oklch(1 0 0 / 10%);
-  /* 10% -> 20% white. The step has to be big enough to actually read: at 14%
+  --border: oklch(1 0 0 / 8%);
+  /* 8% -> 16% white. The step has to be big enough to actually read: at 14%
    * a raised border was only 1.22x --border, where every custom dark palette
-   * lands at 1.30x. 20% keeps the built-in comfortably above the custom
-   * derivation (8% -> 16%) so resting and raised surfaces stay distinct.
+   * lands at 1.30x. 16% is also exactly what the theme provider derives for a
+   * custom dark palette, so built-in and custom themes agree.
    * (npm run audit:colors asserts the >= 1.25x relationship.) */
-  --border-strong: oklch(1 0 0 / 20%);
-  --input: oklch(1 0 0 / 12%);
-  --ring: oklch(0.545 0.19 245);
+  --border-strong: oklch(1 0 0 / 16%);
+  --input: oklch(1 0 0 / 10%);
+  --ring: oklch(0.54 0.15 245);
   --chart-1: oklch(0.58 0.14 245);
   --chart-2: oklch(0.65 0.18 145);
   --chart-3: oklch(0.55 0.12 260);
   --chart-4: oklch(0.78 0.16 80);
   --chart-5: oklch(0.7 0.2 16);
-  --sidebar: oklch(0.16 0.028 260);
+  --sidebar: oklch(0.17 0.02 260);
   --sidebar-foreground: oklch(0.96 0.005 240);
-  --sidebar-primary: oklch(0.545 0.19 245);
+  --sidebar-primary: oklch(0.54 0.15 245);
   --sidebar-primary-foreground: oklch(0.99 0 0);
-  --sidebar-accent: oklch(0.27 0.025 260);
+  --sidebar-accent: oklch(0.26 0.025 260);
   --sidebar-accent-foreground: oklch(0.96 0.005 240);
-  --sidebar-border: oklch(1 0 0 / 8%);
-  --sidebar-ring: oklch(0.545 0.19 245);
+  --sidebar-border: oklch(1 0 0 / 6%);
+  --sidebar-ring: oklch(0.54 0.15 245);
   /* Semantic status colors — used in place of `text-emerald-500` / `text-amber-500` / `text-red-500`. */
   --success: oklch(0.72 0.17 145);
   --success-foreground: oklch(0.14 0.018 260);
@@ -206,7 +206,7 @@
   --warning-soft: oklch(0.8 0.15 80 / 0.16);
   --destructive-soft: oklch(0.68 0.21 22 / 0.14);
   --info-soft: oklch(0.7 0.17 220 / 0.14);
-  --primary-soft: oklch(0.545 0.19 245 / 0.12);
+  --primary-soft: oklch(0.54 0.15 245 / 0.12);
   /* Callout accents — the `> [!type]` callout family in articles and notes.
    * These carry the 3px inline stripe and the type icon, so each only needs
    * WCAG 1.4.11 non-text contrast (3:1) against its own surface; the title
@@ -296,54 +296,6 @@
   --callout-pearl: oklch(0.63 0.15 340);
   --callout-exam-alert: oklch(0.62 0.19 35);
   --callout-mnemonic: oklch(0.62 0.14 265);
-}
-
-/* Dark-mode elevation — Apple materials & depth (§12).
- * The shared --shadow-e* tokens above are tuned for light surfaces (soft
- * black ambient at 4–14%), which is invisible on a near-black page: every
- * card rendered flat. On dark, elevation reads as lightness lift (widened
- * card/bg step above) + a bright top edge (light catching the material) +
- * a deeper ambient. These overrides keep the token NAMES, so no component
- * changes — `shadow-e1` just starts meaning something in the dark.
- * Scoped `:root:not(.light)` (not bare `:root`) so the `.light` theme keeps
- * the soft black-on-white shadows from `@theme inline` above — a later bare
- * `:root` would outrank them by source order and dirty every light card. */
-:root:not(.light),
-.dark {
-  --shadow-e1:
-    inset 0 1px 0 0 oklch(1 0 0 / 6%),
-    0 1px 2px 0 oklch(0 0 0 / 0.4),
-    0 4px 12px -4px oklch(0 0 0 / 0.45);
-  --shadow-e2:
-    inset 0 1px 0 0 oklch(1 0 0 / 7%),
-    0 2px 4px -1px oklch(0 0 0 / 0.5),
-    0 12px 28px -8px oklch(0 0 0 / 0.55);
-  --shadow-e3:
-    inset 0 1px 0 0 oklch(1 0 0 / 8%),
-    0 8px 16px -4px oklch(0 0 0 / 0.55),
-    0 20px 44px -12px oklch(0 0 0 / 0.6);
-  --shadow-e4:
-    inset 0 1px 0 0 oklch(1 0 0 / 8%),
-    0 16px 32px -8px oklch(0 0 0 / 0.6),
-    0 32px 64px -16px oklch(0 0 0 / 0.55);
-  --shadow-glow: 0 0 0 1px color-mix(in oklch, var(--primary) 35%, transparent),
-    0 8px 32px -6px color-mix(in oklch, var(--primary) 45%, transparent);
-}
-
-/* Dark ambient — a faint primary wash falling from the top of the page so
- * the background reads as a lit void rather than flat black. Painted on
- * body (behind the app column), pointer-transparent by construction, and
- * killed on low-perf devices with the same guard as the hero sheen. */
-.dark body {
-  background-image:
-    radial-gradient(
-      120% 55% at 50% -8%,
-      color-mix(in oklch, var(--primary) 13%, transparent),
-      transparent 62%
-    );
-}
-html[data-perf="low"] .dark body {
-  background-image: none;
 }
 
 @layer base {
