@@ -138,10 +138,10 @@ export const CollapseContext = React.createContext<{
   total: number;
 }>({ collapsed: {}, toggle: () => {}, collapseAll: () => {}, expandAll: () => {}, total: 0 });
 
-/** Lists longer than this start fully collapsed. Each expanded item mounts
- *  several inputs plus rich-text editors — a 600+ question bank expanded by
- *  default mounts well over a thousand editor instances and freezes the
- *  page. Admins can still "Expand" all explicitly (their call, their wait). */
+/** Lists longer than this mount their rows folded (kept for the existing
+ *  "large bank" commentary + anyone importing the constant). All lists now
+ *  seed collapsed regardless of size — the constant only documents the
+ *  point at which every row would otherwise mount. */
 export const LARGE_LIST = 30;
 
 /** Collapsed-row title suffix: a short single-line preview of the question
@@ -172,7 +172,9 @@ export function itemSnippet(item: any, keys: string[]): string {
  */
 export function useCollapseState(ids: string[], focusId?: string | null) {
   const [collapsed, setCollapsed] = React.useState<Record<string, boolean>>(() => {
-    if (ids.length <= LARGE_LIST) return {};
+    // Compact navigation by default: every other row starts folded, with
+    // the deep-linked one open. "Expand all" is one click when the author
+    // actually needs the long view.
     const next: Record<string, boolean> = {};
     for (const id of ids) if (id !== focusId) next[id] = true;
     return next;
@@ -260,6 +262,41 @@ export function useFocusScroll(focusId?: string | null) {
     }, 150);
     return () => clearTimeout(timer);
   }, [focusId]);
+}
+
+/** Compact read-only options preview shown in a collapsed question row —
+ *  the stem is in the title badge, so the row only needs the choices and
+ *  which one is keyed, keeping question review scannable without expanding. */
+export function OptionsPreview({ item }: { item: any }) {
+  const options: unknown[] = Array.isArray(item?.options)
+    ? item.options
+    : Array.isArray(item?.choices)
+      ? item.choices
+      : [];
+  if (options.length === 0) return null;
+  const correct: number | undefined = typeof item?.correct === "number" ? item.correct : undefined;
+  return (
+    <ul dir="auto" className="px-2 pb-2 pt-0 space-y-0.5">
+      {options.slice(0, 6).map((opt, i) => {
+        const text = typeof opt === "string" ? opt : (opt as any)?.text ?? "";
+        const isCorrect = correct === i || (typeof opt === "object" && (opt as any)?.correct === true);
+        return (
+          <li
+            key={i}
+            className={cn(
+              "flex items-baseline gap-1.5 text-[11px] leading-tight",
+              isCorrect ? "font-medium text-success" : "text-muted-foreground",
+            )}
+          >
+            <span className="shrink-0 font-mono opacity-60">
+              {String.fromCharCode(65 + i)}.
+            </span>
+            <span className="truncate">{text}</span>
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
 
 export function ListToolbar({
@@ -365,6 +402,7 @@ export function ItemRow({
   collapsible,
   dragScope,
   onDragReorder,
+  collapsedPreview,
 }: {
   index: number;
   total: number;
@@ -396,6 +434,9 @@ export function ItemRow({
   dragScope?: string;
   /** Drag-and-drop reorder callback (insertion index after removal). */
   onDragReorder?: (from: number, to: number) => void;
+  /** Compact preview rendered when the row is collapsed — lets a navigation
+   *  row show e.g. the question's options without expanding the full form. */
+  collapsedPreview?: React.ReactNode;
 }) {
   const { t } = useI18n();
   const ctx = React.useContext(CollapseContext);
@@ -465,7 +506,7 @@ export function ItemRow({
         // reachable without a mouse.
         "hover:border-border-strong focus-within:border-border-strong",
         "focus-within:ring-2 focus-within:ring-primary/20",
-        isCollapsed ? "" : "p-2.5 space-y-2.5",
+        isCollapsed ? "" : "p-2 space-y-2 2xl:col-span-2",
         canDrag && gripHeld && "opacity-80",
       )}
     >
@@ -644,6 +685,7 @@ export function ItemRow({
       {/* Opacity + lift only: a height animation on a row holding Milkdown
           instances forces layout on every frame and drops frames on a 600-row
           bank. The chevron rotation carries the "opening" signal instead. */}
+      {isCollapsed && collapsedPreview}
       {!isCollapsed && (
         <motion.div
           initial={{ opacity: 0, y: -4 }}

@@ -15,6 +15,7 @@ import {
   PinOff,
   Focus,
   Code2,
+  Info,
   FormInput,
   CheckCircle2,
   XCircle,
@@ -176,6 +177,9 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
   const [dupeOpen, setDupeOpen] = React.useState(false);
   const [dupePhase, setDupePhase] = React.useState<"loading" | "comparing" | "done">("loading");
   const [dupeResults, setDupeResults] = React.useState<LibraryMatch[]>([]);
+  // Metadata dialog — the old always-visible sidebar + mobile disclosure,
+  // collapsed into one info-button panel.
+  const [metaOpen, setMetaOpen] = React.useState(false);
   const [publishTargetPath, setPublishTargetPath] = React.useState("");
   // Unsaved-changes-on-back confirmation — replaces the old `confirm()` so
   // the prompt is a proper modal (dismissible, focus-trapped, keyboard-
@@ -335,7 +339,7 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
     }
   }
 
-  // Focus mode — hides both metadata sidebars for long authoring sessions.
+  // Focus mode — hides the breadcrumb chrome for a clean authoring surface.
   // Toggled with `\` (outside text inputs) or the top-bar button.
   const [focusMode, setFocusMode] = React.useState(false);
   function toggleFocusMode() {
@@ -1329,7 +1333,18 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
               {isPinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
             </Button>
           )}
-          {/* Focus mode — hide the metadata sidebars */}
+          {/* Metadata — the old persistent sidebar, collapsed to an info button */}
+          <Button
+            variant="ghost"
+            size="iconXs"
+            aria-label={t("admin.content.editor.metadata")}
+            title={t("admin.content.editor.metadata")}
+            aria-pressed={metaOpen}
+            onClick={() => { haptic("selection"); setMetaOpen(true); }}
+          >
+            <Info className="size-3.5" />
+          </Button>
+          {/* Focus mode — hides the breadcrumb chrome for a clean authoring surface */}
           <Button
             variant="ghost"
             size="iconXs"
@@ -1427,6 +1442,7 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
       {/* Breadcrumb: Studio › path › title › focused question. Only the
           Studio root (back to the hub) and the focused question (scrolls
           to its row) are clickable; the path is location context. */}
+      {!focusMode && (
       <nav
         aria-label={t("admin.content.editor.breadcrumb")}
         className="flex shrink-0 items-center gap-1 overflow-x-auto whitespace-nowrap border-b border-border bg-muted/20 px-3 sm:px-4 py-1.5 text-xs text-muted-foreground"
@@ -1462,7 +1478,45 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
             </button>
           </>
         )}
+        {/* Mode switcher + validity — moved off their own strip into this row */}
+        {!isLibrary && (
+          <span className="ms-auto flex shrink-0 items-center gap-2 ps-2">
+            <SegmentedControl
+              value={mode}
+              onChange={(v) => {
+                if (v === "form") {
+                  forceParseNow();
+                  setMode("form");
+                } else {
+                  flushFormBody();
+                  setMode("code");
+                }
+              }}
+              label={t("admin.content.editor.mode")}
+              options={[
+                { value: "form", label: t("admin.content.editor.form"), icon: FormInput, disabled: !!parseError && !parseState.parsing },
+                { value: "code", label: t("admin.content.editor.code"), icon: Code2 },
+              ]}
+            />
+            {parseState.parsing ? (
+              <span className="flex items-center gap-1">
+                <Loader2 className="size-3.5 animate-spin" />
+              </span>
+            ) : parseError ? (
+              <span className="flex items-center gap-1 text-destructive">
+                <XCircle className="size-3.5" />
+                <span className="max-w-[140px] truncate">{parseError}</span>
+              </span>
+            ) : (
+              <span className="flex items-center gap-1 text-success">
+                <CheckCircle2 className="size-3.5" />
+                <span className="hidden sm:inline">{t("admin.content.editor.valid")}</span>
+              </span>
+            )}
+          </span>
+        )}
       </nav>
+      )}
 
       {/* Raw-mode banner */}
       {isRawMode && (
@@ -1533,190 +1587,79 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
         </div>
       )}
 
-      {/* Mode switcher — hidden for library articles (their MarkdownEditor has
-          its own edit/split/preview toggle, so form/code/preview here would be
-          redundant) */}
-      {!isLibrary && (
-        <div className="flex items-center gap-2 border-b border-border px-3 sm:px-4 py-1.5 bg-muted/20">
-          <SegmentedControl
-            value={mode}
-            onChange={(v) => {
-              if (v === "form") {
-                // Parse the latest text right now so the structured editors
-                // never render a stale snapshot of a large debounced body.
-                forceParseNow();
-                setMode("form");
-              } else {
-                // Sync any pending debounced form edit into the body state so
-                // the code textarea shows the latest text.
-                flushFormBody();
-                setMode("code");
-              }
-            }}
-            label={t("admin.content.editor.mode")}
-            options={[
-              { value: "form", label: t("admin.content.editor.form"), icon: FormInput, disabled: !!parseError && !parseState.parsing },
-              { value: "code", label: t("admin.content.editor.code"), icon: Code2 },
-            ]}
-          />
-
-          <div className="ms-auto flex items-center gap-2 text-xs text-muted-foreground">
-            {parseState.parsing ? (
-              <span className="flex items-center gap-1">
-                <Loader2 className="size-3.5 animate-spin" />
-                {t("admin.content.editor.parsing")}
-              </span>
-            ) : parseError ? (
-              <span className="flex items-center gap-1 text-destructive">
-                <XCircle className="size-3.5" />
-                <span className="truncate max-w-[200px]">{parseError}</span>
-              </span>
+      {/* Editor metadata dialog — replaces the old always-visible sidebar and
+          the mobile-only disclosure; one info button, one panel, all sizes. */}
+      <Dialog open={metaOpen} onOpenChange={setMetaOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>{t("admin.content.editor.metadata")}</DialogTitle>
+          </DialogHeader>
+          <dl className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs">
+            {!isRawMode && obj ? (
+              <>
+                <div className="min-w-0">
+                  <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.col.type")}</dt>
+                  <dd className="mt-0.5"><Badge variant="outline" className="font-mono">{obj.content_type}</Badge></dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.language")}</dt>
+                  <dd className="mt-0.5 truncate">{obj.language}</dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.col.author")}</dt>
+                  <dd className="mt-0.5 truncate">@{obj.creator_username ?? obj.created_by.slice(0, 8)}</dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.col.updated")}</dt>
+                  <dd className="mt-0.5 truncate">{new Date(obj.updated_at).toLocaleString()}</dd>
+                </div>
+                {settings.showAdvancedFields && (
+                  <>
+                    <div className="col-span-2 border-t border-border pt-2 mt-1">
+                      <div className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.editor.advanced")}</div>
+                    </div>
+                    <div className="col-span-2 min-w-0">
+                      <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.metadata.id")}</dt>
+                      <dd className="mt-0.5 font-mono break-all">{obj.id}</dd>
+                    </div>
+                    <div className="col-span-2 min-w-0">
+                      <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.metadata.r2Key")}</dt>
+                      <dd className="mt-0.5 font-mono break-all">{obj.r2_key_base}</dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.metadata.created")}</dt>
+                      <dd className="mt-0.5">{new Date(obj.created_at).toLocaleString()}</dd>
+                    </div>
+                    {obj.submitted_at && (
+                      <div className="min-w-0">
+                        <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.metadata.submitted")}</dt>
+                        <dd className="mt-0.5">{new Date(obj.submitted_at).toLocaleString()}</dd>
+                      </div>
+                    )}
+                    {obj.reviewed_at && (
+                      <div className="min-w-0">
+                        <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.metadata.reviewed")}</dt>
+                        <dd className="mt-0.5">{new Date(obj.reviewed_at).toLocaleString()}</dd>
+                      </div>
+                    )}
+                  </>
+                )}
+              </>
             ) : (
-              <span className="flex items-center gap-1 text-success">
-                <CheckCircle2 className="size-3.5" />
-                {t("admin.content.editor.valid")}
-              </span>
+              <>
+                <div className="col-span-2 min-w-0">
+                  <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.metadata.r2Key")}</dt>
+                  <dd className="mt-0.5 font-mono break-all">{rawR2Key}</dd>
+                </div>
+                <div className="min-w-0">
+                  <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.editor.rawSize")}</dt>
+                  <dd className="mt-0.5 font-mono">{binaryArtifact ? (previewSize != null ? formatBytes(previewSize) : "—") : `${body.length.toLocaleString()} chars`}</dd>
+                </div>
+              </>
             )}
-          </div>
-        </div>
-      )}
-
-      {/* Editor metadata — the sidebars below are `hidden lg:flex`, so below
-          1024px this disclosure is the only path to type/language/author/
-          updated/r2-key/size. Reuses the sidebar's own i18n keys. Hidden in
-          focus mode like the sidebars. */}
-      {!focusMode && (
-      <details className="lg:hidden shrink-0 border-b border-border bg-card px-3 sm:px-4 py-2 text-xs">
-        <summary className="cursor-pointer font-semibold uppercase tracking-wider text-muted-foreground">
-          {t("admin.content.editor.metadata")}
-        </summary>
-        <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5">
-          {!isRawMode && obj ? (
-            <>
-              <div className="min-w-0">
-                <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.col.type")}</dt>
-                <dd className="mt-0.5"><Badge variant="outline" className="font-mono">{obj.content_type}</Badge></dd>
-              </div>
-              <div className="min-w-0">
-                <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.language")}</dt>
-                <dd className="mt-0.5 truncate">{obj.language}</dd>
-              </div>
-              <div className="min-w-0">
-                <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.col.author")}</dt>
-                <dd className="mt-0.5 truncate">@{obj.creator_username ?? obj.created_by.slice(0, 8)}</dd>
-              </div>
-              <div className="min-w-0">
-                <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.col.updated")}</dt>
-                <dd className="mt-0.5 truncate">{new Date(obj.updated_at).toLocaleString()}</dd>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="col-span-2 min-w-0">
-                <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.metadata.r2Key")}</dt>
-                <dd className="mt-0.5 font-mono break-all">{rawR2Key}</dd>
-              </div>
-              <div className="min-w-0">
-                <dt className="font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.content.editor.rawSize")}</dt>
-                <dd className="mt-0.5 font-mono">{binaryArtifact ? (previewSize != null ? formatBytes(previewSize) : "—") : `${body.length.toLocaleString()} chars`}</dd>
-              </div>
-            </>
-          )}
-        </dl>
-      </details>
-      )}
-
-      {/* Editor body */}
-      <div className="flex flex-1 min-h-0 overflow-hidden">
-        {/* Metadata sidebar — managed mode only (hidden in focus mode) */}
-        {!isRawMode && obj && !focusMode && (
-        <aside className="hidden lg:flex w-56 shrink-0 border-e border-border bg-card p-4 text-xs space-y-3 flex-col overflow-y-auto osler-scroll-y">
-          <div>
-            <div className="font-semibold uppercase tracking-wider text-muted-foreground mb-1">
-              {t("admin.content.col.type")}
-            </div>
-            <Badge variant="outline" className="font-mono">
-              {obj.content_type}
-            </Badge>
-          </div>
-          <div>
-            <div className="font-semibold uppercase tracking-wider text-muted-foreground mb-1">
-              {t("admin.content.language")}
-            </div>
-            <span>{obj.language}</span>
-          </div>
-          <div>
-            <div className="font-semibold uppercase tracking-wider text-muted-foreground mb-1">
-              {t("admin.content.col.author")}
-            </div>
-            <span>@{obj.creator_username ?? obj.created_by.slice(0, 8)}</span>
-          </div>
-          <div>
-            <div className="font-semibold uppercase tracking-wider text-muted-foreground mb-1">
-              {t("admin.content.col.updated")}
-            </div>
-            <span>{new Date(obj.updated_at).toLocaleString()}</span>
-          </div>
-
-          {settings.showAdvancedFields && (
-            <>
-              <div className="border-t border-border pt-2 mt-2">
-                <div className="font-semibold uppercase tracking-wider text-muted-foreground mb-1">
-                  {t("admin.content.editor.advanced")}
-                </div>
-              </div>
-              <div>
-                <div className="font-semibold uppercase tracking-wider text-muted-foreground mb-1">{t("admin.content.metadata.id")}</div>
-                <span className="font-mono text-xs break-all">{obj.id}</span>
-              </div>
-              <div>
-                <div className="font-semibold uppercase tracking-wider text-muted-foreground mb-1">{t("admin.content.metadata.r2Key")}</div>
-                <span className="font-mono text-xs break-all">{obj.r2_key_base}</span>
-              </div>
-              <div>
-                <div className="font-semibold uppercase tracking-wider text-muted-foreground mb-1">{t("admin.content.metadata.created")}</div>
-                <span>{new Date(obj.created_at).toLocaleString()}</span>
-              </div>
-              {obj.submitted_at && (
-                <div>
-                  <div className="font-semibold uppercase tracking-wider text-muted-foreground mb-1">{t("admin.content.metadata.submitted")}</div>
-                  <span>{new Date(obj.submitted_at).toLocaleString()}</span>
-                </div>
-              )}
-              {obj.reviewed_at && (
-                <div>
-                  <div className="font-semibold uppercase tracking-wider text-muted-foreground mb-1">{t("admin.content.metadata.reviewed")}</div>
-                  <span>{new Date(obj.reviewed_at).toLocaleString()}</span>
-                </div>
-              )}
-            </>
-          )}
-        </aside>
-        )}
-
-        {/* Metadata sidebar — raw mode (hidden in focus mode) */}
-        {isRawMode && !focusMode && (
-        <aside className="hidden lg:flex w-56 shrink-0 border-e border-warning/20 bg-warning/5 p-4 text-xs space-y-3 flex-col overflow-y-auto osler-scroll-y">
-          <div>
-            <div className="font-semibold uppercase tracking-wider text-muted-foreground mb-1">
-              {t("admin.content.editor.rawSidebarTitle")}
-            </div>
-            <p className="text-warning leading-relaxed">{t("admin.content.editor.rawSidebarDesc")}</p>
-          </div>
-          <div className="border-t border-border pt-2 mt-2">
-            <div className="font-semibold uppercase tracking-wider text-muted-foreground mb-1">
-              {t("admin.content.metadata.r2Key")}
-            </div>
-            <span className="font-mono text-xs break-all">{rawR2Key}</span>
-          </div>
-          <div>
-            <div className="font-semibold uppercase tracking-wider text-muted-foreground mb-1">
-              {t("admin.content.editor.rawSize")}
-            </div>
-            <span className="font-mono text-xs">{binaryArtifact ? (previewSize != null ? formatBytes(previewSize) : "—") : `${body.length.toLocaleString()} chars`}</span>
-          </div>
-          {capabilities.manageContent && (
-            <div className="border-t border-border pt-3 mt-2">
+          </dl>
+          {isRawMode && capabilities.manageContent && (
+            <div className="border-t border-border pt-3">
               <Button size="sm" className="w-full" onClick={promoteToManaged} disabled={adopting}>
                 {adopting ? <Loader2 className="me-1.5 size-3.5 animate-spin" /> : <PackagePlus className="me-1.5 size-3.5" />}
                 {t("admin.content.editor.promote")}
@@ -1726,9 +1669,11 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
               </p>
             </div>
           )}
-        </aside>
-        )}
+        </DialogContent>
+      </Dialog>
 
+      {/* Editor body */}
+      <div className="flex flex-1 min-h-0 overflow-hidden">
         {/* Editor main pane */}
         <div className="flex-1 min-w-0 flex flex-col overflow-hidden">
           {mode === "form" ? (

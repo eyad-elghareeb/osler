@@ -5,7 +5,7 @@ import { ImagePlus, Tags } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { Input } from "@/components/ui/input";
 import { AnimatedDisclosure } from "@/components/osler/ui-primitives";
-import { StructuredEditorProps, Field, SectionLabel, CollapseContext, questionSnippet, itemSnippet, useCollapseState, useFocusScroll, FOCUS_RING_CLASS, ListToolbar, arrayMove, ItemRow, TagListField, ImageListField, MilkdownEditor, ChaptersEditor, rowKey, useListActions } from "./shared";
+import { StructuredEditorProps, Field, SectionLabel, CollapseContext, questionSnippet, itemSnippet, useCollapseState, useFocusScroll, FOCUS_RING_CLASS, ListToolbar, arrayMove, ItemRow, OptionsPreview, TagListField, ImageListField, MilkdownEditor, ChaptersEditor, rowKey, useListActions } from "./shared";
 import { freshId } from "@/components/osler/admin/editors/item-clipboard";
 import { QuizEditor, ChoicesEditor } from "./quiz-editor";
 import { EmqsEditor } from "./emq-editor";
@@ -255,7 +255,8 @@ export function BankFlatQuestionsEditor({ value, onChange, readOnly, r2KeyBase, 
         {questions.length === 0 ? (
           <p className="text-sm text-muted-foreground text-center py-6">{t("admin.structured.noQuestions")}</p>
         ) : (
-          questions.map((q, i) => (
+          <div className="grid grid-cols-1 gap-2 2xl:grid-cols-2 items-start">
+          {questions.map((q, i) => (
             <div
               key={rowKey(q)}
               data-focus-id={q?.id ?? undefined}
@@ -272,6 +273,7 @@ export function BankFlatQuestionsEditor({ value, onChange, readOnly, r2KeyBase, 
               onDragReorder={(from, to) => update(arrayMove(questions, from, to))}
               title={`${t("admin.content.editor.question", { n: i + 1 })}${questionSnippet(q)}`}
               collapsible
+              collapsedPreview={<OptionsPreview item={q} />}
             >
               <Field label="ID">
                 <Input
@@ -366,7 +368,8 @@ export function BankFlatQuestionsEditor({ value, onChange, readOnly, r2KeyBase, 
               </Field>
             </ItemRow>
             </div>
-          ))
+          ))}
+          </div>
         )}
       </div>
     </CollapseContext.Provider>

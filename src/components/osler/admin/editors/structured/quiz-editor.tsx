@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 import { AnimatedDisclosure } from "@/components/osler/ui-primitives";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { StructuredEditorProps, Field, CollapseContext, questionSnippet, useCollapseState, useFocusScroll, FOCUS_RING_CLASS, ListToolbar, arrayMove, ItemRow, TagListField, ImageListField, MilkdownEditor, ChaptersEditor, rowKey, useListActions } from "./shared";
+import { StructuredEditorProps, Field, CollapseContext, questionSnippet, useCollapseState, useFocusScroll, FOCUS_RING_CLASS, ListToolbar, arrayMove, ItemRow, OptionsPreview, TagListField, ImageListField, MilkdownEditor, ChaptersEditor, rowKey, useListActions } from "./shared";
 import { freshId } from "@/components/osler/admin/editors/item-clipboard";
 import { PassagesEditor } from "./bank-editor";
 import { EmqsEditor } from "./emq-editor";
@@ -92,7 +92,8 @@ export function QuizEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, hid
         {questions.length === 0 ? (
           <p className="text-sm text-muted-foreground text-center py-6">{t("admin.structured.noQuestions")}</p>
         ) : (
-          questions.map((q, i) => (
+          <div className="grid grid-cols-1 gap-2 2xl:grid-cols-2 items-start">
+          {questions.map((q, i) => (
             <div
               key={rowKey(q)}
               data-focus-id={q?.id ?? undefined}
@@ -109,6 +110,7 @@ export function QuizEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, hid
               onDragReorder={(from, to) => update(arrayMove(questions, from, to))}
               title={`${t("admin.content.editor.question", { n: i + 1 })}${questionSnippet(q)}`}
               collapsible
+              collapsedPreview={<OptionsPreview item={q} />}
             >
             <Field label="ID">
               <Input
@@ -212,7 +214,8 @@ export function QuizEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, hid
             </Field>
           </ItemRow>
             </div>
-        ))
+          ))}
+          </div>
       )}
         {!hideEmqs && <EmqsEditor value={value} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} />}
       </div>

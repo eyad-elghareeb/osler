@@ -79,7 +79,8 @@ export function WrittenEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, 
         {prompts.length === 0 ? (
           <p className="text-sm text-muted-foreground text-center py-6">{t("admin.structured.noPrompts")}</p>
         ) : (
-          prompts.map((p, i) => (
+          <div className="grid grid-cols-1 gap-2 2xl:grid-cols-2 items-start">
+          {prompts.map((p, i) => (
             <div
               key={rowKey(p)}
               data-focus-id={p?.id ?? undefined}
@@ -182,8 +183,9 @@ export function WrittenEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, 
             />
           </ItemRow>
             </div>
-        ))
-      )}
+          ))}
+          </div>
+        )}
       </div>
     </CollapseContext.Provider>
   );
