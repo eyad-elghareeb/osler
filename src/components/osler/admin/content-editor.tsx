@@ -9,6 +9,7 @@ import {
   ArrowLeft,
   ArrowUp,
   ArrowDown,
+  ChevronRight,
   Code2,
   FormInput,
   CheckCircle2,
@@ -232,6 +233,28 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
     el.addEventListener("scroll", update, { passive: true });
     return () => el.removeEventListener("scroll", update);
   }, [resolveScrollEl, body.length]);
+
+  // Breadcrumb trail: Studio › path segments › title › focused question.
+  // Middle segments are location context only — the studio hub has no
+  // folder deep-link, so only the Studio root and the focused question
+  // (scrolls to its row) are clickable.
+  const crumbs = React.useMemo(() => {
+    const raw = !isRawMode && obj
+      ? (obj.target_path || obj.published_r2_key || obj.r2_key_base || "")
+      : (rawR2Key ?? "");
+    const stripped = raw.replace(/^content-files\/[^/]+\//, "");
+    const parts = stripped.split("/").filter(Boolean);
+    if (parts.length > 0 && parts[parts.length - 1].includes(".")) parts.pop();
+    return parts;
+  }, [isRawMode, obj, rawR2Key]);
+
+  function scrollToQuestionRow(qid: string) {
+    haptic("selection");
+    const root = editorRootRef.current;
+    if (!root || typeof document === "undefined") return;
+    const el = root.querySelector(`[data-focus-id="${CSS.escape(qid)}"]`);
+    el?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
 
   function scrollEditorTo(edge: "top" | "bottom") {
     haptic("light");
@@ -1214,6 +1237,46 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
           )}
         </div>
       </div>
+
+      {/* Breadcrumb: Studio › path › title › focused question. Only the
+          Studio root (back to the hub) and the focused question (scrolls
+          to its row) are clickable; the path is location context. */}
+      <nav
+        aria-label={t("admin.content.editor.breadcrumb")}
+        className="flex shrink-0 items-center gap-1 overflow-x-auto whitespace-nowrap border-b border-border bg-muted/20 px-3 sm:px-4 py-1.5 text-xs text-muted-foreground"
+      >
+        <button
+          type="button"
+          onClick={() => { haptic("selection"); router.push("/admin/content"); }}
+          className="shrink-0 rounded px-1 py-0.5 font-medium hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+        >
+          {t("admin.nav.content")}
+        </button>
+        {crumbs.map((seg) => (
+          <React.Fragment key={seg}>
+            <ChevronRight className="size-3 shrink-0 opacity-50 rtl-flip-x" />
+            <span className="shrink-0 px-1 py-0.5">{seg}</span>
+          </React.Fragment>
+        ))}
+        <ChevronRight className="size-3 shrink-0 opacity-50 rtl-flip-x" />
+        <span aria-current="page" className="truncate px-1 py-0.5 font-medium text-foreground">
+          {isRawMode
+            ? ((rawR2Key ?? "").split("/").pop() ?? t("admin.content.untitled"))
+            : (obj?.title ?? t("admin.content.untitled"))}
+        </span>
+        {focusId && (
+          <>
+            <ChevronRight className="size-3 shrink-0 opacity-50 rtl-flip-x" />
+            <button
+              type="button"
+              onClick={() => scrollToQuestionRow(focusId)}
+              className="shrink-0 rounded px-1 py-0.5 font-mono hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            >
+              {focusId}
+            </button>
+          </>
+        )}
+      </nav>
 
       {/* Raw-mode banner */}
       {isRawMode && (
