@@ -478,11 +478,14 @@ export function AppShell({ children }: AppShellProps) {
              * Access itself is enforced by the admin route guard + the
              * Worker's role checks on every /v1/admin endpoint; this button
              * merely hides the entrance for normal users. */}
-            {/* Default Link prefetching warms the admin chunks on hover,
-                so entering /admin doesn't cold-load them mid-transition. */}
+            {/* Default Link prefetching is OFF here on purpose: with a static
+                export the /admin prefetch payload doesn't exist, so the
+                prefetch 404s (wasted request + console noise) and warms
+                nothing — entering /admin cold-loads its chunks either way. */}
             {isAdminUser && (
               <Link
                 href="/admin"
+                prefetch={false}
                 onClick={() => haptic("selection")}
                 aria-label={t("nav.adminPanel")}
                 title={t("nav.adminPanel")}
@@ -897,6 +900,7 @@ function MobileScrollAwayBar({
         {isAdminUser && (
           <Link
             href="/admin"
+            prefetch={false}
             onClick={() => haptic("selection")}
             aria-label={t("nav.adminPanel")}
             title={t("nav.adminPanel")}

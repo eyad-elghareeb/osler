@@ -1498,6 +1498,11 @@ function VideoPlayerView({
           height: "100%",
           width: "100%",
           videoId,
+          // Privacy-enhanced host: serves the player without ad cookies, so
+          // init skips the ad/tracking payload (smaller download, fewer
+          // blocked-beacon retries under adblockers, no Permissions-Policy
+          // ad-tech console noise). Thumbnails stay on i.ytimg.com.
+          host: "https://www.youtube-nocookie.com",
           playerVars: {
             autoplay: 1,
             controls: 1,
@@ -1513,7 +1518,11 @@ function VideoPlayerView({
           events: {
             onReady: () => {
               if (destroyed) return;
-              pinRate();
+              // No pinRate() here: the first PLAYING event un-latches and
+              // re-pins anyway, and cued-state sets are false confidence (the
+              // embed resets to 1× when playback actually starts) — an
+              // onReady pin would only add up to 10 wasted API calls while
+              // the player is still loading.
               // playerVars.start cues close; seekTo lands exactly.
               if (startAt != null) {
                 try {
