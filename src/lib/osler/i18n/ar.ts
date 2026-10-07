@@ -2550,6 +2550,7 @@ export const ar = {
     "admin.content.editor.scrollTop": "التمرير إلى الأعلى",
     "admin.content.editor.scrollBottom": "التمرير إلى الأسفل",
     "admin.content.editor.breadcrumb": "مسار التنقل",
+    "admin.content.editor.focusMode": "وضع التركيز",
     "admin.content.editor.convert": "تحويل",
     "admin.content.editor.valid": "JSON صالح",
     "admin.content.editor.invalid": "JSON غير صالح: {msg}",

@@ -12,6 +12,7 @@ import {
   ChevronRight,
   Pin,
   PinOff,
+  Focus,
   Code2,
   FormInput,
   CheckCircle2,
@@ -303,6 +304,14 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
     } else {
       updateSettings("pinnedItems", [entry, ...settings.pinnedItems.filter((p) => p.id !== entry.id)].slice(0, 30));
     }
+  }
+
+  // Focus mode — hides both metadata sidebars for long authoring sessions.
+  // Toggled with `\` (outside text inputs) or the top-bar button.
+  const [focusMode, setFocusMode] = React.useState(false);
+  function toggleFocusMode() {
+    haptic("selection");
+    setFocusMode((v) => !v);
   }
 
   // ── Large-file handling ──────────────────────────────────────────────
@@ -793,10 +802,19 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
     }
   }
 
-  // ── Ctrl/Cmd+S (registry action admin.save) ──
+  // ── Ctrl/Cmd+S (registry action admin.save) + `\` focus mode ──
   const shortcutBindings = useShortcutBindings();
   React.useEffect(() => {
     function handler(e: KeyboardEvent) {
+      if (e.key === "\\" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const el = e.target as HTMLElement | null;
+        const typing = !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
+        if (!typing) {
+          e.preventDefault();
+          setFocusMode((v) => !v);
+          return;
+        }
+      }
       if (matchSingleChordBinding(e, shortcutBindings, "admin") !== "admin.save") return;
       e.preventDefault();
       if (!saving && canEdit) void saveDraft();
@@ -1215,6 +1233,18 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
               {isPinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
             </Button>
           )}
+          {/* Focus mode — hide the metadata sidebars */}
+          <Button
+            variant="ghost"
+            size="iconXs"
+            aria-label={t("admin.content.editor.focusMode")}
+            title={t("admin.content.editor.focusMode")}
+            aria-pressed={focusMode}
+            onClick={toggleFocusMode}
+            className={focusMode ? "text-primary" : undefined}
+          >
+            <Focus className="size-3.5" />
+          </Button>
           {/* Raw mode: Save + Promote to managed. No submit/publish/delete
               (those require a backing content_object). Labels collapse to
               icons below sm so the toolbar fits a phone. */}
@@ -1450,7 +1480,9 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
 
       {/* Editor metadata — the sidebars below are `hidden lg:flex`, so below
           1024px this disclosure is the only path to type/language/author/
-          updated/r2-key/size. Reuses the sidebar's own i18n keys. */}
+          updated/r2-key/size. Reuses the sidebar's own i18n keys. Hidden in
+          focus mode like the sidebars. */}
+      {!focusMode && (
       <details className="lg:hidden shrink-0 border-b border-border bg-card px-3 sm:px-4 py-2 text-xs">
         <summary className="cursor-pointer font-semibold uppercase tracking-wider text-muted-foreground">
           {t("admin.content.editor.metadata")}
@@ -1489,11 +1521,12 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
           )}
         </dl>
       </details>
+      )}
 
       {/* Editor body */}
       <div className="flex flex-1 min-h-0 overflow-hidden">
-        {/* Metadata sidebar — managed mode only */}
-        {!isRawMode && obj && (
+        {/* Metadata sidebar — managed mode only (hidden in focus mode) */}
+        {!isRawMode && obj && !focusMode && (
         <aside className="hidden lg:flex w-56 shrink-0 border-e border-border bg-card p-4 text-xs space-y-3 flex-col overflow-y-auto osler-scroll-y">
           <div>
             <div className="font-semibold uppercase tracking-wider text-muted-foreground mb-1">
@@ -1558,8 +1591,8 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
         </aside>
         )}
 
-        {/* Metadata sidebar — raw mode */}
-        {isRawMode && (
+        {/* Metadata sidebar — raw mode (hidden in focus mode) */}
+        {isRawMode && !focusMode && (
         <aside className="hidden lg:flex w-56 shrink-0 border-e border-warning/20 bg-warning/5 p-4 text-xs space-y-3 flex-col overflow-y-auto osler-scroll-y">
           <div>
             <div className="font-semibold uppercase tracking-wider text-muted-foreground mb-1">

@@ -2554,6 +2554,7 @@ export const en = {
     "admin.content.editor.scrollTop": "Scroll to top",
     "admin.content.editor.scrollBottom": "Scroll to bottom",
     "admin.content.editor.breadcrumb": "Breadcrumb",
+    "admin.content.editor.focusMode": "Focus mode",
     "admin.content.editor.convert": "Convert",
     "admin.content.editor.valid": "Valid JSON",
     "admin.content.editor.invalid": "Invalid JSON: {msg}",
