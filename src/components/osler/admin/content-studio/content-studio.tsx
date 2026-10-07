@@ -72,6 +72,8 @@ import { MyWorkButton } from "./my-work-button";
 import { BulkConfirmDialog, type BulkDanger } from "./bulk-confirm-dialog";
 import { collectStagedKeys } from "./types";
 import { useAdminIdentity } from "@/components/osler/admin/admin-context";
+import { useAdminSettings } from "@/components/osler/admin/admin-settings-context";
+import type { AdminRecentItem } from "@/components/osler/admin/admin-settings-context";
 import { ConvertDialog } from "./convert-dialog";
 import { VerifyFolderDialog } from "./verify-folder-dialog";
 import { CopyFolderDialog } from "./copy-folder-dialog";
@@ -122,6 +124,32 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
   // Drives the "My work" panel: only the caller's own content is theirs to
   // act on, so ownership is read from the identity, not from a prop.
   const identity = useAdminIdentity();
+  // Editor shortcuts (pinned + recent) for the category rail.
+  const { settings: adminSettings, update: updateAdminSettings } = useAdminSettings();
+
+  // Open a shortcut item in the editor (managed `?id=` or raw `?key=`).
+  const openShortcutItem = React.useCallback((item: AdminRecentItem) => {
+    if (item.rawKey) router.push(`/admin/content/raw?key=${encodeURIComponent(item.rawKey)}`);
+    else router.push(`/admin/content?id=${encodeURIComponent(item.id)}`);
+  }, [router]);
+  const toggleShortcutPin = React.useCallback((item: AdminRecentItem) => {
+    const pinned = adminSettings.pinnedItems;
+    if (pinned.some((p) => p.id === item.id)) {
+      updateAdminSettings("pinnedItems", pinned.filter((p) => p.id !== item.id));
+    } else {
+      updateAdminSettings("pinnedItems", [{ ...item, at: Date.now() }, ...pinned.filter((p) => p.id !== item.id)].slice(0, 30));
+    }
+  }, [adminSettings.pinnedItems, updateAdminSettings]);
+  const removeShortcutRecent = React.useCallback((id: string) => {
+    updateAdminSettings("recentItems", adminSettings.recentItems.filter((r) => r.id !== id), undefined, { silent: true });
+  }, [adminSettings.recentItems, updateAdminSettings]);
+  const railShortcuts = {
+    pinned: adminSettings.pinnedItems,
+    recent: adminSettings.recentItems,
+    onOpenItem: openShortcutItem,
+    onTogglePin: toggleShortcutPin,
+    onRemoveRecent: removeShortcutRecent,
+  };
 
   /**
    * Bulk-storage permission, resolved ONCE and declared before every use.
@@ -935,6 +963,7 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
                   counts={counts}
                   totalCount={counts.__total ?? 0}
                   onDropFiles={handleDropFiles}
+                  {...railShortcuts}
                 />
               </aside>
             </ResizablePanel>
@@ -1135,6 +1164,11 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
                 counts={counts}
                 totalCount={counts.__total ?? 0}
                 onDropFiles={handleDropFiles}
+                {...railShortcuts}
+                onOpenItem={(item) => {
+                  setMobileRailOpen(false);
+                  openShortcutItem(item);
+                }}
               />
             </div>
           </div>

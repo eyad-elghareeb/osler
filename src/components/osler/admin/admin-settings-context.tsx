@@ -14,6 +14,7 @@
  *  - autoSaveDrafts: boolean — auto-save content drafts every N seconds
  *  - showAdvancedFields: boolean — show "advanced" metadata in editors
  *  - sidebarCollapsed: boolean — collapse the desktop sidebar
+ *  - recentItems / pinnedItems: editor shortcuts for the studio rail
  */
 
 import * as React from "react";
@@ -25,6 +26,16 @@ import { toast } from "@/hooks/use-toast";
 
 export type AdminLanding = "dashboard" | "content" | "review" | "audit";
 
+/** One entry in the studio's Recent / Pinned lists. `rawKey` is set for
+ *  raw R2 edits (no backing content_object); otherwise `id` opens `?id=`. */
+export interface AdminRecentItem {
+  id: string;
+  title: string;
+  type: string;
+  at: number;
+  rawKey?: string | null;
+}
+
 export interface AdminSettings {
   reducedMotion: boolean;
   defaultLanding: AdminLanding;
@@ -32,6 +43,10 @@ export interface AdminSettings {
   autoSaveDrafts: boolean;
   showAdvancedFields: boolean;
   sidebarCollapsed: boolean;
+  /** Last-opened editor items (most recent first, capped). */
+  recentItems: AdminRecentItem[];
+  /** User-pinned editor items for one-click reopen. */
+  pinnedItems: AdminRecentItem[];
 }
 
 const DEFAULT_SETTINGS: AdminSettings = {
@@ -41,6 +56,8 @@ const DEFAULT_SETTINGS: AdminSettings = {
   autoSaveDrafts: true,
   showAdvancedFields: false,
   sidebarCollapsed: false,
+  recentItems: [],
+  pinnedItems: [],
 };
 
 const STORAGE_KEY = "osler-admin-settings-v1";
@@ -90,8 +107,10 @@ interface AdminSettingsContextValue {
   setLanguage: (lang: "en" | "ar") => void;
   /** Toggle dark/light — delegates to OslerThemeProvider. */
   toggleTheme: () => void;
-  /** Persist one preference. Pass `label` to confirm the change with a toast. */
-  update: <K extends keyof AdminSettings>(key: K, value: AdminSettings[K], label?: string) => void;
+  /** Persist one preference. Pass `label` to confirm the change with a toast.
+   *  Pass `silent` for background bookkeeping (recent-items tracking) that
+   *  must neither buzz nor toast on every editor open. */
+  update: <K extends keyof AdminSettings>(key: K, value: AdminSettings[K], label?: string, opts?: { silent?: boolean }) => void;
   reset: () => void;
 }
 
@@ -127,12 +146,13 @@ export function AdminSettingsProvider({ children }: { children: React.ReactNode 
   // human label for the field pass one and the change is confirmed; the
   // sidebar-collapse caller passes none because it is self-evident.
   const update = React.useCallback(
-    <K extends keyof AdminSettings>(key: K, value: AdminSettings[K], label?: string) => {
+    <K extends keyof AdminSettings>(key: K, value: AdminSettings[K], label?: string, opts?: { silent?: boolean }) => {
       setSettings((prev) => {
         const next = { ...prev, [key]: value };
         saveSettings(next);
         return next;
       });
+      if (opts?.silent) return;
       haptic("light");
       if (label) toast({ title: t("admin.settings.savedToast", { name: label }) });
     },

@@ -10,6 +10,8 @@ import {
   ArrowUp,
   ArrowDown,
   ChevronRight,
+  Pin,
+  PinOff,
   Code2,
   FormInput,
   CheckCircle2,
@@ -51,6 +53,7 @@ import {
 } from "@/components/ui/dialog";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useAdminSettings } from "@/components/osler/admin/admin-settings-context";
+import type { AdminRecentItem } from "@/components/osler/admin/admin-settings-context";
 import { useAdminIdentity } from "@/components/osler/admin/admin-context";
 import { haptic } from "@/lib/osler/native";
 import { useShortcutBindings } from "@/hooks/use-shortcuts";
@@ -139,7 +142,7 @@ type EditorMode = "form" | "code";
 
 export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEditorProps) {
   const { t } = useI18n();
-  const { settings } = useAdminSettings();
+  const { settings, update: updateSettings } = useAdminSettings();
   const identity = useAdminIdentity();
   const { toast } = useToast();
   const router = useRouter();
@@ -264,6 +267,42 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
       && typeof window.matchMedia === "function"
       && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     el.scrollTo({ top: edge === "top" ? 0 : el.scrollHeight, behavior: reduce ? "auto" : "smooth" });
+  }
+
+  // Recent-items tracking — the studio rail's shortcut list. Silent write
+  // (no buzz/toast) on every editor open; deduped + capped.
+  const recentKey = isRawMode ? `raw:${rawR2Key ?? ""}` : (obj?.id ?? null);
+  function recentEntry(): AdminRecentItem | null {
+    if (!recentKey) return null;
+    return {
+      id: recentKey,
+      title: isRawMode
+        ? ((rawR2Key ?? "").split("/").pop() || recentKey)
+        : (obj?.title || t("admin.content.untitled")),
+      type: isRawMode ? "raw" : (obj?.content_type ?? "draft"),
+      at: Date.now(),
+      rawKey: isRawMode ? (rawR2Key ?? null) : null,
+    };
+  }
+  React.useEffect(() => {
+    const entry = recentEntry();
+    if (!entry) return;
+    const curr = settings.recentItems;
+    if (curr[0]?.id === entry.id) return;
+    updateSettings("recentItems", [entry, ...curr.filter((r) => r.id !== entry.id)].slice(0, 12), undefined, { silent: true });
+    // Runs once per opened item — curr is read, never a dep.
+  }, [recentKey]);
+
+  const isPinned = recentKey != null && settings.pinnedItems.some((p) => p.id === recentKey);
+  function togglePin() {
+    const entry = recentEntry();
+    if (!entry) return;
+    haptic("selection");
+    if (isPinned) {
+      updateSettings("pinnedItems", settings.pinnedItems.filter((p) => p.id !== entry.id));
+    } else {
+      updateSettings("pinnedItems", [entry, ...settings.pinnedItems.filter((p) => p.id !== entry.id)].slice(0, 30));
+    }
   }
 
   // ── Large-file handling ──────────────────────────────────────────────
@@ -1162,6 +1201,20 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
           )}
         </div>
         <div className="flex items-center gap-1">
+          {/* Pin this pack to the studio rail shortcuts */}
+          {recentKey && (
+            <Button
+              variant="ghost"
+              size="iconXs"
+              aria-label={t(isPinned ? "admin.studio.unpinItem" : "admin.studio.pinItem")}
+              title={t(isPinned ? "admin.studio.unpinItem" : "admin.studio.pinItem")}
+              aria-pressed={isPinned}
+              onClick={togglePin}
+              className={isPinned ? "text-primary" : undefined}
+            >
+              {isPinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
+            </Button>
+          )}
           {/* Raw mode: Save + Promote to managed. No submit/publish/delete
               (those require a backing content_object). Labels collapse to
               icons below sm so the toolbar fits a phone. */}

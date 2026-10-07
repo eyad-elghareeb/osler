@@ -18,7 +18,7 @@
  */
 
 import * as React from "react";
-import { LayoutGrid } from "lucide-react";
+import { LayoutGrid, FileText, Pin, PinOff, X } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
@@ -31,6 +31,7 @@ import {
 } from "@/components/ui/tooltip";
 import { CATEGORIES, ACCENT_CLASSES, type CategoryDef } from "./types";
 import { walkDropEntries } from "@/components/osler/admin/content-dropzone";
+import type { AdminRecentItem } from "@/components/osler/admin/admin-settings-context";
 
 interface CategoryRailProps {
   activeFolder: string | null;
@@ -40,10 +41,17 @@ interface CategoryRailProps {
   /** Files/folders dropped on a category tile — staged into that category's root. */
   onDropFiles?: (files: File[], paths: Map<File, string>, targetPath: string) => void;
   className?: string;
+  /** Editor shortcuts — pinned + recent items above the categories. */
+  pinned?: AdminRecentItem[];
+  recent?: AdminRecentItem[];
+  onOpenItem?: (item: AdminRecentItem) => void;
+  onTogglePin?: (item: AdminRecentItem) => void;
+  onRemoveRecent?: (id: string) => void;
 }
 
 export function CategoryRail({
   activeFolder, onSelect, counts, totalCount, onDropFiles, className,
+  pinned = [], recent = [], onOpenItem, onTogglePin, onRemoveRecent,
 }: CategoryRailProps) {
   const { t } = useI18n();
 
@@ -55,6 +63,47 @@ export function CategoryRail({
         className,
       )}
     >
+      {pinned.length > 0 && (
+        <ShortcutGroup
+          label={t("admin.studio.pinned")}
+          items={pinned}
+          onOpenItem={onOpenItem}
+          trailing={(item) => (
+            <ShortcutIconButton
+              label={t("admin.studio.unpinItem")}
+              onClick={() => onTogglePin?.(item)}
+            >
+              <PinOff className="size-3" />
+            </ShortcutIconButton>
+          )}
+        />
+      )}
+      {recent.length > 0 && (
+        <ShortcutGroup
+          label={t("admin.studio.recent")}
+          items={recent}
+          onOpenItem={onOpenItem}
+          trailing={(item) => (
+            <>
+              <ShortcutIconButton
+                label={t("admin.studio.pinItem")}
+                onClick={() => onTogglePin?.(item)}
+              >
+                <Pin className="size-3" />
+              </ShortcutIconButton>
+              <ShortcutIconButton
+                label={t("admin.studio.removeRecent")}
+                onClick={() => onRemoveRecent?.(item.id)}
+              >
+                <X className="size-3" />
+              </ShortcutIconButton>
+            </>
+          )}
+        />
+      )}
+      {(pinned.length > 0 || recent.length > 0) && (
+        <div className="my-1 h-px bg-border/60" />
+      )}
       {/* All categories tile */}
       <CategoryTile
         active={activeFolder === null}
@@ -84,6 +133,80 @@ export function CategoryRail({
         />
       ))}
     </nav>
+  );
+}
+
+// ── Shortcut groups (pinned / recent editor items) ────────────────────
+
+function ShortcutGroup({
+  label,
+  items,
+  onOpenItem,
+  trailing,
+}: {
+  label: string;
+  items: AdminRecentItem[];
+  onOpenItem?: (item: AdminRecentItem) => void;
+  trailing: (item: AdminRecentItem) => React.ReactNode;
+}) {
+  return (
+    <div className="mb-1">
+      <div className="px-1.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+        {label}
+      </div>
+      <div className="flex flex-col gap-0.5">
+        {items.map((item) => (
+          <div
+            key={item.id}
+            className="group flex w-full items-center gap-1.5 rounded-md border border-transparent px-1.5 py-1 text-start transition-colors hover:border-border hover:bg-muted/40"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                haptic("selection");
+                onOpenItem?.(item);
+              }}
+              title={item.title}
+              className="flex min-w-0 flex-1 items-center gap-1.5 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+            >
+              <FileText className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-[11px] font-medium leading-tight">{item.title}</span>
+                <span className="block truncate text-[10px] leading-tight text-muted-foreground/70">{item.type}</span>
+              </span>
+            </button>
+            <span className="flex shrink-0 items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+              {trailing(item)}
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function ShortcutIconButton({
+  label,
+  onClick,
+  children,
+}: {
+  label: string;
+  onClick: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      onClick={() => {
+        haptic("selection");
+        onClick();
+      }}
+      className="rounded p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+    >
+      {children}
+    </button>
   );
 }
 
