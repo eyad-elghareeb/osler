@@ -139,6 +139,53 @@ let cachedAltHost: boolean | null = null;
 let cachedAutoplay: boolean | null = null;
 let cachedSpeed: number | null = null;
 
+/**
+ * Single-flight YouTube IFrame API loader. The player used to inject this
+ * script on first open — after the prefs gate — so every first play paid
+ * script download + API init before the iframe even started. Preloading it
+ * on hub mount (and on openVideo) overlaps that cost with browsing, so the
+ * boot effect usually finds `window.YT.Player` already present.
+ */
+let ytApiPromise: Promise<void> | null = null;
+function ensureYouTubeApiLoaded(): Promise<void> {
+  if (typeof window === "undefined") return Promise.resolve();
+  if ((window as any).YT?.Player) return Promise.resolve();
+  if (ytApiPromise) return ytApiPromise;
+  ytApiPromise = new Promise<void>((resolve) => {
+    let settled = false;
+    const done = () => {
+      if (!settled) {
+        settled = true;
+        resolve();
+      }
+    };
+    const prev = (window as any).onYouTubeIframeAPIReady;
+    (window as any).onYouTubeIframeAPIReady = () => {
+      try {
+        if (prev) prev();
+      } catch {
+        /* keep a previous handler's errors local */
+      }
+      (window as any).onYouTubeIframeAPIReady = null;
+      done();
+    };
+    if (!document.querySelector('script[src="https://www.youtube.com/iframe_api"]')) {
+      const s = document.createElement("script");
+      s.src = "https://www.youtube.com/iframe_api";
+      s.async = true;
+      document.head.appendChild(s);
+    }
+    // Safety net: never leave callers hanging when the script is blocked
+    // (adblocker) — boot() re-checks YT.Player anyway. Reset the
+    // single-flight so a later open retries the load.
+    window.setTimeout(() => {
+      ytApiPromise = null;
+      done();
+    }, 8000);
+  });
+  return ytApiPromise;
+}
+
 /* ── Helpers ───────────────────────────────────────────────────────── */
 
 function fmtTime(s: number): string {
@@ -259,6 +306,10 @@ export function VideosStudio({
 
   React.useEffect(() => {
     loadTreeData();
+    // Start the YouTube API download while the user is still browsing the
+    // hub, so the first player open usually boots instantly. Fire-and-forget:
+    // the player boot re-checks YT.Player and waits if needed.
+    void ensureYouTubeApiLoaded();
     const handler = () => loadTreeData();
     window.addEventListener("osler-content-invalidated", handler);
     return () => window.removeEventListener("osler-content-invalidated", handler);
@@ -361,11 +412,18 @@ export function VideosStudio({
       nodePath: video.nodePath ?? "",
     };
     setActiveVideo(item);
+    // Keep the API preload in flight for deep-link opens that skipped the
+    // hub mount preload (single-flight — free when already loaded).
+    void ensureYouTubeApiLoaded();
     // Build playlist: videos in the same folder as `video`. Each entry is
     // stamped with its own leaf (a branch folder aggregates several leaves —
     // flattening raw videos would attach the wrong pack to r2 sources and
     // collapse same-slug ids again).
-    if (item.nodeUid) {
+    if (folderVideos.some((v) => v.id === item.id)) {
+      // Opened from the current folder grid — its videos are already loaded;
+      // reuse them instead of refetching every leaf JSON for the playlist.
+      setPlaylist(folderVideos);
+    } else if (item.nodeUid) {
       const nodeUid = item.nodeUid;
       const node = findNodeByUid(tree, nodeUid);
       if (node) {
@@ -1424,17 +1482,15 @@ function VideoPlayerView({
         if (destroyed) return;
         const YT = (window as any).YT;
         if (!YT?.Player) {
-          const prev = (window as any).onYouTubeIframeAPIReady;
-          (window as any).onYouTubeIframeAPIReady = () => {
-            if (prev) prev();
-            (window as any).onYouTubeIframeAPIReady = null;
-            boot();
-          };
-          if (!prev) {
-            const s = document.createElement("script");
-            s.src = "https://www.youtube.com/iframe_api";
-            document.head.appendChild(s);
-          }
+          // API script still downloading (or blocked) — wait on the shared
+          // single-flight preload instead of injecting a second script tag.
+          // Preloaded on hub mount, so this path is rare after first paint.
+          void ensureYouTubeApiLoaded().then(() => {
+            if (destroyed) return;
+            if ((window as any).YT?.Player) boot();
+            // Else the API is blocked (adblocker) — same black stage as
+            // before; a remount retries the load.
+          });
           return;
         }
 

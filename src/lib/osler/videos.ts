@@ -34,11 +34,14 @@ function videoMediaUrl(relativePath: string): string {
 
 let treeCache: ContentTreeNode[] | null = null;
 const leafVideoCache = new Map<string, VideoResource[]>();
+/** In-flight leaf fetches, shared so concurrent callers join one request. */
+const leafVideoInflight = new Map<string, Promise<VideoResource[]>>();
 
 /** Invalidate all video caches. */
 export function clearVideosCache(): void {
   treeCache = null;
   leafVideoCache.clear();
+  leafVideoInflight.clear();
 }
 
 /* ── Tree loading ──────────────────────────────────────────────────── */
@@ -63,22 +66,39 @@ export async function listVideoLeafNodes(): Promise<ContentTreeNode[]> {
  * Returns the merged list — safe to call multiple times (cached per-leaf).
  */
 export async function loadNodeVideos(node: ContentTreeNode): Promise<VideoResource[]> {
-  await loadConfig();
+  // Cache-first: the background hub warm and the foreground folder load race
+  // each other, and both used to fetch the same videos.json twice because
+  // the config read below ran before the cache check.
   if (leafVideoCache.has(node.uid)) {
     return leafVideoCache.get(node.uid)!;
   }
-  const files = node.files ?? [];
-  const results = await Promise.all(
-    files.map(async (file) => {
-      const res = await fetchWithLocalFallback(videoFileUrl(`${node.path}${file}`), localContentUrl("videos", `${node.path}${file}`));
-      if (!res.ok) return [] as VideoResource[];
-      const data = (await res.json()) as { videos?: VideoResource[] };
-      return Array.isArray(data.videos) ? data.videos : [];
-    }),
-  );
-  const merged = results.flat();
-  leafVideoCache.set(node.uid, merged);
-  return merged;
+  const inflight = leafVideoInflight.get(node.uid);
+  if (inflight) return inflight;
+  const pending = (async (): Promise<VideoResource[]> => {
+    await loadConfig();
+    // Re-check after the await — a concurrent caller may have finished first.
+    if (leafVideoCache.has(node.uid)) {
+      return leafVideoCache.get(node.uid)!;
+    }
+    const files = node.files ?? [];
+    const results = await Promise.all(
+      files.map(async (file) => {
+        const res = await fetchWithLocalFallback(videoFileUrl(`${node.path}${file}`), localContentUrl("videos", `${node.path}${file}`));
+        if (!res.ok) return [] as VideoResource[];
+        const data = (await res.json()) as { videos?: VideoResource[] };
+        return Array.isArray(data.videos) ? data.videos : [];
+      }),
+    );
+    const merged = results.flat();
+    leafVideoCache.set(node.uid, merged);
+    return merged;
+  })();
+  leafVideoInflight.set(node.uid, pending);
+  try {
+    return await pending;
+  } finally {
+    leafVideoInflight.delete(node.uid);
+  }
 }
 
 /* ── Stable video ids ────────────────────────────────────────────────
@@ -196,6 +216,7 @@ export async function searchVideos(query: string): Promise<VideoListItem[]> {
 export function clearVideoCache(): void {
   treeCache = null;
   leafVideoCache.clear();
+  leafVideoInflight.clear();
 }
 
 /* ── Helpers ───────────────────────────────────────────────────────── */
