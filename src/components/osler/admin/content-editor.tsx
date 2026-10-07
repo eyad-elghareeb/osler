@@ -6,6 +6,7 @@ import {
   Send,
   Upload,
   Trash2,
+  ScanSearch,
   ArrowLeft,
   ArrowUp,
   ArrowDown,
@@ -63,7 +64,7 @@ import { cn } from "@/lib/utils";
 import { LoadingState, SegmentedControl } from "@/components/osler/ui-primitives";
 import { LoadFailedState } from "@/components/osler/admin/load-failed-state";
 import { clearSidecarCache } from "@/lib/osler/articles";
-import { clearContentCache } from "@/lib/osler/content";
+import { clearContentCache, loadContentForTypes } from "@/lib/osler/content";
 import { invalidateContentVersion } from "@/lib/osler/content-version";
 import {
   adminApi,
@@ -85,6 +86,14 @@ import {
   MixedEditor,
 } from "@/components/osler/admin/editors/structured-editors";
 import { r2KeyToWorkerUrl, formatBytes } from "@/components/osler/admin/editors/image-upload";
+import {
+  extractStems,
+  findIntraPackDuplicates,
+  buildShingleIndex,
+  findLibraryMatches,
+  type LibraryStem,
+  type LibraryMatch,
+} from "@/components/osler/admin/editors/duplicates";
 // Small shell (the heavy epubjs reader inside is dynamically imported), so a
 // static import keeps prop types exact without growing the initial bundle.
 import { ArtifactEditor, type ArtifactKind } from "@/components/osler/admin/editors/structured/artifact-editor";
@@ -163,6 +172,10 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
   const [deleteOpen, setDeleteOpen] = React.useState(false);
   const [publishOpen, setPublishOpen] = React.useState(false);
   const [convertOpen, setConvertOpen] = React.useState(false);
+  // Library duplicate scan dialog state.
+  const [dupeOpen, setDupeOpen] = React.useState(false);
+  const [dupePhase, setDupePhase] = React.useState<"loading" | "comparing" | "done">("loading");
+  const [dupeResults, setDupeResults] = React.useState<LibraryMatch[]>([]);
   const [publishTargetPath, setPublishTargetPath] = React.useState("");
   // Unsaved-changes-on-back confirmation — replaces the old `confirm()` so
   // the prompt is a proper modal (dismissible, focus-trapped, keyboard-
@@ -237,6 +250,22 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
     el.addEventListener("scroll", update, { passive: true });
     return () => el.removeEventListener("scroll", update);
   }, [resolveScrollEl, body.length]);
+
+  // Draft content type for gating MCQ-only tools (duplicate scan, bulk
+  // import, test-drive). Managed mode reads it off the object; raw mode
+  // infers from the key + body (memoized — the inference JSON-parses).
+  const draftType = React.useMemo<ContentType | null>(() => {
+    if (obj?.content_type) return obj.content_type;
+    if (isRawMode) {
+      try {
+        return inferContentTypeFromR2Key(rawR2Key ?? "", body);
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }, [obj?.content_type, isRawMode, rawR2Key, body]);
+  const isMcqPack = draftType === "quiz" || draftType === "bank" || draftType === "written" || draftType === "mixed";
 
   // Breadcrumb trail: Studio › path segments › title › focused question.
   // Middle segments are location context only — the studio hub has no
@@ -366,6 +395,71 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
       clearTimeout(formSyncTimerRef.current);
       formSyncTimerRef.current = null;
       syncBodyFromParsed();
+    }
+  }
+
+  // Library duplicate scan — fetches every MCQ pack once (cached after the
+  // first run) and compares draft stems against a shingle index. The pack
+  // being edited is excluded by path + title so saving a published pack
+  // doesn't flag itself.
+  async function runLibraryDupeScan() {
+    const stems = extractStems(parsedRef.current);
+    if (stems.length === 0) {
+      toast({ title: t("admin.content.editor.dupNoQuestions") });
+      return;
+    }
+    haptic("selection");
+    setDupeResults([]);
+    setDupePhase("loading");
+    setDupeOpen(true);
+    try {
+      const { items } = await loadContentForTypes(["quiz", "bank", "written", "mixed"]);
+      const fold = (s: string) => s.toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]/g, "");
+      const selfKeys = new Set<string>();
+      const raw = !isRawMode && obj
+        ? (obj.target_path || obj.published_r2_key || obj.r2_key_base || "")
+        : (rawR2Key ?? "");
+      if (raw) {
+        selfKeys.add(fold(raw));
+        const noFile = raw.split("/").slice(0, -1).join("/");
+        if (noFile) selfKeys.add(fold(noFile));
+      }
+      const selfTitle = fold(!isRawMode ? (obj?.title ?? "") : ((rawR2Key ?? "").split("/").pop() ?? ""));
+      const entries: LibraryStem[] = [];
+      for (const { node, content } of items) {
+        if (!content || typeof content !== "object") continue;
+        if (selfKeys.has(fold(node.path)) || (selfTitle && fold(node.title) === selfTitle)) continue;
+        for (const s of extractStems(content)) {
+          entries.push({ ...s, packTitle: node.title, packPath: node.path });
+        }
+      }
+      // Let the dialog paint "comparing" before the synchronous refine.
+      setDupePhase("comparing");
+      await new Promise((r) => setTimeout(r, 30));
+      setDupeResults(findLibraryMatches(stems, entries, buildShingleIndex(entries), []));
+      setDupePhase("done");
+    } catch {
+      setDupePhase("done");
+    }
+  }
+
+  // Intra-pack duplicate warning — non-blocking; the save proceeds and the
+  // toast names the colliding ids. Library-wide scanning is on demand via
+  // the toolbar button (runLibraryDupeScan) because it fetches every pack.
+  function warnIntraPackDuplicates() {
+    if (binaryArtifact) return;
+    try {
+      const dups = findIntraPackDuplicates(extractStems(parsedRef.current));
+      if (dups.length === 0) return;
+      toast({
+        title: t("admin.content.editor.dupWarning", { n: String(dups.length) }),
+        description: dups
+          .slice(0, 3)
+          .map((d) => `${d.a.id} ≈ ${d.b.id}`)
+          .join(" · "),
+      });
+    } catch {
+      // Best-effort only — never block a save on the similarity check.
     }
   }
 
@@ -779,6 +873,7 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
     setSaving(true);
     savingRef.current = true;
     flushFormBody();
+    warnIntraPackDuplicates();
     const latest = bodyRef.current;
     try {
       if (isRawMode && rawR2Key) {
@@ -912,6 +1007,7 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
     if (!id || !canEdit) return;
     haptic("light");
     flushFormBody();
+    warnIntraPackDuplicates();
     // Binary artifacts hold no body — persist the sidecar only, then publish
     // the stored draft as-is.
     if (binaryArtifact) await persistArticleMeta();
@@ -1277,6 +1373,13 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
               <Button variant="outline" size="xs" onClick={runValidation} disabled={validating} title={t("admin.content.editor.validate")}>
                 {validating ? <Loader2 className="size-3 sm:me-1 animate-spin" /> : <ShieldCheck className="size-3 sm:me-1" />}
                 <span className="hidden sm:inline">{t("admin.content.editor.validate")}</span>
+              </Button>
+              )}
+              {/* Library duplicate scan — MCQ packs in form mode */}
+              {mode === "form" && isMcqPack && canEdit && !binaryArtifact && (
+              <Button variant="outline" size="xs" onClick={runLibraryDupeScan} title={t("admin.content.editor.dupCheckLibrary")}>
+                <ScanSearch className="size-3 sm:me-1" />
+                <span className="hidden sm:inline">{t("admin.content.editor.duplicates")}</span>
               </Button>
               )}
               {/* Convert quiz/bank/written in place — same dialog as the
@@ -1729,6 +1832,44 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
           )}
         </div>
       )}
+
+      {/* Duplicate-scan results dialog */}
+      <Dialog open={dupeOpen} onOpenChange={setDupeOpen}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>{t("admin.content.editor.dupScanTitle")}</DialogTitle>
+          </DialogHeader>
+          {dupePhase !== "done" ? (
+            <div className="flex items-center gap-2 py-8 justify-center text-sm text-muted-foreground">
+              <Loader2 className="size-4 animate-spin" />
+              {dupePhase === "loading" ? t("admin.content.editor.dupLoading") : t("admin.content.editor.dupComparing")}
+            </div>
+          ) : dupeResults.length === 0 ? (
+            <p className="py-8 text-center text-sm text-muted-foreground">
+              {t("admin.content.editor.dupNone")}
+            </p>
+          ) : (
+            <div className="max-h-[60vh] overflow-y-auto divide-y divide-border">
+              <p className="pb-2 text-xs text-muted-foreground">
+                {t("admin.content.editor.dupResults", { n: String(dupeResults.length) })}
+              </p>
+              {dupeResults.map((m, i) => (
+                <div key={i} className="flex items-start gap-3 py-2.5">
+                  <Badge variant="outline" className="mt-0.5 shrink-0 tabular-nums">
+                    {Math.round(m.score * 100)}%
+                  </Badge>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm line-clamp-2">{m.draftStem}</p>
+                    <p className="mt-0.5 text-xs text-muted-foreground">
+                      ↳ {m.packTitle} — <span className="line-clamp-1">{m.matchStem}</span>
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
 
       {/* Delete dialog — managed mode only (raw mode has no delete button) */}
       {!isRawMode && (
