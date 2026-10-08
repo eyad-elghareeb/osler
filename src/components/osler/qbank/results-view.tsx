@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { BarChart3, BookOpen, Check, FileText, Home, ListChecks, RotateCcw, Timer, Trophy, X } from "lucide-react";
+import { motion } from "framer-motion";
+import { BarChart3, BookOpen, Check, ChevronRight, FileText, Flag, Home, ListChecks, RotateCcw, Target, Timer, Trophy } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
 import { useCountUp } from "@/hooks/use-count-up";
@@ -13,9 +14,11 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { generateResultsPdf, downloadPdf } from "@/lib/osler/pdf";
 import { type PdfExportOptions } from "@/components/osler/pdf-export-dialog";
 import { PdfExportDialog } from "@/components/osler/lazy-tools";
-import { MetricBar, PageHeader, SectionHeading } from "@/components/osler/ui-primitives";
+import { MetricBar, PageHeader, SectionHeading, SegmentedControl, StatTile } from "@/components/osler/ui-primitives";
+import { Stagger, StaggerItem } from "@/components/osler/motion-primitives";
+import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { SparkTrend } from "@/components/osler/analytics-spark";
-import { choiceLetter, SessionData, SummaryRow, formatTime, formatMs, sessionDurationSec } from "./shared";
+import { choiceLetter, SessionData, formatTime, formatMs, sessionDurationSec } from "./shared";
 import {
   difficultyBreakdown,
   pacingData,
@@ -52,72 +55,7 @@ function AccuracyRow({ label, bucket }: { label: string; bucket: AccuracyBucket 
   );
 }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+type ReviewFilter = "all" | "missed" | "flagged";
 
 export function ResultsView({
   session,
@@ -130,10 +68,11 @@ export function ResultsView({
   item: ContentTreeNode;
   onGoHome: () => void;
   onRestart: () => void;
-  onReview: () => void;
+  onReview: (index?: number) => void;
 }) {
   const { t } = useI18n();
   const [pdfDialogOpen, setPdfDialogOpen] = React.useState(false);
+  const [filter, setFilter] = React.useState<ReviewFilter>("all");
 
   // Saved-sessions feed — reactive so the score-history trend stays current.
   // The just-finished session was persisted by endSession before this view
@@ -179,10 +118,29 @@ export function ResultsView({
   const totalTimeSec = sessionDurationSec(session);
   const avgTimeSec = answeredCount ? Math.round(totalTimeSec / answeredCount) : 0;
   const percentile = Math.min(99, Math.max(1, Math.round(pct * 0.9 + 5)));
+  const tone = pct >= 70 ? "success" : pct >= 50 ? "warning" : "destructive";
+  const verdictKey =
+    pct >= 85
+      ? "qbank.results.verdictExcellent"
+      : pct >= 70
+        ? "qbank.results.verdictPassed"
+        : pct >= 50
+          ? "qbank.results.verdictProgress"
+          : "qbank.results.verdictReview";
+  const VerdictIcon = pct >= 70 ? Trophy : pct >= 50 ? Target : RotateCcw;
 
-  // Count-up animation for the two hero numbers (reduced-motion safe).
+  // Count-up animation for the hero score (reduced-motion safe).
   const scoreCount = useCountUp(pct, { suffix: "%" });
-  const percentileCount = useCountUp(percentile);
+
+  // Apple §13 multimodal feedback: one outcome haptic on the reveal moment,
+  // fired once per finished session — success / warning / error matches the
+  // verdict the user is reading.
+  const celebratedRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (celebratedRef.current === session.sessionId) return;
+    celebratedRef.current = session.sessionId;
+    haptic(pct >= 70 ? "success" : pct >= 50 ? "warning" : "error");
+  }, [session.sessionId, pct]);
 
   // Session analytics — difficulty/topic accuracy, per-question pacing, and
   // the score history of this content across saved sessions.
@@ -205,6 +163,26 @@ export function ResultsView({
     timedPacing.length >= 2
       ? timedPacing.reduce((a, b) => ((b.ms ?? 0) > (a.ms ?? 0) ? b : a))
       : null;
+
+  // Review list — filter keeps long sessions scannable (missed-only review
+  // is the common path after a test). Indices are preserved so a tap
+  // deep-links straight into read-only review at that question.
+  const missedCount = session.questions.filter(
+    (q, i) => session.revealed[i] && !questionIsCorrect(session, q, i),
+  ).length;
+  const visibleQuestions = React.useMemo(
+    () =>
+      session.questions
+        .map((q, i) => ({ q, i }))
+        .filter(({ q, i }) => {
+          if (filter === "missed") return session.revealed[i] && !questionIsCorrect(session, q, i);
+          if (filter === "flagged") return !!session.flagged[i];
+          return true;
+        }),
+    [session, filter],
+  );
+  const correctShare = total ? (totalCorrect / total) * 100 : 0;
+  const incorrectShare = total ? (incorrectCount / total) * 100 : 0;
 
   const handleExportPdf = async (opts: PdfExportOptions) => {
     try {
@@ -259,261 +237,309 @@ export function ResultsView({
         <PageHeader
           inline
           inlineIcon={Trophy}
-          stackActions
+          eyebrow={t(verdictKey)}
           title={t("qbank.home.testResults")}
           subtitle={`${item.title} · ${t("qbank.home.questions", { n: total })} · ${
             session.mode === "timed" ? t("qbank.session.timedMode") : t("qbank.session.tutorMode")
-          }`}
+          } · ${formatTime(totalTimeSec)}`}
           actions={
-            <>
-              <Button onClick={() => { haptic("selection"); onReview(); }}>
-                <BookOpen className="size-4 me-1.5" /> {t("qbank.review.title")}
-              </Button>
-              <Button variant="outline" onClick={() => setPdfDialogOpen(true)}>
-                <FileText className="size-4 me-1.5" /> {t("pdf.exportResults")}
-              </Button>
-              <Button variant="outline" onClick={onRestart}>
-                <RotateCcw className="size-4 me-1.5" /> {t("qbank.home.restart")}
-              </Button>
-              <Button variant="outline" onClick={onGoHome}>
-                <Home className="size-4 me-1.5" /> {t("qbank.home.backToQBank")}
-              </Button>
-            </>
+            <Button onClick={() => onReview()}>
+              <BookOpen className="size-4 me-1.5" /> {t("qbank.review.title")}
+            </Button>
           }
         />
 
-        <div className="osler-card--default">
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-center">
-            <div className="text-center lg:border-r lg:border-border lg:pr-6">
-              <div className="text-xs uppercase tracking-wider text-muted-foreground mb-1">
-                {t("qbank.home.yourScore")}
-              </div>
-              <div className="flex items-baseline justify-center gap-1">
+        <Stagger slow>
+          <StaggerItem variant="fadeUp">
+            <div className="osler-surface-hero osler-card--roomy shadow-e2">
+              <div className="flex flex-col items-center text-center">
+                <span
+                  className={cn(
+                    "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold",
+                    tone === "success" && "border-success/30 bg-success-soft text-success",
+                    tone === "warning" && "border-warning/30 bg-warning-soft text-warning",
+                    tone === "destructive" && "border-destructive/30 bg-destructive-soft text-destructive",
+                  )}
+                >
+                  <VerdictIcon className="size-3.5" />
+                  {t(verdictKey)}
+                </span>
                 <span
                   ref={scoreCount.ref as React.RefObject<HTMLSpanElement>}
                   className={cn(
-                    "text-5xl font-bold tracking-tight tabular-nums",
-                    pct >= 70
-                      ? "text-success"
-                      : pct >= 50
-                      ? "text-warning"
-                      : "text-destructive"
+                    "mt-2 text-5xl font-bold tracking-tight tabular-nums",
+                    tone === "success" && "text-success",
+                    tone === "warning" && "text-warning",
+                    tone === "destructive" && "text-destructive",
                   )}
                 >
                   {scoreCount.display}
                 </span>
-              </div>
-              <div className="text-xs text-muted-foreground mt-1">
-                {t("qbank.home.correctOf", { correct: totalCorrect, total })}
-              </div>
-              {history.scores.length >= 2 && (
-                <div className="mt-3 flex items-center justify-center gap-2.5 flex-wrap">
-                  <SparkTrend data={history.scores} tone="auto" />
-                  {vsPrev !== null && (
-                    <span
-                      className={cn(
-                        "text-xs font-medium tabular-nums",
-                        vsPrev >= 0 ? "text-success" : "text-destructive"
-                      )}
-                    >
-                      {t("qbank.results.vsPrevious", {
-                        delta: `${vsPrev >= 0 ? "+" : "\u2212"}${Math.abs(vsPrev)}%`,
-                      })}
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {t("qbank.home.correctOf", { correct: totalCorrect, total })}
+                </p>
+                {history.scores.length >= 2 && (
+                  <div className="mt-3 flex items-center justify-center gap-2.5 flex-wrap">
+                    <SparkTrend data={history.scores} tone="auto" />
+                    {vsPrev !== null && (
+                      <span
+                        className={cn(
+                          "text-xs font-medium tabular-nums",
+                          vsPrev >= 0 ? "text-success" : "text-destructive",
+                        )}
+                      >
+                        {t("qbank.results.vsPrevious", {
+                          delta: `${vsPrev >= 0 ? "+" : "−"}${Math.abs(vsPrev)}%`,
+                        })}
+                      </span>
+                    )}
+                    <span className="text-xs text-muted-foreground tabular-nums">
+                      {t("qbank.home.scoredHigher", { n: percentile })}
                     </span>
-                  )}
-                </div>
-              )}
-            </div>
-
-            <div className="text-center lg:border-r lg:border-border lg:pr-6">
-              <div className="text-xs uppercase tracking-wider text-muted-foreground mb-1">
-                {t("qbank.home.percentileRank")}
-              </div>
-              <div className="text-5xl font-bold tracking-tight tabular-nums text-primary-bright">
-                <span ref={percentileCount.ref as React.RefObject<HTMLSpanElement>}>{percentileCount.display}</span>
-                <span className="text-2xl font-normal text-muted-foreground">{t("qbank.home.percentileSuffix")}</span>
-              </div>
-              <div className="text-xs text-muted-foreground mt-1">
-                {t("qbank.home.scoredHigher", { n: percentile })}
-              </div>
-            </div>
-
-            <div className="space-y-2 text-sm">
-              <SummaryRow label={t("qbank.home.answeredLabel")} value={`${answeredCount}/${total}`} />
-              <SummaryRow label={t("qbank.home.incorrectLabel")} value={`${incorrectCount}`} />
-              <SummaryRow label={t("qbank.home.flaggedLabel")} value={`${flaggedCount}`} />
-              <SummaryRow label={t("qbank.home.totalTime")} value={formatTime(totalTimeSec)} />
-              <SummaryRow label={t("qbank.home.avgPerQuestion")} value={formatTime(avgTimeSec)} />
-            </div>
-          </div>
-        </div>
-
-        <div className="osler-card--default">
-          <SectionHeading className="mb-3">{t("qbank.home.scoreDistribution")}</SectionHeading>
-          <div className="flex h-3 rounded-full overflow-hidden bg-muted">
-            <div
-              className="bg-success"
-              style={{ width: `${(totalCorrect / total) * 100}%` }}
-            />
-            <div
-              className="bg-destructive"
-              style={{ width: `${(incorrectCount / total) * 100}%` }}
-            />
-            <div
-              className="bg-muted-foreground/30"
-              style={{ width: `${((total - answeredCount) / total) * 100}%` }}
-            />
-          </div>
-          <div className="mt-2 flex items-center gap-4 text-xs text-muted-foreground flex-wrap">
-            <span className="flex items-center gap-1.5">
-              <span className="size-2.5 rounded-full bg-success" /> {t("qbank.home.correct")}
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="size-2.5 rounded-full bg-destructive" /> {t("qbank.home.incorrect")}
-            </span>
-            <span className="flex items-center gap-1.5">
-              <span className="size-2.5 rounded-full bg-muted-foreground/30" /> {t("qbank.home.unanswered")}
-            </span>
-          </div>
-        </div>
-
-        {difficulty.length > 0 || topics.length > 0 ? (
-          <div className="osler-card--default">
-            <SectionHeading icon={BarChart3} className="mb-4">{t("qbank.results.performance")}</SectionHeading>
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {difficulty.length > 0 && (
-                <div>
-                  <h4 className="text-xs font-medium uppercase tracking-wider text-muted-foreground mb-3">
-                    {t("qbank.results.byDifficulty")}
-                  </h4>
-                  <div className="space-y-3">
-                    {difficulty.map((b) => (
-                      <AccuracyRow
-                        key={b.key}
-                        label={t(DIFFICULTY_LABEL_KEY[b.key])}
-                        bucket={b}
-                      />
-                    ))}
                   </div>
-                </div>
-              )}
-              {topics.length > 0 && (
-                <div>
-                  <h4 className="text-xs font-medium uppercase tracking-wider text-muted-foreground mb-3">
-                    {t("qbank.results.byTopic")}
-                  </h4>
-                  <div className="space-y-3">
-                    {topics.map((b) => (
-                      <AccuracyRow key={b.key} label={b.label} bucket={b} />
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        ) : null}
+                )}
+              </div>
 
-        {timedPacing.length > 0 && (
-          <div className="osler-card--default">
-            <SectionHeading
-              icon={Timer}
-              className="mb-4"
-              actions={
-                slowest && slowest.ms != null ? (
-                  <span className="text-xs text-muted-foreground tabular-nums">
-                    {t("qbank.results.slowest")} · Q{slowest.index + 1} · {formatMs(slowest.ms)}
-                  </span>
-                ) : undefined
-              }
-            >
-              {t("qbank.results.pacing")}
-            </SectionHeading>
-            <div
-              className="flex items-end gap-[3px] h-16"
-              role="img"
-              aria-label={t("qbank.results.pacing")}
-            >
-              {pacing.map((p) => (
+              <div className="mt-5">
                 <div
-                  key={p.index}
-                  title={p.ms ? `Q${p.index + 1} · ${formatMs(p.ms)}` : undefined}
-                  className={cn(
-                    "flex-1 rounded-t-sm min-w-[2px]",
-                    p.state === "correct"
-                      ? "bg-success"
-                      : p.state === "wrong"
-                      ? "bg-destructive"
-                      : "bg-muted-foreground/20"
-                  )}
-                  style={{ height: `${p.ms ? Math.max(8, Math.round((p.ms / maxPacingMs) * 100)) : 4}%` }}
-                />
-              ))}
-            </div>
-            <div className="mt-2 flex items-center gap-4 text-xs text-muted-foreground flex-wrap">
-              <span className="flex items-center gap-1.5">
-                <span className="size-2.5 rounded-full bg-success" /> {t("qbank.home.correct")}
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="size-2.5 rounded-full bg-destructive" /> {t("qbank.home.incorrect")}
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="size-2.5 rounded-full bg-muted-foreground/30" /> {t("qbank.home.unanswered")}
-              </span>
-            </div>
-          </div>
-        )}
-
-        <div className="osler-card--default">
-          <SectionHeading icon={ListChecks} className="mb-3">{t("qbank.home.questionReview")}</SectionHeading>
-          <div className="space-y-2">
-            {session.questions.map((q, i) => {
-              const ans = session.answers[i];
-              const submittedQ = session.revealed[i];
-              const isMCQ = q.correct >= 0;
-              const isCorrect = questionIsCorrect(session, q, i);
-              return (
-                <div
-                  key={q.id}
-                  className="flex items-center gap-3 p-3 rounded-md border border-border bg-card justify-between"
+                  className="flex h-2.5 rounded-full overflow-hidden bg-muted"
+                  role="img"
+                  aria-label={t("qbank.home.scoreDistribution")}
                 >
-                  <div className="flex items-center gap-3 flex-1 min-w-0">
-                    <div
-                      className={cn(
-                        "w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold shrink-0",
-                        isCorrect
-                          ? "bg-success/15 text-success"
-                          : submittedQ
-                          ? "bg-destructive/15 text-destructive"
-                          : "bg-muted text-muted-foreground"
-                      )}
-                    >
-                      {submittedQ ? (isCorrect ? <Check className="size-3.5" /> : <X className="size-3.5" />) : i + 1}
+                  <div className="bg-success" style={{ width: `${correctShare}%` }} />
+                  <div className="bg-destructive" style={{ width: `${incorrectShare}%` }} />
+                </div>
+                <div className="mt-2 flex items-center gap-4 text-xs text-muted-foreground flex-wrap">
+                  <span className="flex items-center gap-1.5">
+                    <span className="size-2.5 rounded-full bg-success" /> {t("qbank.home.correct")} · {totalCorrect}
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="size-2.5 rounded-full bg-destructive" /> {t("qbank.home.incorrect")} · {incorrectCount}
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="size-2.5 rounded-full bg-muted-foreground/30" /> {t("qbank.home.unanswered")} · {total - answeredCount}
+                  </span>
+                </div>
+              </div>
+
+              <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <StatTile compact label={t("qbank.home.answeredLabel")} value={`${answeredCount}/${total}`} icon={ListChecks} color="primary" />
+                <StatTile compact label={t("qbank.home.flaggedLabel")} value={`${flaggedCount}`} icon={Flag} color="warning" />
+                <StatTile compact label={t("qbank.home.totalTime")} value={formatTime(totalTimeSec)} icon={Timer} color="info" />
+                <StatTile compact label={t("qbank.home.avgPerQuestion")} value={formatTime(avgTimeSec)} icon={Timer} color="info" />
+              </div>
+            </div>
+          </StaggerItem>
+
+          {(difficulty.length > 0 || topics.length > 0) && (
+            <StaggerItem variant="fadeUp">
+              <div className="osler-card--default">
+                <SectionHeading icon={BarChart3} className="mb-4">{t("qbank.results.performance")}</SectionHeading>
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                  {difficulty.length > 0 && (
+                    <div>
+                      <h4 className="text-xs font-medium uppercase tracking-wider text-muted-foreground mb-3">
+                        {t("qbank.results.byDifficulty")}
+                      </h4>
+                      <div className="space-y-3">
+                        {difficulty.map((b) => (
+                          <AccuracyRow
+                            key={b.key}
+                            label={t(DIFFICULTY_LABEL_KEY[b.key])}
+                            bucket={b}
+                          />
+                        ))}
+                      </div>
                     </div>
-                    <p className="text-xs line-clamp-2 flex-1">{q.stem}</p>
-                  </div>
-                  {isMCQ && submittedQ && (
-                    <div className="text-[11px] shrink-0 font-medium ml-2">
-                      {isCorrect ? (
-                        <span className="text-success">
-                          {t("qbank.explanation.correctAnswer", { letter: choiceLetter(q.correct, item.lang) })}
-                        </span>
-                      ) : (
-                        <span className="flex flex-col sm:flex-row gap-1 sm:gap-2">
-                          <span className="text-destructive">
-                            {t("qbank.explanation.yourAnswer", { letter: ans !== undefined ? choiceLetter(ans, item.lang) : "—" })}
-                          </span>
-                          <span className="text-success">
-                            ({t("qbank.explanation.correctAnswer", { letter: choiceLetter(q.correct, item.lang) })})
-                          </span>
-                        </span>
-                      )}
+                  )}
+                  {topics.length > 0 && (
+                    <div>
+                      <h4 className="text-xs font-medium uppercase tracking-wider text-muted-foreground mb-3">
+                        {t("qbank.results.byTopic")}
+                      </h4>
+                      <div className="space-y-3">
+                        {topics.map((b) => (
+                          <AccuracyRow key={b.key} label={b.label} bucket={b} />
+                        ))}
+                      </div>
                     </div>
                   )}
                 </div>
-              );
-            })}
-          </div>
-        </div>
+              </div>
+            </StaggerItem>
+          )}
+
+          {timedPacing.length > 0 && (
+            <StaggerItem variant="fadeUp">
+              <div className="osler-card--default">
+                <SectionHeading
+                  icon={Timer}
+                  className="mb-4"
+                  actions={
+                    slowest && slowest.ms != null ? (
+                      <span className="text-xs text-muted-foreground tabular-nums">
+                        {t("qbank.results.slowest")} · Q{slowest.index + 1} · {formatMs(slowest.ms)}
+                      </span>
+                    ) : undefined
+                  }
+                >
+                  {t("qbank.results.pacing")}
+                </SectionHeading>
+                <div
+                  className="flex items-end gap-[3px] h-16"
+                  role="img"
+                  aria-label={t("qbank.results.pacing")}
+                >
+                  {pacing.map((p, pos) => (
+                    <motion.div
+                      key={p.index}
+                      title={p.ms ? `Q${p.index + 1} · ${formatMs(p.ms)}` : undefined}
+                      initial={{ scaleY: 0 }}
+                      animate={{ scaleY: 1 }}
+                      transition={{ ...MOTION_TRANSITION.base, delay: Math.min(pos * 0.004, 0.2) }}
+                      style={{
+                        transformOrigin: "bottom",
+                        height: `${p.ms ? Math.max(8, Math.round((p.ms / maxPacingMs) * 100)) : 4}%`,
+                      }}
+                      className={cn(
+                        "flex-1 rounded-t-sm min-w-[2px]",
+                        p.state === "correct"
+                          ? "bg-success"
+                          : p.state === "wrong"
+                            ? "bg-destructive"
+                            : "bg-muted-foreground/20",
+                      )}
+                    />
+                  ))}
+                </div>
+                <div className="mt-2 flex items-center gap-4 text-xs text-muted-foreground flex-wrap">
+                  <span className="flex items-center gap-1.5">
+                    <span className="size-2.5 rounded-full bg-success" /> {t("qbank.home.correct")}
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="size-2.5 rounded-full bg-destructive" /> {t("qbank.home.incorrect")}
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="size-2.5 rounded-full bg-muted-foreground/30" /> {t("qbank.home.unanswered")}
+                  </span>
+                </div>
+              </div>
+            </StaggerItem>
+          )}
+
+          <StaggerItem variant="fadeUp">
+            <div className="osler-card--default">
+              <SectionHeading icon={ListChecks} className="mb-3">
+                {t("qbank.home.questionReview")}
+              </SectionHeading>
+              <SegmentedControl<ReviewFilter>
+                label={t("qbank.home.questionReview")}
+                value={filter}
+                onChange={(v) => {
+                  haptic("selection");
+                  setFilter(v);
+                }}
+                fullWidth
+                className="mb-3"
+                options={[
+                  { value: "all", label: `${t("qbank.results.filterAll")} · ${total}` },
+                  { value: "missed", label: `${t("qbank.results.filterMissed")} · ${missedCount}` },
+                  { value: "flagged", label: `${t("qbank.results.filterFlagged")} · ${flaggedCount}` },
+                ]}
+              />
+              {visibleQuestions.length === 0 ? (
+                <p className="py-8 text-center text-sm text-muted-foreground">
+                  {t("qbank.results.filterEmpty")}
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {visibleQuestions.map(({ q, i }) => {
+                    const ans = session.answers[i];
+                    const submittedQ = session.revealed[i];
+                    const isMCQ = q.correct >= 0;
+                    const isCorrect = questionIsCorrect(session, q, i);
+                    const resultLabel = !submittedQ
+                      ? t("qbank.home.unanswered")
+                      : isCorrect
+                        ? t("qbank.home.correct")
+                        : t("qbank.home.incorrect");
+                    return (
+                      <motion.button
+                        key={q.id}
+                        type="button"
+                        whileTap={{ scale: 0.99 }}
+                        transition={MOTION_TRANSITION.fast}
+                        onClick={() => onReview(i)}
+                        aria-label={t("qbank.results.questionAria", { n: i + 1, result: resultLabel })}
+                        className="flex w-full items-center gap-3 p-3 rounded-xl border border-border bg-card justify-between text-start hover:border-primary/40 hover:shadow-e1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 transition-colors"
+                      >
+                        <span className="flex items-center gap-3 flex-1 min-w-0">
+                          <span
+                            className={cn(
+                              "w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold shrink-0",
+                              isCorrect
+                                ? "bg-success/15 text-success"
+                                : submittedQ
+                                  ? "bg-destructive/15 text-destructive"
+                                  : "bg-muted text-muted-foreground",
+                            )}
+                          >
+                            {submittedQ ? (isCorrect ? <Check className="size-3.5" /> : <span>{i + 1}</span>) : i + 1}
+                          </span>
+                          <span className="text-xs line-clamp-2 flex-1">{q.stem}</span>
+                        </span>
+                        <span className="flex items-center gap-2 shrink-0 ms-2">
+                          {isMCQ && submittedQ && (
+                            <span className="text-[11px] font-medium">
+                              {isCorrect ? (
+                                <span className="text-success">
+                                  {t("qbank.explanation.correctAnswer", { letter: choiceLetter(q.correct, item.lang) })}
+                                </span>
+                              ) : (
+                                <span className="flex flex-col sm:flex-row gap-1 sm:gap-2">
+                                  <span className="text-destructive">
+                                    {t("qbank.explanation.yourAnswer", { letter: ans !== undefined ? choiceLetter(ans, item.lang) : "—" })}
+                                  </span>
+                                  <span className="text-success">
+                                    ({t("qbank.explanation.correctAnswer", { letter: choiceLetter(q.correct, item.lang) })})
+                                  </span>
+                                </span>
+                              )}
+                            </span>
+                          )}
+                          {session.flagged[i] && <Flag className="size-3.5 text-warning shrink-0" />}
+                          <ChevronRight className="size-4 text-muted-foreground shrink-0 rtl-flip-x" />
+                        </span>
+                      </motion.button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </StaggerItem>
+
+          <StaggerItem variant="fadeUp">
+            <div className="osler-card--default">
+              <SectionHeading className="mb-3">{t("qbank.results.nextSteps")}</SectionHeading>
+              <div className="flex flex-col gap-2">
+                <Button size="lg" onClick={() => onReview()} className="w-full">
+                  <BookOpen className="size-4 me-1.5" /> {t("qbank.review.title")}
+                </Button>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <Button variant="outline" onClick={onRestart}>
+                    <RotateCcw className="size-4 me-1.5" /> {t("qbank.home.restart")}
+                  </Button>
+                  <Button variant="outline" onClick={() => setPdfDialogOpen(true)}>
+                    <FileText className="size-4 me-1.5" /> {t("pdf.exportResults")}
+                  </Button>
+                  <Button variant="outline" onClick={onGoHome}>
+                    <Home className="size-4 me-1.5" /> {t("qbank.home.backToQBank")}
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </StaggerItem>
+        </Stagger>
       </div>
 
       <PdfExportDialog

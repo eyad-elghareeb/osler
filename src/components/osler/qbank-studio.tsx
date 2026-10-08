@@ -970,10 +970,15 @@ export function QBankStudio({
   // Enter read-only review for the just-finished session, reusing the
   // in-memory questions/answers — no pool rebuild, no tracker write. In
   // review `readonly` is true so timed-exam restrictions lift and every
-  // question shows its full explanation.
-  const enterReviewMode = React.useCallback(() => {
+  // question shows its full explanation. An optional index deep-links the
+  // results screen's tappable review rows straight to that question.
+  const enterReviewMode = React.useCallback((index?: number) => {
     haptic("selection");
-    setSession((s) => (s && !s.isReview ? { ...s, isReview: true, current: 0 } : s));
+    setSession((s) => {
+      if (!s || s.isReview) return s;
+      const at = typeof index === "number" ? Math.min(Math.max(index, 0), s.questions.length - 1) : 0;
+      return { ...s, isReview: true, current: at };
+    });
     setMode("review");
   }, []);
 
