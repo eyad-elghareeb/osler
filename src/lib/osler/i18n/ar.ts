@@ -782,6 +782,7 @@ export const ar = {
     "qbank.chapters.title": "الفصول",
     "qbank.chapters.selectAll": "تحديد الكل",
     "qbank.chapters.clear": "مسح",
+    "qbank.chapters.auto": "تلقائي",
     "qbank.chapters.questions": "{n} أسئلة",
     "qbank.chapters.finished": "مكتمل",
 
@@ -1878,6 +1879,8 @@ export const ar = {
     "qbank.results.filterFlagged": "مميزة",
     "qbank.results.filterEmpty": "لا توجد أسئلة هنا.",
     "qbank.results.nextSteps": "الخطوات التالية",
+    "qbank.results.nextBlock": "ابدأ {title} ({done}/{total})",
+    "qbank.results.autoBlocksDone": "اكتملت الجلسة التلقائية — كل البلوكات منتهية.",
     "qbank.results.backToResults": "عودة إلى النتائج",
     "qbank.results.questionAria": "السؤال {n}: {result}",
     "qbank.home.progress": "التقدّم",

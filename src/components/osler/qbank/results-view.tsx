@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { motion } from "framer-motion";
-import { BarChart3, BookOpen, Check, ChevronRight, FileText, Flag, Home, ListChecks, RotateCcw, Target, Timer, Trophy } from "lucide-react";
+import { BarChart3, BookOpen, Check, ChevronRight, FileText, Flag, Home, Layers, ListChecks, RotateCcw, Target, Timer, Trophy } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
 import { useCountUp } from "@/hooks/use-count-up";
@@ -63,12 +63,14 @@ export function ResultsView({
   onGoHome,
   onRestart,
   onReview,
+  onNextBlock,
 }: {
   session: SessionData;
   item: ContentTreeNode;
   onGoHome: () => void;
   onRestart: () => void;
   onReview: (index?: number) => void;
+  onNextBlock?: () => void;
 }) {
   const { t } = useI18n();
   const [pdfDialogOpen, setPdfDialogOpen] = React.useState(false);
@@ -333,6 +335,20 @@ export function ResultsView({
                 <Button size="lg" onClick={() => onReview()} className="w-full">
                   <BookOpen className="size-4 me-1.5" /> {t("qbank.review.title")}
                 </Button>
+                {session.autoBlocks && onNextBlock && (
+                  session.autoBlocks.index + 1 < session.autoBlocks.chapterIds.length ? (
+                    <Button size="lg" variant="outline" onClick={onNextBlock} className="w-full border-primary/40 text-primary-bright">
+                      <Layers className="size-4 me-1.5" />{" "}
+                      {t("qbank.results.nextBlock", {
+                        title: session.autoBlocks.titles[session.autoBlocks.index + 1] ?? "",
+                        done: session.autoBlocks.index + 1,
+                        total: session.autoBlocks.chapterIds.length,
+                      })}
+                    </Button>
+                  ) : (
+                    <p className="text-center text-xs text-success">{t("qbank.results.autoBlocksDone")}</p>
+                  )
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                   <Button variant="outline" onClick={onRestart}>
                     <RotateCcw className="size-4 me-1.5" /> {t("qbank.home.restart")}

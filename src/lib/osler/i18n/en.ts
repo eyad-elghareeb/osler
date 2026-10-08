@@ -781,6 +781,7 @@ export const en = {
     "qbank.chapters.title": "Chapters",
     "qbank.chapters.selectAll": "Select all",
     "qbank.chapters.clear": "Clear",
+    "qbank.chapters.auto": "Auto",
     "qbank.chapters.questions": "{n} questions",
     "qbank.chapters.finished": "Finished",
 
@@ -1882,6 +1883,8 @@ export const en = {
     "qbank.results.filterFlagged": "Flagged",
     "qbank.results.filterEmpty": "No questions here.",
     "qbank.results.nextSteps": "Next steps",
+    "qbank.results.nextBlock": "Start {title} ({done}/{total})",
+    "qbank.results.autoBlocksDone": "Auto run complete — every block is done.",
     "qbank.results.backToResults": "Back to results",
     "qbank.results.questionAria": "Question {n}: {result}",
     "qbank.home.progress": "Progress",

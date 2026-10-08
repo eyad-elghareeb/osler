@@ -375,6 +375,27 @@ export function SessionStartDialog({
                       >
                         {t("qbank.chapters.clear")}
                       </button>
+                      <span className="text-muted-foreground">·</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          haptic("success");
+                          onStart({
+                            mode,
+                            strategy,
+                            questionCount: chapters[0]?.count ?? totalQuestions,
+                            order,
+                            onlyMode,
+                            chapters: [chapters[0].id],
+                            timerMinutes: mode === "timed" ? timerMinutes : undefined,
+                            questionType: undefined,
+                            autoBlocks: true,
+                          });
+                        }}
+                        className="text-primary hover:underline font-semibold"
+                      >
+                        {t("qbank.chapters.auto")}
+                      </button>
                     </div>
                   </div>
                   {chaptersOpen && (

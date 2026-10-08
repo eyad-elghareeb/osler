@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { X, Home, ListChecks } from "lucide-react";
 import { loadContentByUid, loadNodeByUid, nodeUrls } from "@/lib/osler/content";
 import { toast } from "@/hooks/use-toast";
-import { contentToQuestions as poolContentToQuestions, filterPoolByProgress, filterPoolByChapters, filterPoolByQuestionType, filterPoolByDifficulty, pickQuestions, type PoolQuestion, type OnlyMode } from "@/lib/osler/qbank-pool";
+import { contentToQuestions as poolContentToQuestions, filterPoolByProgress, filterPoolByChapters, filterPoolByQuestionType, filterPoolByDifficulty, pickQuestions, getChapters, type PoolQuestion, type OnlyMode } from "@/lib/osler/qbank-pool";
 import type { AnyContent, EngineType, ContentTreeNode } from "@/lib/osler/types";
 import { storage, sessions, quizSettings as quizSettingsStore, type SavedSession, type WrittenDraft, type HighlightItem } from "@/lib/osler/storage";
 import { buildArticleDisplayTree, listAllArticles, loadArticleTree } from "@/lib/osler/articles";
@@ -700,7 +700,7 @@ export function QBankStudio({
     async (
       item: ContentTreeNode,
       content: AnyContent,
-      options: { maxQuestions?: number; order?: SessionOrder; mode?: SessionMode; timerMinutes?: number; onlyMode?: OnlyMode; chapters?: string[]; questionType?: "all" | "mcq" | "written"; difficulty?: "all" | "easy" | "medium" | "hard" } = {},
+      options: { maxQuestions?: number; order?: SessionOrder; mode?: SessionMode; timerMinutes?: number; onlyMode?: OnlyMode; chapters?: string[]; questionType?: "all" | "mcq" | "written"; difficulty?: "all" | "easy" | "medium" | "hard"; autoBlocks?: boolean } = {},
     ) => {
       let questions = contentToQuestions(content, item.uid, item.title, item);
       if (questions.length === 0) return;
@@ -796,6 +796,25 @@ export function QBankStudio({
         questionTimes: {},
         highlights: {},
         strikethroughs: {},
+        autoBlocks: options.autoBlocks
+          ? (() => {
+              const chs = getChapters(content);
+              const chapterIds = chs.map((c) => c.id);
+              const startedIdx = options.chapters && options.chapters.length > 0
+                ? Math.max(0, chapterIds.indexOf(options.chapters[0]))
+                : 0;
+              return {
+                chapterIds,
+                titles: chs.map((c) => c.title),
+                index: startedIdx,
+                mode: sessionMode,
+                order: options.order ?? "sequential",
+                onlyMode: options.onlyMode,
+                questionType: options.questionType,
+                difficulty: options.difficulty,
+              };
+            })()
+          : undefined,
       });
       setMode("quiz");
       precacheSessionPack(item.uid, item.type);
@@ -873,6 +892,7 @@ export function QBankStudio({
       chapters: options.chapters,
       questionType: options.questionType,
       difficulty: options.difficulty,
+      autoBlocks: options.autoBlocks,
     });
   }, [activeContent, activeItem, startSession]);
 
@@ -966,6 +986,28 @@ export function QBankStudio({
       dismissAfterCorrect: s.dismissAfterCorrect,
     });
   }, [startCustomSession]);
+
+  // Auto-block run: launch the next chapter of the same run with the run's
+  // stored mode/order/filters. The dialog's Auto button starts index 0; each
+  // results screen offers the following block until the chapters run out.
+  const startNextAutoBlock = React.useCallback(() => {
+    const s = sessionRef.current;
+    if (!s?.autoBlocks || s.isReview) return;
+    const next = s.autoBlocks.index + 1;
+    if (next >= s.autoBlocks.chapterIds.length) return;
+    if (!activeItem || !activeContent) return;
+    haptic("selection");
+    setStartDialogOpen(false);
+    void startSession(activeItem, activeContent, {
+      order: s.autoBlocks.order,
+      mode: s.autoBlocks.mode,
+      onlyMode: s.autoBlocks.onlyMode ?? "all",
+      chapters: [s.autoBlocks.chapterIds[next]],
+      questionType: s.autoBlocks.questionType,
+      difficulty: s.autoBlocks.difficulty,
+      autoBlocks: true,
+    });
+  }, [activeContent, activeItem, startSession]);
 
   // Enter read-only review for the just-finished session, reusing the
   // in-memory questions/answers — no pool rebuild, no tracker write. In
@@ -1575,6 +1617,7 @@ export function QBankStudio({
         onGoHome={exitToHome}
         onRestart={restartSession}
         onReview={enterReviewMode}
+        onNextBlock={startNextAutoBlock}
       />
     );
   }

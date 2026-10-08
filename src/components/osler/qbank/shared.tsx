@@ -10,7 +10,7 @@ import { HIGHLIGHT_COLOR_KEYS } from "@/lib/osler/highlight-palette";
 import { cn } from "@/lib/utils";
 import { parseBinding, chordMatches } from "@/lib/osler/shortcuts";
 import { useLightbox } from "@/components/osler/lightbox-provider";
-import type { SessionMode } from "@/lib/osler/session-options";
+import type { SessionMode, AutoBlockRun } from "@/lib/osler/session-options";
 
 
 
@@ -251,6 +251,10 @@ export interface SessionData {
   onlyMode?: OnlyMode;
   dismissAfterCorrect?: boolean;
   isReview?: boolean;
+  /** Auto-block run state — set only when the session was launched via the
+   *  chapters-section Auto button. Drives the "next block" affordance on the
+   *  results screen. */
+  autoBlocks?: AutoBlockRun;
   /** Pause-adjusted wall-clock duration (ms) per question id, captured at reveal. */
   questionTimes?: Record<string, number>;
   /** Session-bound highlights per question index. */
