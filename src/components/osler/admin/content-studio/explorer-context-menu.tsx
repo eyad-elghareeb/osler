@@ -31,6 +31,8 @@ import {
   CheckSquare,
   Plus,
   Upload,
+  Pin,
+  PinOff,
 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useToast } from "@/hooks/use-toast";
@@ -262,9 +264,19 @@ export function ExplorerContextMenu({ node, canManage, actions }: ExplorerContex
   if (isFolder && canManage) {
     const folderPath = folderPathOf(node);
     const isDrafts = isDraftsFolder(node);
+    const folderPinned = actions.isFolderPinned?.(node) ?? false;
     return (
       <>
-        {folderHasStaged && (
+        {actions.onPinFolder && !isDrafts && (
+          <ContextMenuItem onClick={() => actions.onPinFolder?.(node)}>
+            {folderPinned ? (
+              <PinOff className="size-3.5 me-2" />
+            ) : (
+              <Pin className="size-3.5 me-2" />
+            )}
+            {folderPinned ? t("admin.studio.unpinFolder") : t("admin.studio.pinFolder")}
+          </ContextMenuItem>
+        )}        {folderHasStaged && (
           <>
             <ContextMenuItem onClick={() => actions.onPublishStaged(node)}>
               <Sparkles className="size-3.5 me-2" /> {t("admin.studio.publishStaged")}

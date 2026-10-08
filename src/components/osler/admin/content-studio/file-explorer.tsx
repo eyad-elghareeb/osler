@@ -92,6 +92,10 @@ export interface ContextMenuActions {
   onUnpublish?: (node: ContentTreeNode) => void;
   /** Adopt unregistered files under one folder (folder context menu). */
   onBackfillFolder?: (node: ContentTreeNode) => void;
+  /** Pin a folder for quick access (folder context menu). */
+  onPinFolder?: (node: ContentTreeNode) => void;
+  /** Whether a folder is currently pinned. */
+  isFolderPinned?: (node: ContentTreeNode) => boolean;
 }
 
 // ── Component ───────────────────────────────────────────────────────────────

@@ -18,7 +18,7 @@
  */
 
 import * as React from "react";
-import { LayoutGrid, FileText, Pin, PinOff, X } from "lucide-react";
+import { LayoutGrid, FileText, Folder, Pin, PinOff, X } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
@@ -47,11 +47,16 @@ interface CategoryRailProps {
   onOpenItem?: (item: AdminRecentItem) => void;
   onTogglePin?: (item: AdminRecentItem) => void;
   onRemoveRecent?: (id: string) => void;
+  /** Pinned folders for quick access (studio folder paths). */
+  pinnedFolders?: string[];
+  onOpenFolder?: (folder: string) => void;
+  onUnpinFolder?: (folder: string) => void;
 }
 
 export function CategoryRail({
   activeFolder, onSelect, counts, totalCount, onDropFiles, className,
   pinned = [], recent = [], onOpenItem, onTogglePin, onRemoveRecent,
+  pinnedFolders = [], onOpenFolder, onUnpinFolder,
 }: CategoryRailProps) {
   const { t } = useI18n();
 
@@ -102,6 +107,17 @@ export function CategoryRail({
         />
       )}
       {(pinned.length > 0 || recent.length > 0) && (
+        <div className="my-1 h-px bg-border/60" />
+      )}
+      {pinnedFolders.length > 0 && (
+        <PinnedFoldersGroup
+          folders={pinnedFolders}
+          activeFolder={activeFolder}
+          onOpenFolder={onOpenFolder ?? onSelect}
+          onUnpinFolder={onUnpinFolder}
+        />
+      )}
+      {(pinnedFolders.length > 0) && (
         <div className="my-1 h-px bg-border/60" />
       )}
       {/* All categories tile */}
@@ -207,6 +223,74 @@ function ShortcutIconButton({
     >
       {children}
     </button>
+  );
+}
+
+// ── Pinned folders (quick access) ───────────────────────────────────────
+
+function PinnedFoldersGroup({
+  folders,
+  activeFolder,
+  onOpenFolder,
+  onUnpinFolder,
+}: {
+  folders: string[];
+  activeFolder: string | null;
+  onOpenFolder: (folder: string) => void;
+  onUnpinFolder?: (folder: string) => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="mb-1">
+      <div className="px-1.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+        {t("admin.studio.pinnedFolders")}
+      </div>
+      <div className="flex flex-col gap-0.5">
+        {folders.map((folder) => {
+          const segs = folder.split("/").filter(Boolean);
+          const name = segs[segs.length - 1] ?? folder;
+          const active = activeFolder === folder;
+          return (
+            <div
+              key={folder}
+              className={cn(
+                "group flex w-full items-center gap-1.5 rounded-md border px-1.5 py-1 text-start transition-colors",
+                active
+                  ? "border-primary/30 bg-primary/10"
+                  : "border-transparent hover:border-border hover:bg-muted/40",
+              )}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  haptic("selection");
+                  onOpenFolder(folder);
+                }}
+                title={folder}
+                aria-current={active ? "page" : undefined}
+                className="flex min-w-0 flex-1 items-center gap-1.5 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+              >
+                <Folder className={cn("size-3.5 shrink-0", active ? "text-primary" : "text-muted-foreground")} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[11px] font-medium leading-tight">{name}</span>
+                  <span className="block truncate text-[10px] leading-tight text-muted-foreground/70">{folder}</span>
+                </span>
+              </button>
+              {onUnpinFolder && (
+                <span className="flex shrink-0 items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                  <ShortcutIconButton
+                    label={t("admin.studio.unpinFolder")}
+                    onClick={() => onUnpinFolder(folder)}
+                  >
+                    <PinOff className="size-3" />
+                  </ShortcutIconButton>
+                </span>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 

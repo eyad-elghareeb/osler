@@ -21,7 +21,7 @@ import {
   ChevronLeft, ChevronRight, ArrowUp, RefreshCw, Search,
   LayoutGrid, List as ListIcon, ListTree, FolderPlus, FilePlus, Upload,
   Plus, Sparkles, Loader2, Home, PanelLeft, PanelRight, MoreHorizontal,
-  Trash2, Filter, FolderSearch, Copy, X,
+  Trash2, Filter, FolderSearch, Copy, X, Pin, PinOff,
 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
@@ -87,6 +87,8 @@ export interface ExplorerToolbarProps {
   onToggleRail: () => void;
   detailOpen: boolean;
   onToggleDetail: () => void;
+  /** Pin toggle for the open folder. Null at the root (nothing to pin). */
+  folderPin?: { pinned: boolean; onToggle: () => void } | null;
   className?: string;
 }
 export function ExplorerToolbar(props: ExplorerToolbarProps) {
@@ -104,7 +106,7 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
     onBackfill, backfilling, backfillProgress, onCancelBackfill,
     onGcOrphans, gcRunning, gcProgress, onCancelGc,
     onVerifyFolder, onCopyFolder,
-    railOpen, onToggleRail, detailOpen, onToggleDetail, className,
+    railOpen, onToggleRail, detailOpen, onToggleDetail, folderPin, className,
   } = props;
 
   return (
@@ -420,6 +422,16 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
         onClick={onToggleDetail}
         className={detailOpen ? "text-primary bg-primary/10" : "text-muted-foreground"}
       />
+      {/* Pin the open folder for quick access (rail shortcuts) */}
+      {folderPin && (
+        <IconActionButton
+          icon={folderPin.pinned ? PinOff : Pin}
+          label={t(folderPin.pinned ? "admin.studio.unpinFolder" : "admin.studio.pinFolder")}
+          size="iconSm"
+          onClick={folderPin.onToggle}
+          className={folderPin.pinned ? "text-primary bg-primary/10" : "text-muted-foreground"}
+        />
+      )}
     </div>
   );
 }

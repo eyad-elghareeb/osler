@@ -156,6 +156,20 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
   const removeShortcutRecent = React.useCallback((id: string) => {
     updateAdminSettings("recentItems", adminSettings.recentItems.filter((r) => r.id !== id), undefined, { silent: true });
   }, [adminSettings.recentItems, updateAdminSettings]);
+  // Pinned folders for quick access — plain studio paths ("qbank/cardio"),
+  // persisted like pinned items. The drafts overlay is synthetic (no R2
+  // path), so it can never be pinned.
+  const togglePinFolder = React.useCallback((folder: string) => {
+    const normalized = folder.replace(/^\/+|\/+$/g, "");
+    if (!normalized || normalized.split("/").includes("__drafts__")) return;
+    haptic("selection");
+    const pinned = adminSettings.pinnedFolders ?? [];
+    if (pinned.includes(normalized)) {
+      updateAdminSettings("pinnedFolders", pinned.filter((f) => f !== normalized));
+    } else {
+      updateAdminSettings("pinnedFolders", [normalized, ...pinned.filter((f) => f !== normalized)].slice(0, 30));
+    }
+  }, [adminSettings.pinnedFolders, updateAdminSettings]);
   const railShortcuts = {
     pinned: adminSettings.pinnedItems,
     recent: adminSettings.recentItems,
@@ -812,6 +826,8 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
     // The BulkConfirmDialog already carries an unpublish variant; it was
     // simply never reached, because this passed the action straight through.
     onUnpublish: (node) => requestBulkConfirm("unpublish")(node),
+    onPinFolder: (node) => togglePinFolder(folderPathOf(node)),
+    isFolderPinned: (node) => (adminSettings.pinnedFolders ?? []).includes(folderPathOf(node)),
   };
 
   const runBulkConfirm = React.useCallback(() => {
@@ -969,6 +985,14 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
             setDetailOpen((v) => !v);
           }
         }}
+        folderPin={
+          activeFolder && !activeFolder.split("/").includes("__drafts__")
+            ? {
+                pinned: (adminSettings.pinnedFolders ?? []).includes(activeFolder),
+                onToggle: () => togglePinFolder(activeFolder),
+              }
+            : null
+        }
       />
 
       {/* Three-pane layout — all panes are resizable via drag handles.
@@ -994,6 +1018,9 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
                   totalCount={counts.__total ?? 0}
                   onDropFiles={handleDropFiles}
                   {...railShortcuts}
+                  pinnedFolders={adminSettings.pinnedFolders ?? []}
+                  onOpenFolder={navigateTo}
+                  onUnpinFolder={togglePinFolder}
                 />
               </aside>
             </ResizablePanel>
@@ -1195,6 +1222,12 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
                 totalCount={counts.__total ?? 0}
                 onDropFiles={handleDropFiles}
                 {...railShortcuts}
+                pinnedFolders={adminSettings.pinnedFolders ?? []}
+                onOpenFolder={(folder) => {
+                  navigateTo(folder);
+                  setMobileRailOpen(false);
+                }}
+                onUnpinFolder={togglePinFolder}
                 onOpenItem={(item) => {
                   setMobileRailOpen(false);
                   openShortcutItem(item);

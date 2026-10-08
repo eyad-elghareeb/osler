@@ -47,6 +47,8 @@ export interface AdminSettings {
   recentItems: AdminRecentItem[];
   /** User-pinned editor items for one-click reopen. */
   pinnedItems: AdminRecentItem[];
+  /** User-pinned studio folders (e.g. "qbank/cardiology") for quick access. */
+  pinnedFolders: string[];
   /** Two-column question grid on very wide screens (structured editors). */
   twoColumnEditor: boolean;
 }
@@ -60,6 +62,7 @@ const DEFAULT_SETTINGS: AdminSettings = {
   sidebarCollapsed: false,
   recentItems: [],
   pinnedItems: [],
+  pinnedFolders: [],
   twoColumnEditor: true,
 };
 
