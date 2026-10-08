@@ -1425,7 +1425,7 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
           )}
         </div>
         <div className="flex items-center gap-1">
-          {/* Pin this pack to the studio rail shortcuts */}
+          {/* Pin this pack to the studio rail shortcuts (desktop; phones use More) */}
           {recentKey && (
             <Button
               variant="ghost"
@@ -1434,12 +1434,12 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
               title={t(isPinned ? "admin.studio.unpinItem" : "admin.studio.pinItem")}
               aria-pressed={isPinned}
               onClick={togglePin}
-              className={isPinned ? "text-primary" : undefined}
+              className={cn("hidden sm:inline-flex", isPinned && "text-primary")}
             >
               {isPinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
             </Button>
           )}
-          {/* Metadata — the old persistent sidebar, collapsed to an info button */}
+          {/* Metadata — the old persistent sidebar, collapsed to an info button (desktop; phones use More) */}
           <Button
             variant="ghost"
             size="iconXs"
@@ -1447,10 +1447,11 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
             title={t("admin.content.editor.metadata")}
             aria-pressed={metaOpen}
             onClick={() => { haptic("selection"); setMetaOpen(true); }}
+            className="hidden sm:inline-flex"
           >
             <Info className="size-3.5" />
           </Button>
-          {/* Focus mode — hides the breadcrumb chrome for a clean authoring surface */}
+          {/* Focus mode — hides the breadcrumb chrome for a clean authoring surface (desktop; phones use More) */}
           <Button
             variant="ghost"
             size="iconXs"
@@ -1458,7 +1459,7 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
             title={t("admin.content.editor.focusMode")}
             aria-pressed={focusMode}
             onClick={toggleFocusMode}
-            className={focusMode ? "text-primary" : undefined}
+            className={cn("hidden sm:inline-flex", focusMode && "text-primary")}
           >
             <Focus className="size-3.5" />
           </Button>
@@ -1528,10 +1529,11 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
               )}
             </>
           )}
-          {/* Mobile More menu — the same actions as the desktop row above,
-              so behavior cannot drift between the two surfaces. */}
-          {mobileMenuCount > 0 && (
-            <DropdownMenu>
+          {/* Mobile More menu — the phone top bar keeps Back + title + Save
+              only. Everything else (the desktop row's workflow actions plus
+              the pin/metadata/focus shortcuts) lives here, so behavior
+              cannot drift between the two surfaces. */}
+          <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button
                   variant="ghost"
@@ -1580,6 +1582,23 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
                     {t("admin.content.editor.promote")}
                   </DropdownMenuItem>
                 )}
+                {/* View shortcuts — the desktop pin/metadata/focus icons,
+                    one level deeper on phones (common path first). */}
+                {mobileMenuCount > 0 && <DropdownMenuSeparator />}
+                {recentKey && (
+                  <DropdownMenuItem onSelect={() => togglePin()}>
+                    {isPinned ? <PinOff className="size-3.5" /> : <Pin className="size-3.5" />}
+                    {t(isPinned ? "admin.studio.unpinItem" : "admin.studio.pinItem")}
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem onSelect={() => { haptic("selection"); setMetaOpen(true); }}>
+                  <Info className="size-3.5" />
+                  {t("admin.content.editor.metadata")}
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => toggleFocusMode()}>
+                  <Focus className="size-3.5" />
+                  {t("admin.content.editor.focusMode")}
+                </DropdownMenuItem>
                 {showDelete && (
                   <>
                     <DropdownMenuSeparator />
@@ -1591,7 +1610,6 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
                 )}
               </DropdownMenuContent>
             </DropdownMenu>
-          )}
           {!isRawMode && isPending && (
             <span className="text-xs text-muted-foreground px-2">{t("admin.content.pendingNotice")}</span>
           )}
