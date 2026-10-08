@@ -33,7 +33,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
-import { countQuestions, getChapters, contentToQuestions } from "@/lib/osler/qbank-pool";
+import { countQuestions, getChapters, contentToQuestions, filterPoolByProgress, type PoolQuestion } from "@/lib/osler/qbank-pool";
 import type { OnlyMode } from "@/lib/osler/qbank-pool";
 import type { AnyContent, BankContent, ContentTreeNode } from "@/lib/osler/types";
 import type {
@@ -114,6 +114,11 @@ export function SessionStartDialog({
     const chs = getChapters(content);
     setSelectedChapters(chs.map((c) => c.id));
     setChaptersOpen(!(content.type === "bank" || content.type === "written" || content.type === "mixed"));
+    // Quiz packs only recently gained the progress picker, so a stale
+    // "new"/"wrong" launchOnlyMode persisted from a previously opened bank
+    // pack must not leak into the quiz launch and filter its pool to zero.
+    if (content.type === "quiz") onOnlyModeChange("all");
+    // Reset only on open (never per keystroke); onOnlyModeChange is stable setState.
   }, [open, content]);
 
   const rawQuestions = React.useMemo(() => contentToQuestions(content), [content]);
@@ -134,15 +139,24 @@ export function SessionStartDialog({
   }, [rawQuestions, chapters.length, item.uid]);
 
   const activeQuestions = React.useMemo(() => {
-    if (chapters.length === 0) return rawQuestions;
+    // Progress (new / wrong / flagged) filter is available for every pack
+    // type, so a quiz launch may also drill into a progress subset — the
+    // counts below must agree with what startSession will actually build.
+    const applyProgress = (pool: typeof rawQuestions) =>
+      pool.length > 0 && onlyMode !== "all"
+        ? (filterPoolByProgress(pool as PoolQuestion[], onlyMode, item.uid) as typeof rawQuestions)
+        : pool;
+    if (chapters.length === 0) return applyProgress(rawQuestions);
     if (selectedChapters.length === 0) return [];
     // Full selection → untouched pool (keeps untagged questions available).
-    if (selectedChapters.length === chapters.length) return rawQuestions;
+    if (selectedChapters.length === chapters.length) return applyProgress(rawQuestions);
     const set = new Set(selectedChapters);
-    return rawQuestions.filter(
-      (q) => (q.chapter && set.has(q.chapter)) || (q.chapterId && set.has(q.chapterId)),
+    return applyProgress(
+      rawQuestions.filter(
+        (q) => (q.chapter && set.has(q.chapter)) || (q.chapterId && set.has(q.chapterId)),
+      ),
     );
-  }, [rawQuestions, chapters, selectedChapters]);
+  }, [rawQuestions, chapters, selectedChapters, onlyMode, item.uid]);
 
   const allChaptersSelected = selectedChapters.length === chapters.length;
 
@@ -454,26 +468,27 @@ export function SessionStartDialog({
               </SectionItem>
             )}
 
-            {/* Filter by progress — bank packs only */}
-            {isBank && (
-              <SectionItem>
-                <div>
-                  <SectionLabel icon={Flag}>{t("qbank.create.onlyMode")}</SectionLabel>
-                  <div className="flex flex-wrap gap-2" data-walkthrough="launch-filters">
-                    {ONLY_MODE_OPTIONS.map((opt) => (
-                      <Pill
-                        key={opt.id}
-                        active={onlyMode === opt.id}
-                        icon={opt.icon}
-                        onClick={() => { haptic("selection"); onOnlyModeChange(opt.id); }}
-                      >
-                        {t(opt.labelKey as Parameters<typeof t>[0])}
-                      </Pill>
-                    ))}
-                  </div>
+            {/* Filter by progress — every pack type now carries the picker */}
+            <SectionItem>
+              <div>
+                <SectionLabel icon={Flag}>{t("qbank.create.onlyMode")}</SectionLabel>
+                <div className="flex flex-wrap gap-2" data-walkthrough="launch-filters">
+                  {ONLY_MODE_OPTIONS.map((opt) => (
+                    <Pill
+                      key={opt.id}
+                      active={onlyMode === opt.id}
+                      icon={opt.icon}
+                      onClick={() => { haptic("selection"); onOnlyModeChange(opt.id); }}
+                    >
+                      {t(opt.labelKey as Parameters<typeof t>[0])}
+                    </Pill>
+                  ))}
                 </div>
-              </SectionItem>
-            )}
+                {onlyMode !== "all" && totalQuestions === 0 && (
+                  <p className="mt-2 text-xs text-warning">{t("qbank.launch.filterEmpty")}</p>
+                )}
+              </div>
+            </SectionItem>
 
             {/* Session size / question count — bank packs only */}
             {isBank && (

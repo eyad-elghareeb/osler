@@ -878,17 +878,15 @@ export function QBankStudio({
     if (!activeItem || !activeContent) return;
     setTestMode(options.mode);
     setStartDialogOpen(false);
-    // Quiz packs hide the progress picker (SessionStartDialog only shows it
-    // for bank/written/mixed), so a stale "new"/"wrong" launchOnlyMode from a
-    // previously opened bank pack must not leak into the quiz launch and
-    // filter its pool to zero. Quizzes always start with the full pool.
-    const isBankLike = activeContent.type === "bank" || activeContent.type === "written" || activeContent.type === "mixed";
+    // Quiz packs now carry the progress picker (they used to be hidden), so
+    // the launch must honor it — otherwise picking "Wrong only" on a quiz
+    // would silently start the full pool anyway.
     startSession(activeItem, activeContent, {
       maxQuestions: options.questionCount,
       order: options.order,
       mode: options.mode,
       timerMinutes: options.timerMinutes,
-      onlyMode: isBankLike ? options.onlyMode : "all",
+      onlyMode: options.onlyMode ?? "all",
       chapters: options.chapters,
       questionType: options.questionType,
       difficulty: options.difficulty,

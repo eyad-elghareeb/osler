@@ -394,6 +394,7 @@ export const en = {
     "qbank.launch.startSession": "Start session",
     "qbank.launch.timerMinutes": "Time limit",
     "qbank.launch.minutes": "min",
+    "qbank.launch.filterEmpty": "No questions match this filter — pick another option or All.",
 
     "qbank.session.question": "Question {n} of {total}",
     "qbank.session.exit": "Exit",

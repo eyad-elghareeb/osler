@@ -395,6 +395,7 @@ export const ar = {
     "qbank.launch.startSession": "بدء الجلسة",
     "qbank.launch.timerMinutes": "الحد الزمني",
     "qbank.launch.minutes": "دقيقة",
+    "qbank.launch.filterEmpty": "لا توجد أسئلة مطابقة لهذا الفلتر — اختر خيارًا آخر أو الكل.",
 
     "qbank.session.question": "السؤال {n} من {total}",
     "qbank.session.exit": "خروج",
