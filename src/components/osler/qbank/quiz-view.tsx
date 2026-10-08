@@ -1954,7 +1954,7 @@ export function QuizView({
 
                 <div className="h-5 w-px bg-border mx-1 hidden sm:block" aria-hidden="true" />
 
-                {!isExamMode && !submitted && isMCQ && (
+                {!isExamMode && !submitted && isMCQ && !(quizSettingsState.autoSubmit && session.mode === "tutor") && (
                   <Button size="sm" onClick={submitWithHaptic} disabled={selected === undefined} className="h-9 rounded-lg">
                     {t("qbank.session.submitAnswer")}
                   </Button>
@@ -2129,7 +2129,7 @@ export function QuizView({
                 {isLast ? t("qbank.review.exit") : t("common.next")}
                 <ChevronRight className="size-4 ms-1" />
               </Button>
-            ) : !isExamMode && !submitted && isMCQ ? (
+            ) : !isExamMode && !submitted && isMCQ && !(quizSettingsState.autoSubmit && session.mode === "tutor") ? (
               <Button
                 size="sm" onClick={submitWithHaptic} disabled={selected === undefined}
                 data-walkthrough="qbank-next"
