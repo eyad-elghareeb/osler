@@ -244,7 +244,7 @@ export function ResultsView({
           } · ${formatTime(totalTimeSec)}`}
         />
 
-        <Stagger slow>
+        <Stagger slow className="space-y-6">
           <StaggerItem variant="fadeUp">
             <div className="osler-surface-hero osler-card--roomy shadow-e2">
               <div className="flex flex-col items-center text-center">
