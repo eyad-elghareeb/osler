@@ -17,6 +17,7 @@ import {
   Code2,
   Columns2,
   GitMerge,
+  MoreHorizontal,
   Info,
   FormInput,
   CheckCircle2,
@@ -56,6 +57,13 @@ import {
   DialogTitle,
   DialogFooter,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useAdminSettings } from "@/components/osler/admin/admin-settings-context";
 import type { AdminRecentItem } from "@/components/osler/admin/admin-settings-context";
@@ -1334,6 +1342,25 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
     }
   })();
 
+  // Toolbar overflow — Save (+ Delete) stay visible on phones; everything
+  // else collapses into the More menu below `sm`. Computed once so the
+  // desktop row and the mobile menu cannot disagree about what's offered.
+  const showValidate = !binaryArtifact;
+  const showDupes = mode === "form" && isMcqPack && canEdit && !binaryArtifact;
+  const showConvert = !isRawMode && !binaryArtifact && !!obj && convertOptionsFrom(obj.content_type as ContentType).length > 0;
+  const showSubmit = !isRawMode && canEdit && !isPublished;
+  const showPublish = !isRawMode && !!capabilities.publishDirect && canEdit;
+  const showPromote = !!isRawMode && !!capabilities.manageContent && canEdit;
+  const showDelete = !isRawMode && !!capabilities.manageUsers;
+  const mobileMenuCount =
+    (showValidate ? 1 : 0) +
+    (!isRawMode && showDupes ? 1 : 0) +
+    (showConvert ? 1 : 0) +
+    (showSubmit ? 1 : 0) +
+    (showPublish ? 1 : 0) +
+    (showPromote ? 1 : 0) +
+    (showDelete ? 1 : 0);
+
   // ── Back to the studio ─────────────────────────────────────────────
   // Returns to the folder the admin was in (persisted by the studio on every
   // navigation), so editing several files in one folder is back-and-forth
@@ -1435,79 +1462,144 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
           >
             <Focus className="size-3.5" />
           </Button>
-          {/* Raw mode: Save + Promote to managed. No submit/publish/delete
-              (those require a backing content_object). Labels collapse to
-              icons below sm so the toolbar fits a phone. */}
+          {/* Raw mode: Save stays visible; Validate + Promote join the
+              mobile More menu on phones. No submit/publish/delete (those
+              require a backing content_object). */}
           {isRawMode && (
             <>
               {/* No body to validate in artifact mode — only the sidecar. */}
-              {!binaryArtifact && (
-              <Button variant="outline" size="xs" onClick={runValidation} disabled={validating} title={t("admin.content.editor.validate")}>
-                {validating ? <Loader2 className="size-3 sm:me-1 animate-spin" /> : <ShieldCheck className="size-3 sm:me-1" />}
-                <span className="hidden sm:inline">{t("admin.content.editor.validate")}</span>
+              {showValidate && (
+              <Button variant="outline" size="xs" onClick={runValidation} disabled={validating} title={t("admin.content.editor.validate")} className="hidden sm:inline-flex">
+                {validating ? <Loader2 className="size-3 me-1 animate-spin" /> : <ShieldCheck className="size-3 me-1" />}
+                {t("admin.content.editor.validate")}
               </Button>
               )}
               {canEdit && <Button variant="outline" size="xs" onClick={saveDraft} disabled={saving || !dirty}>
                 {saving ? <Loader2 className="size-3 sm:me-1 animate-spin" /> : <Save className="size-3 sm:me-1" />}
                 <span className="hidden sm:inline">{t("admin.content.saveDraft")}</span>
               </Button>}
-              {capabilities.manageContent && canEdit && (
-                <Button size="xs" onClick={promoteToManaged} disabled={adopting} title={t("admin.content.editor.promote")}>
-                  {adopting ? <Loader2 className="size-3 sm:me-1 animate-spin" /> : <PackagePlus className="size-3 sm:me-1" />}
-                  <span className="hidden sm:inline">{t("admin.content.editor.promote")}</span>
+              {showPromote && (
+                <Button size="xs" onClick={promoteToManaged} disabled={adopting} title={t("admin.content.editor.promote")} className="hidden sm:inline-flex">
+                  {adopting ? <Loader2 className="size-3 me-1 animate-spin" /> : <PackagePlus className="size-3 me-1" />}
+                  {t("admin.content.editor.promote")}
                 </Button>
               )}
             </>
           )}
-          {/* Managed mode: full workflow buttons */}
+          {/* Managed mode: Save stays visible; the workflow buttons render
+              inline on desktop and collapse into More on phones. */}
           {!isRawMode && !isPending && (
             <>
               {/* No body to validate in artifact mode — only the sidecar. */}
-              {!binaryArtifact && (
-              <Button variant="outline" size="xs" onClick={runValidation} disabled={validating} title={t("admin.content.editor.validate")}>
-                {validating ? <Loader2 className="size-3 sm:me-1 animate-spin" /> : <ShieldCheck className="size-3 sm:me-1" />}
-                <span className="hidden sm:inline">{t("admin.content.editor.validate")}</span>
+              {showValidate && (
+              <Button variant="outline" size="xs" onClick={runValidation} disabled={validating} title={t("admin.content.editor.validate")} className="hidden sm:inline-flex">
+                {validating ? <Loader2 className="size-3 me-1 animate-spin" /> : <ShieldCheck className="size-3 me-1" />}
+                {t("admin.content.editor.validate")}
               </Button>
               )}
               {/* Duplicate review — intra-pack merge + library scan */}
-              {mode === "form" && isMcqPack && canEdit && !binaryArtifact && (
-              <Button variant="outline" size="xs" onClick={openDupeDialog} title={t("admin.content.editor.dupCheckLibrary")}>
-                <ScanSearch className="size-3 sm:me-1" />
-                <span className="hidden sm:inline">{t("admin.content.editor.duplicates")}</span>
+              {showDupes && (
+              <Button variant="outline" size="xs" onClick={openDupeDialog} title={t("admin.content.editor.dupCheckLibrary")} className="hidden sm:inline-flex">
+                <ScanSearch className="size-3 me-1" />
+                {t("admin.content.editor.duplicates")}
               </Button>
               )}
               {/* Convert quiz/bank/written in place — same dialog as the
                   studio list, fed with the live editor body. */}
-              {!binaryArtifact && obj && convertOptionsFrom(obj.content_type as ContentType).length > 0 && (
-              <Button variant="outline" size="xs" onClick={() => { haptic("selection"); setConvertOpen(true); }} title={t("admin.content.editor.convert")}>
-                <Repeat2 className="size-3 sm:me-1" />
-                <span className="hidden sm:inline">{t("admin.content.editor.convert")}</span>
+              {showConvert && (
+              <Button variant="outline" size="xs" onClick={() => { haptic("selection"); setConvertOpen(true); }} title={t("admin.content.editor.convert")} className="hidden sm:inline-flex">
+                <Repeat2 className="size-3 me-1" />
+                {t("admin.content.editor.convert")}
               </Button>
               )}
               {canEdit && <Button variant="outline" size="xs" onClick={saveDraft} disabled={saving} title={t("admin.content.saveDraft")}>
                 {saving ? <Loader2 className="size-3 sm:me-1 animate-spin" /> : <Save className="size-3 sm:me-1" />}
                 <span className="hidden sm:inline">{t("admin.content.saveDraft")}</span>
               </Button>}
-              {canEdit && !isPublished && <Button variant="outline" size="xs" onClick={submit} title={t("admin.content.submit")}>
-                <Send className="size-3 sm:me-1" />
-                <span className="hidden sm:inline">{t("admin.content.submit")}</span>
+              {showSubmit && <Button variant="outline" size="xs" onClick={submit} title={t("admin.content.submit")} className="hidden sm:inline-flex">
+                <Send className="size-3 me-1" />
+                {t("admin.content.submit")}
               </Button>}
-              {capabilities.publishDirect && canEdit && (
-                <Button size="xs" onClick={() => { setPublishTargetPath(suggestedPath); setPublishOpen(true); }} title={t("admin.content.publishDirect")}>
-                  <Upload className="size-3 sm:me-1" />
-                  <span className="hidden sm:inline">{t("admin.content.publishDirect")}</span>
+              {showPublish && (
+                <Button size="xs" onClick={() => { setPublishTargetPath(suggestedPath); setPublishOpen(true); }} title={t("admin.content.publishDirect")} className="hidden sm:inline-flex">
+                  <Upload className="size-3 me-1" />
+                  {t("admin.content.publishDirect")}
                 </Button>
               )}
             </>
           )}
+          {/* Mobile More menu — the same actions as the desktop row above,
+              so behavior cannot drift between the two surfaces. */}
+          {mobileMenuCount > 0 && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="iconXs"
+                  className="sm:hidden"
+                  aria-label={t("admin.studio.moreActions")}
+                  title={t("admin.studio.moreActions")}
+                >
+                  <MoreHorizontal className="size-3.5" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-52">
+                {showValidate && (
+                  <DropdownMenuItem onSelect={() => void runValidation()} disabled={validating}>
+                    <ShieldCheck className="size-3.5" />
+                    {t("admin.content.editor.validate")}
+                  </DropdownMenuItem>
+                )}
+                {!isRawMode && showDupes && (
+                  <DropdownMenuItem onSelect={() => void openDupeDialog()}>
+                    <ScanSearch className="size-3.5" />
+                    {t("admin.content.editor.duplicates")}
+                  </DropdownMenuItem>
+                )}
+                {showConvert && (
+                  <DropdownMenuItem onSelect={() => { haptic("selection"); setConvertOpen(true); }}>
+                    <Repeat2 className="size-3.5" />
+                    {t("admin.content.editor.convert")}
+                  </DropdownMenuItem>
+                )}
+                {showSubmit && (
+                  <DropdownMenuItem onSelect={() => void submit()}>
+                    <Send className="size-3.5" />
+                    {t("admin.content.submit")}
+                  </DropdownMenuItem>
+                )}
+                {showPublish && (
+                  <DropdownMenuItem onSelect={() => { setPublishTargetPath(suggestedPath); setPublishOpen(true); }}>
+                    <Upload className="size-3.5" />
+                    {t("admin.content.publishDirect")}
+                  </DropdownMenuItem>
+                )}
+                {showPromote && (
+                  <DropdownMenuItem onSelect={() => void promoteToManaged()} disabled={adopting}>
+                    <PackagePlus className="size-3.5" />
+                    {t("admin.content.editor.promote")}
+                  </DropdownMenuItem>
+                )}
+                {showDelete && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onSelect={() => setDeleteOpen(true)}>
+                      <Trash2 className="size-3.5 text-destructive" />
+                      {t("admin.content.delete")}
+                    </DropdownMenuItem>
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
           {!isRawMode && isPending && (
             <span className="text-xs text-muted-foreground px-2">{t("admin.content.pendingNotice")}</span>
           )}
-          {!isRawMode && capabilities.manageUsers && (
+          {showDelete && (
             <Button
               variant="ghost"
               size="iconXs"
-              className="text-destructive hover:text-destructive hover:bg-destructive/10"
+              className="hidden sm:inline-flex text-destructive hover:text-destructive hover:bg-destructive/10"
               onClick={() => setDeleteOpen(true)}
               aria-label={t("admin.content.delete")}
               title={t("admin.content.delete")}
