@@ -7,17 +7,19 @@ import {
   ChevronLeft,
   ChevronRight,
   ClipboardCheck,
+  Flag,
   Folder,
   History,
   PenTool,
+  X,
 } from "lucide-react";
 import type { EngineType } from "@/lib/osler/types";
 import { ENGINE_META } from "@/lib/osler/content";
 import {
   MOTION_SPRING,
   MOTION_TRANSITION,
-  pressFeedback,
 } from "@/lib/osler/motion";
+import { haptic } from "@/lib/osler/native";
 import { useI18n } from "./i18n-provider";
 import { cn } from "@/lib/utils";
 
@@ -37,12 +39,31 @@ export interface TrackerTreeNode {
 
 
 
-function NeutralCountChip({ wrong, flagged }: { wrong: number; flagged: number }) {
-  const total = wrong + flagged;
-  if (total <= 0) return null;
+function RecordCountChips({ wrong, flagged, wrongLabel, flaggedLabel }: { wrong: number; flagged: number; wrongLabel: string; flaggedLabel: string }) {
+  if (wrong <= 0 && flagged <= 0) return null;
+  const parts: string[] = [];
+  if (wrong > 0) parts.push(`${wrong} ${wrongLabel}`);
+  if (flagged > 0) parts.push(`${flagged} ${flaggedLabel}`);
+  const summary = parts.join(", ");
   return (
-    <span className="rounded-md bg-muted/60 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground">
-      {wrong > 0 && flagged > 0 ? `${wrong} · ${flagged}` : wrong > 0 ? wrong : flagged}
+    <span
+      className="flex shrink-0 items-center gap-1"
+      role="status"
+      aria-label={summary}
+      title={summary}
+    >
+      {wrong > 0 && (
+        <span className="flex items-center gap-1 whitespace-nowrap rounded-md bg-destructive-soft px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-destructive">
+          <X className="size-3" aria-hidden="true" />
+          {wrong}
+        </span>
+      )}
+      {flagged > 0 && (
+        <span className="flex items-center gap-1 whitespace-nowrap rounded-md bg-warning-soft px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-warning">
+          <Flag className="size-3" aria-hidden="true" />
+          {flagged}
+        </span>
+      )}
     </span>
   );
 }
@@ -51,8 +72,8 @@ function NeutralCountChip({ wrong, flagged }: { wrong: number; flagged: number }
 function SessionsChip({ count }: { count: number }) {
   if (count <= 0) return null;
   return (
-    <span className="flex items-center gap-1 rounded-md bg-muted/60 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-foreground">
-      <History className="size-3" />
+    <span className="flex items-center gap-1 whitespace-nowrap rounded-md bg-muted/60 px-1.5 py-0.5 text-[11px] font-medium tabular-nums text-muted-foreground">
+      <History className="size-3" aria-hidden="true" />
       {count}
     </span>
   );
@@ -93,7 +114,9 @@ interface Row {
 }
 
 export function TrackerTree({ nodes, label, defaultExpanded, selectedUid, onOpenPack, mode = "records" }: TrackerTreeProps) {
-  const { rtl } = useI18n();
+  const { rtl, t } = useI18n();
+  const wrongLabel = t("qbank.tracker.wrongLabel");
+  const flaggedLabel = t("qbank.tracker.flaggedLabel");
   const reduced = useReducedMotion() ?? false;
   const [openIds, setOpenIds] = React.useState<Set<string>>(
     () => new Set(defaultExpanded ?? []),
@@ -136,6 +159,7 @@ export function TrackerTree({ nodes, label, defaultExpanded, selectedUid, onOpen
   }, []);
 
   const toggleOpen = React.useCallback((id: string) => {
+    haptic("selection");
     setOpenIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
@@ -189,19 +213,22 @@ export function TrackerTree({ nodes, label, defaultExpanded, selectedUid, onOpen
           if (prev) moveFocus(prev.id);
           break;
         }
-        case "ArrowRight": {
-          e.preventDefault();
-          if (node && !node.isPack) {
-            if (!openIds.has(id)) toggleOpen(id);
-            else {
-              const next = visibleRows[at + 1];
-              if (next) moveFocus(next.id);
-            }
-          }
-          break;
-        }
+        case "ArrowRight":
         case "ArrowLeft": {
           e.preventDefault();
+          // Mirror horizontal navigation in RTL so the "forward" arrow
+          // always expands and the "back" arrow always collapses.
+          const isExpandKey = rtl ? e.key === "ArrowLeft" : e.key === "ArrowRight";
+          if (isExpandKey) {
+            if (node && !node.isPack) {
+              if (!openIds.has(id)) toggleOpen(id);
+              else {
+                const next = visibleRows[at + 1];
+                if (next) moveFocus(next.id);
+              }
+            }
+            break;
+          }
           if (node && !node.isPack && openIds.has(id)) {
             toggleOpen(id);
             break;
@@ -235,7 +262,7 @@ export function TrackerTree({ nodes, label, defaultExpanded, selectedUid, onOpen
         }
       }
     },
-    [visibleRows, nodeById, openIds, toggleOpen, onOpenPack],
+    [visibleRows, nodeById, openIds, toggleOpen, onOpenPack, rtl],
   );
 
   const renderNodes = (list: TrackerTreeNode[], depth: number): React.ReactNode =>
@@ -246,7 +273,7 @@ export function TrackerTree({ nodes, label, defaultExpanded, selectedUid, onOpen
       const meta = ENGINE_META[node.type] ?? ENGINE_META.quiz;
 
       const row = (
-        <motion.div
+        <div
           role="treeitem"
           aria-expanded={isBranch ? isOpen : undefined}
           aria-level={depth + 1}
@@ -257,14 +284,11 @@ export function TrackerTree({ nodes, label, defaultExpanded, selectedUid, onOpen
           onClick={() => handleRowClick(node)}
           onKeyDown={(e) => handleKey(e, node.uid)}
           onFocus={() => setActiveId(node.uid)}
-          variants={pressFeedback}
-          initial="rest"
-          whileTap="press"
           className={cn(
-            "group flex w-full cursor-pointer select-none items-center gap-1.5 rounded-md px-2 text-[13px] leading-tight outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary/40",
-            "h-7",
+            "group flex w-full cursor-pointer select-none items-center gap-1.5 rounded-md px-2 text-[13px] leading-tight outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary/40 active:bg-muted/60",
+            "min-h-9 py-1",
             isSelected
-              ? "bg-primary/10 font-medium text-foreground"
+              ? "bg-primary-soft font-medium text-foreground ring-1 ring-inset ring-primary/20"
               : "text-foreground hover:bg-muted/40",
             !isSelected && isBranch && "font-medium",
             !isSelected && !isBranch && "text-muted-foreground group-hover:text-foreground",
@@ -273,18 +297,18 @@ export function TrackerTree({ nodes, label, defaultExpanded, selectedUid, onOpen
           {isBranch ? (
             <>
               <Caret open={isOpen} rtl={rtl} />
-              <Folder className={cn("size-3.5 shrink-0", isSelected ? "text-primary" : "text-muted-foreground/70")} />
+              <Folder className={cn("size-4 shrink-0", isSelected ? "text-primary" : "text-muted-foreground/70")} aria-hidden="true" />
               <span className="min-w-0 flex-1 truncate">{node.title}</span>
-              {!isOpen && (
-                <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground/60">
-                  {node.children.length > 0 ? `+${node.children.length}` : ""}
+              {!isOpen && node.children.length > 0 && (
+                <span className="shrink-0 whitespace-nowrap rounded bg-muted/40 px-1 text-[11px] tabular-nums text-muted-foreground/70">
+                  +{node.children.length}
                 </span>
               )}
               <span className="flex shrink-0 items-center gap-1.5">
                 {mode === "sessions" ? (
                   <SessionsChip count={node.sessions ?? 0} />
                 ) : (
-                  <NeutralCountChip wrong={node.wrong} flagged={node.flagged} />
+                  <RecordCountChips wrong={node.wrong} flagged={node.flagged} wrongLabel={wrongLabel} flaggedLabel={flaggedLabel} />
                 )}
               </span>
             </>
@@ -292,7 +316,7 @@ export function TrackerTree({ nodes, label, defaultExpanded, selectedUid, onOpen
             <>
               <span className="w-3.5 shrink-0" aria-hidden="true" />
               <span
-                className="size-1.5 shrink-0 rounded-full"
+                className="size-2 shrink-0 rounded-full ring-1 ring-inset ring-black/10"
                 style={{ backgroundColor: meta.color }}
                 aria-hidden="true"
               />
@@ -301,17 +325,17 @@ export function TrackerTree({ nodes, label, defaultExpanded, selectedUid, onOpen
                 {mode === "sessions" ? (
                   <SessionsChip count={node.sessions ?? 0} />
                 ) : (
-                  <NeutralCountChip wrong={node.wrong} flagged={node.flagged} />
+                  <RecordCountChips wrong={node.wrong} flagged={node.flagged} wrongLabel={wrongLabel} flaggedLabel={flaggedLabel} />
                 )}
                 {rtl ? (
-                  <ChevronLeft className="size-3 text-muted-foreground/40 rtl-flip-x" aria-hidden="true" />
+                  <ChevronLeft className="size-3.5 text-muted-foreground/40 rtl-flip-x" aria-hidden="true" />
                 ) : (
-                  <ChevronRight className="size-3 text-muted-foreground/40 rtl-flip-x" aria-hidden="true" />
+                  <ChevronRight className="size-3.5 text-muted-foreground/40 rtl-flip-x" aria-hidden="true" />
                 )}
               </span>
             </>
           )}
-        </motion.div>
+        </div>
       );
 
       if (!isBranch) return <div key={node.uid}>{row}</div>;
@@ -335,10 +359,10 @@ export function TrackerTree({ nodes, label, defaultExpanded, selectedUid, onOpen
                 <div
                   className={cn(
                     "relative flex py-0.5",
-                    depth < 3 && "ms-[14px] border-s border-border/40",
+                    depth < 3 && "ms-[14px] border-s border-border",
                   )}
                 >
-                  <div className="flex w-full flex-col gap-px">
+                  <div className="flex w-full flex-col gap-0.5">
                     {renderNodes(node.children, depth + 1)}
                   </div>
                 </div>
@@ -350,7 +374,7 @@ export function TrackerTree({ nodes, label, defaultExpanded, selectedUid, onOpen
     });
 
   return (
-    <div role="tree" aria-label={label} aria-multiselectable="false" className="flex flex-col gap-px">
+    <div role="tree" aria-label={label} aria-multiselectable="false" className="flex flex-col gap-0.5">
       {renderNodes(nodes, 0)}
     </div>
   );
