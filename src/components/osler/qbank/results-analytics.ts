@@ -69,7 +69,9 @@ export function difficultyBreakdown(session: SessionData): DifficultyBucket[] {
   return [...byLevel.entries()].sort((a, b) => a[0] - b[0]).map(([, b]) => b);
 }
 
-/** Accuracy per topic tag — top `max` by question count (weakest first on ties). */
+/** Accuracy per topic tag — only tags with answered questions (zero-signal
+ *  rows like `0/0 · 0%` carry no information and drown the real topics),
+ *  most-answered first, weakest first on ties, capped at `max`. */
 export function topicBreakdown(session: SessionData, max = 6): AccuracyBucket[] {
   const byTag = new Map<string, AccuracyBucket>();
   session.questions.forEach((q, i) => {
@@ -82,7 +84,8 @@ export function topicBreakdown(session: SessionData, max = 6): AccuracyBucket[] 
     }
   });
   return [...byTag.values()]
-    .sort((a, b) => b.total - a.total || a.correct / (a.answered || 1) - b.correct / (b.answered || 1))
+    .filter((b) => b.answered > 0)
+    .sort((a, b) => b.answered - a.answered || a.correct / a.answered - b.correct / b.answered)
     .slice(0, max);
 }
 

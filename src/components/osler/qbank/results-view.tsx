@@ -242,11 +242,6 @@ export function ResultsView({
           subtitle={`${item.title} · ${t("qbank.home.questions", { n: total })} · ${
             session.mode === "timed" ? t("qbank.session.timedMode") : t("qbank.session.tutorMode")
           } · ${formatTime(totalTimeSec)}`}
-          actions={
-            <Button onClick={() => onReview()}>
-              <BookOpen className="size-4 me-1.5" /> {t("qbank.review.title")}
-            </Button>
-          }
         />
 
         <Stagger slow>
@@ -331,7 +326,29 @@ export function ResultsView({
             </div>
           </StaggerItem>
 
-          {(difficulty.length > 0 || topics.length > 0) && (
+          <StaggerItem variant="fadeUp">
+            <div className="osler-card--default">
+              <SectionHeading className="mb-3">{t("qbank.results.nextSteps")}</SectionHeading>
+              <div className="flex flex-col gap-2">
+                <Button size="lg" onClick={() => onReview()} className="w-full">
+                  <BookOpen className="size-4 me-1.5" /> {t("qbank.review.title")}
+                </Button>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <Button variant="outline" onClick={onRestart}>
+                    <RotateCcw className="size-4 me-1.5" /> {t("qbank.home.restart")}
+                  </Button>
+                  <Button variant="outline" onClick={() => setPdfDialogOpen(true)}>
+                    <FileText className="size-4 me-1.5" /> {t("pdf.exportResults")}
+                  </Button>
+                  <Button variant="outline" onClick={onGoHome}>
+                    <Home className="size-4 me-1.5" /> {t("qbank.home.backToQBank")}
+                  </Button>
+                </div>
+              </div>
+            </div>
+          </StaggerItem>
+
+          {(difficulty.some((b) => b.answered > 0) || topics.length > 0) && (
             <StaggerItem variant="fadeUp">
               <div className="osler-card--default">
                 <SectionHeading icon={BarChart3} className="mb-4">{t("qbank.results.performance")}</SectionHeading>
@@ -452,7 +469,7 @@ export function ResultsView({
                   {t("qbank.results.filterEmpty")}
                 </p>
               ) : (
-                <div className="space-y-2">
+                <div className="space-y-1.5">
                   {visibleQuestions.map(({ q, i }) => {
                     const ans = session.answers[i];
                     const submittedQ = session.revealed[i];
@@ -471,7 +488,7 @@ export function ResultsView({
                         transition={MOTION_TRANSITION.fast}
                         onClick={() => onReview(i)}
                         aria-label={t("qbank.results.questionAria", { n: i + 1, result: resultLabel })}
-                        className="flex w-full items-center gap-3 p-3 rounded-xl border border-border bg-card justify-between text-start hover:border-primary/40 hover:shadow-e1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 transition-colors"
+                        className="flex w-full items-center gap-3 px-3 py-2 rounded-xl border border-border bg-card justify-between text-start hover:border-primary/40 hover:shadow-e1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 transition-colors"
                       >
                         <span className="flex items-center gap-3 flex-1 min-w-0">
                           <span
@@ -518,27 +535,6 @@ export function ResultsView({
             </div>
           </StaggerItem>
 
-          <StaggerItem variant="fadeUp">
-            <div className="osler-card--default">
-              <SectionHeading className="mb-3">{t("qbank.results.nextSteps")}</SectionHeading>
-              <div className="flex flex-col gap-2">
-                <Button size="lg" onClick={() => onReview()} className="w-full">
-                  <BookOpen className="size-4 me-1.5" /> {t("qbank.review.title")}
-                </Button>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  <Button variant="outline" onClick={onRestart}>
-                    <RotateCcw className="size-4 me-1.5" /> {t("qbank.home.restart")}
-                  </Button>
-                  <Button variant="outline" onClick={() => setPdfDialogOpen(true)}>
-                    <FileText className="size-4 me-1.5" /> {t("pdf.exportResults")}
-                  </Button>
-                  <Button variant="outline" onClick={onGoHome}>
-                    <Home className="size-4 me-1.5" /> {t("qbank.home.backToQBank")}
-                  </Button>
-                </div>
-              </div>
-            </div>
-          </StaggerItem>
         </Stagger>
       </div>
 

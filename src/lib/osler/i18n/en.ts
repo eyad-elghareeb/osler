@@ -1882,6 +1882,7 @@ export const en = {
     "qbank.results.filterFlagged": "Flagged",
     "qbank.results.filterEmpty": "No questions here.",
     "qbank.results.nextSteps": "Next steps",
+    "qbank.results.backToResults": "Back to results",
     "qbank.results.questionAria": "Question {n}: {result}",
     "qbank.home.progress": "Progress",
     "qbank.home.done": "Done",

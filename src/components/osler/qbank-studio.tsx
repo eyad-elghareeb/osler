@@ -1035,6 +1035,15 @@ export function QBankStudio({
   // session; otherwise just exits immediately. Review sessions skip confirmation.
   const requestExit = () => {
     if (mode === "review" || (mode === "quiz" && session?.isReview)) {
+      if (session?.completedAt) {
+        // Reviewing a finished session (entered from the results screen):
+        // the exit path leads back to results, not home — the tapped
+        // review index is preserved in session.current for re-entry.
+        haptic("selection");
+        setSession((s) => (s ? { ...s, isReview: false } : s));
+        setMode("results");
+        return;
+      }
       exitToHome();
     } else if (mode === "quiz" && session) {
       setExitConfirmOpen(true);

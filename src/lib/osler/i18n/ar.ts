@@ -1878,6 +1878,7 @@ export const ar = {
     "qbank.results.filterFlagged": "مميزة",
     "qbank.results.filterEmpty": "لا توجد أسئلة هنا.",
     "qbank.results.nextSteps": "الخطوات التالية",
+    "qbank.results.backToResults": "عودة إلى النتائج",
     "qbank.results.questionAria": "السؤال {n}: {result}",
     "qbank.home.progress": "التقدّم",
     "qbank.home.done": "تم",
