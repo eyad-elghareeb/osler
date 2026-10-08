@@ -13,7 +13,6 @@ import {
   ChevronRight,
   Pin,
   PinOff,
-  Focus,
   Code2,
   Columns2,
   GitMerge,
@@ -69,6 +68,9 @@ import { useAdminSettings } from "@/components/osler/admin/admin-settings-contex
 import type { AdminRecentItem } from "@/components/osler/admin/admin-settings-context";
 import { useAdminIdentity } from "@/components/osler/admin/admin-context";
 import { haptic } from "@/lib/osler/native";
+import { motion } from "framer-motion";
+import { MOTION_TRANSITION } from "@/lib/osler/motion";
+import { useHideOnScroll } from "@/hooks/use-hide-on-scroll";
 import { useShortcutBindings } from "@/hooks/use-shortcuts";
 import { matchSingleChordBinding } from "@/components/osler/qbank/shared";
 import { cn } from "@/lib/utils";
@@ -357,13 +359,13 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
     }
   }
 
-  // Focus mode — hides the breadcrumb chrome for a clean authoring surface.
-  // Toggled with `\` (outside text inputs) or the top-bar button.
-  const [focusMode, setFocusMode] = React.useState(false);
-  function toggleFocusMode() {
-    haptic("selection");
-    setFocusMode((v) => !v);
-  }
+  // Scroll-away breadcrumb — the secondary chrome hides on scroll-down and
+  // returns on scroll-up (same shared controller as the mobile top bar, so
+  // all chrome moves together). This replaces the old focus-mode toggle:
+  // reading room is reclaimed by scrolling, not by a mode switch.
+  // reservePx is the breadcrumb row's layout height; collapse is skipped
+  // when the pack would become unscrollable without it.
+  const chromeHidden = useHideOnScroll(isRawMode ? (rawR2Key ?? "raw") : (id ?? "editor"), { reservePx: 34 });
 
   // ── Large-file handling ──────────────────────────────────────────────
   // Three rules keep 400KB+ documents responsive:
@@ -973,19 +975,10 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
     }
   }
 
-  // ── Ctrl/Cmd+S (registry action admin.save) + `\` focus mode ──
+  // ── Ctrl/Cmd+S (registry action admin.save) ──
   const shortcutBindings = useShortcutBindings();
   React.useEffect(() => {
     function handler(e: KeyboardEvent) {
-      if (e.key === "\\" && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        const el = e.target as HTMLElement | null;
-        const typing = !!el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable);
-        if (!typing) {
-          e.preventDefault();
-          setFocusMode((v) => !v);
-          return;
-        }
-      }
       if (matchSingleChordBinding(e, shortcutBindings, "admin") !== "admin.save") return;
       e.preventDefault();
       if (!saving && canEdit) void saveDraft();
@@ -1451,18 +1444,6 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
           >
             <Info className="size-3.5" />
           </Button>
-          {/* Focus mode — hides the breadcrumb chrome for a clean authoring surface (desktop; phones use More) */}
-          <Button
-            variant="ghost"
-            size="iconXs"
-            aria-label={t("admin.content.editor.focusMode")}
-            title={t("admin.content.editor.focusMode")}
-            aria-pressed={focusMode}
-            onClick={toggleFocusMode}
-            className={cn("hidden sm:inline-flex", focusMode && "text-primary")}
-          >
-            <Focus className="size-3.5" />
-          </Button>
           {/* Raw mode: Save stays visible; Validate + Promote join the
               mobile More menu on phones. No submit/publish/delete (those
               require a backing content_object). */}
@@ -1470,9 +1451,8 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
             <>
               {/* No body to validate in artifact mode — only the sidecar. */}
               {showValidate && (
-              <Button variant="outline" size="xs" onClick={runValidation} disabled={validating} title={t("admin.content.editor.validate")} className="hidden sm:inline-flex">
-                {validating ? <Loader2 className="size-3 me-1 animate-spin" /> : <ShieldCheck className="size-3 me-1" />}
-                {t("admin.content.editor.validate")}
+              <Button variant="outline" size="xs" onClick={runValidation} disabled={validating} title={t("admin.content.editor.validate")} aria-label={t("admin.content.editor.validate")} className="hidden sm:inline-flex">
+                {validating ? <Loader2 className="size-3 animate-spin" /> : <ShieldCheck className="size-3" />}
               </Button>
               )}
               {canEdit && <Button variant="outline" size="xs" onClick={saveDraft} disabled={saving || !dirty}>
@@ -1480,9 +1460,8 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
                 <span className="hidden sm:inline">{t("admin.content.saveDraft")}</span>
               </Button>}
               {showPromote && (
-                <Button size="xs" onClick={promoteToManaged} disabled={adopting} title={t("admin.content.editor.promote")} className="hidden sm:inline-flex">
-                  {adopting ? <Loader2 className="size-3 me-1 animate-spin" /> : <PackagePlus className="size-3 me-1" />}
-                  {t("admin.content.editor.promote")}
+                <Button size="xs" onClick={promoteToManaged} disabled={adopting} title={t("admin.content.editor.promote")} aria-label={t("admin.content.editor.promote")} className="hidden sm:inline-flex">
+                  {adopting ? <Loader2 className="size-3 animate-spin" /> : <PackagePlus className="size-3" />}
                 </Button>
               )}
             </>
@@ -1493,24 +1472,21 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
             <>
               {/* No body to validate in artifact mode — only the sidecar. */}
               {showValidate && (
-              <Button variant="outline" size="xs" onClick={runValidation} disabled={validating} title={t("admin.content.editor.validate")} className="hidden sm:inline-flex">
-                {validating ? <Loader2 className="size-3 me-1 animate-spin" /> : <ShieldCheck className="size-3 me-1" />}
-                {t("admin.content.editor.validate")}
+              <Button variant="outline" size="xs" onClick={runValidation} disabled={validating} title={t("admin.content.editor.validate")} aria-label={t("admin.content.editor.validate")} className="hidden sm:inline-flex">
+                {validating ? <Loader2 className="size-3 animate-spin" /> : <ShieldCheck className="size-3" />}
               </Button>
               )}
               {/* Duplicate review — intra-pack merge + library scan */}
               {showDupes && (
-              <Button variant="outline" size="xs" onClick={openDupeDialog} title={t("admin.content.editor.dupCheckLibrary")} className="hidden sm:inline-flex">
-                <ScanSearch className="size-3 me-1" />
-                {t("admin.content.editor.duplicates")}
+              <Button variant="outline" size="xs" onClick={openDupeDialog} title={t("admin.content.editor.duplicates")} aria-label={t("admin.content.editor.duplicates")} className="hidden sm:inline-flex">
+                <ScanSearch className="size-3" />
               </Button>
               )}
               {/* Convert quiz/bank/written in place — same dialog as the
                   studio list, fed with the live editor body. */}
               {showConvert && (
-              <Button variant="outline" size="xs" onClick={() => { haptic("selection"); setConvertOpen(true); }} title={t("admin.content.editor.convert")} className="hidden sm:inline-flex">
-                <Repeat2 className="size-3 me-1" />
-                {t("admin.content.editor.convert")}
+              <Button variant="outline" size="xs" onClick={() => { haptic("selection"); setConvertOpen(true); }} title={t("admin.content.editor.convert")} aria-label={t("admin.content.editor.convert")} className="hidden sm:inline-flex">
+                <Repeat2 className="size-3" />
               </Button>
               )}
               {canEdit && <Button variant="outline" size="xs" onClick={saveDraft} disabled={saving} title={t("admin.content.saveDraft")}>
@@ -1582,7 +1558,7 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
                     {t("admin.content.editor.promote")}
                   </DropdownMenuItem>
                 )}
-                {/* View shortcuts — the desktop pin/metadata/focus icons,
+                {/* View shortcuts — the desktop pin/metadata icons,
                     one level deeper on phones (common path first). */}
                 {mobileMenuCount > 0 && <DropdownMenuSeparator />}
                 {recentKey && (
@@ -1594,10 +1570,6 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
                 <DropdownMenuItem onSelect={() => { haptic("selection"); setMetaOpen(true); }}>
                   <Info className="size-3.5" />
                   {t("admin.content.editor.metadata")}
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => toggleFocusMode()}>
-                  <Focus className="size-3.5" />
-                  {t("admin.content.editor.focusMode")}
                 </DropdownMenuItem>
                 {showDelete && (
                   <>
@@ -1630,11 +1602,34 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
 
       {/* Breadcrumb: Studio › path › title › focused question. Only the
           Studio root (back to the hub) and the focused question (scrolls
-          to its row) are clickable; the path is location context. */}
-      {!focusMode && (
+          to its row) are clickable; the path is location context. The row
+          is scroll-away chrome (same shared controller as the mobile
+          topbar): it hides on scroll-down and returns on scroll-up, so
+          reading room is reclaimed by scrolling, not by a mode switch. */}
+      <motion.div
+        // Remount per file so the bar is always freshly expanded on arrival
+        // (same reason as the mobile topbar's per-view key).
+        key={isRawMode ? (rawR2Key ?? "raw") : (id ?? "editor")}
+        initial={false}
+        animate={{
+          height: chromeHidden ? 0 : "auto",
+          opacity: chromeHidden ? 0 : 1,
+        }}
+        transition={MOTION_TRANSITION.collapseBar}
+        className={cn(
+          "shrink-0 overflow-hidden border-b border-border bg-muted/20",
+          // In-flow sibling above the scroller — nothing renders behind it,
+          // so a backdrop blur would cost GPU time for no visual effect.
+          // contain scopes the per-frame layout invalidation of the height
+          // tween to this subtree; pointer-events-none keeps the collapsed
+          // (invisible) content out of hit-testing.
+          "[contain:layout_paint]",
+          chromeHidden && "pointer-events-none",
+        )}
+      >
       <nav
         aria-label={t("admin.content.editor.breadcrumb")}
-        className="flex shrink-0 items-center gap-1 overflow-x-auto whitespace-nowrap border-b border-border bg-muted/20 px-3 sm:px-4 py-1.5 text-xs text-muted-foreground"
+        className="flex items-center gap-1 overflow-x-auto whitespace-nowrap px-3 sm:px-4 py-1.5 text-xs text-muted-foreground"
       >
         <button
           type="button"
@@ -1721,7 +1716,7 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
           </span>
         )}
       </nav>
-      )}
+      </motion.div>
 
       {/* Raw-mode banner */}
       {isRawMode && (
@@ -1884,7 +1879,11 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
           {mode === "form" ? (
             <div data-editor-scroll className={cn(
               "flex-1",
-              isLibrary ? "min-h-0 p-3 sm:p-4 flex flex-col overflow-hidden" : "overflow-y-auto osler-scroll-y p-3 sm:p-4"
+              // `osler-page` registers this scroller with the shared
+              // hide-on-scroll controller (admin-shell reserves no tab-bar
+              // space, so no dead padding) and brings its thin scrollbar,
+              // overscroll containment, and scroll-anchoring opt-out.
+              isLibrary ? "min-h-0 p-3 sm:p-4 flex flex-col overflow-hidden" : "osler-page osler-scroll-y p-3 sm:p-4"
             )}>
               {binaryArtifact ? (
                 <ArtifactEditor
