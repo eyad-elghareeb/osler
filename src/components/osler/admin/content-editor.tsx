@@ -1200,7 +1200,7 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
       const pubKey = obj?.published_r2_key ?? null;
       await adminApi.deleteContent(id);
       if (pubKey) autoRebuildForCategory(pubKey);
-      router.push("/admin/content");
+      goBackToStudio();
     } catch (err) {          toast({ title: t("admin.toast.deleteFailed"), description: errText(err), variant: "destructive" });
     }
   }
@@ -1334,6 +1334,24 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
     }
   })();
 
+  // ── Back to the studio ─────────────────────────────────────────────
+  // Returns to the folder the admin was in (persisted by the studio on every
+  // navigation), so editing several files in one folder is back-and-forth
+  // instead of drill-down each time. The key literal mirrors
+  // STUDIO_LAST_FOLDER_KEY in content-studio.tsx — kept inline (not imported)
+  // so the editor chunk never pulls in the whole studio.
+  function goBackToStudio() {
+    haptic("selection");
+    try {
+      const last = localStorage.getItem("osler-studio-last-folder") ?? "";
+      if (/^(qbank|flashcard|osce|library|videos)(\/[^?]*)?$/.test(last)) {
+        router.push(`/admin/content?folder=${encodeURIComponent(last)}`);
+        return;
+      }
+    } catch {}
+    router.push("/admin/content");
+  }
+
   return (
     <div ref={editorRootRef} className="relative flex h-full flex-col">
       {/* Top bar */}
@@ -1345,10 +1363,7 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
             setUnsavedBackOpen(true);
             return;
           }
-          // Deep-linked edits (?id= from a ticket or search) may have no admin
-          // history to go back to — fall back to the studio.
-          if (typeof window !== "undefined" && window.history.length > 1) router.back();
-          else router.push("/admin/content");
+          goBackToStudio();
         }}>
           <ArrowLeft className="size-3.5 rtl-flip-x" />
         </Button>
@@ -1513,7 +1528,7 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
       >
         <button
           type="button"
-          onClick={() => { haptic("selection"); router.push("/admin/content"); }}
+          onClick={() => goBackToStudio()}
           className="shrink-0 rounded px-1 py-0.5 font-medium hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
         >
           {t("admin.nav.content")}
@@ -2058,7 +2073,7 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
                 // Mark as not-dirty so the beforeunload guard doesn't
                 // re-prompt on the way out.
                 setDirty(false);
-                router.back();
+                goBackToStudio();
               }}
               className={buttonVariants({ variant: "destructive" })}
             >

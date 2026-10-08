@@ -115,9 +115,22 @@ async function pool<T>(items: T[], size: number, fn: (item: T) => Promise<void>)
 
 export interface ContentStudioProps {
   capabilities: AdminCapabilities;
+  /** Folder to open first (`?folder=` from an editor back-navigation).
+   *  Falls back to the last-visited folder, then the root. */
+  initialFolder?: string;
 }
 
-export function ContentStudio({ capabilities }: ContentStudioProps) {
+/** localStorage key for the last-visited studio folder, so an editor's back
+ *  button can return exactly where the admin was. */
+export const STUDIO_LAST_FOLDER_KEY = "osler-studio-last-folder";
+
+/** True for folder paths the studio can actually open. */
+function isValidStudioFolder(path: string): boolean {
+  if (!path) return true;
+  return /^(qbank|flashcard|osce|library|videos)(\/[^?]*)?$/.test(path);
+}
+
+export function ContentStudio({ capabilities, initialFolder }: ContentStudioProps) {
   const { t } = useI18n();
   const { toast } = useToast();
   const router = useRouter();
@@ -178,10 +191,27 @@ export function ContentStudio({ capabilities }: ContentStudioProps) {
   const [bulkDanger, setBulkDanger] = React.useState<BulkDanger | null>(null);
 
   // ── Navigation state ──────────────────────────────────────────────────
-  const [activeFolder, setActiveFolder] = React.useState<string>("");
+  // Opens where the admin last was: explicit `?folder=` first (editor back
+  // navigation), then the last-visited folder, then the root — so editing
+  // several files in one folder is back-and-forth, not drill-down each time.
+  const [activeFolder, setActiveFolder] = React.useState<string>(() => {
+    if (initialFolder && isValidStudioFolder(initialFolder)) return initialFolder;
+    if (typeof window === "undefined") return "";
+    try {
+      const last = localStorage.getItem(STUDIO_LAST_FOLDER_KEY) ?? "";
+      return isValidStudioFolder(last) ? last : "";
+    } catch {
+      return "";
+    }
+  });
+  React.useEffect(() => {
+    try {
+      localStorage.setItem(STUDIO_LAST_FOLDER_KEY, activeFolder);
+    } catch {}
+  }, [activeFolder]);
   const [verifyOpen, setVerifyOpen] = React.useState(false);
   const [copyOpen, setCopyOpen] = React.useState(false);
-  const [history, setHistory] = React.useState<string[]>([""]);
+  const [history, setHistory] = React.useState<string[]>(() => [activeFolder]);
   const [historyIdx, setHistoryIdx] = React.useState(0);
 
   // ── UI state ──────────────────────────────────────────────────────────

@@ -48,6 +48,7 @@ function AdminContentView() {
   const params = useSearchParams();
   const id = params.get("id");
   const focusId = params.get("focus") ?? params.get("qid");
+  const folder = params.get("folder") ?? undefined;
 
   if (id) {
     return (
@@ -58,10 +59,11 @@ function AdminContentView() {
   }
 
   // The studio has its own header + three-column layout — bypass the
-  // AdminPageFrame so it can use the full window area.
+  // AdminPageFrame so it can use the full window area. `?folder=` restores
+  // the folder an editor back-navigation came from.
   return (
     <div className="h-full min-h-0">
-      <ContentStudio capabilities={identity.capabilities} />
+      <ContentStudio capabilities={identity.capabilities} initialFolder={folder} />
     </div>
   );
 }
