@@ -2563,6 +2563,8 @@ export const ar = {
     "admin.content.editor.breadcrumb": "مسار التنقل",
     "admin.content.editor.focusMode": "وضع التركيز",
     "admin.content.editor.duplicates": "التكرارات",
+    "admin.content.editor.twoColumns": "تخطيط عمودين",
+    "admin.content.editor.oneColumn": "تخطيط عمود واحد",
     "admin.content.editor.dupCheckLibrary": "فحص الأسئلة المكررة عبر المكتبة",
     "admin.content.editor.dupWarning": "{n} زوج(أزواج) من الأسئلة المتشابهة في هذه الحزمة",
     "admin.content.editor.dupNoQuestions": "لا توجد أسئلة في هذه الحزمة للمقارنة",

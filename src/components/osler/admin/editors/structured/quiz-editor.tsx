@@ -23,7 +23,7 @@ import { EmqsEditor } from "./emq-editor";
  * content_object's R2 folder via the adminApi.uploadFile helper.
  */
 
-export function QuizEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, hideChapters, hideEmqs, focusId }: StructuredEditorProps & { hideEmqs?: boolean }) {
+export function QuizEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, hideChapters, hideEmqs, focusId, twoColumn = true }: StructuredEditorProps & { hideEmqs?: boolean }) {
   const { t } = useI18n();
   const dndScope = React.useId();
   const questions: any[] = Array.isArray(value?.questions) ? value.questions : [];
@@ -50,7 +50,7 @@ export function QuizEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, hid
   if (Array.isArray(value?.passages)) {
     return (
       <div className="space-y-4">
-        <PassagesEditor value={value} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} />
+        <PassagesEditor value={value} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} twoColumn={twoColumn} />
         {!hideEmqs && <EmqsEditor value={value} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} />}
       </div>
     );
@@ -92,7 +92,7 @@ export function QuizEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, hid
         {questions.length === 0 ? (
           <p className="text-sm text-muted-foreground text-center py-6">{t("admin.structured.noQuestions")}</p>
         ) : (
-          <div className="grid grid-cols-1 gap-2 2xl:grid-cols-2 items-start">
+          <div className={cn("grid grid-cols-1 gap-2 items-start", twoColumn && "2xl:grid-cols-2")}>
           {questions.map((q, i) => (
             <div
               key={rowKey(q)}

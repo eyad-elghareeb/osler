@@ -15,6 +15,7 @@ import {
   PinOff,
   Focus,
   Code2,
+  Columns2,
   Info,
   FormInput,
   CheckCircle2,
@@ -1478,7 +1479,7 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
             </button>
           </>
         )}
-        {/* Mode switcher + validity — moved off their own strip into this row */}
+        {/* Mode switcher + column toggle + validity — moved off their own strip into this row */}
         {!isLibrary && (
           <span className="ms-auto flex shrink-0 items-center gap-2 ps-2">
             <SegmentedControl
@@ -1498,6 +1499,22 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
                 { value: "code", label: t("admin.content.editor.code"), icon: Code2 },
               ]}
             />
+            {mode === "form" && (
+              <Button
+                variant="ghost"
+                size="iconXs"
+                aria-label={t(settings.twoColumnEditor ? "admin.content.editor.oneColumn" : "admin.content.editor.twoColumns")}
+                title={t(settings.twoColumnEditor ? "admin.content.editor.oneColumn" : "admin.content.editor.twoColumns")}
+                aria-pressed={settings.twoColumnEditor}
+                onClick={() => {
+                  haptic("selection");
+                  updateSettings("twoColumnEditor", !settings.twoColumnEditor);
+                }}
+                className={settings.twoColumnEditor ? "text-primary" : undefined}
+              >
+                <Columns2 className="size-3.5" />
+              </Button>
+            )}
             {parseState.parsing ? (
               <span className="flex items-center gap-1">
                 <Loader2 className="size-3.5 animate-spin" />
@@ -1732,6 +1749,7 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
                   r2KeyBase={isRawMode ? undefined : obj?.r2_key_base}
                   rawR2Key={isRawMode ? rawR2Key : undefined}
                   focusId={focusId}
+                  twoColumn={settings.twoColumnEditor}
                 />
               )}
             </div>
@@ -1994,6 +2012,7 @@ function FormEditorSwitch({
   r2KeyBase,
   rawR2Key,
   focusId,
+  twoColumn = true,
 }: {
   contentType: ContentType;
   parsed: any;
@@ -2002,6 +2021,7 @@ function FormEditorSwitch({
   r2KeyBase?: string;
   rawR2Key?: string;
   focusId?: string | null;
+  twoColumn?: boolean;
 }) {
   const { t } = useI18n();
   // Mixed packs (MCQ questions/passages + written prompts) get the dedicated
@@ -2013,7 +2033,7 @@ function FormEditorSwitch({
     (Array.isArray(parsed?.emqs) && parsed.emqs.length > 0);
   const hasWritten = Array.isArray(parsed?.prompts) && parsed.prompts.length > 0;
   if (hasMcq && hasWritten) {
-    return <MixedEditor value={parsed} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} />;
+    return <MixedEditor value={parsed} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} twoColumn={twoColumn} />;
   }
   if (Array.isArray(parsed?.stations)) {
     return <OsceEditor value={parsed} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} />;
@@ -2027,26 +2047,26 @@ function FormEditorSwitch({
   if (Array.isArray(parsed?.passages)) {
     // Distinguish bank vs quiz-by-passages: bank passages have `content`,
     // quiz passages have `stem`. We pass to BankEditor which handles both.
-    return <BankEditor value={parsed} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} />;
+    return <BankEditor value={parsed} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} twoColumn={twoColumn} />;
   }
   if (Array.isArray(parsed?.prompts)) {
-    return <WrittenEditor value={parsed} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} />;
+    return <WrittenEditor value={parsed} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} twoColumn={twoColumn} />;
   }
   if (Array.isArray(parsed?.questions)) {
     // Bank files may have a flat questions[] array without passages.
     // If the content type is explicitly "bank", use BankEditor;
     // otherwise use QuizEditor for regular quiz packs.
     if (contentType === "bank") {
-      return <BankEditor value={parsed} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} />;
+      return <BankEditor value={parsed} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} twoColumn={twoColumn} />;
     }
-    return <QuizEditor value={parsed} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} />;
+    return <QuizEditor value={parsed} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} twoColumn={twoColumn} />;
   }
   if (Array.isArray(parsed?.emqs)) {
     // EMQ-only pack (no flat questions): same bank/quiz split as above.
     if (contentType === "bank") {
-      return <BankEditor value={parsed} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} />;
+      return <BankEditor value={parsed} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} twoColumn={twoColumn} />;
     }
-    return <QuizEditor value={parsed} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} />;
+    return <QuizEditor value={parsed} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} twoColumn={twoColumn} />;
   }
   return (
     <div className="flex flex-col items-center justify-center h-full text-center p-6">

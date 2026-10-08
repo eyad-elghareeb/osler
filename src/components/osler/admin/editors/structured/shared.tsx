@@ -91,6 +91,9 @@ export interface StructuredEditorProps {
   /** Question/prompt id to expand, scroll to and highlight on mount.
    *  Set from `?focus=<qid>` deep links (e.g. support-ticket shortcuts). */
   focusId?: string | null;
+  /** Two-column card grid on very wide screens. When false the list renders
+   *  a single column. Defaults to true (current behaviour) when omitted. */
+  twoColumn?: boolean;
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────

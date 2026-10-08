@@ -47,6 +47,8 @@ export interface AdminSettings {
   recentItems: AdminRecentItem[];
   /** User-pinned editor items for one-click reopen. */
   pinnedItems: AdminRecentItem[];
+  /** Two-column question grid on very wide screens (structured editors). */
+  twoColumnEditor: boolean;
 }
 
 const DEFAULT_SETTINGS: AdminSettings = {
@@ -58,6 +60,7 @@ const DEFAULT_SETTINGS: AdminSettings = {
   sidebarCollapsed: false,
   recentItems: [],
   pinnedItems: [],
+  twoColumnEditor: true,
 };
 
 const STORAGE_KEY = "osler-admin-settings-v1";

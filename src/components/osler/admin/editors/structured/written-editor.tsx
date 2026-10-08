@@ -22,7 +22,7 @@ import { freshId } from "@/components/osler/admin/editors/item-clipboard";
  * content_object's R2 folder via the adminApi.uploadFile helper.
  */
 
-export function WrittenEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, hideChapters, focusId }: StructuredEditorProps) {
+export function WrittenEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, hideChapters, focusId, twoColumn = true }: StructuredEditorProps) {
   const { t } = useI18n();
   const dndScope = React.useId();
   const prompts: any[] = Array.isArray(value?.prompts) ? value.prompts : [];
@@ -79,7 +79,7 @@ export function WrittenEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, 
         {prompts.length === 0 ? (
           <p className="text-sm text-muted-foreground text-center py-6">{t("admin.structured.noPrompts")}</p>
         ) : (
-          <div className="grid grid-cols-1 gap-2 2xl:grid-cols-2 items-start">
+          <div className={twoColumn ? "grid grid-cols-1 gap-2 2xl:grid-cols-2 items-start" : "grid grid-cols-1 gap-2 items-start"}>
           {prompts.map((p, i) => (
             <div
               key={rowKey(p)}

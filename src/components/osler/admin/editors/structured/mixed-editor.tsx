@@ -18,9 +18,9 @@ import { EmqsEditor } from "./emq-editor";
  * value it receives, so each onChange is merged back key-by-key and no
  * section can clobber the others.
  */
-export function MixedEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, focusId }: StructuredEditorProps) {
+export function MixedEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, focusId, twoColumn = true }: StructuredEditorProps) {
   const { t } = useI18n();
-  const passthrough = { readOnly, r2KeyBase, rawR2Key, hideChapters: true as const, hideEmqs: true as const, focusId };
+  const passthrough = { readOnly, r2KeyBase, rawR2Key, hideChapters: true as const, hideEmqs: true as const, focusId, twoColumn };
 
   return (
     <div className="space-y-4">

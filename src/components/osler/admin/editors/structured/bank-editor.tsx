@@ -21,7 +21,7 @@ import { EmqsEditor } from "./emq-editor";
  * content_object's R2 folder via the adminApi.uploadFile helper.
  */
 
-export function PassagesEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, focusId }: StructuredEditorProps) {
+export function PassagesEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, focusId, twoColumn = true }: StructuredEditorProps) {
   const { t } = useI18n();
   const dndScope = React.useId();
   const passages: any[] = Array.isArray(value?.passages) ? value.passages : [];
@@ -131,6 +131,7 @@ export function PassagesEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key,
               r2KeyBase={r2KeyBase}
               rawR2Key={rawR2Key}
               focusId={focusId}
+              twoColumn={twoColumn}
             />
           </Field>
         </ItemRow>
@@ -143,11 +144,11 @@ export function PassagesEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key,
 
 // ── Flashcard editor (basic + cloze + subdecks) ────────────────────────────
 
-export function BankEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, hideChapters, focusId }: StructuredEditorProps) {
+export function BankEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, hideChapters, focusId, twoColumn = true }: StructuredEditorProps) {
   const { t } = useI18n();
   const hasPassages = Array.isArray(value?.passages) && value.passages.length > 0;
   const hasFlatQuestions = Array.isArray(value?.questions) && value.questions.length > 0;
-  const passthrough = { readOnly, r2KeyBase, rawR2Key, focusId };
+  const passthrough = { readOnly, r2KeyBase, rawR2Key, focusId, twoColumn };
 
   // Chapters stay visible in every shape — the section edits value.chapters
   // directly and preserves all other keys.
@@ -198,7 +199,7 @@ export function BankEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, hid
 }
 
 // ── Flat questions editor for bank files without passages ─────────────────
-export function BankFlatQuestionsEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, focusId }: StructuredEditorProps) {
+export function BankFlatQuestionsEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, focusId, twoColumn = true }: StructuredEditorProps) {
   const { t } = useI18n();
   const dndScope = React.useId();
   const questions: any[] = Array.isArray(value?.questions) ? value.questions : [];
@@ -255,7 +256,7 @@ export function BankFlatQuestionsEditor({ value, onChange, readOnly, r2KeyBase, 
         {questions.length === 0 ? (
           <p className="text-sm text-muted-foreground text-center py-6">{t("admin.structured.noQuestions")}</p>
         ) : (
-          <div className="grid grid-cols-1 gap-2 2xl:grid-cols-2 items-start">
+          <div className={twoColumn ? "grid grid-cols-1 gap-2 2xl:grid-cols-2 items-start" : "grid grid-cols-1 gap-2 items-start"}>
           {questions.map((q, i) => (
             <div
               key={rowKey(q)}

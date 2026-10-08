@@ -2567,6 +2567,8 @@ export const en = {
     "admin.content.editor.breadcrumb": "Breadcrumb",
     "admin.content.editor.focusMode": "Focus mode",
     "admin.content.editor.duplicates": "Duplicates",
+    "admin.content.editor.twoColumns": "Two-column layout",
+    "admin.content.editor.oneColumn": "Single-column layout",
     "admin.content.editor.dupCheckLibrary": "Check for duplicate questions across the library",
     "admin.content.editor.dupWarning": "{n} duplicate-like question pair(s) in this pack",
     "admin.content.editor.dupNoQuestions": "No questions in this pack to compare",
