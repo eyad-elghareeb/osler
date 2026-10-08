@@ -193,3 +193,183 @@ export function findLibraryMatches(
   matches.sort((x, y) => y.score - x.score);
   return matches.slice(0, limit);
 }
+
+// ── Intra-pack merging ───────────────────────────────────────────────────
+// Merging folds item B into item A (A keeps its id and position; B is
+// removed). Tags union, longer text wins per field, and whichever side has
+// the fuller option list keeps its answer key with it — so no merge can
+// silently re-key a question.
+
+/** Union of two string arrays, preserving first-seen order. */
+export function unionStrings(a: unknown, b: unknown): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const v of [...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])]) {
+    const s = String(v ?? "").trim();
+    if (!s || seen.has(s)) continue;
+    seen.add(s);
+    out.push(s);
+  }
+  return out;
+}
+
+/** Longer of two text values (trimmed comparison, winner returned raw). */
+function longerText(a: unknown, b: unknown): unknown {
+  const sa = typeof a === "string" ? a : "";
+  const sb = typeof b === "string" ? b : "";
+  if (!sa.trim()) return b;
+  if (!sb.trim()) return a;
+  return sb.trim().length > sa.trim().length ? b : a;
+}
+
+/** Non-empty-count of an option list (string or { text } entries). */
+function optionWeight(list: unknown): number {
+  if (!Array.isArray(list)) return -1;
+  let n = 0;
+  for (const o of list) {
+    const t = typeof o === "string" ? o : (o as any)?.text ?? "";
+    if (String(t ?? "").trim()) n++;
+  }
+  return n + list.length / 100;
+}
+
+/** Union of two image-ref fields (string | object | array of either). */
+function unionImages(a: unknown, b: unknown): unknown {
+  const norm = (v: unknown): unknown[] => {
+    if (v == null) return [];
+    return Array.isArray(v) ? v : [v];
+  };
+  const merged: unknown[] = [];
+  const seen = new Set<string>();
+  for (const v of [...norm(a), ...norm(b)]) {
+    const key = typeof v === "string" ? v : JSON.stringify(v);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(v);
+  }
+  if (merged.length === 0) return undefined;
+  return merged;
+}
+
+/** Fold `drop` into `keep`: tags union, longest text wins, fuller option
+ *  list wins with its own answer key. Never mutates its inputs. */
+export function mergeDuplicateItems(keep: any, drop: any): any {
+  if (!keep || typeof keep !== "object") return drop;
+  if (!drop || typeof drop !== "object") return keep;
+  const next: any = { ...keep };
+  for (const f of ["question", "stem", "prompt", "content", "modelAnswer", "sampleAnswer", "explanation", "label"]) {
+    if (f in keep || f in drop) next[f] = longerText(keep[f], drop[f]);
+  }
+  // Options travel with their answer key: take whichever side is fuller.
+  const kOpts = Array.isArray(keep.options) ? keep.options : Array.isArray(keep.choices) ? keep.choices : null;
+  const dOpts = Array.isArray(drop.options) ? drop.options : Array.isArray(drop.choices) ? drop.choices : null;
+  if (kOpts || dOpts) {
+    const useDrop = optionWeight(dOpts) > optionWeight(kOpts);
+    const src = useDrop ? drop : keep;
+    if (Array.isArray(keep.options) || Array.isArray(drop.options)) next.options = src.options ?? src.choices ?? keep.options;
+    else next.choices = src.choices ?? src.options ?? keep.choices;
+    next.correct = typeof src.correct === "number" ? src.correct : keep.correct;
+  }
+  const tags = unionStrings(keep.tags, drop.tags);
+  if (tags.length > 0) next.tags = tags;
+  else delete next.tags;
+  // Written-prompt rubric: union by serialized value (string or object rows).
+  if (Array.isArray(keep.rubric) || Array.isArray(drop.rubric)) {
+    const seen = new Set<string>();
+    const rubric: unknown[] = [];
+    for (const r of [...(keep.rubric ?? []), ...(drop.rubric ?? [])]) {
+      const key = typeof r === "string" ? r : JSON.stringify(r);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      rubric.push(r);
+    }
+    if (rubric.length > 0) next.rubric = rubric;
+  }
+  for (const f of ["images", "explanationImages", "choiceImages"]) {
+    const merged = unionImages(keep[f], drop[f]);
+    if (merged !== undefined) next[f] = merged;
+    else delete next[f];
+  }
+  for (const f of ["difficulty", "wordLimit", "chapter", "chapterId", "time"]) {
+    if (next[f] == null && drop[f] != null) next[f] = drop[f];
+  }
+  // Passage children / nested questions: keep both sides' unique ids.
+  for (const f of ["questions", "children"]) {
+    const ka = Array.isArray(keep[f]) ? keep[f] : null;
+    const db = Array.isArray(drop[f]) ? drop[f] : null;
+    if (ka || db) {
+      const seen = new Set<string>();
+      const out: unknown[] = [];
+      for (const it of [...(ka ?? []), ...(db ?? [])]) {
+        const key = (it as any)?.id != null ? String((it as any).id) : JSON.stringify(it);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        out.push(it);
+      }
+      next[f] = out;
+    }
+  }
+  // A longer correct-side option list already carried its key above; when
+  // neither side had options there is nothing to re-key.
+  return next;
+}
+
+export interface LocatedItem {
+  item: any;
+  holder: any[];
+  index: number;
+}
+
+/** Find a question/prompt/stem by id across every pack shape. Searches
+ *  flat questions, passage sub-questions, prompts (+ children), EMQ stems. */
+export function locateItem(parsed: any, id: string): LocatedItem | null {
+  if (!parsed || typeof parsed !== "object") return null;
+  const scan = (holder: unknown): LocatedItem | null => {
+    if (!Array.isArray(holder)) return null;
+    const i = holder.findIndex((it: any) => it?.id === id);
+    return i >= 0 ? { item: holder[i], holder, index: i } : null;
+  };
+  let found = scan(parsed.questions);
+  if (found) return found;
+  if (Array.isArray(parsed.passages)) {
+    for (const p of parsed.passages) {
+      found = scan((p as any)?.questions);
+      if (found) return found;
+    }
+  }
+  found = scan(parsed.prompts);
+  if (found) return found;
+  if (Array.isArray(parsed.prompts)) {
+    for (const p of parsed.prompts) {
+      found = scan((p as any)?.children);
+      if (found) return found;
+    }
+  }
+  if (Array.isArray(parsed.emqs)) {
+    for (const set of parsed.emqs) {
+      found = scan((set as any)?.stems);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+/** Merge B into A inside a cloned pack body. Returns the new body plus the
+ *  merged item, or null when either id is missing (stale pair). */
+export function mergeParsedPair(parsed: any, idA: string, idB: string): { next: any; merged: any } | null {
+  if (!parsed || idA === idB) return null;
+  let next: any;
+  try {
+    next = JSON.parse(JSON.stringify(parsed));
+  } catch {
+    return null;
+  }
+  const locA = locateItem(next, idA);
+  const locB = locateItem(next, idB);
+  if (!locA || !locB || locA.item === locB.item) return null;
+  const merged = mergeDuplicateItems(locA.item, locB.item);
+  locA.holder[locA.index] = merged;
+  const bIdx = locB.holder.indexOf(locB.item);
+  if (bIdx >= 0) locB.holder.splice(bIdx, 1);
+  return { next, merged };
+}

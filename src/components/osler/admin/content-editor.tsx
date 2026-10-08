@@ -16,6 +16,7 @@ import {
   Focus,
   Code2,
   Columns2,
+  GitMerge,
   Info,
   FormInput,
   CheckCircle2,
@@ -93,8 +94,12 @@ import {
   findIntraPackDuplicates,
   buildShingleIndex,
   findLibraryMatches,
+  mergeParsedPair,
+  locateItem,
+  unionStrings,
   type LibraryStem,
   type LibraryMatch,
+  type StemPair,
 } from "@/components/osler/admin/editors/duplicates";
 // Small shell (the heavy epubjs reader inside is dynamically imported), so a
 // static import keeps prop types exact without growing the initial bundle.
@@ -174,10 +179,14 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
   const [deleteOpen, setDeleteOpen] = React.useState(false);
   const [publishOpen, setPublishOpen] = React.useState(false);
   const [convertOpen, setConvertOpen] = React.useState(false);
-  // Library duplicate scan dialog state.
+  // Duplicate dialog state — intra-pack pairs merge in place, the library
+  // tab scans every other MCQ pack read-only.
   const [dupeOpen, setDupeOpen] = React.useState(false);
+  const [dupeTab, setDupeTab] = React.useState<"intra" | "library">("intra");
   const [dupePhase, setDupePhase] = React.useState<"loading" | "comparing" | "done">("loading");
   const [dupeResults, setDupeResults] = React.useState<LibraryMatch[]>([]);
+  const [intraPairs, setIntraPairs] = React.useState<StemPair[]>([]);
+  const [mergingPair, setMergingPair] = React.useState<string | null>(null);
   // Metadata dialog — the old always-visible sidebar + mobile disclosure,
   // collapsed into one info-button panel.
   const [metaOpen, setMetaOpen] = React.useState(false);
@@ -403,17 +412,25 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
     }
   }
 
-  // Library duplicate scan — fetches every MCQ pack once (cached after the
-  // first run) and compares draft stems against a shingle index. The pack
-  // being edited is excluded by path + title so saving a published pack
-  // doesn't flag itself.
-  async function runLibraryDupeScan() {
+  // Duplicate dialog — the intra-pack tab is synchronous (merge in place),
+  // the library tab fetches every MCQ pack once (cached after the first run)
+  // and compares draft stems against a shingle index. The pack being edited
+  // is excluded by path + title so saving a published pack doesn't flag itself.
+  async function openDupeDialog() {
     const stems = extractStems(parsedRef.current);
     if (stems.length === 0) {
       toast({ title: t("admin.content.editor.dupNoQuestions") });
       return;
     }
     haptic("selection");
+    let pairs: StemPair[] = [];
+    try {
+      pairs = findIntraPackDuplicates(stems);
+    } catch {
+      pairs = [];
+    }
+    setIntraPairs(pairs);
+    setDupeTab("intra");
     setDupeResults([]);
     setDupePhase("loading");
     setDupeOpen(true);
@@ -448,9 +465,55 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
     }
   }
 
+  /** Fold pair B into pair A: tags union, longest text wins per field, the
+   *  fuller option list keeps its answer key. B's row is removed. */
+  function mergeIntraPair(pair: StemPair) {
+    if (isReadOnly || mergingPair) return;
+    const key = `${pair.a.id}≈${pair.b.id}`;
+    setMergingPair(key);
+    try {
+      const res = mergeParsedPair(parsedRef.current, pair.a.id, pair.b.id);
+      if (!res) {
+        toast({ title: t("admin.content.editor.dupMergeStale"), variant: "destructive" });
+        return;
+      }
+      if (isLibrary) {
+        handleBodyChange(typeof res.next === "string" ? res.next : JSON.stringify(res.next));
+      } else {
+        // Same synchronous path as form edits: parsed is the source of
+        // truth, the serialized body follows (debounced on large packs).
+        parsedRef.current = res.next;
+        setParseState({ parsed: res.next, error: null, parsing: false });
+        setDirty(true);
+        if (validationErrors !== null) setValidationErrors(null);
+        if (!isRawMode && settings.autoSaveDrafts) {
+          if (debounceRef.current) clearTimeout(debounceRef.current);
+          debounceRef.current = setTimeout(() => autoSave(), 2500);
+        }
+        if ((bodyRef.current?.length ?? 0) <= LARGE_BODY) syncBodyFromParsed();
+        else if (!formSyncTimerRef.current) {
+          formSyncTimerRef.current = setTimeout(() => {
+            formSyncTimerRef.current = null;
+            syncBodyFromParsed();
+          }, 400);
+        }
+      }
+      try {
+        setIntraPairs(findIntraPackDuplicates(extractStems(res.next)));
+      } catch {
+        setIntraPairs([]);
+      }
+      haptic("success");
+      toast({ title: t("admin.content.editor.dupMerged", { a: pair.a.id, b: pair.b.id }) });
+    } finally {
+      setMergingPair(null);
+    }
+  }
+
   // Intra-pack duplicate warning — non-blocking; the save proceeds and the
-  // toast names the colliding ids. Library-wide scanning is on demand via
-  // the toolbar button (runLibraryDupeScan) because it fetches every pack.
+  // toast names the colliding ids. Full review + merging is on demand via
+  // the toolbar button (openDupeDialog) because the library tab fetches
+  // every pack.
   function warnIntraPackDuplicates() {
     if (binaryArtifact) return;
     try {
@@ -1391,9 +1454,9 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
                 <span className="hidden sm:inline">{t("admin.content.editor.validate")}</span>
               </Button>
               )}
-              {/* Library duplicate scan — MCQ packs in form mode */}
+              {/* Duplicate review — intra-pack merge + library scan */}
               {mode === "form" && isMcqPack && canEdit && !binaryArtifact && (
-              <Button variant="outline" size="xs" onClick={runLibraryDupeScan} title={t("admin.content.editor.dupCheckLibrary")}>
+              <Button variant="outline" size="xs" onClick={openDupeDialog} title={t("admin.content.editor.dupCheckLibrary")}>
                 <ScanSearch className="size-3 sm:me-1" />
                 <span className="hidden sm:inline">{t("admin.content.editor.duplicates")}</span>
               </Button>
@@ -1796,18 +1859,91 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
         </div>
       )}
 
-      {/* Duplicate-scan results dialog */}
+      {/* Duplicate review dialog — intra-pack merge + library scan */}
       <Dialog open={dupeOpen} onOpenChange={setDupeOpen}>
         <DialogContent className="max-w-2xl">
           <DialogHeader>
             <DialogTitle>{t("admin.content.editor.dupScanTitle")}</DialogTitle>
           </DialogHeader>
-          {dupePhase !== "done" ? (
-            <div className="flex items-center gap-2 py-8 justify-center text-sm text-muted-foreground">
-              <Loader2 className="size-4 animate-spin" />
-              {dupePhase === "loading" ? t("admin.content.editor.dupLoading") : t("admin.content.editor.dupComparing")}
-            </div>
-          ) : dupeResults.length === 0 ? (
+          <Tabs value={dupeTab} onValueChange={(v) => setDupeTab(v as "intra" | "library")}>
+            <TabsList>
+              <TabsTrigger value="intra">
+                {t("admin.content.editor.dupTabIntra", { n: String(intraPairs.length) })}
+              </TabsTrigger>
+              <TabsTrigger value="library">{t("admin.content.editor.dupTabLibrary")}</TabsTrigger>
+            </TabsList>
+            <TabsContent value="intra">
+              {intraPairs.length === 0 ? (
+                <p className="py-8 text-center text-sm text-muted-foreground">
+                  {t("admin.content.editor.dupIntraNone")}
+                </p>
+              ) : (
+                <div className="max-h-[60vh] overflow-y-auto divide-y divide-border">
+                  <p className="pb-2 text-xs text-muted-foreground">
+                    {t("admin.content.editor.dupMergeHint")}
+                  </p>
+                  {intraPairs.map((pair) => {
+                    const key = `${pair.a.id}≈${pair.b.id}`;
+                    const aItem = locateItem(parsedRef.current, pair.a.id);
+                    const bItem = locateItem(parsedRef.current, pair.b.id);
+                    const mergedTags = unionStrings((aItem?.item as any)?.tags, (bItem?.item as any)?.tags);
+                    return (
+                      <div key={key} className="flex items-start gap-3 py-2.5">
+                        <Badge variant="outline" className="mt-0.5 shrink-0 tabular-nums">
+                          {Math.round(pair.score * 100)}%
+                        </Badge>
+                        <div className="min-w-0 flex-1">
+                          <button
+                            type="button"
+                            onClick={() => { setDupeOpen(false); scrollToQuestionRow(pair.a.id); }}
+                            className="block truncate font-mono text-xs text-primary hover:underline"
+                            title={pair.a.stem}
+                          >
+                            {pair.a.id}
+                          </button>
+                          <p className="text-sm line-clamp-2">{pair.a.stem}</p>
+                          <button
+                            type="button"
+                            onClick={() => { setDupeOpen(false); scrollToQuestionRow(pair.b.id); }}
+                            className="mt-1 block truncate font-mono text-xs text-primary hover:underline"
+                            title={pair.b.stem}
+                          >
+                            {pair.b.id}
+                          </button>
+                          <p className="text-sm line-clamp-2 text-muted-foreground">{pair.b.stem}</p>
+                          {mergedTags.length > 0 && (
+                            <p className="mt-1 text-xs text-muted-foreground">
+                              {t("admin.content.editor.dupMergedTags", { tags: mergedTags.join(", ") })}
+                            </p>
+                          )}
+                        </div>
+                        <Button
+                          variant="outline"
+                          size="xs"
+                          disabled={isReadOnly || mergingPair !== null}
+                          onClick={() => mergeIntraPair(pair)}
+                          title={t("admin.content.editor.dupMergeTitle", { a: pair.a.id, b: pair.b.id })}
+                        >
+                          {mergingPair === key ? (
+                            <Loader2 className="size-3 animate-spin" />
+                          ) : (
+                            <GitMerge className="size-3 sm:me-1" />
+                          )}
+                          <span className="hidden sm:inline">{t("admin.content.editor.dupMerge")}</span>
+                        </Button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </TabsContent>
+            <TabsContent value="library">
+              {dupePhase !== "done" ? (
+                <div className="flex items-center gap-2 py-8 justify-center text-sm text-muted-foreground">
+                  <Loader2 className="size-4 animate-spin" />
+                  {dupePhase === "loading" ? t("admin.content.editor.dupLoading") : t("admin.content.editor.dupComparing")}
+                </div>
+              ) : dupeResults.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground">
               {t("admin.content.editor.dupNone")}
             </p>
@@ -1830,7 +1966,9 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
                 </div>
               ))}
             </div>
-          )}
+              )}
+            </TabsContent>
+          </Tabs>
         </DialogContent>
       </Dialog>
 
