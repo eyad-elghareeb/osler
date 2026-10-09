@@ -262,8 +262,10 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
   const [scrollEdges, setScrollEdges] = React.useState({ top: false, bottom: false });
   // NOTE: no `body.length` dep — every keystroke used to remove/re-add the
   // scroll listener and recompute edges. The listener itself updates edges
-  // on scroll; content growth only matters on the next scroll event, and
-  // mode switches re-resolve the scroll element via resolveScrollEl.
+  // on scroll. `loading` stays: the effect first runs while the spinner is
+  // up (no scroll container yet → early return with NO listener), so it
+  // must re-resolve once the load finishes or the buttons never appear.
+  // Mode switches re-resolve via resolveScrollEl.
   React.useEffect(() => {
     const el = resolveScrollEl();
     if (!el) {
@@ -280,7 +282,7 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
     update();
     el.addEventListener("scroll", update, { passive: true });
     return () => el.removeEventListener("scroll", update);
-  }, [resolveScrollEl]);
+  }, [resolveScrollEl, loading]);
 
   // Draft content type for gating MCQ-only tools (duplicate scan, bulk
   // import, test-drive). Managed mode reads it off the object; raw mode
