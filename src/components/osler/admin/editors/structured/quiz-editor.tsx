@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 import { AnimatedDisclosure } from "@/components/osler/ui-primitives";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { StructuredEditorProps, Field, CollapseContext, questionSnippet, useCollapseState, useFocusScroll, FOCUS_RING_CLASS, ListToolbar, arrayMove, ItemRow, OptionsPreview, TagListField, ImageListField, MilkdownEditor, ChaptersEditor, rowKey, useListActions, useRowKeys } from "./shared";
+import { StructuredEditorProps, Field, CollapseContext, questionSnippet, useCollapseState, useFocusScroll, FOCUS_RING_CLASS, ListToolbar, arrayMove, ItemRow, OptionsPreview, TagListField, ImageListField, MilkdownEditor, ChaptersEditor, rowKey, useListActions, useRowKeys, useListMutations } from "./shared";
 import { freshId } from "@/components/osler/admin/editors/item-clipboard";
 import { PassagesEditor } from "./bank-editor";
 import { EmqsEditor } from "./emq-editor";
@@ -37,22 +37,13 @@ export function QuizEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, hid
   );
   useFocusScroll(focusIndex >= 0 ? focusId : null);
 
-  // Stable list mutations: `onChange` from the parent is the only dep, so
-  // row callbacks keep identity while untouched questions keep item
-  // identity (map-preserve) — memoized rows below then skip re-render.
-  const onChangeRef = React.useRef(onChange);
-  onChangeRef.current = onChange;
-  const valueRef = React.useRef(value);
-  valueRef.current = value;
-  const update = React.useCallback((next: any[]) => {
-    onChangeRef.current({ ...valueRef.current, questions: next });
-  }, []);
-  const questionsRef = React.useRef(questions);
-  questionsRef.current = questions;
+  // Stable list mutations ride refs (see useListMutations): row callbacks
+  // keep identity while untouched questions keep item identity
+  // (map-preserve) — memoized rows below then skip re-render.
+  const { update, patch: patchQuestion, move: moveQuestion, remove: removeQuestion, reorder: handleDragReorder, getItems } = useListMutations(value, onChange, "questions");
   const addQuestion = React.useCallback(() => {
-    const qs = questionsRef.current;
     update([
-      ...qs,
+      ...getItems(),
       {
         id: freshId("q"),
         question: "",
@@ -63,24 +54,7 @@ export function QuizEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, hid
         difficulty: 2,
       },
     ]);
-  }, [update]);
-  const moveQuestion = React.useCallback((i: number, delta: number) => {
-    const qs = questionsRef.current;
-    const j = i + delta;
-    if (j < 0 || j >= qs.length) return;
-    const next = [...qs];
-    [next[i], next[j]] = [next[j], next[i]];
-    update(next);
-  }, [update]);
-  const removeQuestion = React.useCallback((i: number) => {
-    update(questionsRef.current.filter((_, idx) => idx !== i));
-  }, [update]);
-  const patchQuestion = React.useCallback((i: number, patch: any) => {
-    update(questionsRef.current.map((q, idx) => (idx === i ? { ...q, ...patch } : q)));
-  }, [update]);
-  const handleDragReorder = React.useCallback((from: number, to: number) => {
-    update(arrayMove(questionsRef.current, from, to));
-  }, [update]);
+  }, [update, getItems]);
   const { rowActions, pasteIntoList, canPaste, pasteBusy } = useListActions({
     kind: "question",
     idPrefix: "q",
@@ -115,7 +89,7 @@ export function QuizEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, hid
               index={i}
               total={questions.length}
               rowId={keys[i] ?? rowKey(q)}
-              rowActionProps={rowActions(i, q)}
+              rowActions={rowActions}
               focused={focusIndex === i}
               readOnly={readOnly}
               dragScope={dndScope}
@@ -139,14 +113,15 @@ export function QuizEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, hid
  * Memoized single question row. Receives the stable `q` object identity —
  * untouched rows skip re-render when another row is edited (parent patches
  * map-preserve refs). All callbacks are stable (index-arg form), so props
- * compare equal for every row except the edited one.
+ * compare equal for every row except the edited one. Shared with
+ * BankFlatQuestionsEditor (placeholder + choice-images differ per caller).
  */
-const QuestionRow = React.memo(function QuestionRow({
+export const QuestionRow = React.memo(function QuestionRow({
   q,
   index: i,
   total,
   rowId,
-  rowActionProps,
+  rowActions,
   focused,
   readOnly,
   dragScope,
@@ -156,12 +131,17 @@ const QuestionRow = React.memo(function QuestionRow({
   onDragReorder,
   r2KeyBase,
   rawR2Key,
+  idPlaceholder = "q-001",
+  withChoiceImages = true,
 }: {
   q: any;
   index: number;
   total: number;
   rowId: string;
-  rowActionProps: Record<string, any>;
+  /** Stable factory from useListActions — called during this row's own
+   *  render (each call builds a fresh object, so the parent must NOT
+   *  pre-call it: that would break memo comparison for every row). */
+  rowActions: (index: number, item: any) => Record<string, any>;
   focused: boolean;
   readOnly?: boolean;
   dragScope: string;
@@ -171,6 +151,8 @@ const QuestionRow = React.memo(function QuestionRow({
   onDragReorder: (from: number, to: number) => void;
   r2KeyBase?: string;
   rawR2Key?: string;
+  idPlaceholder?: string;
+  withChoiceImages?: boolean;
 }) {
   const { t } = useI18n();
   const handleMove = React.useCallback((d: number) => onMove(i, d), [onMove, i]);
@@ -196,7 +178,7 @@ const QuestionRow = React.memo(function QuestionRow({
       <ItemRow
         index={i}
         total={total}
-        {...rowActionProps}
+        {...rowActions(i, q)}
         itemId={rowId}
         onMove={handleMove}
         onRemove={handleRemove}
@@ -213,7 +195,7 @@ const QuestionRow = React.memo(function QuestionRow({
                 onChange={(e) => onPatch(i, { id: e.target.value })}
                 readOnly={readOnly}
                 className="font-mono text-xs h-8"
-                placeholder="q-001"
+                placeholder={idPlaceholder}
               />
             </Field>
             <Field label={t("admin.content.editor.stem")} hint="Markdown supported">
@@ -260,6 +242,7 @@ const QuestionRow = React.memo(function QuestionRow({
                   rawR2Key={rawR2Key}
                   hint="ecg.png, images/ecg.png, or an https:// CDN URL"
                 />
+                {withChoiceImages ? (
                 <ChoiceImagesEditor
                   choices={choicesValue}
                   choiceImages={q.choiceImages}
@@ -268,6 +251,7 @@ const QuestionRow = React.memo(function QuestionRow({
                   r2KeyBase={r2KeyBase}
                   rawR2Key={rawR2Key}
                 />
+              ) : null}
                 <ImageListField
                   label="Explanation image(s)"
                   images={q.explanationImages}

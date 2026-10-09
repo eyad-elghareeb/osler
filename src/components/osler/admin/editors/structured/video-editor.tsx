@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   StructuredEditorProps, Field, SectionLabel, CollapseContext, itemSnippet, useCollapseState, ListToolbar,
-  arrayMove, ItemRow, CompactRow, TagListField, MilkdownEditor, rowKey, useListActions,
+  arrayMove, ItemRow, CompactRow, TagListField, MilkdownEditor, rowKey, useListActions, useRowKeys, useListMutations,
 } from "./shared";
 import { freshId } from "@/components/osler/admin/editors/item-clipboard";
 import { uploadVideoForEditor, isVideoFile, formatBytes } from "@/components/osler/admin/editors/video-upload";
@@ -49,21 +49,15 @@ export function VideoEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key }: 
   const { t } = useI18n();
   const dndScope = React.useId();
   const videos: any[] = Array.isArray(value?.videos) ? value.videos : [];
-  const collapseState = useCollapseState(videos.map(rowKey));
-  const { rowActions, pasteIntoList, canPaste, pasteBusy } = useListActions({
-    kind: "video",
-    idPrefix: "video",
-    items: videos,
-    onChange: update,
-    readOnly,
-  });
-
-  function update(next: any[]) {
-    onChange({ ...value, videos: next });
-  }
-  function addVideo() {
+  const keys = useRowKeys(videos);
+  const collapseState = useCollapseState(keys);
+  // Stable list mutations ride refs (see useListMutations): row callbacks
+  // keep identity while untouched videos keep item identity
+  // (map-preserve) — memoized rows below then skip re-render.
+  const { update, patch: patchVideo, move: moveVideo, remove: removeVideo, reorder: handleDragReorder, getItems } = useListMutations(value, onChange, "videos");
+  const addVideo = React.useCallback(() => {
     update([
-      ...videos,
+      ...getItems(),
       {
         id: freshId("video"),
         title: "",
@@ -79,22 +73,18 @@ export function VideoEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key }: 
         lang: "en",
       },
     ]);
-  }
-  function patchVideo(i: number, patch: any) {
-    update(videos.map((v, idx) => (idx === i ? { ...v, ...patch } : v)));
-  }
-  function removeVideo(i: number) {
-    update(videos.filter((_, idx) => idx !== i));
-  }
-  function moveVideo(i: number, delta: number) {
-    const j = i + delta;
-    if (j < 0 || j >= videos.length) return;
-    update(arrayMove(videos, i, j));
-  }
+  }, [update, getItems]);
+  const { rowActions, pasteIntoList, canPaste, pasteBusy } = useListActions({
+    kind: "video",
+    idPrefix: "video",
+    items: videos,
+    onChange: update,
+    readOnly,
+  });
 
   return (
     <CollapseContext.Provider value={collapseState}>
-    <div className="space-y-3">
+    <div className="space-y-2">
       <ListToolbar
         onAdd={addVideo}
         addLabel={t("admin.structured.addVideo")}
@@ -105,27 +95,95 @@ export function VideoEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key }: 
       {videos.length === 0 ? (
         <p className="text-sm text-muted-foreground text-center py-6">{t("admin.structured.noVideos")}</p>
       ) : (
-        videos.map((v, i) => {
-          const source = v.source ?? { type: "youtube", id: "" };
-          const ytId = source.type === "youtube" ? source.id : "";
-          return (
-            <ItemRow
-              key={rowKey(v)}
-              index={i}
-              total={videos.length}
-              {...rowActions(i, v)}
-              onMove={(d) => moveVideo(i, d)}
-              onRemove={() => removeVideo(i)}
-              readOnly={readOnly}
-              dragScope={dndScope}
-              onDragReorder={(from, to) => update(arrayMove(videos, from, to))}
-              title={`${t("admin.structured.video", { n: i + 1 })}${itemSnippet(v, ["title", "description"])}`}
-              collapsible
-            >
+        videos.map((v, i) => (
+          <VideoRow
+            key={keys[i] ?? rowKey(v)}
+            v={v}
+            index={i}
+            total={videos.length}
+            rowId={keys[i] ?? rowKey(v)}
+            rowActions={rowActions}
+            readOnly={readOnly}
+            dragScope={dndScope}
+            onMove={moveVideo}
+            onRemove={removeVideo}
+            onPatch={patchVideo}
+            onDragReorder={handleDragReorder}
+            r2KeyBase={r2KeyBase}
+            rawR2Key={rawR2Key}
+          />
+        ))
+      )}
+    </div>
+    </CollapseContext.Provider>
+  );
+}
+
+/**
+ * Memoized single video row. Receives the stable `v` object identity —
+ * untouched rows skip re-render when another row is edited (parent patches
+ * map-preserve refs). All callbacks are stable (index-arg form), so props
+ * compare equal for every row except the edited one.
+ */
+const VideoRow = React.memo(function VideoRow({
+  v,
+  index: i,
+  total,
+  rowId,
+  rowActions,
+  readOnly,
+  dragScope,
+  onMove,
+  onRemove,
+  onPatch,
+  onDragReorder,
+  r2KeyBase,
+  rawR2Key,
+}: {
+  v: any;
+  index: number;
+  total: number;
+  rowId: string;
+  /** Stable factory from useListActions — called during this row's own
+   *  render (each call builds a fresh object, so the parent must NOT
+   *  pre-call it: that would break memo comparison for every row). */
+  rowActions: (index: number, item: any) => Record<string, any>;
+  readOnly?: boolean;
+  dragScope: string;
+  onMove: (i: number, delta: number) => void;
+  onRemove: (i: number) => void;
+  onPatch: (i: number, patch: any) => void;
+  onDragReorder: (from: number, to: number) => void;
+  r2KeyBase?: string;
+  rawR2Key?: string;
+}) {
+  const { t } = useI18n();
+  const handleMove = React.useCallback((d: number) => onMove(i, d), [onMove, i]);
+  const handleRemove = React.useCallback(() => onRemove(i), [onRemove, i]);
+  const source = v.source ?? { type: "youtube", id: "" };
+  const ytId = source.type === "youtube" ? source.id : "";
+  const title = React.useMemo(
+    () => `${t("admin.structured.video", { n: i + 1 })}${itemSnippet(v, ["title", "description"])}`,
+    [t, i, v],
+  );
+  return (
+    <ItemRow
+      index={i}
+      total={total}
+      {...rowActions(i, v)}
+      itemId={rowId}
+      onMove={handleMove}
+      onRemove={handleRemove}
+      readOnly={readOnly}
+      dragScope={dragScope}
+      onDragReorder={onDragReorder}
+      title={title}
+      collapsible
+    >
               <Field label="ID">
                 <Input
                   value={v.id ?? ""}
-                  onChange={(e) => patchVideo(i, { id: e.target.value })}
+                  onChange={(e) => onPatch(i, { id: e.target.value })}
                   readOnly={readOnly}
                   className="font-mono text-xs"
                   placeholder="ecg-interpretation"
@@ -134,14 +192,14 @@ export function VideoEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key }: 
               <Field label="Title">
                 <Input
                   value={v.title ?? ""}
-                  onChange={(e) => patchVideo(i, { title: e.target.value })}
+                  onChange={(e) => onPatch(i, { title: e.target.value })}
                   readOnly={readOnly}
                 />
               </Field>
               <Field label="Description">
                 <MilkdownEditor
   value={v.description ?? ""}
-  onChange={(v) => patchVideo(i, { description: v })}
+  onChange={(v) => onPatch(i, { description: v })}
   readOnly={readOnly}
   r2KeyBase={r2KeyBase}
   rawR2Key={rawR2Key}
@@ -152,7 +210,7 @@ export function VideoEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key }: 
                 <Field label="Specialty">
                   <Input
                     value={v.specialty ?? ""}
-                    onChange={(e) => patchVideo(i, { specialty: e.target.value })}
+                    onChange={(e) => onPatch(i, { specialty: e.target.value })}
                     readOnly={readOnly}
                     placeholder={t("admin.structured.specialtyExample")}
                   />
@@ -160,7 +218,7 @@ export function VideoEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key }: 
                 <Field label="Topic">
                   <Input
                     value={v.topic ?? ""}
-                    onChange={(e) => patchVideo(i, { topic: e.target.value })}
+                    onChange={(e) => onPatch(i, { topic: e.target.value })}
                     readOnly={readOnly}
                     placeholder={t("admin.structured.videoTitleExample")}
                   />
@@ -170,7 +228,7 @@ export function VideoEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key }: 
                 <Field label="Instructor">
                   <Input
                     value={v.instructor ?? ""}
-                    onChange={(e) => patchVideo(i, { instructor: e.target.value })}
+                    onChange={(e) => onPatch(i, { instructor: e.target.value })}
                     readOnly={readOnly}
                     placeholder="Dr. Sarah Chen, MD"
                   />
@@ -179,7 +237,7 @@ export function VideoEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key }: 
                   <Input
                     type="number"
                     value={v.duration ?? ""}
-                    onChange={(e) => patchVideo(i, { duration: e.target.value === "" ? null : Number(e.target.value) })}
+                    onChange={(e) => onPatch(i, { duration: e.target.value === "" ? null : Number(e.target.value) })}
                     readOnly={readOnly}
                   />
                 </Field>
@@ -188,7 +246,7 @@ export function VideoEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key }: 
                 <Field label="Language">
                   <Select
                     value={v.lang ?? "en"}
-                    onValueChange={(val) => patchVideo(i, { lang: val })}
+                    onValueChange={(val) => onPatch(i, { lang: val })}
                     disabled={readOnly}
                   >
                     <SelectTrigger>
@@ -203,7 +261,7 @@ export function VideoEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key }: 
                 <Field label="Custom thumbnail URL (optional)">
                   <Input
                     value={v.thumbnail ?? ""}
-                    onChange={(e) => patchVideo(i, { thumbnail: e.target.value })}
+                    onChange={(e) => onPatch(i, { thumbnail: e.target.value })}
                     readOnly={readOnly}
                     placeholder="https://… — defaults to YouTube thumbnail"
                   />
@@ -220,7 +278,7 @@ export function VideoEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key }: 
                       : val === "r2"
                         ? { type: "r2", key: "" }
                         : { type: val, url: "" };
-                    patchVideo(i, { source: next });
+                    onPatch(i, { source: next });
                   }}
                   disabled={readOnly}
                 >
@@ -239,7 +297,7 @@ export function VideoEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key }: 
               {source.type === "r2" ? (
                 <R2SourceField
                   sourceKey={source.key ?? ""}
-                  onKeyChange={(key) => patchVideo(i, { source: { ...source, key } })}
+                  onKeyChange={(key) => onPatch(i, { source: { ...source, key } })}
                   readOnly={readOnly}
                   r2KeyBase={r2KeyBase}
                   rawR2Key={rawR2Key}
@@ -253,7 +311,7 @@ export function VideoEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key }: 
                         value={source.id ?? ""}
                         onChange={(e) => {
                           const extracted = extractYouTubeId(e.target.value);
-                          patchVideo(i, { source: { ...source, id: extracted || e.target.value.trim() } });
+                          onPatch(i, { source: { ...source, id: extracted || e.target.value.trim() } });
                         }}
                         readOnly={readOnly}
                         placeholder="Paste https://www.youtube.com/watch?v=… OR youtu.be/… OR dQw4w9WgXcQ"
@@ -282,7 +340,7 @@ export function VideoEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key }: 
                 <Field label="Stream URL">
                   <Input
                     value={source.url ?? ""}
-                    onChange={(e) => patchVideo(i, { source: { ...source, url: e.target.value } })}
+                    onChange={(e) => onPatch(i, { source: { ...source, url: e.target.value } })}
                     readOnly={readOnly}
                     placeholder="https://cdn.example.com/video.mp4"
                     className="font-mono text-xs"
@@ -293,7 +351,7 @@ export function VideoEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key }: 
               <SectionLabel>{t("admin.structured.chaptersOptional")}</SectionLabel>
               <ChaptersEditor
                 chapters={v.chapters ?? []}
-                onChange={(c) => patchVideo(i, { chapters: c })}
+                onChange={(c) => onPatch(i, { chapters: c })}
                 readOnly={readOnly}
                 r2KeyBase={r2KeyBase}
                 rawR2Key={rawR2Key}
@@ -303,24 +361,19 @@ export function VideoEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key }: 
               <TagListField
                 label="Tags"
                 tags={v.tags ?? []}
-                onChange={(t) => patchVideo(i, { tags: t })}
+                onChange={(t) => onPatch(i, { tags: t })}
                 readOnly={readOnly}
               />
               <TagListField
                 label="Related articles (article keys)"
                 tags={v.relatedArticles ?? []}
-                onChange={(t) => patchVideo(i, { relatedArticles: t })}
+                onChange={(t) => onPatch(i, { relatedArticles: t })}
                 readOnly={readOnly}
                 placeholder="cardiology/asthma.md"
               />
             </ItemRow>
-          );
-        })
-      )}
-    </div>
-    </CollapseContext.Provider>
   );
-}
+});
 
 /* ── R2 pack-media source ────────────────────────────────────────────
  *
@@ -453,7 +506,28 @@ export function ChaptersEditor({
 }) {
   const { t } = useI18n();
   const dndScope = React.useId();
-  const { rowActions, pasteIntoList, canPaste, pasteBusy } = useListActions({
+  // Chapters are id-less {time,title}: mutations ride refs so every callback
+  // below keeps identity across keystroke renders, and untouched chapter rows
+  // (memoized below) skip re-render.
+  const itemsRef = React.useRef(chapters);
+  itemsRef.current = chapters;
+  const onChangeRef = React.useRef(onChange);
+  onChangeRef.current = onChange;
+  const add = React.useCallback(() => {
+    const items = itemsRef.current;
+    const lastTime = items.length ? items[items.length - 1].time : 0;
+    onChangeRef.current([...items, { time: (lastTime || 0) + 60, title: "" }]);
+  }, []);
+  const patch = React.useCallback((i: number, p: any) => {
+    onChangeRef.current(itemsRef.current.map((c, idx) => (idx === i ? { ...c, ...p } : c)));
+  }, []);
+  const remove = React.useCallback((i: number) => {
+    onChangeRef.current(itemsRef.current.filter((_, idx) => idx !== i));
+  }, []);
+  const reorder = React.useCallback((from: number, to: number) => {
+    onChangeRef.current(arrayMove(itemsRef.current, from, to));
+  }, []);
+  const { pasteIntoList, canPaste, pasteBusy } = useListActions({
     kind: "chapter",
     idPrefix: "vc",
     items: chapters,
@@ -461,16 +535,6 @@ export function ChaptersEditor({
     readOnly,
   });
 
-  function add() {
-    const lastTime = chapters.length ? chapters[chapters.length - 1].time : 0;
-    onChange([...chapters, { time: (lastTime || 0) + 60, title: "" }]);
-  }
-  function patch(i: number, patch: any) {
-    onChange(chapters.map((c, idx) => (idx === i ? { ...c, ...patch } : c)));
-  }
-  function remove(i: number) {
-    onChange(chapters.filter((_, idx) => idx !== i));
-  }
   return (
     <div className="space-y-1.5">
       <ListToolbar
@@ -479,39 +543,82 @@ export function ChaptersEditor({
         readOnly={readOnly}
         onPaste={pasteIntoList} canPaste={canPaste} pasteBusy={pasteBusy}
       />
+      {/* Index keys are safe here: CompactRow carries no collapse state, and
+          content-hash keys would remount the row on every keystroke and drop
+          input focus. */}
       {chapters.map((c, i) => (
-        <CompactRow
-          key={rowKey(c)}
+        <ChapterRow
+          key={i}
+          c={c}
           index={i}
           total={chapters.length}
-          onReorder={(from, to) => onChange(arrayMove(chapters, from, to))}
-          onRemove={() => remove(i)}
           dragScope={dndScope}
           readOnly={readOnly}
-        >
-          <div className="grid grid-cols-[6rem_1fr] gap-2">
-            <Input
-              type="number"
-              value={c.time ?? 0}
-              onChange={(e) => patch(i, { time: Number(e.target.value) })}
-              readOnly={readOnly}
-              placeholder={t("admin.structured.seconds")}
-              aria-label={t("admin.structured.seconds")}
-              className="text-xs tabular-nums"
-            />
-            <Input
-              value={c.title ?? ""}
-              onChange={(e) => patch(i, { title: e.target.value })}
-              readOnly={readOnly}
-              placeholder={t("admin.structured.chapterTitlePlaceholder")}
-              aria-label={t("admin.structured.chapterTitlePlaceholder")}
-              className="text-xs"
-            />
-          </div>
-        </CompactRow>
+          onPatch={patch}
+          onRemove={remove}
+          onReorder={reorder}
+        />
       ))}
     </div>
   );
 }
+
+/**
+ * Memoized single chapter row. The parent's callbacks are stable (ref-backed
+ * above) and `c` keeps identity unless edited, so typing in one chapter's
+ * title no longer re-renders its siblings.
+ */
+const ChapterRow = React.memo(function ChapterRow({
+  c,
+  index: i,
+  total,
+  dragScope,
+  readOnly,
+  onPatch,
+  onRemove,
+  onReorder,
+}: {
+  c: any;
+  index: number;
+  total: number;
+  dragScope: string;
+  readOnly?: boolean;
+  onPatch: (i: number, patch: any) => void;
+  onRemove: (i: number) => void;
+  onReorder: (from: number, to: number) => void;
+}) {
+  const { t } = useI18n();
+  const handleRemove = React.useCallback(() => onRemove(i), [onRemove, i]);
+  return (
+    <CompactRow
+      index={i}
+      total={total}
+      onReorder={onReorder}
+      onRemove={handleRemove}
+      dragScope={dragScope}
+      readOnly={readOnly}
+    >
+      <div className="grid grid-cols-[6rem_1fr] gap-2">
+        <Input
+          type="number"
+          value={c.time ?? 0}
+          onChange={(e) => onPatch(i, { time: Number(e.target.value) })}
+          readOnly={readOnly}
+          placeholder={t("admin.structured.seconds")}
+          aria-label={t("admin.structured.seconds")}
+          className="text-xs tabular-nums"
+        />
+        <Input
+          value={c.title ?? ""}
+          onChange={(e) => onPatch(i, { title: e.target.value })}
+          readOnly={readOnly}
+          placeholder={t("admin.structured.chapterTitlePlaceholder")}
+          aria-label={t("admin.structured.chapterTitlePlaceholder")}
+          className="text-xs"
+        />
+      </div>
+    </CompactRow>
+  );
+});
 
 // ── Written editor (with children) ─────────────────────────────────────────

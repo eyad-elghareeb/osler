@@ -16,8 +16,8 @@ import { clozeIndices, splitCardReviewId } from "@/lib/osler/flashcard-card";
 import { collectInlineImageSrcs, type CardAssetBase } from "@/lib/osler/flashcard-render";
 import {
   StructuredEditorProps, Field, SectionLabel, CollapseContext, itemSnippet, useCollapseState, useFocusScroll,
-  FOCUS_RING_CLASS, ListToolbar, arrayMove, ItemRow, TagListField, ImageListField, MilkdownEditor,
-  rowKey, useListActions,
+  FOCUS_RING_CLASS, ListToolbar, ItemRow, TagListField, ImageListField, MilkdownEditor,
+  rowKey, useListActions, useRowKeys, useListMutations,
 } from "./shared";
 import { freshId } from "@/components/osler/admin/editors/item-clipboard";
 
@@ -44,11 +44,32 @@ export function FlashcardEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key
   // Every hook runs before the shape-based early returns below: the value
   // shape can flip between renders (adding the first subdeck adds `subdecks`),
   // and a conditional hook crashes React.
+  const cardKeys = useRowKeys(cards);
+  const subdeckKeys = useRowKeys(subdecks);
   const collapseState = useCollapseState(
-    cards.map(rowKey),
-    focusIndex >= 0 ? rowKey(cards[focusIndex]) : undefined,
+    cardKeys,
+    focusIndex >= 0 ? cardKeys[focusIndex] : undefined,
   );
-  const subdeckCollapse = useCollapseState(subdecks.map(rowKey));
+  const subdeckCollapse = useCollapseState(subdeckKeys);
+  // Stable list mutations ride refs (see useListMutations): row callbacks
+  // keep identity while untouched cards keep item identity
+  // (map-preserve) — memoized rows below then skip re-render.
+  const {
+    update: updateCards,
+    patch: patchCardAt,
+    move: moveCardAt,
+    remove: removeCardAt,
+    reorder: reorderCards,
+    getItems: getCards,
+  } = useListMutations(value, onChange, "cards");
+  const {
+    update: updateSubdecks,
+    patch: patchSubdeckAt,
+    move: moveSubdeckAt,
+    remove: removeSubdeckAt,
+    reorder: reorderSubdecks,
+    getItems: getSubdecks,
+  } = useListMutations(value, onChange, "subdecks");
   const { rowActions, pasteIntoList, canPaste, pasteBusy } = useListActions({
     kind: "card",
     idPrefix: "fc",
@@ -65,12 +86,22 @@ export function FlashcardEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key
   });
   useFocusScroll(focusIndex >= 0 ? focusCardId : null);
 
-  function updateCards(next: any[]) {
-    onChange({ ...value, cards: next });
-  }
-  function updateSubdecks(next: any[]) {
-    onChange({ ...value, subdecks: next });
-  }
+  // Defined before the shape early-returns below: hooks must run on every
+  // render (the value shape can flip between renders).
+  const addCard = React.useCallback(() => {
+    updateCards([
+      ...getCards(),
+      {
+        id: freshId("fc"),
+        front: "",
+        back: "",
+        tags: [],
+      },
+    ]);
+  }, [updateCards, getCards]);
+  const addSubdeck = React.useCallback(() => {
+    updateSubdecks([...getSubdecks(), { id: freshId("sd"), title: "" }]);
+  }, [updateSubdecks, getSubdecks]);
 
   if (Array.isArray(value?.decks)) {
     return <SubdecksEditor value={value} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} />;
@@ -103,43 +134,12 @@ export function FlashcardEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key
     );
   }
 
-  function addCard() {
-    updateCards([
-      ...cards,
-      {
-        id: freshId("fc"),
-        front: "",
-        back: "",
-        tags: [],
-      },
-    ]);
-  }
-  function moveCard(i: number, delta: number) {
-    const j = i + delta;
-    if (j < 0 || j >= cards.length) return;
-    updateCards(arrayMove(cards, i, j));
-  }
-  function removeCard(i: number) {
-    updateCards(cards.filter((_, idx) => idx !== i));
-  }
-  function patchCard(i: number, patch: any) {
-    updateCards(cards.map((c, idx) => (idx === i ? { ...c, ...patch } : c)));
-  }
-  function addSubdeck() {
-    updateSubdecks([...subdecks, { id: freshId("sd"), title: "" }]);
-  }
-  function moveSubdeck(i: number, delta: number) {
-    const j = i + delta;
-    if (j < 0 || j >= subdecks.length) return;
-    updateSubdecks(arrayMove(subdecks, i, j));
-  }
-
   return (
     <div className="space-y-4">
       {/* Subdecks */}
       {subdecks.length > 0 && (
         <CollapseContext.Provider value={subdeckCollapse}>
-          <div className="space-y-3">
+          <div className="space-y-2">
             <SectionLabel>{`${t("admin.structured.subdecks")} (${subdecks.length})`}</SectionLabel>
             <ListToolbar
               onAdd={addSubdeck}
@@ -151,38 +151,20 @@ export function FlashcardEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key
               pasteBusy={subdeckActions.pasteBusy}
             />
             {subdecks.map((sd, i) => (
-              <ItemRow
-                key={rowKey(sd)}
+              <SubdeckRow
+                key={subdeckKeys[i] ?? rowKey(sd)}
+                sd={sd}
                 index={i}
                 total={subdecks.length}
-                {...subdeckActions.rowActions(i, sd)}
-                onMove={(d) => moveSubdeck(i, d)}
-                onRemove={() => updateSubdecks(subdecks.filter((_, idx) => idx !== i))}
+                rowId={subdeckKeys[i] ?? rowKey(sd)}
+                rowActions={subdeckActions.rowActions}
                 readOnly={readOnly}
                 dragScope={subdeckScope}
-                onDragReorder={(from, to) => updateSubdecks(arrayMove(subdecks, from, to))}
-                title={sd.title || sd.id || t("admin.structured.newDeck")}
-                collapsible
-              >
-                <div className="grid gap-2 sm:grid-cols-2">
-                  <Field label="ID">
-                    <Input
-                      value={sd.id ?? ""}
-                      onChange={(e) => updateSubdecks(subdecks.map((s, idx) => (idx === i ? { ...s, id: e.target.value } : s)))}
-                      readOnly={readOnly}
-                      className="font-mono text-xs"
-                    />
-                  </Field>
-                  <Field label={t("admin.structured.subdeckTitle")}>
-                    <Input
-                      value={sd.title ?? ""}
-                      onChange={(e) => updateSubdecks(subdecks.map((s, idx) => (idx === i ? { ...s, title: e.target.value } : s)))}
-                      readOnly={readOnly}
-                      placeholder={t("admin.structured.newDeck")}
-                    />
-                  </Field>
-                </div>
-              </ItemRow>
+                onMove={moveSubdeckAt}
+                onRemove={removeSubdeckAt}
+                onPatch={patchSubdeckAt}
+                onDragReorder={reorderSubdecks}
+              />
             ))}
           </div>
         </CollapseContext.Provider>
@@ -190,7 +172,7 @@ export function FlashcardEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key
 
       {/* Cards */}
       <CollapseContext.Provider value={collapseState}>
-        <div className="space-y-3">
+        <div className="space-y-2">
           <SectionLabel>{`${t("admin.structured.cards")} (${cards.length})`}</SectionLabel>
           <ListToolbar
             onAdd={addCard}
@@ -202,140 +184,291 @@ export function FlashcardEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key
           {cards.length === 0 ? (
             <p className="text-sm text-muted-foreground text-center py-6">{t("admin.structured.noCards")}</p>
           ) : (
-          cards.map((c, i) => {
-          const isCloze = (c.type ?? "basic") === "cloze";
-          return (
-            <div key={rowKey(c)} data-focus-id={c?.id ?? undefined} className={cn(focusIndex === i && `rounded-lg ${FOCUS_RING_CLASS}`)}>
-            <ItemRow
+          cards.map((c, i) => (
+            <CardRow
+              key={cardKeys[i] ?? rowKey(c)}
+              c={c}
               index={i}
               total={cards.length}
-              {...rowActions(i, c)}
-              onMove={(d) => moveCard(i, d)}
-              onRemove={() => removeCard(i)}
+              rowId={cardKeys[i] ?? rowKey(c)}
+              rowActions={rowActions}
+              focused={focusIndex === i}
+              focusCloze={focusIndex === i ? focusCloze : null}
               readOnly={readOnly}
               dragScope={dndScope}
-              onDragReorder={(from, to) => updateCards(arrayMove(cards, from, to))}
-              title={`${t("admin.structured.card", { n: i + 1 })}${itemSnippet(c, ["front", "text", "back"])}`}
-              collapsible
-            >
-              <Field label="ID">
-                <Input
-                  value={c.id ?? ""}
-                  onChange={(e) => patchCard(i, { id: e.target.value })}
-                  readOnly={readOnly}
-                  className="font-mono text-xs"
-                  placeholder="fc-001"
-                />
-              </Field>
-              <Field label={t("admin.structured.type")}>
-                <Select
-                  value={c.type ?? "basic"}
-                  onValueChange={(v) => patchCard(i, { type: v === "basic" ? undefined : v })}
-                  disabled={readOnly}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="basic">{t("admin.structured.basicFrontBack")}</SelectItem>
-                    <SelectItem value="cloze">{t("admin.structured.clozeType")}</SelectItem>
-                  </SelectContent>
-                </Select>
-              </Field>
-              {isCloze ? (
-                <>
-                  <Field label="Text" hint="Use {{c1::answer::hint}} for cloze deletions">
-                    <MilkdownEditor
-  value={c.text ?? ""}
-  onChange={(v) => patchCard(i, { text: v })}
-  readOnly={readOnly}
-  r2KeyBase={r2KeyBase}
-  rawR2Key={rawR2Key}
-  className="min-h-[120px]"
-/>
-                  </Field>
-                  <Field label="Extra (shown under answer)">
-                    <MilkdownEditor
-  value={c.extra ?? ""}
-  onChange={(v) => patchCard(i, { extra: v })}
-  readOnly={readOnly}
-  r2KeyBase={r2KeyBase}
-  rawR2Key={rawR2Key}
-  className="min-h-[120px]"
-/>
-                  </Field>
-                </>
-              ) : (
-                <>
-                  <Field label="Front">
-                    <MilkdownEditor
-  value={c.front ?? ""}
-  onChange={(v) => patchCard(i, { front: v })}
-  readOnly={readOnly}
-  r2KeyBase={r2KeyBase}
-  rawR2Key={rawR2Key}
-  className="min-h-[120px]"
-/>
-                  </Field>
-                  <Field label="Back">
-                    <MilkdownEditor
-  value={c.back ?? ""}
-  onChange={(v) => patchCard(i, { back: v })}
-  readOnly={readOnly}
-  r2KeyBase={r2KeyBase}
-  rawR2Key={rawR2Key}
-  className="min-h-[120px]"
-/>
-                  </Field>
-                </>
-              )}
-              <CardAssetFields
-                card={c}
-                onPatch={(patch) => patchCard(i, patch)}
-                readOnly={readOnly}
-                r2KeyBase={r2KeyBase}
-                rawR2Key={rawR2Key}
-              />
-              <CardPreviewField
-                card={c}
-                r2KeyBase={r2KeyBase}
-                rawR2Key={rawR2Key}
-                clozeIdx={focusIndex === i ? focusCloze : null}
-              />
-              {subdecks.length > 0 && (
-                <Field label="Subdeck">
-                  <Select
-                    value={c.subdeckId ?? ""}
-                    onValueChange={(v) => patchCard(i, { subdeckId: v || undefined })}
-                    disabled={readOnly}
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder={t("common.none")} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="">{t("common.none")}</SelectItem>
-                      {subdecks.map((sd) => (
-                        <SelectItem key={sd.id} value={sd.id}>{sd.title || sd.id}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </Field>
-              )}
-              <TagListField
-                label="Tags"
-                tags={c.tags ?? []}
-                onChange={(v) => patchCard(i, { tags: v })}
-                readOnly={readOnly}
-              />
-            </ItemRow>
-            </div>
-          );
-        }))}
+              onMove={moveCardAt}
+              onRemove={removeCardAt}
+              onPatch={patchCardAt}
+              onDragReorder={reorderCards}
+              r2KeyBase={r2KeyBase}
+              rawR2Key={rawR2Key}
+              subdecks={subdecks}
+            />
+          )))}
           </div>
         </CollapseContext.Provider>
     </div>
   );
 }
+
+/**
+ * Memoized single card row. Receives the stable `c` object identity —
+ * untouched rows skip re-render when another row is edited (parent patches
+ * map-preserve refs). All callbacks are stable (index-arg form), so props
+ * compare equal for every row except the edited one.
+ */
+export const CardRow = React.memo(function CardRow({
+  c,
+  index: i,
+  total,
+  rowId,
+  rowActions,
+  focused,
+  focusCloze,
+  readOnly,
+  dragScope,
+  onMove,
+  onRemove,
+  onPatch,
+  onDragReorder,
+  r2KeyBase,
+  rawR2Key,
+  subdecks,
+}: {
+  c: any;
+  index: number;
+  total: number;
+  rowId: string;
+  /** Stable factory from useListActions — called during this row's own
+   *  render (each call builds a fresh object, so the parent must NOT
+   *  pre-call it: that would break memo comparison for every row). */
+  rowActions: (index: number, item: any) => Record<string, any>;
+  focused: boolean;
+  focusCloze?: number | null;
+  readOnly?: boolean;
+  dragScope: string;
+  onMove: (i: number, delta: number) => void;
+  onRemove: (i: number) => void;
+  onPatch: (i: number, patch: any) => void;
+  onDragReorder: (from: number, to: number) => void;
+  r2KeyBase?: string;
+  rawR2Key?: string;
+  subdecks: any[];
+}) {
+  const { t } = useI18n();
+  const isCloze = (c.type ?? "basic") === "cloze";
+  const handleMove = React.useCallback((d: number) => onMove(i, d), [onMove, i]);
+  const handleRemove = React.useCallback(() => onRemove(i), [onRemove, i]);
+  const handleAssets = React.useCallback((patch: any) => onPatch(i, patch), [onPatch, i]);
+  const handleTags = React.useCallback((v: string[]) => onPatch(i, { tags: v }), [onPatch, i]);
+  const title = React.useMemo(
+    () => `${t("admin.structured.card", { n: i + 1 })}${itemSnippet(c, ["front", "text", "back"])}`,
+    [t, i, c],
+  );
+  const tagsValue = c.tags ?? [];
+  return (
+    <div data-focus-id={c?.id ?? undefined} className={cn(focused && `rounded-lg ${FOCUS_RING_CLASS}`)}>
+    <ItemRow
+      index={i}
+      total={total}
+      {...rowActions(i, c)}
+      itemId={rowId}
+      onMove={handleMove}
+      onRemove={handleRemove}
+      readOnly={readOnly}
+      dragScope={dragScope}
+      onDragReorder={onDragReorder}
+      title={title}
+      collapsible
+    >
+      <Field label="ID">
+        <Input
+          value={c.id ?? ""}
+          onChange={(e) => onPatch(i, { id: e.target.value })}
+          readOnly={readOnly}
+          className="font-mono text-xs"
+          placeholder="fc-001"
+        />
+      </Field>
+      <Field label={t("admin.structured.type")}>
+        <Select
+          value={c.type ?? "basic"}
+          onValueChange={(v) => onPatch(i, { type: v === "basic" ? undefined : v })}
+          disabled={readOnly}
+        >
+          <SelectTrigger>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="basic">{t("admin.structured.basicFrontBack")}</SelectItem>
+            <SelectItem value="cloze">{t("admin.structured.clozeType")}</SelectItem>
+          </SelectContent>
+        </Select>
+      </Field>
+      {isCloze ? (
+        <>
+          <Field label="Text" hint="Use {{c1::answer::hint}} for cloze deletions">
+            <MilkdownEditor
+              value={c.text ?? ""}
+              onChange={(v) => onPatch(i, { text: v })}
+              readOnly={readOnly}
+              r2KeyBase={r2KeyBase}
+              rawR2Key={rawR2Key}
+              className="min-h-[120px]"
+            />
+          </Field>
+          <Field label="Extra (shown under answer)">
+            <MilkdownEditor
+              value={c.extra ?? ""}
+              onChange={(v) => onPatch(i, { extra: v })}
+              readOnly={readOnly}
+              r2KeyBase={r2KeyBase}
+              rawR2Key={rawR2Key}
+              className="min-h-[120px]"
+            />
+          </Field>
+        </>
+      ) : (
+        <>
+          <Field label="Front">
+            <MilkdownEditor
+              value={c.front ?? ""}
+              onChange={(v) => onPatch(i, { front: v })}
+              readOnly={readOnly}
+              r2KeyBase={r2KeyBase}
+              rawR2Key={rawR2Key}
+              className="min-h-[120px]"
+            />
+          </Field>
+          <Field label="Back">
+            <MilkdownEditor
+              value={c.back ?? ""}
+              onChange={(v) => onPatch(i, { back: v })}
+              readOnly={readOnly}
+              r2KeyBase={r2KeyBase}
+              rawR2Key={rawR2Key}
+              className="min-h-[120px]"
+            />
+          </Field>
+        </>
+      )}
+      <CardAssetFields
+        card={c}
+        onPatch={handleAssets}
+        readOnly={readOnly}
+        r2KeyBase={r2KeyBase}
+        rawR2Key={rawR2Key}
+      />
+      <CardPreviewField
+        card={c}
+        r2KeyBase={r2KeyBase}
+        rawR2Key={rawR2Key}
+        clozeIdx={focusCloze}
+      />
+      {subdecks.length > 0 && (
+        <Field label="Subdeck">
+          <Select
+            value={c.subdeckId ?? ""}
+            onValueChange={(v) => onPatch(i, { subdeckId: v || undefined })}
+            disabled={readOnly}
+          >
+            <SelectTrigger>
+              <SelectValue placeholder={t("common.none")} />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="">{t("common.none")}</SelectItem>
+              {subdecks.map((sd) => (
+                <SelectItem key={sd.id} value={sd.id}>{sd.title || sd.id}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </Field>
+      )}
+      <TagListField
+        label="Tags"
+        tags={tagsValue}
+        onChange={handleTags}
+        readOnly={readOnly}
+      />
+    </ItemRow>
+    </div>
+  );
+});
+
+/**
+ * Memoized single subdeck row. Same contract as CardRow above: stable item
+ * identity plus stable index-arg callbacks let untouched rows skip re-render.
+ */
+export const SubdeckRow = React.memo(function SubdeckRow({
+  sd,
+  index: i,
+  total,
+  rowId,
+  rowActions,
+  readOnly,
+  dragScope,
+  onMove,
+  onRemove,
+  onPatch,
+  onDragReorder,
+}: {
+  sd: any;
+  index: number;
+  total: number;
+  rowId: string;
+  /** Stable factory from useListActions — called during this row's own
+   *  render (each call builds a fresh object, so the parent must NOT
+   *  pre-call it: that would break memo comparison for every row). */
+  rowActions: (index: number, item: any) => Record<string, any>;
+  readOnly?: boolean;
+  dragScope: string;
+  onMove: (i: number, delta: number) => void;
+  onRemove: (i: number) => void;
+  onPatch: (i: number, patch: any) => void;
+  onDragReorder: (from: number, to: number) => void;
+}) {
+  const { t } = useI18n();
+  const handleMove = React.useCallback((d: number) => onMove(i, d), [onMove, i]);
+  const handleRemove = React.useCallback(() => onRemove(i), [onRemove, i]);
+  const title = React.useMemo(
+    () => sd.title || sd.id || t("admin.structured.newDeck"),
+    [sd, t],
+  );
+  return (
+    <ItemRow
+      index={i}
+      total={total}
+      {...rowActions(i, sd)}
+      itemId={rowId}
+      onMove={handleMove}
+      onRemove={handleRemove}
+      readOnly={readOnly}
+      dragScope={dragScope}
+      onDragReorder={onDragReorder}
+      title={title}
+      collapsible
+    >
+      <div className="grid gap-1.5 sm:grid-cols-2">
+        <Field label="ID">
+          <Input
+            value={sd.id ?? ""}
+            onChange={(e) => onPatch(i, { id: e.target.value })}
+            readOnly={readOnly}
+            className="font-mono text-xs"
+          />
+        </Field>
+        <Field label={t("admin.structured.subdeckTitle")}>
+          <Input
+            value={sd.title ?? ""}
+            onChange={(e) => onPatch(i, { title: e.target.value })}
+            readOnly={readOnly}
+            placeholder={t("admin.structured.newDeck")}
+          />
+        </Field>
+      </div>
+    </ItemRow>
+  );
+});
 
 /** Asset base for previewing a card in the editor: the R2 key being edited, not
  *  the published URL — a draft has never been published, and the published key
@@ -560,11 +693,20 @@ export function SubdecksEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key,
   const { t } = useI18n();
   const dndScope = React.useId();
   const decks: any[] = Array.isArray(value?.decks) ? value.decks : [];
-  const collapseState = useCollapseState(decks.map(rowKey));
+  const deckKeys = useRowKeys(decks);
+  const collapseState = useCollapseState(deckKeys);
 
-  function update(next: any[]) {
-    onChange({ ...value, decks: next });
-  }
+  // Stable list mutations ride refs (see useListMutations): row callbacks
+  // keep identity while untouched decks keep item identity
+  // (map-preserve) — memoized rows below then skip re-render.
+  const {
+    update,
+    patch: patchDeckAt,
+    move: moveDeckAt,
+    remove: removeDeckAt,
+    reorder: reorderDecks,
+    getItems: getDecks,
+  } = useListMutations(value, onChange, "decks");
   const { rowActions, pasteIntoList, canPaste, pasteBusy } = useListActions({
     kind: "deck",
     idPrefix: "deck",
@@ -573,18 +715,12 @@ export function SubdecksEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key,
     readOnly,
   });
 
-  function addDeck() {
-    update([...decks, { id: freshId("deck"), name: t("admin.structured.newDeck"), cards: [] }]);
-  }
-  function patchDeck(i: number, patch: any) {
-    update(decks.map((d, idx) => (idx === i ? { ...d, ...patch } : d)));
-  }
-  function removeDeck(i: number) {
-    update(decks.filter((_, idx) => idx !== i));
-  }
+  const addDeck = React.useCallback(() => {
+    update([...getDecks(), { id: freshId("deck"), name: t("admin.structured.newDeck"), cards: [] }]);
+  }, [update, getDecks, t]);
   return (
     <CollapseContext.Provider value={collapseState}>
-    <div className="space-y-3">
+    <div className="space-y-2">
       <ListToolbar
         onAdd={addDeck}
         addLabel={t("admin.structured.addDeck")}
@@ -596,52 +732,122 @@ export function SubdecksEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key,
         <p className="text-sm text-muted-foreground text-center py-6">{t("admin.structured.noDecks")}</p>
       ) : (
       decks.map((d, i) => (
-        <ItemRow
-          key={rowKey(d)}
+        <DeckRow
+          key={deckKeys[i] ?? rowKey(d)}
+          d={d}
           index={i}
           total={decks.length}
-          {...rowActions(i, d)}
-          onMove={(delta) => update(arrayMove(decks, i, i + delta))}
-          onRemove={() => removeDeck(i)}
+          rowId={deckKeys[i] ?? rowKey(d)}
+          rowActions={rowActions}
           readOnly={readOnly}
           dragScope={dndScope}
-          onDragReorder={(from, to) => update(arrayMove(decks, from, to))}
-          title={`${t("admin.structured.deck", { n: i + 1 })}${itemSnippet(d, ["name", "title"])}`}
-          collapsible
-        >
-          <div className="grid gap-2 sm:grid-cols-2">
-            <Field label="ID">
-              <Input
-                value={d.id ?? ""}
-                onChange={(e) => patchDeck(i, { id: e.target.value })}
-                readOnly={readOnly}
-                className="font-mono text-xs"
-              />
-            </Field>
-            <Field label={t("admin.structured.deckName")}>
-              <Input
-                value={d.name ?? d.title ?? ""}
-                onChange={(e) => patchDeck(i, { name: e.target.value, title: e.target.value })}
-                readOnly={readOnly}
-                placeholder={t("admin.structured.newDeck")}
-              />
-            </Field>
-          </div>
-          <Field label={t("admin.structured.cards")}>
-            <FlashcardEditor
-              value={{ cards: d.cards ?? [] }}
-              onChange={(v) => patchDeck(i, { cards: v.cards })}
-              readOnly={readOnly}
-              r2KeyBase={r2KeyBase}
-              rawR2Key={rawR2Key}
-              focusId={focusId}
-            />
-          </Field>
-        </ItemRow>
+          onMove={moveDeckAt}
+          onRemove={removeDeckAt}
+          onPatch={patchDeckAt}
+          onDragReorder={reorderDecks}
+          r2KeyBase={r2KeyBase}
+          rawR2Key={rawR2Key}
+          focusId={focusId}
+        />
       )))}
     </div>
     </CollapseContext.Provider>
   );
 }
+
+/**
+ * Memoized single deck row (legacy `decks` shape). Same contract as CardRow
+ * above: stable item identity plus stable index-arg callbacks let untouched
+ * rows skip re-render. The nested FlashcardEditor only re-renders when this
+ * deck's own object identity changes.
+ */
+export const DeckRow = React.memo(function DeckRow({
+  d,
+  index: i,
+  total,
+  rowId,
+  rowActions,
+  readOnly,
+  dragScope,
+  onMove,
+  onRemove,
+  onPatch,
+  onDragReorder,
+  r2KeyBase,
+  rawR2Key,
+  focusId,
+}: {
+  d: any;
+  index: number;
+  total: number;
+  rowId: string;
+  /** Stable factory from useListActions — called during this row's own
+   *  render (each call builds a fresh object, so the parent must NOT
+   *  pre-call it: that would break memo comparison for every row). */
+  rowActions: (index: number, item: any) => Record<string, any>;
+  readOnly?: boolean;
+  dragScope: string;
+  onMove: (i: number, delta: number) => void;
+  onRemove: (i: number) => void;
+  onPatch: (i: number, patch: any) => void;
+  onDragReorder: (from: number, to: number) => void;
+  r2KeyBase?: string;
+  rawR2Key?: string;
+  focusId?: string | null;
+}) {
+  const { t } = useI18n();
+  const handleMove = React.useCallback((delta: number) => onMove(i, delta), [onMove, i]);
+  const handleRemove = React.useCallback(() => onRemove(i), [onRemove, i]);
+  const handleCards = React.useCallback((v: any) => onPatch(i, { cards: v.cards }), [onPatch, i]);
+  const cardsValue = React.useMemo(() => ({ cards: d.cards ?? [] }), [d.cards]);
+  const title = React.useMemo(
+    () => `${t("admin.structured.deck", { n: i + 1 })}${itemSnippet(d, ["name", "title"])}`,
+    [t, i, d],
+  );
+  return (
+    <ItemRow
+      index={i}
+      total={total}
+      {...rowActions(i, d)}
+      itemId={rowId}
+      onMove={handleMove}
+      onRemove={handleRemove}
+      readOnly={readOnly}
+      dragScope={dragScope}
+      onDragReorder={onDragReorder}
+      title={title}
+      collapsible
+    >
+      <div className="grid gap-1.5 sm:grid-cols-2">
+        <Field label="ID">
+          <Input
+            value={d.id ?? ""}
+            onChange={(e) => onPatch(i, { id: e.target.value })}
+            readOnly={readOnly}
+            className="font-mono text-xs"
+          />
+        </Field>
+        <Field label={t("admin.structured.deckName")}>
+          <Input
+            value={d.name ?? d.title ?? ""}
+            onChange={(e) => onPatch(i, { name: e.target.value, title: e.target.value })}
+            readOnly={readOnly}
+            placeholder={t("admin.structured.newDeck")}
+          />
+        </Field>
+      </div>
+      <Field label={t("admin.structured.cards")}>
+        <FlashcardEditor
+          value={cardsValue}
+          onChange={handleCards}
+          readOnly={readOnly}
+          r2KeyBase={r2KeyBase}
+          rawR2Key={rawR2Key}
+          focusId={focusId}
+        />
+      </Field>
+    </ItemRow>
+  );
+});
 
 // ── OSCE editor (full schema: patient, hiddenProfile, rubric, questions) ───

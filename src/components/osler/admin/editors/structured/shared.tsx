@@ -248,6 +248,44 @@ export function useRowKeys<T>(items: T[]): string[] {
   return React.useMemo(() => items.map(rowKey), [items]);
 }
 
+/**
+ * Stable list mutations for one editor list. `value`/`onChange` ride refs,
+ * so `update`/`patch`/`move`/`remove`/`reorder` keep identity across renders
+ * while always writing the latest items — the precondition memoized rows
+ * need to skip re-render (untouched items keep reference identity via the
+ * map-preserve patch below).
+ */
+export function useListMutations<T extends object>(value: any, onChange: (next: any) => void, listKey: string) {
+  const valueRef = React.useRef(value);
+  valueRef.current = value;
+  const onChangeRef = React.useRef(onChange);
+  onChangeRef.current = onChange;
+  const getItems = React.useCallback((): T[] => {
+    const v = valueRef.current;
+    return Array.isArray(v?.[listKey]) ? (v[listKey] as T[]) : [];
+  }, [listKey]);
+  const update = React.useCallback((next: T[]) => {
+    onChangeRef.current({ ...valueRef.current, [listKey]: next });
+  }, [listKey]);
+  const patch = React.useCallback((i: number, p: Partial<T>) => {
+    const items = getItems();
+    update(items.map((it, idx) => (idx === i ? { ...it, ...p } : it)));
+  }, [getItems, update]);
+  const remove = React.useCallback((i: number) => {
+    update(getItems().filter((_, idx) => idx !== i));
+  }, [getItems, update]);
+  const move = React.useCallback((i: number, delta: number) => {
+    const items = getItems();
+    const j = i + delta;
+    if (j < 0 || j >= items.length) return;
+    update(arrayMove(items, i, j));
+  }, [getItems, update]);
+  const reorder = React.useCallback((from: number, to: number) => {
+    update(arrayMove(getItems(), from, to));
+  }, [getItems, update]);
+  return { update, patch, move, remove, reorder, getItems };
+}
+
 /** Ring highlight for a deep-linked row (support-ticket `?focus=` shortcut). */
 export const FOCUS_RING_CLASS = "border-primary/60 ring-2 ring-primary/20";
 
@@ -529,6 +567,10 @@ export const ItemRow = React.memo(function ItemRow({
       onDrop={handleDrop}
       onDragLeave={handleDragLeave}
       onDragEnd={handleDragEnd}
+      // Offscreen rows skip rendering (browser-level, no logic change):
+      // a 600-row bank only paints the viewport. Focus/scroll-into-view
+      // forces a render on demand, so deep links still land.
+      style={{ contentVisibility: "auto", containIntrinsicSize: "auto 56px" }}
       className={cn(
         "group/row relative border border-border rounded-lg bg-card/60 transition-colors",
         // The row is the unit of interaction, so it gets a stronger edge
@@ -726,6 +768,14 @@ export function useListActions<T extends object>({
   const { toast } = useToast();
   const { canPaste, copy, paste } = useItemClipboard(kind);
   const [busy, setBusy] = React.useState(false);
+  // Latest items ride a ref: duplicate/paste-append always write the current
+  // list, but the callbacks below keep identity across keystroke renders
+  // (no `items` dep) — the precondition memoized rows need. `onChange`
+  // itself is stable once callers use useListMutations.
+  const itemsRef = React.useRef(items);
+  itemsRef.current = items;
+  const onChangeRef = React.useRef(onChange);
+  onChangeRef.current = onChange;
 
   const announce = React.useCallback(
     (n: number) => {
@@ -750,13 +800,14 @@ export function useListActions<T extends object>({
 
   const handleDuplicate = React.useCallback(
     (index: number) => {
+      const items = itemsRef.current;
       const source = items[index];
       if (!source) return;
-      onChange([...items.slice(0, index + 1), reidItem(source, idPrefix), ...items.slice(index + 1)]);
+      onChangeRef.current([...items.slice(0, index + 1), reidItem(source, idPrefix), ...items.slice(index + 1)]);
       haptic("success");
       toast({ title: t("admin.structured.duplicated") });
     },
-    [items, onChange, idPrefix, t, toast],
+    [idPrefix, t, toast],
   );
 
   const handlePasteAfter = React.useCallback(
@@ -769,13 +820,14 @@ export function useListActions<T extends object>({
           return;
         }
         const clones = pasted as T[];
-        onChange([...items.slice(0, index + 1), ...clones, ...items.slice(index + 1)]);
+        const items = itemsRef.current;
+        onChangeRef.current([...items.slice(0, index + 1), ...clones, ...items.slice(index + 1)]);
         announce(clones.length);
       } finally {
         setBusy(false);
       }
     },
-    [items, onChange, paste, idPrefix, t, toast, announce],
+    [paste, idPrefix, t, toast, announce],
   );
 
   const handlePasteIntoList = React.useCallback(async () => {
@@ -787,16 +839,20 @@ export function useListActions<T extends object>({
         return;
       }
       const clones = pasted as T[];
-      onChange([...items, ...clones]);
+      onChangeRef.current([...itemsRef.current, ...clones]);
       announce(clones.length);
     } finally {
       setBusy(false);
     }
-  }, [items, onChange, paste, idPrefix, t, toast, announce]);
+  }, [paste, idPrefix, t, toast, announce]);
 
   /** Spread onto an `ItemRow`. Always returns a complete object so the shape
    *  is stable for JSX spreading; in read-only mode the mutating handlers are
    *  simply absent and the row renders no overflow menu.
+   *  The factory itself is stable across keystroke renders, but each CALL
+   *  builds a fresh props object — so memoized rows must receive the factory
+   *  (plus item + index) and call it during their own render, never the
+   *  pre-called product from the parent's render.
    *  Id-less items (legacy OSCE questions, data-table rows) fall back to a
    *  position key: a content hash would re-hash on every keystroke and snap an
    *  expanded row shut while typing in it. Position scrambles on reorder, but
@@ -901,11 +957,11 @@ export const CompactRow = React.memo(function CompactRow({
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropEdge(null);
       }}
       onDragEnd={handleDragEnd}
+      style={{ gridTemplateColumns: "auto 1fr auto", contentVisibility: "auto", containIntrinsicSize: "auto 48px" }}
       className={cn(
         "relative grid items-center gap-2 rounded-lg border border-border bg-card/60 p-1.5",
         gripHeld && "opacity-80",
       )}
-      style={{ gridTemplateColumns: "auto 1fr auto" }}
     >
       {/* Absolute drop indicator: the old border-swap shifted the row by 1px
           mid-drag (layout reflow on every crossing). */}
@@ -1500,7 +1556,9 @@ export function ChaptersEditor({ value, onChange, readOnly }: StructuredEditorPr
   const { t } = useI18n();
   const dndScope = React.useId();
   const chapters: any[] = Array.isArray(value?.chapters) ? value.chapters : [];
-  const collapseState = useCollapseState(chapters.map(rowKey));
+  const keys = useRowKeys(chapters);
+  const collapseState = useCollapseState(keys);
+  const { update, patch: patchChapter, move: moveChapter, remove: removeChapter, reorder, getItems } = useListMutations(value, onChange, "chapters");
   const { rowActions, pasteIntoList, canPaste, pasteBusy } = useListActions({
     kind: "chapter",
     idPrefix: "ch",
@@ -1509,25 +1567,9 @@ export function ChaptersEditor({ value, onChange, readOnly }: StructuredEditorPr
     readOnly,
   });
 
-  function update(next: any[]) {
-    onChange({ ...value, chapters: next });
-  }
-  function addChapter() {
-    update([...chapters, { id: freshId("ch"), title: "" }]);
-  }
-  function moveChapter(i: number, delta: number) {
-    const j = i + delta;
-    if (j < 0 || j >= chapters.length) return;
-    const next = [...chapters];
-    [next[i], next[j]] = [next[j], next[i]];
-    update(next);
-  }
-  function removeChapter(i: number) {
-    update(chapters.filter((_, idx) => idx !== i));
-  }
-  function patchChapter(i: number, patch: any) {
-    update(chapters.map((c, idx) => (idx === i ? { ...c, ...patch } : c)));
-  }
+  const addChapter = React.useCallback(() => {
+    update([...getItems(), { id: freshId("ch"), title: "" }]);
+  }, [update, getItems]);
   const [clearArmed, setClearArmed] = React.useState(false);
   React.useEffect(() => {
     if (!clearArmed) return;
@@ -1600,41 +1642,99 @@ export function ChaptersEditor({ value, onChange, readOnly }: StructuredEditorPr
           <p className="text-sm text-muted-foreground text-center py-4">{t("admin.structured.noChapters")}</p>
         ) : (
           chapters.map((c, i) => (
-            <ItemRow
-              key={rowKey(c)}
+            <PackChapterRow
+              key={keys[i] ?? rowKey(c)}
+              c={c}
               index={i}
               total={chapters.length}
-              {...rowActions(i, c)}
-              onMove={(d) => moveChapter(i, d)}
-              onRemove={() => removeChapter(i)}
+              rowId={keys[i] ?? rowKey(c)}
+              rowActions={rowActions}
               readOnly={readOnly}
               dragScope={dndScope}
-              onDragReorder={(from, to) => update(arrayMove(chapters, from, to))}
-              title={c.title ? `${i + 1}. ${c.title}` : t("admin.structured.chapterFallback", { n: String(i + 1) })}
+              onMove={moveChapter}
+              onRemove={removeChapter}
+              onPatch={patchChapter}
+              onDragReorder={reorder}
+            />
+          ))
+        )}
+      </div>
+    </CollapseContext.Provider>
+  );
+}
+
+/** Memoized pack-chapter row (small list, but keeps the pattern uniform so a
+ *  30-block chapter list doesn't re-render every row per keystroke). */
+const PackChapterRow = React.memo(function PackChapterRow({
+  c,
+  index: i,
+  total,
+  rowId,
+  rowActions,
+  readOnly,
+  dragScope,
+  onMove,
+  onRemove,
+  onPatch,
+  onDragReorder,
+}: {
+  c: any;
+  index: number;
+  total: number;
+  rowId: string;
+  rowActions: (index: number, item: any) => Record<string, any>;
+  readOnly?: boolean;
+  dragScope: string;
+  onMove: (i: number, delta: number) => void;
+  onRemove: (i: number) => void;
+  onPatch: (i: number, patch: any) => void;
+  onDragReorder: (from: number, to: number) => void;
+}) {
+  const { t } = useI18n();
+  const handleMove = React.useCallback((d: number) => onMove(i, d), [onMove, i]);
+  const handleRemove = React.useCallback(() => onRemove(i), [onRemove, i]);
+  const title = c.title ? `${i + 1}. ${c.title}` : t("admin.structured.chapterFallback", { n: String(i + 1) });
+  const csv = (v: unknown): string => (Array.isArray(v) ? v.join(", ") : "");
+  const parseCsv = (s: string): string[] =>
+    s.split(",").map((x) => x.trim()).filter(Boolean);
+  return (
+            <ItemRow
+              index={i}
+              total={total}
+              {...rowActions(i, c)}
+              itemId={rowId}
+              onMove={handleMove}
+              onRemove={handleRemove}
+              readOnly={readOnly}
+              dragScope={dragScope}
+              onDragReorder={onDragReorder}
+              title={title}
               collapsible
             >
               <Field label="ID">
                 <Input
                   value={c.id ?? ""}
-                  onChange={(e) => patchChapter(i, { id: e.target.value })}
+                  onChange={(e) => onPatch(i, { id: e.target.value })}
                   readOnly={readOnly}
-                  className="font-mono text-xs"
+                  className="font-mono text-xs h-8"
                   placeholder="ch-001"
                 />
               </Field>
               <Field label={t("admin.structured.chapterTitle")}>
                 <Input
                   value={c.title ?? ""}
-                  onChange={(e) => patchChapter(i, { title: e.target.value })}
+                  onChange={(e) => onPatch(i, { title: e.target.value })}
                   readOnly={readOnly}
                   placeholder={t("admin.structured.chapterTitleExample")}
+                  className="h-8"
                 />
               </Field>
               <Field label={t("admin.structured.chapterDescription")}>
                 <Input
                   value={c.description ?? ""}
-                  onChange={(e) => patchChapter(i, { description: e.target.value })}
+                  onChange={(e) => onPatch(i, { description: e.target.value })}
                   readOnly={readOnly}
+                  className="h-8"
                 />
               </Field>
               <div className="grid grid-cols-3 gap-2">
@@ -1645,10 +1745,10 @@ export function ChaptersEditor({ value, onChange, readOnly }: StructuredEditorPr
                     value={c.start ?? c.from ?? ""}
                     onChange={(e) => {
                       const v = e.target.value === "" ? undefined : Number(e.target.value);
-                      patchChapter(i, { start: v, from: undefined });
+                      onPatch(i, { start: v, from: undefined });
                     }}
                     readOnly={readOnly}
-                    className="tabular-nums"
+                    className="tabular-nums h-8"
                     placeholder="1"
                   />
                 </Field>
@@ -1659,44 +1759,41 @@ export function ChaptersEditor({ value, onChange, readOnly }: StructuredEditorPr
                     value={c.end ?? c.to ?? ""}
                     onChange={(e) => {
                       const v = e.target.value === "" ? undefined : Number(e.target.value);
-                      patchChapter(i, { end: v, to: undefined });
+                      onPatch(i, { end: v, to: undefined });
                     }}
                     readOnly={readOnly}
-                    className="tabular-nums"
+                    className="tabular-nums h-8"
                     placeholder="40"
                   />
                 </Field>
                 <Field label={t("admin.structured.chapterRange")} hint="1-40">
                   <Input
                     value={c.range ?? ""}
-                    onChange={(e) => patchChapter(i, { range: e.target.value || undefined })}
+                    onChange={(e) => onPatch(i, { range: e.target.value || undefined })}
                     readOnly={readOnly}
                     placeholder="1-40"
+                    className="h-8"
                   />
                 </Field>
               </div>
               <Field label={t("admin.structured.chapterQuestionIds")} hint="a, b, c">
                 <Input
                   value={csv(c.questionIds)}
-                  onChange={(e) => patchChapter(i, { questionIds: parseCsv(e.target.value) })}
+                  onChange={(e) => onPatch(i, { questionIds: parseCsv(e.target.value) })}
                   readOnly={readOnly}
-                  className="font-mono text-xs"
+                  className="font-mono text-xs h-8"
                   placeholder="q-001, q-002"
                 />
               </Field>
               <Field label={t("admin.structured.chapterPassageIds")} hint="a, b, c">
                 <Input
                   value={csv(c.passageIds)}
-                  onChange={(e) => patchChapter(i, { passageIds: parseCsv(e.target.value) })}
+                  onChange={(e) => onPatch(i, { passageIds: parseCsv(e.target.value) })}
                   readOnly={readOnly}
-                  className="font-mono text-xs"
+                  className="font-mono text-xs h-8"
                   placeholder="p-001"
                 />
               </Field>
             </ItemRow>
-          ))
-        )}
-      </div>
-    </CollapseContext.Provider>
   );
-}
+});
