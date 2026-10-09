@@ -238,7 +238,13 @@ export function useCollapseState(ids: string[], focusId?: string | null) {
     });
   }, []);
   const expandAll = React.useCallback(() => setCollapsed({}), []);
-  return { collapsed, toggle, collapseAll, expandAll, total: ids.length };
+  // Memoized context value: ListToolbar and every ItemRow consume this
+  // context, and a fresh object literal per render would re-render them all
+  // on each keystroke despite the memo boundaries above them.
+  return React.useMemo(
+    () => ({ collapsed, toggle, collapseAll, expandAll, total: ids.length }),
+    [collapsed, toggle, collapseAll, expandAll, ids.length],
+  );
 }
 
 /** Memoized row keys for a list: recomputed only when item identity changes.
@@ -1611,10 +1617,6 @@ export function ChaptersEditor({ value, onChange, readOnly }: StructuredEditorPr
     }
     onChange(next);
   }
-  const csv = (v: unknown): string => (Array.isArray(v) ? v.join(", ") : "");
-  const parseCsv = (s: string): string[] =>
-    s.split(",").map((x) => x.trim()).filter(Boolean);
-
   return (
     <CollapseContext.Provider value={collapseState}>
       <div className="space-y-3">
