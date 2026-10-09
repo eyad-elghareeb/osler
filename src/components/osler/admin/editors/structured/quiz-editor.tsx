@@ -7,7 +7,7 @@ import { cn } from "@/lib/utils";
 import { AnimatedDisclosure } from "@/components/osler/ui-primitives";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { StructuredEditorProps, Field, CollapseContext, questionSnippet, useCollapseState, useFocusScroll, FOCUS_RING_CLASS, ListToolbar, arrayMove, ItemRow, OptionsPreview, TagListField, ImageListField, MilkdownEditor, ChaptersEditor, rowKey, useListActions } from "./shared";
+import { StructuredEditorProps, Field, CollapseContext, questionSnippet, useCollapseState, useFocusScroll, FOCUS_RING_CLASS, ListToolbar, arrayMove, ItemRow, OptionsPreview, TagListField, ImageListField, MilkdownEditor, ChaptersEditor, rowKey, useListActions, useRowKeys } from "./shared";
 import { freshId } from "@/components/osler/admin/editors/item-clipboard";
 import { PassagesEditor } from "./bank-editor";
 import { EmqsEditor } from "./emq-editor";
@@ -27,38 +27,32 @@ export function QuizEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, hid
   const { t } = useI18n();
   const dndScope = React.useId();
   const questions: any[] = Array.isArray(value?.questions) ? value.questions : [];
+  const keys = useRowKeys(questions);
   // Hooks must run before the passages early-return below — the value shape
   // can change between renders, and a conditional hook crashes React.
   const focusIndex = focusId ? questions.findIndex((q) => q?.id === focusId) : -1;
   const collapseState = useCollapseState(
-    questions.map(rowKey),
-    focusIndex >= 0 ? rowKey(questions[focusIndex]) : undefined,
+    keys,
+    focusIndex >= 0 ? keys[focusIndex] : undefined,
   );
   useFocusScroll(focusIndex >= 0 ? focusId : null);
 
-  function update(next: any[]) {
-    onChange({ ...value, questions: next });
-  }
-  const { rowActions, pasteIntoList, canPaste, pasteBusy } = useListActions({
-    kind: "question",
-    idPrefix: "q",
-    items: questions,
-    onChange: update,
-    readOnly,
-  });
-
-  if (Array.isArray(value?.passages)) {
-    return (
-      <div className="space-y-4">
-        <PassagesEditor value={value} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} twoColumn={twoColumn} />
-        {!hideEmqs && <EmqsEditor value={value} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} />}
-      </div>
-    );
-  }
-
-  function addQuestion() {
+  // Stable list mutations: `onChange` from the parent is the only dep, so
+  // row callbacks keep identity while untouched questions keep item
+  // identity (map-preserve) — memoized rows below then skip re-render.
+  const onChangeRef = React.useRef(onChange);
+  onChangeRef.current = onChange;
+  const valueRef = React.useRef(value);
+  valueRef.current = value;
+  const update = React.useCallback((next: any[]) => {
+    onChangeRef.current({ ...valueRef.current, questions: next });
+  }, []);
+  const questionsRef = React.useRef(questions);
+  questionsRef.current = questions;
+  const addQuestion = React.useCallback(() => {
+    const qs = questionsRef.current;
     update([
-      ...questions,
+      ...qs,
       {
         id: freshId("q"),
         question: "",
@@ -69,62 +63,163 @@ export function QuizEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, hid
         difficulty: 2,
       },
     ]);
-  }
-  function moveQuestion(i: number, delta: number) {
+  }, [update]);
+  const moveQuestion = React.useCallback((i: number, delta: number) => {
+    const qs = questionsRef.current;
     const j = i + delta;
-    if (j < 0 || j >= questions.length) return;
-    const next = [...questions];
+    if (j < 0 || j >= qs.length) return;
+    const next = [...qs];
     [next[i], next[j]] = [next[j], next[i]];
     update(next);
-  }
-  function removeQuestion(i: number) {
-    update(questions.filter((_, idx) => idx !== i));
-  }
-  function patchQuestion(i: number, patch: any) {
-    update(questions.map((q, idx) => (idx === i ? { ...q, ...patch } : q)));
+  }, [update]);
+  const removeQuestion = React.useCallback((i: number) => {
+    update(questionsRef.current.filter((_, idx) => idx !== i));
+  }, [update]);
+  const patchQuestion = React.useCallback((i: number, patch: any) => {
+    update(questionsRef.current.map((q, idx) => (idx === i ? { ...q, ...patch } : q)));
+  }, [update]);
+  const handleDragReorder = React.useCallback((from: number, to: number) => {
+    update(arrayMove(questionsRef.current, from, to));
+  }, [update]);
+  const { rowActions, pasteIntoList, canPaste, pasteBusy } = useListActions({
+    kind: "question",
+    idPrefix: "q",
+    items: questions,
+    onChange: update,
+    readOnly,
+  });
+  const addLabel = t("admin.content.editor.addQuestion");
+
+  if (Array.isArray(value?.passages)) {
+    return (
+      <div className="space-y-4">
+        <PassagesEditor value={value} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} twoColumn={twoColumn} />
+        {!hideEmqs && <EmqsEditor value={value} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} />}
+      </div>
+    );
   }
 
   return (
     <CollapseContext.Provider value={collapseState}>
-      <div className="space-y-3">
+      <div className="space-y-2">
         {!hideChapters && <ChaptersEditor value={value} onChange={onChange} readOnly={readOnly} />}
-        <ListToolbar onAdd={addQuestion} addLabel={t("admin.content.editor.addQuestion")} readOnly={readOnly} showCollapseControls onPaste={pasteIntoList} canPaste={canPaste} pasteBusy={pasteBusy} />
+        <ListToolbar onAdd={addQuestion} addLabel={addLabel} readOnly={readOnly} showCollapseControls onPaste={pasteIntoList} canPaste={canPaste} pasteBusy={pasteBusy} />
         {questions.length === 0 ? (
           <p className="text-sm text-muted-foreground text-center py-6">{t("admin.structured.noQuestions")}</p>
         ) : (
-          <div className={cn("grid grid-cols-1 gap-2 items-start", twoColumn && "2xl:grid-cols-2")}>
+          <div className={cn("grid grid-cols-1 gap-1.5 items-start", twoColumn && "2xl:grid-cols-2")}>
           {questions.map((q, i) => (
-            <div
-              key={rowKey(q)}
-              data-focus-id={q?.id ?? undefined}
-              className={cn(focusIndex === i && `rounded-lg ${FOCUS_RING_CLASS}`)}
-            >
-            <ItemRow
+            <QuestionRow
+              key={keys[i] ?? rowKey(q)}
+              q={q}
               index={i}
               total={questions.length}
-              {...rowActions(i, q)}
-              onMove={(d) => moveQuestion(i, d)}
-              onRemove={() => removeQuestion(i)}
+              rowId={keys[i] ?? rowKey(q)}
+              rowActionProps={rowActions(i, q)}
+              focused={focusIndex === i}
               readOnly={readOnly}
               dragScope={dndScope}
-              onDragReorder={(from, to) => update(arrayMove(questions, from, to))}
-              title={`${t("admin.content.editor.question", { n: i + 1 })}${questionSnippet(q)}`}
-              collapsible
-              collapsedPreview={<OptionsPreview item={q} />}
-            >
+              onMove={moveQuestion}
+              onRemove={removeQuestion}
+              onPatch={patchQuestion}
+              onDragReorder={handleDragReorder}
+              r2KeyBase={r2KeyBase}
+              rawR2Key={rawR2Key}
+            />
+          ))}
+          </div>
+      )}
+        {!hideEmqs && <EmqsEditor value={value} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} />}
+      </div>
+    </CollapseContext.Provider>
+  );
+}
+
+/**
+ * Memoized single question row. Receives the stable `q` object identity —
+ * untouched rows skip re-render when another row is edited (parent patches
+ * map-preserve refs). All callbacks are stable (index-arg form), so props
+ * compare equal for every row except the edited one.
+ */
+const QuestionRow = React.memo(function QuestionRow({
+  q,
+  index: i,
+  total,
+  rowId,
+  rowActionProps,
+  focused,
+  readOnly,
+  dragScope,
+  onMove,
+  onRemove,
+  onPatch,
+  onDragReorder,
+  r2KeyBase,
+  rawR2Key,
+}: {
+  q: any;
+  index: number;
+  total: number;
+  rowId: string;
+  rowActionProps: Record<string, any>;
+  focused: boolean;
+  readOnly?: boolean;
+  dragScope: string;
+  onMove: (i: number, delta: number) => void;
+  onRemove: (i: number) => void;
+  onPatch: (i: number, patch: any) => void;
+  onDragReorder: (from: number, to: number) => void;
+  r2KeyBase?: string;
+  rawR2Key?: string;
+}) {
+  const { t } = useI18n();
+  const handleMove = React.useCallback((d: number) => onMove(i, d), [onMove, i]);
+  const handleRemove = React.useCallback(() => onRemove(i), [onRemove, i]);
+  const handleChoices = React.useCallback((options: any[], correct: number) => onPatch(i, { options, correct }), [onPatch, i]);
+  const title = React.useMemo(
+    () => `${t("admin.content.editor.question", { n: i + 1 })}${questionSnippet(q)}`,
+    [t, i, q],
+  );
+  const preview = React.useMemo(() => <OptionsPreview item={q} />, [q]);
+  const stemValue = q.question ?? q.stem ?? "";
+  const explanationValue = q.explanation ?? "";
+  const choicesValue = q.options ?? q.choices ?? [];
+  const tagsValue = q.tags ?? [];
+  const chapterValue = q.chapter ?? q.chapterId ?? "";
+  const hasImages = !!(q.images || q.choiceImages || q.explanationImages);
+  const useChapterId = !!(q.chapterId && !q.chapter);
+  return (
+    <div
+      data-focus-id={q?.id ?? undefined}
+      className={cn(focused && `rounded-lg ${FOCUS_RING_CLASS}`)}
+    >
+      <ItemRow
+        index={i}
+        total={total}
+        {...rowActionProps}
+        itemId={rowId}
+        onMove={handleMove}
+        onRemove={handleRemove}
+        readOnly={readOnly}
+        dragScope={dragScope}
+        onDragReorder={onDragReorder}
+        title={title}
+        collapsible
+        collapsedPreview={preview}
+      >
             <Field label="ID">
               <Input
                 value={q.id ?? ""}
-                onChange={(e) => patchQuestion(i, { id: e.target.value })}
+                onChange={(e) => onPatch(i, { id: e.target.value })}
                 readOnly={readOnly}
-                className="font-mono text-xs"
+                className="font-mono text-xs h-8"
                 placeholder="q-001"
               />
             </Field>
             <Field label={t("admin.content.editor.stem")} hint="Markdown supported">
               <MilkdownEditor
-  value={q.question ?? q.stem ?? ""}
-  onChange={(v) => patchQuestion(i, { question: v, stem: v })}
+  value={stemValue}
+  onChange={(v) => onPatch(i, { question: v, stem: v })}
   readOnly={readOnly}
   r2KeyBase={r2KeyBase}
   rawR2Key={rawR2Key}
@@ -133,15 +228,15 @@ export function QuizEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, hid
 />
             </Field>
             <ChoicesEditor
-              choices={q.options ?? q.choices ?? []}
+              choices={choicesValue}
               correct={q.correct}
-              onChange={(options, correct) => patchQuestion(i, { options, correct })}
+              onChange={handleChoices}
               readOnly={readOnly}
             />
             <Field label={t("admin.content.editor.explanation")} hint="Markdown supported">
               <MilkdownEditor
-  value={q.explanation ?? ""}
-  onChange={(v) => patchQuestion(i, { explanation: v })}
+  value={explanationValue}
+  onChange={(v) => onPatch(i, { explanation: v })}
   readOnly={readOnly}
   r2KeyBase={r2KeyBase}
   rawR2Key={rawR2Key}
@@ -153,22 +248,22 @@ export function QuizEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, hid
             <AnimatedDisclosure
               label={t("admin.structured.images")}
               icon={ImagePlus}
-              defaultOpen={!!(q.images || q.choiceImages || q.explanationImages)}
+              defaultOpen={hasImages}
             >
-              <div className="space-y-3">
+              <div className="space-y-2">
                 <ImageListField
                   label="Stem image(s)"
                   images={q.images}
-                  onChange={(v) => patchQuestion(i, { images: v })}
+                  onChange={(v) => onPatch(i, { images: v })}
                   readOnly={readOnly}
                   r2KeyBase={r2KeyBase}
                   rawR2Key={rawR2Key}
                   hint="ecg.png, images/ecg.png, or an https:// CDN URL"
                 />
                 <ChoiceImagesEditor
-                  choices={q.options ?? q.choices ?? []}
+                  choices={choicesValue}
                   choiceImages={q.choiceImages}
-                  onChange={(v) => patchQuestion(i, { choiceImages: v })}
+                  onChange={(v) => onPatch(i, { choiceImages: v })}
                   readOnly={readOnly}
                   r2KeyBase={r2KeyBase}
                   rawR2Key={rawR2Key}
@@ -176,7 +271,7 @@ export function QuizEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, hid
                 <ImageListField
                   label="Explanation image(s)"
                   images={q.explanationImages}
-                  onChange={(v) => patchQuestion(i, { explanationImages: v })}
+                  onChange={(v) => onPatch(i, { explanationImages: v })}
                   readOnly={readOnly}
                   r2KeyBase={r2KeyBase}
                   rawR2Key={rawR2Key}
@@ -186,8 +281,8 @@ export function QuizEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, hid
             </AnimatedDisclosure>
             <TagListField
               label="Tags"
-              tags={q.tags ?? []}
-              onChange={(v) => patchQuestion(i, { tags: v })}
+              tags={tagsValue}
+              onChange={(v) => onPatch(i, { tags: v })}
               readOnly={readOnly}
             />
             <Field label="Difficulty (1-5)">
@@ -196,34 +291,29 @@ export function QuizEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, hid
                 min={1}
                 max={5}
                 value={q.difficulty ?? 2}
-                onChange={(e) => patchQuestion(i, { difficulty: Number(e.target.value) })}
+                onChange={(e) => onPatch(i, { difficulty: Number(e.target.value) })}
                 readOnly={readOnly}
-                className="w-24"
+                className="w-24 h-8"
               />
             </Field>
             <Field label={t("admin.structured.chapterRef")} hint="Matches a chapter id or title above">
               <Input
-                value={q.chapter ?? q.chapterId ?? ""}
+                value={chapterValue}
                 onChange={(e) => {
                   const v = e.target.value || undefined;
-                  patchQuestion(i, q.chapterId && !q.chapter ? { chapterId: v } : { chapter: v });
+                  onPatch(i, useChapterId ? { chapterId: v } : { chapter: v });
                 }}
                 readOnly={readOnly}
                 placeholder="ch-001"
+                className="h-8"
               />
             </Field>
-          </ItemRow>
-            </div>
-          ))}
-          </div>
-      )}
-        {!hideEmqs && <EmqsEditor value={value} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} />}
-      </div>
-    </CollapseContext.Provider>
+      </ItemRow>
+    </div>
   );
-}
+});
 
-export function ChoicesEditor({
+export const ChoicesEditor = React.memo(function ChoicesEditor({
   choices,
   correct,
   onChange,
@@ -303,9 +393,9 @@ export function ChoicesEditor({
       </div>
     </Field>
   );
-}
+});
 
-export function ChoiceImagesEditor({
+export const ChoiceImagesEditor = React.memo(function ChoiceImagesEditor({
   choices,
   choiceImages,
   onChange,
@@ -350,6 +440,6 @@ export function ChoiceImagesEditor({
       </div>
     </Field>
   );
-}
+});
 
 // ── Passages editor (quiz mode + bank mode) ────────────────────────────────

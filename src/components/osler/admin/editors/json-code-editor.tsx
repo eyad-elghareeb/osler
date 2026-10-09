@@ -45,9 +45,10 @@ export function JsonCodeEditor({
     const run = () => {
       try {
         JSON.parse(value);
-        setError(null);
+        setError((prev) => (prev === null ? prev : null));
       } catch (err) {
-        setError(String(err).replace(/^SyntaxError:\s*/, ""));
+        const msg = String(err).replace(/^SyntaxError:\s*/, "");
+        setError((prev) => (prev === msg ? prev : msg));
       }
     };
     if (value.length <= LARGE_BODY) {

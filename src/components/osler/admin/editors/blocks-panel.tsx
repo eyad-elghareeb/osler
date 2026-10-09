@@ -41,9 +41,9 @@ export function BlocksPanel({
   const { toast } = useToast();
   const [size, setSize] = React.useState<number>(BLOCK_SIZE);
 
-  const total = countPoolItems(pack);
+  const total = React.useMemo(() => countPoolItems(pack), [pack]);
   const chapters = Array.isArray(pack?.chapters) ? pack.chapters : [];
-  const { count, last } = blockPreview(pack, size);
+  const { count, last } = React.useMemo(() => blockPreview(pack, size), [pack, size]);
   // Running the split on an already-split pack is a no-op, so the button stays
   // available and simply reports "already blocked" instead of a silent no-op.
   const alreadySplit = count === chapters.length && isBlockChapters(chapters);

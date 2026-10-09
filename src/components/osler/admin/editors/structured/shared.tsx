@@ -2,16 +2,13 @@
 
 import * as React from "react";
 import dynamic from "next/dynamic";
-import { motion } from "framer-motion";
 import { ChevronUp, ChevronDown, ChevronRight, ChevronsDown, ChevronsUp, Plus, Trash2, ImagePlus, Image as ImageIcon, GripVertical, Upload, Eye, Loader2, Copy, CopyPlus, ClipboardPaste, MoreHorizontal, X, Tags } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
-import { MOTION_SPRING, MOTION_TRANSITION } from "@/lib/osler/motion";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { useToast } from "@/hooks/use-toast";
 import { ImageLightbox } from "@/components/osler/admin/image-lightbox";
@@ -168,14 +165,20 @@ export function itemSnippet(item: any, keys: string[]): string {
 /**
  * Collapse state for one list, keyed by item id.
  *
- * Seeding happens once on mount (large lists start folded so a 600-question
+ * Seeding happens once on mount (all rows start folded so a 600-question
  * bank doesn't mount a thousand editors), and afterwards only *newly seen*
  * ids are seeded — so adding question 601 to a fully-collapsed bank leaves
  * the other 600 alone instead of snapping them shut again.
+ *
+ * Perf: callers build `ids` fresh on every render (`items.map(rowKey)` —
+ * prefer the memoized `useRowKeys` below). The sync below compares against
+ * the known set directly instead of JSON-serializing the whole list per
+ * render, and collapse/expand-all reuse the same known set instead of
+ * re-parsing it.
  */
 export function useCollapseState(ids: string[], focusId?: string | null) {
   const [collapsed, setCollapsed] = React.useState<Record<string, boolean>>(() => {
-    // Compact navigation by default: every other row starts folded, with
+    // Compact navigation by default: every row starts folded, with
     // the deep-linked one open. "Expand all" is one click when the author
     // actually needs the long view.
     const next: Record<string, boolean> = {};
@@ -183,21 +186,20 @@ export function useCollapseState(ids: string[], focusId?: string | null) {
     return next;
   });
   const known = React.useRef<Set<string>>(new Set(ids));
-  // Callers build this array fresh on every render (`items.map(rowKey)`), so
-  // everything below keys off a primitive instead. IDs are free-text user
-  // input and can contain spaces, so space-joining would corrupt collapse keys
-  // for the whole list on a single spaced id — JSON-encode instead.
-  const idsKey = JSON.stringify(ids);
+  // Monotonic fingerprint for the effect below: length + first/last +
+  // a cheap rolling hash. Recomputed per render but O(n) with no
+  // allocation beyond numbers (no JSON.stringify/parse churn).
+  let hash = 0;
+  for (let i = 0; i < ids.length; i++) {
+    const s = ids[i];
+    for (let j = 0; j < s.length; j++) hash = ((hash << 5) + hash + s.charCodeAt(j)) | 0;
+  }
+  const idsFingerprint = ids.length === 0 ? "" : `${ids.length}:${ids[0]}:${ids[ids.length - 1]}:${hash}`;
 
+  const idsRef = React.useRef(ids);
+  idsRef.current = ids;
   React.useEffect(() => {
-    let list: string[];
-    try {
-      const parsed: unknown = JSON.parse(idsKey);
-      if (!Array.isArray(parsed)) return;
-      list = parsed.filter((x): x is string => typeof x === "string");
-    } catch {
-      return;
-    }
+    const list = idsRef.current;
     if (!list.length) return;
     const seen = known.current;
     setCollapsed((prev) => {
@@ -210,37 +212,40 @@ export function useCollapseState(ids: string[], focusId?: string | null) {
         changed = true;
       }
       // Forget rows that were deleted so the map cannot grow without bound.
-      const present = new Set(list);
-      for (const id of Object.keys(next)) {
-        if (!present.has(id)) {
-          delete next[id];
-          seen.delete(id);
-          changed = true;
+      if (next && Object.keys(next).length > list.length + 32) {
+        const present = new Set(list);
+        for (const id of Object.keys(next)) {
+          if (!present.has(id)) {
+            delete next[id];
+            seen.delete(id);
+            changed = true;
+          }
         }
       }
       return changed ? next : prev;
     });
-  }, [idsKey]);
+  }, [idsFingerprint]);
 
   const toggle = React.useCallback((id: string) => {
     setCollapsed((prev) => ({ ...prev, [id]: !prev[id] }));
   }, []);
   const collapseAll = React.useCallback(() => {
-    let list: string[] = [];
-    try {
-      const parsed: unknown = JSON.parse(idsKey);
-      if (Array.isArray(parsed)) list = parsed.filter((x): x is string => typeof x === "string");
-    } catch {
-      list = [];
-    }
+    const seen = known.current;
     setCollapsed((prev) => {
       const next = { ...prev };
-      for (const id of list) next[id] = true;
+      for (const id of seen) next[id] = true;
       return next;
     });
-  }, [idsKey]);
+  }, []);
   const expandAll = React.useCallback(() => setCollapsed({}), []);
   return { collapsed, toggle, collapseAll, expandAll, total: ids.length };
+}
+
+/** Memoized row keys for a list: recomputed only when item identity changes.
+ *  Replaces the `items.map(rowKey)`-per-render pattern that re-hashed every
+ *  row (including the JSON.stringify fallback) on each keystroke. */
+export function useRowKeys<T>(items: T[]): string[] {
+  return React.useMemo(() => items.map(rowKey), [items]);
 }
 
 /** Ring highlight for a deep-linked row (support-ticket `?focus=` shortcut). */
@@ -269,8 +274,10 @@ export function useFocusScroll(focusId?: string | null) {
 
 /** Compact read-only options preview shown in a collapsed question row —
  *  the stem is in the title badge, so the row only needs the choices and
- *  which one is keyed, keeping question review scannable without expanding. */
-export function OptionsPreview({ item }: { item: any }) {
+ *  which one is keyed, keeping question review scannable without expanding.
+ *  Memoized: the parent re-renders on every keystroke anywhere in the pack,
+ *  and untouched rows keep their item identity (patch maps preserve refs). */
+export const OptionsPreview = React.memo(function OptionsPreview({ item }: { item: any }) {
   const options: unknown[] = Array.isArray(item?.options)
     ? item.options
     : Array.isArray(item?.choices)
@@ -300,9 +307,9 @@ export function OptionsPreview({ item }: { item: any }) {
       })}
     </ul>
   );
-}
+});
 
-export function ListToolbar({
+export const ListToolbar = React.memo(function ListToolbar({
   onAdd,
   addLabel,
   readOnly,
@@ -373,7 +380,7 @@ export function ListToolbar({
       </div>
     </div>
   );
-}
+});
 
 /** In-flight HTML5 drag, shared module-level so sibling rows (and only
  *  rows in the same list — see `dragScope`) can coordinate without lifting
@@ -388,25 +395,7 @@ export function arrayMove<T>(arr: T[], from: number, to: number): T[] {
   return next;
 }
 
-export function ItemRow({
-  index,
-  total,
-  itemId,
-  onMove,
-  onRemove,
-  onCopy,
-  onDuplicate,
-  onPasteAfter,
-  canPaste,
-  pasteBusy,
-  readOnly,
-  children,
-  title,
-  collapsible,
-  dragScope,
-  onDragReorder,
-  collapsedPreview,
-}: {
+export interface ItemRowProps {
   index: number;
   total: number;
   /** Stable identity for collapse state. Must be unique within the list —
@@ -440,11 +429,42 @@ export function ItemRow({
   /** Compact preview rendered when the row is collapsed — lets a navigation
    *  row show e.g. the question's options without expanding the full form. */
   collapsedPreview?: React.ReactNode;
-}) {
+}
+
+/**
+ * Compact reorderable row. Memoized: untouched rows keep item identity
+ * (list patches map-preserve refs) and skip re-render on keystrokes
+ * elsewhere — the win that makes 600-row banks editable.
+ *
+ * Chrome is deliberately light: one collapse button + grip + badge +
+ * icon buttons with native `title` tooltips (no per-row TooltipProvider
+ * tree, no framer-motion instances — those were ~7 mounted components per
+ * row × N rows). Expand/collapse is instant (no height animation); the
+ * chevron rotates via CSS.
+ */
+export const ItemRow = React.memo(function ItemRow({
+  index,
+  total,
+  itemId,
+  onMove,
+  onRemove,
+  onCopy,
+  onDuplicate,
+  onPasteAfter,
+  canPaste,
+  pasteBusy,
+  readOnly,
+  children,
+  title,
+  collapsible,
+  dragScope,
+  onDragReorder,
+  collapsedPreview,
+}: ItemRowProps) {
   const { t } = useI18n();
   const ctx = React.useContext(CollapseContext);
   const isCollapsed = collapsible ? (ctx.collapsed[itemId] ?? false) : false;
-  const toggleCollapse = () => ctx.toggle(itemId);
+  const toggleCollapse = React.useCallback(() => ctx.toggle(itemId), [ctx, itemId]);
 
   // The row is only draggable while the grip handle is held — otherwise
   // selecting text inside an expanded row's inputs would start a drag.
@@ -452,41 +472,54 @@ export function ItemRow({
   const [dropEdge, setDropEdge] = React.useState<"top" | "bottom" | null>(null);
   const canDrag = !!dragScope && !!onDragReorder && !readOnly;
   const hasOverflow = !!(onCopy || onDuplicate || onPasteAfter || onRemove);
+  const moveUpLabel = t("admin.structured.moveUp");
+  const moveDownLabel = t("admin.structured.moveDown");
+  const removeLabel = t("common.remove");
+  const moreLabel = t("admin.structured.duplicate");
 
-  function handleDragStart(e: React.DragEvent) {
+  const handleDragStart = React.useCallback((e: React.DragEvent) => {
     if (!canDrag || !dragScope) { e.preventDefault(); return; }
     itemDrag = { scope: dragScope, index };
     e.dataTransfer.effectAllowed = "move";
     e.dataTransfer.dropEffect = "move";
     // Firefox requires data for the drag to start.
     e.dataTransfer.setData("text/plain", String(index));
-  }
-  function handleDragOver(e: React.DragEvent) {
+  }, [canDrag, dragScope, index]);
+  const handleDragOver = React.useCallback((e: React.DragEvent) => {
     if (!canDrag || !itemDrag || itemDrag.scope !== dragScope || itemDrag.index === index) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = "move";
     const rect = e.currentTarget.getBoundingClientRect();
-    setDropEdge(e.clientY < rect.top + rect.height / 2 ? "top" : "bottom");
-  }
-  function handleDrop(e: React.DragEvent) {
+    const edge = e.clientY < rect.top + rect.height / 2 ? "top" : "bottom";
+    setDropEdge((prev) => (prev === edge ? prev : edge));
+  }, [canDrag, dragScope, index]);
+  const handleDrop = React.useCallback((e: React.DragEvent) => {
     e.preventDefault();
-    const edge = dropEdge;
-    setDropEdge(null);
-    if (!canDrag || !itemDrag || itemDrag.scope !== dragScope || edge == null) return;
-    const from = itemDrag.index;
-    let to = edge === "bottom" ? index + 1 : index;
-    if (from < to) to -= 1; // removing the source shifts later slots down
-    itemDrag = null;
-    if (from !== to) {
-      haptic("selection");
-      onDragReorder?.(from, to);
-    }
-  }
-  function handleDragEnd() {
+    setDropEdge((edge) => {
+      if (!canDrag || !itemDrag || itemDrag.scope !== dragScope || edge == null) return null;
+      const from = itemDrag.index;
+      let to = edge === "bottom" ? index + 1 : index;
+      if (from < to) to -= 1; // removing the source shifts later slots down
+      itemDrag = null;
+      if (from !== to) {
+        haptic("selection");
+        onDragReorder?.(from, to);
+      }
+      return null;
+    });
+  }, [canDrag, dragScope, index, onDragReorder]);
+  const handleDragEnd = React.useCallback(() => {
     itemDrag = null;
     setGripHeld(false);
     setDropEdge(null);
-  }
+  }, []);
+  const handleDragLeave = React.useCallback((e: React.DragEvent) => {
+    // Only clear when actually leaving the row — dragleave also fires
+    // when the pointer crosses between the row's own children.
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropEdge(null);
+  }, []);
+  const handleMoveUp = React.useCallback(() => onMove(-1), [onMove]);
+  const handleMoveDown = React.useCallback(() => onMove(1), [onMove]);
 
   return (
     <div
@@ -494,22 +527,17 @@ export function ItemRow({
       onDragStart={handleDragStart}
       onDragOver={handleDragOver}
       onDrop={handleDrop}
-      onDragLeave={(e) => {
-        // Only clear when actually leaving the row — dragleave also fires
-        // when the pointer crosses between the row's own children.
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropEdge(null);
-      }}
+      onDragLeave={handleDragLeave}
       onDragEnd={handleDragEnd}
       className={cn(
         "group/row relative border border-border rounded-lg bg-card/60 transition-colors",
-        // The row is the unit of interaction, so it gets the lift an
-        // interactive card would: a stronger edge plus a leading accent on
-        // hover, and a keyboard focus ring. Drag is pointer-only, so the
-        // focus ring and the up/down buttons are what keep reordering
-        // reachable without a mouse.
+        // The row is the unit of interaction, so it gets a stronger edge
+        // plus a leading accent on hover, and a keyboard focus ring. Drag
+        // is pointer-only, so the focus ring and the up/down buttons are
+        // what keep reordering reachable without a mouse.
         "hover:border-border-strong focus-within:border-border-strong",
         "focus-within:ring-2 focus-within:ring-primary/20",
-        isCollapsed ? "" : "p-2 space-y-2 2xl:col-span-2",
+        isCollapsed ? "" : "p-1.5 space-y-1.5 2xl:col-span-2",
         canDrag && gripHeld && "opacity-80",
       )}
     >
@@ -522,22 +550,18 @@ export function ItemRow({
           className="pointer-events-none absolute inset-y-2 -start-px w-0.5 scale-y-0 rounded-full bg-primary transition-transform duration-150 group-hover/row:scale-y-100"
         />
       )}
-      {/* Insertion marker: an absolutely-positioned rule, so a hover over
-          the drop edge never reflows the row it's hovering (a 2px border
-          swap would shift every input below it mid-drag). */}
+      {/* Insertion marker: absolutely positioned so hovering the drop edge
+          never reflows the row (a border swap would shift inputs mid-drag). */}
       {dropEdge && (
-        <motion.span
+        <span
           aria-hidden
-          initial={{ opacity: 0, scaleX: 0.6 }}
-          animate={{ opacity: 1, scaleX: 1 }}
-          transition={MOTION_TRANSITION.fast}
           className={cn(
             "pointer-events-none absolute inset-x-1 h-0.5 rounded-full bg-primary shadow-e1",
             dropEdge === "top" ? "-top-px" : "-bottom-px",
           )}
         />
       )}
-      <div className={`flex items-center gap-1.5 ${isCollapsed ? "p-2" : ""}`}>
+      <div className={cn("flex items-center gap-1", isCollapsed && "px-1.5 py-1")}>
         {collapsible && (
           <button
             type="button"
@@ -545,17 +569,11 @@ export function ItemRow({
             aria-expanded={!isCollapsed}
             aria-label={isCollapsed ? t("admin.structured.expand") : t("admin.structured.collapse")}
             title={isCollapsed ? t("admin.structured.expand") : t("admin.structured.collapse")}
-            // Feedback lands on pointer-down, not on release: the row already
-            // looks handled before the mouse comes back up (Apple-design §1).
-            className="size-7 rounded flex items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground active:bg-primary/15 active:text-primary shrink-0 transition-colors"
+            className="size-6 rounded flex items-center justify-center text-muted-foreground hover:bg-muted hover:text-foreground active:bg-primary/15 active:text-primary shrink-0 transition-colors"
           >
-            <motion.span
-              animate={{ rotate: isCollapsed ? 0 : 90 }}
-              transition={MOTION_SPRING.snappy}
-              className="flex items-center rtl-flip-x"
-            >
+            <span className={cn("flex items-center rtl-flip-x transition-transform duration-150", !isCollapsed && "rotate-90")}>
               <ChevronRight className="size-3.5" />
-            </motion.span>
+            </span>
           </button>
         )}
         {canDrag ? (
@@ -588,38 +606,26 @@ export function ItemRow({
           <div className="ms-auto flex items-center gap-0.5 shrink-0">
             {total > 1 && (
               <>
-                <TooltipProvider>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        size="iconXs"
-                        variant="ghost"
-                        onClick={() => onMove(-1)}
-                        disabled={index === 0}
-                        aria-label={t("admin.structured.moveUp")}
-                      >
-                        <ChevronUp className="size-3" />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>{t("admin.structured.moveUp")}</TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
-                <TooltipProvider>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <Button
-                        size="iconXs"
-                        variant="ghost"
-                        onClick={() => onMove(1)}
-                        disabled={index === total - 1}
-                        aria-label={t("admin.structured.moveDown")}
-                      >
-                        <ChevronDown className="size-3" />
-                      </Button>
-                    </TooltipTrigger>
-                    <TooltipContent>{t("admin.structured.moveDown")}</TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
+                <Button
+                  size="iconXs"
+                  variant="ghost"
+                  onClick={handleMoveUp}
+                  disabled={index === 0}
+                  aria-label={moveUpLabel}
+                  title={moveUpLabel}
+                >
+                  <ChevronUp className="size-3" />
+                </Button>
+                <Button
+                  size="iconXs"
+                  variant="ghost"
+                  onClick={handleMoveDown}
+                  disabled={index === total - 1}
+                  aria-label={moveDownLabel}
+                  title={moveDownLabel}
+                >
+                  <ChevronDown className="size-3" />
+                </Button>
               </>
             )}
             {/* Overflow menu: keeps the row header calm at any list length.
@@ -627,23 +633,17 @@ export function ItemRow({
                 of this" — and only Delete is promoted to the row itself. */}
             {hasOverflow && (onCopy || onDuplicate || onPasteAfter) && (
               <DropdownMenu>
-                <TooltipProvider>
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <DropdownMenuTrigger asChild>
-                        <Button
-                          size="iconXs"
-                          variant="ghost"
-                          aria-label={t("admin.structured.duplicate")}
-                          className="data-[state=open]:bg-muted"
-                        >
-                          <MoreHorizontal className="size-3.5" />
-                        </Button>
-                      </DropdownMenuTrigger>
-                    </TooltipTrigger>
-                    <TooltipContent>{t("admin.structured.duplicate")}</TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    size="iconXs"
+                    variant="ghost"
+                    aria-label={moreLabel}
+                    title={moreLabel}
+                    className="data-[state=open]:bg-muted"
+                  >
+                    <MoreHorizontal className="size-3.5" />
+                  </Button>
+                </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-48">
                   {onCopy && (
                     <DropdownMenuItem onSelect={onCopy}>
@@ -666,41 +666,27 @@ export function ItemRow({
                 </DropdownMenuContent>
               </DropdownMenu>
             )}
-            <TooltipProvider>
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    size="iconXs"
-                    variant="ghost"
-                    className="text-destructive hover:text-destructive hover:bg-destructive/10"
-                    onClick={onRemove}
-                    aria-label={t("common.remove")}
-                  >
-                    <Trash2 className="size-3" />
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>{t("common.remove")}</TooltipContent>
-              </Tooltip>
-            </TooltipProvider>
+            <Button
+              size="iconXs"
+              variant="ghost"
+              className="text-destructive hover:text-destructive hover:bg-destructive/10"
+              onClick={onRemove}
+              aria-label={removeLabel}
+              title={removeLabel}
+            >
+              <Trash2 className="size-3" />
+            </Button>
           </div>
         )}
       </div>
-      {/* Opacity + lift only: a height animation on a row holding Milkdown
-          instances forces layout on every frame and drops frames on a 600-row
-          bank. The chevron rotation carries the "opening" signal instead. */}
       {isCollapsed && collapsedPreview}
-      {!isCollapsed && (
-        <motion.div
-          initial={{ opacity: 0, y: -4 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={MOTION_TRANSITION.quick}
-        >
-          {children}
-        </motion.div>
-      )}
+      {/* Collapsed rows unmount their editors (see callers); expanded content
+          mounts instantly with no height animation — animating a row holding
+          Milkdown instances forces layout per frame on large banks. */}
+      {!isCollapsed && <div>{children}</div>}
     </div>
   );
-}
+});
 
 // ── List actions: copy / duplicate / paste ─────────────────────────────────
 
@@ -848,7 +834,7 @@ export function useListActions<T extends object>({
  * outweigh the content. Same grip-armed HTML5 drag contract as `ItemRow`, so
  * the two can sit in the same list without fighting over the drag state.
  */
-export function CompactRow({
+export const CompactRow = React.memo(function CompactRow({
   index,
   total,
   onReorder,
@@ -866,6 +852,7 @@ export function CompactRow({
   children: React.ReactNode;
 }) {
   const { t } = useI18n();
+  const removeLabel = t("common.remove");
   const [gripHeld, setGripHeld] = React.useState(false);
   const [dropEdge, setDropEdge] = React.useState<"top" | "bottom" | null>(null);
   const canDrag = !readOnly;
@@ -945,28 +932,22 @@ export function CompactRow({
       )}
       {children}
       {!readOnly && (
-        <TooltipProvider>
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                size="iconSm"
-                variant="ghost"
-                className="text-destructive hover:text-destructive hover:bg-destructive/10"
-                onClick={onRemove}
-                aria-label={t("common.remove")}
-              >
-                <Trash2 className="size-3.5" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{t("common.remove")}</TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
+        <Button
+          size="iconSm"
+          variant="ghost"
+          className="text-destructive hover:text-destructive hover:bg-destructive/10"
+          onClick={onRemove}
+          aria-label={removeLabel}
+          title={removeLabel}
+        >
+          <Trash2 className="size-3.5" />
+        </Button>
       )}
       {/* Screen-reader only ordering hint — the visual grid is position-only. */}
       <span className="sr-only">{`${index + 1} / ${total}`}</span>
     </div>
   );
-}
+});
 
 // ── Tag list (chips) ───────────────────────────────────────────────────────
 

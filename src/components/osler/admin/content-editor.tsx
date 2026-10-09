@@ -260,6 +260,10 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
   // Each shortcut shows only while its direction can actually scroll, so
   // short packs show nothing and long ones show exactly what's useful.
   const [scrollEdges, setScrollEdges] = React.useState({ top: false, bottom: false });
+  // NOTE: no `body.length` dep — every keystroke used to remove/re-add the
+  // scroll listener and recompute edges. The listener itself updates edges
+  // on scroll; content growth only matters on the next scroll event, and
+  // mode switches re-resolve the scroll element via resolveScrollEl.
   React.useEffect(() => {
     const el = resolveScrollEl();
     if (!el) {
@@ -268,12 +272,15 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
     }
     const update = () => {
       const max = el.scrollHeight - el.clientHeight;
-      setScrollEdges({ top: el.scrollTop > 300, bottom: max - el.scrollTop > 300 });
+      setScrollEdges((prev) => {
+        const next = { top: el.scrollTop > 300, bottom: max - el.scrollTop > 300 };
+        return prev.top === next.top && prev.bottom === next.bottom ? prev : next;
+      });
     };
     update();
     el.addEventListener("scroll", update, { passive: true });
     return () => el.removeEventListener("scroll", update);
-  }, [resolveScrollEl, body.length]);
+  }, [resolveScrollEl]);
 
   // Draft content type for gating MCQ-only tools (duplicate scan, bulk
   // import, test-drive). Managed mode reads it off the object; raw mode
@@ -523,22 +530,29 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
   // Intra-pack duplicate warning — non-blocking; the save proceeds and the
   // toast names the colliding ids. Full review + merging is on demand via
   // the toolbar button (openDupeDialog) because the library tab fetches
-  // every pack.
+  // every pack. Deferred to a macrotask so the O(n²) trigram scan never
+  // sits on the save's critical path, and skipped for very large packs
+  // (the dialog still scans on demand).
   function warnIntraPackDuplicates() {
     if (binaryArtifact) return;
-    try {
-      const dups = findIntraPackDuplicates(extractStems(parsedRef.current));
-      if (dups.length === 0) return;
-      toast({
-        title: t("admin.content.editor.dupWarning", { n: String(dups.length) }),
-        description: dups
-          .slice(0, 3)
-          .map((d) => `${d.a.id} ≈ ${d.b.id}`)
-          .join(" · "),
-      });
-    } catch {
-      // Best-effort only — never block a save on the similarity check.
-    }
+    const snapshot = parsedRef.current;
+    setTimeout(() => {
+      try {
+        const stems = extractStems(snapshot);
+        if (stems.length > 800) return;
+        const dups = findIntraPackDuplicates(stems);
+        if (dups.length === 0) return;
+        toast({
+          title: t("admin.content.editor.dupWarning", { n: String(dups.length) }),
+          description: dups
+            .slice(0, 3)
+            .map((d) => `${d.a.id} ≈ ${d.b.id}`)
+            .join(" · "),
+        });
+      } catch {
+        // Best-effort only — never block a save on the similarity check.
+      }
+    }, 0);
   }
 
   /** Parse the latest text right now, cancelling any pending debounced
@@ -976,16 +990,24 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
   }
 
   // ── Ctrl/Cmd+S (registry action admin.save) ──
+  // NOTE: no `body` dep — the handler saves via refs (saveDraft reads
+  // bodyRef), so re-registering the window listener on every keystroke was
+  // pure churn.
   const shortcutBindings = useShortcutBindings();
+  const saveStateRef = React.useRef({ saving, canEdit });
+  saveStateRef.current = { saving, canEdit };
+  const saveDraftRef = React.useRef(saveDraft);
+  saveDraftRef.current = saveDraft;
   React.useEffect(() => {
     function handler(e: KeyboardEvent) {
       if (matchSingleChordBinding(e, shortcutBindings, "admin") !== "admin.save") return;
       e.preventDefault();
-      if (!saving && canEdit) void saveDraft();
+      const s = saveStateRef.current;
+      if (!s.saving && s.canEdit) void saveDraftRef.current();
     }
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [saving, body, isRawMode, rawR2Key, id, canEdit, shortcutBindings]);
+  }, [isRawMode, rawR2Key, id, shortcutBindings]);
 
   /** Best-effort manifest rebuild for the category a published key belongs
    *  to — keeps student-facing manifests in sync after editor-side deletes
