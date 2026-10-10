@@ -101,7 +101,6 @@ export const StreamingMarkdown = React.memo(function StreamingMarkdown({
   }, [text]);
 
   const visible = useWordReveal(total, enabled);
-  const revealing = enabled && visible < total;
 
   // Wrap counter is local to this render — reset to 0 so the first word
   // in the document is index 0, next is 1, etc. This hook must run
@@ -175,7 +174,10 @@ export const StreamingMarkdown = React.memo(function StreamingMarkdown({
   };
 
   return (
-    <div className={revealing ? "ai-chat-msg is-writing" : "ai-chat-msg"}>
+    // No writing caret here: the pending state already shows the thinking
+    // orb, and a ▍ under settling words is noise, not progress. (OSCE keeps
+    // its own caret via AiMarkdown's `writing` prop + .osler-stream-caret.)
+    <div className="ai-chat-msg">
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={components as unknown as React.ComponentProps<typeof ReactMarkdown>["components"]}>
         {text}
       </ReactMarkdown>
