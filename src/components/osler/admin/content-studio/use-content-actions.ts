@@ -1074,14 +1074,30 @@ export function useContentActions({
     const capped = nodes.slice(0, EXPORT_MAX_PACKS);
     haptic("light");
     try {
-      const objs = await mapPool(capped, 4, (node) => adminApi.getContent(node.cloudObject!.id, { slot: "draft" }));
+      // One unreadable pack must not abort the other 24 — failures collect
+      // inline and the export proceeds with whatever loaded.
+      const loaded = await mapPool(capped, 4, async (node) => {
+        try {
+          return { ok: true as const, obj: await adminApi.getContent(node.cloudObject!.id, { slot: "draft" }), name: node.name };
+        } catch (err) {
+          return { ok: false as const, error: errText(err), name: node.name };
+        }
+      });
       const sources: BundleSource[] = [];
       let skipped = 0;
-      objs.forEach((obj, i) => {
+      const loadFailures: string[] = [];
+      const objs: { id: string; content_type: string; title: string; language: string; target_path: string | null; published_r2_key: string | null; status: string; updated_at: number; body: string; r2_key_base: string }[] = [];
+      loaded.forEach((r, i) => {
+        if (!r.ok) {
+          loadFailures.push(`${r.name}: ${r.error}`);
+          return;
+        }
+        const obj = r.obj;
         if (typeof obj.body !== "string" || !obj.body) {
           skipped += 1;
           return;
         }
+        objs.push(obj as typeof objs[number]);
         sources.push({
           id: obj.id, contentType: obj.content_type, title: obj.title ?? capped[i].name,
           language: obj.language, targetPath: obj.target_path ?? null,
@@ -1090,7 +1106,11 @@ export function useContentActions({
         });
       });
       if (sources.length === 0) {
-        toast({ title: t("admin.studio.exportEmpty"), variant: "destructive" });
+        if (loadFailures.length) {
+          toast({ title: t("admin.toast.exportFailed", { error: loadFailures[0] }), variant: "destructive" });
+        } else {
+          toast({ title: t("admin.studio.exportEmpty"), variant: "destructive" });
+        }
         return;
       }
       // packId -> successfully fetched blobs, filled below when requested.
@@ -1151,6 +1171,7 @@ export function useContentActions({
         ...(unmanaged > 0 ? [t("admin.studio.exportUnmanaged", { count: String(unmanaged) })] : []),
         ...(skipped > 0 ? [t("admin.studio.exportSkipped", { count: String(skipped) })] : []),
         ...(assetsSkipped > 0 ? [t("admin.studio.assetsSkipped", { count: String(assetsSkipped) })] : []),
+        ...(loadFailures.length ? loadFailures.slice(0, 2) : []),
       ];
       toast({
         title: t("admin.toast.exported", { count: String(sources.length) }),

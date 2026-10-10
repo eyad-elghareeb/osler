@@ -94,6 +94,7 @@ async function readZipBundle(file: File): Promise<{ packs: BundlePack[]; assetsS
   if (!manifest) throw new BundleParseError("notBundle");
   const bundle = parseBundleFile(await manifest.async("string"));
   let assetsSkipped = 0;
+  const attributed = new Set<string>();
   const packs = await Promise.all(
     bundle.packs.map(async (p) => {
       if (!p.id) return p;
@@ -102,10 +103,16 @@ async function readZipBundle(file: File): Promise<{ packs: BundlePack[]; assetsS
         .filter((k: string) => k.startsWith(prefix) && !k.endsWith("/"))
         .slice(0, 50);
       if (!keys.length) return p;
+      const seen = new Set<string>();
       const assets: { path: string; dataUri: string }[] = [];
       for (const k of keys) {
+        attributed.add(k);
         const rel = k.slice(prefix.length);
-        if (!rel || rel.includes("..") || rel.includes("\\")) continue;
+        if (!rel || rel.includes("..") || rel.includes("\\") || seen.has(rel)) {
+          assetsSkipped += 1;
+          continue;
+        }
+        seen.add(rel);
         const blob: Blob = await zip.files[k].async("blob");
         if (blob.size > 5_000_000) {
           assetsSkipped += 1;
@@ -116,6 +123,10 @@ async function readZipBundle(file: File): Promise<{ packs: BundlePack[]; assetsS
       return assets.length ? { ...p, assets } : p;
     }),
   );
+  // Asset files matching no pack id would otherwise vanish without a trace.
+  for (const k of Object.keys(zip.files)) {
+    if (k.startsWith("assets/") && !k.endsWith("/") && !attributed.has(k)) assetsSkipped += 1;
+  }
   return { packs, assetsSkipped };
 }
 
