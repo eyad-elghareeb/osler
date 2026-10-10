@@ -568,11 +568,14 @@ export function AiAssistant({
         {/* Orb shows until the first streamed token lands; afterwards the
             growing bubble itself signals progress. Rendered inside the
             assistant bubble chrome (label + box) so the status never sits
-            outside a message. */}
+            outside a message. Exit mirrors the entry (Apple §7) so the swap
+            to the real bubble crossfades instead of popping. */}
+        <AnimatePresence initial={false}>
         {loading && !(messages.at(-1)?.role === "assistant" && messages.at(-1)!.content) && (
           <motion.div
             initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0 }}
             transition={MOTION_TRANSITION.quick}
             className="flex flex-col gap-1 max-w-[85%] self-start"
           >
@@ -592,6 +595,7 @@ export function AiAssistant({
             </div>
           </motion.div>
         )}
+        </AnimatePresence>
         {error && (
           <div className="flex items-start gap-2 px-3 py-2 rounded-lg bg-destructive/10 border border-destructive/20 text-destructive text-xs">
             <AlertCircle className="size-3.5 shrink-0 mt-0.5" />
