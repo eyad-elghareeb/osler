@@ -297,7 +297,7 @@ export function QuizView({
   const eraserMode = tool === ERASER_TOOL;
   const highlightColor = tool !== null && tool !== ERASER_TOOL ? tool : color;
   // Live quiz settings (font, weight, line height, auto-submit, layout, alignment)
-  const { settings: quizSettingsState } = useQuizSettings();
+  const { settings: quizSettingsState, update: updateQuizSettings } = useQuizSettings();
   const [articleSearchOpen, setArticleSearchOpen] = React.useState(false);
   const [toolsOpen, setToolsOpen] = React.useState(false);
   const [reportOpen, setReportOpen] = React.useState(false);
@@ -566,6 +566,47 @@ export function QuizView({
   // pop, column 55%↔100% width jump, carousel flex↔contents swap). The
   // per-question `submitted` gate lives only in panel CONTENT below.
   const mobileTabsActive = isMobile && isSplitMode;
+  // ── Desktop resizable split ──────────────────────────────────────────
+  // Phones/tablets keep the 2-tab carousel above; on desktop (the flex-row
+  // branch below) a pointer-draggable divider sets the question-column
+  // fraction. Live value lives in local state during the drag (1:1 follow,
+  // Apple §2) and persists to quiz settings on release; the stored value
+  // is clamped so old/corrupt saves can never collapse a pane.
+  const splitContainerRef = React.useRef<HTMLDivElement>(null);
+  const splitValueRef = React.useRef<number | null>(null);
+  const [splitDrag, setSplitDrag] = React.useState<number | null>(null);
+  const desktopSplit = isSplitMode && !mobileTabsActive;
+  const splitRatio = React.useMemo(() => {
+    const raw = quizSettingsState.splitRatio;
+    const base = typeof raw === "number" && Number.isFinite(raw) ? raw : 0.55;
+    const clamped = Math.min(0.75, Math.max(0.3, base));
+    return splitDrag ?? clamped;
+  }, [quizSettingsState.splitRatio, splitDrag]);
+  const splitFromClientX = React.useCallback((clientX: number): number | null => {
+    const el = splitContainerRef.current;
+    if (!el) return null;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0) return null;
+    // In RTL the question column is the FIRST flex child, i.e. on the right.
+    const frac = rtl ? (rect.right - clientX) / rect.width : (clientX - rect.left) / rect.width;
+    return Math.min(0.75, Math.max(0.3, frac));
+  }, [rtl]);
+  const persistSplit = React.useCallback((v: number) => {
+    updateQuizSettings({ splitRatio: v });
+  }, [updateQuizSettings]);
+  // No text selection while the divider is dragged.
+  const isSplitDragging = splitDrag != null;
+  React.useEffect(() => {
+    if (!isSplitDragging) return;
+    const prevSelect = document.body.style.userSelect;
+    const prevCursor = document.body.style.cursor;
+    document.body.style.userSelect = "none";
+    document.body.style.cursor = "col-resize";
+    return () => {
+      document.body.style.userSelect = prevSelect;
+      document.body.style.cursor = prevCursor;
+    };
+  }, [isSplitDragging]);
   const swipeX = useMotionValue(0);
   const [carouselWidth, setCarouselWidth] = React.useState(0);
   // Carousel travel direction: in RTL the answer panel sits to the LEFT
@@ -1701,7 +1742,10 @@ export function QuizView({
               gesture). Vertical stays with the inner snap galleries
               (touch-action:none wins for touches starting inside them). */}
           <div
-            ref={tabSwipeRef}
+            ref={(el) => {
+              tabSwipeRef.current = el;
+              splitContainerRef.current = el;
+            }}
             className={cn(
               "flex-1 min-h-0 osler-qbank-split [touch-action:pan-y]",
               isSplitMode ? (isMobile ? "overflow-hidden" : "flex flex-row") : "flex flex-col"
@@ -1720,7 +1764,8 @@ export function QuizView({
                 >
                   {/* Question column.
                       On mobile in split mode: full-width inside the carousel.
-                      On desktop in split mode: 55% side-by-side.
+                      On desktop in split mode: resizable via the divider
+                      (persisted splitRatio, default 55%).
                       In continuous mode: full-width, single column.
                       Always mounted with stable width — solved↔unsolved only
                       swaps panel content, never the structure. */}
@@ -1729,10 +1774,11 @@ export function QuizView({
                       "osler-qbank-qcol",
                       (activeItem.lang ?? "en") === "ar" && "osler-content-ar",
                       isSplitMode
-                        ? mobileTabsActive ? "w-full flex-none" : "w-[55%] border-e border-border"
+                        ? mobileTabsActive ? "w-full flex-none" : "border-e border-border"
                         : "flex-1",
                       "flex flex-col min-h-0"
                     )}
+                    style={desktopSplit ? { width: `${splitRatio * 100}%` } : undefined}
                   >
                       <div className={cn("flex-1 min-h-0 flex flex-col px-4 sm:px-6", isSplitMode ? "py-4" : "lg:px-8 py-6", contentAlignClass)}>
                       <VerticalSnapGallery
@@ -1759,12 +1805,87 @@ export function QuizView({
                       On mobile in split mode this column is full-width and
                       contains a VerticalSnapGallery so the user can swipe
                       vertically to see the next/prev question's explanation.
-                      On desktop it's a plain scrollable 45%-wide column. */}
+                      On desktop it's a scrollable column filling the space
+                      beside the resizable question column. */}
+                  {/* Desktop split divider — pointer-draggable (1:1 follow with
+                      capture so the drag never loses the pointer), keyboard
+                      adjustable, double-click resets. Mounted on desktop only;
+                      phones/tablets keep the 2-tab carousel. */}
+                  {desktopSplit && (
+                    <div
+                      role="separator"
+                      aria-orientation="vertical"
+                      aria-label={t("qbank.session.resizeSplit")}
+                      aria-valuemin={30}
+                      aria-valuemax={75}
+                      aria-valuenow={Math.round(splitRatio * 100)}
+                      tabIndex={0}
+                      onPointerDown={(e) => {
+                        e.preventDefault();
+                        e.currentTarget.setPointerCapture(e.pointerId);
+                        const v = splitFromClientX(e.clientX);
+                        if (v != null) {
+                          splitValueRef.current = v;
+                          setSplitDrag(v);
+                        }
+                      }}
+                      onPointerMove={(e) => {
+                        if (splitValueRef.current == null) return;
+                        const v = splitFromClientX(e.clientX);
+                        if (v != null) {
+                          splitValueRef.current = v;
+                          setSplitDrag(v);
+                        }
+                      }}
+                      onPointerUp={() => {
+                        const v = splitValueRef.current;
+                        splitValueRef.current = null;
+                        setSplitDrag(null);
+                        if (v != null) persistSplit(v);
+                      }}
+                      onPointerCancel={() => {
+                        splitValueRef.current = null;
+                        setSplitDrag(null);
+                      }}
+                      onDoubleClick={() => {
+                        haptic("selection");
+                        splitValueRef.current = null;
+                        setSplitDrag(null);
+                        persistSplit(0.55);
+                      }}
+                      onKeyDown={(e) => {
+                        const step = (e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0) * (rtl ? -1 : 1) * 0.02;
+                        if (step !== 0) {
+                          e.preventDefault();
+                          haptic("selection");
+                          const next = Math.min(0.75, Math.max(0.3, splitRatio + step));
+                          setSplitDrag(null);
+                          persistSplit(next);
+                        } else if (e.key === "Home") {
+                          e.preventDefault();
+                          haptic("selection");
+                          setSplitDrag(null);
+                          persistSplit(0.55);
+                        }
+                      }}
+                      className="group/split relative w-2 -mx-1 shrink-0 cursor-col-resize outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded-sm"
+                      style={{ touchAction: "none" }}
+                    >
+                      <div
+                        aria-hidden
+                        className={
+                          isSplitDragging
+                            ? "absolute inset-y-0 left-1/2 -translate-x-1/2 w-0.5 rounded-full bg-primary"
+                            : "absolute inset-y-0 left-1/2 -translate-x-1/2 w-px rounded-full bg-border group-hover/split:bg-primary/50 transition-colors"
+                        }
+                      />
+                    </div>
+                  )}
                   {isSplitMode && (
                     <div
                       className={cn(
                         "osler-qbank-acol",
-                        mobileTabsActive ? "w-full flex-none" : "w-[45%]",
+                        mobileTabsActive ? "w-full flex-none" : "flex-1 min-w-0",
                         "flex flex-col min-h-0 bg-muted/20"
                       )}
                     >

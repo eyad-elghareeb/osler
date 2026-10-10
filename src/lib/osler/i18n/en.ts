@@ -448,6 +448,7 @@ export const en = {
     "qbank.session.tools": "Tools",
     "qbank.session.questionTab": "Question",
     "qbank.session.answerTab": "Answer",
+    "qbank.session.resizeSplit": "Drag to resize question and explanation panes. Double-click to reset.",
     "qbank.session.easy": "Easy",
     "qbank.session.hard": "Hard",
     "qbank.session.flagged": "Flagged",

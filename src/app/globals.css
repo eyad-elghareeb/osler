@@ -1486,10 +1486,11 @@ input, textarea, [contenteditable="true"], .osler-prose, .ai-chat-msg {
 /* Article body padding for readability on narrow viewports. */
 
 /* ── QBank compact quiz view ──────────────────────────────────────────────
- * In tutor mode the desktop shows question (left 55%) and explanation
- * (right 45%) side-by-side. On phones AND tablets (portrait) we stack them
- * vertically with a sticky in-page tab switcher — two ~350px panes side by
- * side are too cramped to read. Landscape tablets (≥1024px) get the split.
+ * In tutor mode the desktop shows question (left) and explanation (right)
+ * side-by-side with a draggable divider (55% default, persisted). On phones
+ * AND tablets (portrait) we stack them vertically with a sticky in-page tab
+ * switcher — two ~350px panes side by side are too cramped to read.
+ * Landscape tablets (≥1024px) get the split.
  */
 @media (max-width: 1023px) {
   .osler-qbank-split {

@@ -3001,6 +3001,8 @@ export interface QuizSettings {
   timerWarnSec: number;      // timed-mode danger threshold in seconds
   explanationMode: ExplanationMode;
   questionAlign: QuestionAlign;
+  /** Question-column fraction of the desktop split view (0.3–0.75). */
+  splitRatio: number;
 }
 
 export const DEFAULT_QUIZ_SETTINGS: QuizSettings = {
@@ -3016,6 +3018,7 @@ export const DEFAULT_QUIZ_SETTINGS: QuizSettings = {
   timerWarnSec: 300,
   explanationMode: "split",
   questionAlign: "left",
+  splitRatio: 0.55,
 };
 
 function getDefaultQuestionAlign(): QuestionAlign {
@@ -3047,6 +3050,10 @@ async function hydrateQuizSettings(): Promise<void> {
     const validWeights = [400, 500, 600, 700];
     if (!validWeights.includes(cachedQuizSettings.fontWeight)) {
       cachedQuizSettings.fontWeight = 400;
+    }
+    // Older saves predate the resizable split — repair missing/invalid ratios.
+    if (typeof cachedQuizSettings.splitRatio !== "number" || !Number.isFinite(cachedQuizSettings.splitRatio)) {
+      cachedQuizSettings.splitRatio = DEFAULT_QUIZ_SETTINGS.splitRatio;
     }
   } catch (e) {
     console.warn("Failed to hydrate quiz settings:", e);
