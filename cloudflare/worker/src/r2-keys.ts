@@ -47,6 +47,95 @@ export const CATEGORY_TO_DEFAULT_TYPE: Record<string, string | undefined> = {
   videos: "video",
 };
 
+/** Canonical student-facing filename per engine type when publishing into
+ *  an explicit or stored target folder. */
+export const TYPE_CANONICAL_FILE: Record<string, string> = {
+  quiz: "questions.json",
+  bank: "passages.json",
+  written: "prompts.json",
+  mixed: "questions.json",
+  flashcard: "cards.json",
+  osce: "stations.json",
+  video: "videos.json",
+  library: "index.md",
+};
+
+export function slugifyTitle(input: string): string {
+  const s = input.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80);
+  return s || "untitled";
+}
+
+export interface PublishDestination {
+  /** Full student-facing key, e.g. content-files/qbank/cardio/questions.json */
+  r2Key: string;
+  /** Category-relative segment the key was built from. */
+  fileSegment: string;
+  /** True when the location fell back to the title-derived slug (no target). */
+  derived: boolean;
+}
+
+/**
+ * Single source of truth for publish location: explicit targetPath >
+ * stored target_path > derived "<slug>/<canonical-file>" (subfolder, never
+ * root). Pure — hybridPublish, the move/ownership guards, and unit tests all
+ * resolve through this, so the key a guard checks is always the key the
+ * publish writes.
+ */
+export function resolvePublishDestination(
+  obj: { content_type: string; title?: unknown; r2_key_base: string; target_path?: unknown },
+  category: string,
+  targetPath?: string | null,
+): PublishDestination {
+  const clean = (v: unknown) => (typeof v === "string" ? v.trim().replace(/^\/+|\/+$/g, "") : "");
+  const explicit = clean(targetPath);
+  const stored = clean(obj.target_path);
+  const rawTarget = explicit || stored || "";
+  const safePath = rawTarget.replace(/^\/+|\/+$/g, "");
+  if (safePath.includes("..") || safePath.includes("\\")) throw new Error("Invalid targetPath");
+  let fileSegment: string;
+  let derived = false;
+  if (safePath && /\.[a-z0-9]+$/i.test(safePath)) {
+    fileSegment = safePath;
+  } else if (safePath) {
+    const fileName = TYPE_CANONICAL_FILE[obj.content_type] ?? (obj.content_type === "library" ? "index.md" : "content.json");
+    fileSegment = safePath.replace(/\/+$/g, "") + "/" + fileName;
+  } else {
+    derived = true;
+    const tail = obj.r2_key_base.split("/").pop() || "untitled";
+    const rawTitle = typeof obj.title === "string" && obj.title.trim() ? obj.title.trim() : tail;
+    let slug = slugifyTitle(rawTitle);
+    if (slug === "untitled") slug = `untitled-${tail.slice(0, 8).toLowerCase()}`;
+    if (obj.content_type === "library") {
+      fileSegment = `${slug}.md`;
+    } else {
+      const fileName = TYPE_CANONICAL_FILE[obj.content_type] ?? "content.json";
+      fileSegment = `${slug}/${fileName}`;
+    }
+  }
+  return { r2Key: `content-files/${category}/${fileSegment}`, fileSegment, derived };
+}
+
+/**
+ * Refuse a publish that would silently MOVE a live pack. Publishing follows
+ * the target path, so a stale stored target (e.g. a root slug from before a
+ * folder move) relocates the student-facing file without anyone asking for a
+ * move. Pass allowMove only when the relocation is deliberate.
+ */
+export function assertNoSilentMove(
+  publishedKey: string | null | undefined,
+  destKey: string,
+  allowMove: boolean,
+): { moved: boolean; previousKey: string | null } {
+  const moved = !!publishedKey && publishedKey !== destKey;
+  if (moved && !allowMove) {
+    throw new Error(
+      `Refusing to move this pack: it currently serves students from "${publishedKey}" but this publish would write "${destKey}". ` +
+      `Move it deliberately instead — unpublish, set the target path, then publish — or re-issue this call with explicit relocation consent.`,
+    );
+  }
+  return { moved, previousKey: publishedKey ?? null };
+}
+
 /** Map a file extension to a Content-Type for binary assets. Mirrors the
  *  table in the `upload-file` admin route. */
 export function guessImageContentType(filename: string): string {

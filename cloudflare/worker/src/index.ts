@@ -53,7 +53,7 @@ import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-he
 import { aggregateClsRoutes, aggregateMetrics, aggregateShiftSources, type VitalRow } from "./web-vitals";
 import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, copyPageSize, isBackfillCategory, escapeLike, BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, type OpLedger } from "./backfill-scope";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT, metadataForDataFile, mergeFileMetas, type FileMeta } from "./backfill-adopt";
-import { CATEGORY_TO_DEFAULT_TYPE, CATEGORY_TYPE_MAP, clampInt, guessImageContentType, isArticleMetaFileName, r2KeyTooLong } from "./r2-keys";
+import { CATEGORY_TO_DEFAULT_TYPE, CATEGORY_TYPE_MAP, clampInt, guessImageContentType, isArticleMetaFileName, r2KeyTooLong, resolvePublishDestination, assertNoSilentMove } from "./r2-keys";
 import {
   contentWriteKeyError,
   planParts,
@@ -2162,53 +2162,16 @@ const CATEGORY_TYPE_TO_TYPE: Record<string, string[]> = {
   videos: ["video"],
 };
 
-function slugifyTitle(input: string): string {
-  const s = input.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80);
-  return s || "untitled";
-}
+/** Publish-location tables live in r2-keys.ts (resolvePublishDestination). */
 
-const TYPE_CANONICAL_FILE: Record<string, string> = {
-  quiz: "questions.json",
-  bank: "passages.json",
-  written: "prompts.json",
-  mixed: "questions.json",
-  flashcard: "cards.json",
-  osce: "stations.json",
-  video: "videos.json",
-  library: "index.md",
-};
-
-async function hybridPublish(env: Env, obj: any, body: string, targetPath?: string | null): Promise<string[]> {
-  if (!env.CONTENT) return [];
+async function hybridPublish(env: Env, obj: any, body: string, targetPath?: string | null, opts?: { allowMove?: boolean }): Promise<{ hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string }> {
   const category = CONTENT_TYPE_TO_CATEGORY[obj.content_type] ?? obj.content_type;
-  // Single source of truth for publish location: explicit targetPath >
-  // stored target_path > derived "<slug>/<canonical-file>" (subfolder, never root).
-  const explicit = typeof targetPath === "string" ? targetPath.trim().replace(/^\/+|\/+$/g, "") : "";
-  const stored = typeof (obj as any).target_path === "string" ? (obj as any).target_path.trim().replace(/^\/+|\/+$/g, "") : "";
-  const rawTarget = explicit || stored || "";
-  const safePath = rawTarget.replace(/^\/+|\/+$/g, "");
-  if (safePath.includes("..") || safePath.includes("\\")) throw new Error("Invalid targetPath");
-  let fileSegment: string;
-  let derived = false;
-  if (safePath && /\.[a-z0-9]+$/i.test(safePath)) {
-    fileSegment = safePath;
-  } else if (safePath) {
-    const fileName = TYPE_CANONICAL_FILE[obj.content_type] ?? (obj.content_type === "library" ? "index.md" : "content.json");
-    fileSegment = safePath.replace(/\/+$/g, "") + "/" + fileName;
-  } else {
-    derived = true;
-    const tail = obj.r2_key_base.split("/").pop() || "untitled";
-    const rawTitle = typeof obj.title === "string" && obj.title.trim() ? obj.title.trim() : tail;
-    let slug = slugifyTitle(rawTitle);
-    if (slug === "untitled") slug = `untitled-${tail.slice(0, 8).toLowerCase()}`;
-    if (obj.content_type === "library") {
-      fileSegment = `${slug}.md`;
-    } else {
-      const fileName = TYPE_CANONICAL_FILE[obj.content_type] ?? "content.json";
-      fileSegment = `${slug}/${fileName}`;
-    }
-  }
-  let r2Key = `content-files/${category}/${fileSegment}`;
+  // One resolver for derivation, guards, and the write itself — the key the
+  // guards check is always the key the publish writes (see r2-keys.ts).
+  const dest = resolvePublishDestination(obj, category, targetPath);
+  let fileSegment = dest.fileSegment;
+  const derived = dest.derived;
+  let r2Key = dest.r2Key;
   // Collision hardening: derived slug may clash with an existing published pack
   // (same title). Make it unique by appending short id, then persist the
   // resolved target for future publishes so the location is stable.
@@ -2233,6 +2196,22 @@ async function hybridPublish(env: Env, obj: any, body: string, targetPath?: stri
       await env.DB.prepare("UPDATE content_objects SET target_path = ? WHERE id = ?").bind(toStore, obj.id).run();
       (obj as any).target_path = toStore;
     } catch {}
+  }
+  if (!env.CONTENT) return { hybridKeys: [], moved: false, previousKey: obj.published_r2_key ?? null, publishedKey: obj.published_r2_key ?? "" };
+  // Move guard: publishing follows the target path, so a stale stored target
+  // would silently relocate the student-facing file. Refuse unless the move
+  // is explicit.
+  const { moved, previousKey } = assertNoSilentMove(obj.published_r2_key, r2Key, opts?.allowMove === true);
+  // Ownership guard: another live pack already serves from this key. The
+  // UNIQUE index below would fail loudly anyway — this names the owner so the
+  // caller knows to unpublish it first instead of debugging a constraint.
+  try {
+    const owner = await env.DB.prepare("SELECT id, title FROM content_objects WHERE published_r2_key = ? AND id != ?").bind(r2Key, obj.id).first<any>();
+    if (owner) {
+      throw new Error(`Refusing to publish: "${r2Key}" already serves students from "${owner.title ?? owner.id}". Unpublish that pack first, then publish this one.`);
+    }
+  } catch (e: any) {
+    if (e?.message?.startsWith("Refusing to publish")) throw e;
   }
   const ct = obj.content_type === "library" ? "text/markdown" : "application/json";
   await env.CONTENT.put(r2Key, body, { httpMetadata: { contentType: ct } });
@@ -2301,11 +2280,11 @@ async function hybridPublish(env: Env, obj: any, body: string, targetPath?: stri
     try { await regenerateManifestForCategory(env, category, hybridLog); } catch (e2) { console.error("manifest regen failed:", e2); }
   }
   if (assetCopyTruncated) lastAssetCopyTruncated.set(obj.id, true);
-  return hybridKeys;
+  return { hybridKeys, moved, previousKey, publishedKey: r2Key };
 }
 
 /** Helper for publishing a content object from MCP or API. */
-async function publishContentObject(env: Env, objectId: string, reviewerId: string, targetPath?: string | null): Promise<{ ok: boolean; hybridKeys: string[] }> {
+async function publishContentObject(env: Env, objectId: string, reviewerId: string, targetPath?: string | null, opts?: { allowMove?: boolean }): Promise<{ ok: boolean; hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string }> {
   if (!env.CONTENT) throw new Error("Content storage not configured");
   const obj = await env.DB.prepare("SELECT * FROM content_objects WHERE id = ?").bind(objectId).first<any>();
   if (!obj) throw new Error("Content object not found");
@@ -2318,11 +2297,12 @@ async function publishContentObject(env: Env, objectId: string, reviewerId: stri
       obj.target_path = targetPath;
     } catch {}
   }
-  const hybridKeys = await hybridPublish(env, obj, draft, targetPath);
+  const pub = await hybridPublish(env, obj, draft, targetPath, opts);
+  const hybridKeys = pub.hybridKeys;
   await env.DB.prepare("UPDATE content_objects SET status = 'published', reviewed_by = ?, reviewed_at = ?, rejection_reason = NULL, updated_at = ? WHERE id = ?")
     .bind(reviewerId, now(), now(), objectId)
     .run();
-  return { ok: true, hybridKeys };
+  return { ok: true, hybridKeys, moved: pub.moved, previousKey: pub.previousKey, publishedKey: pub.publishedKey };
 }
 
 /** Helper for unpublishing a content object from MCP or API. */
@@ -7702,11 +7682,30 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         // (the old 1MB cap reported "Invalid body" for a perfectly valid one).
         if (!body) return json({ error: "Draft body is empty" }, 400, origin, log);
         if (body.length > 30_000_000) return json({ error: "Draft body exceeds the 30MB limit" }, 413, origin, log);
+        // Optimistic concurrency: a save based on a stale load (another tab,
+        // another admin, or an agent that read the pack a while ago) would
+        // silently revert newer work — autosave makes this a certainty, not a
+        // race. When the editor sends the updated_at it loaded, the write only
+        // lands if nothing changed since. Absent token = legacy behavior.
+        const expected = url.searchParams.get("expectedUpdatedAt");
+        const stamp = now();
+        if (expected !== null && expected !== "") {
+          const want = Number(expected);
+          if (!Number.isFinite(want)) return json({ error: "expectedUpdatedAt must be a number" }, 400, origin, log);
+          const swapped = await env.DB.prepare("UPDATE content_objects SET title = COALESCE(?, title), updated_at = ? WHERE id = ? AND updated_at = ?")
+            .bind((() => { try { const j = JSON.parse(body); return typeof j.title === "string" ? j.title.trim().slice(0, 200) : null; } catch { return null; } })(), stamp, objectId, want).run();
+          if ((swapped.meta?.changes ?? 0) === 0) {
+            const fresh = await env.DB.prepare("SELECT updated_at FROM content_objects WHERE id = ?").bind(objectId).first<any>();
+            return json({ error: "This pack changed since you opened it — reload the latest version and re-apply your edits instead of overwriting it.", currentUpdatedAt: fresh?.updated_at ?? null }, 409, origin, log);
+          }
+          await r2Put(env, r2Draft(obj.r2_key_base), body);
+          return json({ ok: true, updatedAt: stamp }, 200, origin, log);
+        }
         await r2Put(env, r2Draft(obj.r2_key_base), body);
         let newTitle: string | null = null;
         try { const j = JSON.parse(body); if (typeof j.title === "string") newTitle = j.title.trim().slice(0, 200); } catch {}
-        await env.DB.prepare("UPDATE content_objects SET title = COALESCE(?, title), updated_at = ? WHERE id = ?").bind(newTitle, now(), objectId).run();
-        return json({ ok: true }, 200, origin, log);
+        await env.DB.prepare("UPDATE content_objects SET title = COALESCE(?, title), updated_at = ? WHERE id = ?").bind(newTitle, stamp, objectId).run();
+        return json({ ok: true, updatedAt: stamp }, 200, origin, log);
       }
       if (request.method === "POST" && action === "submit") {
         if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
@@ -7715,9 +7714,10 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         const draft = await r2Get(env, r2Draft(obj.r2_key_base));
         if (!draft) return json({ error: "Draft is empty" }, 400, origin, log);
         await r2Put(env, r2Pending(obj.r2_key_base), draft);
-        await env.DB.prepare("UPDATE content_objects SET status = 'pending', submitted_at = ?, reviewed_by = NULL, reviewed_at = NULL, rejection_reason = NULL, updated_at = ? WHERE id = ?").bind(now(), now(), objectId).run();
+        const submitStamp = now();
+        await env.DB.prepare("UPDATE content_objects SET status = 'pending', submitted_at = ?, reviewed_by = NULL, reviewed_at = NULL, rejection_reason = NULL, updated_at = ? WHERE id = ?").bind(submitStamp, submitStamp, objectId).run();
         await auditLog(env, session.user.id, "submit_content", objectId, { title: obj.title }, log);
-        return json({ ok: true, status: "pending" }, 200, origin, log);
+        return json({ ok: true, status: "pending", updatedAt: submitStamp }, 200, origin, log);
       }
       if (request.method === "POST" && action === "reject") {
         if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
@@ -7733,19 +7733,30 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         const draft = await r2Get(env, r2Draft(obj.r2_key_base));
         if (!draft) return json({ error: "Draft is empty" }, 400, origin, log);
         await r2Put(env, r2Published(obj.r2_key_base), draft);
-        let targetPath: string | null = null; let doHybrid = true;
-        try { const b: any = await request.clone().json(); if (typeof b.targetPath === "string") targetPath = b.targetPath.trim().replace(/^\/+|\/+$/g, ""); if (targetPath && (targetPath.includes("..") || targetPath.includes("\\"))) return json({ error: "Invalid targetPath" }, 400, origin, log); if (b.hybrid === false) doHybrid = false; } catch {}
+        let targetPath: string | null = null; let doHybrid = true; let allowMove = false;
+        try { const b: any = await request.clone().json(); if (typeof b.targetPath === "string") targetPath = b.targetPath.trim().replace(/^\/+|\/+$/g, ""); if (targetPath && (targetPath.includes("..") || targetPath.includes("\\"))) return json({ error: "Invalid targetPath" }, 400, origin, log); if (b.hybrid === false) doHybrid = false; if (b.allowMove === true) allowMove = true; } catch {}
         if (targetPath) { try { await env.DB.prepare("UPDATE content_objects SET target_path = ? WHERE id = ?").bind(targetPath, objectId).run(); (obj as any).target_path = targetPath; } catch {} }
-        const hybridKeys = doHybrid ? await hybridPublish(env, obj, draft, targetPath) : [];
+        let pub = { hybridKeys: [] as string[], moved: false, previousKey: obj.published_r2_key ?? null, publishedKey: obj.published_r2_key ?? "" };
+        if (doHybrid) {
+          try {
+            pub = await hybridPublish(env, obj, draft, targetPath, { allowMove });
+          } catch (e: any) {
+            const msg = String(e?.message ?? "Publish failed");
+            if (msg.startsWith("Refusing to ")) return json({ error: msg }, 409, origin, log);
+            throw e;
+          }
+        }
+        const hybridKeys = pub.hybridKeys;
         if (!doHybrid) {
           // Publishing without a student-facing copy — drop any stale key
           // from a previous hybrid publish.
           try { await env.DB.prepare("UPDATE content_objects SET published_r2_key = NULL WHERE id = ?").bind(objectId).run(); } catch {}
         }
-        await env.DB.prepare("UPDATE content_objects SET status = 'published', reviewed_by = ?, reviewed_at = ?, rejection_reason = NULL, updated_at = ? WHERE id = ?").bind(session.user.id, now(), now(), objectId).run();
+        const publishStamp = now();
+        await env.DB.prepare("UPDATE content_objects SET status = 'published', reviewed_by = ?, reviewed_at = ?, rejection_reason = NULL, updated_at = ? WHERE id = ?").bind(session.user.id, publishStamp, publishStamp, objectId).run();
         const assetsTruncated = lastAssetCopyTruncated.get(objectId) === true;
-        await auditLog(env, session.user.id, "publish_direct", objectId, { title: obj.title, hybridKeys, assetsTruncated }, log);
-        return json({ ok: true, status: "published", hybridKeys, assetsTruncated }, 200, origin, log);
+        await auditLog(env, session.user.id, "publish_direct", objectId, { title: obj.title, hybridKeys, moved: pub.moved, previousKey: pub.previousKey, assetsTruncated }, log);
+        return json({ ok: true, status: "published", hybridKeys, moved: pub.moved, previousKey: pub.previousKey, publishedKey: pub.publishedKey, assetsTruncated, updatedAt: publishStamp }, 200, origin, log);
       }
       if (request.method === "POST" && action === "approve") {
         if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
@@ -7753,14 +7764,22 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         const pending = await r2Get(env, r2Pending(obj.r2_key_base));
         if (!pending) return json({ error: "No pending snapshot found" }, 400, origin, log);
         await r2Put(env, r2Published(obj.r2_key_base), pending);
-        let targetPath: string | null = null;
-        try { const b: any = await request.clone().json(); if (typeof b.targetPath === "string") targetPath = b.targetPath.trim().replace(/^\/+|\/+$/g, ""); if (targetPath && (targetPath.includes("..") || targetPath.includes("\\"))) return json({ error: "Invalid targetPath" }, 400, origin, log); } catch {}
+        let targetPath: string | null = null; let allowMove = false;
+        try { const b: any = await request.clone().json(); if (typeof b.targetPath === "string") targetPath = b.targetPath.trim().replace(/^\/+|\/+$/g, ""); if (targetPath && (targetPath.includes("..") || targetPath.includes("\\"))) return json({ error: "Invalid targetPath" }, 400, origin, log); if (b.allowMove === true) allowMove = true; } catch {}
         if (targetPath) { try { await env.DB.prepare("UPDATE content_objects SET target_path = ? WHERE id = ?").bind(targetPath, objectId).run(); (obj as any).target_path = targetPath; } catch {} }
-        const hybridKeys = await hybridPublish(env, obj, pending, targetPath);
+        let hybridKeys: string[] = []; let moved = false; let previousKey: string | null = obj.published_r2_key ?? null; let publishedKey = obj.published_r2_key ?? "";
+        try {
+          const pub = await hybridPublish(env, obj, pending, targetPath, { allowMove });
+          hybridKeys = pub.hybridKeys; moved = pub.moved; previousKey = pub.previousKey; publishedKey = pub.publishedKey;
+        } catch (e: any) {
+          const msg = String(e?.message ?? "Approve failed");
+          if (msg.startsWith("Refusing to ")) return json({ error: msg }, 409, origin, log);
+          throw e;
+        }
         await env.DB.prepare("UPDATE content_objects SET status = 'published', reviewed_by = ?, reviewed_at = ?, rejection_reason = NULL, updated_at = ? WHERE id = ?").bind(session.user.id, now(), now(), objectId).run();
         const assetsTruncated = lastAssetCopyTruncated.get(objectId) === true;
-        await auditLog(env, session.user.id, "approve", objectId, { title: obj.title, hybridKeys, assetsTruncated }, log);
-        return json({ ok: true, status: "published", hybridKeys, assetsTruncated }, 200, origin, log);
+        await auditLog(env, session.user.id, "approve", objectId, { title: obj.title, hybridKeys, moved, previousKey, assetsTruncated }, log);
+        return json({ ok: true, status: "published", hybridKeys, moved, previousKey, publishedKey, assetsTruncated }, 200, origin, log);
       }
       if (request.method === "POST" && action === "validate") {
         // Library content is markdown/html/pdf — not JSON-parseable, and
@@ -8969,7 +8988,7 @@ export default {
             return { keys: (listed?.objects || []).map((o: any) => o.key), truncated: !!listed?.truncated, cursor: listed?.cursor };
           },
           validateContent,
-          publishObject: async (e, id, rev, target) => publishContentObject(e, id, rev, target),
+          publishObject: async (e, id, rev, target, opts) => publishContentObject(e, id, rev, target, opts),
           unpublishObject: async (e, id, act) => unpublishContentObject(e, id, act),
           deleteObject: async (e, id, act) => deleteContentObject(e, id, act),
           updateManifestIncremental: async (e, cat, paths, ledger) => updateManifestIncremental(e, cat, paths, ledger),

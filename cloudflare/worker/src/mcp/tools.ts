@@ -46,7 +46,7 @@ export interface McpCtx {
   pendingKey(base: string): string;
   publishedKey(base: string): string;
   validateContent(contentType: string, parsed: unknown): string[];
-  publishObject?(objectId: string, targetPath?: string | null): Promise<{ ok: boolean; hybridKeys: string[] }>;
+  publishObject?(objectId: string, targetPath?: string | null, opts?: { allowMove?: boolean }): Promise<{ ok: boolean; hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string }>;
   unpublishObject?(objectId: string): Promise<{ ok: boolean }>;
   deleteObject?(objectId: string): Promise<{ ok: boolean }>;
   updateManifestIncremental?(category: string, touchedPaths?: string[]): Promise<any>;
@@ -264,19 +264,37 @@ function checkDraftBody(body: unknown): string {
   return body;
 }
 
-async function applyDraftBody(ctx: McpCtx, id: unknown, body: unknown) {
+async function applyDraftBody(ctx: McpCtx, id: unknown, body: unknown, expectedUpdatedAt?: unknown) {
   const obj = await loadOwnedObject(ctx, id);
   if (obj.status === "pending" && ctx.scope !== "admin") {
     throw new ToolError("Object is pending review — ask an admin or use an admin-scoped token to reject it back to draft before editing");
   }
   const text = checkDraftBody(body);
-  await ctx.r2Put(ctx.draftKey(obj.r2_key_base), text);
+  const stamp = now();
   const newTitle = draftTitle(text);
+  // Optimistic concurrency (same guard as PUT /v1/admin/content/:id/draft):
+  // a save based on a stale read would silently revert newer work. The
+  // caller passes the updated_at it loaded; the row only updates when it
+  // still matches. Omitted token = legacy blind overwrite.
+  if (expectedUpdatedAt !== undefined && expectedUpdatedAt !== null && expectedUpdatedAt !== "") {
+    const want = Number(expectedUpdatedAt);
+    if (!Number.isFinite(want)) throw new ToolError("expectedUpdatedAt must be a number (the updated_at you loaded the object with)");
+    const swapped: any = await ctx.env.DB.prepare("UPDATE content_objects SET title = COALESCE(?, title), updated_at = ? WHERE id = ? AND updated_at = ?")
+      .bind(newTitle, stamp, obj.id, want).run();
+    if (((swapped as any)?.meta?.changes ?? 0) === 0) {
+      const fresh = await ctx.env.DB.prepare("SELECT updated_at FROM content_objects WHERE id = ?").bind(obj.id).first<any>();
+      throw new ToolError(`This pack changed since you read it (your token ${want}, current ${fresh?.updated_at ?? "unknown"}). Re-read it with get_content_object and re-apply your edit on the fresh copy instead of overwriting it.`);
+    }
+    await ctx.r2Put(ctx.draftKey(obj.r2_key_base), text);
+    await ctx.audit("mcp_update_draft", obj.id, { title: newTitle, via: "mcp" });
+    return { ok: true as const, id: obj.id, title: newTitle ?? obj.title, updatedAt: stamp };
+  }
+  await ctx.r2Put(ctx.draftKey(obj.r2_key_base), text);
   await ctx.env.DB.prepare("UPDATE content_objects SET title = COALESCE(?, title), updated_at = ? WHERE id = ?")
-    .bind(newTitle, now(), obj.id)
+    .bind(newTitle, stamp, obj.id)
     .run();
   await ctx.audit("mcp_update_draft", obj.id, { title: newTitle, via: "mcp" });
-  return { ok: true as const, id: obj.id, title: newTitle ?? obj.title };
+  return { ok: true as const, id: obj.id, title: newTitle ?? obj.title, updatedAt: stamp };
 }
 
 async function submitPackForReview(ctx: McpCtx, id: unknown) {
@@ -294,14 +312,14 @@ async function submitPackForReview(ctx: McpCtx, id: unknown) {
   return { ok: true as const, id: obj.id, status: "pending", note: "Awaiting approval." };
 }
 
-async function approvePack(ctx: McpCtx, id: unknown, targetPathInput: unknown) {
+async function approvePack(ctx: McpCtx, id: unknown, targetPathInput: unknown, allowMoveInput?: unknown) {
   const obj = await loadOwnedObject(ctx, id, true);
   if (obj.status !== "pending") throw new ToolError(`Object status is '${obj.status}', expected 'pending'`);
   if (!ctx.publishObject) throw new ToolError("Host publishObject not wired");
   const targetPath = sanitizeTargetPath(targetPathInput) ?? obj.target_path ?? null;
-  const res = await ctx.publishObject(obj.id, targetPath);
-  await ctx.audit("mcp_approve_content", obj.id, { title: obj.title, hybridKeys: res.hybridKeys, via: "mcp" });
-  return { ok: true as const, id: obj.id, status: "published", hybridKeys: res.hybridKeys };
+  const res = await ctx.publishObject(obj.id, targetPath, { allowMove: allowMoveInput === true });
+  await ctx.audit("mcp_approve_content", obj.id, { title: obj.title, hybridKeys: res.hybridKeys, moved: res.moved, previousKey: res.previousKey, via: "mcp" });
+  return { ok: true as const, id: obj.id, status: "published", hybridKeys: res.hybridKeys, moved: res.moved, previousKey: res.previousKey, publishedKey: res.publishedKey };
 }
 
 async function rejectPack(ctx: McpCtx, id: unknown, reasonInput: unknown) {
@@ -406,12 +424,18 @@ async function createPack(ctx: McpCtx, spec: PackSpec) {
 
   let finalStatus = "draft";
   let hybridKeys: string[] = [];
+  let moved = false;
+  let previousKey: string | null = null;
+  let publishedKey = "";
   if (spec?.publishImmediately) {
     requireAdmin(ctx, "publishImmediately");
     if (ctx.publishObject) {
-      const pub = await ctx.publishObject(objectId, targetPath);
+      const pub = await ctx.publishObject(objectId, targetPath, { allowMove: (spec as any)?.allowMove === true });
       finalStatus = "published";
       hybridKeys = pub.hybridKeys;
+      moved = pub.moved;
+      previousKey = pub.previousKey;
+      publishedKey = pub.publishedKey;
     }
   } else if (spec?.submit && failed.length === 0) {
     await ctx.r2Put(ctx.pendingKey(r2Base), body);
@@ -429,6 +453,9 @@ async function createPack(ctx: McpCtx, spec: PackSpec) {
     status: finalStatus,
     targetPath: targetPath ?? undefined,
     hybridKeys: hybridKeys.length ? hybridKeys : undefined,
+    moved: finalStatus === "published" ? moved : undefined,
+    previousKey: finalStatus === "published" ? previousKey : undefined,
+    publishedKey: finalStatus === "published" ? publishedKey || undefined : undefined,
   };
 }
 
@@ -615,14 +642,18 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "update_draft_body",
-    description: "Replace the draft body of a content object (JSON or markdown/html). Max 2 MB.",
+    description: "Replace the draft body of a content object (JSON or markdown/html). Max 2 MB. Pass the updated_at you loaded the object with as expectedUpdatedAt so a save based on a stale read is refused instead of silently reverting newer work.",
     inputSchema: {
       type: "object",
-      properties: { id: str("Content object id"), body: str("Full replacement body") },
+      properties: {
+        id: str("Content object id"),
+        body: str("Full replacement body"),
+        expectedUpdatedAt: { type: "number", description: "updated_at from your get_content_object read — the write lands only if the pack is unchanged since" },
+      },
       required: ["id", "body"],
     },
     async run(ctx, args) {
-      return applyDraftBody(ctx, args?.id, args?.body);
+      return applyDraftBody(ctx, args?.id, args?.body, args?.expectedUpdatedAt);
     },
   },
   {
@@ -636,7 +667,11 @@ export const TOOLS: ToolDef[] = [
           description: "Items to update: { id, body }. Max 20 per call.",
           items: {
             type: "object",
-            properties: { id: str("Content object id"), body: str("Full replacement body") },
+            properties: {
+              id: str("Content object id"),
+              body: str("Full replacement body"),
+              expectedUpdatedAt: { type: "number", description: "updated_at from your read of this object — stale-based writes are refused per item" },
+            },
             required: ["id", "body"],
           },
         },
@@ -648,7 +683,7 @@ export const TOOLS: ToolDef[] = [
       if (!updates.length || updates.length > 20) throw new ToolError("updates must be an array of 1-20 { id, body } items");
       const results = [];
       for (const u of updates) {
-        results.push(await batchItem((u as any)?.id, () => applyDraftBody(ctx, (u as any)?.id, (u as any)?.body)));
+        results.push(await batchItem((u as any)?.id, () => applyDraftBody(ctx, (u as any)?.id, (u as any)?.body, (u as any)?.expectedUpdatedAt)));
       }
       const succeeded = results.filter((r: any) => r.ok !== false).length;
       return { total: results.length, succeeded, failed: results.length - succeeded, results };
@@ -1132,12 +1167,13 @@ export const TOOLS: ToolDef[] = [
 
   {
     name: "publish_content",
-    description: "Directly publish a draft or pending content object to student files and trigger smart manifest sync. (Admin only).",
+    description: "Directly publish a draft or pending content object to student files and trigger smart manifest sync. Refuses to silently relocate the pack: if the destination differs from the current student-facing key, re-call with allowMove. (Admin only).",
     inputSchema: {
       type: "object",
       properties: {
         id: str("Content object id"),
         targetPath: str('Optional destination path inside category (e.g. "cardiology/acute-coronary")'),
+        allowMove: { type: "boolean", description: "Consent to relocate the student-facing file when the destination differs from the current key" },
       },
       required: ["id"],
     },
@@ -1146,22 +1182,22 @@ export const TOOLS: ToolDef[] = [
       if (!ctx.publishObject) throw new ToolError("Host publishObject not wired");
       const obj = await loadOwnedObject(ctx, args?.id, true);
       const targetPath = sanitizeTargetPath(args?.targetPath) ?? obj.target_path ?? null;
-      const res = await ctx.publishObject(obj.id, targetPath);
-      await ctx.audit("mcp_publish_content", obj.id, { title: obj.title, hybridKeys: res.hybridKeys, via: "mcp" });
-      return { ok: true, status: "published", hybridKeys: res.hybridKeys };
+      const res = await ctx.publishObject(obj.id, targetPath, { allowMove: args?.allowMove === true });
+      await ctx.audit("mcp_publish_content", obj.id, { title: obj.title, hybridKeys: res.hybridKeys, moved: res.moved, previousKey: res.previousKey, via: "mcp" });
+      return { ok: true, status: "published", hybridKeys: res.hybridKeys, moved: res.moved, previousKey: res.previousKey, publishedKey: res.publishedKey };
     },
   },
   {
     name: "approve_content",
-    description: "Approve a pending content object from review queue and publish to student files with smart manifest sync. (Admin only).",
+    description: "Approve a pending content object from review queue and publish to student files with smart manifest sync. Refuses to silently relocate the pack — see publish_content. (Admin only).",
     inputSchema: {
       type: "object",
-      properties: { id: str("Content object id"), targetPath: str("Optional target path override") },
+      properties: { id: str("Content object id"), targetPath: str("Optional target path override"), allowMove: { type: "boolean", description: "Consent to relocate the student-facing file when the destination differs from the current key" } },
       required: ["id"],
     },
     async run(ctx, args) {
       requireAdmin(ctx, "approve_content");
-      return approvePack(ctx, args?.id, args?.targetPath);
+      return approvePack(ctx, args?.id, args?.targetPath, args?.allowMove);
     },
   },
   {
@@ -1172,10 +1208,10 @@ export const TOOLS: ToolDef[] = [
       properties: {
         items: {
           type: "array",
-          description: "Items to approve: { id, targetPath? }. Max 20 per call.",
+          description: "Items to approve: { id, targetPath?, allowMove? }. Max 20 per call.",
           items: {
             type: "object",
-            properties: { id: str("Content object id"), targetPath: str("Optional target path override") },
+            properties: { id: str("Content object id"), targetPath: str("Optional target path override"), allowMove: { type: "boolean", description: "Consent to relocate this pack's student-facing file" } },
             required: ["id"],
           },
         },
@@ -1188,7 +1224,7 @@ export const TOOLS: ToolDef[] = [
       if (!items.length || items.length > 20) throw new ToolError("items must be an array of 1-20 { id, targetPath? } entries");
       const results = [];
       for (const item of items) {
-        results.push(await batchItem((item as any)?.id, () => approvePack(ctx, (item as any)?.id, (item as any)?.targetPath)));
+        results.push(await batchItem((item as any)?.id, () => approvePack(ctx, (item as any)?.id, (item as any)?.targetPath, (item as any)?.allowMove)));
       }
       const succeeded = results.filter((r: any) => r.ok !== false).length;
       return { total: results.length, succeeded, failed: results.length - succeeded, results };
@@ -1391,7 +1427,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "update_published_content",
     description:
-      "Directly hotfix a student-facing published file (e.g. 'content-files/qbank/Cardiology/questions.json') and trigger smart manifest sync. Bypasses the draft→review pipeline — read the current file first (read_content_file) and verify your edit with validate_content. (Admin only).",
+      "Directly hotfix a student-facing published file (e.g. 'content-files/qbank/Cardiology/questions.json') and trigger smart manifest sync. Bypasses the draft→review pipeline — read the current file first (read_content_file) and verify your edit with validate_content. The owning pack's published slot is synced automatically so editors keep showing what students see. (Admin only).",
     inputSchema: {
       type: "object",
       properties: {
@@ -1428,6 +1464,34 @@ export const TOOLS: ToolDef[] = [
       const ct = extContentType(key, "application/json");
       await ctx.r2Put(key, args.body, ct);
 
+      // Heal the file/object split at the source: when exactly one managed
+      // pack publishes to this key, its published slot is brought to the same
+      // body so the editors show what students see. The DRAFT slot is
+      // deliberately untouched — it may hold in-progress edits that must not
+      // be clobbered by a hotfix. Unmanaged files (no owner) keep working as
+      // before, with a warning that no editor will show the change.
+      let ownerId: string | null = null;
+      let objectSynced = false;
+      let ownerWarning: string | null = null;
+      try {
+        const owners = await ctx.env.DB.prepare("SELECT id, r2_key_base FROM content_objects WHERE published_r2_key = ?").bind(key).all<any>();
+        const rows = owners.results || [];
+        if (rows.length === 1 && rows[0]?.r2_key_base) {
+          ownerId = rows[0].id;
+          await ctx.r2Put(ctx.publishedKey(rows[0].r2_key_base), args.body);
+          try {
+            await ctx.env.DB.prepare("UPDATE content_objects SET updated_at = ? WHERE id = ?").bind(now(), ownerId).run();
+          } catch {}
+          objectSynced = true;
+        } else if (rows.length === 0) {
+          ownerWarning = "No managed pack publishes to this key — editors will not show this change. Adopt the file or edit the owning draft instead for tracked content.";
+        } else {
+          ownerWarning = `Multiple packs claim this key (${rows.map((r: any) => r.id).join(", ")}) — leaving all published slots untouched; resolve the duplicate first.`;
+        }
+      } catch (e: any) {
+        if (!ownerWarning) ownerWarning = `Owner lookup failed (${String(e?.message ?? e)}) — published slots untouched.`;
+      }
+
       // Trigger smart incremental manifest update
       const rel = key.slice("content-files/".length);
       const category = rel.split("/")[0];
@@ -1439,8 +1503,8 @@ export const TOOLS: ToolDef[] = [
           ctx.log.warn("incremental manifest update error", { error: e.message });
         }
       }
-      await ctx.audit("mcp_update_published_file", null, { key, size: args.body.length, via: "mcp" });
-      return { ok: true, key, size: args.body.length };
+      await ctx.audit("mcp_update_published_file", null, { key, size: args.body.length, ownerId, objectSynced, via: "mcp" });
+      return { ok: true, key, size: args.body.length, objectSynced, ownerId, ...(ownerWarning ? { warning: ownerWarning } : {}) };
     },
   },
   {

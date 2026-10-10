@@ -24,7 +24,7 @@ export interface McpHost {
   r2Delete?(env: any, key: string): Promise<void>;
   r2List?(env: any, prefix: string, limit?: number, cursor?: string): Promise<{ keys: string[]; truncated: boolean; cursor?: string }>;
   validateContent(contentType: string, parsed: unknown): string[];
-  publishObject?(env: any, objectId: string, reviewerId: string, targetPath?: string | null): Promise<{ ok: boolean; hybridKeys: string[] }>;
+  publishObject?(env: any, objectId: string, reviewerId: string, targetPath?: string | null, opts?: { allowMove?: boolean }): Promise<{ ok: boolean; hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string }>;
   unpublishObject?(env: any, objectId: string, actorId: string): Promise<{ ok: boolean }>;
   deleteObject?(env: any, objectId: string, actorId: string): Promise<{ ok: boolean }>;
   updateManifestIncremental?(env: any, category: string, touchedPaths?: string[], ledger?: OpLedger): Promise<any>;
@@ -178,7 +178,7 @@ export async function handleMcpRequest(request: Request, env: any & McpEnv, orig
     pendingKey,
     publishedKey,
     validateContent: host.validateContent,
-    publishObject: host.publishObject ? (objectId, targetPath) => host.publishObject!(env, objectId, auth.userId, targetPath) : undefined,
+    publishObject: host.publishObject ? (objectId, targetPath, opts) => host.publishObject!(env, objectId, auth.userId, targetPath, opts) : undefined,
     unpublishObject: host.unpublishObject ? (objectId) => host.unpublishObject!(env, objectId, auth.userId) : undefined,
     deleteObject: host.deleteObject ? (objectId) => host.deleteObject!(env, objectId, auth.userId) : undefined,
     updateManifestIncremental: host.updateManifestIncremental ? (category, paths) => host.updateManifestIncremental!(env, category, paths, mcpLedger) : undefined,

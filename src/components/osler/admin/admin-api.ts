@@ -497,14 +497,17 @@ export const adminApi = {
   getContent:      (id: string)                  => req<ContentObject>(`/v1/admin/content/${id}`),
   createContent:   (payload: { contentType: ContentType; title: string; language: string; content?: string; targetPath?: string }) =>
                                                     req<{ id: string; r2KeyBase: string; status: string }>("/v1/admin/content", "POST", payload),
-  saveDraft:       (id: string, body: string)    => req<{ ok: boolean }>(`/v1/admin/content/${id}/draft`, "PUT", body),
-  submitForReview: (id: string)                  => req<{ ok: boolean; status: string }>(`/v1/admin/content/${id}/submit`, "POST"),
+  saveDraft:       (id: string, body: string, opts?: { expectedUpdatedAt?: number }) => {
+                        const qs = opts?.expectedUpdatedAt !== undefined ? `?expectedUpdatedAt=${encodeURIComponent(String(opts.expectedUpdatedAt))}` : "";
+                        return req<{ ok: boolean; updatedAt?: number }>(`/v1/admin/content/${id}/draft${qs}`, "PUT", body);
+                      },
+  submitForReview: (id: string)                  => req<{ ok: boolean; status: string; updatedAt?: number }>(`/v1/admin/content/${id}/submit`, "POST"),
   /** Direct publish with optional hybrid push to student-facing R2 keyspace.
    *  `targetPath` lets you choose where the content lands inside the category
    *  folder (e.g. "cardiology/acute-coronary/questions.json"). Pass `hybrid:
    *  false` to skip the student-facing copy. */
   publishDirect:   (id: string, opts?: { targetPath?: string; hybrid?: boolean }) =>
-                                                    req<{ ok: boolean; status: string; hybridKeys: string[] }>(`/v1/admin/content/${id}/publish`, "POST", opts ?? {}),
+                                                    req<{ ok: boolean; status: string; hybridKeys: string[]; moved?: boolean; previousKey?: string | null; publishedKey?: string; updatedAt?: number }>(`/v1/admin/content/${id}/publish`, "POST", opts ?? {}),
   unpublish:       (id: string)                  => req<{ ok: boolean; status: string }>(`/v1/admin/content/${id}/unpublish`, "POST"),
   deleteContent:   (id: string)                  => req<{ ok: boolean }>(`/v1/admin/content/${id}`, "DELETE"),
 

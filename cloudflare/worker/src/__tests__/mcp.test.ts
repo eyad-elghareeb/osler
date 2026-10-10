@@ -669,3 +669,99 @@ describe("MCP authoring standards", () => {
     expect(text).toContain("Block");
   });
 });
+
+describe("MCP placement guards", () => {
+  const OID = "11111111-1111-4111-8111-111111111111";
+  const BASE = "content/quiz/obj1";
+  const FILE_KEY = "content-files/qbank/cardio/questions.json";
+
+  // Programmable D1 stand-in: routes on SQL text. `row` is the content_objects
+  // row (with a mutable updated_at), `owners` the published_r2_key claimants.
+  function ctxWithDb(row: any, owners: any[], overrides: Partial<McpCtx> = {}): McpCtx {
+    const db = {
+      prepare: (sql: string) => ({
+        bind: (...args: unknown[]) => ({
+          first: async () => {
+            if (/SELECT id, r2_key_base FROM content_objects WHERE published_r2_key/.test(sql)) return owners[0] ?? null;
+            if (/SELECT updated_at FROM content_objects/.test(sql)) return { updated_at: row.updated_at };
+            return row;
+          },
+          all: async () => {
+            if (/SELECT id, r2_key_base FROM content_objects WHERE published_r2_key/.test(sql)) return { results: owners };
+            return { results: [] };
+          },
+          run: async () => {
+            if (/UPDATE content_objects SET title = .* WHERE id = \? AND updated_at = \?/.test(sql)) {
+              const want = args[args.length - 1];
+              if (want === row.updated_at) {
+                row.updated_at = args[1];
+                return { meta: { changes: 1 } };
+              }
+              return { meta: { changes: 0 } };
+            }
+            if (/UPDATE content_objects SET/.test(sql)) {
+              if (args.length >= 2 && typeof args[1] === "number" && /updated_at = \?/.test(sql)) row.updated_at = args[1];
+              return { meta: { changes: 1 } };
+            }
+            return { meta: { changes: 1 } };
+          },
+        }),
+      }),
+    } as unknown as McpCtx["env"]["DB"];
+    return makeCtx({ env: { ...makeCtx().env, DB: db } as any, scope: "admin", ...overrides });
+  }
+
+  it("hotfix syncs the owning pack's published slot so editors match students", async () => {
+    const row = { id: OID, r2_key_base: BASE, content_type: "quiz", title: "T", language: "en", status: "published", created_by: "user-1", updated_at: 100 };
+    const ctx = ctxWithDb(row, [{ id: OID, r2_key_base: BASE }]);
+    const r = await call(ctx, "tools/call", { name: "update_published_content", arguments: { key: FILE_KEY, body: '{"fixed":true}' } });
+    const out = r.result.structuredContent;
+    expect(out.ok).toBe(true);
+    expect(out.objectSynced).toBe(true);
+    expect(out.ownerId).toBe(OID);
+    expect(out.warning).toBeUndefined();
+  });
+
+  it("hotfix on an unmanaged file warns instead of pretending editors see it", async () => {
+    const row = { id: OID, r2_key_base: BASE, content_type: "quiz", title: "T", language: "en", status: "published", created_by: "user-1", updated_at: 100 };
+    const ctx = ctxWithDb(row, []);
+    const r = await call(ctx, "tools/call", { name: "update_published_content", arguments: { key: FILE_KEY, body: '{"fixed":true}' } });
+    const out = r.result.structuredContent;
+    expect(out.ok).toBe(true);
+    expect(out.objectSynced).toBe(false);
+    expect(out.warning).toMatch(/No managed pack/);
+  });
+
+  it("draft save with a matching token succeeds and returns the new token", async () => {
+    const row = { id: OID, r2_key_base: BASE, content_type: "quiz", title: "T", language: "en", status: "draft", created_by: "user-1", updated_at: 100 };
+    const ctx = ctxWithDb(row, []);
+    const r = await call(ctx, "tools/call", { name: "update_draft_body", arguments: { id: OID, body: '{"title":"T2"}', expectedUpdatedAt: 100 } });
+    const out = r.result.structuredContent;
+    expect(out.ok).toBe(true);
+    expect(out.updatedAt).toBeGreaterThan(100);
+  });
+
+  it("draft save with a stale token is refused instead of reverting newer work", async () => {
+    const row = { id: OID, r2_key_base: BASE, content_type: "quiz", title: "T", language: "en", status: "draft", created_by: "user-1", updated_at: 200 };
+    const ctx = ctxWithDb(row, []);
+    const r = await call(ctx, "tools/call", { name: "update_draft_body", arguments: { id: OID, body: '{"title":"stale"}', expectedUpdatedAt: 100 } });
+    expect(JSON.stringify(r.result.content[0].text)).toMatch(/changed since you read it/);
+  });
+
+  it("publish_content forwards allowMove and echoes relocation reporting", async () => {
+    const row = { id: OID, r2_key_base: BASE, content_type: "quiz", title: "T", language: "en", status: "draft", created_by: "user-1", updated_at: 100 };
+    let seen: any = null;
+    const ctx = ctxWithDb(row, [], {
+      publishObject: (async (objectId: string, targetPath?: string | null, opts?: { allowMove?: boolean }) => {
+        seen = { objectId, targetPath, opts };
+        return { ok: true, hybridKeys: ["content-files/qbank/new/questions.json"], moved: true, previousKey: "content-files/qbank/old/questions.json", publishedKey: "content-files/qbank/new/questions.json" };
+      }) as any,
+    });
+    const r = await call(ctx, "tools/call", { name: "publish_content", arguments: { id: OID, allowMove: true } });
+    const out = r.result.structuredContent;
+    expect(seen.opts).toEqual({ allowMove: true });
+    expect(out.moved).toBe(true);
+    expect(out.previousKey).toBe("content-files/qbank/old/questions.json");
+    expect(out.publishedKey).toBe("content-files/qbank/new/questions.json");
+  });
+});

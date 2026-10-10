@@ -82,6 +82,7 @@ import { invalidateContentVersion } from "@/lib/osler/content-version";
 import {
   adminApi,
   errText,
+  AdminApiError,
   type ContentObject,
   type AdminCapabilities,
   type ContentType,
@@ -242,6 +243,27 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
   // save and revert the draft).
   const bodyRef = React.useRef(body);
   const savingRef = React.useRef(false);
+  /** updated_at the loaded draft was read with — the compare-and-swap token
+   *  for every draft write. Refreshed on each successful save so rapid
+   *  autosaves never trip over each other; a write based on an older token is
+   *  refused by the worker (409) instead of reverting newer work. */
+  const draftTokenRef = React.useRef<number | null>(null);
+
+  type DraftSaveOutcome = { ok: true } | { ok: false; conflict: boolean; error: unknown };
+  /** Persist the draft with the concurrency token. Never throws: silent
+   *  callers (autosave) ignore failures — a manual save surfaces them — and
+   *  only a success advances the token. */
+  async function persistDraft(nextBody: string): Promise<DraftSaveOutcome> {
+    if (!id || isRawMode) return { ok: false, conflict: false, error: new Error("Nothing to save") };
+    try {
+      const token = draftTokenRef.current;
+      const res = await adminApi.saveDraft(id, nextBody, token == null ? undefined : { expectedUpdatedAt: token });
+      if (res.updatedAt !== undefined) draftTokenRef.current = res.updatedAt;
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, conflict: error instanceof AdminApiError && error.status === 409, error };
+    }
+  }
 
   // Floating scroll shortcuts — the form list and the code textarea scroll
   // internally, and modes unmount the container, so resolve it from the
@@ -719,6 +741,7 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
           const c = await adminApi.getContent(id);
           if (cancelled) return;
           setObj(c);
+          draftTokenRef.current = c.updated_at ?? null;
           const text = c.body ?? "{}";
           // Managed binary artifacts (EPUB/PDF drafts store the archive as a
           // data URI) enter artifact mode: the string is never retained in
@@ -904,7 +927,8 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
     if (binaryArtifact || bodyRef.current.startsWith("data:")) return;
     flushFormBody();
     try {
-      await adminApi.saveDraft(id, bodyRef.current);
+      const saved = await persistDraft(bodyRef.current);
+      if (!saved.ok) return; // conflict or error — stay silent; a manual save surfaces it
       await persistArticleMeta();
       setLastSavedAt(Date.now());
     } catch {}
@@ -976,7 +1000,18 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
         await adminApi.uploadFile(rawR2Key, latest);
         await persistArticleMeta();
       } else if (id) {
-        await adminApi.saveDraft(id, latest);
+        const saved = await persistDraft(latest);
+        if (!saved.ok) {
+          if (saved.conflict) {
+            // Someone (another tab, admin, or agent) saved a newer draft
+            // after this editor loaded. Keep the user's edits (dirty stays
+            // set) and make them reload instead of overwriting it.
+            haptic("error");
+            toast({ title: t("admin.content.saveConflict"), description: errText(saved.error), variant: "destructive" });
+            return;
+          }
+          throw saved.error;
+        }
         await persistArticleMeta();
       } else {
         throw new Error("Nothing to save");
@@ -1083,11 +1118,19 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
     // Binary artifacts hold no body — persist the sidecar only.
     if (binaryArtifact) await persistArticleMeta();
     else {
-      await adminApi.saveDraft(id, bodyRef.current).catch(() => {});
+      const saved = await persistDraft(bodyRef.current);
+      if (!saved.ok && saved.conflict) {
+        // The pre-submit save lost a race — submitting the older stored
+        // draft now would silently drop the user's latest edits.
+        haptic("error");
+        toast({ title: t("admin.content.saveConflict"), description: errText(saved.error), variant: "destructive" });
+        return;
+      }
       await persistArticleMeta();
     }
     try {
       const res = await adminApi.submitForReview(id);
+      if (res.updatedAt !== undefined) draftTokenRef.current = res.updatedAt;
       setObj((o) => (o ? { ...o, status: res.status as any } : o));
       setDirty(false);
       setLastSavedAt(Date.now());
@@ -1105,11 +1148,19 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
     // the stored draft as-is.
     if (binaryArtifact) await persistArticleMeta();
     else {
-      await adminApi.saveDraft(id, bodyRef.current).catch(() => {});
+      const saved = await persistDraft(bodyRef.current);
+      if (!saved.ok && saved.conflict) {
+        // Same race as submit: publishing the older stored draft now would
+        // silently drop the user's latest edits.
+        haptic("error");
+        toast({ title: t("admin.content.saveConflict"), description: errText(saved.error), variant: "destructive" });
+        return;
+      }
       await persistArticleMeta();
     }
     try {
       const res = await adminApi.publishDirect(id, targetPath ? { targetPath } : {});
+      if (res.updatedAt !== undefined) draftTokenRef.current = res.updatedAt;
       // Mirror the sidecar next to the freshly published article so the
       // student app merges it over frontmatter without a republish.
       const pubKey = obj?.published_r2_key ?? null;
@@ -1155,7 +1206,15 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
       if (isRawMode && rawR2Key) {
         await adminApi.uploadFile(rawR2Key, dataUri);
       } else if (id) {
-        await adminApi.saveDraft(id, dataUri);
+        const saved = await persistDraft(dataUri);
+        if (!saved.ok) {
+          if (saved.conflict) {
+            haptic("error");
+            toast({ title: t("admin.content.saveConflict"), description: errText(saved.error), variant: "destructive" });
+            return;
+          }
+          throw saved.error;
+        }
       } else {
         throw new Error("Nothing to save");
       }

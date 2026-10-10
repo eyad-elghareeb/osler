@@ -9,7 +9,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { clampInt } from "../r2-keys";
+import { clampInt, resolvePublishDestination, assertNoSilentMove } from "../r2-keys";
 
 describe("clampInt", () => {
   it("falls back to the default on non-numeric input instead of returning NaN", () => {
@@ -64,5 +64,59 @@ describe("r2KeyTooLong", () => {
     expect(r2KeyTooLong(`content-files/qbank/${"م".repeat(600)}/pack.json`)).toBe(true);
     expect(r2KeyTooLong("content-files/qbank/cardio/pack.json")).toBe(false);
     expect(r2KeyTooLong(`content-files/qbank/${"a".repeat(1010)}/x`)).toBe(true);
+  });
+});
+
+describe("resolvePublishDestination", () => {
+  const obj = (over: Record<string, unknown> = {}) => ({
+    content_type: "quiz",
+    title: "My Pack",
+    r2_key_base: "content/quiz/abc123",
+    target_path: null,
+    ...over,
+  });
+  it("prefers an explicit targetPath over the stored target_path", () => {
+    const d = resolvePublishDestination(obj({ target_path: "old/place" }), "qbank", "new/place");
+    expect(d.r2Key).toBe("content-files/qbank/new/place/questions.json");
+    expect(d.derived).toBe(false);
+  });
+  it("falls back to the stored target_path", () => {
+    const d = resolvePublishDestination(obj({ target_path: "ENT/Per Lecture/01 Ear/questions.json" }), "qbank");
+    expect(d.r2Key).toBe("content-files/qbank/ENT/Per Lecture/01 Ear/questions.json");
+  });
+  it("derives a title slug, never the category root, when no target exists", () => {
+    const d = resolvePublishDestination(obj(), "qbank");
+    expect(d.r2Key).toBe("content-files/qbank/my-pack/questions.json");
+    expect(d.derived).toBe(true);
+  });
+  it("rejects path traversal", () => {
+    expect(() => resolvePublishDestination(obj(), "qbank", "../escape")).toThrow("Invalid targetPath");
+  });
+});
+
+describe("assertNoSilentMove", () => {
+  it("passes a first publish (no previous key) without consent", () => {
+    expect(assertNoSilentMove(null, "content-files/qbank/a/questions.json", false)).toEqual({ moved: false, previousKey: null });
+  });
+  it("passes a republish to the same key without consent", () => {
+    const k = "content-files/qbank/a/questions.json";
+    expect(assertNoSilentMove(k, k, false)).toEqual({ moved: false, previousKey: k });
+  });
+  it("refuses a relocation without consent, naming both keys", () => {
+    const from = "content-files/qbank/old-slug/questions.json";
+    const to = "content-files/qbank/New Folder/questions.json";
+    expect(() => assertNoSilentMove(from, to, false)).toThrow(from);
+    try {
+      assertNoSilentMove(from, to, false);
+      expect.unreachable();
+    } catch (e: any) {
+      expect(e.message).toContain(to);
+      expect(e.message).toContain("unpublish");
+    }
+  });
+  it("allows the same relocation with explicit consent and reports it", () => {
+    const from = "content-files/qbank/old-slug/questions.json";
+    const to = "content-files/qbank/New Folder/questions.json";
+    expect(assertNoSilentMove(from, to, true)).toEqual({ moved: true, previousKey: from });
   });
 });

@@ -35,11 +35,11 @@ Your API token has one of two privilege levels:
 
 2. **admin** (Full Unrestricted Access):
    - **WARNING**: Admin tokens have direct, irreversible write access to production database records, live student files, and platform configuration.
-   - Directly publish content (\`publish_content\`, \`create_content_pack\` with \`publishImmediately: true\`).
+   - Directly publish content (\`publish_content\`, \`create_content_pack\` with \`publishImmediately: true\`). A publish that would relocate the student-facing file to a different key is refused unless you pass \`allowMove: true\` — move packs deliberately (unpublish, set target path, publish) instead of drifting them via a stale target.
    - Review queue actions: Approve (\`approve_content\`, \`bulk_approve_content\`) or reject (\`reject_content\`, \`bulk_reject_content\` — per-item reasons required).
    - Retract published items (\`unpublish_content\`).
    - Permanently delete objects and storage files (\`delete_content_object\`).
-   - Hotfix live student files directly (\`update_published_content\`).
+   - Hotfix live student files directly (\`update_published_content\`). The owning pack's published slot is synced automatically so editors keep showing what students see — but prefer the draft → review pipeline for tracked edits.
    - Edit library article sidecar metadata (\`update_article_metadata\`).
    - Read and modify platform site configuration (\`read_config\`, \`update_config\`).
    - Trigger smart incremental manifest updates (\`smart_update_manifest\`).
@@ -61,6 +61,10 @@ Your API token has one of two privilege levels:
    - When modifying a published file under \`content-files/\`, first read it via \`read_content_file\`.
    - \`read_content_file\` returns a \`bodySha1\` hash of the file.
    - Pass this hash as \`expectedCurrentBody\` when calling \`update_published_content\`. If another process edited the file in the meantime, the hotfix is safely refused rather than silently overwriting work.
+
+3. **Optimistic Concurrency on Drafts (\`update_draft_body\`)**:
+   - \`get_content_object\` returns the pack's current \`updated_at\`.
+   - Pass it as \`expectedUpdatedAt\` when saving a draft you loaded a while ago (or when autosave-style loops are involved). A save based on a stale read is refused with the current token instead of reverting newer work — re-read and re-apply.
 
 3. **Session Orientation**:
    - Call \`get_instance_overview\` at the start of a session to check token scope, current content counts, and the live content version stamp.
