@@ -783,6 +783,9 @@ export const en = {
     "qbank.chapters.selectAll": "Select all",
     "qbank.chapters.clear": "Clear",
     "qbank.chapters.auto": "Auto",
+    "qbank.chapters.autoDesc": "Block-by-block run — finish one block and the results screen offers the next. Nothing starts until you press Start.",
+    "qbank.chapters.autoStartsAt": "Starts at {title} · {n} questions",
+    "qbank.chapters.autoAllDone": "Every block is finished — Auto replays from Block 1.",
     "qbank.chapters.questions": "{n} questions",
     "qbank.chapters.finished": "Finished",
 

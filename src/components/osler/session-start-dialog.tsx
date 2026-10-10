@@ -12,8 +12,10 @@ import {
   ClipboardCheck,
   Clock,
   Flag,
+  Info,
   Layers,
   Minus,
+  Play,
   Plus,
   RotateCcw,
   Shuffle,
@@ -108,11 +110,16 @@ export function SessionStartDialog({
   const [selectedChapters, setSelectedChapters] = React.useState<string[]>(() =>
     getChapters(content).map((c) => c.id),
   );
+  // Auto is an ARMED mode, never an instant start: toggling it on only
+  // explains the run and picks the starting block — the footer Start button
+  // remains the single commit action.
+  const [autoMode, setAutoMode] = React.useState(false);
 
   React.useEffect(() => {
     if (!open) return;
     const chs = getChapters(content);
     setSelectedChapters(chs.map((c) => c.id));
+    setAutoMode(false);
     setChaptersOpen(!(content.type === "bank" || content.type === "written" || content.type === "mixed"));
     // Quiz packs only recently gained the progress picker, so a stale
     // "new"/"wrong" launchOnlyMode persisted from a previously opened bank
@@ -159,6 +166,19 @@ export function SessionStartDialog({
   }, [rawQuestions, chapters, selectedChapters, onlyMode, item.uid]);
 
   const allChaptersSelected = selectedChapters.length === chapters.length;
+
+  // Auto run entry point: first unfinished block, else Block 1. Resolved
+  // here (not at Start time) so the explainer can name where Start begins.
+  const autoStartChapter = React.useMemo(() => {
+    if (chapters.length === 0) return undefined;
+    const unfinished = chapters.find((ch) => (chapterAttempted.get(ch.id) ?? 0) < ch.count);
+    const start = unfinished ?? chapters[0];
+    return {
+      chapter: start,
+      replayFromStart: !unfinished,
+      index: Math.max(0, chapters.findIndex((ch) => ch.id === start.id)),
+    };
+  }, [chapters, chapterAttempted]);
 
   const totalQuestions = chapters.length > 0 ? activeQuestions.length : countQuestions(content);
   const passageCount = content.type === "bank" || content.type === "mixed" ? (content as BankContent).passages?.length ?? 0 : 0;
@@ -211,6 +231,22 @@ export function SessionStartDialog({
 
   const handleStart = () => {
     haptic("light");
+    // Armed Auto mode launches the resolved starting block as a linked
+    // block-by-block run; manual mode keeps the previous selection semantics.
+    if (autoMode && autoStartChapter) {
+      onStart({
+        mode,
+        strategy,
+        questionCount: autoStartChapter.chapter.count ?? totalQuestions,
+        order,
+        onlyMode,
+        chapters: [autoStartChapter.chapter.id],
+        timerMinutes: mode === "timed" ? Math.max(1, Math.min(720, timerMinutes || 1)) : undefined,
+        questionType: undefined,
+        autoBlocks: true,
+      });
+      return;
+    }
     onStart({
       mode,
       strategy,
@@ -224,6 +260,7 @@ export function SessionStartDialog({
       timerMinutes: mode === "timed" ? Math.max(1, Math.min(720, timerMinutes || 1)) : undefined,
     });
   };
+  const startDisabled = autoMode ? !autoStartChapter : totalQuestions === 0;
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && onClose()}>
@@ -365,14 +402,15 @@ export function SessionStartDialog({
                         aria-hidden
                       />
                     </button>
-                    <div className="flex gap-2 text-xs">
+                    <div className="flex items-center gap-2 text-xs">
                       <button
                         type="button"
                         onClick={() => {
                           haptic("selection");
+                          setAutoMode(false);
                           setSelectedChapters(chapters.map((c) => c.id));
                         }}
-                        disabled={allChaptersSelected}
+                        disabled={autoMode || allChaptersSelected}
                         className="text-primary hover:underline font-medium disabled:opacity-40 disabled:hover:no-underline"
                       >
                         {t("qbank.chapters.selectAll")}
@@ -382,48 +420,90 @@ export function SessionStartDialog({
                         type="button"
                         onClick={() => {
                           haptic("selection");
+                          setAutoMode(false);
                           setSelectedChapters([]);
                         }}
-                        disabled={selectedChapters.length === 0}
+                        disabled={autoMode || selectedChapters.length === 0}
                         className="text-muted-foreground hover:text-foreground font-medium disabled:opacity-40 disabled:hover:text-muted-foreground"
                       >
                         {t("qbank.chapters.clear")}
                       </button>
                       <span className="text-muted-foreground">·</span>
+                      {/* Auto is an armed toggle, not a start button: it only
+                          explains the run and picks the entry block. Start
+                          below remains the single commit action. */}
                       <button
                         type="button"
+                        aria-pressed={autoMode}
+                        title={t("qbank.chapters.autoDesc")}
                         onClick={() => {
-                          haptic("success");
-                          onStart({
-                            mode,
-                            strategy,
-                            questionCount: chapters[0]?.count ?? totalQuestions,
-                            order,
-                            onlyMode,
-                            chapters: [chapters[0].id],
-                            timerMinutes: mode === "timed" ? timerMinutes : undefined,
-                            questionType: undefined,
-                            autoBlocks: true,
-                          });
+                          haptic("selection");
+                          setAutoMode((v) => !v);
                         }}
-                        className="text-primary hover:underline font-semibold"
+                        className={cn(
+                          "flex items-center gap-1 rounded-md px-1.5 py-0.5 font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+                          autoMode ? "bg-primary/10 text-primary" : "text-primary hover:underline",
+                        )}
                       >
+                        <Play className="size-3" aria-hidden />
                         {t("qbank.chapters.auto")}
                       </button>
                     </div>
                   </div>
+                  {/* Auto explainer — same enter/exit path so the section
+                      breathes instead of jumping (Apple spatial consistency). */}
+                  <AnimatePresence initial={false}>
+                    {autoMode && autoStartChapter && (
+                      <motion.div
+                        key="auto-explainer"
+                        initial={{ opacity: 0, height: 0 }}
+                        animate={{ opacity: 1, height: "auto" }}
+                        exit={{ opacity: 0, height: 0 }}
+                        transition={MOTION_TRANSITION.quick}
+                        className="overflow-hidden"
+                      >
+                        <div className="mb-2 flex items-start gap-2 rounded-lg border border-primary/20 bg-primary/[0.03] px-3 py-2.5">
+                          <Info className="mt-0.5 size-3.5 shrink-0 text-primary" aria-hidden />
+                          <div className="min-w-0 text-xs leading-relaxed">
+                            <p className="text-muted-foreground">{t("qbank.chapters.autoDesc")}</p>
+                            <p className="mt-1 font-semibold text-foreground">
+                              {t("qbank.chapters.autoStartsAt", {
+                                title: autoStartChapter.chapter.title,
+                                n: autoStartChapter.chapter.count,
+                              })}
+                            </p>
+                            {autoStartChapter.replayFromStart && (
+                              <p className="mt-0.5 text-muted-foreground">{t("qbank.chapters.autoAllDone")}</p>
+                            )}
+                          </div>
+                        </div>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
                   {chaptersOpen && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto osler-scroll pr-1" data-walkthrough="launch-chapters">
+                  <div
+                    className={cn(
+                      "grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto osler-scroll pr-1 transition-opacity",
+                      autoMode && "pointer-events-none opacity-50",
+                    )}
+                    aria-disabled={autoMode}
+                    data-walkthrough="launch-chapters"
+                  >
                     {chapters.map((ch) => {
-                      const isSelected = selectedChapters.includes(ch.id);
+                      const isSelected = autoMode
+                        ? autoStartChapter?.chapter.id === ch.id
+                        : selectedChapters.includes(ch.id);
                       const attempted = chapterAttempted.get(ch.id) ?? 0;
                       const isFinished = ch.count > 0 && attempted >= ch.count;
+                      const isAutoEntry = autoMode && autoStartChapter?.chapter.id === ch.id;
                       return (
                         <button
                           type="button"
                           key={ch.id}
+                          tabIndex={autoMode ? -1 : undefined}
                           onClick={() => {
                             haptic("selection");
+                            setAutoMode(false);
                             setSelectedChapters((prev) =>
                               prev.includes(ch.id)
                                 ? prev.filter((id) => id !== ch.id)
@@ -435,12 +515,15 @@ export function SessionStartDialog({
                             isSelected
                               ? "border-primary bg-primary/5 text-foreground font-medium"
                               : "border-border text-muted-foreground hover:border-primary/40",
+                            isAutoEntry && "ring-1 ring-primary/30",
                           )}
                         >
                           <div className="flex items-center gap-2 min-w-0">
                             <Checkbox
                               checked={isSelected}
+                              tabIndex={-1}
                               onCheckedChange={() => {
+                                setAutoMode(false);
                                 setSelectedChapters((prev) =>
                                   prev.includes(ch.id)
                                     ? prev.filter((id) => id !== ch.id)
@@ -597,7 +680,7 @@ export function SessionStartDialog({
                   </Button>
                 )}
               </div>
-              <Button type="button" onClick={handleStart} disabled={totalQuestions === 0} data-walkthrough="launch-start">
+              <Button type="button" onClick={handleStart} disabled={startDisabled} data-walkthrough="launch-start">
                 {isBank ? t("qbank.launch.startSession") : t("qbank.launch.start")}
               </Button>
             </div>

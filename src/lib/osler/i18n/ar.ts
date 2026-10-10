@@ -784,6 +784,9 @@ export const ar = {
     "qbank.chapters.selectAll": "تحديد الكل",
     "qbank.chapters.clear": "مسح",
     "qbank.chapters.auto": "تلقائي",
+    "qbank.chapters.autoDesc": "جولة بلوكًا ببلوك — بعد إنهاء بلوك تعرض شاشة النتائج البلوك التالي. لا يبدأ شيء حتى تضغط «ابدأ».",
+    "qbank.chapters.autoStartsAt": "يبدأ من {title} · {n} أسئلة",
+    "qbank.chapters.autoAllDone": "كل البلوكات مكتملة — سيعيد الوضع التلقائي من البلوك الأول.",
     "qbank.chapters.questions": "{n} أسئلة",
     "qbank.chapters.finished": "مكتمل",
 
