@@ -565,37 +565,8 @@ export function AiAssistant({
             />
           ))
         )}
-        {/* Orb shows until the first streamed token lands; afterwards the
-            growing bubble itself signals progress. Rendered inside the
-            assistant bubble chrome (label + box) so the status never sits
-            outside a message. Exit mirrors the entry (Apple §7) so the swap
-            to the real bubble crossfades instead of popping. */}
-        <AnimatePresence initial={false}>
-        {loading && !(messages.at(-1)?.role === "assistant" && messages.at(-1)!.content) && (
-          <motion.div
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0 }}
-            transition={MOTION_TRANSITION.quick}
-            className="flex flex-col gap-1 max-w-[85%] self-start"
-          >
-            <div className="text-[11px] font-semibold uppercase tracking-wider flex items-center gap-1 text-primary/70">
-              <Bot className="size-2.5" />
-              {t("ai.title")}
-            </div>
-            <div className="px-3.5 py-2.5 rounded-2xl text-sm leading-relaxed bg-card border border-border text-foreground rounded-tl-sm shadow-e1">
-              <ThinkingStatus
-                phases={[
-                  { label: t("ai.orb.thinking"), state: "working" },
-                  { label: t("ai.orb.searching"), state: "searching" },
-                  { label: t("ai.orb.composing"), state: "composing" },
-                  { label: t("ai.orb.reviewing"), state: "solving" },
-                ]}
-              />
-            </div>
-          </motion.div>
-        )}
-        </AnimatePresence>
+        {/* The pending reply's orb renders inside its own bubble
+            (see ChatBubble) — no separate status row here. */}
         {error && (
           <div className="flex items-start gap-2 px-3 py-2 rounded-lg bg-destructive/10 border border-destructive/20 text-destructive text-xs">
             <AlertCircle className="size-3.5 shrink-0 mt-0.5" />
@@ -771,7 +742,22 @@ const ChatBubble = React.memo(function ChatBubble({ msg, isStreaming }: { msg: M
             : "bg-card border border-border text-foreground rounded-tl-sm shadow-e1"
         )}
       >
-        {isUser ? <p>{msg.content}</p> : <StreamingMarkdown text={msg.content} animate={animate} />}
+        {/* Pending reply: the orb + status live INSIDE this bubble — a
+            second bubble below would duplicate the speaker label. */}
+        {isUser ? (
+          <p>{msg.content}</p>
+        ) : !msg.content && isStreaming ? (
+          <ThinkingStatus
+            phases={[
+              { label: t("ai.orb.thinking"), state: "working" },
+              { label: t("ai.orb.searching"), state: "searching" },
+              { label: t("ai.orb.composing"), state: "composing" },
+              { label: t("ai.orb.reviewing"), state: "solving" },
+            ]}
+          />
+        ) : (
+          <StreamingMarkdown text={msg.content} animate={animate} />
+        )}
       </div>
     </motion.div>
   );
