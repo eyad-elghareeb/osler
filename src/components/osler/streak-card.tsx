@@ -42,7 +42,9 @@ const ActivityBarChart = React.memo(function ActivityBarChart({ activity, today 
       <AnimatePresence>
         {hovered !== null && activity[hovered] && (
           <motion.div
-            key={hovered}
+            // Stable key: sliding across bars updates content + position in
+            // place instead of remounting (no re-pop per bar, Apple §7).
+            key="activity-tip"
             ref={tipRef}
             initial={{ opacity: 0, y: 4, scale: 0.95, x: "-50%" }}
             animate={{ opacity: 1, y: 0, scale: 1, x: "-50%" }}
@@ -80,7 +82,7 @@ const ActivityBarChart = React.memo(function ActivityBarChart({ activity, today 
         className="w-full overflow-visible"
         style={{ height: chartH }}
         role="img"
-        aria-label="14-day activity chart"
+        aria-label={t("dash.streak.chartLabel")}
       >
         <defs>
           <linearGradient id="bar-gradient-active" x1="0" y1="0" x2="0" y2="1">
@@ -138,7 +140,7 @@ const ActivityBarChart = React.memo(function ActivityBarChart({ activity, today 
                   x={x + barW / 2}
                   y={barRegionH + 14}
                   textAnchor="middle"
-                  fontSize="10"
+                  fontSize="11"
                   fontWeight={isToday ? "700" : "500"}
                   fill={isToday ? "var(--warning)" : "var(--muted-foreground)"}
                   opacity={isToday ? 1 : 0.7}
@@ -147,15 +149,26 @@ const ActivityBarChart = React.memo(function ActivityBarChart({ activity, today 
                 </text>
               )}
 
-              {/* Invisible hit target */}
+              {/* Invisible hit target — full pitch (half-gaps included) so
+                  there are no dead zones. Hover owns the tooltip on precise
+                  pointers; taps own it on touch (tap again to hide). The
+                  split matters: a tap emulates mouseenter first, so an
+                  untargeted toggle would show-then-hide on every touch. */}
               <rect
-                x={x}
+                x={Math.max(0, x - BAR_GAP / 2)}
                 y={0}
-                width={barW}
+                width={Math.min(barW + BAR_GAP, chartW - Math.max(0, x - BAR_GAP / 2))}
                 height={chartH}
                 fill="transparent"
-                onMouseEnter={() => show(i)}
+                onMouseEnter={() => {
+                  if (window.matchMedia("(pointer: fine)").matches) show(i);
+                }}
                 onMouseLeave={hide}
+                onClick={() => {
+                  if (window.matchMedia("(pointer: fine)").matches) return;
+                  if (hovered === i) hide();
+                  else show(i);
+                }}
                 className="cursor-pointer"
               />
             </g>

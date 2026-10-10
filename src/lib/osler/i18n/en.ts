@@ -313,6 +313,7 @@ export const en = {
     "dash.streak.today": "Today",
     "dash.streak.questions": "{n} questions",
     "dash.streak.activity": "14-Day Activity",
+    "dash.streak.chartLabel": "14-day activity chart",
     "dash.streak.dayLabel": "{n} day streak",
     "dash.streak.riskTitle": "Streak at risk",
     "dash.streak.timeLeft": "{time} left",

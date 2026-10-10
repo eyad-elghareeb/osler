@@ -314,6 +314,7 @@ export const ar = {
     "dash.streak.today": "اليوم",
     "dash.streak.questions": "{n} سؤال",
     "dash.streak.activity": "نشاط 14 يوم",
+    "dash.streak.chartLabel": "مخطط النشاط لآخر 14 يوم",
     "dash.streak.dayLabel": "سلسلة {n} يوم",
     "dash.streak.riskTitle": "السلسلة في خطر",
     "dash.streak.timeLeft": "متبقٍ {time}",
