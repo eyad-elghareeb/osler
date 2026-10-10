@@ -3007,10 +3007,10 @@ export interface QuizSettings {
 
 export const DEFAULT_QUIZ_SETTINGS: QuizSettings = {
   fontFamily: "system",
-  fontSize: 15,
-  fontWeight: 400,
+  fontSize: 17,
+  fontWeight: 700,
   lineHeight: 1.7,
-  textAffectsChoices: true,
+  textAffectsChoices: false,
   autoSubmit: true,
   autoAdvance: false,
   allowRetry: false,
