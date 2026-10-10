@@ -353,13 +353,13 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
                 : t("admin.userDetail.field.hasPasswordNo")}
             </span>
           </div>
-          <div className="flex items-center gap-2 text-sm">
-            <MailCheck className={cn("size-4", user.emailVerified ? "text-success" : "text-muted-foreground")} />
-            <span className="text-muted-foreground">{t("admin.userDetail.field.emailVerified")}:</span>
+          <div className="flex flex-wrap items-center gap-2 text-sm min-w-0">
+            <MailCheck className={cn("size-4 shrink-0", user.emailVerified ? "text-success" : "text-muted-foreground")} />
+            <span className="text-muted-foreground shrink-0">{t("admin.userDetail.field.emailVerified")}:</span>
             <Badge
               variant="outline"
               className={cn(
-                "text-xs",
+                "text-xs max-w-full whitespace-normal break-words text-center",
                 user.emailVerified
                   ? "border-success/30 text-success"
                   : "border-warning/30 text-warning",
@@ -371,7 +371,7 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
               <Button
                 variant="outline"
                 size="sm"
-                className="h-7 text-xs"
+                className="h-7 text-xs shrink-0"
                 disabled={verifying}
                 onClick={() => {
                   haptic("light");
