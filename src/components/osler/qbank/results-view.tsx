@@ -1,8 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { motion } from "framer-motion";
-import { BarChart3, BookOpen, Check, ChevronRight, FileText, Flag, Home, Layers, ListChecks, RotateCcw, Target, Timer, Trophy } from "lucide-react";
+import { AnimatePresence, motion } from "framer-motion";
+import { BarChart3, BookOpen, Check, ChevronRight, FileText, Flag, Home, Layers, ListChecks, RotateCcw, Target, Timer, Trophy, X } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
 import { useCountUp } from "@/hooks/use-count-up";
@@ -16,7 +16,7 @@ import { type PdfExportOptions } from "@/components/osler/pdf-export-dialog";
 import { PdfExportDialog } from "@/components/osler/lazy-tools";
 import { PageHeader, SectionHeading, SegmentedControl, StatTile } from "@/components/osler/ui-primitives";
 import { Stagger, StaggerItem } from "@/components/osler/motion-primitives";
-import { MOTION_TRANSITION } from "@/lib/osler/motion";
+import { MOTION_TRANSITION, disclosureVariants } from "@/lib/osler/motion";
 import { SparkTrend } from "@/components/osler/analytics-spark";
 import { choiceLetter, SessionData, formatTime, formatMs, sessionDurationSec } from "./shared";
 import {
@@ -34,98 +34,218 @@ const DIFFICULTY_LABEL_KEY = {
   hard: "qbank.results.diffHard",
 } as const;
 
-/** One merged accuracy × pacing row in the performance card. Each question is
- *  a dot: color carries the outcome, diameter carries the time spent — so a
- *  1-question topic reads as one dot with its stats, not a misleading 100%
- *  bar. Dots deep-link into read-only review at that question. */
+/** Accuracy ring for one mastery row — the count beside it keeps small
+ *  samples honest (a full ring on 1/1 reads as "one question", not mastery). */
+function Donut({ pct, tone }: { pct: number; tone: "success" | "warning" | "destructive" }) {
+  return (
+    <span role="img" aria-label={`${pct}%`} className="relative inline-flex size-10 shrink-0">
+      <svg viewBox="0 0 36 36" aria-hidden className="size-10 -rotate-90">
+        <circle
+          cx="18"
+          cy="18"
+          r="15.9155"
+          fill="none"
+          strokeWidth="3.5"
+          className="stroke-current text-muted-foreground/25"
+        />
+        <circle
+          cx="18"
+          cy="18"
+          r="15.9155"
+          fill="none"
+          strokeWidth="3.5"
+          strokeLinecap="round"
+          strokeDasharray={`${pct} 100`}
+          className={cn(
+            "stroke-current",
+            tone === "success" && "text-success",
+            tone === "warning" && "text-warning",
+            tone === "destructive" && "text-destructive",
+          )}
+        />
+      </svg>
+      <span
+        className={cn(
+          "absolute inset-0 flex items-center justify-center text-[10px] font-bold tabular-nums",
+          tone === "success" && "text-success",
+          tone === "warning" && "text-warning",
+          tone === "destructive" && "text-destructive",
+        )}
+      >
+        {pct}%
+      </span>
+    </span>
+  );
+}
+
+type RowVerdict = "strong" | "slow" | "building" | "focus";
+
+const VERDICT_META: Record<
+  RowVerdict,
+  {
+    icon: typeof Trophy;
+    tone: string;
+    key:
+      | "qbank.results.verdictStrong"
+      | "qbank.results.verdictSlow"
+      | "qbank.results.verdictBuilding"
+      | "qbank.results.verdictFocus";
+  }
+> = {
+  strong: { icon: Trophy, tone: "text-success", key: "qbank.results.verdictStrong" },
+  slow: { icon: Timer, tone: "text-warning", key: "qbank.results.verdictSlow" },
+  building: { icon: Target, tone: "text-primary-bright", key: "qbank.results.verdictBuilding" },
+  focus: { icon: RotateCcw, tone: "text-destructive", key: "qbank.results.verdictFocus" },
+};
+
+/** One mastery row: accuracy ring + verdict + pace, expanding to its
+ *  questions. Accuracy and pacing fold into a single verdict so a 15/15
+ *  that ran slow reads differently from a 15/15 run at pace. */
 function InsightRow({
   label,
   bucket,
-  maxMs,
   sessionAvgMs,
   onSelect,
 }: {
   label: string;
   bucket: InsightBucket;
-  /** Session-wide max time — shared so dot sizes compare across rows. */
-  maxMs: number;
   /** Session-wide mean time, null when nothing was timed. */
   sessionAvgMs: number | null;
   onSelect: (index: number) => void;
 }) {
-  const { t } = useI18n();
+  const { t, rtl } = useI18n();
+  const [open, setOpen] = React.useState(false);
   const pct = bucket.answered > 0 ? Math.round((bucket.correct / bucket.answered) * 100) : 0;
+  const tone = pct >= 70 ? "success" : pct >= 50 ? "warning" : "destructive";
   const deltaMs =
     bucket.avgMs != null && sessionAvgMs != null ? bucket.avgMs - sessionAvgMs : null;
   const showDelta = deltaMs != null && Math.abs(deltaMs) >= 1000;
+  const verdict: RowVerdict =
+    pct >= 85
+      ? deltaMs != null && sessionAvgMs != null && deltaMs > sessionAvgMs * 0.2
+        ? "slow"
+        : "strong"
+      : pct >= 50
+        ? "building"
+        : "focus";
+  const meta = VERDICT_META[verdict];
+  const VerdictIcon = meta.icon;
+  const bucketSlowest =
+    bucket.items.length >= 2
+      ? bucket.items.reduce((a, b) => ((b.ms ?? -1) > (a.ms ?? -1) ? b : a))
+      : null;
   return (
-    <div>
-      <div className="flex items-center justify-between gap-2 text-xs mb-1.5">
-        <span className="font-medium truncate">{label}</span>
-        <span className="text-muted-foreground tabular-nums shrink-0">
-          {bucket.correct}/{bucket.answered} · {pct}%
-        </span>
-      </div>
-      <div
-        className="flex flex-wrap gap-1.5"
-        role="img"
-        aria-label={`${label}: ${bucket.correct}/${bucket.answered}`}
+    <div className="rounded-xl border border-border bg-card">
+      <button
+        type="button"
+        onClick={() => {
+          haptic("selection");
+          setOpen((v) => !v);
+        }}
+        aria-expanded={open}
+        className="flex w-full items-center gap-3 px-3 py-2.5 min-h-[56px] text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded-xl"
       >
-        {bucket.items.map((p) => {
-          const size = p.ms != null && maxMs > 0 ? 6 + Math.round((p.ms / maxMs) * 8) : 8;
-          const result = !p.revealed
-            ? t("qbank.home.unanswered")
-            : p.correct
-              ? t("qbank.home.correct")
-              : t("qbank.home.incorrect");
-          return (
-            <button
-              key={p.index}
-              type="button"
-              onClick={() => {
-                haptic("light");
-                onSelect(p.index);
-              }}
-              title={`Q${p.index + 1} · ${result}${p.ms != null ? ` · ${formatMs(p.ms)}` : ""}`}
-              aria-label={t("qbank.results.dotAria", {
-                n: p.index + 1,
-                result,
-                t: p.ms != null ? formatMs(p.ms) : t("qbank.results.noTiming"),
-              })}
-              style={{ width: size, height: size }}
-              className={cn(
-                "rounded-full shrink-0 transition-transform hover:scale-125 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
-                !p.revealed
-                  ? "bg-muted-foreground/30"
-                  : p.correct
-                    ? "bg-success"
-                    : "bg-destructive",
+        <Donut pct={pct} tone={tone} />
+        <span className="flex-1 min-w-0">
+          <span className="flex items-baseline gap-2">
+            <span className="text-sm font-semibold truncate">{label}</span>
+            <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">
+              {bucket.correct}/{bucket.answered}
+            </span>
+          </span>
+          <span className="mt-1 flex items-center gap-1.5 min-w-0">
+            <span className="inline-flex items-center gap-1 rounded-full bg-muted/60 px-2 py-0.5 text-[11px] font-medium text-foreground shrink-0">
+              <VerdictIcon className={cn("size-3", meta.tone)} />
+              {t(meta.key)}
+            </span>
+            <span className="text-[11px] text-muted-foreground tabular-nums truncate">
+              {bucket.avgMs != null ? (
+                <>
+                  {t("qbank.results.bucketAvg", { t: formatMs(bucket.avgMs) })}
+                  {showDelta && (
+                    <span className={cn("ms-1.5 font-medium", deltaMs > 0 ? "text-warning" : "text-success")}>
+                      {t("qbank.results.vsAvg", {
+                        delta: `${deltaMs > 0 ? "+" : "−"}${formatMs(Math.abs(deltaMs))}`,
+                      })}
+                    </span>
+                  )}
+                </>
+              ) : (
+                t("qbank.results.noTiming")
               )}
-            />
-          );
-        })}
-      </div>
-      <p className="mt-1.5 text-[11px] tabular-nums text-muted-foreground">
-        {bucket.avgMs != null ? (
-          <>
-            {t("qbank.results.bucketAvg", { t: formatMs(bucket.avgMs) })}
-            {showDelta && (
-              <span
-                className={cn(
-                  "ms-1.5 font-medium",
-                  deltaMs > 0 ? "text-warning" : "text-success",
-                )}
-              >
-                {t("qbank.results.vsAvg", {
-                  delta: `${deltaMs > 0 ? "+" : "−"}${formatMs(Math.abs(deltaMs))}`,
-                })}
-              </span>
-            )}
-          </>
-        ) : (
-          t("qbank.results.noTiming")
+              {bucket.answered <= 2 && ` · ${t("qbank.results.smallSample", { n: bucket.answered })}`}
+            </span>
+          </span>
+        </span>
+        <motion.span
+          animate={{ rotate: open ? 90 : 0 }}
+          transition={MOTION_TRANSITION.quick}
+          className="text-muted-foreground shrink-0"
+          aria-hidden
+        >
+          <ChevronRight className={cn("size-4", rtl && "rtl-flip-x")} />
+        </motion.span>
+      </button>
+      <AnimatePresence initial={false}>
+        {open && (
+          <motion.div
+            key="questions"
+            variants={disclosureVariants}
+            initial="hidden"
+            animate="visible"
+            exit="exit"
+            className="overflow-hidden"
+          >
+            <div className="border-t border-border px-1.5 py-1.5 space-y-0.5">
+              {bucket.items.map((p) => {
+                const result = !p.revealed
+                  ? t("qbank.home.unanswered")
+                  : p.correct
+                    ? t("qbank.home.correct")
+                    : t("qbank.home.incorrect");
+                return (
+                  <button
+                    key={p.index}
+                    type="button"
+                    onClick={() => {
+                      haptic("light");
+                      onSelect(p.index);
+                    }}
+                    aria-label={t("qbank.results.questionTimeAria", {
+                      n: p.index + 1,
+                      result,
+                      t: p.ms != null ? formatMs(p.ms) : t("qbank.results.noTiming"),
+                    })}
+                    className="flex w-full items-center gap-2.5 min-h-[44px] px-2 py-2 rounded-lg text-start hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 transition-colors"
+                  >
+                    {!p.revealed ? (
+                      <span className="size-5 rounded-full bg-muted-foreground/25 shrink-0" aria-hidden />
+                    ) : p.correct ? (
+                      <span className="flex size-5 items-center justify-center rounded-full bg-success/15 shrink-0" aria-hidden>
+                        <Check className="size-3 text-success" />
+                      </span>
+                    ) : (
+                      <span className="flex size-5 items-center justify-center rounded-full bg-destructive/15 shrink-0" aria-hidden>
+                        <X className="size-3 text-destructive" />
+                      </span>
+                    )}
+                    <span className="text-xs font-medium tabular-nums">Q{p.index + 1}</span>
+                    {bucketSlowest && bucketSlowest.index === p.index && (p.ms ?? 0) > 0 && (
+                      <span className="text-[10px] font-medium text-warning shrink-0">
+                        {t("qbank.results.slowest")}
+                      </span>
+                    )}
+                    <span className="ms-auto text-[11px] text-muted-foreground tabular-nums shrink-0">
+                      {p.ms != null ? formatMs(p.ms) : t("qbank.results.noTiming")}
+                    </span>
+                    <ChevronRight className={cn("size-3.5 text-muted-foreground shrink-0", rtl && "rtl-flip-x")} />
+                  </button>
+                );
+              })}
+            </div>
+          </motion.div>
         )}
-      </p>
+      </AnimatePresence>
     </div>
   );
 }
@@ -239,7 +359,6 @@ export function ResultsView({
         .filter((e): e is { index: number; ms: number } => e.ms != null),
     [session],
   );
-  const maxPacingMs = timedEntries.length > 0 ? Math.max(...timedEntries.map((e) => e.ms)) : 0;
   const sessionAvgMs =
     timedEntries.length > 0
       ? Math.round(timedEntries.reduce((a, b) => a + b.ms, 0) / timedEntries.length)
@@ -469,7 +588,7 @@ export function ResultsView({
                   {t("qbank.results.performance")}
                 </SectionHeading>
                 <p className="text-[11px] text-muted-foreground mb-4">
-                  {t("qbank.results.sizeLegend")}
+                  {t("qbank.results.cardHint")}
                 </p>
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                   {topics.length > 0 && (
@@ -477,13 +596,12 @@ export function ResultsView({
                       <h4 className="text-xs font-medium uppercase tracking-wider text-muted-foreground mb-3">
                         {t("qbank.results.byTopic")}
                       </h4>
-                      <div className="space-y-4">
+                      <div className="space-y-2.5">
                         {topics.map((b) => (
                           <InsightRow
                             key={b.key}
                             label={b.label}
                             bucket={b}
-                            maxMs={maxPacingMs}
                             sessionAvgMs={sessionAvgMs}
                             onSelect={(i) => onReview(i)}
                           />
@@ -496,13 +614,12 @@ export function ResultsView({
                       <h4 className="text-xs font-medium uppercase tracking-wider text-muted-foreground mb-3">
                         {t("qbank.results.byDifficulty")}
                       </h4>
-                      <div className="space-y-4">
+                      <div className="space-y-2.5">
                         {difficulty.map((b) => (
                           <InsightRow
                             key={b.key}
                             label={t(DIFFICULTY_LABEL_KEY[b.key as keyof typeof DIFFICULTY_LABEL_KEY])}
                             bucket={b}
-                            maxMs={maxPacingMs}
                             sessionAvgMs={sessionAvgMs}
                             onSelect={(i) => onReview(i)}
                           />
@@ -510,17 +627,6 @@ export function ResultsView({
                       </div>
                     </div>
                   )}
-                </div>
-                <div className="mt-4 flex items-center gap-4 text-xs text-muted-foreground flex-wrap border-t border-border pt-3">
-                  <span className="flex items-center gap-1.5">
-                    <span className="size-2.5 rounded-full bg-success" /> {t("qbank.home.correct")}
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="size-2.5 rounded-full bg-destructive" /> {t("qbank.home.incorrect")}
-                  </span>
-                  <span className="flex items-center gap-1.5">
-                    <span className="size-2.5 rounded-full bg-muted-foreground/30" /> {t("qbank.home.unanswered")}
-                  </span>
                 </div>
               </div>
             </StaggerItem>
