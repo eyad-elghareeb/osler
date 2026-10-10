@@ -765,3 +765,113 @@ describe("MCP placement guards", () => {
     expect(out.publishedKey).toBe("content-files/qbank/new/questions.json");
   });
 });
+
+describe("MCP offline round-trip", () => {
+  const OID = "11111111-1111-4111-8111-111111111111";
+  const BASE = "content/quiz/obj1";
+  const DRAFT_BODY = JSON.stringify({ title: "T", questions: [{ id: "q1", question: "2+2?", options: ["3", "4"], correct: 1 }] });
+
+  function ctxRoundTrip(row: any, opts: { owners?: any[]; byKey?: any; validate?: string[] } = {}): McpCtx {
+    const stored = new Map<string, string>([[`${BASE}/draft.json`, DRAFT_BODY]]);
+    const db = {
+      prepare: (sql: string) => ({
+        bind: (...args: unknown[]) => ({
+          first: async () => {
+            if (/WHERE published_r2_key = \?/.test(sql)) return opts.byKey ?? null;
+            if (/SELECT updated_at FROM/.test(sql)) return { updated_at: row.updated_at };
+            return row;
+          },
+          all: async () => {
+            if (/WHERE published_r2_key = \?/.test(sql)) return { results: opts.owners ?? [] };
+            return { results: [] };
+          },
+          run: async () => {
+            if (/AND updated_at = \?/.test(sql)) {
+              const want = args[args.length - 1];
+              if (want === row.updated_at) {
+                row.updated_at = args[1];
+                return { meta: { changes: 1 } };
+              }
+              return { meta: { changes: 0 } };
+            }
+            return { meta: { changes: 1 } };
+          },
+        }),
+      }),
+    } as unknown as McpCtx["env"]["DB"];
+    return makeCtx({
+      env: { ...makeCtx().env, DB: db } as any,
+      scope: "admin",
+      r2Get: async (key) => stored.get(key) ?? null,
+      r2Put: async (key, text) => void stored.set(key, typeof text === "string" ? text : new TextDecoder().decode(text)),
+      validateContent: () => opts.validate ?? [],
+    });
+  }
+
+  const row = () => ({ id: OID, r2_key_base: BASE, content_type: "quiz", title: "T", language: "en", status: "draft", target_path: "cardio", published_r2_key: "content-files/qbank/cardio/questions.json", created_by: "user-1", updated_at: 100 });
+
+  it("export carries the draft body plus the token needed for a safe re-upload", async () => {
+    const r = await call(ctxRoundTrip(row()), "tools/call", { name: "export_content_packs", arguments: { ids: [OID] } });
+    const out = r.result.structuredContent;
+    expect(out.format).toBe("osler-content-bundle");
+    expect(out.packs).toHaveLength(1);
+    expect(out.packs[0]).toMatchObject({ id: OID, contentType: "quiz", updatedAt: 100, body: DRAFT_BODY });
+  });
+
+  it("import updates the matched pack and honors a fresh token", async () => {
+    const ctx = ctxRoundTrip(row());
+    const r = await call(ctx, "tools/call", {
+      name: "import_content_packs",
+      arguments: { packs: [{ id: OID, body: DRAFT_BODY, expectedUpdatedAt: 100 }] },
+    });
+    const out = r.result.structuredContent;
+    expect(out.succeeded).toBe(1);
+    expect(out.results[0]).toMatchObject({ ok: true, id: OID, action: "updated" });
+    expect(out.results[0].updatedAt).toBeGreaterThan(100);
+  });
+
+  it("import refuses a stale token without writing", async () => {
+    const ctx = ctxRoundTrip(row());
+    const r = await call(ctx, "tools/call", {
+      name: "import_content_packs",
+      arguments: { packs: [{ id: OID, body: DRAFT_BODY, expectedUpdatedAt: 1 }] },
+    });
+    const out = r.result.structuredContent;
+    expect(out.succeeded).toBe(0);
+    expect(out.results[0].ok).toBe(false);
+    expect(out.results[0].error).toMatch(/changed since you read it/);
+  });
+
+  it("import blocks invalid bodies before any write", async () => {
+    const ctx = ctxRoundTrip(row(), { validate: ["quiz: `questions` array required"] });
+    const r = await call(ctx, "tools/call", {
+      name: "import_content_packs",
+      arguments: { packs: [{ id: OID, body: '{"questions":[]}' }] },
+    });
+    const out = r.result.structuredContent;
+    expect(out.succeeded).toBe(0);
+    expect(out.results[0].error).toMatch(/Validation failed/);
+  });
+
+  it("import matches by publishedKey and previews with dryRun", async () => {
+    const ctx = ctxRoundTrip(row(), { byKey: row() });
+    const r = await call(ctx, "tools/call", {
+      name: "import_content_packs",
+      arguments: { packs: [{ publishedKey: "content-files/qbank/cardio/questions.json", body: DRAFT_BODY }], dryRun: true },
+    });
+    const out = r.result.structuredContent;
+    expect(out.dryRun).toBe(true);
+    expect(out.results[0]).toMatchObject({ ok: true, id: OID, action: "updated", valid: true });
+  });
+
+  it("import errors (not creates) on an unclaimed publishedKey", async () => {
+    const ctx = ctxRoundTrip(row(), { byKey: null });
+    const r = await call(ctx, "tools/call", {
+      name: "import_content_packs",
+      arguments: { packs: [{ publishedKey: "content-files/qbank/nowhere/questions.json", body: DRAFT_BODY }] },
+    });
+    const out = r.result.structuredContent;
+    expect(out.succeeded).toBe(0);
+    expect(out.results[0].error).toMatch(/No pack publishes/);
+  });
+});

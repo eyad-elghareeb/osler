@@ -230,6 +230,37 @@ export interface ContentObject {
   body?: string | null;
 }
 
+/** One bundle entry for POST /v1/admin/content/import (see bundle.ts). */
+export interface BundleImportPack {
+  id?: string;
+  contentType?: string;
+  title?: string;
+  language?: string;
+  targetPath?: string | null;
+  publishedKey?: string | null;
+  status?: string;
+  updatedAt?: number | null;
+  body: string;
+}
+
+export interface BundleImportItemResult {
+  ok: boolean;
+  id?: string | null;
+  action?: "updated" | "created";
+  title?: string;
+  valid?: boolean;
+  updatedAt?: number | null;
+  error?: string;
+}
+
+export interface BundleImportResult {
+  total: number;
+  succeeded: number;
+  failed: number;
+  dryRun?: boolean;
+  results: BundleImportItemResult[];
+}
+
 export class AdminApiError extends Error {
   constructor(public readonly status: number, message: string) {
     super(message);
@@ -494,7 +525,10 @@ export const adminApi = {
   // Content (admin + content_admin)
   listContent:     (status: string, q?: string, page = 1, limit = 50)  => req<{ items: ContentObject[]; total: number; page: number; limit: number }>(`/v1/admin/content?status=${status}${q ? `&q=${encodeURIComponent(q)}` : ""}&page=${page}&limit=${limit}`),
   listAllContent:  (status = "all") => listAllContent(status),
-  getContent:      (id: string)                  => req<ContentObject>(`/v1/admin/content/${id}`),
+  getContent:      (id: string, opts?: { slot?: "draft" | "pending" | "published" }) => {
+                        const qs = opts?.slot ? `?slot=${opts.slot}` : "";
+                        return req<ContentObject>(`/v1/admin/content/${id}${qs}`);
+                      },
   createContent:   (payload: { contentType: ContentType; title: string; language: string; content?: string; targetPath?: string }) =>
                                                     req<{ id: string; r2KeyBase: string; status: string }>("/v1/admin/content", "POST", payload),
   saveDraft:       (id: string, body: string, opts?: { expectedUpdatedAt?: number }) => {
@@ -509,6 +543,10 @@ export const adminApi = {
   publishDirect:   (id: string, opts?: { targetPath?: string; hybrid?: boolean }) =>
                                                     req<{ ok: boolean; status: string; hybridKeys: string[]; moved?: boolean; previousKey?: string | null; publishedKey?: string; updatedAt?: number }>(`/v1/admin/content/${id}/publish`, "POST", opts ?? {}),
   unpublish:       (id: string)                  => req<{ ok: boolean; status: string }>(`/v1/admin/content/${id}/unpublish`, "POST"),
+  /** Re-upload an offline-edited bundle: updates matched packs, creates the
+   *  rest. Validates before writing; dryRun previews match + validation. */
+  importPacks:     (packs: BundleImportPack[], opts?: { validateFirst?: boolean; dryRun?: boolean }) =>
+                                                     req<BundleImportResult>("/v1/admin/content/import", "POST", { packs, validateFirst: opts?.validateFirst, dryRun: opts?.dryRun }),
   deleteContent:   (id: string)                  => req<{ ok: boolean }>(`/v1/admin/content/${id}`, "DELETE"),
 
   /** Validate a content_object's draft (or supplied body) against the schema. */

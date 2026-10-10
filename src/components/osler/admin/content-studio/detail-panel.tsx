@@ -17,7 +17,7 @@ import * as React from "react";
 import dynamic from "next/dynamic";
 import {
   Eye, Pencil, Send, CloudUpload, Copy, Download, Trash2,
-  PackagePlus, Sparkles, Repeat2, Layers, FolderOpen, FolderInput, FileText,
+  PackagePlus, Archive, Sparkles, Repeat2, Layers, FolderOpen, FolderInput, FileText,
   Clock, Undo2,
 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
@@ -70,6 +70,8 @@ export interface DetailPanelProps {
   onMove?: (nodes: ContentTreeNode | ContentTreeNode[]) => void;
   onDuplicate: (node: ContentTreeNode) => void;
   onDownload: (node: ContentTreeNode) => void;
+  /** Download managed pack(s) as an offline-editable bundle. */
+  onExport?: (nodes: ContentTreeNode | ContentTreeNode[]) => void;
   onConvert: (node: ContentTreeNode) => void;
   onPromote: (node: ContentTreeNode) => void;
   onPublishStaged: (node: ContentTreeNode | ContentTreeNode[]) => void;
@@ -120,7 +122,7 @@ export function DetailPanel(props: DetailPanelProps) {
 // ── Batch summary ───────────────────────────────────────────────────────────
 
 function BatchSummary({
-  nodes, onDelete, onConvert, onPublishStaged, onDiscardStaged, onMove, canManage, busy,
+  nodes, onDelete, onConvert, onPublishStaged, onDiscardStaged, onMove, onExport, canManage, busy,
 }: DetailPanelProps & { nodes: ContentTreeNode[] }) {
   const { t } = useI18n();
   const managedCount = nodes.filter((n) => n.managed).length;
@@ -204,6 +206,16 @@ function BatchSummary({
             title={nodes.length > 1 ? t("admin.studio.convertFirstOnly", { name: nodes[0].name }) : undefined}
           >
             <Repeat2 className="me-1.5 size-3" /> {t("admin.studio.convert")}
+          </Button>
+        )}
+        {managedCount > 0 && (
+          <Button
+            size="xs"
+            variant="outline"
+            className="justify-start"
+            onClick={() => onExport?.(nodes)}
+          >
+            <Archive className="me-1.5 size-3" /> {t("admin.studio.exportBundle")}
           </Button>
         )}
         {canManage && onMove && (
@@ -371,6 +383,11 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
           <Button size="xs" variant="outline" onClick={() => props.onDownload(node)}>
             <Download className="me-1 size-3" /> {t("admin.studio.download")}
           </Button>
+          {node.managed && node.cloudObject && props.onExport && (
+            <Button size="xs" variant="outline" onClick={() => props.onExport?.(node)}>
+              <Archive className="me-1 size-3" /> {t("admin.studio.exportBundle")}
+            </Button>
+          )}
           {/* Adopt only works on a published key. It was offered on staged
               files too, where the Worker answers `key must start with
               content-files/`. */}

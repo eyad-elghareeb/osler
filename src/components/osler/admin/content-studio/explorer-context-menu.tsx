@@ -26,6 +26,7 @@ import {
   CloudUpload,
   FolderInput,
   DatabaseBackup,
+  Archive,
   Link,
   Search,
   CheckSquare,
@@ -137,6 +138,11 @@ export function ExplorerContextMenu({ node, canManage, actions }: ExplorerContex
         <ContextMenuItem onClick={() => actions.onDownload(node)}>
           <Download className="size-3.5 me-2" /> {t("admin.studio.download")}
         </ContextMenuItem>
+        {actions.onExport && (
+          <ContextMenuItem onClick={() => actions.onExport?.(node)}>
+            <Archive className="size-3.5 me-2" /> {t("admin.studio.exportBundle")}
+          </ContextMenuItem>
+        )}
 
         <ContextMenuSeparator />
         {/* Copy utilities */}

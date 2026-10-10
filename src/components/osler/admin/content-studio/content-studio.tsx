@@ -28,7 +28,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { AlertCircle, RefreshCw, Loader2, FolderInput, Copy, UploadCloud, Trash2, X } from "lucide-react";
+import { AlertCircle, RefreshCw, Loader2, FolderInput, Copy, UploadCloud, Trash2, X, Archive } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { useShortcutBindings } from "@/hooks/use-shortcuts";
@@ -79,6 +79,7 @@ import { VerifyFolderDialog } from "./verify-folder-dialog";
 import { CopyFolderDialog } from "./copy-folder-dialog";
 import { buildPrefix, type ContentCategory } from "./folder-prefix";
 import { MoveContentDialog } from "./move-dialog";
+import { ImportBundleDialog } from "./import-dialog";
 import { ContentSearchModal } from "./search-modal";
 import {
   PathInputDialog,
@@ -271,6 +272,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
   // ── Dialog state (create / upload) ────────────────────────────────────
   const [createOpen, setCreateOpen] = React.useState(false);
   const [uploadOpen, setUploadOpen] = React.useState(false);
+  const [importOpen, setImportOpen] = React.useState(false);
   // Live progress of a direct-staging drag-and-drop upload.
   const [uploadJob, setUploadJob] = React.useState<UploadProgress | null>(null);
 
@@ -800,6 +802,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
     onMove: (nodes) => actions.openMoveDialog(nodes),
     onDuplicate: actions.duplicate,
     onDownload: actions.download,
+    onExport: (node) => void actions.exportPacks(node),
     onPromote: actions.promote,
     onPublishStaged: actions.publishStaged,
     onDiscardStaged: requestBulkConfirm("discardStaged"),
@@ -957,6 +960,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
         onNewFolder={() => actions.openNewFolderDialog(activeFolder.endsWith("/__drafts__") ? "" : activeFolder)}
         onUpload={() => setUploadOpen(true)}
         onNewContent={() => setCreateOpen(true)}
+        onImport={capabilities.manageUsers ? () => setImportOpen(true) : undefined}
         onRegenerateManifests={canBulkStorage ? actions.regenerateManifests : undefined}
         regenerating={actions.regenerating}
         onBackfill={canBulkStorage ? requestBulkConfirm("backfill") : undefined}
@@ -1108,6 +1112,18 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
                     <Button
                       size="sm"
                       variant="outline"
+                      className="h-7 text-xs"
+                      disabled={bulkBusy}
+                      onClick={() => void actions.exportPacks(selectedNodes)}
+                    >
+                      <Archive className="me-1 size-3" />
+                      {t("admin.studio.exportBundle")}
+                    </Button>
+                  )}
+                  {capabilities.manageUsers && (
+                    <Button
+                      size="sm"
+                      variant="outline"
                       className="h-7 text-xs text-destructive border-destructive/30 hover:bg-destructive-soft hover:text-destructive"
                       disabled={bulkBusy}
                       onClick={() => { haptic("warning"); actions.openDeleteDialog(selectedNodes); }}
@@ -1186,6 +1202,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
                   onMove={(nodes) => actions.openMoveDialog(nodes)}
                   onDuplicate={actions.duplicate}
                   onDownload={actions.download}
+                  onExport={(nodes) => void actions.exportPacks(nodes)}
                   onConvert={actions.openConvertDialog}
                   onPromote={actions.promote}
                   onPublishStaged={actions.publishStaged}
@@ -1258,6 +1275,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
                 onMove={(nodes) => actions.openMoveDialog(nodes)}
                 onDuplicate={actions.duplicate}
                 onDownload={actions.download}
+                onExport={(nodes) => void actions.exportPacks(nodes)}
                 onConvert={actions.openConvertDialog}
                 onPromote={actions.promote}
                 onPublishStaged={actions.publishStaged}
@@ -1283,6 +1301,12 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
         onClose={() => setUploadOpen(false)}
         onStagedUploaded={() => { setUploadOpen(false); loadUnified(); }}
         canAdmin={capabilities.manageUsers}
+      />
+      <ImportBundleDialog
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        preview={actions.previewBundleImport}
+        runImport={actions.importBundleContent}
       />
       <PathInputDialog
         dialog={dialog}

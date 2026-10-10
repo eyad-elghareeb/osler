@@ -21,7 +21,7 @@ import {
   ChevronLeft, ChevronRight, ArrowUp, RefreshCw, Search,
   LayoutGrid, List as ListIcon, ListTree, FolderPlus, FilePlus, Upload,
   Plus, Sparkles, Loader2, Home, PanelLeft, PanelRight, MoreHorizontal,
-  Trash2, Filter, FolderSearch, Copy, X, Pin, PinOff,
+  Trash2, Filter, FolderSearch, Copy, X, Pin, PinOff, ArchiveRestore,
 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
@@ -66,6 +66,8 @@ export interface ExplorerToolbarProps {
   onNewFolder: () => void;
   onUpload: () => void;
   onNewContent: () => void;
+  /** Upload an edited content bundle (offline round-trip re-upload). */
+  onImport?: () => void;
   /** Optional so the bulk-storage items can be gated on their own capability
    *  rather than riding on `canManage`: rebuild, backfill, GC, verify and copy
    *  all write straight to the content R2 bucket. */
@@ -101,7 +103,7 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
     statusFilter, onStatusFilterChange,
     viewMode, onViewModeChange,
     onRefresh, loading, canManage,
-    onNewFile, onNewFolder, onUpload, onNewContent,
+    onNewFile, onNewFolder, onUpload, onNewContent, onImport,
     onRegenerateManifests, regenerating,
     onBackfill, backfilling, backfillProgress, onCancelBackfill,
     onGcOrphans, gcRunning, gcProgress, onCancelGc,
@@ -402,6 +404,12 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
               <Upload className="size-3.5 text-muted-foreground" />
               <span className="hidden sm:inline">{t("admin.studio.upload")}</span>
             </Button>
+            {onImport && (
+              <Button size="sm" variant="outline" onClick={onImport} title={t("admin.studio.importBundleTip")} className="h-8 shadow-2xs">
+                <ArchiveRestore className="size-3.5 text-muted-foreground" />
+                <span className="hidden sm:inline">{t("admin.studio.importBundle")}</span>
+              </Button>
+            )}
             <Button size="sm" variant="outline" onClick={onNewFolder} title={t("admin.studio.newFolderTip")} className="h-8 shadow-2xs">
               <FolderPlus className="size-3.5 text-muted-foreground" />
               <span className="hidden sm:inline">{t("admin.studio.newFolder")}</span>

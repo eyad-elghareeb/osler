@@ -1,0 +1,132 @@
+/**
+ * Offline content bundle — the editable artifact for the Studio's
+ * Download-bundle / Upload-bundle round-trip (and the MCP
+ * export_content_packs / import_content_packs pair, which speak the same
+ * shape).
+ *
+ * Framework-free: pure bundle build/parse/filename helpers. Assets stay in
+ * storage — only bodies travel, and re-import only ever writes drafts.
+ * Parse failures throw BundleParseError codes; call sites map them through
+ * t() so both languages ship together.
+ */
+
+export const BUNDLE_FORMAT = "osler-content-bundle";
+export const BUNDLE_VERSION = 1;
+/** Per-body ceiling, matching the worker's 2 MB draft cap. */
+export const BUNDLE_MAX_BODY_BYTES = 2_000_000;
+/** Sanity ceiling for one bundle file (the server imports max 10 per call). */
+export const BUNDLE_MAX_PACKS = 200;
+
+export interface BundlePack {
+  id: string;
+  contentType: string;
+  title: string;
+  language: string;
+  targetPath: string | null;
+  publishedKey: string | null;
+  status: string;
+  updatedAt: number | null;
+  body: string;
+}
+
+export interface ContentBundle {
+  format: string;
+  version: number;
+  exportedAt: number;
+  packs: BundlePack[];
+}
+
+export interface BundleSource {
+  id: string;
+  contentType: string;
+  title: string;
+  language: string;
+  targetPath?: string | null;
+  publishedKey?: string | null;
+  status: string;
+  updatedAt: number;
+  body: string;
+}
+
+export function buildBundle(sources: BundleSource[]): ContentBundle {
+  return {
+    format: BUNDLE_FORMAT,
+    version: BUNDLE_VERSION,
+    exportedAt: Date.now(),
+    packs: sources.map((s) => ({
+      id: s.id,
+      contentType: s.contentType,
+      title: s.title,
+      language: s.language,
+      targetPath: s.targetPath ?? null,
+      publishedKey: s.publishedKey ?? null,
+      status: s.status,
+      updatedAt: s.updatedAt,
+      body: s.body,
+    })),
+  };
+}
+
+export function bundleFileName(count: number): string {
+  const day = new Date().toISOString().slice(0, 10);
+  return `osler-bundle-${day}-${count}packs.json`;
+}
+
+export type BundleParseCode =
+  | "notBundle"
+  | "badVersion"
+  | "empty"
+  | "tooMany"
+  | "brokenEntry"
+  | "noBody"
+  | "tooLarge";
+
+export class BundleParseError extends Error {
+  constructor(
+    public readonly code: BundleParseCode,
+    public readonly params: Record<string, string> = {},
+  ) {
+    super(`bundle:${code}`);
+    this.name = "BundleParseError";
+  }
+}
+
+/** Parse + shape-check an uploaded bundle file. Throws BundleParseError. */
+export function parseBundleFile(text: string): ContentBundle {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw new BundleParseError("notBundle");
+  }
+  if (!parsed || typeof parsed !== "object") throw new BundleParseError("notBundle");
+  const bundle = parsed as Record<string, unknown>;
+  if (bundle.format !== BUNDLE_FORMAT) throw new BundleParseError("notBundle");
+  if (bundle.version !== BUNDLE_VERSION) {
+    throw new BundleParseError("badVersion", { version: String(bundle.version), expected: String(BUNDLE_VERSION) });
+  }
+  if (!Array.isArray(bundle.packs) || bundle.packs.length === 0) throw new BundleParseError("empty");
+  if (bundle.packs.length > BUNDLE_MAX_PACKS) {
+    throw new BundleParseError("tooMany", { count: String(bundle.packs.length), max: String(BUNDLE_MAX_PACKS) });
+  }
+  const packs: BundlePack[] = [];
+  for (const entry of bundle.packs) {
+    if (!entry || typeof entry !== "object") throw new BundleParseError("brokenEntry");
+    const e = entry as Record<string, unknown>;
+    const title = typeof e.title === "string" && e.title ? e.title : "?";
+    if (typeof e.body !== "string" || !e.body) throw new BundleParseError("noBody", { title });
+    if (e.body.length > BUNDLE_MAX_BODY_BYTES) throw new BundleParseError("tooLarge", { title });
+    packs.push({
+      id: typeof e.id === "string" ? e.id : "",
+      contentType: typeof e.contentType === "string" ? e.contentType : "",
+      title: typeof e.title === "string" ? e.title : "",
+      language: e.language === "ar" ? "ar" : "en",
+      targetPath: typeof e.targetPath === "string" ? e.targetPath : null,
+      publishedKey: typeof e.publishedKey === "string" ? e.publishedKey : null,
+      status: typeof e.status === "string" ? e.status : "",
+      updatedAt: typeof e.updatedAt === "number" ? e.updatedAt : null,
+      body: e.body,
+    });
+  }
+  return { format: BUNDLE_FORMAT, version: BUNDLE_VERSION, exportedAt: typeof bundle.exportedAt === "number" ? bundle.exportedAt : 0, packs };
+}

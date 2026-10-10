@@ -32,6 +32,8 @@ import { clearContentCache } from "@/lib/osler/content";
 import { invalidateContentVersion } from "@/lib/osler/content-version";
 import { collectStagedKeys, folderPathOf, keyspaceOf, stripKeyspace, isDraftsFolder } from "./types";
 import { downloadBlob } from "@/lib/osler/download";
+import { buildBundle, bundleFileName, type BundlePack, type BundleSource } from "./bundle";
+import type { BundleImportItemResult, BundleImportResult } from "@/components/osler/admin/admin-api";
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -67,6 +69,12 @@ async function callWithRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> 
   }
   throw last;
 }
+
+/** Max packs per downloaded bundle — keeps one export a quick round of
+ *  reads instead of a tab-OOMing select-all over the whole tree. */
+const EXPORT_MAX_PACKS = 25;
+/** The import endpoint takes max 10 packs per call — bigger bundles chunk. */
+const IMPORT_CHUNK = 10;
 
 /** Extensions whose bytes survive the text round-trip that duplication uses.
  *  Text-but-unlisted formats (svg, xml) are included deliberately: refusing
@@ -158,6 +166,12 @@ export interface ContentActions {
   duplicate: (node: ContentTreeNode) => Promise<void>;
   /** Download a node's R2 body as a blob. */
   download: (node: ContentTreeNode) => Promise<void>;
+  /** Download managed packs as an offline-editable bundle (draft bodies). */
+  exportPacks: (nodes: ContentTreeNode | ContentTreeNode[]) => Promise<void>;
+  /** Dry-run a bundle re-upload: match + validation preview, writes nothing. */
+  previewBundleImport: (packs: BundlePack[]) => Promise<BundleImportResult>;
+  /** Apply a bundle re-upload (chunked), toast the outcome, refresh the tree. */
+  importBundleContent: (packs: BundlePack[]) => Promise<BundleImportResult>;
   /** Promote a loose R2 key to a managed content_object. */
   promote: (node: ContentTreeNode) => Promise<void>;
   /** Publish all staged keys under a node. */
@@ -999,6 +1013,11 @@ export function useContentActions({
     }
   }
 
+  // ── Bundle export / import ──────────────────────────────────────────
+  // The bundle carries draft bodies (the editable working copy, even for
+  // published packs) plus the updatedAt token, so re-uploading an edited
+  // bundle refuses stale overwrites instead of reverting newer work.
+  // Downloads cap at 25 packs; uploads chunk at the server's 10-per-call.
   // ── Download ──────────────────────────────────────────────────────────
   async function download(node: ContentTreeNode) {
     if (!node.r2Key) {
@@ -1021,6 +1040,102 @@ export function useContentActions({
     } catch (err) {
       console.error("Download failed:", err);
       toast({ title: t("admin.toast.downloadFailed"), description: errText(err), variant: "destructive" });
+    }
+  }
+
+  async function exportPacks(target: ContentTreeNode | ContentTreeNode[]) {
+    const nodes = (Array.isArray(target) ? target : [target]).filter((n) => n.cloudObject?.id);
+    if (nodes.length === 0) {
+      toast({ title: t("admin.studio.exportNeedsManaged"), variant: "destructive" });
+      return;
+    }
+    const capped = nodes.slice(0, EXPORT_MAX_PACKS);
+    haptic("light");
+    try {
+      const sources: BundleSource[] = [];
+      let skipped = 0;
+      for (const node of capped) {
+        const obj = await adminApi.getContent(node.cloudObject!.id, { slot: "draft" });
+        if (typeof obj.body !== "string" || !obj.body) { skipped += 1; continue; }
+        sources.push({
+          id: obj.id, contentType: obj.content_type, title: obj.title ?? node.name,
+          language: obj.language, targetPath: obj.target_path ?? null,
+          publishedKey: obj.published_r2_key ?? null, status: obj.status,
+          updatedAt: obj.updated_at, body: obj.body,
+        });
+      }
+      if (sources.length === 0) {
+        toast({ title: t("admin.studio.exportEmpty"), variant: "destructive" });
+        return;
+      }
+      downloadBlob(new Blob([JSON.stringify(buildBundle(sources))], { type: "application/json" }), bundleFileName(sources.length));
+      haptic("success");
+      toast({
+        title: t("admin.toast.exported", { count: String(sources.length) }),
+        description:
+          capped.length < nodes.length
+            ? t("admin.studio.exportCapped", { count: String(EXPORT_MAX_PACKS) })
+            : skipped > 0
+              ? t("admin.studio.exportSkipped", { count: String(skipped) })
+              : undefined,
+      });
+    } catch (err) {
+      console.error("Bundle export failed:", err);
+      toast({ title: t("admin.toast.exportFailed", { error: errText(err) }), variant: "destructive" });
+    }
+  }
+
+  async function runImportChunks(packs: BundlePack[], dryRun: boolean): Promise<BundleImportResult> {
+    const aggregate: BundleImportResult = { total: 0, succeeded: 0, failed: 0, ...(dryRun ? { dryRun: true as const } : {}), results: [] };
+    for (let i = 0; i < packs.length; i += IMPORT_CHUNK) {
+      const res = await adminApi.importPacks(
+        packs.slice(i, i + IMPORT_CHUNK).map((p) => ({
+          id: p.id || undefined,
+          contentType: p.contentType || undefined,
+          title: p.title || undefined,
+          language: p.language,
+          targetPath: p.targetPath,
+          publishedKey: p.publishedKey,
+          body: p.body,
+          expectedUpdatedAt: p.updatedAt ?? undefined,
+        })),
+        { dryRun },
+      );
+      aggregate.total += res.total;
+      aggregate.succeeded += res.succeeded;
+      aggregate.failed += res.failed;
+      aggregate.results.push(...res.results);
+    }
+    return aggregate;
+  }
+
+  async function previewBundleImport(packs: BundlePack[]): Promise<BundleImportResult> {
+    return runImportChunks(packs, true);
+  }
+
+  async function importBundleContent(packs: BundlePack[]): Promise<BundleImportResult> {
+    haptic("light");
+    try {
+      const aggregate = await runImportChunks(packs, false);
+      const updated = aggregate.results.filter((r) => r.ok && r.action === "updated").length;
+      const created = aggregate.results.filter((r) => r.ok && r.action === "created").length;
+      const failed = aggregate.results.filter((r) => !r.ok);
+      if (failed.length === 0) haptic("success");
+      else haptic("error");
+      toast({
+        title: t("admin.studio.importResults", { updated: String(updated), created: String(created), failed: String(failed.length) }),
+        description: failed.length
+          ? failed.slice(0, 3).map((r) => `${r.title ?? r.id ?? "?"}: ${r.error ?? "?"}`).join("\n")
+          : undefined,
+        variant: failed.length ? "destructive" : undefined,
+      });
+      onMutated();
+      return aggregate;
+    } catch (err) {
+      haptic("error");
+      console.error("Bundle import failed:", err);
+      toast({ title: t("admin.toast.importFailed", { error: errText(err) }), variant: "destructive" });
+      throw err;
     }
   }
 
@@ -1304,6 +1419,9 @@ export function useContentActions({
     confirmMove,
     duplicate,
     download,
+    exportPacks,
+    previewBundleImport,
+    importBundleContent,
     promote,
     publishStaged,
     discardStaged,

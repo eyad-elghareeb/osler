@@ -459,6 +459,57 @@ async function createPack(ctx: McpCtx, spec: PackSpec) {
   };
 }
 
+/** One bundle entry for import_content_packs: resolve an existing pack by id
+ *  (preferred) or publishedKey, or stage a create. Validation runs before any
+ *  write; dryRun resolves + validates without writing anything. */
+async function importOnePack(ctx: McpCtx, spec: Record<string, unknown>, validateFirst: boolean, dryRun: boolean) {
+  const body = checkDraftBody(spec?.body);
+  let obj: any = null;
+  let action: "updated" | "created" = "updated";
+  const id = typeof spec?.id === "string" && /^[0-9a-f-]{36}$/i.test(spec.id) ? spec.id : null;
+  const publishedKey = typeof spec?.publishedKey === "string" ? spec.publishedKey.trim() : "";
+  if (id) {
+    // Owner-or-admin, same rule as update_draft_body — a re-upload must not
+    // become a way to edit someone else's pack.
+    obj = await loadOwnedObject(ctx, id);
+  } else if (publishedKey) {
+    if (!publishedKey.startsWith("content-files/")) throw new ToolError("publishedKey must start with 'content-files/'");
+    const row = await ctx.env.DB.prepare("SELECT * FROM content_objects WHERE published_r2_key = ?").bind(publishedKey).first<any>();
+    if (!row) throw new ToolError(`No pack publishes to "${publishedKey}" — pass its object id, or omit the key to create a new pack`);
+    const isOwner = row.created_by === ctx.userId;
+    if (!isOwner && ctx.scope !== "admin") throw new ToolError("Not authorized to access this content object");
+    obj = row;
+  }
+  const contentType = obj ? obj.content_type : checkType(spec?.contentType);
+  let parsed: unknown = null;
+  if (validateFirst && contentType !== "library") {
+    try {
+      parsed = JSON.parse(body);
+    } catch (e: any) {
+      throw new ToolError(`Invalid JSON: ${e.message}`);
+    }
+    const errors = ctx.validateContent(contentType, parsed);
+    if (errors.length) throw new ToolError(`Validation failed: ${errors.slice(0, 5).join("; ")}${errors.length > 5 ? ` (+${errors.length - 5} more)` : ""}`);
+  }
+  if (dryRun) {
+    return { ok: true as const, id: obj?.id ?? null, action: obj ? "updated" : "created", title: obj?.title ?? (typeof spec?.title === "string" ? spec.title.trim().slice(0, 200) : "Untitled"), valid: true };
+  }
+  if (obj) {
+    const res = await applyDraftBody(ctx, obj.id, body, spec?.expectedUpdatedAt);
+    return { ok: true as const, id: obj.id, action, title: res.title, updatedAt: (res as any).updatedAt ?? obj.updated_at };
+  }
+  action = "created";
+  const title = typeof spec?.title === "string" && spec.title.trim() ? spec.title.trim().slice(0, 200) : "";
+  if (!title) throw new ToolError("title required for newly created packs");
+  const created = await createPack(ctx, {
+    contentType, title,
+    language: spec?.language, body,
+    targetPath: typeof spec?.targetPath === "string" ? spec.targetPath : undefined,
+  });
+  if (!created.ok) throw new ToolError(`Create failed at stage ${(created as any).stage ?? "unknown"}`);
+  return { ok: true as const, id: created.id, action, title, updatedAt: null as number | null };
+}
+
 /** Run one batch item, converting a ToolError into an inline failure row. */
 async function batchItem<T>(id: unknown, fn: () => Promise<T>): Promise<T | { ok: false; id: unknown; error: string }> {
   try {
@@ -687,6 +738,92 @@ export const TOOLS: ToolDef[] = [
       }
       const succeeded = results.filter((r: any) => r.ok !== false).length;
       return { total: results.length, succeeded, failed: results.length - succeeded, results };
+    },
+  },
+  // ─── Offline round-trip: bundle export + validated re-import ──────────────
+  // Export carries the editable draft body plus the updatedAt token, so a
+  // re-upload through import_content_packs can refuse stale overwrites.
+  // Assets stay in storage — only bodies travel; re-import never touches
+  // published slots (publishing stays an explicit separate step).
+  {
+    name: "export_content_packs",
+    description: "Export up to 10 packs as an offline-editable bundle (id, type, title, language, target path, published key, updatedAt token, draft body). Edit bodies locally, then re-upload with import_content_packs.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ids: { type: "array", description: "Content object ids. Max 10 per call.", items: { type: "string" } },
+      },
+      required: ["ids"],
+    },
+    async run(ctx, args) {
+      const ids: unknown[] = Array.isArray(args?.ids) ? args.ids : [];
+      if (!ids.length || ids.length > 10) throw new ToolError("ids must be an array of 1-10 content object ids");
+      const packs: unknown[] = [];
+      const failed: { id: unknown; error: string }[] = [];
+      let bytes = 0;
+      for (const id of ids) {
+        try {
+          if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) throw new ToolError("Valid object id required");
+          const obj = await loadAccessibleObject(ctx, id);
+          const body = (await ctx.r2Get(ctx.draftKey(obj.r2_key_base))) ?? null;
+          if (!body) throw new ToolError("Draft is empty — nothing to export");
+          bytes += body.length;
+          if (bytes > 8_000_000) throw new ToolError("Bundle budget exceeded (8 MB) — export the remaining ids in another call");
+          packs.push({
+            id: obj.id, contentType: obj.content_type, title: obj.title, language: obj.language,
+            targetPath: obj.target_path ?? null, publishedKey: obj.published_r2_key ?? null,
+            status: obj.status, updatedAt: obj.updated_at, body,
+          });
+        } catch (e: any) {
+          failed.push({ id: typeof id === "string" ? id : undefined, error: e instanceof ToolError ? e.message : String(e?.message ?? e) });
+        }
+      }
+      return {
+        format: "osler-content-bundle", version: 1, exportedAt: now(), packs,
+        ...(failed.length ? { failed } : {}),
+      };
+    },
+  },
+  {
+    name: "import_content_packs",
+    description: "Re-upload an export bundle (max 10 packs): updates packs matched by id (preferred) or publishedKey, creates the rest. Validates before writing (validateFirst, default true); a stale expectedUpdatedAt refuses per item instead of reverting. Drafts only — publishing stays explicit. Pass dryRun to preview match + validation without writing.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        packs: {
+          type: "array",
+          description: "Bundle entries: { id?, publishedKey?, targetPath?, contentType?, title?, language?, body, expectedUpdatedAt? }. Max 10 per call.",
+          items: {
+            type: "object",
+            properties: {
+              id: str("Content object id to update (preferred match)"),
+              publishedKey: str("Student-facing key to match when id is absent, e.g. content-files/qbank/x/questions.json"),
+              targetPath: str("Target path for newly created packs"),
+              contentType: { type: "string", enum: [...CONTENT_TYPES], description: "Required for newly created packs" },
+              title: str("Required for newly created packs"),
+              language: str('"en" or "ar"'),
+              body: str("Full replacement body (max 2 MB)"),
+              expectedUpdatedAt: { type: "number", description: "updatedAt from the export — stale-based writes are refused" },
+            },
+            required: ["body"],
+          },
+        },
+        validateFirst: { type: "boolean", description: "Validate each body before writing (default true; library packs skip schema validation)" },
+        dryRun: { type: "boolean", description: "Resolve + validate only, write nothing" },
+      },
+      required: ["packs"],
+    },
+    async run(ctx, args) {
+      const packs: unknown[] = Array.isArray(args?.packs) ? args.packs : [];
+      if (!packs.length || packs.length > 10) throw new ToolError("packs must be an array of 1-10 bundle entries");
+      const validateFirst = args?.validateFirst !== false;
+      const dryRun = args?.dryRun === true;
+      const results = [];
+      for (const p of packs) {
+        results.push(await batchItem((p as any)?.id ?? (p as any)?.publishedKey, () => importOnePack(ctx, (p ?? {}) as any, validateFirst, dryRun)));
+      }
+      const succeeded = results.filter((r: any) => r.ok !== false).length;
+      return { total: results.length, succeeded, failed: results.length - succeeded, ...(dryRun ? { dryRun: true } : {}), results };
     },
   },
   {

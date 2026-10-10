@@ -78,6 +78,8 @@ export interface ContextMenuActions {
   onMove?: (node: ContentTreeNode | ContentTreeNode[]) => void;
   onDuplicate: (node: ContentTreeNode) => void;
   onDownload: (node: ContentTreeNode) => void;
+  /** Download managed pack(s) as an offline-editable bundle. */
+  onExport?: (node: ContentTreeNode) => void;
   onPromote: (node: ContentTreeNode) => void;
   onPublishStaged: (node: ContentTreeNode) => void;
   onDiscardStaged: (node: ContentTreeNode) => void;

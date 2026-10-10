@@ -7364,6 +7364,114 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       await auditLog(env, session.user.id, "create_content", objectId, { title, contentType: body.contentType, targetPath: targetPathVal }, log);
       return json({ id: objectId, r2KeyBase: r2Base, status: "draft" }, 201, origin, log);
     }
+    /* ── Re-upload an offline-edited bundle (Content Studio Import) ──
+     *
+     * Body: { packs: [{ id?, publishedKey?, targetPath?, contentType?,
+     * title?, language?, body, expectedUpdatedAt? }], validateFirst?,
+     * dryRun? } — max 10 packs, ~12MB total.
+     *
+     * Each entry updates the pack matched by id (preferred) or publishedKey,
+     * or creates a new draft when neither is given (contentType + title
+     * required). Bodies are validated before any write; a stale
+     * expectedUpdatedAt refuses that item instead of reverting newer work.
+     * Drafts only — publishing stays an explicit separate step. dryRun
+     * resolves + validates without writing, for the import preview.
+     * One bad item fails inline without aborting the rest.
+     */
+    if (request.method === "POST" && path === "/v1/admin/content/import") {
+      if (!isAdminOrContent(session)) return json({ error: "Forbidden" }, 403, origin, log);
+      if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+      let payload: any;
+      try {
+        payload = await readJsonBody(request, 12_000_000);
+      } catch (err: any) {
+        if (err instanceof Error && /too large/i.test(err.message)) {
+          return json({ error: "Request body exceeds the 12MB limit — import in smaller batches" }, 413, origin, log);
+        }
+        return json({ error: "Invalid JSON body" }, 400, origin, log);
+      }
+      const packs: unknown[] = Array.isArray(payload?.packs) ? payload.packs : [];
+      if (!packs.length || packs.length > 10) return json({ error: "packs must be an array of 1-10 bundle entries" }, 400, origin, log);
+      const validateFirst = payload?.validateFirst !== false;
+      const dryRun = payload?.dryRun === true;
+      const results: unknown[] = [];
+      for (const p of packs) {
+        const spec = (p ?? {}) as Record<string, unknown>;
+        const ref = typeof spec.id === "string" ? spec.id : typeof spec.publishedKey === "string" ? spec.publishedKey : undefined;
+        try {
+          const text = typeof spec.body === "string" ? spec.body : "";
+          if (!text || text.length > 2_000_000) throw new Error("body must be a non-empty string up to 2 MB");
+          let obj: any = null;
+          if (typeof spec.id === "string" && /^[0-9a-f-]{36}$/i.test(spec.id)) {
+            obj = await env.DB.prepare("SELECT * FROM content_objects WHERE id = ?").bind(spec.id).first<any>();
+            if (!obj) throw new Error("Content object not found");
+          } else if (typeof spec.publishedKey === "string" && spec.publishedKey.trim()) {
+            const key = spec.publishedKey.trim();
+            if (!key.startsWith("content-files/")) throw new Error("publishedKey must start with 'content-files/'");
+            obj = await env.DB.prepare("SELECT * FROM content_objects WHERE published_r2_key = ?").bind(key).first<any>();
+            if (!obj) throw new Error(`No pack publishes to "${key}" — pass its object id, or omit the key to create a new pack`);
+          }
+          if (obj && !isAdmin(session) && obj.created_by !== session.user.id) throw new Error("Forbidden");
+          const contentType = obj ? obj.content_type : String(spec.contentType ?? "");
+          if (!["quiz", "bank", "flashcard", "written", "mixed", "osce", "library", "video"].includes(contentType)) throw new Error("Invalid content type");
+          if (validateFirst && contentType !== "library") {
+            let parsed: unknown;
+            try {
+              parsed = JSON.parse(text);
+            } catch (e: any) {
+              throw new Error(`Invalid JSON: ${e.message}`);
+            }
+            const errors = validateContent(contentType, parsed);
+            if (errors.length) throw new Error(`Validation failed: ${errors.slice(0, 5).join("; ")}${errors.length > 5 ? ` (+${errors.length - 5} more)` : ""}`);
+          }
+          if (dryRun) {
+            results.push({ ok: true, id: obj?.id ?? null, action: obj ? "updated" : "created", title: obj?.title ?? (typeof spec.title === "string" ? spec.title.trim().slice(0, 200) : "Untitled"), valid: true });
+            continue;
+          }
+          const stamp = now();
+          if (obj) {
+            const want = spec.expectedUpdatedAt;
+            if (want !== undefined && want !== null && want !== "") {
+              const num = Number(want);
+              if (!Number.isFinite(num)) throw new Error("expectedUpdatedAt must be a number");
+              let newTitle: string | null = null;
+              try { const j = JSON.parse(text); if (typeof j.title === "string") newTitle = j.title.trim().slice(0, 200); } catch {}
+              const swapped: any = await env.DB.prepare("UPDATE content_objects SET title = COALESCE(?, title), updated_at = ? WHERE id = ? AND updated_at = ?").bind(newTitle, stamp, obj.id, num).run();
+              if (((swapped as any)?.meta?.changes ?? 0) === 0) {
+                const fresh = await env.DB.prepare("SELECT updated_at FROM content_objects WHERE id = ?").bind(obj.id).first<any>();
+                throw new Error(`This pack changed since you exported it (your token ${num}, current ${fresh?.updated_at ?? "unknown"}). Re-export and re-apply your edits instead of overwriting it.`);
+              }
+            } else {
+              let newTitle: string | null = null;
+              try { const j = JSON.parse(text); if (typeof j.title === "string") newTitle = j.title.trim().slice(0, 200); } catch {}
+              await env.DB.prepare("UPDATE content_objects SET title = COALESCE(?, title), updated_at = ? WHERE id = ?").bind(newTitle, stamp, obj.id).run();
+            }
+            await r2Put(env, r2Draft(obj.r2_key_base), text);
+            await auditLog(env, session.user.id, "import_content", obj.id, { action: "updated", title: obj.title }, log);
+            results.push({ ok: true, id: obj.id, action: "updated", title: obj.title, updatedAt: stamp });
+          } else {
+            const title = typeof spec.title === "string" ? spec.title.trim().slice(0, 200) : "";
+            if (!title) throw new Error("title required for newly created packs");
+            const objectId = id();
+            const r2Base = "content/" + contentType + "/" + objectId;
+            const rawTarget = typeof spec.targetPath === "string" ? spec.targetPath.trim().replace(/^\/+|\/+$/g, "") : "";
+            if (rawTarget.includes("..") || rawTarget.includes("\\")) throw new Error("Invalid targetPath");
+            await r2Put(env, r2Draft(r2Base), text);
+            try {
+              await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, target_path, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)").bind(objectId, r2Base, contentType, title, spec.language === "ar" ? "ar" : "en", rawTarget || null, session.user.id, stamp, stamp).run();
+            } catch {
+              await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?)").bind(objectId, r2Base, contentType, title, spec.language === "ar" ? "ar" : "en", session.user.id, stamp, stamp).run();
+            }
+            await auditLog(env, session.user.id, "import_content", objectId, { action: "created", title, contentType }, log);
+            results.push({ ok: true, id: objectId, action: "created", title, updatedAt: stamp });
+          }
+        } catch (e: any) {
+          results.push({ ok: false, id: typeof ref === "string" ? ref : undefined, error: String(e?.message ?? e) });
+        }
+      }
+      const succeeded = results.filter((r: any) => (r as any).ok !== false).length;
+      return json({ total: results.length, succeeded, failed: results.length - succeeded, ...(dryRun ? { dryRun: true } : {}), results }, 200, origin, log);
+    }
 
     /* ── Lookup content_object by student-facing R2 key (unified browser) ──
      *
@@ -7557,7 +7665,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
     const cim = path.match(/^\/v1\/admin\/content\/([^/]+)(\/(.+))?$/);
     if (cim) {
       const objectId = cim[1]; const action = cim[3] || null;
-      if (["pending","upload-file","r2-keys","r2-key","r2-content","r2-rename","r2-rename-prefix","r2-delete-prefix","r2-folder","regenerate-manifest","validate","by-r2-key","adopt","publish-staged","discard-staged","backfill"].includes(objectId)) return json({ error: "Not found" }, 404, origin, log);
+      if (["pending","upload-file","r2-keys","r2-key","r2-content","r2-rename","r2-rename-prefix","r2-delete-prefix","r2-folder","regenerate-manifest","validate","by-r2-key","adopt","publish-staged","discard-staged","backfill","import"].includes(objectId)) return json({ error: "Not found" }, 404, origin, log);
       const obj = await env.DB.prepare("SELECT * FROM content_objects WHERE id = ?").bind(objectId).first<any>();
       if (!obj) return json({ error: "Content not found" }, 404, origin, log);
       // Content admins may inspect any managed object. Every mutating branch
@@ -7661,7 +7769,14 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         return json({ ok: true }, 200, origin, log);
       }
       if (request.method === "GET" && !action) {
-        const bodyKey = obj.status === "published"
+        // ?slot=draft|pending|published reads one slot explicitly (the bundle
+        // export wants the editable draft even for published packs). Default
+        // keeps the status-driven slot.
+        const slot = url.searchParams.get("slot");
+        const bodyKey = slot === "draft" ? r2Draft(obj.r2_key_base)
+          : slot === "pending" ? r2Pending(obj.r2_key_base)
+          : slot === "published" ? r2Published(obj.r2_key_base)
+          : obj.status === "published"
           ? r2Published(obj.r2_key_base)
           : obj.status === "pending"
             ? r2Pending(obj.r2_key_base)
