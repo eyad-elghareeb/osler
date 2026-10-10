@@ -35,6 +35,7 @@ import { LoadingState } from "@/components/osler/ui-primitives";
 import { FlashcardCardPreview } from "@/components/osler/flashcard-card-preview";
 import { resolveImageForPreview } from "@/components/osler/admin/editors/image-upload";
 import type { CardAssetBase } from "@/lib/osler/flashcard-render";
+import { renderRichText } from "@/lib/osler/richtext";
 import type { Flashcard } from "@/lib/osler/types";
 import type { StringKey } from "@/lib/osler/i18n";
 import { cn } from "@/lib/utils";
@@ -107,16 +108,35 @@ function ReportedCard({
 }
 
 /** The full question a QBank report attached (same payload the AI assistant
- *  sees): stem, choices with correct/user marks, and the explanation. */
-function ReportedQuestion({ question }: {
+ *  sees): stem, choices with correct/user marks, and the explanation.
+ *
+ *  Stem, choices and explanation render through `renderRichText` — the same
+ *  safe markdown subset the student session paints — inside `osler-prose`
+ *  (AGENTS: the one rich-text system, never a fourth). Images resolve
+ *  against the reported pack's real base via `assetBase`; without one they
+ *  are dropped rather than pointed at a URL that does not exist. */
+function ReportedQuestion({ question, assetBase }: {
   question: NonNullable<AdminSupportTicket["context"]>["question"];
+  assetBase?: CardAssetBase;
 }) {
   const { t } = useI18n();
+  const rich = useCallback(
+    (text: string) =>
+      renderRichText(text ?? "", "qbank", "", {
+        resolveAsset: assetBase?.resolveAsset ?? (() => null),
+      }),
+    [assetBase],
+  );
   if (!question?.stem) return null;
   return (
     <div className="rounded-lg border border-border bg-muted/40 p-3 grid gap-2">
       <div className="text-xs font-semibold text-muted-foreground">{t("admin.tickets.question")}</div>
-      <p className="text-sm whitespace-pre-wrap break-words">{question.stem}</p>
+      {/* HTML comes from `renderRichText`, which escapes authored text first
+          and scheme-checks every image src. */}
+      <div
+        className="osler-prose text-sm break-words"
+        dangerouslySetInnerHTML={{ __html: rich(question.stem) }}
+      />
       {!!question.choices?.length && (
         <ul className="grid gap-1">
           {question.choices.map((choice, i) => {
@@ -133,7 +153,10 @@ function ReportedQuestion({ question }: {
                 )}
               >
                 <span className="font-mono text-xs mt-0.5 shrink-0">{CHOICE_KEYS[i] ?? i}.</span>
-                <span className="min-w-0 break-words">{choice}</span>
+                <span
+                  className="osler-prose min-w-0 flex-1 break-words"
+                  dangerouslySetInnerHTML={{ __html: rich(choice) }}
+                />
                 {isCorrect && <span className="ms-auto shrink-0 text-[11px] font-medium">{t("admin.tickets.correct")}</span>}
                 {isSelected && <span className="ms-auto shrink-0 text-[11px] font-medium">{t("support.contextAnswer")}</span>}
               </li>
@@ -144,7 +167,10 @@ function ReportedQuestion({ question }: {
       {question.explanation && (
         <div className="border-t border-border pt-2">
           <div className="text-xs font-semibold text-muted-foreground mb-0.5">{t("admin.tickets.explanation")}</div>
-          <p className="text-sm text-muted-foreground whitespace-pre-wrap break-words">{question.explanation}</p>
+          <div
+            className="osler-prose text-sm text-muted-foreground break-words"
+            dangerouslySetInnerHTML={{ __html: rich(question.explanation) }}
+          />
         </div>
       )}
     </div>
@@ -382,20 +408,21 @@ function TicketDetailDialog({ ticket, thread, onClose, onUpdated, onDeleted }: {
       ]
     : [];
 
-  // A reported card's images need the pack's real R2 base, which only the
+  // A reported item's images need the pack's real R2 base, which only the
   // resolver knows. Resolved once on open so the preview can render the same
-  // images the reporter saw; until it lands (and if it never does) the card
-  // renders its text with the images dropped rather than pointing them at a URL
-  // that does not exist.
+  // images the reporter saw; until it lands (and if it never does) the
+  // preview renders its text with the images dropped rather than pointing
+  // them at a URL that does not exist. Shared by the card and question
+  // previews — a ticket carries at most one of the two.
   const [cardAssetBase, setCardAssetBase] = useState<CardAssetBase | undefined>(undefined);
   useEffect(() => {
-    if (!ctx?.card || !ctx.packUid) return;
+    if (!(ctx?.card || ctx?.question) || !ctx.packUid) return;
     let live = true;
     void resolveReportedTarget(ctx, ticket.source)
       .then((target) => { if (live) setCardAssetBase(reportedAssetBase(target)); })
       .catch(() => {});
     return () => { live = false; };
-  }, [ctx?.card, ctx?.packUid, ticket.source]);
+  }, [ctx?.card, ctx?.question, ctx?.packUid, ticket.source]);
 
   // Shortcut: jump straight into the editor for the reported file, focused
   // on the reported item. Resolves packUid → manifest path → R2 key → managed
@@ -521,7 +548,7 @@ function TicketDetailDialog({ ticket, thread, onClose, onUpdated, onDeleted }: {
           )}
 
           <ReportedCard card={ctx?.card} assetBase={cardAssetBase} />
-          <ReportedQuestion question={ctx?.question} />
+          <ReportedQuestion question={ctx?.question} assetBase={cardAssetBase} />
 
           {canEdit && (
             <Button
