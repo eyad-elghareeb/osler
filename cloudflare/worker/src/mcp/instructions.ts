@@ -67,7 +67,7 @@ Your API token has one of two privilege levels:
    - \`get_content_object\` returns the pack's current \`updated_at\`.
    - Pass it as \`expectedUpdatedAt\` when saving a draft you loaded a while ago (or when autosave-style loops are involved). A save based on a stale read is refused with the current token instead of reverting newer work — re-read and re-apply.
 
-3. **Session Orientation**:
+4. **Session Orientation**:
    - Call \`get_instance_overview\` at the start of a session to check token scope, current content counts, and the live content version stamp.
    - Call \`list_review_queue\` to inspect pending items awaiting review or rejected items needing revisions.
    - Call \`get_content_version\` to verify the current client-facing cache-buster stamp.
