@@ -329,7 +329,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
     setImportPreload(entries);
     setImportOpen(true);
     toast({
-      title: t("admin.studio.overlapFound", { count: String(matches.length) }),
+      title: t("admin.studio.overlapFound", { count: String(entries.length) }),
     });
   }, [t, toast]);
   // Live progress of a direct-staging drag-and-drop upload.

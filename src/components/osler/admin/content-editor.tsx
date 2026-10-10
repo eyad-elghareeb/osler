@@ -1227,9 +1227,10 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
       setDirty(false);
       haptic("success");
       toast({ title: t("admin.content.editor.artifactLoaded", { name: file.name }) });
-    } catch {
+    } catch (err) {
+      // A failed save is not a bad file — say what actually went wrong.
       haptic("error");
-      toast({ title: t("admin.content.editor.artifactInvalid", { kind: kind.toUpperCase() }), variant: "destructive" });
+      toast({ title: t("admin.content.editor.artifactInvalid", { kind: kind.toUpperCase() }), description: errText(err), variant: "destructive" });
     } finally {
       setReplacing(false);
     }
