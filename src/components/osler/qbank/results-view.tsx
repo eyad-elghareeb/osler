@@ -596,11 +596,13 @@ export function ResultsView({
                 </p>
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                   {topics.length > 0 && (
-                    <div>
+                    <div className={difficulty.length > 0 ? undefined : "lg:col-span-2"}>
                       <h4 className="text-xs font-medium uppercase tracking-wider text-muted-foreground mb-3">
                         {t("qbank.results.byTopic")}
                       </h4>
-                      <div className="space-y-2.5">
+                      {/* Two-up only when the group spans the card: side-by-side
+                          groups stay single-column so rows never cramp. */}
+                      <div className={difficulty.length > 0 ? "grid grid-cols-1 gap-2.5" : "grid grid-cols-1 md:grid-cols-2 gap-2.5"}>
                         {topics.map((b) => (
                           <InsightRow
                             key={b.key}
@@ -614,11 +616,11 @@ export function ResultsView({
                     </div>
                   )}
                   {difficulty.length > 0 && (
-                    <div>
+                    <div className={topics.length > 0 ? undefined : "lg:col-span-2"}>
                       <h4 className="text-xs font-medium uppercase tracking-wider text-muted-foreground mb-3">
                         {t("qbank.results.byDifficulty")}
                       </h4>
-                      <div className="space-y-2.5">
+                      <div className={topics.length > 0 ? "grid grid-cols-1 gap-2.5" : "grid grid-cols-1 md:grid-cols-2 gap-2.5"}>
                         {difficulty.map((b) => (
                           <InsightRow
                             key={b.key}
