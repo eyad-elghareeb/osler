@@ -74,7 +74,28 @@ async function callWithRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> 
  *  reads instead of a tab-OOMing select-all over the whole tree. */
 const EXPORT_MAX_PACKS = 25;
 /** The import endpoint takes max 10 packs per call — bigger bundles chunk. */
-const IMPORT_CHUNK = 10;
+const IMPORT_CHUNK_PACKS = 10;
+/** …and chunk by payload too: data-URI images inflate fast, and the import
+ *  route answers 413 past ~12 MB. */
+const IMPORT_CHUNK_BYTES = 7_000_000;
+/** Per-pack image ceiling for the zip path (mirrors the server caps). */
+const EXPORT_MAX_ASSETS = 50;
+const EXPORT_IMAGE_FILE_BYTES = 5_000_000;
+/** Bounded parallel fetch: pack bodies and images download 4-at-a-time so a
+ *  25-pack export neither stalls sequentially nor hammers with a full fan-out. */
+async function mapPool<T, R>(items: T[], size: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const out: R[] = new Array(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(size, items.length) }, async () => {
+    while (next < items.length) {
+      const i = next;
+      next += 1;
+      out[i] = await fn(items[i], i);
+    }
+  });
+  await Promise.all(workers);
+  return out;
+}
 
 /** Extensions whose bytes survive the text round-trip that duplication uses.
  *  Text-but-unlisted formats (svg, xml) are included deliberately: refusing
@@ -167,7 +188,7 @@ export interface ContentActions {
   /** Download a node's R2 body as a blob. */
   download: (node: ContentTreeNode) => Promise<void>;
   /** Download managed packs as an offline-editable bundle (draft bodies). */
-  exportPacks: (nodes: ContentTreeNode | ContentTreeNode[]) => Promise<void>;
+  exportPacks: (nodes: ContentTreeNode | ContentTreeNode[], opts?: { includeImages?: boolean }) => Promise<void>;
   /** Dry-run a bundle re-upload: match + validation preview, writes nothing. */
   previewBundleImport: (packs: BundlePack[]) => Promise<BundleImportResult>;
   /** Apply a bundle re-upload (chunked), toast the outcome, refresh the tree. */
@@ -1043,41 +1064,98 @@ export function useContentActions({
     }
   }
 
-  async function exportPacks(target: ContentTreeNode | ContentTreeNode[]) {
-    const nodes = (Array.isArray(target) ? target : [target]).filter((n) => n.cloudObject?.id);
+  async function exportPacks(target: ContentTreeNode | ContentTreeNode[], opts?: { includeImages?: boolean }) {
+    const picked = Array.isArray(target) ? target : [target];
+    const nodes = picked.filter((n) => n.cloudObject?.id);
     if (nodes.length === 0) {
       toast({ title: t("admin.studio.exportNeedsManaged"), variant: "destructive" });
       return;
     }
+    const unmanaged = picked.length - nodes.length;
     const capped = nodes.slice(0, EXPORT_MAX_PACKS);
     haptic("light");
     try {
+      const objs = await mapPool(capped, 4, (node) => adminApi.getContent(node.cloudObject!.id, { slot: "draft" }));
       const sources: BundleSource[] = [];
       let skipped = 0;
-      for (const node of capped) {
-        const obj = await adminApi.getContent(node.cloudObject!.id, { slot: "draft" });
-        if (typeof obj.body !== "string" || !obj.body) { skipped += 1; continue; }
+      objs.forEach((obj, i) => {
+        if (typeof obj.body !== "string" || !obj.body) {
+          skipped += 1;
+          return;
+        }
         sources.push({
-          id: obj.id, contentType: obj.content_type, title: obj.title ?? node.name,
+          id: obj.id, contentType: obj.content_type, title: obj.title ?? capped[i].name,
           language: obj.language, targetPath: obj.target_path ?? null,
           publishedKey: obj.published_r2_key ?? null, status: obj.status,
           updatedAt: obj.updated_at, body: obj.body,
         });
-      }
+      });
       if (sources.length === 0) {
         toast({ title: t("admin.studio.exportEmpty"), variant: "destructive" });
         return;
       }
-      downloadBlob(new Blob([JSON.stringify(buildBundle(sources))], { type: "application/json" }), bundleFileName(sources.length));
+      // packId -> successfully fetched blobs, filled below when requested.
+      const assetBlobs = new Map<string, { rel: string; blob: Blob }[]>();
+      let assetsSkipped = 0;
+      if (opts?.includeImages) {
+        const withBase = objs.filter((o) => typeof o.body === "string" && o.body && o.r2_key_base);
+        const relsByPack = await mapPool(withBase, 4, async (obj) => {
+          try {
+            return await listDraftAssets(obj.r2_key_base, obj.content_type);
+          } catch {
+            assetsSkipped += 1;
+            return [] as string[];
+          }
+        });
+        const jobs: { packId: string; objId: string; rel: string }[] = [];
+        withBase.forEach((obj, i) => {
+          const rels = relsByPack[i];
+          if (rels.length > EXPORT_MAX_ASSETS) assetsSkipped += rels.length - EXPORT_MAX_ASSETS;
+          for (const rel of rels.slice(0, EXPORT_MAX_ASSETS)) jobs.push({ packId: obj.id, objId: obj.id, rel });
+        });
+        const fetched = await mapPool(jobs, 4, async ({ packId, objId, rel }) => {
+          try {
+            const blob = await adminApi.getAssetBlob(objId, rel);
+            if (blob.size > EXPORT_IMAGE_FILE_BYTES) {
+              assetsSkipped += 1;
+              return null;
+            }
+            return { packId, rel, blob };
+          } catch {
+            assetsSkipped += 1;
+            return null;
+          }
+        });
+        for (const f of fetched) {
+          if (!f) continue;
+          const list = assetBlobs.get(f.packId) ?? [];
+          list.push({ rel: f.rel, blob: f.blob });
+          assetBlobs.set(f.packId, list);
+        }
+      }
+      if (opts?.includeImages) {
+        const mod = await import("jszip");
+        const JSZip = (mod as { default?: unknown }).default ?? mod;
+        const zip = new (JSZip as any)();
+        zip.file("bundle.json", JSON.stringify(buildBundle(sources)));
+        for (const [packId, blobs] of assetBlobs) {
+          for (const { rel, blob } of blobs) zip.file(`assets/${packId}/${rel}`, blob);
+        }
+        const blob = await zip.generateAsync({ type: "blob" });
+        downloadBlob(blob, bundleFileName(sources.length).replace(/\.json$/, ".zip"));
+      } else {
+        downloadBlob(new Blob([JSON.stringify(buildBundle(sources))], { type: "application/json" }), bundleFileName(sources.length));
+      }
       haptic("success");
+      const notes = [
+        ...(capped.length < nodes.length ? [t("admin.studio.exportCapped", { count: String(EXPORT_MAX_PACKS) })] : []),
+        ...(unmanaged > 0 ? [t("admin.studio.exportUnmanaged", { count: String(unmanaged) })] : []),
+        ...(skipped > 0 ? [t("admin.studio.exportSkipped", { count: String(skipped) })] : []),
+        ...(assetsSkipped > 0 ? [t("admin.studio.assetsSkipped", { count: String(assetsSkipped) })] : []),
+      ];
       toast({
         title: t("admin.toast.exported", { count: String(sources.length) }),
-        description:
-          capped.length < nodes.length
-            ? t("admin.studio.exportCapped", { count: String(EXPORT_MAX_PACKS) })
-            : skipped > 0
-              ? t("admin.studio.exportSkipped", { count: String(skipped) })
-              : undefined,
+        description: notes.length ? notes.join(" · ") : undefined,
       });
     } catch (err) {
       console.error("Bundle export failed:", err);
@@ -1085,11 +1163,44 @@ export function useContentActions({
     }
   }
 
+  /** Draft image/media paths for the bundle zip (read-only listing). */
+  async function listDraftAssets(r2Base: string, contentType: string): Promise<string[]> {
+    const out: string[] = [];
+    for (const folder of contentType === "video" ? ["images", "media"] : ["images"]) {
+      const res = await adminApi.listR2Keys(`${r2Base}/${folder}`, undefined, "content");
+      for (const item of res.items || []) {
+        const rel = item.key.slice(r2Base.length + 1);
+        if (!rel || rel.endsWith("/")) continue;
+        if (/^(draft|pending|published)\.json$/.test(rel)) continue;
+        out.push(rel);
+      }
+    }
+    return out;
+  }
+
   async function runImportChunks(packs: BundlePack[], dryRun: boolean): Promise<BundleImportResult> {
     const aggregate: BundleImportResult = { total: 0, succeeded: 0, failed: 0, ...(dryRun ? { dryRun: true as const } : {}), results: [] };
-    for (let i = 0; i < packs.length; i += IMPORT_CHUNK) {
+    // Chunk by count AND payload: data-URI images inflate fast and the
+    // import route answers 413 past ~12 MB.
+    const entryBytes = (p: BundlePack) =>
+      p.body.length + (p.assets?.reduce((n, a) => n + (a.dataUri?.length ?? 0) + (a.text?.length ?? 0), 0) ?? 0);
+    let chunk: BundlePack[] = [];
+    let chunkBytes = 0;
+    const chunks: BundlePack[][] = [];
+    for (const p of packs) {
+      const size = entryBytes(p);
+      if ((chunk.length >= IMPORT_CHUNK_PACKS || chunkBytes + size > IMPORT_CHUNK_BYTES) && chunk.length) {
+        chunks.push(chunk);
+        chunk = [];
+        chunkBytes = 0;
+      }
+      chunk.push(p);
+      chunkBytes += size;
+    }
+    if (chunk.length) chunks.push(chunk);
+    for (const group of chunks) {
       const res = await adminApi.importPacks(
-        packs.slice(i, i + IMPORT_CHUNK).map((p) => ({
+        group.map((p) => ({
           id: p.id || undefined,
           contentType: p.contentType || undefined,
           title: p.title || undefined,
@@ -1098,6 +1209,7 @@ export function useContentActions({
           publishedKey: p.publishedKey,
           body: p.body,
           expectedUpdatedAt: p.updatedAt ?? undefined,
+          ...(p.assets?.length ? { assets: p.assets } : {}),
         })),
         { dryRun },
       );

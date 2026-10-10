@@ -53,7 +53,7 @@ import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-he
 import { aggregateClsRoutes, aggregateMetrics, aggregateShiftSources, type VitalRow } from "./web-vitals";
 import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, copyPageSize, isBackfillCategory, escapeLike, BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, type OpLedger } from "./backfill-scope";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT, metadataForDataFile, mergeFileMetas, type FileMeta } from "./backfill-adopt";
-import { CATEGORY_TO_DEFAULT_TYPE, CATEGORY_TYPE_MAP, clampInt, guessImageContentType, isArticleMetaFileName, r2KeyTooLong, resolvePublishDestination, assertNoSilentMove } from "./r2-keys";
+import { CATEGORY_TO_DEFAULT_TYPE, CATEGORY_TYPE_MAP, clampInt, guessImageContentType, isArticleMetaFileName, r2KeyTooLong, resolvePublishDestination, assertNoSilentMove, ROUNDTRIP_MAX_ASSETS, ROUNDTRIP_ASSET_FILE_BYTES, assertImportAssetShape } from "./r2-keys";
 import {
   contentWriteKeyError,
   planParts,
@@ -2065,6 +2065,49 @@ async function r2Put(env: Env, key: string, text: string, contentType = "applica
 async function r2Delete(env: Env, key: string): Promise<void> {
   if (!env.CONTENT) return;
   await env.CONTENT.delete(key);
+}
+
+/** Write bundle assets into a pack's draft base (import route). Mirrors the
+ *  MCP writeImportAssets reporting: per-file failures collect inline instead
+ *  of failing the entry whose body already landed. Caps at 50 files / 5 MB
+ *  each so one bundle cannot exhaust the invocation. */
+async function writeImportAssetsHttp(env: Env, r2Base: string, assets: unknown): Promise<{ uploaded: number; failed: { path: string; error: string }[] }> {
+  const list: any[] = Array.isArray(assets) ? assets.slice(0, ROUNDTRIP_MAX_ASSETS) : [];
+  const failed: { path: string; error: string }[] = [];
+  let uploaded = 0;
+  for (const a of list) {
+    let rel = "";
+    try {
+      rel = assertImportAssetShape(a);
+      let payload: Uint8Array | string;
+      let contentType: string;
+      if (typeof a?.dataUri === "string" && a.dataUri) {
+        const uri: string = a.dataUri;
+        const comma = uri.indexOf(",");
+        const meta = uri.startsWith("data:") ? uri.slice(5, comma === -1 ? undefined : comma) : "";
+        const bytes = base64ToBytes((comma === -1 ? uri : uri.slice(comma + 1)).replace(/\s+/g, ""));
+        if (bytes.length > ROUNDTRIP_ASSET_FILE_BYTES) throw new Error("Asset larger than 5 MB");
+        payload = bytes;
+        const mime = meta.split(";")[0];
+        contentType = mime && mime !== "application/octet-stream" ? mime : guessImageContentType(rel);
+      } else if (typeof a?.text === "string") {
+        payload = a.text;
+        const guessed = guessImageContentType(rel);
+        contentType = guessed === "application/octet-stream" ? "text/plain" : guessed;
+      } else {
+        throw new Error("asset needs dataUri or text");
+      }
+      if (!env.CONTENT) throw new Error("Content storage not configured");
+      await env.CONTENT.put(`${r2Base}/${rel}`, payload, { httpMetadata: { contentType } });
+      uploaded += 1;
+    } catch (e: any) {
+      failed.push({ path: rel || String(a?.path ?? "?"), error: String(e?.message ?? e) });
+    }
+  }
+  if (Array.isArray(assets) && assets.length > ROUNDTRIP_MAX_ASSETS) {
+    failed.push({ path: `…${assets.length - ROUNDTRIP_MAX_ASSETS} more`, error: `At most ${ROUNDTRIP_MAX_ASSETS} assets per pack` });
+  }
+  return { uploaded, failed };
 }
 
 /** Delete every key under a managed base (content/<type>/<uuid>/), including
@@ -6461,7 +6504,10 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       if (isManagedOnly(env)) return json({ error: "Direct R2 operations disabled in managed-only mode" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
       const category = (url.searchParams.get("prefix") || "").trim();
-      const scope = (url.searchParams.get("scope") || "content-files") === "content-staging" ? "content-staging" : "content-files";
+      const scopeParam = url.searchParams.get("scope") || "content-files";
+      // "content" lists managed draft bases (content/<type>/<uuid>/…) for
+      // the bundle export's image pass — read-only like the other scopes.
+      const scope = scopeParam === "content-staging" ? "content-staging" : scopeParam === "content" ? "content" : "content-files";
       if (category.includes("..") || category.includes("\\")) return json({ error: "Invalid prefix" }, 400, origin, log);
       const listed = await env.CONTENT.list({ prefix: scope + "/" + category, limit: 1000, cursor: url.searchParams.get("cursor") || undefined });
       return json({ items: (listed.objects || []).map((o: any) => ({ key: o.key, size: o.size, uploaded: o.uploaded?.toISOString?.() ?? null })), cursor: listed.truncated ? listed.cursor : null }, 200, origin, log);
@@ -7405,6 +7451,8 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
           if (typeof spec.id === "string" && /^[0-9a-f-]{36}$/i.test(spec.id)) {
             obj = await env.DB.prepare("SELECT * FROM content_objects WHERE id = ?").bind(spec.id).first<any>();
             if (!obj) throw new Error("Content object not found");
+          } else if (typeof spec.id === "string" && spec.id.trim()) {
+            throw new Error(`Invalid object id "${spec.id}" — pass a full pack id, a publishedKey, or neither (to create)`);
           } else if (typeof spec.publishedKey === "string" && spec.publishedKey.trim()) {
             const key = spec.publishedKey.trim();
             if (!key.startsWith("content-files/")) throw new Error("publishedKey must start with 'content-files/'");
@@ -7414,6 +7462,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
           if (obj && !isAdmin(session) && obj.created_by !== session.user.id) throw new Error("Forbidden");
           const contentType = obj ? obj.content_type : String(spec.contentType ?? "");
           if (!["quiz", "bank", "flashcard", "written", "mixed", "osce", "library", "video"].includes(contentType)) throw new Error("Invalid content type");
+          let validationErrors: string[] = [];
           if (validateFirst && contentType !== "library") {
             let parsed: unknown;
             try {
@@ -7421,11 +7470,24 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
             } catch (e: any) {
               throw new Error(`Invalid JSON: ${e.message}`);
             }
-            const errors = validateContent(contentType, parsed);
-            if (errors.length) throw new Error(`Validation failed: ${errors.slice(0, 5).join("; ")}${errors.length > 5 ? ` (+${errors.length - 5} more)` : ""}`);
+            validationErrors = validateContent(contentType, parsed);
+            if (validationErrors.length) throw new Error(`Validation failed: ${validationErrors.slice(0, 5).join("; ")}${validationErrors.length > 5 ? ` (+${validationErrors.length - 5} more)` : ""}`);
           }
           if (dryRun) {
-            results.push({ ok: true, id: obj?.id ?? null, action: obj ? "updated" : "created", title: obj?.title ?? (typeof spec.title === "string" ? spec.title.trim().slice(0, 200) : "Untitled"), valid: true });
+            let previewFailedAssets: { path: string; error: string }[] = [];
+            if (Array.isArray(spec.assets)) {
+              for (const a of (spec.assets as unknown[]).slice(0, ROUNDTRIP_MAX_ASSETS)) {
+                try {
+                  assertImportAssetShape(a);
+                } catch {
+                  previewFailedAssets.push({ path: String((a as any)?.path ?? "?"), error: "Invalid asset entry" });
+                }
+              }
+              if ((spec.assets as unknown[]).length > ROUNDTRIP_MAX_ASSETS) {
+                previewFailedAssets.push({ path: `…${(spec.assets as unknown[]).length - ROUNDTRIP_MAX_ASSETS} more`, error: `At most ${ROUNDTRIP_MAX_ASSETS} assets per pack` });
+              }
+            }
+            results.push({ ok: true, id: obj?.id ?? null, action: obj ? "updated" : "created", title: obj?.title ?? (typeof spec.title === "string" ? spec.title.trim().slice(0, 200) : "Untitled"), valid: validationErrors.length === 0, errors: validationErrors, ...(previewFailedAssets.length ? { failedAssets: previewFailedAssets } : {}) });
             continue;
           }
           const stamp = now();
@@ -7441,14 +7503,23 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
                 const fresh = await env.DB.prepare("SELECT updated_at FROM content_objects WHERE id = ?").bind(obj.id).first<any>();
                 throw new Error(`This pack changed since you exported it (your token ${num}, current ${fresh?.updated_at ?? "unknown"}). Re-export and re-apply your edits instead of overwriting it.`);
               }
+              // Gate first, body second: the conditional row update is the
+              // atomic check, so the R2 write only happens on success.
+              await r2Put(env, r2Draft(obj.r2_key_base), text);
             } else {
+              // No token: write the body first so a failed R2 write leaves
+              // the row untouched and a retry is clean (mirrors PUT /draft).
+              await r2Put(env, r2Draft(obj.r2_key_base), text);
               let newTitle: string | null = null;
               try { const j = JSON.parse(text); if (typeof j.title === "string") newTitle = j.title.trim().slice(0, 200); } catch {}
               await env.DB.prepare("UPDATE content_objects SET title = COALESCE(?, title), updated_at = ? WHERE id = ?").bind(newTitle, stamp, obj.id).run();
             }
-            await r2Put(env, r2Draft(obj.r2_key_base), text);
-            await auditLog(env, session.user.id, "import_content", obj.id, { action: "updated", title: obj.title }, log);
-            results.push({ ok: true, id: obj.id, action: "updated", title: obj.title, updatedAt: stamp });
+            const importAssets = await writeImportAssetsHttp(env, obj.r2_key_base, spec.assets);
+            await auditLog(env, session.user.id, "import_content", obj.id, { action: "updated", title: obj.title, assetsUploaded: importAssets.uploaded, assetsFailed: importAssets.failed.length }, log);
+            results.push({
+              ok: true, id: obj.id, action: "updated", title: obj.title, updatedAt: stamp,
+              ...(importAssets.uploaded || importAssets.failed.length ? { assetsUploaded: importAssets.uploaded, failedAssets: importAssets.failed } : {}),
+            });
           } else {
             const title = typeof spec.title === "string" ? spec.title.trim().slice(0, 200) : "";
             if (!title) throw new Error("title required for newly created packs");
@@ -7457,13 +7528,17 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
             const rawTarget = typeof spec.targetPath === "string" ? spec.targetPath.trim().replace(/^\/+|\/+$/g, "") : "";
             if (rawTarget.includes("..") || rawTarget.includes("\\")) throw new Error("Invalid targetPath");
             await r2Put(env, r2Draft(r2Base), text);
+            const createdAssets = await writeImportAssetsHttp(env, r2Base, spec.assets);
             try {
               await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, target_path, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)").bind(objectId, r2Base, contentType, title, spec.language === "ar" ? "ar" : "en", rawTarget || null, session.user.id, stamp, stamp).run();
             } catch {
               await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?)").bind(objectId, r2Base, contentType, title, spec.language === "ar" ? "ar" : "en", session.user.id, stamp, stamp).run();
             }
-            await auditLog(env, session.user.id, "import_content", objectId, { action: "created", title, contentType }, log);
-            results.push({ ok: true, id: objectId, action: "created", title, updatedAt: stamp });
+            await auditLog(env, session.user.id, "import_content", objectId, { action: "created", title, contentType, assetsUploaded: createdAssets.uploaded, assetsFailed: createdAssets.failed.length }, log);
+            results.push({
+              ok: true, id: objectId, action: "created", title, updatedAt: stamp,
+              ...(createdAssets.uploaded || createdAssets.failed.length ? { assetsUploaded: createdAssets.uploaded, failedAssets: createdAssets.failed } : {}),
+            });
           }
         } catch (e: any) {
           results.push({ ok: false, id: typeof ref === "string" ? ref : undefined, error: String(e?.message ?? e) });

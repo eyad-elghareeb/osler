@@ -231,6 +231,12 @@ export interface ContentObject {
 }
 
 /** One bundle entry for POST /v1/admin/content/import (see bundle.ts). */
+export interface BundleImportAsset {
+  path: string;
+  dataUri?: string;
+  text?: string;
+}
+
 export interface BundleImportPack {
   id?: string;
   contentType?: string;
@@ -241,6 +247,7 @@ export interface BundleImportPack {
   status?: string;
   updatedAt?: number | null;
   body: string;
+  assets?: BundleImportAsset[];
 }
 
 export interface BundleImportItemResult {
@@ -250,6 +257,8 @@ export interface BundleImportItemResult {
   title?: string;
   valid?: boolean;
   updatedAt?: number | null;
+  assetsUploaded?: number;
+  failedAssets?: { path: string; error: string }[];
   error?: string;
 }
 
@@ -781,8 +790,8 @@ export const adminApi = {
     return { ok: true, key };
   },
 
-  /** List raw R2 keys under content-files/<prefix>. */
-  listR2Keys:      (prefix: string, cursor?: string, scope?: "content-files" | "content-staging") =>
+  /** List raw R2 keys under a prefix: content-files/ (default), content-staging/, or content/ (managed draft bases, for the bundle image pass). */
+  listR2Keys:      (prefix: string, cursor?: string, scope?: "content-files" | "content-staging" | "content") =>
                                                     req<{ items: Array<{ key: string; size: number; uploaded: string | null }>; cursor: string | null }>(`/v1/admin/content/r2-keys?prefix=${encodeURIComponent(prefix)}${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}${scope && scope !== "content-files" ? `&scope=${scope}` : ""}`),
   /** Delete an R2 key (content-files/, content-staging/ and content-manifests/ allowed). */
   deleteR2Key:     (key: string)                 => req<{ ok: boolean }>(`/v1/admin/content/r2-key?key=${encodeURIComponent(key)}`, "DELETE"),

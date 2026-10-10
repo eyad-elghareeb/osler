@@ -9,7 +9,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { clampInt, resolvePublishDestination, assertNoSilentMove } from "../r2-keys";
+import { clampInt, resolvePublishDestination, assertNoSilentMove, dataUriToBytes, bytesToDataUri } from "../r2-keys";
 
 describe("clampInt", () => {
   it("falls back to the default on non-numeric input instead of returning NaN", () => {
@@ -118,5 +118,26 @@ describe("assertNoSilentMove", () => {
     const from = "content-files/qbank/old-slug/questions.json";
     const to = "content-files/qbank/New Folder/questions.json";
     expect(assertNoSilentMove(from, to, true)).toEqual({ moved: true, previousKey: from });
+  });
+});
+
+describe("dataUriToBytes / bytesToDataUri", () => {
+  it("round-trips binary through a data URI", () => {
+    const bytes = new Uint8Array([0, 1, 2, 250, 255, 72, 101, 108, 108, 111]);
+    const uri = bytesToDataUri(bytes, "image/png");
+    expect(uri.startsWith("data:image/png;base64,")).toBe(true);
+    const back = dataUriToBytes(uri);
+    expect(back.mediaType).toBe("image/png");
+    expect(Array.from(back.bytes)).toEqual(Array.from(bytes));
+  });
+
+  it("accepts bare base64 without a data: prefix", () => {
+    const back = dataUriToBytes("aGk=");
+    expect(back.mediaType).toBe("application/octet-stream");
+    expect(Array.from(back.bytes)).toEqual([104, 105]);
+  });
+
+  it("throws on malformed base64 instead of returning corrupt bytes", () => {
+    expect(() => dataUriToBytes("data:image/png;base64,!!!not-base64!!!")).toThrow();
   });
 });

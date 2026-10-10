@@ -20,6 +20,9 @@ export { SERVER_NAME, SERVER_VERSION };
 export interface McpHost {
   auditLog(env: any, actorId: string, action: string, targetId: string | null, detail: Record<string, unknown> | null): Promise<void>;
   r2Get(env: any, key: string): Promise<string | null>;
+  /** Raw bytes for binary assets (r2Get decodes to text). Optional — the
+   *  context falls back to a direct bucket read when the host omits it. */
+  r2GetBinary?(env: any, key: string): Promise<Uint8Array | null>;
   r2Put(env: any, key: string, text: string | Uint8Array, contentType?: string): Promise<void>;
   r2Delete?(env: any, key: string): Promise<void>;
   r2List?(env: any, prefix: string, limit?: number, cursor?: string): Promise<{ keys: string[]; truncated: boolean; cursor?: string }>;
@@ -161,6 +164,13 @@ export async function handleMcpRequest(request: Request, env: any & McpEnv, orig
     ledger: mcpLedger,
     audit: (action, targetId, detail) => host.auditLog(env, auth.userId, action, targetId, detail),
     r2Get: (key) => host.r2Get(env, key),
+    r2GetBinary: async (key) => {
+      if (host.r2GetBinary) return host.r2GetBinary(env, key);
+      if (!env.CONTENT) return null;
+      const obj: any = await env.CONTENT.get(key);
+      if (!obj) return null;
+      return new Uint8Array(await obj.arrayBuffer());
+    },
     r2Put: (key, text, contentType) => host.r2Put(env, key, text, contentType),
     r2Delete: (key) => (host.r2Delete ? host.r2Delete(env, key) : env.CONTENT?.delete(key) ?? Promise.resolve()),
     r2List: async (prefix, limit, cursor) => {

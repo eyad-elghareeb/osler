@@ -37,6 +37,7 @@ function makeCtx(overrides: Partial<McpCtx> = {}): McpCtx {
     log: { info() {}, warn() {}, error() {} },
     audit: async () => {},
     r2Get: async (key) => stored.get(key) ?? null,
+    r2GetBinary: async () => null,
     r2Put: async (key, text) => void stored.set(key, typeof text === "string" ? text : new TextDecoder().decode(text)),
     r2Delete: async (key) => void stored.delete(key),
     // Free-safe default: the real host supplies this from BULK_OP_BUDGET.
@@ -771,7 +772,7 @@ describe("MCP offline round-trip", () => {
   const BASE = "content/quiz/obj1";
   const DRAFT_BODY = JSON.stringify({ title: "T", questions: [{ id: "q1", question: "2+2?", options: ["3", "4"], correct: 1 }] });
 
-  function ctxRoundTrip(row: any, opts: { owners?: any[]; byKey?: any; validate?: string[] } = {}): McpCtx {
+  function ctxRoundTrip(row: any, opts: { owners?: any[]; byKey?: any; validate?: string[]; listKeys?: string[]; binaries?: Record<string, Uint8Array> } = {}): McpCtx {
     const stored = new Map<string, string>([[`${BASE}/draft.json`, DRAFT_BODY]]);
     const db = {
       prepare: (sql: string) => ({
@@ -803,6 +804,11 @@ describe("MCP offline round-trip", () => {
       env: { ...makeCtx().env, DB: db } as any,
       scope: "admin",
       r2Get: async (key) => stored.get(key) ?? null,
+      r2GetBinary: async (key: string) => (opts.binaries ?? {})[key] ?? null,
+      r2List: async (prefix: string, limit?: number) => ({
+        keys: (opts.listKeys ?? []).filter((k) => k.startsWith(prefix)).slice(0, limit ?? 1000),
+        truncated: false,
+      }),
       r2Put: async (key, text) => void stored.set(key, typeof text === "string" ? text : new TextDecoder().decode(text)),
       validateContent: () => opts.validate ?? [],
     });
@@ -873,5 +879,78 @@ describe("MCP offline round-trip", () => {
     const out = r.result.structuredContent;
     expect(out.succeeded).toBe(0);
     expect(out.results[0].error).toMatch(/No pack publishes/);
+  });
+
+  it("dryRun reports real validation failures instead of a blanket valid:true", async () => {
+    const ctx = ctxRoundTrip(row(), { validate: ["quiz: boom"] });
+    const r = await call(ctx, "tools/call", {
+      name: "import_content_packs",
+      arguments: { packs: [{ id: OID, body: DRAFT_BODY }], dryRun: true },
+    });
+    const out = r.result.structuredContent;
+    expect(out.results[0].ok).toBe(false);
+    expect(out.results[0].error).toMatch(/Validation failed/);
+  });
+
+  it("export bundles draft images as data URIs when asked", async () => {
+    const png = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const ctx = ctxRoundTrip(row(), {
+      listKeys: [`${BASE}/images/fig-1.png`],
+      binaries: { [`${BASE}/images/fig-1.png`]: png },
+    } as any);
+    const r = await call(ctx, "tools/call", {
+      name: "export_content_packs",
+      arguments: { ids: [OID], includeImages: true },
+    });
+    const out = r.result.structuredContent;
+    expect(out.packs[0].assets).toHaveLength(1);
+    expect(out.packs[0].assets[0].path).toBe("images/fig-1.png");
+    expect(out.packs[0].assets[0].dataUri.startsWith("data:image/png;base64,")).toBe(true);
+  });
+
+  it("import writes bundle assets into the draft base and reports per-file failures", async () => {
+    const ctx = ctxRoundTrip(row());
+    const { bytesToDataUri } = await import("../r2-keys");
+    const good = bytesToDataUri(new Uint8Array([1, 2, 3]), "image/png");
+    const r = await call(ctx, "tools/call", {
+      name: "import_content_packs",
+      arguments: {
+        packs: [{
+          id: OID,
+          body: DRAFT_BODY,
+          assets: [
+            { path: "images/ok.png", dataUri: good },
+            { path: "../evil.png", dataUri: good },
+          ],
+        }],
+      },
+    });
+    const out = r.result.structuredContent;
+    expect(out.succeeded).toBe(1);
+    expect(out.results[0].assetsUploaded).toBe(1);
+    expect(out.results[0].failedAssets).toHaveLength(1);
+    expect(out.results[0].failedAssets[0].path).toBe("../evil.png");
+  });
+
+  it("import refuses a malformed id instead of silently creating a new pack", async () => {
+    const ctx = ctxRoundTrip(row());
+    const r = await call(ctx, "tools/call", {
+      name: "import_content_packs",
+      arguments: { packs: [{ id: "not-a-uuid", body: DRAFT_BODY }] },
+    });
+    const out = r.result.structuredContent;
+    expect(out.succeeded).toBe(0);
+    expect(out.results[0].error).toMatch(/Invalid object id/);
+  });
+
+  it("dryRun previews malformed asset entries inline instead of failing the pack", async () => {
+    const ctx = ctxRoundTrip(row());
+    const r = await call(ctx, "tools/call", {
+      name: "import_content_packs",
+      arguments: { packs: [{ id: OID, body: DRAFT_BODY, assets: [{ path: "" }] }], dryRun: true },
+    });
+    const out = r.result.structuredContent;
+    expect(out.results[0].ok).toBe(true);
+    expect(out.results[0].failedAssets).toHaveLength(1);
   });
 });

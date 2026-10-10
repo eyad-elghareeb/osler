@@ -17,6 +17,12 @@ export const BUNDLE_MAX_BODY_BYTES = 2_000_000;
 /** Sanity ceiling for one bundle file (the server imports max 10 per call). */
 export const BUNDLE_MAX_PACKS = 200;
 
+export interface BundleAsset {
+  path: string;
+  dataUri?: string;
+  text?: string;
+}
+
 export interface BundlePack {
   id: string;
   contentType: string;
@@ -27,6 +33,7 @@ export interface BundlePack {
   status: string;
   updatedAt: number | null;
   body: string;
+  assets?: BundleAsset[];
 }
 
 export interface ContentBundle {
@@ -77,6 +84,7 @@ export type BundleParseCode =
   | "badVersion"
   | "empty"
   | "tooMany"
+  | "tooManyAssets"
   | "brokenEntry"
   | "noBody"
   | "tooLarge";
@@ -116,6 +124,23 @@ export function parseBundleFile(text: string): ContentBundle {
     const title = typeof e.title === "string" && e.title ? e.title : "?";
     if (typeof e.body !== "string" || !e.body) throw new BundleParseError("noBody", { title });
     if (e.body.length > BUNDLE_MAX_BODY_BYTES) throw new BundleParseError("tooLarge", { title });
+    let assets: BundleAsset[] | undefined;
+    if (e.assets !== undefined) {
+      if (!Array.isArray(e.assets)) throw new BundleParseError("brokenEntry");
+      if (e.assets.length > 50) throw new BundleParseError("tooManyAssets", { title, max: "50" });
+      assets = [];
+      for (const a of e.assets) {
+        if (!a || typeof a !== "object") throw new BundleParseError("brokenEntry");
+        const r = a as Record<string, unknown>;
+        if (typeof r.path !== "string" || !r.path) throw new BundleParseError("brokenEntry");
+        if (typeof r.dataUri !== "string" && typeof r.text !== "string") throw new BundleParseError("brokenEntry");
+        assets.push({
+          path: r.path,
+          ...(typeof r.dataUri === "string" ? { dataUri: r.dataUri } : {}),
+          ...(typeof r.text === "string" ? { text: r.text } : {}),
+        });
+      }
+    }
     packs.push({
       id: typeof e.id === "string" ? e.id : "",
       contentType: typeof e.contentType === "string" ? e.contentType : "",
@@ -126,6 +151,7 @@ export function parseBundleFile(text: string): ContentBundle {
       status: typeof e.status === "string" ? e.status : "",
       updatedAt: typeof e.updatedAt === "number" ? e.updatedAt : null,
       body: e.body,
+      ...(assets ? { assets } : {}),
     });
   }
   return { format: BUNDLE_FORMAT, version: BUNDLE_VERSION, exportedAt: typeof bundle.exportedAt === "number" ? bundle.exportedAt : 0, packs };

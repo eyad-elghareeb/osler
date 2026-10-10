@@ -11,7 +11,7 @@ import type { McpEnv } from "./auth";
 import { decodePdfInput, extractPdfPages } from "./pdf-text";
 import { parseMcqText, parseWrittenText } from "./pdf-structure";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT } from "../backfill-adopt";
-import { clampInt, r2KeyTooLong } from "../r2-keys";
+import { clampInt, r2KeyTooLong, bytesToDataUri, ROUNDTRIP_MAX_ASSETS, ROUNDTRIP_ASSET_FILE_BYTES, assertImportAssetShape } from "../r2-keys";
 import { escapeLike, ledgerFrom, listingPageCap, copyPageSize, opReserve, isBackfillCategory, BACKFILL_CATEGORIES, parseBackfillScope, parseCopyPrefix, type OpLedger } from "../backfill-scope";
 
 export interface McpLog {
@@ -38,6 +38,8 @@ export interface McpCtx {
   r2Get(key: string): Promise<string | null>;
   r2Put(key: string, text: string | Uint8Array, contentType?: string): Promise<void>;
   r2Delete(key: string): Promise<void>;
+  /** Raw bytes (images/audio) — r2Get decodes to text and would corrupt them. */
+  r2GetBinary(key: string): Promise<Uint8Array | null>;
   r2List(prefix: string, limit?: number, cursor?: string): Promise<{ keys: string[]; truncated: boolean; cursor?: string }>;
   /** Shared per-request spend ledger (free-safe by default) — bulk tools
    *  stop while headroom is left instead of dying on the subrequest cap. */
@@ -467,6 +469,9 @@ async function importOnePack(ctx: McpCtx, spec: Record<string, unknown>, validat
   let obj: any = null;
   let action: "updated" | "created" = "updated";
   const id = typeof spec?.id === "string" && /^[0-9a-f-]{36}$/i.test(spec.id) ? spec.id : null;
+  if (typeof spec?.id === "string" && spec.id.trim() && !id) {
+    throw new ToolError(`Invalid object id "${spec.id}" — pass a full pack id, a publishedKey, or neither (to create)`);
+  }
   const publishedKey = typeof spec?.publishedKey === "string" ? spec.publishedKey.trim() : "";
   if (id) {
     // Owner-or-admin, same rule as update_draft_body — a re-upload must not
@@ -482,21 +487,42 @@ async function importOnePack(ctx: McpCtx, spec: Record<string, unknown>, validat
   }
   const contentType = obj ? obj.content_type : checkType(spec?.contentType);
   let parsed: unknown = null;
+  let validationErrors: string[] = [];
   if (validateFirst && contentType !== "library") {
     try {
       parsed = JSON.parse(body);
     } catch (e: any) {
       throw new ToolError(`Invalid JSON: ${e.message}`);
     }
-    const errors = ctx.validateContent(contentType, parsed);
-    if (errors.length) throw new ToolError(`Validation failed: ${errors.slice(0, 5).join("; ")}${errors.length > 5 ? ` (+${errors.length - 5} more)` : ""}`);
+    validationErrors = ctx.validateContent(contentType, parsed);
+    if (validationErrors.length) throw new ToolError(`Validation failed: ${validationErrors.slice(0, 5).join("; ")}${validationErrors.length > 5 ? ` (+${validationErrors.length - 5} more)` : ""}`);
+  }
+  // Asset shapes are checked in dry-run too — otherwise a malformed asset
+  // entry previews Ready and only fails at apply time. Like the write path,
+  // shape problems collect per file instead of failing the whole entry.
+  let previewFailedAssets: { path: string; error: string }[] = [];
+  if (Array.isArray(spec?.assets)) {
+    for (const a of (spec.assets as unknown[]).slice(0, ROUNDTRIP_MAX_ASSETS)) {
+      try {
+        assertImportAssetShape(a);
+      } catch {
+        previewFailedAssets.push({ path: String((a as any)?.path ?? "?"), error: "Invalid asset entry" });
+      }
+    }
+    if ((spec.assets as unknown[]).length > ROUNDTRIP_MAX_ASSETS) {
+      previewFailedAssets.push({ path: `…${(spec.assets as unknown[]).length - ROUNDTRIP_MAX_ASSETS} more`, error: `At most ${ROUNDTRIP_MAX_ASSETS} assets per pack` });
+    }
   }
   if (dryRun) {
-    return { ok: true as const, id: obj?.id ?? null, action: obj ? "updated" : "created", title: obj?.title ?? (typeof spec?.title === "string" ? spec.title.trim().slice(0, 200) : "Untitled"), valid: true };
+    return { ok: true as const, id: obj?.id ?? null, action: obj ? "updated" : "created", title: obj?.title ?? (typeof spec?.title === "string" ? spec.title.trim().slice(0, 200) : "Untitled"), valid: validationErrors.length === 0, errors: validationErrors, ...(previewFailedAssets.length ? { failedAssets: previewFailedAssets } : {}) };
   }
   if (obj) {
     const res = await applyDraftBody(ctx, obj.id, body, spec?.expectedUpdatedAt);
-    return { ok: true as const, id: obj.id, action, title: res.title, updatedAt: (res as any).updatedAt ?? obj.updated_at };
+    const assets = await writeImportAssets(ctx, obj.r2_key_base, spec?.assets);
+    return {
+      ok: true as const, id: obj.id, action, title: res.title, updatedAt: (res as any).updatedAt ?? obj.updated_at,
+      ...(assets.uploaded || assets.failed.length ? { assetsUploaded: assets.uploaded, failedAssets: assets.failed } : {}),
+    };
   }
   action = "created";
   const title = typeof spec?.title === "string" && spec.title.trim() ? spec.title.trim().slice(0, 200) : "";
@@ -507,7 +533,13 @@ async function importOnePack(ctx: McpCtx, spec: Record<string, unknown>, validat
     targetPath: typeof spec?.targetPath === "string" ? spec.targetPath : undefined,
   });
   if (!created.ok) throw new ToolError(`Create failed at stage ${(created as any).stage ?? "unknown"}`);
-  return { ok: true as const, id: created.id, action, title, updatedAt: null as number | null };
+  // Assets go through the same per-file reporting as updates (createPack
+  // would fail the whole entry on one bad image, although the body landed).
+  const createdAssets = await writeImportAssets(ctx, created.r2KeyBase, spec?.assets);
+  return {
+    ok: true as const, id: created.id, action, title, updatedAt: null as number | null,
+    ...(createdAssets.uploaded || createdAssets.failed.length ? { assetsUploaded: createdAssets.uploaded, failedAssets: createdAssets.failed } : {}),
+  };
 }
 
 /** Run one batch item, converting a ToolError into an inline failure row. */
@@ -526,6 +558,104 @@ async function readAccessiblePack(ctx: McpCtx, id: unknown) {
   else if (obj.status === "pending") bodyKey = ctx.pendingKey(obj.r2_key_base);
   const body = await ctx.r2Get(bodyKey);
   return { ...obj, body: body ?? null };
+}
+
+/** Asset caps for the offline round-trip: a bundle with hundreds of images
+ *  would blow the invocation subrequest budget (and the RPC response cap),
+ *  so files over the per-file ceiling and anything past the call ceiling
+ *  are reported as skipped, never silently dropped. */
+const EXPORT_IMAGE_TOTAL_BYTES = 8_000_000;
+
+export interface RoundtripAsset {
+  path: string;
+  dataUri?: string;
+  text?: string;
+}
+
+/** Bundle a pack's draft images/ (plus media/ for video) as data URIs. */
+async function exportPackAssets(ctx: McpCtx, obj: any): Promise<{ assets: RoundtripAsset[]; skipped: number }> {
+  const assets: RoundtripAsset[] = [];
+  let skipped = 0;
+  let bytes = 0;
+  const reserve = opReserve(ctx.ledger.cap);
+  const folders = obj.content_type === "video" ? ["images", "media"] : ["images"];
+  for (const folder of folders) {
+    let listed;
+    try {
+      listed = await ctx.r2List(`${obj.r2_key_base}/${folder}/`, ROUNDTRIP_MAX_ASSETS + 1);
+    } catch {
+      continue;
+    }
+    const keys = listed.keys || [];
+    for (let i = 0; i < keys.length; i++) {
+      if (assets.length >= ROUNDTRIP_MAX_ASSETS) {
+        skipped += keys.length - i;
+        break;
+      }
+      if (ctx.ledger.used + 2 >= ctx.ledger.cap - reserve) {
+        skipped += keys.length - i;
+        break;
+      }
+      const key = keys[i];
+      const rel = key.slice(String(obj.r2_key_base).length + 1);
+      if (!rel || rel.endsWith("/") || /^(draft|pending|published)\.json$/.test(rel)) continue;
+      try {
+        const data = await ctx.r2GetBinary(key);
+        ctx.ledger.used += 1;
+        if (!data || !data.length || data.length > ROUNDTRIP_ASSET_FILE_BYTES || bytes + data.length > EXPORT_IMAGE_TOTAL_BYTES) {
+          skipped += 1;
+          continue;
+        }
+        bytes += data.length;
+        assets.push({ path: rel, dataUri: bytesToDataUri(data, extContentType(rel, "application/octet-stream")) });
+      } catch {
+        skipped += 1;
+      }
+    }
+    if (listed.truncated) skipped += 1;
+  }
+  return { assets, skipped };
+}
+
+/** Write bundle assets into a pack's draft base. Per-asset failures are
+ *  collected, never thrown — the body write already landed, so one bad
+ *  image must not fail the whole entry. */
+async function writeImportAssets(ctx: McpCtx, r2Base: string, assets: unknown): Promise<{ uploaded: number; failed: { path: string; error: string }[] }> {
+  const list: any[] = Array.isArray(assets) ? assets.slice(0, ROUNDTRIP_MAX_ASSETS) : [];
+  const failed: { path: string; error: string }[] = [];
+  let uploaded = 0;
+  const reserve = opReserve(ctx.ledger.cap);
+  for (const a of list) {
+    if (ctx.ledger.used + 2 >= ctx.ledger.cap - reserve) {
+      failed.push({ path: String(a?.path ?? "?"), error: "Stopped at the invocation budget — re-upload the remaining assets separately" });
+      continue;
+    }
+    try {
+      const rel = assertImportAssetShape(a);
+      let payload: Uint8Array | string;
+      let contentType: string;
+      if (typeof a?.dataUri === "string" && a.dataUri) {
+        const decoded = decodeDataUri(a.dataUri);
+        if (decoded.bytes.length > ROUNDTRIP_ASSET_FILE_BYTES) throw new ToolError("Asset larger than 5 MB");
+        payload = decoded.bytes;
+        contentType = decoded.mediaType !== "application/octet-stream" ? decoded.mediaType : extContentType(rel, "application/octet-stream");
+      } else if (typeof a?.text === "string") {
+        payload = a.text;
+        contentType = extContentType(rel, "text/plain");
+      } else {
+        throw new ToolError("asset needs dataUri or text");
+      }
+      await ctx.r2Put(`${r2Base}/${rel}`, payload, contentType);
+      ctx.ledger.used += 1;
+      uploaded += 1;
+    } catch (e: any) {
+      failed.push({ path: String(a?.path ?? "?"), error: e instanceof ToolError ? e.message : e instanceof Error ? e.message : String(e?.message ?? e) });
+    }
+  }
+  if (Array.isArray(assets) && assets.length > ROUNDTRIP_MAX_ASSETS) {
+    failed.push({ path: `…${assets.length - ROUNDTRIP_MAX_ASSETS} more`, error: `At most ${ROUNDTRIP_MAX_ASSETS} assets per pack` });
+  }
+  return { uploaded, failed };
 }
 
 /** Cheap shape summary so agents can verify an upload landed whole
@@ -747,20 +877,23 @@ export const TOOLS: ToolDef[] = [
   // published slots (publishing stays an explicit separate step).
   {
     name: "export_content_packs",
-    description: "Export up to 10 packs as an offline-editable bundle (id, type, title, language, target path, published key, updatedAt token, draft body). Edit bodies locally, then re-upload with import_content_packs.",
+    description: "Export up to 10 packs as an offline-editable bundle (id, type, title, language, target path, published key, updatedAt token, draft body). Pass includeImages to bundle each pack's images/ (and media/ for video) as data URIs too. Edit bodies locally, then re-upload with import_content_packs.",
     inputSchema: {
       type: "object",
       properties: {
         ids: { type: "array", description: "Content object ids. Max 10 per call.", items: { type: "string" } },
+        includeImages: { type: "boolean", description: "Bundle draft image/media files as data URIs (bounded; skipped files are reported, never silently dropped)" },
       },
       required: ["ids"],
     },
     async run(ctx, args) {
       const ids: unknown[] = Array.isArray(args?.ids) ? args.ids : [];
       if (!ids.length || ids.length > 10) throw new ToolError("ids must be an array of 1-10 content object ids");
+      const wantImages = args?.includeImages === true;
       const packs: unknown[] = [];
       const failed: { id: unknown; error: string }[] = [];
       let bytes = 0;
+      let assetsSkipped = 0;
       for (const id of ids) {
         try {
           if (typeof id !== "string" || !/^[0-9a-f-]{36}$/i.test(id)) throw new ToolError("Valid object id required");
@@ -769,11 +902,17 @@ export const TOOLS: ToolDef[] = [
           if (!body) throw new ToolError("Draft is empty — nothing to export");
           bytes += body.length;
           if (bytes > 8_000_000) throw new ToolError("Bundle budget exceeded (8 MB) — export the remaining ids in another call");
-          packs.push({
+          const entry: Record<string, unknown> = {
             id: obj.id, contentType: obj.content_type, title: obj.title, language: obj.language,
             targetPath: obj.target_path ?? null, publishedKey: obj.published_r2_key ?? null,
             status: obj.status, updatedAt: obj.updated_at, body,
-          });
+          };
+          if (wantImages) {
+            const { assets, skipped } = await exportPackAssets(ctx, obj);
+            assetsSkipped += skipped;
+            if (assets.length) entry.assets = assets;
+          }
+          packs.push(entry);
         } catch (e: any) {
           failed.push({ id: typeof id === "string" ? id : undefined, error: e instanceof ToolError ? e.message : String(e?.message ?? e) });
         }
@@ -781,6 +920,7 @@ export const TOOLS: ToolDef[] = [
       return {
         format: "osler-content-bundle", version: 1, exportedAt: now(), packs,
         ...(failed.length ? { failed } : {}),
+        ...(assetsSkipped ? { assetsSkipped, assetsNote: `${assetsSkipped} image/media files skipped over the size budget — re-run with fewer packs to include them` } : {}),
       };
     },
   },
@@ -804,6 +944,15 @@ export const TOOLS: ToolDef[] = [
               language: str('"en" or "ar"'),
               body: str("Full replacement body (max 2 MB)"),
               expectedUpdatedAt: { type: "number", description: "updatedAt from the export — stale-based writes are refused" },
+              assets: {
+                type: "array",
+                description: "Pack images/media as { path, dataUri } (or { path, text }); written into the draft, max 50 per pack",
+                items: {
+                  type: "object",
+                  properties: { path: str("Relative path, e.g. images/fig-1.png"), dataUri: str("data:<mime>;base64 payload"), text: str("Plain-text alternative") },
+                  required: ["path"],
+                },
+              },
             },
             required: ["body"],
           },

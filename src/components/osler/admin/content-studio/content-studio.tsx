@@ -80,6 +80,8 @@ import { CopyFolderDialog } from "./copy-folder-dialog";
 import { buildPrefix, type ContentCategory } from "./folder-prefix";
 import { MoveContentDialog } from "./move-dialog";
 import { ImportBundleDialog } from "./import-dialog";
+import { ExportBundleDialog } from "./export-dialog";
+import type { BundlePack } from "./bundle";
 import { ContentSearchModal } from "./search-modal";
 import {
   PathInputDialog,
@@ -273,6 +275,63 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
   const [createOpen, setCreateOpen] = React.useState(false);
   const [uploadOpen, setUploadOpen] = React.useState(false);
   const [importOpen, setImportOpen] = React.useState(false);
+  const [exportOpen, setExportOpen] = React.useState(false);
+  /** Nodes the export dialog will bundle (set by whichever entry opened it). */
+  const [exportNodes, setExportNodes] = React.useState<ContentTreeNode[]>([]);
+  const [importPreload, setImportPreload] = React.useState<BundlePack[] | null>(null);
+  const openExportDialog = React.useCallback((nodes: ContentTreeNode | ContentTreeNode[]) => {
+    haptic("selection");
+    setExportNodes(Array.isArray(nodes) ? nodes : [nodes]);
+    setExportOpen(true);
+  }, []);
+
+  // ── Staged-upload overlap ─────────────────────────────────────────────
+  // A folder upload that mirrors the library layout (e.g. an edited
+  // qbank/Family tree) lands in staging next to packs it overlaps. Publishing
+  // the staged copies would fork them; instead, offer the matching drafts
+  // for update through the bundle import preview.
+  const checkStagedOverlap = React.useCallback(async (keys: string[]) => {
+    const packKeys = keys
+      .filter((k) => k.startsWith("content-staging/") && /\.(json|md|html?)$/i.test(k) && !/\.meta\.json$/i.test(k))
+      .slice(0, 50);
+    if (!packKeys.length) return;
+    const matches: { stagedKey: string; object: { id: string; title: string | null; content_type: string; updated_at: number } }[] = [];
+    for (const stagedKey of packKeys) {
+      const counterpart = stagedKey.replace(/^content-staging\//, "content-files/");
+      try {
+        const res = await adminApi.lookupByR2Key(counterpart);
+        if (res.found && res.object) {
+          matches.push({ stagedKey, object: res.object });
+        }
+      } catch {}
+    }
+    if (!matches.length) return;
+    const entries: BundlePack[] = [];
+    for (const m of matches) {
+      try {
+        const { body } = await adminApi.getR2Content(m.stagedKey);
+        if (typeof body === "string" && body) {
+          entries.push({
+            id: m.object.id,
+            contentType: m.object.content_type,
+            title: m.object.title ?? "",
+            language: "en",
+            targetPath: null,
+            publishedKey: null,
+            status: "",
+            updatedAt: m.object.updated_at ?? null,
+            body,
+          });
+        }
+      } catch {}
+    }
+    if (!entries.length) return;
+    setImportPreload(entries);
+    setImportOpen(true);
+    toast({
+      title: t("admin.studio.overlapFound", { count: String(matches.length) }),
+    });
+  }, [t, toast]);
   // Live progress of a direct-staging drag-and-drop upload.
   const [uploadJob, setUploadJob] = React.useState<UploadProgress | null>(null);
 
@@ -802,7 +861,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
     onMove: (nodes) => actions.openMoveDialog(nodes),
     onDuplicate: actions.duplicate,
     onDownload: actions.download,
-    onExport: (node) => void actions.exportPacks(node),
+    onExport: (node) => openExportDialog(node),
     onPromote: actions.promote,
     onPublishStaged: actions.publishStaged,
     onDiscardStaged: requestBulkConfirm("discardStaged"),
@@ -1114,7 +1173,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
                       variant="outline"
                       className="h-7 text-xs"
                       disabled={bulkBusy}
-                      onClick={() => void actions.exportPacks(selectedNodes)}
+                      onClick={() => openExportDialog(selectedNodes)}
                     >
                       <Archive className="me-1 size-3" />
                       {t("admin.studio.exportBundle")}
@@ -1202,7 +1261,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
                   onMove={(nodes) => actions.openMoveDialog(nodes)}
                   onDuplicate={actions.duplicate}
                   onDownload={actions.download}
-                  onExport={(nodes) => void actions.exportPacks(nodes)}
+                  onExport={(nodes) => openExportDialog(nodes)}
                   onConvert={actions.openConvertDialog}
                   onPromote={actions.promote}
                   onPublishStaged={actions.publishStaged}
@@ -1275,7 +1334,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
                 onMove={(nodes) => actions.openMoveDialog(nodes)}
                 onDuplicate={actions.duplicate}
                 onDownload={actions.download}
-                onExport={(nodes) => void actions.exportPacks(nodes)}
+                onExport={(nodes) => openExportDialog(nodes)}
                 onConvert={actions.openConvertDialog}
                 onPromote={actions.promote}
                 onPublishStaged={actions.publishStaged}
@@ -1299,14 +1358,21 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
       <UploadDialog
         open={uploadOpen}
         onClose={() => setUploadOpen(false)}
-        onStagedUploaded={() => { setUploadOpen(false); loadUnified(); }}
+        onStagedUploaded={({ keys }) => { setUploadOpen(false); loadUnified(); void checkStagedOverlap(keys); }}
         canAdmin={capabilities.manageUsers}
       />
       <ImportBundleDialog
         open={importOpen}
-        onClose={() => setImportOpen(false)}
+        onClose={() => { setImportOpen(false); setImportPreload(null); }}
         preview={actions.previewBundleImport}
         runImport={actions.importBundleContent}
+        initialPacks={importPreload}
+      />
+      <ExportBundleDialog
+        open={exportOpen}
+        nodes={exportNodes}
+        onClose={() => setExportOpen(false)}
+        onDownload={(opts) => actions.exportPacks(exportNodes, opts)}
       />
       <PathInputDialog
         dialog={dialog}

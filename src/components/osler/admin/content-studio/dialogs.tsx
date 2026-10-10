@@ -389,7 +389,7 @@ export function UploadDialog({
 }: {
   open: boolean;
   onClose: () => void;
-  onStagedUploaded: () => void;
+  onStagedUploaded: (info: { destination: string; keys: string[] }) => void;
   canAdmin: boolean;
 }) {
   const { t } = useI18n();
@@ -426,6 +426,7 @@ export function UploadDialog({
     // Previously the whole queue (including successes) stayed staged, so
     // re-clicking Upload re-uploaded everything — billed R2 ops each time.
     const failed: typeof unique = [];
+    const landed: string[] = [];
     for (const d of unique) {
       // Small files never report progress (nothing to report in one request),
       // so seed the bar per file — otherwise a [large, small] queue leaves the
@@ -434,6 +435,9 @@ export function UploadDialog({
       try {
         await uploadStagedFile(d, destination, (fraction) => setProgress({ name: d.file.name, fraction }));
         success += 1;
+        try {
+          landed.push(stagedKeyFor(d, destination));
+        } catch {}
       } catch (err) {
         failed.push(d);
         toast({
@@ -452,7 +456,7 @@ export function UploadDialog({
       toast({
         title: t("admin.content.dropzone.stagedUploaded", { n: success, dest: destinationLabel }),
       });
-      onStagedUploaded();
+      onStagedUploaded({ destination, keys: landed });
     }
   }
 
