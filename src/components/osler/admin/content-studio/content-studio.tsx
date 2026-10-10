@@ -861,6 +861,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
     onMove: (nodes) => actions.openMoveDialog(nodes),
     onDuplicate: actions.duplicate,
     onDownload: actions.download,
+    onDownloadFolder: (node) => void actions.downloadFolder(node),
     onExport: (node) => openExportDialog(node),
     onPromote: actions.promote,
     onPublishStaged: actions.publishStaged,

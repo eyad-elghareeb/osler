@@ -573,6 +573,9 @@ async function readAccessiblePack(ctx: McpCtx, id: unknown) {
  *  so files over the per-file ceiling and anything past the call ceiling
  *  are reported as skipped, never silently dropped. */
 const EXPORT_IMAGE_TOTAL_BYTES = 8_000_000;
+/** Folder-download bounds: at most this many files / bytes in one call. */
+const FOLDER_EXPORT_MAX_FILES = 200;
+const FOLDER_EXPORT_TOTAL_BYTES = 15_000_000;
 
 export interface RoundtripAsset {
   path: string;
@@ -884,6 +887,64 @@ export const TOOLS: ToolDef[] = [
   // re-upload through import_content_packs can refuse stale overwrites.
   // Assets stay in storage — only bodies travel; re-import never touches
   // published slots (publishing stays an explicit separate step).
+  //
+  // download_folder fetches a whole file tree (subject, lecture set, image
+  // folder) as data URIs — the file-level twin of the pack-level bundle
+  // export above. Bounded and skip-counted like everything else here.
+  {
+    name: "download_folder",
+    description: "Download a whole content-files/ (or staging/) folder as file entries with base64 data: { key, contentType, size, dataUri }. Bounded (200 files / 15 MB per call); excess and unreadable files are reported as skipped, never silently dropped. Pair with upload_asset or import_content_packs to put edited trees back.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        prefix: str("R2 folder prefix, e.g. content-files/qbank/Family/Per Lecture"),
+      },
+      required: ["prefix"],
+    },
+    async run(ctx, args) {
+      const raw = typeof args?.prefix === "string" ? args.prefix.trim().replace(/^\/+|\/+$/g, "") : "";
+      if (!/^(content-files|content-staging|content-manifests)(\/|$)/.test(raw)) {
+        throw new ToolError("prefix must start with content-files/, content-staging/, or content-manifests/");
+      }
+      if (raw.includes("..") || raw.length > 500) throw new ToolError("Invalid folder prefix");
+      const files: { key: string; contentType: string; size: number; dataUri: string }[] = [];
+      const skipped: { key: string; error: string }[] = [];
+      let bytes = 0;
+      let truncated = false;
+      let cursor: string | undefined;
+      let pages = 0;
+      const reserve = opReserve(ctx.ledger.cap);
+      outer: for (;;) {
+        let listed;
+        try {
+          listed = await ctx.r2List(raw + "/", 200, cursor);
+        } catch (e: any) {
+          throw new ToolError(`Folder listing failed: ${String(e?.message ?? e)}`);
+        }
+        for (const key of listed.keys || []) {
+          if (key.endsWith("/")) continue;
+          if (files.length + skipped.length >= FOLDER_EXPORT_MAX_FILES) { truncated = true; break outer; }
+          if (ctx.ledger.used + 2 >= ctx.ledger.cap - reserve) { truncated = true; break outer; }
+          try {
+            const data = await ctx.r2GetBinary(key);
+            ctx.ledger.used += 1;
+            if (!data || !data.length) throw new Error("empty file");
+            if (data.length > ROUNDTRIP_ASSET_FILE_BYTES || bytes + data.length > FOLDER_EXPORT_TOTAL_BYTES) {
+              throw new Error(`over the size budget (${data.length} bytes)`);
+            }
+            bytes += data.length;
+            files.push({ key, contentType: extContentType(key, "application/octet-stream"), size: data.length, dataUri: bytesToDataUri(data, extContentType(key, "application/octet-stream")) });
+          } catch (e: any) {
+            skipped.push({ key, error: String(e?.message ?? e) });
+          }
+        }
+        if (!listed.truncated) break;
+        cursor = listed.cursor;
+        if (++pages >= 5) { truncated = true; break; }
+      }
+      return { prefix: raw + "/", fileCount: files.length, totalBytes: bytes, files, truncated, ...(skipped.length ? { skipped } : {}) };
+    },
+  },
   {
     name: "export_content_packs",
     description: "Export up to 10 packs as an offline-editable bundle (id, type, title, language, target path, published key, updatedAt token, draft body). Pass includeImages to bundle each pack's images/ (and media/ for video) as data URIs too. Edit bodies locally, then re-upload with import_content_packs.",

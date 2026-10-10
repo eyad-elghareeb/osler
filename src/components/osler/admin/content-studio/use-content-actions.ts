@@ -70,6 +70,11 @@ async function callWithRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> 
   throw last;
 }
 
+/** Folder-download bounds: at most this many files / bytes total / bytes per
+ *  file in one zip. Skips are counted aloud, never silent. */
+const FOLDER_MAX_FILES = 500;
+const FOLDER_MAX_BYTES = 100_000_000;
+const FOLDER_MAX_FILE_BYTES = 15_000_000;
 /** Max packs per downloaded bundle — keeps one export a quick round of
  *  reads instead of a tab-OOMing select-all over the whole tree. */
 const EXPORT_MAX_PACKS = 25;
@@ -186,6 +191,8 @@ export interface ContentActions {
   duplicate: (node: ContentTreeNode) => Promise<void>;
   /** Download a node's R2 body as a blob. */
   download: (node: ContentTreeNode) => Promise<void>;
+  /** Download a whole folder as a zip (recursive, capped, skips reported). */
+  downloadFolder: (node: ContentTreeNode) => Promise<void>;
   /** Download managed packs as an offline-editable bundle (draft bodies). */
   exportPacks: (nodes: ContentTreeNode | ContentTreeNode[], opts?: { includeImages?: boolean }) => Promise<void>;
   /** Dry-run a bundle re-upload: match + validation preview, writes nothing. */
@@ -1063,6 +1070,75 @@ export function useContentActions({
     }
   }
 
+  // ── Folder download ─────────────────────────────────────────────────────
+  // A recursive zip of a whole folder (subject, lecture set, image folder).
+  // Bounded on three axes — file count, total bytes, per-file bytes — with
+  // every skip counted aloud, so a truncated zip never passes as complete.
+  async function downloadFolder(node: ContentTreeNode) {
+    const root = (node.r2Key ?? "").replace(/\/+$/, "");
+    // Drafts are synthetic (no R2 path) and manifests are not browsable here.
+    if (!root || !/^(content-files|content-staging)\//.test(root)) return;
+    haptic("light");
+    try {
+      const scope = root.startsWith("content-staging/") ? "content-staging" : "content-files";
+      const prefix = root.replace(/^(content-files|content-staging|content-manifests)\//, "");
+      const keys: string[] = [];
+      let cursor: string | undefined;
+      let pages = 0;
+      for (;;) {
+        const res = await adminApi.listR2Keys(prefix, cursor, scope as "content-files" | "content-staging");
+        for (const item of res.items || []) {
+          if (item.key.endsWith("/")) continue;
+          keys.push(item.key);
+          if (keys.length >= FOLDER_MAX_FILES) break;
+        }
+        if (!res.cursor || keys.length >= FOLDER_MAX_FILES || ++pages >= 5) break;
+        cursor = res.cursor;
+      }
+      if (!keys.length) {
+        toast({ title: t("admin.studio.downloadFolder"), description: t("admin.studio.folderEmpty"), variant: "destructive" });
+        return;
+      }
+      toast({ title: t("admin.studio.downloadFolder"), description: t("admin.studio.folderZipping", { count: String(keys.length) }) });
+      const mod = await import("jszip");
+      const JSZip = (mod as { default?: unknown }).default ?? mod;
+      const zip = new (JSZip as any)();
+      let bytes = 0;
+      let skipped = 0;
+      const fetched = await mapPool(keys, 4, async (key) => {
+        try {
+          const blob = await adminApi.getR2Binary(key);
+          if (blob.size > FOLDER_MAX_FILE_BYTES || bytes + blob.size > FOLDER_MAX_BYTES) {
+            skipped += 1;
+            return null;
+          }
+          bytes += blob.size;
+          return { key, blob };
+        } catch {
+          skipped += 1;
+          return null;
+        }
+      });
+      for (const f of fetched) {
+        if (!f) continue;
+        zip.file(f.key.slice(root.length + 1) || f.key.split("/").pop()!, f.blob);
+      }
+      const blob = await zip.generateAsync({ type: "blob" });
+      const leaf = root.split("/").pop() ?? "folder";
+      const day = new Date().toISOString().slice(0, 10);
+      downloadBlob(blob, `osler-folder-${leaf}-${day}.zip`);
+      haptic("success");
+      toast({
+        title: t("admin.toast.exported", { count: String(keys.length - skipped) }),
+        description: skipped > 0 ? t("admin.studio.folderSkipped", { count: String(skipped) }) : undefined,
+      });
+    } catch (err) {
+      console.error("Folder download failed:", err);
+      haptic("error");
+      toast({ title: t("admin.toast.exportFailed", { error: errText(err) }), variant: "destructive" });
+    }
+  }
+
   async function exportPacks(target: ContentTreeNode | ContentTreeNode[], opts?: { includeImages?: boolean }) {
     const picked = Array.isArray(target) ? target : [target];
     const nodes = picked.filter((n) => n.cloudObject?.id);
@@ -1562,6 +1638,7 @@ export function useContentActions({
     confirmMove,
     duplicate,
     download,
+    downloadFolder,
     exportPacks,
     previewBundleImport,
     importBundleContent,

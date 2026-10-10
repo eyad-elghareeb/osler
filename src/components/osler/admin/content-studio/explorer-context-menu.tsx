@@ -319,6 +319,12 @@ export function ExplorerContextMenu({ node, canManage, actions }: ExplorerContex
             <DatabaseBackup className="size-3.5 me-2" /> {t("admin.studio.backfillFolder")}
           </ContextMenuItem>
         )}
+        {/* Recursive zip of the whole folder (subject, lecture set, images). */}
+        {!isDrafts && node.r2Key && actions.onDownloadFolder && (
+          <ContextMenuItem onClick={() => actions.onDownloadFolder?.(node)}>
+            <Download className="size-3.5 me-2" /> {t("admin.studio.downloadFolder")}
+          </ContextMenuItem>
+        )}
         {/* Copy folder path */}
         {!isDrafts && (
           <ContextMenuItem onClick={() => copyToClipboard(folderPath)}>

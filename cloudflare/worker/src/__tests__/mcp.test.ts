@@ -986,3 +986,37 @@ describe("MCP offline round-trip", () => {
     expect(out.results[0].failedAssets).toHaveLength(1);
   });
 });
+
+describe("MCP download_folder", () => {
+  it("refuses prefixes outside the file keyspaces", async () => {
+    const ctx = makeCtx();
+    const r = await call(ctx, "tools/call", {
+      name: "download_folder",
+      arguments: { prefix: "content/quiz/obj1" },
+    });
+    expect(JSON.stringify(r.result.content[0].text)).toMatch(/must start with content-files/);
+  });
+
+  it("returns data URIs and counts skips honestly", async () => {
+    const ctx = makeCtx({
+      r2List: async (prefix: string) => ({
+        keys: [`${prefix}a.json`, `${prefix}empty.json`, `${prefix}huge.bin`],
+        truncated: false,
+      }),
+      r2GetBinary: async (key: string) => {
+        if (key.endsWith("a.json")) return new TextEncoder().encode('{"ok":true}');
+        if (key.endsWith("empty.json")) return new Uint8Array(0);
+        return new Uint8Array(6_000_000);
+      },
+    });
+    const r = await call(ctx, "tools/call", {
+      name: "download_folder",
+      arguments: { prefix: "content-files/qbank/demo" },
+    });
+    const out = r.result.structuredContent;
+    expect(out.fileCount).toBe(1);
+    expect(out.files[0].dataUri).toMatch(/^data:application\/json;base64,/);
+    expect(out.truncated).toBe(false);
+    expect(out.skipped).toHaveLength(2);
+  });
+});
