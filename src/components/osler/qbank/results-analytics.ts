@@ -96,6 +96,102 @@ export interface PacingPoint {
   state: "correct" | "wrong" | "unrevealed";
 }
 
+/**
+ * One dot of the results dot-map — outcome plus the time behind it, so a
+ * single glyph carries both halves of "accuracy × pacing".
+ */
+export interface InsightPoint {
+  index: number;
+  /** Pause-adjusted time on the question (ms), null when never timed. */
+  ms: number | null;
+  /** Revealed and correct (unrevealed questions are never correct). */
+  correct: boolean;
+  revealed: boolean;
+}
+
+/**
+ * Accuracy bucket with its per-question dots and mean time — the merged
+ * performance + pacing row the results view renders instead of a plain bar.
+ */
+export interface InsightBucket extends AccuracyBucket {
+  /** Mean of the non-null per-question times, null when nothing was timed. */
+  avgMs: number | null;
+  /** One entry per question in the bucket, in session order. */
+  items: InsightPoint[];
+}
+
+function insightItems(session: SessionData, indices: number[]): { avgMs: number | null; items: InsightPoint[] } {
+  const times = session.questionTimes ?? {};
+  const items: InsightPoint[] = indices.map((i) => {
+    const q = session.questions[i];
+    return {
+      index: i,
+      ms: times[q.id] ?? null,
+      correct: questionIsCorrect(session, q, i),
+      revealed: !!session.revealed[i],
+    };
+  });
+  const timed = items.map((p) => p.ms).filter((ms): ms is number => ms != null);
+  return {
+    items,
+    avgMs: timed.length > 0 ? Math.round(timed.reduce((a, b) => a + b, 0) / timed.length) : null,
+  };
+}
+
+/** Accuracy + pacing per topic tag — same ordering/cap contract as topicBreakdown. */
+export function topicInsights(session: SessionData, max = 6): InsightBucket[] {
+  const byTag = new Map<string, { bucket: AccuracyBucket; indices: number[] }>();
+  session.questions.forEach((q, i) => {
+    for (const tag of q.tags ?? []) {
+      const entry = byTag.get(tag) ?? {
+        bucket: { key: tag, label: tag, total: 0, answered: 0, correct: 0 },
+        indices: [],
+      };
+      entry.bucket.total++;
+      entry.indices.push(i);
+      if (session.revealed[i]) entry.bucket.answered++;
+      if (questionIsCorrect(session, q, i)) entry.bucket.correct++;
+      byTag.set(tag, entry);
+    }
+  });
+  return [...byTag.values()]
+    .filter((e) => e.bucket.answered > 0)
+    .sort(
+      (a, b) =>
+        b.bucket.answered - a.bucket.answered ||
+        a.bucket.correct / a.bucket.answered - b.bucket.correct / b.bucket.answered,
+    )
+    .slice(0, max)
+    .map((e) => ({ ...e.bucket, ...insightItems(session, e.indices) }));
+}
+
+/** Accuracy + pacing per difficulty tier — only tiers present, easy → hard. */
+export function difficultyInsights(session: SessionData): InsightBucket[] {
+  const byLevel = new Map<1 | 2 | 3, { bucket: DifficultyBucket; indices: number[] }>();
+  session.questions.forEach((q, i) => {
+    const level = difficultyLevel(q.difficulty);
+    if (level == null) return;
+    const entry = byLevel.get(level) ?? {
+      bucket: {
+        key: level === 1 ? "easy" : level === 2 ? "medium" : "hard",
+        label: "",
+        total: 0,
+        answered: 0,
+        correct: 0,
+      },
+      indices: [],
+    };
+    entry.bucket.total++;
+    entry.indices.push(i);
+    if (session.revealed[i]) entry.bucket.answered++;
+    if (questionIsCorrect(session, q, i)) entry.bucket.correct++;
+    byLevel.set(level, entry);
+  });
+  return [...byLevel.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([, e]) => ({ ...e.bucket, ...insightItems(session, e.indices) }));
+}
+
 /** Per-question time + outcome for the pacing strip (spans all questions). */
 export function pacingData(session: SessionData): PacingPoint[] {
   const times = session.questionTimes ?? {};

@@ -14,18 +14,17 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { generateResultsPdf, downloadPdf } from "@/lib/osler/pdf";
 import { type PdfExportOptions } from "@/components/osler/pdf-export-dialog";
 import { PdfExportDialog } from "@/components/osler/lazy-tools";
-import { MetricBar, PageHeader, SectionHeading, SegmentedControl, StatTile } from "@/components/osler/ui-primitives";
+import { PageHeader, SectionHeading, SegmentedControl, StatTile } from "@/components/osler/ui-primitives";
 import { Stagger, StaggerItem } from "@/components/osler/motion-primitives";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { SparkTrend } from "@/components/osler/analytics-spark";
 import { choiceLetter, SessionData, formatTime, formatMs, sessionDurationSec } from "./shared";
 import {
-  difficultyBreakdown,
-  pacingData,
+  difficultyInsights,
   questionIsCorrect,
   scoreHistory,
-  topicBreakdown,
-  type AccuracyBucket,
+  topicInsights,
+  type InsightBucket,
 } from "./results-analytics";
 
 /** Difficulty bucket → i18n label key. */
@@ -35,9 +34,30 @@ const DIFFICULTY_LABEL_KEY = {
   hard: "qbank.results.diffHard",
 } as const;
 
-/** One labelled accuracy bar in the performance-breakdown card. */
-function AccuracyRow({ label, bucket }: { label: string; bucket: AccuracyBucket }) {
+/** One merged accuracy × pacing row in the performance card. Each question is
+ *  a dot: color carries the outcome, diameter carries the time spent — so a
+ *  1-question topic reads as one dot with its stats, not a misleading 100%
+ *  bar. Dots deep-link into read-only review at that question. */
+function InsightRow({
+  label,
+  bucket,
+  maxMs,
+  sessionAvgMs,
+  onSelect,
+}: {
+  label: string;
+  bucket: InsightBucket;
+  /** Session-wide max time — shared so dot sizes compare across rows. */
+  maxMs: number;
+  /** Session-wide mean time, null when nothing was timed. */
+  sessionAvgMs: number | null;
+  onSelect: (index: number) => void;
+}) {
+  const { t } = useI18n();
   const pct = bucket.answered > 0 ? Math.round((bucket.correct / bucket.answered) * 100) : 0;
+  const deltaMs =
+    bucket.avgMs != null && sessionAvgMs != null ? bucket.avgMs - sessionAvgMs : null;
+  const showDelta = deltaMs != null && Math.abs(deltaMs) >= 1000;
   return (
     <div>
       <div className="flex items-center justify-between gap-2 text-xs mb-1.5">
@@ -46,11 +66,66 @@ function AccuracyRow({ label, bucket }: { label: string; bucket: AccuracyBucket 
           {bucket.correct}/{bucket.answered} · {pct}%
         </span>
       </div>
-      <MetricBar
-        value={pct}
-        color={pct >= 70 ? "success" : pct >= 50 ? "warning" : "destructive"}
-        label={label}
-      />
+      <div
+        className="flex flex-wrap gap-1.5"
+        role="img"
+        aria-label={`${label}: ${bucket.correct}/${bucket.answered}`}
+      >
+        {bucket.items.map((p) => {
+          const size = p.ms != null && maxMs > 0 ? 6 + Math.round((p.ms / maxMs) * 8) : 8;
+          const result = !p.revealed
+            ? t("qbank.home.unanswered")
+            : p.correct
+              ? t("qbank.home.correct")
+              : t("qbank.home.incorrect");
+          return (
+            <button
+              key={p.index}
+              type="button"
+              onClick={() => {
+                haptic("light");
+                onSelect(p.index);
+              }}
+              title={`Q${p.index + 1} · ${result}${p.ms != null ? ` · ${formatMs(p.ms)}` : ""}`}
+              aria-label={t("qbank.results.dotAria", {
+                n: p.index + 1,
+                result,
+                t: p.ms != null ? formatMs(p.ms) : t("qbank.results.noTiming"),
+              })}
+              style={{ width: size, height: size }}
+              className={cn(
+                "rounded-full shrink-0 transition-transform hover:scale-125 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+                !p.revealed
+                  ? "bg-muted-foreground/30"
+                  : p.correct
+                    ? "bg-success"
+                    : "bg-destructive",
+              )}
+            />
+          );
+        })}
+      </div>
+      <p className="mt-1.5 text-[11px] tabular-nums text-muted-foreground">
+        {bucket.avgMs != null ? (
+          <>
+            {t("qbank.results.bucketAvg", { t: formatMs(bucket.avgMs) })}
+            {showDelta && (
+              <span
+                className={cn(
+                  "ms-1.5 font-medium",
+                  deltaMs > 0 ? "text-warning" : "text-success",
+                )}
+              >
+                {t("qbank.results.vsAvg", {
+                  delta: `${deltaMs > 0 ? "+" : "−"}${formatMs(Math.abs(deltaMs))}`,
+                })}
+              </span>
+            )}
+          </>
+        ) : (
+          t("qbank.results.noTiming")
+        )}
+      </p>
     </div>
   );
 }
@@ -144,26 +219,38 @@ export function ResultsView({
     haptic(pct >= 70 ? "success" : pct >= 50 ? "warning" : "error");
   }, [session.sessionId, pct]);
 
-  // Session analytics — difficulty/topic accuracy, per-question pacing, and
-  // the score history of this content across saved sessions.
-  const { history, difficulty, topics, pacing } = React.useMemo(
+  // Session analytics — per-topic / per-difficulty accuracy with the
+  // per-question times behind each bucket, plus the score history of this
+  // content across saved sessions.
+  const { history, difficulty, topics } = React.useMemo(
     () => ({
       history: scoreHistory(session, sessions.list()),
-      difficulty: difficultyBreakdown(session),
-      topics: topicBreakdown(session),
-      pacing: pacingData(session),
+      difficulty: difficultyInsights(session),
+      topics: topicInsights(session),
     }),
     [session, savedTick],
   );
+  // Session-wide pacing scale — shared by every dot-map row so dot sizes
+  // compare across topics, and the source of the header avg/slowest line.
+  const timedEntries = React.useMemo(
+    () =>
+      session.questions
+        .map((q, i) => ({ index: i, ms: session.questionTimes?.[q.id] ?? null }))
+        .filter((e): e is { index: number; ms: number } => e.ms != null),
+    [session],
+  );
+  const maxPacingMs = timedEntries.length > 0 ? Math.max(...timedEntries.map((e) => e.ms)) : 0;
+  const sessionAvgMs =
+    timedEntries.length > 0
+      ? Math.round(timedEntries.reduce((a, b) => a + b.ms, 0) / timedEntries.length)
+      : null;
+  const slowest =
+    timedEntries.length >= 2
+      ? timedEntries.reduce((a, b) => (b.ms > a.ms ? b : a))
+      : null;
   const vsPrev =
     history.previous != null && history.scores.length > 1
       ? history.scores[history.scores.length - 1] - history.previous
-      : null;
-  const timedPacing = pacing.filter((p) => p.ms != null);
-  const maxPacingMs = timedPacing.length > 0 ? Math.max(...timedPacing.map((p) => p.ms ?? 0)) : 0;
-  const slowest =
-    timedPacing.length >= 2
-      ? timedPacing.reduce((a, b) => ((b.ms ?? 0) > (a.ms ?? 0) ? b : a))
       : null;
 
   // Review list — filter keeps long sessions scannable (missed-only review
@@ -367,85 +454,64 @@ export function ResultsView({
           {(difficulty.some((b) => b.answered > 0) || topics.length > 0) && (
             <StaggerItem variant="fadeUp">
               <div className="osler-card--default">
-                <SectionHeading icon={BarChart3} className="mb-4">{t("qbank.results.performance")}</SectionHeading>
+                <SectionHeading
+                  icon={BarChart3}
+                  className="mb-1"
+                  actions={
+                    sessionAvgMs != null ? (
+                      <span className="text-xs text-muted-foreground tabular-nums">
+                        {t("qbank.results.bucketAvg", { t: formatMs(sessionAvgMs) })}
+                        {slowest ? ` · ${t("qbank.results.slowest")} Q${slowest.index + 1} · ${formatMs(slowest.ms)}` : ""}
+                      </span>
+                    ) : undefined
+                  }
+                >
+                  {t("qbank.results.performance")}
+                </SectionHeading>
+                <p className="text-[11px] text-muted-foreground mb-4">
+                  {t("qbank.results.sizeLegend")}
+                </p>
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                  {difficulty.length > 0 && (
-                    <div>
-                      <h4 className="text-xs font-medium uppercase tracking-wider text-muted-foreground mb-3">
-                        {t("qbank.results.byDifficulty")}
-                      </h4>
-                      <div className="space-y-3">
-                        {difficulty.map((b) => (
-                          <AccuracyRow
-                            key={b.key}
-                            label={t(DIFFICULTY_LABEL_KEY[b.key])}
-                            bucket={b}
-                          />
-                        ))}
-                      </div>
-                    </div>
-                  )}
                   {topics.length > 0 && (
                     <div>
                       <h4 className="text-xs font-medium uppercase tracking-wider text-muted-foreground mb-3">
                         {t("qbank.results.byTopic")}
                       </h4>
-                      <div className="space-y-3">
+                      <div className="space-y-4">
                         {topics.map((b) => (
-                          <AccuracyRow key={b.key} label={b.label} bucket={b} />
+                          <InsightRow
+                            key={b.key}
+                            label={b.label}
+                            bucket={b}
+                            maxMs={maxPacingMs}
+                            sessionAvgMs={sessionAvgMs}
+                            onSelect={(i) => onReview(i)}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {difficulty.length > 0 && (
+                    <div>
+                      <h4 className="text-xs font-medium uppercase tracking-wider text-muted-foreground mb-3">
+                        {t("qbank.results.byDifficulty")}
+                      </h4>
+                      <div className="space-y-4">
+                        {difficulty.map((b) => (
+                          <InsightRow
+                            key={b.key}
+                            label={t(DIFFICULTY_LABEL_KEY[b.key as keyof typeof DIFFICULTY_LABEL_KEY])}
+                            bucket={b}
+                            maxMs={maxPacingMs}
+                            sessionAvgMs={sessionAvgMs}
+                            onSelect={(i) => onReview(i)}
+                          />
                         ))}
                       </div>
                     </div>
                   )}
                 </div>
-              </div>
-            </StaggerItem>
-          )}
-
-          {timedPacing.length > 0 && (
-            <StaggerItem variant="fadeUp">
-              <div className="osler-card--default">
-                <SectionHeading
-                  icon={Timer}
-                  className="mb-4"
-                  actions={
-                    slowest && slowest.ms != null ? (
-                      <span className="text-xs text-muted-foreground tabular-nums">
-                        {t("qbank.results.slowest")} · Q{slowest.index + 1} · {formatMs(slowest.ms)}
-                      </span>
-                    ) : undefined
-                  }
-                >
-                  {t("qbank.results.pacing")}
-                </SectionHeading>
-                <div
-                  className="flex items-end gap-[3px] h-16"
-                  role="img"
-                  aria-label={t("qbank.results.pacing")}
-                >
-                  {pacing.map((p, pos) => (
-                    <motion.div
-                      key={p.index}
-                      title={p.ms ? `Q${p.index + 1} · ${formatMs(p.ms)}` : undefined}
-                      initial={{ scaleY: 0 }}
-                      animate={{ scaleY: 1 }}
-                      transition={{ ...MOTION_TRANSITION.base, delay: Math.min(pos * 0.004, 0.2) }}
-                      style={{
-                        transformOrigin: "bottom",
-                        height: `${p.ms ? Math.max(8, Math.round((p.ms / maxPacingMs) * 100)) : 4}%`,
-                      }}
-                      className={cn(
-                        "flex-1 rounded-t-sm min-w-[2px]",
-                        p.state === "correct"
-                          ? "bg-success"
-                          : p.state === "wrong"
-                            ? "bg-destructive"
-                            : "bg-muted-foreground/20",
-                      )}
-                    />
-                  ))}
-                </div>
-                <div className="mt-2 flex items-center gap-4 text-xs text-muted-foreground flex-wrap">
+                <div className="mt-4 flex items-center gap-4 text-xs text-muted-foreground flex-wrap border-t border-border pt-3">
                   <span className="flex items-center gap-1.5">
                     <span className="size-2.5 rounded-full bg-success" /> {t("qbank.home.correct")}
                   </span>
