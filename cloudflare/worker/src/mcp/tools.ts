@@ -517,6 +517,14 @@ async function importOnePack(ctx: McpCtx, spec: Record<string, unknown>, validat
     return { ok: true as const, id: obj?.id ?? null, action: obj ? "updated" : "created", title: obj?.title ?? (typeof spec?.title === "string" ? spec.title.trim().slice(0, 200) : "Untitled"), valid: validationErrors.length === 0, errors: validationErrors, ...(previewFailedAssets.length ? { failedAssets: previewFailedAssets } : {}) };
   }
   if (obj) {
+    // A bundle carrying a different target would silently set up the next
+    // publish to relocate the pack (the move trap). Re-path explicitly
+    // instead — import never moves packs on its own.
+    const wantTarget = typeof spec?.targetPath === "string" ? spec.targetPath.trim().replace(/^\/+|\/+$/g, "").replace(/\.[a-z0-9]+$/i, "") : "";
+    const haveTarget = typeof obj.target_path === "string" ? obj.target_path.trim().replace(/^\/+|\/+$/g, "").replace(/\.[a-z0-9]+$/i, "") : "";
+    if (wantTarget && wantTarget !== haveTarget) {
+      throw new ToolError(`Bundle target "${wantTarget}" differs from this pack's "${haveTarget || "(none)"}" — re-path the pack explicitly instead of smuggling a move through re-upload`);
+    }
     const res = await applyDraftBody(ctx, obj.id, body, spec?.expectedUpdatedAt);
     const assets = await writeImportAssets(ctx, obj.r2_key_base, spec?.assets);
     return {
@@ -636,6 +644,7 @@ async function writeImportAssets(ctx: McpCtx, r2Base: string, assets: unknown): 
       let contentType: string;
       if (typeof a?.dataUri === "string" && a.dataUri) {
         const decoded = decodeDataUri(a.dataUri);
+        if (!decoded.bytes.length) throw new ToolError("Empty asset payload");
         if (decoded.bytes.length > ROUNDTRIP_ASSET_FILE_BYTES) throw new ToolError("Asset larger than 5 MB");
         payload = decoded.bytes;
         contentType = decoded.mediaType !== "application/octet-stream" ? decoded.mediaType : extContentType(rel, "application/octet-stream");

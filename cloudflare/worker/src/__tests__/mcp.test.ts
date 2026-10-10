@@ -953,4 +953,27 @@ describe("MCP offline round-trip", () => {
     expect(out.results[0].ok).toBe(true);
     expect(out.results[0].failedAssets).toHaveLength(1);
   });
+
+  it("import refuses a bundle target that differs from the pack's own", async () => {
+    const ctx = ctxRoundTrip(row());
+    const r = await call(ctx, "tools/call", {
+      name: "import_content_packs",
+      arguments: { packs: [{ id: OID, body: DRAFT_BODY, targetPath: "somewhere/else" }] },
+    });
+    const out = r.result.structuredContent;
+    expect(out.succeeded).toBe(0);
+    expect(out.results[0].error).toMatch(/differs from this pack/);
+  });
+
+  it("import reports empty image payloads instead of storing zero-byte files", async () => {
+    const ctx = ctxRoundTrip(row());
+    const r = await call(ctx, "tools/call", {
+      name: "import_content_packs",
+      arguments: { packs: [{ id: OID, body: DRAFT_BODY, assets: [{ path: "images/empty.png", dataUri: "data:image/png;base64," }] }] },
+    });
+    const out = r.result.structuredContent;
+    expect(out.succeeded).toBe(1);
+    expect(out.results[0].assetsUploaded ?? 0).toBe(0);
+    expect(out.results[0].failedAssets).toHaveLength(1);
+  });
 });

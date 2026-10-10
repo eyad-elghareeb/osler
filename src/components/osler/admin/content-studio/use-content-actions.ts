@@ -32,7 +32,7 @@ import { clearContentCache } from "@/lib/osler/content";
 import { invalidateContentVersion } from "@/lib/osler/content-version";
 import { collectStagedKeys, folderPathOf, keyspaceOf, stripKeyspace, isDraftsFolder } from "./types";
 import { downloadBlob } from "@/lib/osler/download";
-import { buildBundle, bundleFileName, type BundlePack, type BundleSource } from "./bundle";
+import { buildBundle, bundleFileName, BUNDLE_MAX_ASSETS, type BundlePack, type BundleSource } from "./bundle";
 import type { BundleImportItemResult, BundleImportResult } from "@/components/osler/admin/admin-api";
 
 // ── Types ───────────────────────────────────────────────────────────────────
@@ -78,8 +78,7 @@ const IMPORT_CHUNK_PACKS = 10;
 /** …and chunk by payload too: data-URI images inflate fast, and the import
  *  route answers 413 past ~12 MB. */
 const IMPORT_CHUNK_BYTES = 7_000_000;
-/** Per-pack image ceiling for the zip path (mirrors the server caps). */
-const EXPORT_MAX_ASSETS = 50;
+/** Per-pack image file ceiling for the zip path (mirrors the server cap). */
 const EXPORT_IMAGE_FILE_BYTES = 5_000_000;
 /** Bounded parallel fetch: pack bodies and images download 4-at-a-time so a
  *  25-pack export neither stalls sequentially nor hammers with a full fan-out. */
@@ -1107,15 +1106,15 @@ export function useContentActions({
             return [] as string[];
           }
         });
-        const jobs: { packId: string; objId: string; rel: string }[] = [];
+        const jobs: { packId: string; rel: string }[] = [];
         withBase.forEach((obj, i) => {
           const rels = relsByPack[i];
-          if (rels.length > EXPORT_MAX_ASSETS) assetsSkipped += rels.length - EXPORT_MAX_ASSETS;
-          for (const rel of rels.slice(0, EXPORT_MAX_ASSETS)) jobs.push({ packId: obj.id, objId: obj.id, rel });
+          if (rels.length > BUNDLE_MAX_ASSETS) assetsSkipped += rels.length - BUNDLE_MAX_ASSETS;
+          for (const rel of rels.slice(0, BUNDLE_MAX_ASSETS)) jobs.push({ packId: obj.id, rel });
         });
-        const fetched = await mapPool(jobs, 4, async ({ packId, objId, rel }) => {
+        const fetched = await mapPool(jobs, 4, async ({ packId, rel }) => {
           try {
-            const blob = await adminApi.getAssetBlob(objId, rel);
+            const blob = await adminApi.getAssetBlob(packId, rel);
             if (blob.size > EXPORT_IMAGE_FILE_BYTES) {
               assetsSkipped += 1;
               return null;
@@ -1199,24 +1198,35 @@ export function useContentActions({
     }
     if (chunk.length) chunks.push(chunk);
     for (const group of chunks) {
-      const res = await adminApi.importPacks(
-        group.map((p) => ({
-          id: p.id || undefined,
-          contentType: p.contentType || undefined,
-          title: p.title || undefined,
-          language: p.language,
-          targetPath: p.targetPath,
-          publishedKey: p.publishedKey,
-          body: p.body,
-          expectedUpdatedAt: p.updatedAt ?? undefined,
-          ...(p.assets?.length ? { assets: p.assets } : {}),
-        })),
-        { dryRun },
-      );
-      aggregate.total += res.total;
-      aggregate.succeeded += res.succeeded;
-      aggregate.failed += res.failed;
-      aggregate.results.push(...res.results);
+      try {
+        const res = await adminApi.importPacks(
+          group.map((p) => ({
+            id: p.id || undefined,
+            contentType: p.contentType || undefined,
+            title: p.title || undefined,
+            language: p.language,
+            targetPath: p.targetPath,
+            publishedKey: p.publishedKey,
+            body: p.body,
+            expectedUpdatedAt: p.updatedAt ?? undefined,
+            ...(p.assets?.length ? { assets: p.assets } : {}),
+          })),
+          { dryRun },
+        );
+        aggregate.total += res.total;
+        aggregate.succeeded += res.succeeded;
+        aggregate.failed += res.failed;
+        aggregate.results.push(...res.results);
+      } catch (err) {
+        // Transport-level failure (413 over the size cap, network drop):
+        // mark this chunk's packs failed inline and continue with the rest
+        // instead of discarding the chunks that already applied.
+        for (const p of group) {
+          aggregate.total += 1;
+          aggregate.failed += 1;
+          aggregate.results.push({ ok: false, id: p.id || null, title: p.title, error: errText(err) });
+        }
+      }
     }
     return aggregate;
   }

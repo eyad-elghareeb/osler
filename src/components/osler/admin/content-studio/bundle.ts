@@ -4,7 +4,8 @@
  * export_content_packs / import_content_packs pair, which speak the same
  * shape).
  *
- * Framework-free: pure bundle build/parse/filename helpers. Assets stay in
+ * Framework-free: pure bundle build/parse/filename helpers. Bodies always
+ *  travel; images travel when the exporter includes them. Re-import only
  * storage — only bodies travel, and re-import only ever writes drafts.
  * Parse failures throw BundleParseError codes; call sites map them through
  * t() so both languages ship together.
@@ -16,6 +17,8 @@ export const BUNDLE_VERSION = 1;
 export const BUNDLE_MAX_BODY_BYTES = 2_000_000;
 /** Sanity ceiling for one bundle file (the server imports max 10 per call). */
 export const BUNDLE_MAX_PACKS = 200;
+/** Per-pack image ceiling, matching the server's asset cap. */
+export const BUNDLE_MAX_ASSETS = 50;
 
 export interface BundleAsset {
   path: string;
@@ -127,7 +130,7 @@ export function parseBundleFile(text: string): ContentBundle {
     let assets: BundleAsset[] | undefined;
     if (e.assets !== undefined) {
       if (!Array.isArray(e.assets)) throw new BundleParseError("brokenEntry");
-      if (e.assets.length > 50) throw new BundleParseError("tooManyAssets", { title, max: "50" });
+      if (e.assets.length > BUNDLE_MAX_ASSETS) throw new BundleParseError("tooManyAssets", { title, max: String(BUNDLE_MAX_ASSETS) });
       assets = [];
       for (const a of e.assets) {
         if (!a || typeof a !== "object") throw new BundleParseError("brokenEntry");

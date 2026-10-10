@@ -9,7 +9,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { clampInt, resolvePublishDestination, assertNoSilentMove, dataUriToBytes, bytesToDataUri } from "../r2-keys";
+import { clampInt, resolvePublishDestination, assertNoSilentMove, dataUriToBytes, bytesToDataUri, assertImportAssetShape } from "../r2-keys";
 
 describe("clampInt", () => {
   it("falls back to the default on non-numeric input instead of returning NaN", () => {
@@ -139,5 +139,18 @@ describe("dataUriToBytes / bytesToDataUri", () => {
 
   it("throws on malformed base64 instead of returning corrupt bytes", () => {
     expect(() => dataUriToBytes("data:image/png;base64,!!!not-base64!!!")).toThrow();
+  });
+});
+
+describe("assertImportAssetShape", () => {
+  it("prefixes bare filenames with images/", () => {
+    expect(assertImportAssetShape({ path: "fig-1.png", dataUri: "data:,x" })).toBe("images/fig-1.png");
+    expect(assertImportAssetShape({ path: "media/clip.mp4", text: "x" })).toBe("media/clip.mp4");
+  });
+
+  it("rejects traversal, empties, and payload-less entries", () => {
+    for (const bad of [{}, { path: "" }, { path: "../evil.png", dataUri: "data:,x" }, { path: "a\\b.png", dataUri: "data:,x" }, { path: "ok.png" }]) {
+      expect(() => assertImportAssetShape(bad), JSON.stringify(bad)).toThrow();
+    }
   });
 });

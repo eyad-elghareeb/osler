@@ -148,6 +148,7 @@ export function dataUriToBytes(input: string): { bytes: Uint8Array; mediaType: s
     b64 = comma === -1 ? "" : input.slice(comma + 1);
   }
   const clean = b64.replace(/\s+/g, "");
+  if (!clean) throw new Error("Empty asset payload");
   const binary = atob(clean);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);

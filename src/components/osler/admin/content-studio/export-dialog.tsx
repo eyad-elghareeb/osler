@@ -46,7 +46,7 @@ export function ExportBundleDialog({
       setIncludeImages(false);
       setBusy(false);
     }
-  }, [open ]);
+  }, [open]);
 
   async function handleDownload() {
     if (busy) return;

@@ -2086,6 +2086,7 @@ async function writeImportAssetsHttp(env: Env, r2Base: string, assets: unknown):
         const comma = uri.indexOf(",");
         const meta = uri.startsWith("data:") ? uri.slice(5, comma === -1 ? undefined : comma) : "";
         const bytes = base64ToBytes((comma === -1 ? uri : uri.slice(comma + 1)).replace(/\s+/g, ""));
+        if (!bytes.length) throw new Error("Empty asset payload");
         if (bytes.length > ROUNDTRIP_ASSET_FILE_BYTES) throw new Error("Asset larger than 5 MB");
         payload = bytes;
         const mime = meta.split(";")[0];
@@ -7492,6 +7493,14 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
           }
           const stamp = now();
           if (obj) {
+            // A bundle carrying a different target would silently set up the
+            // next publish to relocate the pack (the move trap). Re-path
+            // explicitly instead — import never moves packs on its own.
+            const wantTarget = typeof spec.targetPath === "string" ? spec.targetPath.trim().replace(/^\/+|\/+$/g, "").replace(/\.[a-z0-9]+$/i, "") : "";
+            const haveTarget = typeof obj.target_path === "string" ? obj.target_path.trim().replace(/^\/+|\/+$/g, "").replace(/\.[a-z0-9]+$/i, "") : "";
+            if (wantTarget && wantTarget !== haveTarget) {
+              throw new Error(`Bundle target "${wantTarget}" differs from this pack's "${haveTarget || "(none)"}" — re-path the pack explicitly instead of smuggling a move through re-upload`);
+            }
             const want = spec.expectedUpdatedAt;
             if (want !== undefined && want !== null && want !== "") {
               const num = Number(want);
