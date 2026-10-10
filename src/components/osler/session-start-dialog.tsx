@@ -450,60 +450,101 @@ export function SessionStartDialog({
                       </button>
                     </div>
                   </div>
-                  {/* Auto explainer — same enter/exit path so the section
-                      breathes instead of jumping (Apple spatial consistency). */}
-                  <AnimatePresence initial={false}>
-                    {autoMode && autoStartChapter && (
-                      <motion.div
-                        key="auto-explainer"
-                        initial={{ opacity: 0, height: 0 }}
-                        animate={{ opacity: 1, height: "auto" }}
-                        exit={{ opacity: 0, height: 0 }}
-                        transition={MOTION_TRANSITION.quick}
-                        className="overflow-hidden"
-                      >
-                        <div className="mb-2 flex items-start gap-2 rounded-lg border border-primary/20 bg-primary/[0.03] px-3 py-2.5">
-                          <Info className="mt-0.5 size-3.5 shrink-0 text-primary" aria-hidden />
-                          <div className="min-w-0 text-xs leading-relaxed">
-                            <p className="text-muted-foreground">{t("qbank.chapters.autoDesc")}</p>
-                            <p className="mt-1 font-semibold text-foreground">
+                  {/* Auto REPLACES the manual grid (same slot, crossfade):
+                      the run preview names the entry block and its order, so
+                      there is never a dimmed-but-visible selection competing
+                      with the explanation. Start below stays the commit. */}
+                  {chaptersOpen && (
+                    <AnimatePresence initial={false} mode="wait">
+                      {autoMode && autoStartChapter ? (
+                        <motion.div
+                          key="auto-preview"
+                          initial={{ opacity: 0, y: 6 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: -6 }}
+                          transition={MOTION_TRANSITION.quick}
+                          className="max-h-48 overflow-y-auto osler-scroll pr-1"
+                          data-walkthrough="launch-chapters"
+                        >
+                          <div className="rounded-xl border border-primary/20 bg-primary/[0.03] p-3">
+                            <div className="flex items-start gap-2">
+                              <Info className="mt-0.5 size-3.5 shrink-0 text-primary" aria-hidden />
+                              <p className="text-xs leading-relaxed text-muted-foreground">
+                                {t("qbank.chapters.autoDesc")}
+                              </p>
+                            </div>
+                            <ol className="mt-2.5 space-y-1.5">
+                              {chapters.map((ch) => {
+                                const attempted = chapterAttempted.get(ch.id) ?? 0;
+                                const isFinished = ch.count > 0 && attempted >= ch.count;
+                                const isEntry = autoStartChapter.chapter.id === ch.id;
+                                return (
+                                  <li
+                                    key={ch.id}
+                                    className={cn(
+                                      "flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-xs",
+                                      isEntry
+                                        ? "border-primary bg-primary/5 font-medium text-foreground ring-1 ring-primary/30"
+                                        : "border-border text-muted-foreground",
+                                    )}
+                                  >
+                                    <span className="flex min-w-0 items-center gap-1.5">
+                                      {isFinished && (
+                                        <CheckCircle2 className="size-3.5 shrink-0 text-success" aria-hidden />
+                                      )}
+                                      {isEntry && !isFinished && (
+                                        <Play className="size-3 shrink-0 text-primary" aria-hidden />
+                                      )}
+                                      <span className="truncate">{ch.title}</span>
+                                    </span>
+                                    <span className="flex shrink-0 items-center gap-1.5">
+                                      {isEntry ? (
+                                        <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary">
+                                          {t("qbank.chapters.autoEntry")}
+                                        </span>
+                                      ) : (
+                                        <span className="tabular-nums text-[11px]">
+                                          {attempted > 0 ? `${attempted}/${ch.count}` : ch.count}
+                                        </span>
+                                      )}
+                                    </span>
+                                  </li>
+                                );
+                              })}
+                            </ol>
+                            <p className="mt-2.5 text-xs font-semibold text-foreground">
                               {t("qbank.chapters.autoStartsAt", {
                                 title: autoStartChapter.chapter.title,
                                 n: autoStartChapter.chapter.count,
                               })}
                             </p>
                             {autoStartChapter.replayFromStart && (
-                              <p className="mt-0.5 text-muted-foreground">{t("qbank.chapters.autoAllDone")}</p>
+                              <p className="mt-0.5 text-xs text-muted-foreground">{t("qbank.chapters.autoAllDone")}</p>
                             )}
                           </div>
-                        </div>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                  {chaptersOpen && (
+                        </motion.div>
+                      ) : (
+                        <motion.div
+                          key="manual-grid"
+                          initial={{ opacity: 0, y: 6 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: -6 }}
+                          transition={MOTION_TRANSITION.quick}
+                        >
                   <div
-                    className={cn(
-                      "grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto osler-scroll pr-1 transition-opacity",
-                      autoMode && "pointer-events-none opacity-50",
-                    )}
-                    aria-disabled={autoMode}
+                    className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto osler-scroll pr-1"
                     data-walkthrough="launch-chapters"
                   >
                     {chapters.map((ch) => {
-                      const isSelected = autoMode
-                        ? autoStartChapter?.chapter.id === ch.id
-                        : selectedChapters.includes(ch.id);
+                      const isSelected = selectedChapters.includes(ch.id);
                       const attempted = chapterAttempted.get(ch.id) ?? 0;
                       const isFinished = ch.count > 0 && attempted >= ch.count;
-                      const isAutoEntry = autoMode && autoStartChapter?.chapter.id === ch.id;
                       return (
                         <button
                           type="button"
                           key={ch.id}
-                          tabIndex={autoMode ? -1 : undefined}
                           onClick={() => {
                             haptic("selection");
-                            setAutoMode(false);
                             setSelectedChapters((prev) =>
                               prev.includes(ch.id)
                                 ? prev.filter((id) => id !== ch.id)
@@ -515,15 +556,12 @@ export function SessionStartDialog({
                             isSelected
                               ? "border-primary bg-primary/5 text-foreground font-medium"
                               : "border-border text-muted-foreground hover:border-primary/40",
-                            isAutoEntry && "ring-1 ring-primary/30",
                           )}
                         >
                           <div className="flex items-center gap-2 min-w-0">
                             <Checkbox
                               checked={isSelected}
-                              tabIndex={-1}
                               onCheckedChange={() => {
-                                setAutoMode(false);
                                 setSelectedChapters((prev) =>
                                   prev.includes(ch.id)
                                     ? prev.filter((id) => id !== ch.id)
@@ -546,6 +584,9 @@ export function SessionStartDialog({
                       );
                     })}
                   </div>
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
                   )}
                 </div>
               </SectionItem>
