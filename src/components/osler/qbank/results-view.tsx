@@ -136,14 +136,16 @@ function InsightRow({
       : null;
   return (
     <div className="rounded-xl border border-border bg-card">
-      <button
+      <motion.button
         type="button"
+        whileTap={{ scale: 0.99 }}
+        transition={MOTION_TRANSITION.fast}
         onClick={() => {
           haptic("selection");
           setOpen((v) => !v);
         }}
         aria-expanded={open}
-        className="flex w-full items-center gap-3 px-3 py-2.5 min-h-[56px] text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded-xl"
+        className="flex w-full items-center gap-3 px-3 py-2.5 min-h-[56px] text-start touch-manipulation select-none rounded-xl hover:bg-muted/40 active:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
       >
         <Donut pct={pct} tone={tone} />
         <span className="flex-1 min-w-0">
@@ -185,7 +187,7 @@ function InsightRow({
         >
           <ChevronRight className={cn("size-4", rtl && "rtl-flip-x")} />
         </motion.span>
-      </button>
+      </motion.button>
       <AnimatePresence initial={false}>
         {open && (
           <motion.div
@@ -204,9 +206,11 @@ function InsightRow({
                     ? t("qbank.home.correct")
                     : t("qbank.home.incorrect");
                 return (
-                  <button
+                  <motion.button
                     key={p.index}
                     type="button"
+                    whileTap={{ scale: 0.99 }}
+                    transition={MOTION_TRANSITION.fast}
                     onClick={() => {
                       haptic("light");
                       onSelect(p.index);
@@ -216,7 +220,7 @@ function InsightRow({
                       result,
                       t: p.ms != null ? formatMs(p.ms) : t("qbank.results.noTiming"),
                     })}
-                    className="flex w-full items-center gap-2.5 min-h-[44px] px-2 py-2 rounded-lg text-start hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 transition-colors"
+                    className="flex w-full items-center gap-2.5 min-h-[44px] px-2 py-2 rounded-lg text-start touch-manipulation select-none hover:bg-muted/60 active:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 transition-colors"
                   >
                     {!p.revealed ? (
                       <span className="size-5 rounded-full bg-muted-foreground/25 shrink-0" aria-hidden />
@@ -239,7 +243,7 @@ function InsightRow({
                       {p.ms != null ? formatMs(p.ms) : t("qbank.results.noTiming")}
                     </span>
                     <ChevronRight className={cn("size-3.5 text-muted-foreground shrink-0", rtl && "rtl-flip-x")} />
-                  </button>
+                  </motion.button>
                 );
               })}
             </div>
