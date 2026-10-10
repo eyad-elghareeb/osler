@@ -566,21 +566,31 @@ export function AiAssistant({
           ))
         )}
         {/* Orb shows until the first streamed token lands; afterwards the
-            growing bubble itself signals progress. */}
+            growing bubble itself signals progress. Rendered inside the
+            assistant bubble chrome (label + box) so the status never sits
+            outside a message. */}
         {loading && !(messages.at(-1)?.role === "assistant" && messages.at(-1)!.content) && (
-          <div className="flex gap-2 items-center text-muted-foreground text-sm">
-            <div className="w-7 h-7 rounded-full bg-primary/15 text-primary flex items-center justify-center shrink-0">
-              <Bot className="size-4" />
+          <motion.div
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={MOTION_TRANSITION.quick}
+            className="flex flex-col gap-1 max-w-[85%] self-start"
+          >
+            <div className="text-[11px] font-semibold uppercase tracking-wider flex items-center gap-1 text-primary/70">
+              <Bot className="size-2.5" />
+              {t("ai.title")}
             </div>
-            <ThinkingStatus
-              phases={[
-                { label: t("ai.orb.thinking"), state: "working" },
-                { label: t("ai.orb.searching"), state: "searching" },
-                { label: t("ai.orb.composing"), state: "composing" },
-                { label: t("ai.orb.reviewing"), state: "solving" },
-              ]}
-            />
-          </div>
+            <div className="px-3.5 py-2.5 rounded-2xl text-sm leading-relaxed bg-card border border-border text-foreground rounded-tl-sm shadow-e1">
+              <ThinkingStatus
+                phases={[
+                  { label: t("ai.orb.thinking"), state: "working" },
+                  { label: t("ai.orb.searching"), state: "searching" },
+                  { label: t("ai.orb.composing"), state: "composing" },
+                  { label: t("ai.orb.reviewing"), state: "solving" },
+                ]}
+              />
+            </div>
+          </motion.div>
         )}
         {error && (
           <div className="flex items-start gap-2 px-3 py-2 rounded-lg bg-destructive/10 border border-destructive/20 text-destructive text-xs">
