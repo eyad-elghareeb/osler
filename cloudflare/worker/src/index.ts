@@ -53,7 +53,7 @@ import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-he
 import { aggregateClsRoutes, aggregateMetrics, aggregateShiftSources, type VitalRow } from "./web-vitals";
 import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, copyPageSize, isBackfillCategory, escapeLike, BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, type OpLedger } from "./backfill-scope";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT, metadataForDataFile, mergeFileMetas, type FileMeta } from "./backfill-adopt";
-import { CATEGORY_TO_DEFAULT_TYPE, CATEGORY_TYPE_MAP, clampInt, guessImageContentType, isArticleMetaFileName, r2KeyTooLong, resolvePublishDestination, assertNoSilentMove, ROUNDTRIP_MAX_ASSETS, ROUNDTRIP_ASSET_FILE_BYTES, assertImportAssetShape } from "./r2-keys";
+import { CATEGORY_TO_DEFAULT_TYPE, CATEGORY_TYPE_MAP, clampInt, guessImageContentType, isArticleMetaFileName, r2KeyTooLong, resolvePublishDestination, assertNoSilentMove, MAX_DRAFT_BODY_BYTES, ROUNDTRIP_MAX_ASSETS, ROUNDTRIP_ASSET_FILE_BYTES, assertImportAssetShape } from "./r2-keys";
 import {
   contentWriteKeyError,
   planParts,
@@ -7447,7 +7447,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         const ref = typeof spec.id === "string" ? spec.id : typeof spec.publishedKey === "string" ? spec.publishedKey : undefined;
         try {
           const text = typeof spec.body === "string" ? spec.body : "";
-          if (!text || text.length > 2_000_000) throw new Error("body must be a non-empty string up to 2 MB");
+          if (!text || text.length > MAX_DRAFT_BODY_BYTES) throw new Error("body must be a non-empty string up to 2 MB");
           let obj: any = null;
           if (typeof spec.id === "string" && /^[0-9a-f-]{36}$/i.test(spec.id)) {
             obj = await env.DB.prepare("SELECT * FROM content_objects WHERE id = ?").bind(spec.id).first<any>();

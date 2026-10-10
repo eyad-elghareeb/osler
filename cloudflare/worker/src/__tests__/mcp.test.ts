@@ -772,6 +772,15 @@ describe("MCP offline round-trip", () => {
   const BASE = "content/quiz/obj1";
   const DRAFT_BODY = JSON.stringify({ title: "T", questions: [{ id: "q1", question: "2+2?", options: ["3", "4"], correct: 1 }] });
 
+  it("update_draft_body refuses bodies past the 2 MB draft ceiling", async () => {
+    const ctx = makeCtx();
+    const r = await call(ctx, "tools/call", {
+      name: "update_draft_body",
+      arguments: { id: OID, body: "x".repeat(2_000_001) },
+    });
+    expect(JSON.stringify(r.result.content[0].text)).toMatch(/2 MB/);
+  });
+
   function ctxRoundTrip(row: any, opts: { owners?: any[]; byKey?: any; validate?: string[]; listKeys?: string[]; binaries?: Record<string, Uint8Array> } = {}): McpCtx {
     const stored = new Map<string, string>([[`${BASE}/draft.json`, DRAFT_BODY]]);
     const db = {

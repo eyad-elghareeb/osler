@@ -169,6 +169,8 @@ export function bytesToDataUri(bytes: Uint8Array, mediaType: string): string {
   return `data:${mediaType || "application/octet-stream"};base64,${bytesToBase64(bytes)}`;
 }
 
+/** Draft body ceiling shared by draft writes and the bundle round-trip. */
+export const MAX_DRAFT_BODY_BYTES = 2_000_000;
 /** Caps for the offline round-trip's asset legs, shared by the MCP and HTTP
  *  import paths so both refuse the same oversized input. */
 export const ROUNDTRIP_MAX_ASSETS = 50;

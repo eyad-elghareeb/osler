@@ -11,7 +11,7 @@ import type { McpEnv } from "./auth";
 import { decodePdfInput, extractPdfPages } from "./pdf-text";
 import { parseMcqText, parseWrittenText } from "./pdf-structure";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT } from "../backfill-adopt";
-import { clampInt, r2KeyTooLong, bytesToDataUri, ROUNDTRIP_MAX_ASSETS, ROUNDTRIP_ASSET_FILE_BYTES, assertImportAssetShape } from "../r2-keys";
+import { clampInt, r2KeyTooLong, bytesToDataUri, MAX_DRAFT_BODY_BYTES, ROUNDTRIP_MAX_ASSETS, ROUNDTRIP_ASSET_FILE_BYTES, assertImportAssetShape } from "../r2-keys";
 import { escapeLike, ledgerFrom, listingPageCap, copyPageSize, opReserve, isBackfillCategory, BACKFILL_CATEGORIES, parseBackfillScope, parseCopyPrefix, type OpLedger } from "../backfill-scope";
 
 export interface McpLog {
@@ -260,7 +260,7 @@ async function sha1Hex(text: string): Promise<string> {
 // never aborts the rest of the batch.
 
 function checkDraftBody(body: unknown): string {
-  if (typeof body !== "string" || !body || body.length > 2_000_000) {
+  if (typeof body !== "string" || !body || body.length > MAX_DRAFT_BODY_BYTES) {
     throw new ToolError("body must be a non-empty string up to 2 MB");
   }
   return body;
@@ -814,7 +814,7 @@ export const TOOLS: ToolDef[] = [
       const objectId = ctx.uuid();
       const r2Base = `content/${contentType}/${objectId}`;
       const title = typeof args?.title === "string" ? args.title.trim().slice(0, 200) : null;
-      const initial = typeof args?.content === "string" && args.content.length <= 2_000_000 ? args.content : JSON.stringify({ title: title || "Untitled" }, null, 2);
+      const initial = typeof args?.content === "string" && args.content.length <= MAX_DRAFT_BODY_BYTES ? args.content : JSON.stringify({ title: title || "Untitled" }, null, 2);
       const targetPath = sanitizeTargetPath(args?.targetPath);
       await ctx.r2Put(ctx.draftKey(r2Base), initial);
       try {
