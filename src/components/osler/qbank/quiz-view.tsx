@@ -801,9 +801,16 @@ export function QuizView({
                   data-choice-idx={idx}
                   initial={false}
                   whileTap={qSubmitted || !interactive ? undefined : { scale: 0.99 }}
-                  disabled={qSubmitted || !interactive}
+                  // Never use the native `disabled` attr for the submitted
+                  // state: disabled buttons swallow click events, so the
+                  // document-capture eraser listener never sees taps on
+                  // choice highlights after submit. `aria-disabled` keeps
+                  // the state exposed while events still dispatch; the
+                  // onClick guard below is what blocks answer changes.
+                  disabled={!interactive}
+                  aria-disabled={qSubmitted || undefined}
                   onClick={() => {
-                    if (!interactive) return;
+                    if (!interactive || qSubmitted) return;
                     if (longPressFired.current) {
                       longPressFired.current = false;
                       return;
