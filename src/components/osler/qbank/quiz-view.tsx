@@ -1714,13 +1714,13 @@ export function QuizView({
               and shift the gallery. The answer tab dims until submit; the
               active indicator slides between tabs on a shared layoutId. */}
           {isSplitMode && (
-            <div className="lg:hidden flex border-b border-border bg-muted/30" role="tablist" aria-label={t("qbank.session.explanation")}>
+            <div className="lg:hidden flex border-b border-border bg-muted/30" role="tablist" aria-label={qIsWritten ? t("qbank.session.gradingTab") : t("qbank.session.explanation")}>
               <button
                 role="tab"
                 aria-selected={mobileTutorTab === "question"}
                 onClick={() => { haptic("selection"); setMobileTutorTab("question"); }}
                 className={cn(
-                  "relative flex-1 py-2.5 text-xs font-medium transition-colors",
+                  "relative flex-1 min-h-[44px] flex items-center justify-center py-2.5 text-xs font-medium transition-colors",
                   mobileTutorTab === "question" ? "text-primary" : "text-muted-foreground"
                 )}
               >
@@ -1739,12 +1739,12 @@ export function QuizView({
                   setMobileTutorTab("answer");
                 }}
                 className={cn(
-                  "relative flex-1 py-2.5 text-xs font-medium transition-colors",
+                  "relative flex-1 min-h-[44px] flex items-center justify-center py-2.5 text-xs font-medium transition-colors",
                   mobileTutorTab === "answer" ? "text-primary" : "text-muted-foreground",
                   !submitted && "opacity-50"
                 )}
               >
-                {t("qbank.session.explanation")}
+                {qIsWritten ? t("qbank.session.gradingTab") : t("qbank.session.explanation")}
                 {mobileTutorTab === "answer" && (
                   <motion.span layoutId="qbank-tutor-tab" transition={tabIndicator} className="absolute inset-x-0 -bottom-px h-0.5 bg-primary" />
                 )}

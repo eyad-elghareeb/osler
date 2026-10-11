@@ -243,7 +243,7 @@ export function PhotoThumbnails({
                   haptic("light");
                   onRemove(i);
                 }}
-                className="absolute -top-2 -end-2 size-6 rounded-full bg-card border border-border flex items-center justify-center shadow-e1 active:scale-95 transition-transform focus-visible:ring-2 focus-visible:ring-primary/40"
+                className="absolute -top-2 -end-2 size-6 rounded-full bg-card border border-border flex items-center justify-center shadow-e1 active:scale-95 transition-transform focus-visible:ring-2 focus-visible:ring-primary/40 before:absolute before:-inset-2 before:content-['']"
                 aria-label={t("qbank.written.removePhoto")}
               >
                 <X className="size-3.5" />
@@ -274,7 +274,7 @@ export function PhotoThumbnails({
               onClick={(e) => e.stopPropagation()}
             >
               <img src={viewer} alt="" className="w-full max-h-[80vh] object-contain rounded-xl bg-card" />
-              <Button variant="ghost" size="iconSm" onClick={() => setViewer(null)} className="absolute top-2 end-2 bg-card/80 backdrop-blur-md" aria-label={t("qbank.written.cameraClose")}>
+              <Button variant="ghost" size="icon" onClick={() => setViewer(null)} className="absolute top-2 end-2 bg-card/80 backdrop-blur-md" aria-label={t("qbank.written.cameraClose")}>
                 <X className="size-4" />
               </Button>
             </motion.div>
@@ -812,7 +812,7 @@ export function WrittenEngineView({
                 onGradeManual?.();
               }}
               disabled={!hasContent}
-              className="px-4 py-2 rounded-lg text-sm font-medium border border-border hover:border-primary/40 active:scale-[0.97] transition-all disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40"
+              className="px-4 py-2.5 rounded-lg text-sm font-medium border border-border hover:border-primary/40 active:scale-[0.97] transition-all disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40"
             >
               {t("qbank.written.manualGrade")}
             </button>
@@ -822,7 +822,7 @@ export function WrittenEngineView({
                 haptic("selection");
                 setCameraOpen(true);
               }}
-              className="px-4 py-2 rounded-lg text-sm font-medium border border-border hover:border-primary/40 active:scale-[0.97] transition-all focus-visible:ring-2 focus-visible:ring-primary/40"
+              className="px-4 py-2.5 rounded-lg text-sm font-medium border border-border hover:border-primary/40 active:scale-[0.97] transition-all focus-visible:ring-2 focus-visible:ring-primary/40"
             >
               <span className="flex items-center gap-1.5">
                 <Camera className="size-3.5" />
@@ -836,7 +836,7 @@ export function WrittenEngineView({
                 onGradeAI?.();
               }}
               disabled={grading || !hasText}
-              className="px-4 py-2 rounded-lg text-sm font-medium bg-primary text-primary-foreground hover:opacity-90 active:scale-[0.97] transition-all disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40"
+              className="px-4 py-2.5 rounded-lg text-sm font-medium bg-primary text-primary-foreground hover:opacity-90 active:scale-[0.97] transition-all disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40"
             >
               {grading ? (
                 <span className="flex items-center gap-2">
@@ -895,7 +895,7 @@ export function WrittenEngineView({
                           onChildGradeManual?.(ci);
                         }}
                         disabled={!childAns.trim()}
-                        className="px-3 py-1.5 rounded-md text-xs font-medium border border-border hover:border-primary/40 active:scale-[0.97] transition-all disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40"
+                        className="px-3 py-2.5 min-h-[44px] inline-flex items-center rounded-md text-xs font-medium border border-border hover:border-primary/40 active:scale-[0.97] transition-all disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40"
                       >
                         {t("qbank.written.manualGrade")}
                       </button>
@@ -906,7 +906,7 @@ export function WrittenEngineView({
                           onChildGradeAI?.(ci);
                         }}
                         disabled={childGrading === ci || !childAns.trim()}
-                        className="px-3 py-1.5 rounded-md text-xs font-medium bg-primary text-primary-foreground hover:opacity-90 active:scale-[0.97] transition-all disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40"
+                        className="px-3 py-2.5 min-h-[44px] inline-flex items-center rounded-md text-xs font-medium bg-primary text-primary-foreground hover:opacity-90 active:scale-[0.97] transition-all disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40"
                       >
                         {childGrading === ci ? (
                           <span className="flex items-center gap-1.5">
@@ -1124,7 +1124,7 @@ export function WrittenEvaluationPanel({
                 transition={MOTION_TRANSITION.fast}
                 aria-pressed={checked}
                 className={cn(
-                  "w-full flex items-start gap-2.5 px-3 py-2 rounded-md text-left text-sm active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-primary/40",
+                  "w-full flex items-start gap-2.5 px-3 py-2.5 min-h-[44px] rounded-md text-left text-sm active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-primary/40",
                   checked
                     ? "bg-success/10 text-success"
                     : "hover:bg-muted",

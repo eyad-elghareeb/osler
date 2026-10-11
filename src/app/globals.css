@@ -2005,7 +2005,7 @@ html[data-vt="off"] .osler-view-enter {
   position: fixed; inset: 0; z-index: 100;
   background: rgba(0, 0, 0, 0.85);
   display: flex; align-items: center; justify-content: center;
-  padding: 1rem;
+  padding: max(1rem, env(safe-area-inset-top, 0px)) 1rem max(1rem, env(safe-area-inset-bottom, 0px));
   overflow: hidden;
   overscroll-behavior: contain;
   touch-action: none;
@@ -2071,6 +2071,13 @@ html[data-vt="off"] .osler-view-enter {
   pointer-events: auto;
   touch-action: none;
   box-sizing: border-box;
+}
+/* Visual stays 28px; the hit area extends to ~52px so corner drags
+   stay grabbable on touch (44px minimum target). */
+.osler-crop-handle::after {
+  content: "";
+  position: absolute;
+  inset: -12px;
 }
 .osler-crop-handle--nw { top: -14px; left: -14px; cursor: nw-resize; }
 .osler-crop-handle--ne { top: -14px; right: -14px; cursor: ne-resize; }

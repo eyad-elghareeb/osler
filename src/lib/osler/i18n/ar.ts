@@ -450,6 +450,7 @@ export const ar = {
     "qbank.session.tools": "الأدوات",
     "qbank.session.questionTab": "السؤال",
     "qbank.session.answerTab": "الإجابة",
+    "qbank.session.gradingTab": "التقييم",
     "qbank.session.resizeSplit": "اسحب لتغيير حجم لوحتي السؤال والشرح. نقرة مزدوجة لإعادة الضبط.",
     "qbank.session.easy": "سهل",
     "qbank.session.hard": "صعب",
