@@ -140,6 +140,7 @@ import { useNotifications } from "@/hooks/use-notifications";
 import { useCurrentView, useOslerRouter } from "@/lib/osler/navigation";
 import { startContentVersionSync, refreshContentVersion } from "@/lib/osler/content-version";
 import { AutoResumeSessionDialog, warmLazySurfaces, withChunkBoundary } from "./lazy-tools";
+import { AchievementToasts } from "./achievement-toasts";
 import { isConstrainedDevice } from "@/lib/osler/performance";
 
 const GlobalSearchPanel = withChunkBoundary(dynamic(
@@ -617,6 +618,7 @@ export function AppShell({ children }: AppShellProps) {
 
       <ShortcutSequenceHint />
       <ShortcutCheatsheet />
+      <AchievementToasts />
     </div>
   );
 }
