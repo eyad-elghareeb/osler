@@ -14,6 +14,7 @@ import {
   evaluateAchievements,
   getAchievement,
   type AchievementDef,
+  type AchievementRecord,
   type AchievementStats,
 } from "@/lib/osler/achievements";
 import { useI18n } from "./i18n-provider";
@@ -81,6 +82,13 @@ export function AchievementToasts() {
   // needs to track the queue — and late subscribers never miss an unlock.
   const pendingRef = React.useRef<AchievementDef[]>([]);
   const showingRef = React.useRef(false);
+  // Unlock records carry their unlock time, but the store hydrates from
+  // IndexedDB asynchronously — at first render it reads empty, so the seed
+  // above cannot tell old unlocks from new ones. Only ids stamped at or
+  // after this page load count as celebrations; anything older was already
+  // announced in a previous session (or is visible in the profile).
+  const sessionStartRef = React.useRef<number>(0);
+  if (sessionStartRef.current === 0) sessionStartRef.current = Date.now();
   const helpersRef = React.useRef({ t, navigate });
   helpersRef.current = { t, navigate };
 
@@ -138,7 +146,7 @@ export function AchievementToasts() {
     } catch {
       // Stores may be unavailable (private mode) — unlocking retries on the next event.
     }
-    let all: Record<string, { id: string }>;
+    let all: Record<string, AchievementRecord>;
     try {
       all = achievementsStore.getAll();
     } catch {
@@ -151,9 +159,13 @@ export function AchievementToasts() {
     for (const id of fresh) {
       known.add(id);
       const def = getAchievement(id);
-      if (def) pendingRef.current.push(def);
+      // Post-hydration the full persisted history diffs as "fresh" — adopt
+      // it silently and celebrate only what this session actually unlocked.
+      if (def && (all[id]?.unlockedAt ?? 0) >= sessionStartRef.current) {
+        pendingRef.current.push(def);
+      }
     }
-    if (!showingRef.current) showNext();
+    if (pendingRef.current.length > 0 && !showingRef.current) showNext();
   }, [showNext]);
 
   React.useEffect(() => {
