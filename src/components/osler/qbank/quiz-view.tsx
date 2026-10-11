@@ -440,6 +440,9 @@ export function QuizView({
   const [writtenAIGrading, setWrittenAIGrading] = React.useState<string | null>(null);
   const [writtenChildGrading, setWrittenChildGrading] = React.useState<{ qId: string; childIdx: number } | null>(null);
   const writtenAbortRef = React.useRef<AbortController | null>(null);
+  // Ephemeral answer photos per question (memory-only: never persisted to
+  // the session or synced, so image bytes cost no storage).
+  const [photoImages, setPhotoImages] = React.useState<Record<string, string[]>>({});
 
   const handleWrittenAIGrade = React.useCallback(
     async (q: SessionQuestion, draft: WrittenDraft) => {
@@ -467,7 +470,7 @@ export function QuizView({
         });
       } catch (err) {
         if ((err as Error)?.name === "AbortError") return;
-        const manual = createManualEvaluation(draft.text, (draft.photoImages?.length ?? 0) > 0);
+        const manual = createManualEvaluation(draft.text, (photoImages[q.id]?.length ?? 0) > 0);
         onWrittenDraftChange(q.id, {
           ...draft,
           submitted: true,
@@ -478,7 +481,7 @@ export function QuizView({
         writtenAbortRef.current = null;
       }
     },
-    [isExamMode, onWrittenDraftChange],
+    [isExamMode, onWrittenDraftChange, photoImages],
   );
 
   const handleWrittenChildAIGrade = React.useCallback(
@@ -932,7 +935,7 @@ export function QuizView({
             }}
             onGradeAI={() => handleWrittenAIGrade(question, qWrittenDraft)}
             onGradeManual={() => {
-              const eval_ = createManualEvaluation(qWrittenDraft.text, (qWrittenDraft.photoImages?.length ?? 0) > 0);
+              const eval_ = createManualEvaluation(qWrittenDraft.text, (photoImages[question.id]?.length ?? 0) > 0);
               onWrittenDraftChange(question.id, {
                 ...qWrittenDraft,
                 submitted: true,
@@ -942,7 +945,7 @@ export function QuizView({
             onPassFail={(v) => {
               const ev = qWrittenDraft.evaluation;
               if (!ev) {
-                const manual = createManualEvaluation(qWrittenDraft.text, (qWrittenDraft.photoImages?.length ?? 0) > 0);
+                const manual = createManualEvaluation(qWrittenDraft.text, (photoImages[question.id]?.length ?? 0) > 0);
                 manual.manualVerdict = v;
                 manual.passed = v === "pass";
                 onWrittenDraftChange(question.id, {
@@ -980,17 +983,18 @@ export function QuizView({
               }
             }}
             onPhotoAdd={(dataUrl) =>
-              onWrittenDraftChange(question.id, {
-                ...qWrittenDraft,
-                photoImages: [...(qWrittenDraft.photoImages ?? []), dataUrl],
-              })
+              setPhotoImages((prev) => ({
+                ...prev,
+                [question.id]: [...(prev[question.id] ?? []), dataUrl],
+              }))
             }
             onPhotoRemove={(idx) =>
-              onWrittenDraftChange(question.id, {
-                ...qWrittenDraft,
-                photoImages: (qWrittenDraft.photoImages ?? []).filter((_, i) => i !== idx),
-              })
+              setPhotoImages((prev) => ({
+                ...prev,
+                [question.id]: (prev[question.id] ?? []).filter((_, i) => i !== idx),
+              }))
             }
+            photos={photoImages[question.id] ?? []}
             childGrading={writtenChildGrading?.qId === question.id ? writtenChildGrading.childIdx : null}
           />
         )}
@@ -1074,7 +1078,7 @@ export function QuizView({
                   onPassFail={(v) => {
                     const ev = qWrittenDraft.evaluation;
                     if (!ev) {
-                      const manual = createManualEvaluation(qWrittenDraft.text, (qWrittenDraft.photoImages?.length ?? 0) > 0);
+                      const manual = createManualEvaluation(qWrittenDraft.text, (photoImages[question.id]?.length ?? 0) > 0);
                       manual.manualVerdict = v;
                       manual.passed = v === "pass";
                       onWrittenDraftChange(question.id, {
@@ -1121,7 +1125,7 @@ export function QuizView({
                   onPassFail={(v) => {
                     const ev = qWrittenDraft.evaluation;
                     if (!ev) {
-                      const manual = createManualEvaluation(qWrittenDraft.text, (qWrittenDraft.photoImages?.length ?? 0) > 0);
+                      const manual = createManualEvaluation(qWrittenDraft.text, (photoImages[question.id]?.length ?? 0) > 0);
                       manual.manualVerdict = v;
                       manual.passed = v === "pass";
                       onWrittenDraftChange(question.id, {
@@ -1978,7 +1982,7 @@ export function QuizView({
                                 onPassFail={(v) => {
                                   const ev = writtenDraft.evaluation;
                                   if (!ev) {
-                                    const manual = createManualEvaluation(writtenDraft.text, (writtenDraft.photoImages?.length ?? 0) > 0);
+                                    const manual = createManualEvaluation(writtenDraft.text, (photoImages[q.id]?.length ?? 0) > 0);
                                     manual.manualVerdict = v;
                                     manual.passed = v === "pass";
                                     onWrittenDraftChange(q.id, {

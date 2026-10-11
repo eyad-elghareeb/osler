@@ -698,6 +698,7 @@ export function WrittenEngineView({
   childGrading,
   onPhotoAdd,
   onPhotoRemove,
+  photos: photosProp,
 }: {
   /** Direction of the CONTENT (from the pack's lang), not the UI. */
   contentDir?: "rtl" | "ltr" | "auto";
@@ -719,8 +720,10 @@ export function WrittenEngineView({
   childGrading?: number | null;
   onPhotoAdd?: (dataUrl: string) => void;
   onPhotoRemove?: (idx: number) => void;
+  /** Ephemeral answer photos (memory-only, never persisted/synced). */
+  photos?: string[];
 }) {
-  const photos = draft.photoImages ?? [];
+  const photos = photosProp ?? [];
   const hasText = !!draft.text.trim();
   const hasContent = hasText || photos.length > 0;
   const wordCount = draft.text.trim().split(/\s+/).filter(Boolean).length;
