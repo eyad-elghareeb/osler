@@ -541,6 +541,11 @@ export const ar = {
     "qbank.written.transcribing": "جارٍ النسخ…",
     "qbank.written.transcribingPhoto": "جارٍ نسخ الصورة إلى نص…",
     "qbank.written.transcriptionFailed": "فشل النسخ. حاول مرة أخرى أو اكتب إجابتك.",
+    "qbank.written.yourPhotos": "صور إجابتك",
+    "qbank.written.photoKept": "تم الاحتفاظ بالصورة — قيّم من الصورة أدناه.",
+    "qbank.written.viewPhoto": "عرض الصورة",
+    "qbank.written.removePhoto": "إزالة الصورة",
+    "qbank.written.selfProgress": "{done} من {total}",
 
     /* Quiz Settings panel */
     "qbank.settings.title": "إعدادات الاختبار",

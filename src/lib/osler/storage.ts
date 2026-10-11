@@ -1059,6 +1059,9 @@ export interface WrittenDraft {
   evaluation?: WrittenEvaluation | null;
   childAnswers?: string[];
   childEvaluations?: (WrittenEvaluation | null)[];
+  /** Cropped answer photos (data URLs) kept alongside the transcription so
+   *  image-only answers can still be self-graded from the handwriting. */
+  photoImages?: string[];
   /** Legacy fields from the retired per-pack drafts store. Session-bound
    *  drafts live only inside the session record now; readers ignore them. */
   updatedAt?: number;

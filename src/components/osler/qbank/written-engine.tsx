@@ -1,13 +1,16 @@
 "use client";
 
 import * as React from "react";
-import { animate } from "framer-motion";
-import { Check, X, ListChecks, Loader2, Sparkles, CheckCircle2, Circle, Camera, RefreshCw } from "lucide-react";
+import { motion, AnimatePresence } from "framer-motion";
+import { Check, X, ListChecks, Loader2, Sparkles, CheckCircle2, Circle, Camera, RefreshCw, Expand } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
 import { MilkdownEditor } from "@/components/osler/lazy-tools";
 import { MarkdownPreview } from "@/components/osler/lazy-tools";
 import { ThinkingOrb } from "thinking-orbs";
 import { ThinkingStatus } from "@/components/osler/thinking-status";
+import { MetricBar } from "@/components/osler/ui-primitives";
+import { haptic } from "@/lib/osler/native";
+import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { type WrittenDraft, type WrittenEvaluation } from "@/lib/osler/storage";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -151,9 +154,12 @@ export function WrittenEvaluationCard({
         <div className="flex gap-3 pt-3 border-t border-border">
           <button
             type="button"
-            onClick={() => onPassFail("pass")}
+            onClick={() => {
+              haptic("success");
+              onPassFail("pass");
+            }}
             className={cn(
-              "flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold border-2 transition-all",
+              "flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold border-2 active:scale-[0.98] transition-all",
               passed
                 ? "border-success bg-success/10 text-success"
                 : "border-border hover:border-success/40 hover:bg-success/5",
@@ -164,9 +170,12 @@ export function WrittenEvaluationCard({
           </button>
           <button
             type="button"
-            onClick={() => onPassFail("fail")}
+            onClick={() => {
+              haptic("error");
+              onPassFail("fail");
+            }}
             className={cn(
-              "flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold border-2 transition-all",
+              "flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold border-2 active:scale-[0.98] transition-all",
               !passed
                 ? "border-destructive bg-destructive/10 text-destructive"
                 : "border-border hover:border-destructive/40 hover:bg-destructive/5",
@@ -190,6 +199,90 @@ export function WrittenEvaluationCard({
   );
 }
 
+/* ── Answer photo thumbnails (kept for image-based self-grading) ─────── */
+export function PhotoThumbnails({
+  photos,
+  onRemove,
+}: {
+  photos: string[];
+  onRemove?: (idx: number) => void;
+}) {
+  const { t } = useI18n();
+  const [viewer, setViewer] = React.useState<string | null>(null);
+  if (!photos || photos.length === 0) return null;
+  return (
+    <div>
+      <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">
+        {t("qbank.written.yourPhotos")}
+      </div>
+      <div className="flex gap-2 flex-wrap">
+        {photos.map((src, i) => (
+          <div key={i} className="relative group">
+            <motion.button
+              type="button"
+              onClick={() => {
+                haptic("selection");
+                setViewer(src);
+              }}
+              whileTap={{ scale: 0.96 }}
+              transition={MOTION_TRANSITION.fast}
+              className="block size-20 rounded-lg overflow-hidden border border-border bg-muted/30 focus-visible:ring-2 focus-visible:ring-primary/40"
+              aria-label={t("qbank.written.viewPhoto")}
+            >
+              <img src={src} alt="" className="size-full object-cover" />
+              <span className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 bg-foreground/20 transition-opacity">
+                <Expand className="size-4 text-background" />
+              </span>
+            </motion.button>
+            {onRemove && (
+              <button
+                type="button"
+                onClick={() => {
+                  haptic("light");
+                  onRemove(i);
+                }}
+                className="absolute -top-2 -end-2 size-6 rounded-full bg-card border border-border flex items-center justify-center shadow-e1 active:scale-95 transition-transform focus-visible:ring-2 focus-visible:ring-primary/40"
+                aria-label={t("qbank.written.removePhoto")}
+              >
+                <X className="size-3.5" />
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+      <AnimatePresence>
+        {viewer && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={MOTION_TRANSITION.fast}
+            className="fixed inset-0 z-[100] bg-foreground/80 flex items-center justify-center p-4 safe-screen"
+            onClick={() => setViewer(null)}
+            role="dialog"
+            aria-modal="true"
+            aria-label={t("qbank.written.viewPhoto")}
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.98 }}
+              transition={MOTION_TRANSITION.base}
+              className="relative max-w-3xl w-full"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <img src={viewer} alt="" className="w-full max-h-[80vh] object-contain rounded-xl bg-card" />
+              <Button variant="ghost" size="iconSm" onClick={() => setViewer(null)} className="absolute top-2 end-2 bg-card/80 backdrop-blur-md" aria-label={t("qbank.written.cameraClose")}>
+                <X className="size-4" />
+              </Button>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}
+
 /* ─────────────────────────────────────────────────────────────────────────
  * CAMERA MODAL — capture/upload/crop/compress/transcribe for written answers
  * ───────────────────────────────────────────────────────────────────────── */
@@ -200,7 +293,7 @@ export function CameraModal({
 }: {
   open: boolean;
   onClose: () => void;
-  onTranscribed: (text: string) => void;
+  onTranscribed: (text: string, imageDataUrl: string | null) => void;
 }) {
   const { t } = useI18n();
   const videoRef = React.useRef<HTMLVideoElement>(null);
@@ -460,13 +553,17 @@ export function CameraModal({
     transcribeAbortRef.current = abort;
     try {
       const text = await transcribePhoto({ photoBase64: base64, mimeType: "image/jpeg", signal: abort.signal });
-      onTranscribed(text);
+      haptic("success");
+      onTranscribed(text, compressed);
       onClose();
     } catch (err: unknown) {
       if ((err as Error)?.name === "AbortError") return;
-      toast({ title: t("qbank.written.transcriptionFailed"), variant: "destructive" });
-      setPhase("viewfinder");
-      openCamera(useFront);
+      // Keep the photo so image-only answers can still be self-graded
+      // from the handwriting even when transcription fails.
+      haptic("warning");
+      onTranscribed("", compressed);
+      onClose();
+      toast({ title: t("qbank.written.photoKept"), variant: "destructive" });
     } finally {
       transcribeAbortRef.current = null;
     }
@@ -599,6 +696,8 @@ export function WrittenEngineView({
   onChildGradeManual,
   onChildPassFail,
   childGrading,
+  onPhotoAdd,
+  onPhotoRemove,
 }: {
   /** Direction of the CONTENT (from the pack's lang), not the UI. */
   contentDir?: "rtl" | "ltr" | "auto";
@@ -618,10 +717,14 @@ export function WrittenEngineView({
   onChildGradeManual?: (childIdx: number) => void;
   onChildPassFail?: (childIdx: number, v: "pass" | "fail") => void;
   childGrading?: number | null;
+  onPhotoAdd?: (dataUrl: string) => void;
+  onPhotoRemove?: (idx: number) => void;
 }) {
+  const photos = draft.photoImages ?? [];
+  const hasText = !!draft.text.trim();
+  const hasContent = hasText || photos.length > 0;
   const wordCount = draft.text.trim().split(/\s+/).filter(Boolean).length;
   const hasEvaluation = !!draft.evaluation;
-  const hasContent = !!draft.text.trim();
   const verdict: "pass" | "fail" | null =
     draft.evaluation?.manualVerdict === "pass"
       ? "pass"
@@ -645,12 +748,15 @@ export function WrittenEngineView({
           <CameraModal
             open={cameraOpen}
             onClose={() => setCameraOpen(false)}
-            onTranscribed={(text) => {
+            onTranscribed={(text, imageDataUrl) => {
               setTranscribing(false);
-              const merged = draft.text.trim()
-                ? draft.text.trim() + "\n\n" + text
-                : text;
-              onTextChange(merged);
+              if (imageDataUrl) onPhotoAdd?.(imageDataUrl);
+              if (text.trim()) {
+                const merged = draft.text.trim()
+                  ? draft.text.trim() + "\n\n" + text
+                  : text;
+                onTextChange(merged);
+              }
             }}
           />
         )}
@@ -685,22 +791,33 @@ export function WrittenEngineView({
               {t("qbank.written.transcribingPhoto")}
             </div>
           )}
+          {photos.length > 0 && (
+            <div className="mt-3">
+              <PhotoThumbnails photos={photos} onRemove={onPhotoRemove} />
+            </div>
+          )}
         </div>
 
         {!examMode && (
           <div className="flex gap-2 flex-wrap">
             <button
               type="button"
-              onClick={onGradeManual}
+              onClick={() => {
+                haptic("light");
+                onGradeManual?.();
+              }}
               disabled={!hasContent}
-              className="px-4 py-2 rounded-lg text-sm font-medium border border-border hover:border-primary/40 transition-colors disabled:opacity-50"
+              className="px-4 py-2 rounded-lg text-sm font-medium border border-border hover:border-primary/40 active:scale-[0.97] transition-all disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40"
             >
               {t("qbank.written.manualGrade")}
             </button>
             <button
               type="button"
-              onClick={() => setCameraOpen(true)}
-              className="px-4 py-2 rounded-lg text-sm font-medium border border-border hover:border-primary/40 transition-colors"
+              onClick={() => {
+                haptic("selection");
+                setCameraOpen(true);
+              }}
+              className="px-4 py-2 rounded-lg text-sm font-medium border border-border hover:border-primary/40 active:scale-[0.97] transition-all focus-visible:ring-2 focus-visible:ring-primary/40"
             >
               <span className="flex items-center gap-1.5">
                 <Camera className="size-3.5" />
@@ -709,9 +826,12 @@ export function WrittenEngineView({
             </button>
             <button
               type="button"
-              onClick={onGradeAI}
-              disabled={grading || !hasContent}
-              className="px-4 py-2 rounded-lg text-sm font-medium bg-primary text-primary-foreground hover:opacity-90 transition-opacity disabled:opacity-50"
+              onClick={() => {
+                haptic("light");
+                onGradeAI?.();
+              }}
+              disabled={grading || !hasText}
+              className="px-4 py-2 rounded-lg text-sm font-medium bg-primary text-primary-foreground hover:opacity-90 active:scale-[0.97] transition-all disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40"
             >
               {grading ? (
                 <span className="flex items-center gap-2">
@@ -823,6 +943,9 @@ export function WrittenEngineView({
             )}
           </div>
         </div>
+        {photos.length > 0 && (
+          <PhotoThumbnails photos={photos} />
+        )}
         <div>
           <h4 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2 flex items-center gap-1.5">
             <span className="size-2 rounded-full bg-primary" />
@@ -852,16 +975,22 @@ export function WrittenEngineView({
             <div className="flex justify-center gap-3">
               <button
                 type="button"
-                onClick={onGradeManual}
-                className="px-5 py-2.5 rounded-lg text-sm font-medium border border-border hover:border-primary/40 transition-colors"
+                onClick={() => {
+                  haptic("light");
+                  onGradeManual?.();
+                }}
+                className="px-5 py-2.5 rounded-lg text-sm font-medium border border-border hover:border-primary/40 active:scale-[0.97] transition-all focus-visible:ring-2 focus-visible:ring-primary/40"
               >
                 {t("qbank.written.manualGrade")}
               </button>
               <button
                 type="button"
-                onClick={onGradeAI}
-                disabled={grading}
-                className="px-5 py-2.5 rounded-lg text-sm font-medium bg-primary text-primary-foreground hover:opacity-90 transition-opacity disabled:opacity-50"
+                onClick={() => {
+                  haptic("light");
+                  onGradeAI?.();
+                }}
+                disabled={grading || !hasText}
+                className="px-5 py-2.5 rounded-lg text-sm font-medium bg-primary text-primary-foreground hover:opacity-90 active:scale-[0.97] transition-all disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40"
               >
                 {grading ? (
                   <span className="flex items-center gap-2">
@@ -948,36 +1077,64 @@ export function WrittenEvaluationPanel({
       {/* ── Rubric (manual grading only) ─────────────────────────── */}
       {isManual && question.rubric && question.rubric.length > 0 && (
         <div className="bg-card px-5 py-3 space-y-2 border-b border-border">
-          <h4 className="text-xs font-semibold flex items-center gap-2">
-            <ListChecks className="size-3.5 text-primary" />
-            {t("qbank.written.selfGradingRubric")}
-          </h4>
+          <div className="flex items-center justify-between gap-2">
+            <h4 className="text-xs font-semibold flex items-center gap-2">
+              <ListChecks className="size-3.5 text-primary" />
+              {t("qbank.written.selfGradingRubric")}
+            </h4>
+            <span className="text-xs text-muted-foreground tabular-nums">
+              {t("qbank.written.selfProgress", {
+                done: rubricState.filter(Boolean).length,
+                total: question.rubric.length,
+              })}
+            </span>
+          </div>
+          <MetricBar
+            value={rubricState.filter(Boolean).length}
+            max={question.rubric.length}
+            color="success"
+            label={t("qbank.written.selfGradingRubric")}
+          />
           {question.rubric.map((item, i) => {
             const checked = rubricState[i] ?? false;
             return (
-              <button
+              <motion.button
                 key={i}
                 type="button"
-                onClick={() => onRubricToggle(i)}
+                onClick={() => {
+                  haptic("selection");
+                  onRubricToggle(i);
+                }}
+                whileTap={{ scale: 0.97 }}
+                transition={MOTION_TRANSITION.fast}
+                aria-pressed={checked}
                 className={cn(
-                  "w-full flex items-start gap-2.5 px-3 py-2 rounded-md text-left text-sm transition-colors",
+                  "w-full flex items-start gap-2.5 px-3 py-2 rounded-md text-left text-sm active:scale-[0.99] focus-visible:ring-2 focus-visible:ring-primary/40",
                   checked
                     ? "bg-success/10 text-success"
                     : "hover:bg-muted",
                 )}
               >
-                {checked ? (
-                  <CheckCircle2 className="size-4 text-success shrink-0 mt-0.5" />
-                ) : (
-                  <Circle className="size-4 text-muted-foreground shrink-0 mt-0.5" />
-                )}
+                <motion.span
+                  key={checked ? "on" : "off"}
+                  initial={{ opacity: 0, scale: 0.8 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  transition={MOTION_TRANSITION.fast}
+                  className="shrink-0 mt-0.5 flex"
+                >
+                  {checked ? (
+                    <CheckCircle2 className="size-4 text-success" />
+                  ) : (
+                    <Circle className="size-4 text-muted-foreground" />
+                  )}
+                </motion.span>
                 <span>{item}</span>
-              </button>
+              </motion.button>
             );
           })}
           <div className="pt-2 border-t border-border text-xs text-muted-foreground">
             {t("qbank.written.selfScore")}:{" "}
-            <span className="font-semibold text-foreground">
+            <span className="font-semibold text-foreground tabular-nums">
               {rubricState.filter(Boolean).length}
             </span>{" "}
             / {question.rubric.length}
@@ -1003,9 +1160,12 @@ export function WrittenEvaluationPanel({
         <div className="bg-card px-5 py-3 border-t border-border flex gap-3">
           <button
             type="button"
-            onClick={() => onPassFail("pass")}
+            onClick={() => {
+              haptic("success");
+              onPassFail("pass");
+            }}
             className={cn(
-              "flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold border-2 transition-all",
+              "flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold border-2 active:scale-[0.98] transition-all",
               passed
                 ? "border-success bg-success/10 text-success"
                 : "border-border hover:border-success/40 hover:bg-success/5",
@@ -1016,9 +1176,12 @@ export function WrittenEvaluationPanel({
           </button>
           <button
             type="button"
-            onClick={() => onPassFail("fail")}
+            onClick={() => {
+              haptic("error");
+              onPassFail("fail");
+            }}
             className={cn(
-              "flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold border-2 transition-all",
+              "flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg text-sm font-semibold border-2 active:scale-[0.98] transition-all",
               !passed
                 ? "border-destructive bg-destructive/10 text-destructive"
                 : "border-border hover:border-destructive/40 hover:bg-destructive/5",

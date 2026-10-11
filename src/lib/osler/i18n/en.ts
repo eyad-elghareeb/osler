@@ -540,6 +540,11 @@ export const en = {
     "qbank.written.transcribing": "Transcribing…",
     "qbank.written.transcribingPhoto": "Transcribing photo to text…",
     "qbank.written.transcriptionFailed": "Transcription failed. Try again or type your answer.",
+    "qbank.written.yourPhotos": "Your photos",
+    "qbank.written.photoKept": "Photo kept — grade from the image below.",
+    "qbank.written.viewPhoto": "View photo",
+    "qbank.written.removePhoto": "Remove photo",
+    "qbank.written.selfProgress": "{done} of {total}",
 
     /* Quiz Settings panel */
     "qbank.settings.title": "Quiz Settings",

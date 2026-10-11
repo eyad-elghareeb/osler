@@ -314,8 +314,8 @@ function combineSignals(...signals: AbortSignal[]): AbortSignal {
   return controller.signal;
 }
 
-export function createManualEvaluation(userAnswer: string): WrittenEvaluation {
-  const hasContent = (userAnswer || "").trim().length > 0;
+export function createManualEvaluation(userAnswer: string, hasPhoto = false): WrittenEvaluation {
+  const hasContent = (userAnswer || "").trim().length > 0 || hasPhoto;
   return {
     score: null,
     passed: hasContent,
