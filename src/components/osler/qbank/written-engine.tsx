@@ -9,8 +9,10 @@ import { MarkdownPreview } from "@/components/osler/lazy-tools";
 import { ThinkingOrb } from "thinking-orbs";
 import { ThinkingStatus } from "@/components/osler/thinking-status";
 import { MetricBar } from "@/components/osler/ui-primitives";
+import { FadeIn, Stagger, StaggerItem } from "@/components/osler/motion-primitives";
 import { haptic } from "@/lib/osler/native";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
+import { useCountUp } from "@/hooks/use-count-up";
 import { type WrittenDraft, type WrittenEvaluation } from "@/lib/osler/storage";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -99,7 +101,7 @@ export function WrittenEvaluationCard({
   const passed = verdict === "pass" || (verdict === null && evaluation.passed);
   const isManual = evaluation.score === null;
   return (
-    <div className="space-y-4">
+    <FadeIn y={4} className="space-y-4">
       {/* Score + verdict */}
       <div className="flex items-center gap-4">
         <div
@@ -195,7 +197,7 @@ export function WrittenEvaluationCard({
           </p>
         </div>
       )}
-    </div>
+    </FadeIn>
   );
 }
 
@@ -215,9 +217,9 @@ export function PhotoThumbnails({
       <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">
         {t("qbank.written.yourPhotos")}
       </div>
-      <div className="flex gap-2 flex-wrap">
+      <Stagger className="flex gap-2 flex-wrap">
         {photos.map((src, i) => (
-          <div key={i} className="relative group">
+          <StaggerItem key={i} className="relative group">
             <motion.button
               type="button"
               onClick={() => {
@@ -247,9 +249,9 @@ export function PhotoThumbnails({
                 <X className="size-3.5" />
               </button>
             )}
-          </div>
+          </StaggerItem>
         ))}
-      </div>
+      </Stagger>
       <AnimatePresence>
         {viewer && (
           <motion.div
@@ -888,17 +890,23 @@ export function WrittenEngineView({
                     <div className="flex gap-2">
                       <button
                         type="button"
-                        onClick={() => onChildGradeManual?.(ci)}
+                        onClick={() => {
+                          haptic("light");
+                          onChildGradeManual?.(ci);
+                        }}
                         disabled={!childAns.trim()}
-                        className="px-3 py-1.5 rounded-md text-xs font-medium border border-border hover:border-primary/40 transition-colors disabled:opacity-50"
+                        className="px-3 py-1.5 rounded-md text-xs font-medium border border-border hover:border-primary/40 active:scale-[0.97] transition-all disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40"
                       >
                         {t("qbank.written.manualGrade")}
                       </button>
                       <button
                         type="button"
-                        onClick={() => onChildGradeAI?.(ci)}
+                        onClick={() => {
+                          haptic("light");
+                          onChildGradeAI?.(ci);
+                        }}
                         disabled={childGrading === ci || !childAns.trim()}
-                        className="px-3 py-1.5 rounded-md text-xs font-medium bg-primary text-primary-foreground hover:opacity-90 transition-opacity disabled:opacity-50"
+                        className="px-3 py-1.5 rounded-md text-xs font-medium bg-primary text-primary-foreground hover:opacity-90 active:scale-[0.97] transition-all disabled:opacity-50 focus-visible:ring-2 focus-visible:ring-primary/40"
                       >
                         {childGrading === ci ? (
                           <span className="flex items-center gap-1.5">
@@ -1034,13 +1042,17 @@ export function WrittenEvaluationPanel({
 }) {
   const { t } = useI18n();
   const children = question.children ?? [];
+  const scoreCount = useCountUp(draft.evaluation?.score ?? 0, { duration: 500 });
   if (!draft.evaluation) return null;
   return (
-    <div className={`rounded-xl border-2 overflow-hidden ${passed ? "border-success" : "border-destructive"}`}>
+    <FadeIn
+      y={8}
+      className={`rounded-xl border-2 overflow-hidden ${passed ? "border-success" : "border-destructive"}`}
+    >
       {/* ── Header bar (like MCQ correct/incorrect header) ────────── */}
       <div className={`px-4 py-3 flex items-center gap-3 ${passed ? "bg-success/10 text-success" : "bg-destructive/10 text-destructive"}`}>
-        <div className={`size-9 rounded-full flex items-center justify-center shrink-0 border-[3px] font-bold text-sm ${passed ? "border-success bg-success/10 text-success" : "border-destructive bg-destructive/10 text-destructive"}`}>
-          {draft.evaluation.score !== null ? draft.evaluation.score : "—"}
+        <div className={`size-9 rounded-full flex items-center justify-center shrink-0 border-[3px] font-bold text-sm tabular-nums ${passed ? "border-success bg-success/10 text-success" : "border-destructive bg-destructive/10 text-destructive"}`}>
+          {draft.evaluation.score !== null ? <span ref={scoreCount.ref as React.RefObject<HTMLSpanElement>}>{scoreCount.display}</span> : "—"}
         </div>
         <div className="flex-1 min-w-0">
           <div className="text-base font-bold">{passed ? t("qbank.written.passed") : t("qbank.written.needsRevision")}</div>
@@ -1224,6 +1236,6 @@ export function WrittenEvaluationPanel({
           })}
         </div>
       )}
-    </div>
+    </FadeIn>
   );
 }
