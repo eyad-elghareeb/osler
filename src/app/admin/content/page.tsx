@@ -26,6 +26,10 @@ const ContentEditor = dynamic(
  * `?key=<r2-key>`, with an optional `?focus=<question-id>` deep link that
  * expands + scrolls to one question (support-ticket shortcut).
  *
+ * A ticket-originated jump also carries `?from=tickets&ticketId=<id>` so the
+ * editor's back button returns to that ticket's dialog instead of the studio
+ * hub.
+ *
  * Static export friendly: no dynamic route, no `_redirects` fallback needed.
  * `useSearchParams` is wrapped in `<Suspense>` so the page prerenders
  * cleanly.
@@ -49,11 +53,15 @@ function AdminContentView() {
   const id = params.get("id");
   const focusId = params.get("focus") ?? params.get("qid");
   const folder = params.get("folder") ?? undefined;
+  // Ticket-originated edit jump (`from=tickets&ticketId=`): the editor's
+  // back button returns to that ticket's dialog.
+  const ticketParam = params.get("ticketId") ?? params.get("ticket");
+  const returnTicketId = params.get("from") === "tickets" && ticketParam ? ticketParam : null;
 
   if (id) {
     return (
       <div className="h-full">
-        <ContentEditor id={id} focusId={focusId} capabilities={identity.capabilities} />
+        <ContentEditor id={id} focusId={focusId} returnTicketId={returnTicketId} capabilities={identity.capabilities} />
       </div>
     );
   }

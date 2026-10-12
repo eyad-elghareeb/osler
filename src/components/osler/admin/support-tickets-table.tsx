@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   BookOpen,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   CircleCheck,
@@ -90,19 +91,21 @@ function ReportedCard({
   return (
     <div className="rounded-lg border border-border bg-muted/40 p-3 grid gap-2">
       <div className="text-xs font-semibold text-muted-foreground">{t("admin.tickets.card")}</div>
-      <FlashcardCardPreview
-        card={{
-          id: card.id ?? "",
-          type: card.type as Flashcard["type"],
-          front: card.front,
-          back: card.back,
-          text: card.text,
-          extra: card.extra,
-        }}
-        base={base}
-        clozeIdx={card.clozeIdx ?? null}
-        reveal={false}
-      />
+      <div className="max-h-64 overflow-y-auto rounded-md pe-1">
+        <FlashcardCardPreview
+          card={{
+            id: card.id ?? "",
+            type: card.type as Flashcard["type"],
+            front: card.front,
+            back: card.back,
+            text: card.text,
+            extra: card.extra,
+          }}
+          base={base}
+          clozeIdx={card.clozeIdx ?? null}
+          reveal={false}
+        />
+      </div>
     </div>
   );
 }
@@ -120,6 +123,9 @@ function ReportedQuestion({ question, assetBase }: {
   assetBase?: CardAssetBase;
 }) {
   const { t } = useI18n();
+  // Explanations stay collapsed until the admin asks for them — they are
+  // reference text, and an open one doubles the modal's height.
+  const [showExplanation, setShowExplanation] = useState(false);
   const rich = useCallback(
     (text: string) =>
       renderRichText(text ?? "", "qbank", "", {
@@ -131,46 +137,60 @@ function ReportedQuestion({ question, assetBase }: {
   return (
     <div className="rounded-lg border border-border bg-muted/40 p-3 grid gap-2">
       <div className="text-xs font-semibold text-muted-foreground">{t("admin.tickets.question")}</div>
-      {/* HTML comes from `renderRichText`, which escapes authored text first
-          and scheme-checks every image src. */}
-      <div
-        className="osler-prose text-sm break-words"
-        dangerouslySetInnerHTML={{ __html: rich(question.stem) }}
-      />
-      {!!question.choices?.length && (
-        <ul className="grid gap-1">
-          {question.choices.map((choice, i) => {
-            const isCorrect = question.correct === i;
-            const isSelected = question.selected === i;
-            return (
-              <li
-                key={i}
-                className={cn(
-                  "flex items-start gap-1.5 rounded-md px-2 py-1 text-sm",
-                  isCorrect && "bg-success-soft text-success",
-                  isSelected && !isCorrect && "bg-warning-soft text-warning",
-                  !isCorrect && !isSelected && "text-muted-foreground",
-                )}
-              >
-                <span className="font-mono text-xs mt-0.5 shrink-0">{CHOICE_KEYS[i] ?? i}.</span>
-                <span
-                  className="osler-prose min-w-0 flex-1 break-words"
-                  dangerouslySetInnerHTML={{ __html: rich(choice) }}
-                />
-                {isCorrect && <span className="ms-auto shrink-0 text-[11px] font-medium">{t("admin.tickets.correct")}</span>}
-                {isSelected && <span className="ms-auto shrink-0 text-[11px] font-medium">{t("support.contextAnswer")}</span>}
-              </li>
-            );
-          })}
-        </ul>
-      )}
+      {/* Stem + choices scroll inside their own container so one long
+          question cannot stretch the whole triage modal. */}
+      <div className="grid gap-2 max-h-64 overflow-y-auto rounded-md pe-1">
+        {/* HTML comes from `renderRichText`, which escapes authored text first
+            and scheme-checks every image src. */}
+        <div
+          className="osler-prose text-sm break-words"
+          dangerouslySetInnerHTML={{ __html: rich(question.stem) }}
+        />
+        {!!question.choices?.length && (
+          <ul className="grid gap-1">
+            {question.choices.map((choice, i) => {
+              const isCorrect = question.correct === i;
+              const isSelected = question.selected === i;
+              return (
+                <li
+                  key={i}
+                  className={cn(
+                    "flex items-start gap-1.5 rounded-md px-2 py-1 text-sm",
+                    isCorrect && "bg-success-soft text-success",
+                    isSelected && !isCorrect && "bg-warning-soft text-warning",
+                    !isCorrect && !isSelected && "text-muted-foreground",
+                  )}
+                >
+                  <span className="font-mono text-xs mt-0.5 shrink-0">{CHOICE_KEYS[i] ?? i}.</span>
+                  <span
+                    className="osler-prose min-w-0 flex-1 break-words"
+                    dangerouslySetInnerHTML={{ __html: rich(choice) }}
+                  />
+                  {isCorrect && <span className="ms-auto shrink-0 text-[11px] font-medium">{t("admin.tickets.correct")}</span>}
+                  {isSelected && <span className="ms-auto shrink-0 text-[11px] font-medium">{t("support.contextAnswer")}</span>}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
       {question.explanation && (
         <div className="border-t border-border pt-2">
-          <div className="text-xs font-semibold text-muted-foreground mb-0.5">{t("admin.tickets.explanation")}</div>
-          <div
-            className="osler-prose text-sm text-muted-foreground break-words"
-            dangerouslySetInnerHTML={{ __html: rich(question.explanation) }}
-          />
+          <button
+            type="button"
+            onClick={() => { haptic("selection"); setShowExplanation((v) => !v); }}
+            aria-expanded={showExplanation}
+            className="flex w-full items-center gap-1.5 text-xs font-semibold text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 rounded-md"
+          >
+            <span>{t("admin.tickets.explanation")}</span>
+            <ChevronDown className={cn("size-3.5 transition-transform", showExplanation && "rotate-180")} />
+          </button>
+          {showExplanation && (
+            <div
+              className="osler-prose text-xs text-muted-foreground break-words pt-1"
+              dangerouslySetInnerHTML={{ __html: rich(question.explanation) }}
+            />
+          )}
         </div>
       )}
     </div>
@@ -428,18 +448,22 @@ function TicketDetailDialog({ ticket, thread, onClose, onUpdated, onDeleted }: {
   // on the reported item. Resolves packUid → manifest path → R2 key → managed
   // object (or raw file), then deep-links with `?focus=<qid>` — the card's
   // REVIEW id for a flashcard, which the editor splits back into card + cloze.
+  // `from=tickets&ticketId=` tells the editor's back button where this jump
+  // came from, so fixing the item returns to this ticket's dialog instead of
+  // the studio hub.
   const openInEditor = async () => {
     if (!ctx || resolving) return;
     haptic("selection");
     setResolving(true);
     try {
       const focusSuffix = ctx.qid ? `&focus=${encodeURIComponent(ctx.qid)}` : "";
+      const ticketSuffix = `&from=tickets&ticketId=${encodeURIComponent(ticket.id)}`;
       const target = await resolveReportedTarget(ctx, ticket.source);
       if (target) {
         router.push(
           target.kind === "managed"
-            ? `/admin/content?id=${encodeURIComponent(target.id)}${focusSuffix}`
-            : `/admin/content/raw?key=${encodeURIComponent(target.key)}${focusSuffix}`,
+            ? `/admin/content?id=${encodeURIComponent(target.id)}${focusSuffix}${ticketSuffix}`
+            : `/admin/content/raw?key=${encodeURIComponent(target.key)}${focusSuffix}${ticketSuffix}`,
         );
         return;
       }
@@ -450,7 +474,7 @@ function TicketDetailDialog({ ticket, thread, onClose, onUpdated, onDeleted }: {
           const r = await adminApi.listContent("all", ctx.packTitle, 1, 5);
           const match = (r.items ?? [])[0];
           if (match) {
-            router.push(`/admin/content?id=${encodeURIComponent(match.id)}${focusSuffix}`);
+            router.push(`/admin/content?id=${encodeURIComponent(match.id)}${focusSuffix}${ticketSuffix}`);
             return;
           }
         } catch {
@@ -631,6 +655,33 @@ function TicketDetailDialog({ ticket, thread, onClose, onUpdated, onDeleted }: {
   );
 }
 
+/** `?ticket=<id>` deep link (see the table effect below). Read straight off
+ *  `window.location` rather than `useSearchParams` so this component needs no
+ *  `<Suspense>` boundary. */
+function readTicketParam(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return new URLSearchParams(window.location.search).get("ticket");
+  } catch {
+    return null;
+  }
+}
+
+/** Keep the deep link in sync with the open dialog (replace, never push —
+ *  opening a ticket is not a navigation). A failure leaves the URL stale but
+ *  the dialog state correct. */
+function writeTicketParam(id: string | null) {
+  if (typeof window === "undefined") return;
+  try {
+    const url = new URL(window.location.href);
+    if (id) url.searchParams.set("ticket", id);
+    else url.searchParams.delete("ticket");
+    window.history.replaceState(null, "", url.toString());
+  } catch {
+    // URL stays as-is — the dialog state is still correct.
+  }
+}
+
 export function SupportTicketsTable() {
   const { t } = useI18n();
   const { toast } = useToast();
@@ -642,6 +693,11 @@ export function SupportTicketsTable() {
   const [filter, setFilter] = useState<TicketStatusFilter>("active");
   const [loading, setLoading] = useState(true);
   const [activeTicketId, setActiveTicketId] = useState<string | null>(null);
+  /** Ticket opened via `?ticket=<id>` that is not on the current list page
+   *  (another filter/page) — fetched directly so the editor's back button
+   *  always lands back on its dialog. */
+  const [deepTicket, setDeepTicket] = useState<AdminSupportTicket | null>(null);
+  const deepFetchedRef = useRef<string | null>(null);
   // Page size is an admin preference; the Worker clamps it server-side too.
   // Changing it on a later page would strand the view, so jump back to 1.
   // Guard a hand-edited localStorage value (0/negative/NaN) like users-table.
@@ -664,7 +720,8 @@ export function SupportTicketsTable() {
   useEffect(() => { load(); }, [load]);
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
-  const activeTicket = tickets.find((tk) => tk.id === activeTicketId) ?? null;
+  const activeTicket =
+    (activeTicketId ? tickets.find((tk) => tk.id === activeTicketId) : null) ?? deepTicket;
   // Same-page thread grouping (follow-ups carry context.threadId; roots are
   // their own thread). Cross-page mates aren't visible here by design — the
   // dialog labels what it shows as the loaded conversation.
@@ -675,9 +732,53 @@ export function SupportTicketsTable() {
     return m;
   }, [tickets]);
   const activeThread = useMemo(
-    () => (activeTicket ? tickets.filter((tk) => threadKeyOf(tk) === threadKeyOf(activeTicket)) : []),
+    () => {
+      if (!activeTicket) return [];
+      const mates = tickets.filter((tk) => threadKeyOf(tk) === threadKeyOf(activeTicket));
+      // A deep-linked ticket has no same-page mates — the dialog fetches its
+      // full thread itself, so seed it with the ticket alone.
+      return mates.length > 0 ? mates : [activeTicket];
+    },
     [tickets, activeTicket],
   );
+
+  // Deep link `?ticket=<id>` — set by the content editor's back button after
+  // a ticket-originated "Edit this question" jump, and by opening a row (so
+  // a refresh keeps the dialog). Opens that ticket's dialog on landing even
+  // when it sits on another filter/page, via a direct thread fetch.
+  useEffect(() => {
+    if (loading) return;
+    const param = readTicketParam();
+    if (!param || activeTicketId) return;
+    if (tickets.some((tk) => tk.id === param)) {
+      setActiveTicketId(param);
+      return;
+    }
+    if (deepFetchedRef.current === param) return;
+    deepFetchedRef.current = param;
+    adminApi.getTicketThread(param)
+      .then((r) => {
+        const match = (r.tickets ?? []).find((tk) => tk.id === param) ?? (r.tickets ?? [])[0] ?? null;
+        if (match) {
+          setDeepTicket(match);
+          setActiveTicketId(match.id);
+        } else {
+          writeTicketParam(null);
+        }
+      })
+      .catch(() => writeTicketParam(null));
+  }, [loading, tickets, activeTicketId]);
+
+  const openTicket = (tk: AdminSupportTicket) => {
+    setDeepTicket(null);
+    setActiveTicketId(tk.id);
+    writeTicketParam(tk.id);
+  };
+  const closeTicket = () => {
+    setActiveTicketId(null);
+    setDeepTicket(null);
+    writeTicketParam(null);
+  };
 
   return (
     <div className="space-y-4">
@@ -710,7 +811,7 @@ export function SupportTicketsTable() {
       ) : (
         <div className="space-y-2">
           {tickets.map((tk) => (
-            <TicketRow key={tk.id} ticket={tk} threadCount={threadCounts.get(threadKeyOf(tk)) ?? 1} onOpen={(tk2) => setActiveTicketId(tk2.id)} />
+            <TicketRow key={tk.id} ticket={tk} threadCount={threadCounts.get(threadKeyOf(tk)) ?? 1} onOpen={openTicket} />
           ))}
         </div>
       )}
@@ -734,12 +835,17 @@ export function SupportTicketsTable() {
           key={activeTicket.id}
           ticket={activeTicket}
           thread={activeThread}
-          onClose={() => setActiveTicketId(null)}
-          onUpdated={(u) => setTickets((prev) => prev.map((x) => (x.id === u.id ? u : x)))}
+          onClose={closeTicket}
+          onUpdated={(u) => {
+            setTickets((prev) => prev.map((x) => (x.id === u.id ? u : x)));
+            setDeepTicket((prev) => (prev && prev.id === u.id ? u : prev));
+          }}
           onDeleted={(id) => {
-            setTickets((prev) => prev.filter((x) => x.id !== id));
-            setTotal((n) => Math.max(0, n - 1));
-            setActiveTicketId(null);
+            if (tickets.some((x) => x.id === id)) {
+              setTickets((prev) => prev.filter((x) => x.id !== id));
+              setTotal((n) => Math.max(0, n - 1));
+            }
+            closeTicket();
           }}
         />
       )}

@@ -163,12 +163,16 @@ interface ContentEditorProps {
   /** Question/prompt id to expand + scroll to on load (`?focus=` deep link,
    *  e.g. from a support-ticket shortcut). */
   focusId?: string | null;
+  /** Support-ticket id this edit was opened from (`?from=tickets&ticketId=`).
+   *  When set, the back button returns to that ticket's dialog so the admin
+   *  fixes the reported item and lands back on triage. */
+  returnTicketId?: string | null;
   capabilities: AdminCapabilities;
 }
 
 type EditorMode = "form" | "code";
 
-export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEditorProps) {
+export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilities }: ContentEditorProps) {
   const { t } = useI18n();
   const { settings, update: updateSettings } = useAdminSettings();
   const identity = useAdminIdentity();
@@ -1444,8 +1448,19 @@ export function ContentEditor({ id, rawR2Key, focusId, capabilities }: ContentEd
   // instead of drill-down each time. The key literal mirrors
   // STUDIO_LAST_FOLDER_KEY in content-studio.tsx — kept inline (not imported)
   // so the editor chunk never pulls in the whole studio.
+  //
+  // A ticket-originated jump (`?from=tickets&ticketId=`) returns to that
+  // ticket's dialog instead — the tickets table deep-links `?ticket=<id>`
+  // and re-opens the dialog even across filters/pages, so the admin fixes
+  // the reported item and lands back on triage. This one function serves
+  // the top-bar back button, the unsaved-changes discard action, and the
+  // post-delete navigation.
   function goBackToStudio() {
     haptic("selection");
+    if (returnTicketId) {
+      router.push(`/admin/tickets?ticket=${encodeURIComponent(returnTicketId)}`);
+      return;
+    }
     try {
       const last = localStorage.getItem("osler-studio-last-folder") ?? "";
       if (/^(qbank|flashcard|osce|library|videos)(\/[^?]*)?$/.test(last)) {

@@ -31,10 +31,14 @@ function AdminRawContentView() {
   const params = useSearchParams();
   const key = params.get("key") ?? "";
   const focusId = params.get("focus") ?? params.get("qid");
+  // Ticket-originated edit jump (`from=tickets&ticketId=`): the editor's
+  // back button returns to that ticket's dialog.
+  const ticketParam = params.get("ticketId") ?? params.get("ticket");
+  const returnTicketId = params.get("from") === "tickets" && ticketParam ? ticketParam : null;
 
   if (!key) return <MissingKeyView />;
 
-  return <ContentEditor rawR2Key={key} focusId={focusId} capabilities={identity.capabilities} />;
+  return <ContentEditor rawR2Key={key} focusId={focusId} returnTicketId={returnTicketId} capabilities={identity.capabilities} />;
 }
 
 export default function AdminRawContentEditorPage() {
