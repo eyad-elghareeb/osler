@@ -246,6 +246,12 @@ pub async fn setup_delete_secrets(
     .map_err(|e| e.to_string())?
 }
 
+/// Validate a username for role changes. Shared by promote/demote so both
+/// refuse the same injection shapes (quotes, statement chaining, comments).
+fn valid_admin_username(user: &str) -> bool {
+    !(user.is_empty() || user.len() > 32 || user.contains('\'') || user.contains(';') || user.contains("--"))
+}
+
 /// Promote a registered user to admin in the instance's D1 database.
 /// Admin is never granted at registration — this is the assisted equivalent
 /// of the manual SQL step in SELF-HOSTING.md §4 step 8.
@@ -254,6 +260,28 @@ pub async fn setup_promote_admin(
     target_dir: Option<String>,
     d1_name: Option<String>,
     username: String,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    set_user_role(target_dir, d1_name, username, "admin", state).await
+}
+
+/// Demote an admin back to a regular user. The symmetric off-switch for
+/// promotion — the account keeps its data, it just loses admin rights.
+#[tauri::command]
+pub async fn setup_demote_admin(
+    target_dir: Option<String>,
+    d1_name: Option<String>,
+    username: String,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    set_user_role(target_dir, d1_name, username, "student", state).await
+}
+
+async fn set_user_role(
+    target_dir: Option<String>,
+    d1_name: Option<String>,
+    username: String,
+    role: &'static str,
     state: State<'_, ProjectRoot>,
 ) -> Result<Value, String> {
     let root = if let Some(td) = target_dir {
@@ -266,20 +294,16 @@ pub async fn setup_promote_admin(
         return Err(format!("Worker directory not found: {}", dir.display()));
     }
     let user = username.trim().to_string();
-    if user.is_empty()
-        || user.len() > 32
-        || user.contains('\'')
-        || user.contains(';')
-        || user.contains("--")
-    {
+    if !valid_admin_username(&user) {
         return Err("Invalid username".to_string());
     }
     let db = d1_name.unwrap_or_else(|| "osler-cloud".to_string());
     if !valid_resource_name(&db) {
         return Err("Invalid D1 database name".to_string());
     }
+    let action = if role == "admin" { "promote" } else { "demote" };
     let sql = format!(
-        "UPDATE users SET role = 'admin' WHERE username = '{}' COLLATE NOCASE RETURNING username;",
+        "UPDATE users SET role = '{role}' WHERE username = '{}' COLLATE NOCASE RETURNING username;",
         user.replace('\'', "''")
     );
     tauri::async_runtime::spawn_blocking(move || {
@@ -293,7 +317,7 @@ pub async fn setup_promote_admin(
         )?;
         if code != 0 {
             return Err(format!(
-                "Failed to promote admin: {}",
+                "Failed to {action} admin: {}",
                 out.lines().last().unwrap_or("unknown error")
             ));
         }
@@ -303,7 +327,75 @@ pub async fn setup_promote_admin(
                 user
             ));
         }
-        Ok(json!({ "promoted": true, "username": user }))
+        Ok(json!({ "updated": true, "username": user, "role": role }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// List the instance's admin accounts (username + email) from D1.
+/// Powers the Administrators card so owners can see who controls the
+/// instance before promoting or demoting anyone.
+#[tauri::command]
+pub async fn setup_list_admins(
+    target_dir: Option<String>,
+    d1_name: Option<String>,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = if let Some(td) = target_dir {
+        PathBuf::from(td)
+    } else {
+        root_or_err_pub(&state)?
+    };
+    let dir = worker_dir(&root);
+    if !dir.is_dir() {
+        return Err(format!("Worker directory not found: {}", dir.display()));
+    }
+    let db = d1_name.unwrap_or_else(|| "osler-cloud".to_string());
+    if !valid_resource_name(&db) {
+        return Err("Invalid D1 database name".to_string());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let (code, out) = run_captured(
+            npx_command(
+                &[
+                    "wrangler", "d1", "execute", &db, "--remote", "--json",
+                    "--command", "SELECT username, email FROM users WHERE role = 'admin' ORDER BY username;",
+                ],
+                &dir,
+            ),
+            None,
+            120,
+        )?;
+        if code != 0 {
+            return Err(format!(
+                "Failed to list admins: {}",
+                out.lines().last().unwrap_or("unknown error")
+            ));
+        }
+        // Wrangler prints a JSON array of per-statement results; the rows
+        // live in the first `results` array. Anything unparseable surfaces
+        // as an error rather than a silent empty list — an empty admin set
+        // and a failed query must never look the same.
+        let parsed: Value = serde_json::from_str(&out)
+            .map_err(|_| "Could not parse the admin list — is this D1 database migrated?".to_string())?;
+        let rows = parsed
+            .as_array()
+            .and_then(|arr| arr.first())
+            .and_then(|first| first.get("results"))
+            .and_then(|r| r.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let admins: Vec<Value> = rows
+            .iter()
+            .map(|r| {
+                json!({
+                    "username": r.get("username").and_then(|v| v.as_str()).unwrap_or(""),
+                    "email": r.get("email").and_then(|v| v.as_str()).unwrap_or(""),
+                })
+            })
+            .collect();
+        Ok(json!({ "admins": admins }))
     })
     .await
     .map_err(|e| e.to_string())?

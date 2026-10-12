@@ -237,8 +237,79 @@
     turnstileCard.append(tsSite.node, tsSecret.node, tsRow);
     wrap.appendChild(turnstileCard);
 
+    // Administrators: who controls this instance. Promoting needs a
+    // registered username (register in the app first); demoting keeps the
+    // account and its data, it only removes admin rights.
+    const adminsCard = card(t("services.admins.title"), t("services.admins.desc"));
+    const adminsList = el("div", { style: { marginBottom: "0.75rem" } });
+    async function refreshAdmins() {
+      adminsList.innerHTML = "";
+      const loading = el("div", { style: { fontSize: "0.8125rem", color: "var(--text-muted)" } }, t("common.loading"));
+      adminsList.appendChild(loading);
+      try {
+        const res = await invoke("setup_list_admins", { d1Name: d1NameInput ? d1NameInput.value.trim() || defaultD1 : defaultD1 });
+        adminsList.innerHTML = "";
+        const admins = (res && res.admins) || [];
+        if (admins.length === 0) {
+          adminsList.appendChild(el("div", { style: { fontSize: "0.8125rem", color: "var(--text-muted)" } }, t("services.admins.none")));
+        }
+        for (const a of admins) {
+          const row = el("div", { style: { display: "flex", alignItems: "center", gap: "0.5rem", padding: "0.5rem 0.625rem", background: "var(--surface-2)", borderRadius: "var(--radius-sm)", marginBottom: "0.375rem", fontSize: "0.8125rem" } });
+          row.appendChild(el("span", { style: { fontWeight: "600" } }, a.username || "?"));
+          if (a.email) row.appendChild(el("span", { style: { color: "var(--text-muted)", fontSize: "0.75rem" } }, a.email));
+          const spacer = el("span", { style: { flex: "1" } });
+          row.appendChild(spacer);
+          const demoteBtn = el("button", { class: "btn btn-ghost btn-sm" }, t("services.admins.demote"));
+          demoteBtn.addEventListener("click", async () => {
+            if (!window.confirm(t("services.admins.confirmDemote", { name: a.username }))) return;
+            demoteBtn.disabled = true;
+            try {
+              await invoke("setup_demote_admin", { d1Name: d1NameInput ? d1NameInput.value.trim() || defaultD1 : defaultD1, username: a.username });
+              toast(t("services.admins.demoted", { name: a.username }), "success");
+              await refreshAdmins();
+            } catch (error) {
+              toast(t("toast.error", { msg: String(error) }), "error");
+              demoteBtn.disabled = false;
+            }
+          });
+          row.appendChild(demoteBtn);
+          adminsList.appendChild(row);
+        }
+      } catch (error) {
+        adminsList.innerHTML = "";
+        adminsList.appendChild(el("div", { style: { fontSize: "0.8125rem", color: "var(--text-muted)" } }, t("services.admins.listFailed")));
+      }
+    }
+    const promoteRow = el("div", { style: { display: "flex", gap: "0.5rem" } });
+    const promoteInput = el("input", { type: "text", class: "input", placeholder: t("services.admins.usernamePh"), style: { flex: "1" } });
+    const promoteBtn = el("button", { class: "btn btn-primary" }, t("services.admins.promote"));
+    promoteBtn.addEventListener("click", async () => {
+      const username = promoteInput.value.trim();
+      if (!username) { toast(t("services.admins.missing"), "error"); return; }
+      promoteBtn.disabled = true;
+      try {
+        await invoke("setup_promote_admin", { d1Name: d1NameInput ? d1NameInput.value.trim() || defaultD1 : defaultD1, username });
+        promoteInput.value = "";
+        toast(t("services.admins.promoted", { name: username }), "success");
+        await refreshAdmins();
+      } catch (error) {
+        toast(t("toast.error", { msg: String(error) }), "error");
+      } finally {
+        promoteBtn.disabled = false;
+      }
+    });
+    promoteRow.append(promoteInput, promoteBtn);
+    adminsCard.append(adminsList, promoteRow,
+      el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", marginTop: "0.5rem", lineHeight: 1.6 } }, t("services.admins.hint")));
+    wrap.appendChild(adminsCard);
+    // The D1 name lives on the Database card below; the admin queries read
+    // it from there when present, else fall back to the instance default.
+    var d1NameInput = null;
+    refreshAdmins();
+
     const databaseCard = card(t("services.database.title"), t("services.database.desc"));
     const d1Name = field(t("services.database.name"), defaultD1, defaultD1);
+    d1NameInput = d1Name.input;
     const migrateBtn = el("button", { class: "btn" }, t("services.database.migrate"));
     migrateBtn.addEventListener("click", async () => {
       migrateBtn.disabled = true;

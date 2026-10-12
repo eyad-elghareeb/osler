@@ -105,7 +105,12 @@ Use **Instance updater** to compare an instance with the upstream source. It pre
 | `gh_*` | — | GitHub OAuth sign-in, repos, fork, PRs |
 | `setup_generate_secret` | — | `{ secret }` — cryptographically random (Node crypto) |
 | `setup_write_secrets` | `{ targetDir?, secrets: [{ name, value }] }` | Writes Worker secrets via `wrangler secret put`; values are never logged |
+| `setup_delete_secrets` | `{ targetDir?, names }` | Deletes allow-listed optional secrets (Google, Turnstile, relay) |
 | `setup_promote_admin` | `{ targetDir?, d1Name?, username }` | Promotes a registered user to admin in D1 |
+| `setup_demote_admin` | `{ targetDir?, d1Name?, username }` | Demotes an admin back to a regular account (data kept) |
+| `setup_list_admins` | `{ targetDir?, d1Name? }` | `{ admins: [{ username, email }] }` from D1 |
+| `update_worker_origin` | `{ appOrigin, targetDir? }` | Rewrites ALLOWED_ORIGIN + APP_ORIGIN in the main wrangler.toml; redeploy after |
+| `disable_email` | `{ targetDir? }` | Removes relay secrets, folds back the service binding, flips `email.enabled` off, redeploys |
 | `setup_check_health` | `{ workerUrl }` | `{ ok, status, body }` — `GET /v1/health` from Rust (the webview CSP blocks cross-origin fetch) |
 | `get_deploy_config` / `set_deploy_config` / `clear_deploy_provider` / `test_deploy_connection` / `deploy` / `deploy_status` / `deploy_stop` / `clear_deploy_logs` / `deploy_pages_cli` / `deploy_worker_cli` / `deploy_cloudflare_full_stack` | — | Deploy pipelines |
 
