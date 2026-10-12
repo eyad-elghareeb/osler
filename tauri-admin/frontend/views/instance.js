@@ -83,7 +83,7 @@
         googleClientSecret: "",
         googleConfigured: false,
       },
-      email: { provider: "none", gmailUser: "", gmailAppPassword: "", fromName: "", url: "" },
+      email: { provider: "none", gmailUser: "", gmailAppPassword: "", fromName: "", url: "", useServiceBinding: false },
       adminUsername: "",
       health: null,
       prereqReport: null,
@@ -665,6 +665,12 @@
             emailCard.appendChild(
               el("div", { style: { fontSize: "0.6875rem", color: "var(--text-muted)", marginTop: "0.5rem", lineHeight: 1.6 } }, t("instance.email.appPasswordHint"))
             );
+            const bindRow = el("label", { style: { display: "flex", alignItems: "center", gap: "0.5rem", marginTop: "0.75rem", cursor: "pointer", fontSize: "0.75rem", color: "var(--text-muted)" } });
+            const bindCheck = el("input", { type: "checkbox" });
+            bindCheck.checked = state.email.useServiceBinding;
+            bindCheck.addEventListener("change", () => (state.email.useServiceBinding = bindCheck.checked));
+            bindRow.append(bindCheck, el("span", {}, t("instance.email.binding")));
+            emailCard.appendChild(bindRow);
           }
           card.appendChild(emailCard);
         }
@@ -895,6 +901,7 @@
                         fromName: state.email.fromName.trim() || null,
                         appOrigin,
                         d1Name: state.cloud.d1Name || "osler-cloud",
+                        useServiceBinding: !!state.email.useServiceBinding,
                       },
                     });
                     state.email.url = res.url;
@@ -1009,6 +1016,36 @@
             }
           });
           setupCard.append(gSave, gOut);
+        }
+
+        // 2b) Turnstile bot protection secret (site key already saved at
+        // generation when provided — the secret can only be set post-deploy).
+        {
+          const tsLabel = (txt) => el("div", { style: { fontSize: "0.6875rem", textTransform: "uppercase", letterSpacing: "0.08em", color: "var(--text-muted)", margin: "0.6rem 0 0.25rem" } }, txt);
+          setupCard.appendChild(el("div", { style: { fontWeight: "600", fontSize: "0.8125rem" } }, "🛡️ " + t("instance.turnstile.title")));
+          setupCard.appendChild(el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", lineHeight: 1.6, marginBottom: "0.25rem" } }, t("instance.turnstile.hint")));
+          const tsSecret = el("input", { type: "password", class: "input", placeholder: "0x4AAAAAA-…" });
+          setupCard.append(tsLabel(t("instance.turnstile.secret")), tsSecret);
+          const tsSave = el("button", { class: "btn btn-sm", style: { marginTop: "0.6rem" } }, t("instance.turnstile.save"));
+          const tsOut = el("span", { style: { fontSize: "0.75rem", color: "var(--text-muted)", marginLeft: "0.5rem" } }, "");
+          tsSave.addEventListener("click", async () => {
+            if (!tsSecret.value.trim()) { toast(t("instance.turnstile.missing"), "error"); return; }
+            tsOut.textContent = "…";
+            try {
+              await invoke("setup_write_secrets", {
+                targetDir: state.targetDir,
+                secrets: [{ name: "TURNSTILE_SECRET_KEY", value: tsSecret.value.trim() }],
+              });
+              tsSecret.value = "";
+              tsOut.textContent = "✓ " + t("instance.setup.saved");
+              tsOut.style.color = "var(--success)";
+              toast(t("instance.turnstile.done"), "success");
+            } catch (e) {
+              tsOut.textContent = "✗ " + String(e).slice(0, 80);
+              tsOut.style.color = "var(--danger)";
+            }
+          });
+          setupCard.append(tsSave, tsOut);
         }
 
         // 3) First admin promotion

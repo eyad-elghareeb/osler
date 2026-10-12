@@ -214,6 +214,8 @@ pub async fn setup_delete_secrets(
         "EMAIL_WORKER_URL",
         "EMAIL_TOKEN",
         "EMAIL_WORKER_TOKEN",
+        "RESEND_API_KEY",
+        "EMAIL_FROM",
     ];
     for n in &names {
         if !DELETABLE.contains(&n.as_str()) {
@@ -941,6 +943,19 @@ pub async fn update_worker_origin(
             std::fs::write(&path, body).map_err(|e| format!("cannot write wrangler.toml: {e}"))?;
             changed = true;
         }
+        // Keep the app's canonical site URL in step: it drives social
+        // preview images and defaults the origin inputs across the app.
+        // Best-effort — a missing/unparseable config must not fail the
+        // origin update itself.
+        let cfg_path = root.join("public").join("osler.config.json");
+        if let Ok(text) = std::fs::read_to_string(&cfg_path) {
+            if let Ok(mut cfg) = serde_json::from_str::<Value>(&text) {
+                if let Some(site) = cfg.get_mut("site").and_then(|v| v.as_object_mut()) {
+                    site.insert("url".into(), json!(origin));
+                }
+                let _ = std::fs::write(&cfg_path, serde_json::to_string_pretty(&cfg).unwrap());
+            }
+        }
         Ok(json!({ "updated": changed, "origin": origin }))
     })
     .await
@@ -990,8 +1005,8 @@ pub async fn disable_email(
                 }
             }
         }
-        // 2. Main-worker relay secrets.
-        for name in ["EMAIL_WORKER_URL", "EMAIL_WORKER_TOKEN"] {
+        // 2. Main-worker relay + Resend secrets.
+        for name in ["EMAIL_WORKER_URL", "EMAIL_WORKER_TOKEN", "RESEND_API_KEY", "EMAIL_FROM"] {
             match run_captured(
                 npx_command(&["wrangler", "secret", "delete", name, "-y"], &main_dir),
                 None,

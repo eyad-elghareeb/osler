@@ -333,6 +333,38 @@
     const bindingWrap = el("label", { style: { display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "0.75rem", fontSize: "0.8125rem", color: "var(--text-muted)", cursor: "pointer" } });
     const bindingCheck = el("input", { type: "checkbox" });
     bindingWrap.append(bindingCheck, el("span", {}, t("services.email.binding")));
+    // Alternative provider: Resend (API key + sender). The worker prefers
+    // the Gmail relay when both are wired; Resend covers owners without a
+    // Gmail App Password.
+    const resendSep = el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", margin: "0.25rem 0 0.5rem" } }, t("services.email.resendTitle"));
+    const resendKey = field(t("services.email.resendKey"), "", "re_…", "password");
+    const resendFrom = field(t("services.email.resendFrom"), "", "noreply@my-school.edu");
+    const resendBtn = el("button", { class: "btn", style: { marginBottom: "0.75rem" } }, t("services.email.resendSave"));
+    resendBtn.addEventListener("click", async () => {
+      if (!resendKey.input.value.trim() || !resendFrom.input.value.trim()) {
+        toast(t("services.email.resendMissing"), "error");
+        return;
+      }
+      resendBtn.disabled = true;
+      try {
+        await invoke("setup_write_secrets", { secrets: [
+          { name: "RESEND_API_KEY", value: resendKey.input.value.trim() },
+          { name: "EMAIL_FROM", value: resendFrom.input.value.trim() },
+        ] });
+        try {
+          const next = structuredClone(config);
+          next.email = { enabled: true };
+          await invoke("write_config", { config: next });
+          config = next;
+        } catch { /* relay live regardless */ }
+        toast(t("services.email.resendSaved"), "success");
+        resendKey.input.value = "";
+      } catch (error) {
+        toast(t("toast.error", { msg: String(error) }), "error");
+      } finally {
+        resendBtn.disabled = false;
+      }
+    });
     const emailBtn = el("button", { class: "btn btn-primary" }, t("services.email.deploy"));
     const emailDisableBtn = el("button", { class: "btn btn-ghost", style: { marginInlineStart: "0.5rem" } }, t("services.email.disable"));
     const emailOut = el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", minHeight: "1.25rem", marginTop: "0.5rem" } });
@@ -390,7 +422,8 @@
     });
     const emailBtnRow = el("div", { style: { display: "flex", alignItems: "center", flexWrap: "wrap" } });
     emailBtnRow.append(emailBtn, emailDisableBtn);
-    emailCard.append(gmailUser.node, gmailPassword.node, fromName.node, appOrigin.node, bindingWrap, emailBtnRow, emailOut);
+    emailCard.append(gmailUser.node, gmailPassword.node, fromName.node, appOrigin.node, bindingWrap, emailBtnRow, emailOut,
+      resendSep, resendKey.node, resendFrom.node, resendBtn);
     wrap.appendChild(emailCard);
 
     view.appendChild(wrap);
