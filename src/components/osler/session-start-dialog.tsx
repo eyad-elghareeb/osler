@@ -463,7 +463,6 @@ export function SessionStartDialog({
                           animate={{ opacity: 1, y: 0 }}
                           exit={{ opacity: 0, y: -6 }}
                           transition={MOTION_TRANSITION.quick}
-                          className="max-h-48 overflow-y-auto osler-scroll pr-1"
                           data-walkthrough="launch-chapters"
                         >
                           <div className="rounded-xl border border-primary/20 bg-primary/[0.03] p-3">
@@ -473,7 +472,7 @@ export function SessionStartDialog({
                                 {t("qbank.chapters.autoDesc")}
                               </p>
                             </div>
-                            <ol className="mt-2.5 space-y-1.5">
+                            <ol className="mt-2.5 max-h-48 space-y-1.5 overflow-y-auto overscroll-contain osler-scroll pe-1">
                               {chapters.map((ch) => {
                                 const attempted = chapterAttempted.get(ch.id) ?? 0;
                                 const isFinished = ch.count > 0 && attempted >= ch.count;
@@ -532,7 +531,7 @@ export function SessionStartDialog({
                           transition={MOTION_TRANSITION.quick}
                         >
                   <div
-                    className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto osler-scroll pr-1"
+                    className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto overscroll-contain osler-scroll pr-1"
                     data-walkthrough="launch-chapters"
                   >
                     {chapters.map((ch) => {
