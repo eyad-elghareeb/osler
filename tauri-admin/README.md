@@ -127,6 +127,14 @@ cargo tauri dev      # development (first compile ~3–5 min)
 cargo tauri build    # platform installer in target/release/bundle/
 ```
 
+> **Lean local builds:** the bundle embeds `../cloudflare` and `../public`
+> as the instance template. Move `cloudflare/worker/node_modules` and
+> `cloudflare/email-worker/node_modules` aside before `cargo tauri build`
+> and restore them after — otherwise ~600 MB of dev dependencies ships
+> inside the installer. (CI builds are naturally lean: a fresh checkout
+> has no `node_modules`. The instance generator itself always skips
+> `node_modules` / `.wrangler` / `target` / `dist` when scaffolding.)
+
 Prerequisites: Rust 1.77+, Tauri 2 system dependencies (<https://tauri.app/start/prerequisites/>).
 
 ### Browser preview (no Tauri)
