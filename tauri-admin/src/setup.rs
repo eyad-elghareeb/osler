@@ -186,6 +186,65 @@ pub struct SecretInput {
     pub value: String,
 }
 
+/// Delete Worker secrets (`npx wrangler secret delete <name> -y`). This is
+/// the OFF switch for optional integrations (Google Sign-In, Turnstile):
+/// deleting the secret disables the feature server-side without touching
+/// any other config. Missing secrets are treated as already-off (ok:true).
+#[tauri::command]
+pub async fn setup_delete_secrets(
+    target_dir: Option<String>,
+    names: Vec<String>,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = if let Some(td) = target_dir {
+        PathBuf::from(td)
+    } else {
+        root_or_err_pub(&state)?
+    };
+    let dir = worker_dir(&root);
+    if !dir.is_dir() {
+        return Err(format!("Worker directory not found: {}", dir.display()));
+    }
+    // Allow-list: only optional-integration secrets can be deleted here.
+    // Anything else is a likely typo — refuse rather than delete blindly.
+    const DELETABLE: &[&str] = &[
+        "GOOGLE_CLIENT_ID",
+        "GOOGLE_CLIENT_SECRET",
+        "TURNSTILE_SECRET_KEY",
+        "EMAIL_WORKER_URL",
+        "EMAIL_TOKEN",
+    ];
+    for n in &names {
+        if !DELETABLE.contains(&n.as_str()) {
+            return Err(format!("Refusing to delete non-optional secret: {}", n));
+        }
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut results = Vec::new();
+        for name in names {
+            let (code, out) = run_captured(
+                npx_command(&["wrangler", "secret", "delete", &name, "-y"], &dir),
+                None,
+                120,
+            )?;
+            let already_gone = out.to_lowercase().contains("not found")
+                || out.to_lowercase().contains("does not exist")
+                || out.to_lowercase().contains("no such");
+            results.push(json!({ "name": name, "ok": code == 0 || already_gone }));
+            if code != 0 && !already_gone {
+                return Err(format!(
+                    "Failed to delete secret {}: {}",
+                    name,
+                    out.lines().last().unwrap_or("unknown error")
+                ));
+            }
+        }
+        Ok(json!({ "deleted": results }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Promote a registered user to admin in the instance's D1 database.
 /// Admin is never granted at registration — this is the assisted equivalent
 /// of the manual SQL step in SELF-HOSTING.md §4 step 8.

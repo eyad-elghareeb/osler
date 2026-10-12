@@ -12,7 +12,9 @@
   const { invoke, toast, helpers } = window.OslerAdmin;
   const { el, svgIcon, t } = helpers;
 
-  const ENGINES = [
+  // Single source of truth lives in constants.js (window.OslerConstants).
+  // Fall back to the inline copies only when the script failed to load.
+  const FALLBACK_ENGINES = [
     { id: "quiz", label: "Quiz" },
     { id: "bank", label: "Question Bank" },
     { id: "written", label: "Written" },
@@ -21,20 +23,21 @@
     { id: "library", label: "Library" },
     { id: "video", label: "Videos" },
   ];
-  // Plain-language one-liners for non-technical owners (i18n: instance.engineDesc.<id>).
-  const ENGINE_DESC_KEY = Object.fromEntries(ENGINES.map((e) => [e.id, "instance.engineDesc." + e.id]));
-
-  const THEME_PRESETS = [
+  const FALLBACK_THEMES = [
     { id: "dark", name: "Dark", variant: "dark" },
     { id: "light", name: "Light", variant: "light" },
     { id: "forest-rounds", name: "Forest Rounds", variant: "dark" },
     { id: "crimson-ed", name: "Crimson ED", variant: "dark" },
     { id: "midnight", name: "Midnight", variant: "dark" },
-    { id: "slate", name: "Slate", variant: "light" },
+    { id: "slate", name: "Slate", variant: "dark" },
     { id: "warm-sand", name: "Warm Sand", variant: "light" },
     { id: "sky-blue", name: "Sky Blue", variant: "dark" },
     { id: "starlight", name: "Starlight", variant: "dark" },
   ];
+  const ENGINES = (window.OslerConstants && window.OslerConstants.ENGINES) || FALLBACK_ENGINES;
+  const THEME_PRESETS = (window.OslerConstants && window.OslerConstants.THEME_PRESETS) || FALLBACK_THEMES;
+  // Plain-language one-liners for non-technical owners (i18n: instance.engineDesc.<id>).
+  const ENGINE_DESC_KEY = Object.fromEntries(ENGINES.map((e) => [e.id, "instance.engineDesc." + e.id]));
 
   window.OslerAdminViews = window.OslerAdminViews || {};
   window.OslerAdminViews.instance = async function (view) {
@@ -816,6 +819,10 @@
 
     function pollDeployStatus(addLog, finishBtn) {
       let pollCount = 0;
+      // Clear any previous deploy poller so navigating mid-deploy never
+      // leaves two timers appending to the same log (Apple-design: every
+      // animation/loop must be interruptible and re-targetable).
+      if (state.deployTimer) { try { clearInterval(state.deployTimer); } catch {} }
       const timer = setInterval(async () => {
         pollCount++;
         try {
@@ -829,7 +836,7 @@
             state.deployLogs = st.logs;
           }
           if (!st.running) {
-            clearInterval(timer);
+            clearInterval(timer); if (state.deployTimer === timer) state.deployTimer = null;
             if (st.success) {
               try {
                 await invoke("set_project_root", { root: state.targetDir });
@@ -904,9 +911,10 @@
             if (finishBtn) finishBtn.disabled = false;
           }
         } catch (e) {
-          if (pollCount > 10) clearInterval(timer);
+          if (pollCount > 10) { clearInterval(timer); if (state.deployTimer === timer) state.deployTimer = null; }
         }
       }, 1000);
+      state.deployTimer = timer;
     }
 
     // ── STEP 5: READY & ACTIONS ───────────────────────────────────────

@@ -1,0 +1,66 @@
+name: Admin App Release
+
+on:
+  push:
+    tags:
+      - "admin-v*"
+  workflow_dispatch:
+
+jobs:
+  release:
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-latest
+            args: ""
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: tauri-admin -> target
+
+      # build.rs reads tauri-admin/.env (file only, not process env), so
+      # materialise the OAuth client id for the preconfigured GitHub sign-in.
+      # The secret is only needed for confidential OAuth Apps; public clients
+      # ship without it (build succeeds with empty values — sign-in then
+      # requires a manual client_id).
+      - name: Write OAuth env file
+        working-directory: tauri-admin
+        shell: bash
+        run: |
+          if [ -n "${{ secrets.GH_OAUTH_CLIENT_ID }}" ]; then
+            {
+              echo "GH_OAUTH_CLIENT_ID=${{ secrets.GH_OAUTH_CLIENT_ID }}"
+              if [ -n "${{ secrets.GH_OAUTH_CLIENT_SECRET }}" ]; then
+                echo "GH_OAUTH_CLIENT_SECRET=${{ secrets.GH_OAUTH_CLIENT_SECRET }}"
+              fi
+            } > .env
+          fi
+
+      - name: Build with Tauri Action
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: tauri-admin
+          tagName: ${{ github.ref_name }}
+          releaseName: "Osler Instance Manager ${{ github.ref_name }}"
+          releaseBody: "Desktop installer + portable builds for the Osler Instance Manager. See the release assets below."
+          releaseDraft: false
+          prerelease: false
+          args: ${{ matrix.args }}

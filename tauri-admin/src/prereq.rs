@@ -143,12 +143,12 @@ fn check_node() -> PrereqStatus {
         _ => (false, "None".into(), false, "Node.js is not installed or not in PATH".into()),
     };
     PrereqStatus { name: "node".into(), label: "Node.js (Runtime)".into(), installed, version: ver,
-        required_version: ">= 20.9.0".into(), satisfied: sat, details: det, fixable: false }
+        required_version: ">= 20.9.0".into(), satisfied: sat, details: det, fixable: true }
 }
 fn node_error() -> PrereqStatus {
     PrereqStatus { name: "node".into(), label: "Node.js (Runtime)".into(), installed: false,
         version: "None".into(), required_version: ">= 20.9.0".into(), satisfied: false,
-        details: "Check panicked".into(), fixable: false }
+        details: "Check panicked".into(), fixable: true }
 }
 
 fn check_git() -> PrereqStatus {
@@ -159,12 +159,12 @@ fn check_git() -> PrereqStatus {
         _ => (false, "None".into(), false, "Git is not installed or not in PATH".into()),
     };
     PrereqStatus { name: "git".into(), label: "Git (Version Control)".into(), installed, version: ver,
-        required_version: ">= 2.0".into(), satisfied: sat, details: det, fixable: false }
+        required_version: ">= 2.0".into(), satisfied: sat, details: det, fixable: true }
 }
 fn git_error() -> PrereqStatus {
     PrereqStatus { name: "git".into(), label: "Git (Version Control)".into(), installed: false,
         version: "None".into(), required_version: ">= 2.0".into(), satisfied: false,
-        details: "Check panicked".into(), fixable: false }
+        details: "Check panicked".into(), fixable: true }
 }
 
 fn check_wrangler() -> PrereqStatus {
@@ -224,6 +224,37 @@ pub async fn install_prerequisite(name: String) -> Result<Value, String> {
 
 fn install_prerequisite_sync(name: &str) -> Result<Value, String> {
     match name {
+        "node" => {
+            // One-click LTS install. Windows: winget (no admin console flash).
+            // macOS/Linux: direct the user — package managers vary too much
+            // to auto-run safely, so return actionable guidance instead.
+            #[cfg(target_os = "windows")]
+            {
+                let out = run_cmd("winget", &["install", "-e", "--id", "OpenJS.NodeJS.LTS", "--accept-source-agreements", "--accept-package-agreements"]);
+                match out {
+                    Some(o) => Ok(json!({ "success": true, "message": format!("Node.js LTS install started: {}", o.lines().last().unwrap_or("")) })),
+                    None => Err("winget could not install Node.js LTS. Install it from https://nodejs.org then click Check Again.".into()),
+                }
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                Err("Install Node.js 20.9+ from https://nodejs.org (or `brew install node@22`), then click Check Again.".into())
+            }
+        }
+        "git" => {
+            #[cfg(target_os = "windows")]
+            {
+                let out = run_cmd("winget", &["install", "-e", "--id", "Git.Git", "--accept-source-agreements", "--accept-package-agreements"]);
+                match out {
+                    Some(o) => Ok(json!({ "success": true, "message": format!("Git install started: {}", o.lines().last().unwrap_or("")) })),
+                    None => Err("winget could not install Git. Install it from https://git-scm.com then click Check Again.".into()),
+                }
+            }
+            #[cfg(not(target_os = "windows"))]
+            {
+                Err("Install Git from https://git-scm.com (or `brew install git` / `sudo apt install git`), then click Check Again.".into())
+            }
+        }
         "wrangler" => {
             let res = run_cmd_shell(&["npm", "install", "-g", "wrangler"]);
             match res {

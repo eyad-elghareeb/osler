@@ -19,9 +19,9 @@
   const { invoke, toast, helpers, requireProject } = window.OslerAdmin;
   const { el, svgIcon, escapeHtml, t } = helpers;
 
-  // Canonical engine plugin list — kept in sync with ENGINE_PLUGIN_IDS in
-  // src/lib/osler/config.ts. The Rust backend also knows about these.
-  const ENGINES = [
+  // Canonical engine plugin list — window.OslerConstants (constants.js) is the
+  // single source of truth; inline copies below are fallback only.
+  const FALLBACK_ENGINES = [
     { id: "quiz",      label: "Quiz",           desc: "Standard MCQ quizzes with 5 choices",           icon: "M9 11l3 3 8-8M4 14l3 3 8-8M4 6l3 3 8-8" },
     { id: "bank",      label: "Question Bank",  desc: "Passage-based questions with shared context",   icon: "M4 4h16v16H4zM4 9h16M9 4v16" },
     { id: "written",   label: "Written",        desc: "Free-text prompts with rubric review",          icon: "M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" },
@@ -33,7 +33,7 @@
 
   // Built-in + preset theme options. The user can add more in the Config
   // editor — the wizard only offers the common ones for a fast first-run.
-  const THEME_PRESETS = [
+  const FALLBACK_THEMES = [
     { id: "dark",          name: "Dark",          variant: "dark"  },
     { id: "light",         name: "Light",         variant: "light" },
     { id: "forest-rounds", name: "Forest Rounds", variant: "dark"  },
@@ -44,6 +44,8 @@
     { id: "sky-blue",      name: "Sky Blue",      variant: "dark"  },
     { id: "starlight",     name: "Starlight",     variant: "dark"  },
   ];
+  const ENGINES = (window.OslerConstants && window.OslerConstants.ENGINES) || FALLBACK_ENGINES;
+  const THEME_PRESETS = (window.OslerConstants && window.OslerConstants.THEME_PRESETS) || FALLBACK_THEMES;
 
   const STEPS = [
     { id: "site",     label: "Site identity" },

@@ -34,6 +34,7 @@ struct RunnerInner {
     pub ended_at: u64,
     pub logs: Vec<LogLine>,
     pub stop_requested: bool,
+    pub child_pid: Option<u32>,
 }
 
 impl RunnerInner {
@@ -45,6 +46,16 @@ impl RunnerInner {
         self.ended_at = 0;
         self.logs.clear();
         self.stop_requested = false;
+        self.child_pid = None;
+    }
+}
+
+/// Poison-tolerant mutex access: a panicked holder must not wedge the
+/// runner for the rest of the session (deploy.rs template).
+fn lock_runner() -> std::sync::MutexGuard<'static, RunnerInner> {
+    match shared_runner().lock() {
+        Ok(g) => g,
+        Err(p) => p.into_inner(),
     }
 }
 
@@ -74,7 +85,7 @@ fn root_or_err(state: &State<ProjectRoot>) -> Result<PathBuf, String> {
     state
         .0
         .lock()
-        .unwrap()
+        .unwrap_or_else(|p| p.into_inner())
         .clone()
         .ok_or_else(|| "No project root selected. Pick a folder first.".to_string())
 }
@@ -129,7 +140,7 @@ fn resolve_content(root: &Path, rel: &str) -> Result<PathBuf, String> {
 
 #[tauri::command]
 pub fn ping() -> String {
-    "osler-admin".to_string()
+    format!("osler-admin {}", crate::VERSION)
 }
 
 #[tauri::command]
@@ -140,7 +151,7 @@ pub async fn set_project_root(root: String, state: State<'_, ProjectRoot>) -> Re
     }
     let has_pkg = path.join("package.json").exists();
     let has_content = path.join("public/osler-content").is_dir();
-    *state.0.lock().unwrap() = Some(path.clone());
+    *state.0.lock().unwrap_or_else(|p| p.into_inner()) = Some(path.clone());
     Ok(json!({
         "root": path.to_string_lossy(),
         "hasPackageJson": has_pkg,
@@ -150,7 +161,7 @@ pub async fn set_project_root(root: String, state: State<'_, ProjectRoot>) -> Re
 
 #[tauri::command]
 pub async fn project_state(state: State<'_, ProjectRoot>) -> Result<Value, String> {
-    let root = state.0.lock().unwrap().clone();
+    let root = state.0.lock().unwrap_or_else(|p| p.into_inner()).clone();
     tauri::async_runtime::spawn_blocking(move || match root {
         Some(p) => {
             let has_pkg = p.join("package.json").exists();
@@ -459,8 +470,10 @@ pub async fn install_project_dependencies(
 
 #[tauri::command]
 pub fn stop_runner(_runner: State<'_, RunnerState>) -> Result<Value, String> {
-    {
-        let mut g = shared_runner().lock().unwrap();
+    // Capture the child PID first, then kill outside the lock so a hung
+    // kill can never wedge the runner mutex.
+    let pid = {
+        let mut g = lock_runner();
         g.stop_requested = true;
         g.running = false;
         g.ended_at = now_millis();
@@ -469,13 +482,36 @@ pub fn stop_runner(_runner: State<'_, RunnerState>) -> Result<Value, String> {
             text: "Stopped by user".into(),
             ts: now_millis(),
         });
+        g.child_pid.take()
+    };
+    if let Some(pid) = pid {
+        kill_child_tree(pid);
     }
     Ok(json!({ "stopped": true }))
 }
 
+/// Best-effort child-tree kill. `npm run build/start` spawns a grandchild
+/// (next), so killing only the direct child orphans the server — hence
+/// /T (Windows) and a process-group kill (Unix).
+fn kill_child_tree(pid: u32) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .output();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        // Negative PID targets the process group started by the shell.
+        let _ = std::process::Command::new("kill")
+            .args(["-TERM", &format!("-{}", pid)])
+            .output();
+    }
+}
+
 #[tauri::command]
 pub fn runner_status(_runner: State<'_, RunnerState>) -> Value {
-    let g = shared_runner().lock().unwrap();
+    let g = lock_runner();
     json!({
         "kind": g.kind,
         "running": g.running,
@@ -509,7 +545,7 @@ fn spawn_runner(kind: &str, root: &Path) -> Result<(), String> {
 
     // Reset shared state
     {
-        let mut g = shared_runner().lock().unwrap();
+        let mut g = lock_runner();
         g.reset(kind);
     }
 
@@ -527,6 +563,11 @@ fn spawn_runner(kind: &str, root: &Path) -> Result<(), String> {
     }
 
     let mut child = cmd.spawn().map_err(|e| e.to_string())?;
+    let pid = child.id();
+    {
+        let mut g = lock_runner();
+        g.child_pid = Some(pid);
+    }
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
 
@@ -536,7 +577,7 @@ fn spawn_runner(kind: &str, root: &Path) -> Result<(), String> {
             use std::io::BufRead;
             let reader = std::io::BufReader::new(out);
             for line in reader.lines().flatten() {
-                let mut g = shared.lock().unwrap();
+                let mut g = shared.lock().unwrap_or_else(|p| p.into_inner());
                 g.logs.push(LogLine {
                     stream: "stdout".into(),
                     text: line,
@@ -551,7 +592,7 @@ fn spawn_runner(kind: &str, root: &Path) -> Result<(), String> {
             use std::io::BufRead;
             let reader = std::io::BufReader::new(err);
             for line in reader.lines().flatten() {
-                let mut g = shared.lock().unwrap();
+                let mut g = shared.lock().unwrap_or_else(|p| p.into_inner());
                 g.logs.push(LogLine {
                     stream: "stderr".into(),
                     text: line,
@@ -565,7 +606,7 @@ fn spawn_runner(kind: &str, root: &Path) -> Result<(), String> {
     let shared = shared_runner().clone();
     std::thread::spawn(move || {
         let status = child.wait();
-        let mut g = shared.lock().unwrap();
+        let mut g = shared.lock().unwrap_or_else(|p| p.into_inner());
         // Don't clobber a stop-requested state.
         if g.stop_requested {
             return;

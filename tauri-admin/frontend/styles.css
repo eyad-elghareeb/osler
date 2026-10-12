@@ -168,6 +168,15 @@ button { cursor: pointer; }
 }
 .osler-fade-in { animation: osler-fade-in 0.25s ease-out both; }
 
+/* Apple-design + accessibility: honour the OS reduced-motion preference.
+   Slides/springs become instant; indeterminate spinners keep rotating
+   (rotation carries status, not vestibular motion). */
+@media (prefers-reduced-motion: reduce) {
+  .osler-fade-in { animation: none; }
+  .osler-pulse { animation: none; }
+  *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
+}
+
 @keyframes osler-pulse {
   0%, 100% { box-shadow: 0 0 0 0 color-mix(in oklch, var(--primary) 50%, transparent); }
   50%      { box-shadow: 0 0 0 6px color-mix(in oklch, var(--primary) 0%, transparent); }

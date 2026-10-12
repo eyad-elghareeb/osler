@@ -86,6 +86,7 @@ fn main() {
             // Assisted post-deploy setup (secrets, first admin, health check)
             setup::setup_generate_secret,
             setup::setup_write_secrets,
+            setup::setup_delete_secrets,
             setup::setup_promote_admin,
             setup::setup_apply_d1_migrations,
             setup::setup_check_health,

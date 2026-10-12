@@ -433,7 +433,9 @@
 
   /* ────────────────────── Boot ────────────────────── */
 
-  function boot() {
+  function boot(initialRoute = null) {
+    const forced = (typeof window !== "undefined" && window.__oslerForcedMode === "instance-manager")
+      ? "instance" : null;
     document.getElementById("brand")?.addEventListener("click", () => {
       navigate("instance");
     });
@@ -473,7 +475,7 @@
           }
         }
       }
-      navigateDefault();
+      navigateDefault(initialRoute || forced);
     });
   }
 

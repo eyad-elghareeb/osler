@@ -107,7 +107,68 @@
       }
     });
     googleCard.append(googleId.node, googleSecret.node, el("div", { class: "label", style: { marginBottom: "0.35rem" } }, t("services.google.callback")), callbackNode, googleBtn);
+    const googleDisableBtn = el("button", { class: "btn btn-ghost btn-sm", style: { marginTop: "0.5rem" } }, t("services.google.disable"));
+    googleDisableBtn.addEventListener("click", async () => {
+      if (!window.confirm(t("services.google.confirmDisable"))) return;
+      googleDisableBtn.disabled = true;
+      try {
+        await invoke("setup_delete_secrets", { names: ["GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET"] });
+        toast(t("services.google.disabled"), "success");
+      } catch (error) {
+        toast(t("toast.error", { msg: String(error) }), "error");
+      } finally {
+        googleDisableBtn.disabled = false;
+      }
+    });
+    googleCard.append(googleDisableBtn);
     wrap.appendChild(googleCard);
+
+    const turnstileCard = card(t("services.turnstile.title"), t("services.turnstile.desc"));
+    const tsSite = field(t("services.turnstile.siteKey"), (config.cloud && config.cloud.turnstileSiteKey) || "", "0x4AAAAAA-…");
+    const tsSecret = field(t("services.turnstile.secret"), "", "0x4AAAAAA-…", "password");
+    const tsRow = el("div", { style: { display: "flex", gap: "0.5rem", flexWrap: "wrap" } });
+    const tsOnBtn = el("button", { class: "btn btn-primary" }, t("services.turnstile.save"));
+    const tsOffBtn = el("button", { class: "btn btn-ghost" }, t("services.turnstile.disable"));
+    tsOnBtn.addEventListener("click", async () => {
+      if (!tsSite.input.value.trim() || !tsSecret.input.value.trim()) {
+        toast(t("services.turnstile.missing"), "error");
+        return;
+      }
+      tsOnBtn.disabled = true;
+      try {
+        await invoke("setup_write_secrets", { secrets: [{ name: "TURNSTILE_SECRET_KEY", value: tsSecret.input.value.trim() }] });
+        const next = structuredClone(config);
+        next.cloud = next.cloud || {};
+        next.cloud.turnstileSiteKey = tsSite.input.value.trim();
+        await invoke("write_config", { config: next });
+        config = next;
+        toast(t("services.turnstile.saved"), "success");
+        tsSecret.input.value = "";
+      } catch (error) {
+        toast(t("toast.error", { msg: String(error) }), "error");
+      } finally {
+        tsOnBtn.disabled = false;
+      }
+    });
+    tsOffBtn.addEventListener("click", async () => {
+      tsOffBtn.disabled = true;
+      try {
+        await invoke("setup_delete_secrets", { names: ["TURNSTILE_SECRET_KEY"] });
+        const next = structuredClone(config);
+        if (next.cloud) delete next.cloud.turnstileSiteKey;
+        await invoke("write_config", { config: next });
+        config = next;
+        tsSite.input.value = "";
+        toast(t("services.turnstile.disabled"), "success");
+      } catch (error) {
+        toast(t("toast.error", { msg: String(error) }), "error");
+      } finally {
+        tsOffBtn.disabled = false;
+      }
+    });
+    tsRow.append(tsOnBtn, tsOffBtn);
+    turnstileCard.append(tsSite.node, tsSecret.node, tsRow);
+    wrap.appendChild(turnstileCard);
 
     const databaseCard = card(t("services.database.title"), t("services.database.desc"));
     const d1Name = field(t("services.database.name"), defaultD1, defaultD1);
