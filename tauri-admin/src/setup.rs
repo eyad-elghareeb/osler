@@ -907,18 +907,15 @@ pub async fn update_worker_origin(
     }
     tauri::async_runtime::spawn_blocking(move || {
         let path = main_dir.join("wrangler.toml");
-        let content =
-            std::fs::read_to_string(&path).map_err(|e| format!("cannot read wrangler.toml: {e}"))?;
         // ALLOWED_ORIGIN gates browser calls; APP_ORIGIN builds reset/verify
         // links. Both follow the app origin. Reuse the APP_ORIGIN writer for
         // its half, then handle ALLOWED_ORIGIN with the same replace/insert.
         let mut changed = ensure_app_origin(&main_dir, &origin)?;
         let want = format!("ALLOWED_ORIGIN = \"{origin}\"");
-        let lines: Vec<&str> = content.lines().collect();
         // Re-read after the APP_ORIGIN write so both edits compose.
         let content =
             std::fs::read_to_string(&path).map_err(|e| format!("cannot read wrangler.toml: {e}"))?;
-        let mut out: Vec<String> = Vec::with_capacity(lines.len() + 1);
+        let mut out: Vec<String> = Vec::new();
         let mut done = false;
         let mut origin_changed = false;
         for line in content.lines() {
