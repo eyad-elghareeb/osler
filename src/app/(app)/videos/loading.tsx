@@ -19,5 +19,8 @@ import { HubSkeleton } from "@/components/osler/ui-primitives";
  * this file covers everything between route commit and that fallback.
  */
 export default function VideosLoading() {
-  return <HubSkeleton statCount={0} cardCount={6} />;
+  // WEBKIT-FLEX-HEIGHT FIX: mounts directly in the `overflow: visible`
+  // `.osler-vt-content` — needs `flex-1 min-h-0` (contract in app-shell.tsx)
+  // or its `h-full` collapses to 0 on older WebKit: an empty page.
+  return <HubSkeleton statCount={0} cardCount={6} className="flex flex-col flex-1 min-h-0" />;
 }

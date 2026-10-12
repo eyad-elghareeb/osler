@@ -556,13 +556,19 @@ export function VideosStudio({
   // admin publishes mid-watch. While watching, the hub behind the overlay
   // refreshes silently; while browsing, the populated grid stays put.
   if (treeLoading && tree.length === 0 && !activeVideo) {
-    return <HubSkeleton statCount={0} cardCount={6} />;
+    // WEBKIT-FLEX-HEIGHT FIX: HubSkeleton's `.osler-page` root mounts
+    // directly in the `overflow: visible` `.osler-vt-content` (contract in
+    // app-shell.tsx) — without `flex-1 min-h-0` its `h-full` collapses to 0
+    // on older WebKit and the load reads as an empty page.
+    return <HubSkeleton statCount={0} cardCount={6} className="flex flex-col flex-1 min-h-0" />;
   }
   // A toast disappears and leaves the user staring at an empty grid, so the
   // failed first load also gets a persistent surface with a retry.
   if (treeError && tree.length === 0 && !activeVideo) {
     return (
-      <div className="osler-page">
+      // WEBKIT-FLEX-HEIGHT FIX: same contract as above — a bare `.osler-page`
+      // here collapses on older WebKit, hiding the retry surface entirely.
+      <div className="osler-page flex flex-1 min-h-0">
         <div className="osler-page__inner">
           <ContentUnavailableState onRetry={loadTreeData} />
         </div>

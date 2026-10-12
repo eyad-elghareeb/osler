@@ -25,7 +25,11 @@ export default function VideosPage() {
 
 const VideosStudio = withChunkBoundary(dynamic(
   () => resilientImport(() => import("@/components/osler/videos-studio").then((m) => ({ default: m.VideosStudio }))),
-  { ssr: false, loading: () => <HubSkeleton statCount={0} cardCount={6} /> }
+  // WEBKIT-FLEX-HEIGHT FIX: this fallback mounts directly in the
+  // `overflow: visible` `.osler-vt-content` — it needs `flex-1 min-h-0`
+  // (contract in app-shell.tsx) or its `h-full` collapses to 0 on older
+  // WebKit and the chunk load reads as an empty page.
+  { ssr: false, loading: () => <HubSkeleton statCount={0} cardCount={6} className="flex flex-col flex-1 min-h-0" /> }
 ));
 
 function VideosView() {
