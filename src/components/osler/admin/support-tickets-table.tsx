@@ -1,7 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
+import { AnimatePresence, motion } from "framer-motion";
+import { disclosureVariants } from "@/lib/osler/motion";
 import {
   BookOpen,
   CheckCircle2,
@@ -69,6 +71,47 @@ function formatDate(ts: number): string {
   return new Date(ts).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
+/** Scroll container with a bottom fade hint while content overflows it — so
+ *  a long stem or card reads as scrollable on touch (where there is no
+ *  scrollbar) instead of truncated. The fade cross-fades (opacity only,
+ *  150ms) and never intercepts pointer input; the global thin-scrollbar
+ *  recipe in `globals.css` already styles the bar itself. A `ResizeObserver`
+ *  re-checks when late content (images) changes the overflow. */
+function FadeScroll({ children }: { children: ReactNode }) {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [showFade, setShowFade] = useState(false);
+  const updateFade = useCallback(() => {
+    const el = scrollRef.current;
+    setShowFade(!!el && el.scrollHeight - el.scrollTop - el.clientHeight > 8);
+  }, []);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    updateFade();
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(updateFade) : null;
+    ro?.observe(el);
+    window.addEventListener("resize", updateFade);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", updateFade);
+    };
+  }, [updateFade]);
+  return (
+    <div className="relative">
+      <div ref={scrollRef} onScroll={updateFade} className="grid gap-2 max-h-64 overflow-y-auto rounded-md pe-1">
+        {children}
+      </div>
+      <div
+        aria-hidden
+        className={cn(
+          "pointer-events-none absolute inset-x-0 bottom-0 h-6 rounded-b-md bg-gradient-to-t from-muted/70 to-transparent transition-opacity duration-150",
+          showFade ? "opacity-100" : "opacity-0",
+        )}
+      />
+    </div>
+  );
+}
+
 /** The full card a flashcard report attached, rendered exactly as the reporter
  *  saw it — including the deletion they were answering and the images they were
  *  looking at. The flashcard counterpart of `ReportedQuestion`: without it a card
@@ -91,7 +134,7 @@ function ReportedCard({
   return (
     <div className="rounded-lg border border-border bg-muted/40 p-3 grid gap-2">
       <div className="text-xs font-semibold text-muted-foreground">{t("admin.tickets.card")}</div>
-      <div className="max-h-64 overflow-y-auto rounded-md pe-1">
+      <FadeScroll>
         <FlashcardCardPreview
           card={{
             id: card.id ?? "",
@@ -105,7 +148,7 @@ function ReportedCard({
           clozeIdx={card.clozeIdx ?? null}
           reveal={false}
         />
-      </div>
+      </FadeScroll>
     </div>
   );
 }
@@ -139,7 +182,7 @@ function ReportedQuestion({ question, assetBase }: {
       <div className="text-xs font-semibold text-muted-foreground">{t("admin.tickets.question")}</div>
       {/* Stem + choices scroll inside their own container so one long
           question cannot stretch the whole triage modal. */}
-      <div className="grid gap-2 max-h-64 overflow-y-auto rounded-md pe-1">
+      <FadeScroll>
         {/* HTML comes from `renderRichText`, which escapes authored text first
             and scheme-checks every image src. */}
         <div
@@ -173,7 +216,7 @@ function ReportedQuestion({ question, assetBase }: {
             })}
           </ul>
         )}
-      </div>
+      </FadeScroll>
       {question.explanation && (
         <div className="border-t border-border pt-2">
           <button
@@ -185,12 +228,23 @@ function ReportedQuestion({ question, assetBase }: {
             <span>{t("admin.tickets.explanation")}</span>
             <ChevronDown className={cn("size-3.5 transition-transform", showExplanation && "rotate-180")} />
           </button>
-          {showExplanation && (
-            <div
-              className="osler-prose text-xs text-muted-foreground break-words pt-1"
-              dangerouslySetInnerHTML={{ __html: rich(question.explanation) }}
-            />
-          )}
+          <AnimatePresence initial={false}>
+            {showExplanation && (
+              <motion.div
+                key="explanation"
+                variants={disclosureVariants}
+                initial="hidden"
+                animate="visible"
+                exit="exit"
+                className="overflow-hidden"
+              >
+                <div
+                  className="osler-prose text-xs text-muted-foreground break-words pt-1"
+                  dangerouslySetInnerHTML={{ __html: rich(question.explanation) }}
+                />
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       )}
     </div>
