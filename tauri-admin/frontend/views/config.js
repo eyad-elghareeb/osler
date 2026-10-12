@@ -2,11 +2,14 @@
 //
 // A structured editor for the project's osler.config.json file. Surfaces
 // every section of the config schema with form-style controls:
-//   - Site identity (name, short name, tagline, github repo, organisation)
-//   - Engine plugins (toggle enabled + override label/color/icon)
+//   - Site identity (name, short name, tagline, github repo, organisation,
+//     support email, site URL)
+//   - Engine plugins (toggle enabled + override label/singular/color/icon)
 //   - Themes (default + custom palette editor)
 //   - Defaults (landing view, language, quiz, AI, sync)
-//   - Wizard state (read-only status badge)
+//   - Cloud (enabled, Worker URL, Turnstile key, sync scopes)
+//   - Email (master on/off switch; relay wiring lives in Cloud services)
+//   - Wizard state (read-only status strip)
 //
 // Also includes a raw JSON tab for power users who want to edit the file
 // directly. Save writes via the Tauri backend's `write_config` command.
@@ -51,7 +54,7 @@
     // Config state — the in-memory mirror of osler.config.json.
     let cfg = null;
     let dirty = false;
-    let activeTab = "site"; // site | engines | themes | defaults | raw
+    let activeTab = "site"; // site | engines | themes | defaults | cloud | email | raw
 
     // Load existing config (or default skeleton if missing).
     try {
@@ -73,10 +76,39 @@
           ai: { model: "gemini-2.5-flash", enabled: true, temperature: 0.4 },
           sync: { method: "network", defaultRoom: "osler-default" },
         },
+        cloud: {
+          enabled: false,
+          apiUrl: "",
+          syncQbank: true,
+          syncFlashcards: true,
+          syncContent: true,
+        },
+        email: { enabled: true },
         wizard: { completed: false, version: 1 },
       };
       toast(t("config.noConfigLoaded"), "info");
     }
+
+    // Normalise: older files may predate the cloud/email sections (or carry
+    // a partial defaults tree). Fill gaps from schema defaults so every tab
+    // renders — never crash on a missing section.
+    (function normalise() {
+      cfg.site = cfg.site || {};
+      cfg.engines = cfg.engines || {};
+      cfg.themes = cfg.themes || { default: "dark", custom: [] };
+      if (!Array.isArray(cfg.themes.custom)) cfg.themes.custom = [];
+      cfg.defaults = cfg.defaults || {};
+      cfg.defaults.language = cfg.defaults.language || { ui: "en", content: "all" };
+      cfg.defaults.quiz = cfg.defaults.quiz || { questionCount: 10, secondsPerQuestion: 60, tutorMode: false, shuffle: true };
+      cfg.defaults.ai = cfg.defaults.ai || { model: "gemini-2.5-flash", enabled: true, temperature: 0.4 };
+      cfg.defaults.sync = cfg.defaults.sync || { method: "network", defaultRoom: "osler-default" };
+      cfg.cloud = cfg.cloud || { enabled: false, apiUrl: "", syncQbank: true, syncFlashcards: true, syncContent: true };
+      if (cfg.cloud.syncQbank == null) cfg.cloud.syncQbank = true;
+      if (cfg.cloud.syncFlashcards == null) cfg.cloud.syncFlashcards = true;
+      if (cfg.cloud.syncContent == null) cfg.cloud.syncContent = true;
+      cfg.email = cfg.email || { enabled: true };
+      cfg.wizard = cfg.wizard || { completed: false, version: 1 };
+    })();
 
     // ── Tab bar ─────────────────────────────────────────────────────
     const tabBar = el("div", { style: { display: "flex", gap: "0.25rem", borderBottom: "1px solid var(--border)", marginBottom: "1rem", flexWrap: "wrap" } });
@@ -85,6 +117,8 @@
       { id: "engines",  label: t("config.tab.engines") },
       { id: "themes",   label: t("config.tab.themes") },
       { id: "defaults", label: t("config.tab.defaults") },
+      { id: "cloud",    label: t("config.tab.cloud") },
+      { id: "email",    label: t("config.tab.email") },
       { id: "raw",      label: t("config.tab.raw") },
     ];
     tabs.forEach((tab) => {
@@ -116,6 +150,32 @@
 
     // ── Body container ──────────────────────────────────────────────
     const body = el("div", {});
+    // Read-only setup-wizard status strip (schemaVersion + completion state).
+    (function wizardStrip() {
+      const w = cfg.wizard || {};
+      const done = !!w.completed;
+      const strip = el("div", {
+        style: {
+          display: "flex", alignItems: "center", gap: "0.5rem", flexWrap: "wrap",
+          fontSize: "0.75rem", color: "var(--text-muted)", marginBottom: "1rem",
+          padding: "0.5rem 0.75rem", background: "var(--surface-2)",
+          border: "1px solid var(--border)", borderRadius: "var(--radius-sm)",
+        },
+      });
+      const dot = el("span", {
+        style: {
+          width: "8px", height: "8px", borderRadius: "50%",
+          background: done ? "var(--success)" : "var(--warning)",
+        },
+      });
+      strip.appendChild(dot);
+      strip.appendChild(el("span", {},
+        (done ? t("config.wizard.done") : t("config.wizard.pending")) +
+        (w.completedAt ? " · " + w.completedAt : "") +
+        " · schema v" + (cfg.schemaVersion ?? 1)
+      ));
+      wrap.appendChild(strip);
+    })();
     wrap.appendChild(body);
 
     // ── Save bar (sticky at the bottom) ─────────────────────────────
@@ -160,6 +220,8 @@
         case "engines":  renderEngines(body); break;
         case "themes":   renderThemes(body); break;
         case "defaults": renderDefaults(body); break;
+        case "cloud":    renderCloud(body); break;
+        case "email":    renderEmail(body); break;
         case "raw":      renderRaw(body); break;
       }
       updateSaveBar();
@@ -260,9 +322,10 @@
         ));
         row.appendChild(header);
 
-        // Override fields (label / color / icon) — collapsed by default
-        const overrides = el("div", { class: "grid grid-3", style: { marginTop: "0.5rem" } });
+        // Override fields (label / singular / color / icon)
+        const overrides = el("div", { class: "grid grid-4", style: { marginTop: "0.5rem" } });
         overrides.appendChild(labeled(t("config.engines.overrideLabel"), textInput(entry.label || "", (v) => { cfg.engines[e.id].label = v || undefined; })));
+        overrides.appendChild(labeled(t("config.engines.overrideSingular"), textInput(entry.singular || "", (v) => { cfg.engines[e.id].singular = v || undefined; })));
         overrides.appendChild(labeled(t("config.engines.overrideColor"), textInput(entry.color || "", (v) => { cfg.engines[e.id].color = v || undefined; })));
         overrides.appendChild(labeled(t("config.engines.overrideIcon"), textInput(entry.icon || "", (v) => { cfg.engines[e.id].icon = v || undefined; })));
         row.appendChild(overrides);
@@ -391,6 +454,49 @@
       syncGrid.appendChild(labeled(t("config.defaults.syncRoom"), textInput(d.sync.defaultRoom, (v) => d.sync.defaultRoom = v)));
       card.appendChild(syncGrid);
 
+      parent.appendChild(card);
+    }
+
+    // ── Cloud tab ───────────────────────────────────────────────────
+
+    function renderCloud(parent) {
+      const card = el("div", { class: "card", style: { padding: "1.5rem" } });
+      card.appendChild(el("h2", { style: { marginBottom: "0.75rem" } }, t("config.tab.cloud")));
+      card.appendChild(el("p", { style: { color: "var(--text-muted)", fontSize: "0.8125rem", marginBottom: "1rem" } }, t("config.cloud.desc")));
+
+      const c = cfg.cloud;
+      const enableRow = el("div", { style: { display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "1rem" } });
+      enableRow.appendChild(toggle(c.enabled, (v) => { cfg.cloud.enabled = v; }));
+      enableRow.appendChild(el("span", { style: { fontSize: "0.875rem", fontWeight: "600" } }, t("config.cloud.enabled")));
+      card.appendChild(enableRow);
+
+      card.appendChild(labeled(t("config.cloud.apiUrl"), textInput(c.apiUrl || "", (v) => cfg.cloud.apiUrl = v), t("config.cloud.apiUrlHint")));
+      card.appendChild(labeled(t("config.cloud.turnstile"), textInput(c.turnstileSiteKey || "", (v) => { cfg.cloud.turnstileSiteKey = v || undefined; }), t("config.cloud.turnstileHint")));
+
+      card.appendChild(el("div", { class: "label", style: { marginTop: "1rem", marginBottom: "0.5rem" } }, t("config.cloud.sync")));
+      const syncGrid = el("div", { class: "grid grid-3" });
+      syncGrid.appendChild(labeled(t("config.cloud.syncQbank"), toggle(c.syncQbank !== false, (v) => cfg.cloud.syncQbank = v)));
+      syncGrid.appendChild(labeled(t("config.cloud.syncFlashcards"), toggle(c.syncFlashcards !== false, (v) => cfg.cloud.syncFlashcards = v)));
+      syncGrid.appendChild(labeled(t("config.cloud.syncContent"), toggle(c.syncContent !== false, (v) => cfg.cloud.syncContent = v)));
+      card.appendChild(syncGrid);
+
+      parent.appendChild(card);
+    }
+
+    // ── Email tab ───────────────────────────────────────────────────
+
+    function renderEmail(parent) {
+      const card = el("div", { class: "card", style: { padding: "1.5rem" } });
+      card.appendChild(el("h2", { style: { marginBottom: "0.75rem" } }, t("config.tab.email")));
+      card.appendChild(el("p", { style: { color: "var(--text-muted)", fontSize: "0.8125rem", marginBottom: "1rem" } }, t("config.email.desc")));
+
+      const e = cfg.email;
+      const enableRow = el("div", { style: { display: "flex", alignItems: "center", gap: "0.5rem", marginBottom: "1rem" } });
+      enableRow.appendChild(toggle(e.enabled !== false, (v) => { cfg.email.enabled = v; }));
+      enableRow.appendChild(el("span", { style: { fontSize: "0.875rem", fontWeight: "600" } }, t("config.email.enabled")));
+      card.appendChild(enableRow);
+
+      card.appendChild(el("p", { style: { color: "var(--text-muted)", fontSize: "0.75rem", lineHeight: 1.6 } }, t("config.email.relayHint")));
       parent.appendChild(card);
     }
 

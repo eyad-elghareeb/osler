@@ -87,6 +87,8 @@ fn main() {
             setup::setup_generate_secret,
             setup::setup_write_secrets,
             setup::setup_delete_secrets,
+            setup::update_worker_origin,
+            setup::disable_email,
             setup::setup_promote_admin,
             setup::setup_apply_d1_migrations,
             setup::setup_check_health,

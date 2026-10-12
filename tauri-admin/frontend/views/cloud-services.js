@@ -79,6 +79,73 @@
     healthCard.append(healthUrl.node, healthBtn, healthOut);
     wrap.appendChild(healthCard);
 
+    // Worker identity: the one place a deployed instance's Worker connection
+    // can be re-pointed. Resource names (worker/D1/R2/Pages) are set at
+    // generation and shown read-only — renaming live Cloudflare resources
+    // would orphan the old ones, so that stays a create-new-instance action.
+    const workerCard = card(t("services.worker.title"), t("services.worker.desc"));
+    const apiField = field(t("services.worker.apiUrl"), workerUrl, "https://your-worker.workers.dev");
+    const apiSaveBtn = el("button", { class: "btn", style: { marginBottom: "1rem" } }, t("services.worker.save"));
+    apiSaveBtn.addEventListener("click", async () => {
+      apiSaveBtn.disabled = true;
+      try {
+        const next = structuredClone(config);
+        next.cloud = next.cloud || {};
+        next.cloud.apiUrl = apiField.input.value.trim();
+        await invoke("write_config", { config: next });
+        config = next;
+        toast(t("services.worker.saved"), "success");
+      } catch (error) {
+        toast(t("toast.error", { msg: String(error) }), "error");
+      } finally {
+        apiSaveBtn.disabled = false;
+      }
+    });
+    workerCard.append(apiField.node, apiSaveBtn);
+    const namesBox = el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", background: "var(--surface-2)", borderRadius: "var(--radius-sm)", padding: "0.625rem 0.75rem", marginBottom: "0.75rem", lineHeight: 1.7 } });
+    namesBox.textContent = t("services.worker.names", {
+      worker: resources.workerName || "—",
+      d1: resources.d1Name || defaultD1,
+      r2: resources.r2Name || "—",
+      pages: resources.pagesProject || "—",
+    });
+    workerCard.appendChild(namesBox);
+    const originField = field(t("services.worker.origin"), defaultOrigin, "https://your-app.pages.dev");
+    const originOut = el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", minHeight: "1.25rem", marginTop: "0.5rem" } });
+    const originBtn = el("button", { class: "btn btn-primary" }, t("services.worker.redeploy"));
+    originBtn.addEventListener("click", async () => {
+      const origin = originField.input.value.trim();
+      if (!origin) { toast(t("services.worker.originMissing"), "error"); return; }
+      originBtn.disabled = true;
+      originOut.textContent = t("services.worker.updating");
+      try {
+        await invoke("update_worker_origin", { appOrigin: origin });
+        await invoke("deploy_worker_cli");
+        // Poll the shared deploy slot until the worker redeploy lands.
+        let guard = 0;
+        for (;;) {
+          await new Promise((r) => setTimeout(r, 1500));
+          if (++guard > 120) break;
+          let st;
+          try { st = await invoke("deploy_status"); } catch { break; }
+          if (!st || !st.running) {
+            if (st && st.success === false) throw new Error(st.error || t("services.worker.redeployFailed"));
+            break;
+          }
+        }
+        originOut.textContent = t("services.worker.redeployed");
+        originOut.style.color = "var(--success)";
+        toast(t("services.worker.redeployed"), "success");
+      } catch (error) {
+        originOut.textContent = t("toast.error", { msg: String(error) });
+        originOut.style.color = "var(--danger)";
+      } finally {
+        originBtn.disabled = false;
+      }
+    });
+    workerCard.append(originField.node, originBtn, originOut);
+    wrap.appendChild(workerCard);
+
     const googleCard = card(t("services.google.title"), t("services.google.desc"));
     const googleId = field(t("instance.google.clientId"), "", "1234567890-abc.apps.googleusercontent.com");
     const googleSecret = field(t("instance.google.clientSecret"), "", "GOCSPX-…", "password");
@@ -196,6 +263,8 @@
     const bindingCheck = el("input", { type: "checkbox" });
     bindingWrap.append(bindingCheck, el("span", {}, t("services.email.binding")));
     const emailBtn = el("button", { class: "btn btn-primary" }, t("services.email.deploy"));
+    const emailDisableBtn = el("button", { class: "btn btn-ghost", style: { marginInlineStart: "0.5rem" } }, t("services.email.disable"));
+    const emailOut = el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", minHeight: "1.25rem", marginTop: "0.5rem" } });
     emailBtn.addEventListener("click", async () => {
       if (!gmailUser.input.value.trim() || !gmailPassword.input.value.trim() || !appOrigin.input.value.trim()) {
         toast(t("services.email.missing"), "error");
@@ -213,6 +282,13 @@
             useServiceBinding: bindingCheck.checked,
           },
         });
+        // Deploying the relay turns the feature on at the app level too.
+        try {
+          const next = structuredClone(config);
+          next.email = { enabled: true };
+          await invoke("write_config", { config: next });
+          config = next;
+        } catch { /* config write is best-effort; the relay is live regardless */ }
         toast(t("services.email.deployed", { url: result.url }), "success");
         gmailPassword.input.value = "";
       } catch (error) {
@@ -221,7 +297,29 @@
         emailBtn.disabled = false;
       }
     });
-    emailCard.append(gmailUser.node, gmailPassword.node, fromName.node, appOrigin.node, bindingWrap, emailBtn);
+    emailDisableBtn.addEventListener("click", async () => {
+      if (!window.confirm(t("services.email.confirmDisable"))) return;
+      emailDisableBtn.disabled = true;
+      emailOut.textContent = t("services.email.disabling");
+      try {
+        const res = await invoke("disable_email", {});
+        config = await invoke("read_config");
+        const warns = (res && res.warnings) || [];
+        emailOut.textContent = warns.length
+          ? t("services.email.disabledWarn", { count: warns.length, first: warns[0] })
+          : t("services.email.disabled");
+        emailOut.style.color = warns.length ? "var(--warning)" : "var(--success)";
+        toast(t("services.email.disabled"), warns.length ? "warning" : "success");
+      } catch (error) {
+        emailOut.textContent = t("toast.error", { msg: String(error) });
+        emailOut.style.color = "var(--danger)";
+      } finally {
+        emailDisableBtn.disabled = false;
+      }
+    });
+    const emailBtnRow = el("div", { style: { display: "flex", alignItems: "center", flexWrap: "wrap" } });
+    emailBtnRow.append(emailBtn, emailDisableBtn);
+    emailCard.append(gmailUser.node, gmailPassword.node, fromName.node, appOrigin.node, bindingWrap, emailBtnRow, emailOut);
     wrap.appendChild(emailCard);
 
     view.appendChild(wrap);

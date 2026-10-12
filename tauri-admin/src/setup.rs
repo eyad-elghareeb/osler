@@ -213,6 +213,7 @@ pub async fn setup_delete_secrets(
         "TURNSTILE_SECRET_KEY",
         "EMAIL_WORKER_URL",
         "EMAIL_TOKEN",
+        "EMAIL_WORKER_TOKEN",
     ];
     for n in &names {
         if !DELETABLE.contains(&n.as_str()) {
@@ -744,4 +745,205 @@ fn ensure_app_origin(main_dir: &Path, origin: &str) -> Result<bool, String> {
     }
     std::fs::write(&path, body).map_err(|e| format!("cannot write wrangler.toml: {e}"))?;
     Ok(true)
+}
+
+/// Remove the private `EMAIL` service binding from the main Worker's
+/// wrangler.toml (the OFF half of email disable): the live block is folded
+/// back into the commented template so a later opt-in restores it cleanly.
+/// Returns true when the file was changed.
+fn remove_service_binding(main_dir: &Path) -> Result<bool, String> {
+    let path = main_dir.join("wrangler.toml");
+    let content =
+        std::fs::read_to_string(&path).map_err(|e| format!("cannot read wrangler.toml: {e}"))?;
+    if !content.lines().any(|l| l.trim() == "binding = \"EMAIL\"") {
+        return Ok(false);
+    }
+    let commented = "# [[services]]\n# binding = \"EMAIL\"\n# service = \"osler-email\"";
+    let lines: Vec<&str> = content.lines().collect();
+    let mut out: Vec<String> = Vec::with_capacity(lines.len());
+    let mut i = 0;
+    let mut removed = false;
+    while i < lines.len() {
+        if !removed
+            && lines[i].trim() == "[[services]]"
+            && lines.get(i + 1).is_some_and(|l| l.trim() == "binding = \"EMAIL\"")
+            && lines
+                .get(i + 2)
+                .is_some_and(|l| l.trim().starts_with("service ="))
+        {
+            for part in commented.lines() {
+                out.push(part.to_string());
+            }
+            i += 3;
+            removed = true;
+        } else {
+            out.push(lines[i].to_string());
+            i += 1;
+        }
+    }
+    let mut body = out.join("\n");
+    if content.ends_with('\n') {
+        body.push('\n');
+    }
+    std::fs::write(&path, body).map_err(|e| format!("cannot write wrangler.toml: {e}"))?;
+    Ok(true)
+}
+
+/// Worker identity command: rewrite ALLOWED_ORIGIN (+ APP_ORIGIN) in the
+/// bound instance's main wrangler.toml. The caller redeploys afterwards
+/// (`deploy_worker_cli`) so the new origin takes effect live.
+#[tauri::command]
+pub async fn update_worker_origin(
+    app_origin: String,
+    target_dir: Option<String>,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let origin = app_origin.trim().trim_end_matches('/').to_string();
+    if origin.contains('"') || origin.contains('\n') || origin.contains(' ') || !origin.contains("://") {
+        return Err("Enter a valid origin like https://my-school.pages.dev (no path, no spaces).".to_string());
+    }
+    let root = if let Some(td) = target_dir {
+        PathBuf::from(td)
+    } else {
+        root_or_err_pub(&state)?
+    };
+    let main_dir = root.join("cloudflare").join("worker");
+    if !main_dir.join("wrangler.toml").is_file() {
+        return Err(format!("Worker directory not found: {}", main_dir.display()));
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = main_dir.join("wrangler.toml");
+        let content =
+            std::fs::read_to_string(&path).map_err(|e| format!("cannot read wrangler.toml: {e}"))?;
+        // ALLOWED_ORIGIN gates browser calls; APP_ORIGIN builds reset/verify
+        // links. Both follow the app origin. Reuse the APP_ORIGIN writer for
+        // its half, then handle ALLOWED_ORIGIN with the same replace/insert.
+        let mut changed = ensure_app_origin(&main_dir, &origin)?;
+        let want = format!("ALLOWED_ORIGIN = \"{origin}\"");
+        let lines: Vec<&str> = content.lines().collect();
+        // Re-read after the APP_ORIGIN write so both edits compose.
+        let content =
+            std::fs::read_to_string(&path).map_err(|e| format!("cannot read wrangler.toml: {e}"))?;
+        let mut out: Vec<String> = Vec::with_capacity(lines.len() + 1);
+        let mut done = false;
+        let mut origin_changed = false;
+        for line in content.lines() {
+            let t = line.trim();
+            if !done && (t.starts_with("ALLOWED_ORIGIN") || t.starts_with("# ALLOWED_ORIGIN")) {
+                out.push(want.clone());
+                done = true;
+                origin_changed = *line != want;
+            } else {
+                out.push(line.to_string());
+            }
+        }
+        if !done {
+            out.push(want.clone());
+            origin_changed = true;
+        }
+        if origin_changed {
+            let mut body = out.join("\n");
+            if content.ends_with('\n') {
+                body.push('\n');
+            }
+            std::fs::write(&path, body).map_err(|e| format!("cannot write wrangler.toml: {e}"))?;
+            changed = true;
+        }
+        Ok(json!({ "updated": changed, "origin": origin }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Email disable command: unwire the Gmail relay from the bound instance —
+/// delete the relay secrets on both workers, fold the private service
+/// binding back into its commented template, and flip `email.enabled` off
+/// in osler.config.json so the app hides the reset/verify forms. The relay
+/// worker itself stays deployed on the account (harmless, unwired); the
+/// Email card's Deploy path re-enables everything.
+#[tauri::command]
+pub async fn disable_email(
+    target_dir: Option<String>,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = if let Some(td) = target_dir {
+        PathBuf::from(td)
+    } else {
+        root_or_err_pub(&state)?
+    };
+    let email_dir = root.join("cloudflare").join("email-worker");
+    let main_dir = root.join("cloudflare").join("worker");
+    if !main_dir.is_dir() {
+        return Err(format!("Worker directory not found: {}", main_dir.display()));
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut warnings: Vec<String> = Vec::new();
+        // 1. Relay-side secrets (best-effort: the relay may never have been
+        // deployed on this machine — missing wrangler state is "already off").
+        if email_dir.is_dir() {
+            for name in ["GMAIL_USER", "GMAIL_APP_PASSWORD", "EMAIL_TOKEN", "FROM_NAME"] {
+                match run_captured(
+                    npx_command(&["wrangler", "secret", "delete", name, "-y"], &email_dir),
+                    None,
+                    120,
+                ) {
+                    Ok((0, _)) => {}
+                    Ok((_, out)) => {
+                        let low = out.to_lowercase();
+                        if !(low.contains("not found") || low.contains("does not exist") || low.contains("no such")) {
+                            warnings.push(format!("Relay secret {name} not removed: {}", last_line(&out)));
+                        }
+                    }
+                    Err(e) => warnings.push(format!("Relay secret {name} not removed: {e}")),
+                }
+            }
+        }
+        // 2. Main-worker relay secrets.
+        for name in ["EMAIL_WORKER_URL", "EMAIL_WORKER_TOKEN"] {
+            match run_captured(
+                npx_command(&["wrangler", "secret", "delete", name, "-y"], &main_dir),
+                None,
+                120,
+            ) {
+                Ok((0, _)) => {}
+                Ok((_, out)) => {
+                    let low = out.to_lowercase();
+                    if !(low.contains("not found") || low.contains("does not exist") || low.contains("no such")) {
+                        warnings.push(format!("Main secret {name} not removed: {}", last_line(&out)));
+                    }
+                }
+                Err(e) => warnings.push(format!("Main secret {name} not removed: {e}")),
+            }
+        }
+        // 3. Fold the private binding back into its commented template.
+        match remove_service_binding(&main_dir) {
+            Ok(_) => {}
+            Err(e) => warnings.push(format!("Service binding left as is: {e}")),
+        }
+        // 4. Flip the app-level master switch so forms hide.
+        let cfg_path = root.join("public").join("osler.config.json");
+        match std::fs::read_to_string(&cfg_path) {
+            Ok(text) => match serde_json::from_str::<Value>(&text) {
+                Ok(mut cfg) => {
+                    if let Some(obj) = cfg.as_object_mut() {
+                        obj.insert("email".into(), json!({ "enabled": false }));
+                    }
+                    if let Err(e) = std::fs::write(&cfg_path, serde_json::to_string_pretty(&cfg).unwrap()) {
+                        warnings.push(format!("osler.config.json not updated: {e}"));
+                    }
+                }
+                Err(e) => warnings.push(format!("osler.config.json not parsed: {e}")),
+            },
+            Err(e) => warnings.push(format!("osler.config.json not found: {e}")),
+        }
+        // 5. Redeploy the main Worker so secret/binding removal takes effect.
+        match run_captured(npx_command(&["wrangler", "deploy"], &main_dir), None, 300) {
+            Ok((0, _)) => {}
+            Ok((_, out)) => warnings.push(format!("Main Worker redeploy notice: {}", last_line(&out))),
+            Err(e) => warnings.push(format!("Main Worker redeploy skipped: {e}")),
+        }
+        Ok(json!({ "disabled": true, "warnings": warnings }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }

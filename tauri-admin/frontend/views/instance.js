@@ -64,6 +64,8 @@
       tagline: "",
       githubRepo: "https://github.com/eyad-elghareeb/osler",
       organisation: "",
+      supportEmail: "",
+      siteUrl: "",
       enabledEngines: ENGINES.map((e) => e.id),
       defaultTheme: "dark",
       defaultLang: "en",
@@ -396,6 +398,8 @@
       idGrid.appendChild(field(t("instance.shortName"), state.shortName, (v) => (state.shortName = v), "MMS"));
       idGrid.appendChild(field(t("instance.tagline"), state.tagline, (v) => (state.tagline = v), "Medical Learning Platform"));
       idGrid.appendChild(field(t("instance.organisation"), state.organisation, (v) => (state.organisation = v), "Faculty of Medicine"));
+      idGrid.appendChild(field(t("instance.supportEmail"), state.supportEmail, (v) => (state.supportEmail = v), "support@my-school.edu"));
+      idGrid.appendChild(field(t("instance.siteUrl"), state.siteUrl, (v) => (state.siteUrl = v), "https://my-school.pages.dev"));
       card.appendChild(idGrid);
 
       // GitHub repo — optional. Most owners don't have GitHub; the default
@@ -775,10 +779,13 @@
           tagline: state.tagline || "Medical Platform",
           githubRepo: state.githubRepo,
           organisation: state.organisation || "Osler",
+          supportEmail: state.supportEmail || "",
+          siteUrl: state.siteUrl || "",
           enabledEngines: state.enabledEngines,
           defaultTheme: state.defaultTheme,
           defaultLang: state.defaultLang,
           includeSampleContent: state.includeSampleContent,
+          emailEnabled: state.email.provider === "gmail",
           cloud: state.cloud.enabled ? state.cloud : null,
         };
 

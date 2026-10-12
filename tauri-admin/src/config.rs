@@ -176,11 +176,24 @@ pub struct InstanceOptions {
     pub tagline: String,
     pub github_repo: String,
     pub organisation: String,
+    #[serde(default)]
+    pub support_email: String,
+    #[serde(default)]
+    pub site_url: String,
     pub enabled_engines: Vec<String>,
     pub default_theme: String,
     pub default_lang: String,
     pub include_sample_content: bool,
+    /// Master switch for transactional email, written as `email.enabled`.
+    /// The instance wizard drives it from the provider choice
+    /// (gmail → true, skip → false).
+    #[serde(default = "default_email_enabled")]
+    pub email_enabled: bool,
     pub cloud: Option<InstanceCloudOptions>,
+}
+
+fn default_email_enabled() -> bool {
+    true
 }
 
 #[derive(serde::Deserialize)]
@@ -365,6 +378,15 @@ fn generate_instance_sync(opts: InstanceOptions, template_root: Option<PathBuf>)
         site.insert("tagline".into(), json!(opts.tagline));
         site.insert("githubRepo".into(), json!(opts.github_repo));
         site.insert("organisation".into(), json!(opts.organisation));
+        if !opts.support_email.trim().is_empty() {
+            site.insert("supportEmail".into(), json!(opts.support_email.trim()));
+        }
+        if !opts.site_url.trim().is_empty() {
+            site.insert(
+                "url".into(),
+                json!(opts.site_url.trim().trim_end_matches('/')),
+            );
+        }
     }
 
     if let Some(engines) = cfg.get_mut("engines").and_then(|v| v.as_object_mut()) {
@@ -417,6 +439,12 @@ fn generate_instance_sync(opts: InstanceOptions, template_root: Option<PathBuf>)
         if !cloud_enabled {
             wizard.insert("completedAt".into(), json!(chrono_now_iso()));
         }
+    }
+
+    // Email master switch — always written so the file states the choice
+    // explicitly instead of relying on the schema default.
+    if let Some(root) = cfg.as_object_mut() {
+        root.insert("email".into(), json!({ "enabled": opts.email_enabled }));
     }
 
     let cfg_path = target.join("public/osler.config.json");
@@ -717,10 +745,13 @@ mod tests {
                 tagline: "A test instance".into(),
                 github_repo: "https://github.com/example/osler".into(),
                 organisation: "Test Organisation".into(),
+                support_email: String::new(),
+                site_url: String::new(),
                 enabled_engines: vec!["quiz".into()],
                 default_theme: "dark".into(),
                 default_lang: "en".into(),
                 include_sample_content: true,
+                email_enabled: true,
                 cloud: None,
             },
             Some(source_root),
@@ -757,10 +788,13 @@ mod tests {
                 tagline: "A cloud test instance".into(),
                 github_repo: "https://github.com/example/osler".into(),
                 organisation: "Cloud Organisation".into(),
+                support_email: String::new(),
+                site_url: String::new(),
                 enabled_engines: vec!["quiz".into(), "library".into()],
                 default_theme: "light".into(),
                 default_lang: "en".into(),
                 include_sample_content: false,
+                email_enabled: true,
                 cloud: Some(InstanceCloudOptions {
                     enabled: true,
                     worker_url: String::new(),

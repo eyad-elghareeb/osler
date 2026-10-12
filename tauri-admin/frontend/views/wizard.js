@@ -180,12 +180,21 @@
       // Build the config object from the wizard state. We mirror the schema
       // in src/lib/osler/config.ts so the resulting file is consumable by
       // the Next.js client without further transformation.
+      //
+      // On re-run, existing sections the wizard does not collect (quiz/AI/
+      // sync defaults, cloud, email, site URL, custom themes) are preserved
+      // from the on-disk config instead of being reset to hardcodes.
+      let existing = null;
+      try {
+        existing = await invoke("read_config");
+      } catch { /* no existing config — fine */ }
       const engines = {};
       for (const e of ENGINES) {
         engines[e.id] = { enabled: !!state.engines[e.id] };
       }
+      const prevDefaults = (existing && existing.defaults) || {};
       const cfg = {
-        schemaVersion: 1,
+        schemaVersion: (existing && existing.schemaVersion) || 1,
         site: {
           name: state.siteName.trim() || "Osler",
           shortName: state.shortName.trim() || state.siteName.trim() || "Osler",
@@ -201,23 +210,38 @@
           custom: [],
         },
         defaults: {
-          view: "dashboard",
-          language: { ui: state.defaultLang, content: "all" },
-          quiz: { questionCount: 10, secondsPerQuestion: 60, tutorMode: false, shuffle: true },
-          ai: { model: "gemini-2.5-flash", enabled: true, temperature: 0.4 },
-          sync: { method: "network", defaultRoom: "osler-default" },
+          view: (prevDefaults.view) || "dashboard",
+          language: {
+            ui: state.defaultLang,
+            content: (prevDefaults.language && prevDefaults.language.content) || "all",
+          },
+          quiz: (prevDefaults.quiz) || { questionCount: 10, secondsPerQuestion: 60, tutorMode: false, shuffle: true },
+          ai: (prevDefaults.ai) || { model: "gemini-2.5-flash", enabled: true, temperature: 0.4 },
+          sync: (prevDefaults.sync) || { method: "network", defaultRoom: "osler-default" },
         },
         wizard: { completed: true, completedAt: new Date().toISOString(), version: 1 },
       };
 
-      // Pull in any custom themes from the existing config so we don't blow
-      // them away when re-running the wizard.
-      try {
-        const existing = await invoke("read_config");
-        if (existing?.themes?.custom && Array.isArray(existing.themes.custom)) {
+      // Pull in preserved sections from the existing config so re-running
+      // the wizard never blows them away.
+      if (existing) {
+        if (existing.themes?.custom && Array.isArray(existing.themes.custom)) {
           cfg.themes.custom = existing.themes.custom;
         }
-      } catch { /* no existing config — fine */ }
+        if (existing.cloud && typeof existing.cloud === "object") {
+          cfg.cloud = existing.cloud;
+        }
+        if (existing.email && typeof existing.email === "object") {
+          cfg.email = existing.email;
+        } else {
+          cfg.email = { enabled: true };
+        }
+        if (existing.site?.url) {
+          cfg.site.url = existing.site.url;
+        }
+      } else {
+        cfg.email = { enabled: true };
+      }
 
       try {
         await invoke("write_config", { config: cfg });
