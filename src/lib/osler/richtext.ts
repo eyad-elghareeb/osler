@@ -4,8 +4,10 @@
  * Used by the QBank / Bank / Written engines to render question stems,
  * choices, explanations, and passages. The renderer is intentionally a
  * narrow, safe subset (bold / italic / inline-code / links / line-breaks /
- * inline `![alt](src)` images) so authored content stays trustworthy
- * without pulling the full article markdown pipeline into the quiz bundle.
+ * GFM tables / inline `![alt](src)` images) so authored content stays
+ * trustworthy without pulling the full article markdown pipeline into the quiz
+ * bundle. Tables are emitted with the shared `.osler-table` surface, so a table
+ * inside a question reads exactly like one inside an article.
  *
  * Images resolve relative to the content pack folder. A bare filename
  * (e.g. `ecg.png`) is looked up in the pack's `images/` subfolder — the
@@ -14,6 +16,108 @@
  */
 
 import { contentFileUrl } from "./content-url";
+
+/** A GFM delimiter row: `|---|:---:|` — at least one dash per cell. */
+const TABLE_DELIMITER = /^\s*\|?(?:\s*:?-{1,}:?\s*\|)+\s*:?-{1,}:?\s*\|?\s*$/;
+
+/** Split one table row into cells, honouring `\|` as a literal pipe. */
+function splitRow(line: string): string[] {
+  const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "");
+  const cells: string[] = [];
+  let current = "";
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i];
+    if (ch === "\\" && trimmed[i + 1] === "|") {
+      current += "|";
+      i++;
+      continue;
+    }
+    if (ch === "|") {
+      cells.push(current.trim());
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  cells.push(current.trim());
+  return cells;
+}
+
+/** Read the alignment of each column from the delimiter row. */
+function alignments(delimiter: string): ("start" | "center" | "end")[] {
+  return splitRow(delimiter).map((cell) => {
+    const left = cell.startsWith(":");
+    const right = cell.endsWith(":");
+    return left && right ? "center" : right ? "end" : "start";
+  });
+}
+
+/** A cell is numeric when it is only digits/spaces with common separators. */
+function isNumericCell(value: string): boolean {
+  const t = value.trim();
+  return t.length > 0 && /^[-+]?[\d.,]+%?$/.test(t);
+}
+
+/**
+ * Replace GFM table blocks with real `<table>` markup.
+ *
+ * The input is already HTML-escaped and inline-formatted, so cells can be
+ * emitted verbatim without re-escaping. Column count is the header's: a short
+ * body row is padded and a long one trimmed, which is what GFM renderers do
+ * and what keeps a malformed row from shifting every later column.
+ */
+export function renderTables(input: string): string {
+  if (!input.includes("|")) return input;
+  const lines = input.split("\n");
+  const out: string[] = [];
+  let i = 0;
+  while (i < lines.length) {
+    const header = lines[i];
+    const delimiter = lines[i + 1];
+    const isTableHead =
+      header.includes("|") && !!delimiter && TABLE_DELIMITER.test(delimiter) && delimiter.includes("-");
+    if (!isTableHead) {
+      out.push(header);
+      i++;
+      continue;
+    }
+    const headers = splitRow(header);
+    const align = alignments(delimiter);
+    const rows: string[][] = [];
+    let j = i + 2;
+    // A body row is any following line with a pipe; a blank line ends the table.
+    while (j < lines.length && lines[j].includes("|") && lines[j].trim() !== "") {
+      rows.push(splitRow(lines[j]));
+      j++;
+    }
+    const alignAttr = (index: number) => {
+      const a = align[index];
+      return a && a !== "start" ? ` style="text-align:${a}"` : "";
+    };
+    const head = headers
+      .map((cell, index) => `<th scope="col"${alignAttr(index)}>${cell}</th>`)
+      .join("");
+    const body = rows
+      .map((row) => {
+        const cells = headers
+          .map((_, index) => {
+            const value = row[index] ?? "";
+            // tabular figures for figures — a column of numbers aligned on the
+            // decimal is the entire point of a data table.
+            const numeric = isNumericCell(value) ? ' class="numeric"' : "";
+            return `<td${numeric}${alignAttr(index)}>${value}</td>`;
+          })
+          .join("");
+        return `<tr>${cells}</tr>`;
+      })
+      .join("");
+    out.push(
+      `<div class="osler-table-scroll"><table class="osler-table"><thead><tr>${head}</tr></thead>${body ? `<tbody>${body}</tbody>` : ""}</table></div>`,
+    );
+    i = j;
+  }
+  return out.join("\n");
+}
 
 /** Resolve an asset (image) src against a content pack folder. */
 export function resolveContentAsset(
@@ -138,6 +242,14 @@ export function renderRichText(
         : label;
     },
   );
+  // GFM tables, before newlines become <br>: a pipe-delimited question stem is
+  // otherwise shown as raw text with pipes and dashes. Runs on the already-
+  // escaped + inline-formatted string, so cells keep their bold/italic/links.
+  h = renderTables(h);
+  // A lone trailing backslash is a line-continuation artifact from authored
+  // sources (PDF/OCR extraction). It is invisible in markdown and reads as a
+  // stray glyph in the rendered question, so drop it at a line end.
+  h = h.replace(/\\\n/g, "\n");
   h = h.replace(/\n/g, "<br>");
   // Restore the image tokens.
   h = h.replace(/\u0000IMG(\d+)\u0000/g, (_m, i: string) => imgTokens[Number(i)] ?? "");

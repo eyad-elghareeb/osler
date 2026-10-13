@@ -107,7 +107,13 @@ export function matchSingleChordBinding(
   return null;
 }
 
-/** Resolve the content-relative base (category + folder) for a question. */
+/**
+ * Resolve the content-relative base (category + folder) for a question.
+ *
+ * Every renderer — the full-GFM `MarkdownContent` and the synchronous previews —
+ * resolves images through this, so a bare `image.png` always lands in the pack's
+ * own images/ folder regardless of which renderer produced the markup.
+ */
 export function questionAssetBase(q: SessionQuestion, item?: ContentTreeNode): {
   category: string;
   path: string;
@@ -125,12 +131,6 @@ export function questionAssetBase(q: SessionQuestion, item?: ContentTreeNode): {
           ? "library"
           : "qbank";
   return { category, path: item.path };
-}
-
-/** Render markdown + inline images for a piece of question text. */
-export function renderQuestionText(text: string, q: SessionQuestion, item?: ContentTreeNode): string {
-  const base = questionAssetBase(q, item);
-  return renderRichText(text, base.category, base.path);
 }
 
 /** Normalize a ContentImage field (single, array, or string/string[]) to an array of ContentImage. */

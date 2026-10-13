@@ -13,7 +13,6 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Sheet, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
-import { HighlightedContent } from "@/components/osler/highlighted-content";
 import { HighlighterToolbar } from "@/components/osler/highlighter-toolbar";
 import { useShortcutBindings } from "@/hooks/use-shortcuts";
 import { isTextInput, describeBinding } from "@/lib/osler/shortcuts";
@@ -27,7 +26,8 @@ import { gradeWithAI, createManualEvaluation } from "@/lib/osler/grading";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { ToolButton, SwipeableSheetContent } from "@/components/osler/ui-primitives";
 import type { StringKey } from "@/lib/osler/i18n";
-import { choiceLetter, matchSingleChordBinding, questionAssetBase, renderQuestionText, imageListOf, ContentImageFigure, SessionData, SessionQuestion, SessionToolRow, formatTime, formatMs } from "./shared";
+import { MarkdownContent } from "./markdown-content";
+import { choiceLetter, matchSingleChordBinding, questionAssetBase, imageListOf, ContentImageFigure, SessionData, SessionQuestion, SessionToolRow, formatTime, formatMs } from "./shared";
 import { QuestionNavigatorSheet } from "./navigator-sheet";
 import { ExplanationCard } from "./explanation-card";
 import { dirForContent } from "@/lib/osler/i18n";
@@ -707,6 +707,11 @@ export function QuizView({
     const qIsWritten = !qIsMCQ && (!!question.rubric?.length || !!question.modelAnswer);
     const qStrikethroughs = session.strikethroughs[qIdx] ?? [];
     const qHighlights = session.highlights?.[qIdx] ?? [];
+    // Every option (and the stem) renders through `MarkdownContent`, which owns
+    // its own full-GFM parse state. A hook cannot be called in here: this is a
+    // render helper invoked once PER QUESTION, so a hook would run outside a
+    // component's render and in a different order per question.
+    const choiceBase = questionAssetBase(question, activeItem);
     const qWrittenDraft = session.writtenDrafts[question.id] ?? {
       text: "",
       rubricChecked: question.rubric ? question.rubric.map(() => false) : [],
@@ -773,8 +778,10 @@ export function QuizView({
         {/* Stem */}
         <div className="relative" data-walkthrough="qbank-question-stem">
           <div className="osler-prose" style={stemStyle} dir={dirForContent(activeItem.lang)} lang={activeItem.lang ?? undefined} data-hl-region="stem">
-            <HighlightedContent
-              html={renderQuestionText(question.stem, question, activeItem)}
+            <MarkdownContent
+              markdown={question.stem}
+              category={choiceBase.category}
+              packPath={choiceBase.path}
               highlights={qHighlights}
               target="stem"
             />
@@ -886,8 +893,10 @@ export function QuizView({
                     dir={dirForContent(activeItem.lang)}
                     lang={activeItem.lang ?? undefined}
                   >
-                    <HighlightedContent
-                      html={renderQuestionText(choice, question, activeItem)}
+                    <MarkdownContent
+                      markdown={choice}
+                      category={choiceBase.category}
+                      packPath={choiceBase.path}
                       highlights={qHighlights}
                       target={`choice-${idx}`}
                     />

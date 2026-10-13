@@ -954,11 +954,20 @@ button.osler-stat-tile--compact:hover {
   margin: 0.75rem 0;
   font-size: 0.9rem;
 }
+/* A data table inside a question can be wider than a phone. Letting cells wrap
+   keeps it inside the card instead of overflowing the page — a data table that
+   scrolls off the screen is worse than a cramped one. */
 .osler-prose th, .osler-prose td {
   border: 1px solid var(--border);
   padding: 0.4rem 0.6rem;
   text-align: left;
+  overflow-wrap: anywhere;
 }
+/* Markdown column alignment arrives as the presentational `align` attribute,
+   which a bare `text-align: left` above would otherwise win over. */
+.osler-prose th[align="right"], .osler-prose td[align="right"] { text-align: right; }
+.osler-prose th[align="center"], .osler-prose td[align="center"] { text-align: center; }
+.osler-prose th[align="left"], .osler-prose td[align="left"] { text-align: left; }
 .osler-prose th {
   background: var(--muted);
   font-weight: 600;
@@ -2986,6 +2995,16 @@ html.osler-ar body,
   width: 100%;
   font-size: 0.875rem;
   border-collapse: collapse;
+}
+/* A table inside a question stem, an option or an explanation can be wider
+   than a phone. Scroll it rather than letting it overflow the page. */
+.osler-table-scroll {
+  overflow-x: auto;
+  margin: 0.75rem 0;
+  -webkit-overflow-scrolling: touch;
+}
+.osler-table-scroll .osler-table {
+  min-width: 22rem;
 }
 .osler-table th {
   font-weight: 600;

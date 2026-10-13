@@ -6,11 +6,11 @@ import { Check, X, Sparkles } from "lucide-react";
 import type { ContentTreeNode } from "@/lib/osler/types";
 import { type HighlightItem } from "@/lib/osler/storage";
 import { Badge } from "@/components/ui/badge";
-import { HighlightedContent } from "@/components/osler/highlighted-content";
+import { MarkdownContent } from "./markdown-content";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { dirForContent } from "@/lib/osler/i18n";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
-import { choiceLetter, questionAssetBase, renderQuestionText, imageListOf, ContentImageFigure, SessionQuestion, Lightbulb } from "./shared";
+import { choiceLetter, questionAssetBase, imageListOf, ContentImageFigure, SessionQuestion, Lightbulb } from "./shared";
 
 
 
@@ -109,6 +109,8 @@ export function ExplanationCard({
 
   const { t } = useI18n();
   const base = item ? questionAssetBase(q, item) : { category: "qbank", path: "" };
+  // Named for the explanation surfaces below; both share one asset base.
+  const explanationBase = base;
   if (nonMcq) {
     return (
       <motion.div
@@ -134,8 +136,10 @@ export function ExplanationCard({
             <h3 className="text-sm font-semibold text-foreground">{t("qbank.explanation.title")}</h3>
           </div>
           <div className="osler-prose text-[14px]" style={{ whiteSpace: "pre-wrap" }} dir={dirForContent(lang)} lang={lang ?? undefined}>
-            <HighlightedContent
-              html={renderQuestionText(q.explanation || t("qbank.explanation.noExplanation"), q, item)}
+            <MarkdownContent
+              markdown={q.explanation || t("qbank.explanation.noExplanation")}
+              category={explanationBase.category}
+              packPath={explanationBase.path}
               highlights={hl}
               target="explanation"
             />
@@ -200,8 +204,10 @@ export function ExplanationCard({
           <h3 className="text-sm font-semibold text-foreground">{t("qbank.explanation.title")}</h3>
         </div>
         <div className="osler-prose text-[14px]" style={{ whiteSpace: "pre-wrap" }} dir="auto">
-          <HighlightedContent
-            html={renderQuestionText(q.explanation || t("qbank.explanation.noExplanation"), q, item)}
+          <MarkdownContent
+            markdown={q.explanation || t("qbank.explanation.noExplanation")}
+            category={explanationBase.category}
+            packPath={explanationBase.path}
             highlights={hl}
             target="explanation"
           />
