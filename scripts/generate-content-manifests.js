@@ -389,6 +389,25 @@ function scanDirectory(dirPath, relativePath, parentType, category = "") {
 
   const nodes = [];
 
+  // Files stored directly in a category root share the root path. Keep them in
+  // a root node even when sibling folders exist; otherwise the recursive walk
+  // only emits folder children and silently drops root-level articles/books.
+  if (!relativePath && dataFiles.length > 0) {
+    const type = parentType || inferTypeFromFolder(dirPath) || "quiz";
+    const files = dataFiles.map((e) => e.name).sort();
+    nodes.push({
+      uid: buildUid(type, []),
+      title: category,
+      type,
+      path: "",
+      files,
+      images: getImageFileNames(dirPath),
+      items: [],
+      packCount: 1,
+      ...getPackMetadata(dirPath, files),
+    });
+  }
+
   for (const dir of subdirs) {
     const childPath = path.join(dirPath, dir.name);
     const childRelative = relativePath ? `${relativePath}/${dir.name}` : dir.name;
