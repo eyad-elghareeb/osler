@@ -94,7 +94,7 @@
       // Which optional step-3 sections the user expanded. Defaults keep
       // Google / email / advanced settings hidden so non-technical owners
       // only see what they must fill in.
-      ui: { showAdvanced: false, showGoogle: false, showEmail: false },
+      ui: { showAdvanced: false, showGoogle: false, showEmail: false, showR2: false },
     };
 
     function slugifyName(s) {
@@ -250,13 +250,36 @@
       const navRow = el("div", { style: { display: "flex", justifyContent: "space-between", gap: "0.5rem" } });
       const recheckBtn = el("button", { class: "btn" }, svgIcon("M21 12a9 9 0 1 1-9-9c2.39 0 4.68.94 6.36 2.64L21 9", 14), t("instance.prereqs.recheck"));
       recheckBtn.addEventListener("click", () => renderStep1Prereqs());
+      const installAllBtn = el("button", { class: "btn" }, t("instance.prereqs.installAll"));
+      installAllBtn.addEventListener("click", async () => {
+        // One shot: Node.js → Git → Wrangler, in dependency order, then a
+        // fresh check. Login still needs the browser, so it is skipped here.
+        installAllBtn.disabled = true;
+        try {
+          for (const name of ["node", "git", "wrangler"]) {
+            const item = (state.prereqReport?.items || []).find((i) => i.name === name);
+            if (item && !item.satisfied) {
+              toast(t("instance.prereqs.installing", { name: item.label }), "info");
+              try {
+                const res = await invoke("install_prerequisite", { name });
+                toast(res.message || t("toast.saved"), "success");
+              } catch (e) {
+                toast(t("toast.error", { msg: String(e) }), "error");
+              }
+            }
+          }
+        } finally {
+          installAllBtn.disabled = false;
+          renderStep1Prereqs();
+        }
+      });
       const nextBtn = el("button", { class: "btn btn-primary" }, t("common.next"), svgIcon("M9 5l7 7-7 7", 14));
       nextBtn.addEventListener("click", () => {
         state.step = 2;
         renderStepBar();
         renderCurrentStep();
       });
-      navRow.append(recheckBtn, nextBtn);
+      navRow.append(recheckBtn, installAllBtn, nextBtn);
       card.appendChild(navRow);
 
       stepHost.appendChild(card);
@@ -316,9 +339,13 @@
           );
           const actions = row.lastChild;
           if (!item.satisfied && PREREQ_DOWNLOADS[item.name]) {
-            // Node.js / Git can't be auto-installed (may need admin rights),
-            // so send the user to the official free download instead.
-            const dlBtn = el("button", { class: "btn btn-sm btn-primary" }, t("instance.prereqs.download"));
+            // One-click winget install first (PATH refresh makes the
+            // re-check accurate without an app restart); the official
+            // download stays as a manual fallback.
+            const autoBtn = el("button", { class: "btn btn-sm btn-primary" }, t("instance.prereqs.autoInstall"));
+            autoBtn.addEventListener("click", () => runFix(item.name, autoBtn, t("instance.prereqs.autoInstall")));
+            actions.appendChild(autoBtn);
+            const dlBtn = el("button", { class: "btn btn-sm" }, t("instance.prereqs.download"));
             dlBtn.addEventListener("click", () => invoke("open_external", { url: PREREQ_DOWNLOADS[item.name] }));
             actions.appendChild(dlBtn);
           } else if (!item.satisfied && item.name === "cloudflare_auth") {
@@ -584,15 +611,67 @@
         );
         card.appendChild(r2Banner);
 
+        // ── R2 account setup guide (bucket creation fails without it) ──
+        const r2Btn = el("button", { class: "btn btn-sm", style: { marginBottom: "0.75rem" } }, (state.ui.showR2 ? "▾ " : "▸ ") + t("instance.r2.title"));
+        r2Btn.addEventListener("click", () => { state.ui.showR2 = !state.ui.showR2; renderStep3Cloud(); });
+        card.appendChild(r2Btn);
+        if (state.ui.showR2) {
+          const r2Card = el("div", {
+            style: {
+              background: "var(--surface-2)",
+              border: "1px solid var(--border)",
+              borderRadius: "var(--radius-sm)",
+              padding: "1rem",
+              marginBottom: "1.25rem",
+            },
+          });
+          r2Card.appendChild(
+            el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", lineHeight: 1.6, marginBottom: "0.75rem" } }, t("instance.r2.intro"))
+          );
+          const r2Steps = [1, 2, 3, 4].map((n) => el("li", { style: { marginBottom: "0.35rem" } }, t(`instance.r2.step${n}`)));
+          r2Card.appendChild(el("ol", { style: { margin: "0 0 0.75rem 1.25rem", padding: "0", fontSize: "0.75rem", color: "var(--text-muted)", lineHeight: 1.55 } }, r2Steps));
+          const r2Row = el("div", { style: { display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" } });
+          const r2DashBtn = el("button", { class: "btn btn-sm" }, t("instance.r2.openDash"));
+          r2DashBtn.addEventListener("click", () => invoke("open_external", { url: "https://dash.cloudflare.com/" }).catch((e) => toast(t("toast.error", { msg: String(e) }), "error")));
+          const r2VerifyBtn = el("button", { class: "btn btn-sm btn-primary" }, t("instance.r2.verify"));
+          const r2Out = el("span", { style: { fontSize: "0.75rem", color: "var(--text-muted)" } }, "");
+          r2VerifyBtn.addEventListener("click", async () => {
+            r2VerifyBtn.disabled = true;
+            r2Out.textContent = "…";
+            try {
+              const res = await invoke("check_r2_access");
+              r2Out.textContent = (res.ok ? "✓ " : "✗ ") + res.message;
+              r2Out.style.color = res.ok ? "var(--success)" : "var(--danger)";
+            } catch (e) {
+              r2Out.textContent = "✗ " + String(e).slice(0, 120);
+              r2Out.style.color = "var(--danger)";
+            } finally {
+              r2VerifyBtn.disabled = false;
+            }
+          });
+          r2Row.append(r2DashBtn, r2VerifyBtn, r2Out);
+          r2Card.appendChild(r2Row);
+          card.appendChild(r2Card);
+        }
+
         // ── Advanced (allowed origin + Turnstile): safe to skip ──
         const advBtn = el("button", { class: "btn btn-sm", style: { marginBottom: "0.75rem" } }, (state.ui.showAdvanced ? "▾ " : "▸ ") + t("instance.cloud.advanced"));
         advBtn.addEventListener("click", () => { state.ui.showAdvanced = !state.ui.showAdvanced; renderStep3Cloud(); });
         card.appendChild(advBtn);
         if (state.ui.showAdvanced) {
-          const advGrid = el("div", { class: "grid grid-2", style: { marginBottom: "1.25rem" } });
+          const advGrid = el("div", { class: "grid grid-2", style: { marginBottom: "0.75rem" } });
           advGrid.appendChild(field(t("instance.cloud.allowedOrigin"), state.cloud.allowedOrigin, (v) => state.cloud.allowedOrigin = v, "https://school.pages.dev"));
           advGrid.appendChild(field(t("instance.cloud.turnstileKey"), state.cloud.turnstileSiteKey, (v) => state.cloud.turnstileSiteKey = v, t("instance.cloud.optional")));
           card.appendChild(advGrid);
+          // Turnstile setup mini-guide: where the two keys come from.
+          const tsGuide = el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", lineHeight: 1.6, marginBottom: "1.25rem" } });
+          tsGuide.appendChild(el("div", {}, t("instance.ts.hint")));
+          const tsSteps = [1, 2, 3].map((n) => el("li", { style: { marginBottom: "0.25rem" } }, t(`instance.ts.step${n}`)));
+          tsGuide.appendChild(el("ol", { style: { margin: "0.4rem 0 0.6rem 1.25rem", padding: "0" } }, tsSteps));
+          const tsDashBtn = el("button", { class: "btn btn-sm" }, t("instance.ts.openDash"));
+          tsDashBtn.addEventListener("click", () => invoke("open_external", { url: "https://dash.cloudflare.com/" }).catch((e) => toast(t("toast.error", { msg: String(e) }), "error")));
+          tsGuide.appendChild(tsDashBtn);
+          card.appendChild(tsGuide);
         }
 
         // ── Google Sign-In (optional, collapsed) ──
@@ -800,6 +879,20 @@
         if (!state.result?.reused) addLog(`✓ Scaffolded ${res.files?.length || 0} files in ${state.targetDir}`, "#3fb950");
 
         if (state.cloud.enabled) {
+          // Dependencies first: the build step needs the instance's own
+          // node_modules, and a fresh scaffold has none. Abort here with a
+          // clear message instead of failing midway through the deploy.
+          addLog("📦 Installing instance dependencies (npm install)…", "#58a6ff");
+          try {
+            const inst = await invoke("install_project_dependencies", { targetDir: state.targetDir });
+            addLog(inst.skipped ? "✓ Dependencies already present, skipping install" : "✓ Instance dependencies installed", "#3fb950");
+          } catch (err) {
+            state.provisioning = "failed";
+            addLog(`✗ Dependency install failed: ${String(err)}`, "#f85149");
+            toast(t("toast.error", { msg: String(err) }), "error");
+            renderCurrentStep();
+            return;
+          }
           addLog("☁️ [2/3] Initializing Cloudflare D1, R2, Worker and Pages deploy…", "#58a6ff");
           const depRes = await invoke("deploy_cloudflare_full_stack", {
             targetDir: state.targetDir,
@@ -816,8 +909,16 @@
           pollDeployStatus(addLog, finishBtn);
         } else {
           addLog(`📦 ${t("instance.installingDeps")}`, "#58a6ff");
-          await invoke("install_project_dependencies", { targetDir: state.targetDir });
-          addLog(`✓ ${t("instance.depsInstalled")}`, "#3fb950");
+          try {
+            await invoke("install_project_dependencies", { targetDir: state.targetDir });
+            addLog(`✓ ${t("instance.depsInstalled")}`, "#3fb950");
+          } catch (err) {
+            state.provisioning = "failed";
+            addLog(`✗ Dependency install failed: ${String(err)}`, "#f85149");
+            toast(t("toast.error", { msg: String(err) }), "error");
+            renderCurrentStep();
+            return;
+          }
           state.provisioning = "succeeded";
           addLog("✓ [3/3] Local instance ready!", "#3fb950");
           if (finishBtn) finishBtn.disabled = false;

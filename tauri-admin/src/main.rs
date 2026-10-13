@@ -83,6 +83,7 @@ fn main() {
             // Prerequisites
             prereq::check_prerequisites,
             prereq::install_prerequisite,
+            prereq::check_r2_access,
             // Assisted post-deploy setup (secrets, first admin, health check)
             setup::setup_generate_secret,
             setup::setup_write_secrets,

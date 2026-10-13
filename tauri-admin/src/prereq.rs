@@ -19,6 +19,105 @@ use std::os::windows::process::CommandExt;
 #[cfg(target_os = "windows")]
 const NO_WINDOW: u32 = 0x08000000;
 
+/// Rebuild PATH from the registry (HKCU + HKLM) merged over the current
+/// process PATH. winget installs land in the registry immediately, but this
+/// process inherited its environment at launch — without this, a
+/// just-installed Node.js/Git is invisible until the whole app restarts,
+/// and every re-check keeps failing.
+#[cfg(target_os = "windows")]
+fn refreshed_path() -> Option<String> {
+    fn reg_path(args: &[&str]) -> Vec<String> {
+        let mut q = Command::new("reg");
+        q.args(args)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .creation_flags(NO_WINDOW);
+        let Ok(out) = q.output() else { return Vec::new() };
+        if !out.status.success() {
+            return Vec::new();
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        // Line shape: `    Path    REG_EXPAND_SZ    C:\...;...`
+        let Some(line) = text.lines().find(|l| l.trim_start().starts_with("Path")) else {
+            return Vec::new();
+        };
+        let marker = if line.contains("REG_EXPAND_SZ") { "REG_EXPAND_SZ" } else { "REG_SZ" };
+        let raw = line.split_once(marker).map(|(_, v)| v.trim()).unwrap_or("");
+        raw.split(';')
+            .map(|p| expand_env_vars(p.trim()))
+            .filter(|p| !p.is_empty())
+            .collect()
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut parts: Vec<String> = Vec::new();
+    let current: Vec<String> = std::env::var_os("PATH")
+        .map(|v| v.to_string_lossy().split(';').map(str::to_string).collect())
+        .unwrap_or_default();
+    for p in reg_path(&["query", r"HKCU\Environment", "/v", "Path"])
+        .into_iter()
+        .chain(reg_path(&[
+            "query",
+            r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment",
+            "/v",
+            "Path",
+        ]))
+        .chain(current)
+    {
+        if seen.insert(p.to_lowercase()) {
+            parts.push(p);
+        }
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts.join(";"))
+    }
+}
+
+/// Expand `%NAME%` tokens using the current process environment.
+#[cfg(target_os = "windows")]
+fn expand_env_vars(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '%' {
+            out.push(c);
+            continue;
+        }
+        let mut name = String::new();
+        let mut closed = false;
+        for nc in chars.by_ref() {
+            if nc == '%' {
+                closed = true;
+                break;
+            }
+            name.push(nc);
+        }
+        match std::env::var(&name) {
+            Ok(v) if closed => out.push_str(&v),
+            _ => {
+                out.push('%');
+                out.push_str(&name);
+                if closed {
+                    out.push('%');
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Point a child command at the refreshed PATH so post-install checks see
+/// newly installed tools without an app restart. No-op off Windows.
+fn apply_fresh_path(cmd: &mut Command) {
+    #[cfg(target_os = "windows")]
+    if let Some(path) = refreshed_path() {
+        cmd.env("PATH", path);
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = cmd;
+}
+
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct PrereqStatus {
@@ -49,6 +148,7 @@ fn run_cmd(program: &str, args: &[&str]) -> Option<String> {
     #[cfg(target_os = "windows")]
     cmd.creation_flags(NO_WINDOW);
 
+    apply_fresh_path(&mut cmd);
     let output = cmd.output().ok()?;
     let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -73,6 +173,7 @@ fn run_cmd_shell(args: &[&str]) -> Option<String> {
         cmd.stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .creation_flags(NO_WINDOW);
+        apply_fresh_path(&mut cmd);
         let output = cmd.output().ok()?;
         let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -87,6 +188,39 @@ fn run_cmd_shell(args: &[&str]) -> Option<String> {
     #[cfg(not(target_os = "windows"))]
     {
         run_cmd(args[0], &args[1..])
+    }
+}
+
+/// Like `run_cmd_shell` but preserves the exit status, which matters for
+/// commands whose success is signalled by EMPTY output (e.g. listing zero
+/// buckets) — collapsing that to None would read as a failure.
+fn run_cmd_shell_status(args: &[&str]) -> Option<(bool, String)> {
+    #[cfg(target_os = "windows")]
+    {
+        let mut cmd = Command::new("cmd");
+        cmd.arg("/C");
+        cmd.args(args);
+        cmd.stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .creation_flags(NO_WINDOW);
+        apply_fresh_path(&mut cmd);
+        let output = cmd.output().ok()?;
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let combined = if output.status.success() { stdout } else { stderr };
+        Some((output.status.success(), combined))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let mut cmd = Command::new(args[0]);
+        cmd.args(&args[1..])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        let output = cmd.output().ok()?;
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let combined = if output.status.success() { stdout } else { stderr };
+        Some((output.status.success(), combined))
     }
 }
 
@@ -265,8 +399,7 @@ fn install_prerequisite_sync(name: &str) -> Result<Value, String> {
                 None => Err("Failed to install Wrangler CLI via npm".into()),
             }
         }
-        "cloudflare_auth" => {
-            // Open browser-based OAuth login without blocking or showing a window
+        "cloudflare_auth" => {            // Open browser-based OAuth login without blocking or showing a window
             #[cfg(target_os = "windows")]
             {
                 let _ = Command::new("cmd")
@@ -286,5 +419,89 @@ fn install_prerequisite_sync(name: &str) -> Result<Value, String> {
             }))
         }
         _ => Err(format!("No automated installer for: {}", name)),
+    }
+}
+
+/// Verify the logged-in Cloudflare account can reach R2 (`r2 bucket list`).
+/// Surfaces account-side problems — R2 not enabled, a token without the R2
+/// scope, no login at all — as a readable message now instead of a cryptic
+/// bucket-create failure halfway through the deploy pipeline.
+#[tauri::command]
+pub async fn check_r2_access() -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        // Prefer the global binary; fall back to a project-local resolve.
+        // `npx` without --no-install can hang on a download prompt, so the
+        // fallback is only reached when a resolvable wrangler exists.
+        let (ok, out) = match run_cmd_shell_status(&["wrangler", "r2", "bucket", "list"]) {
+            Some(v) => v,
+            None => run_cmd_shell_status(&["npx", "--no-install", "wrangler", "r2", "bucket", "list"])
+                .unwrap_or((false, String::new())),
+        };
+        if ok {
+            return Ok(r2_verdict(true, ""));
+        }
+        Ok(r2_verdict(false, &out))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Classify an R2 reachability probe. Split out from the command so the
+/// rules are unit-testable: an enabled account with zero buckets returns
+/// EMPTY output on success, which must not be read as a failure.
+fn r2_verdict(ok: bool, out: &str) -> Value {
+    if ok {
+        return json!({ "ok": true,
+            "message": "R2 is reachable — bucket creation during deploy will work." });
+    }
+    let low = out.to_lowercase();
+    if low.contains("not authenticated")
+        || low.contains("you are not logged in")
+        || low.contains("authentication")
+        || low.contains("invalid api token")
+    {
+        return json!({ "ok": false, "needLogin": true,
+            "message": "Not logged into Cloudflare. Run the account login on step 1, then verify again." });
+    }
+    if out.trim().is_empty() {
+        return json!({ "ok": false, "needLogin": false,
+            "message": "Wrangler produced no output. Make sure Wrangler is installed (step 1), then verify again." });
+    }
+    json!({ "ok": false, "needLogin": false,
+        "message": "This Cloudflare account cannot reach R2 yet. Open the R2 setup guide below, enable R2 on the account, then verify again." })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn r2_probe_treats_empty_success_as_ready() {
+        // A freshly-enabled account lists zero buckets: exit 0, no output.
+        let v = r2_verdict(true, "");
+        assert_eq!(v["ok"], json!(true));
+        assert!(v.get("needLogin").is_none());
+    }
+
+    #[test]
+    fn r2_probe_detects_missing_login() {
+        let v = r2_verdict(false, "You are not authenticated to access Cloudflare. Please run `wrangler login`.");
+        assert_eq!(v["ok"], json!(false));
+        assert_eq!(v["needLogin"], json!(true));
+    }
+
+    #[test]
+    fn r2_probe_routes_entitlement_errors_to_the_guide() {
+        let v = r2_verdict(false, "Error: not entitled to use R2, please subscribe first");
+        assert_eq!(v["ok"], json!(false));
+        assert_eq!(v["needLogin"], json!(false));
+        assert!(v["message"].as_str().unwrap().contains("enable R2"));
+    }
+
+    #[test]
+    fn r2_probe_empty_failure_points_at_wrangler() {
+        let v = r2_verdict(false, "");
+        assert_eq!(v["ok"], json!(false));
+        assert!(v["message"].as_str().unwrap().contains("Wrangler is installed"));
     }
 }
