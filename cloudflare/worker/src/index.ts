@@ -2559,6 +2559,7 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
   // the shared ledger, so a free plan stops listing early (and reports what
   // it saw) instead of dying on the cap.
   let cursor: string | undefined = undefined;
+  let listingComplete = false;
   // A truncated listing must NEVER rewrite the tree from a partial scan:
   // folders past the cap are unseen, not deleted (merge mode below).
   let listingTruncated = false;
@@ -2566,9 +2567,13 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
     if (log.used >= log.cap - reserve) { listingTruncated = true; break; }
     log.used += 1;
     const listed: any = await env.CONTENT.list({ prefix, limit: 1000, cursor });
-    if (!listed || !listed.objects) return null;
+    if (!listed || !Array.isArray(listed.objects)) return null;
     objects.push(...listed.objects);
-    if (!listed.truncated) break;
+    if (!listed.truncated) { listingComplete = true; break; }
+    if (typeof listed.cursor !== "string" || !listed.cursor || listed.cursor === cursor) {
+      listingTruncated = true;
+      break;
+    }
     cursor = listed.cursor;
     // Deliberately NOT setting listingTruncated here. R2 reporting `truncated`
     // only means "there is a next page" — a scope of 1,001 keys is reported that
@@ -2578,6 +2583,7 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
     // forever and its old title survived every regeneration. It is now set only
     // when we actually STOPPED before the end (page cap, or ledger exhausted).
   }
+  if (!listingComplete) listingTruncated = true;
   const folders = new Map<string, { files: string[]; images: string[]; sizes: Record<string, number>; etags: Record<string, string> }>();
   for (const obj of objects) {
     const fullKey: string = obj.key;
@@ -2682,6 +2688,7 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
     }
     return persistManifestTree(env, category, oldNodes, log);
   }
+  if (listingTruncated) return null;
   // Synthesize branch nodes for pure grouping folders. `folders` only records
   // paths that directly contain data files, so an intermediate folder like
   // "medical-board-review" (subfolders only, no direct JSON) would otherwise
@@ -3269,6 +3276,7 @@ async function regenerateManifestForScope(
   const scopePrefix = `content-files/${category}/${clean}/`;
   const objects: any[] = [];
   let cursor: string | undefined = undefined;
+  let listingComplete = false;
   // A truncated listing must NEVER prune: folders past the cap are unseen,
   // not deleted. Track it so the merge below goes upsert-only and the scope
   // marker forces another pass.
@@ -3277,13 +3285,18 @@ async function regenerateManifestForScope(
     if (log.used >= log.cap - reserve) { listingTruncated = true; break; }
     log.used += 1;
     const listed: any = await env.CONTENT.list({ prefix: scopePrefix, limit: 1000, cursor });
-    if (!listed || !listed.objects) break;
+    if (!listed || !Array.isArray(listed.objects)) { listingTruncated = true; break; }
     objects.push(...listed.objects);
-    if (!listed.truncated) break;
+    if (!listed.truncated) { listingComplete = true; break; }
+    if (typeof listed.cursor !== "string" || !listed.cursor || listed.cursor === cursor) {
+      listingTruncated = true;
+      break;
+    }
     cursor = listed.cursor;
     // See the note in regenerateManifestForCategory: `truncated` means "another
     // page follows", not "we ran out". Only stopping early counts as truncated.
   }
+  if (!listingComplete) listingTruncated = true;
   // Folder map mirrors regenerateManifestForCategory, keyed by
   // category-relative folder path — plus per-file R2 size/etag so the node
   // builder can validate its persisted metadata cache without re-downloading.
@@ -3345,6 +3358,10 @@ async function regenerateManifestForScope(
     }
   };
   collectNodes(manifest.items);
+  // Preserve the old metadata cache before pruning. A scoped rebuild removes
+  // stale nodes from the output map, but unchanged packs still need their prior
+  // fileMeta so each pass can resume instead of re-reading the same first batch.
+  const previousNodes = new Map(flatNodes);
   // Drop every stale node at-or-under the scope, then insert the fresh scan.
   // Skipped when the listing truncated: unseen folders are not deleted
   // folders, and pruning them would permanently unlist live packs.
@@ -3364,7 +3381,7 @@ async function regenerateManifestForScope(
   const scopedNodes = new Map<string, any>();
   for (const fp of [...folders.keys()].sort()) {
     const info = folders.get(fp)!;
-    const built = await buildFolderNode(env, category, fp, info, { oldNode: flatNodes.get(fp), preloaded, metaBudget });
+    const built = await buildFolderNode(env, category, fp, info, { oldNode: previousNodes.get(fp), preloaded, metaBudget });
     scopedNodes.set(fp, built.node);
     if (built.stale) staleFolders.push(fp);
   }
