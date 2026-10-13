@@ -897,6 +897,17 @@ button.osler-stat-tile--compact:hover {
 .osler-prose p {
   margin: 0.65rem 0;
 }
+/* Paragraph spacing is for spacing BETWEEN paragraphs. A stem, an option or an
+   explanation is usually ONE paragraph inside a container that already has its
+   own padding, and the full-GFM parser wraps every block in `<p>` — so the
+   margin showed as empty space above the question, below it, and around every
+   answer. First and last paragraphs of a block drop it. */
+.osler-prose p:first-child {
+  margin-top: 0;
+}
+.osler-prose p:last-child {
+  margin-bottom: 0;
+}
 .osler-prose h1, .osler-prose h2, .osler-prose h3 {
   color: var(--foreground);
   font-family: var(--font-playfair), var(--font-newsreader), Georgia, serif;
