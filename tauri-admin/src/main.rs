@@ -97,6 +97,9 @@ fn main() {
             setup::setup_check_health,
             setup::deploy_email_worker,
             // Instance updater & patches
+            core_sync::plan_core_update,
+            core_sync::apply_core_update,
+            core_sync::instance_core_version,
             instance_updater::check_instance_update,
             instance_updater::apply_instance_patch,
             instance_updater::rollback_instance_patch,

@@ -74,63 +74,17 @@ fn resolve_source_root() -> Option<PathBuf> {
 }
 
 /// Check if a relative path is part of the core framework that gets updated.
+/// Delegates to the GitHub updater's policy so the local-source path and the
+/// pull-from-GitHub path can never disagree about what is updatable.
 fn is_core_update_path(rel: &str) -> bool {
-    let r = rel.replace('\\', "/");
-    let r = r.trim_start_matches('/');
-
-    // Paths that ARE updated:
-    if r.starts_with("src/")
-        || r.starts_with("scripts/")
-        || r.starts_with("cloudflare/worker/src/")
-        || r.starts_with("cloudflare/worker/migrations/")
-        || r.starts_with("cloudflare/email-worker/src/")
-        || matches!(
-            r,
-            "cloudflare/email-worker/package.json"
-                | "cloudflare/email-worker/package-lock.json"
-                | "cloudflare/email-worker/tsconfig.json"
-        )
-    {
-        return true;
-    }
-
-    matches!(
-        r,
-        "next.config.ts"
-            | "next.config.mjs"
-            | "next.config.js"
-            | "tailwind.config.ts"
-            | "tailwind.config.js"
-            | "postcss.config.mjs"
-            | "postcss.config.js"
-            | "tsconfig.json"
-            | "components.json"
-            | "cloudflare/worker/package.json"
-            | "cloudflare/worker/tsconfig.json"
-    )
+    crate::core_sync::is_core_path(rel)
 }
 
 /// Check if a path is strictly protected and never overwritten.
+/// Same delegation — and it is what keeps an owner's site settings, content,
+/// secrets and database ids safe during an update.
 fn is_protected_path(rel: &str) -> bool {
-    let r = rel.replace('\\', "/");
-    let r = r.trim_start_matches('/');
-
-    r.starts_with("public/osler-content")
-        || r.starts_with(".git")
-        || r.starts_with(".osler-backup")
-        || r.starts_with("tauri-admin")
-        || r.starts_with(".osler-admin")
-        || r.starts_with("target")
-        || r.starts_with("node_modules")
-        || r.starts_with(".next")
-        || r.starts_with("out")
-        || r.starts_with("dist")
-        || r == "public/osler.config.json"
-        || r == "cloudflare/worker/wrangler.toml"
-        || r == ".env"
-        || r == ".env.local"
-        || r.starts_with(".env.")
-        || r == "cloudflare/worker/.dev.vars"
+    crate::core_sync::is_protected_path(rel)
 }
 
 /// Check an instance for available code updates by comparing against source Osler.

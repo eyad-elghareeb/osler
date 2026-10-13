@@ -327,6 +327,13 @@ fn read_stored_token(project_root: Option<&Path>) -> Option<(StoredToken, String
     None
 }
 
+/// Token lookup for the core updater: the same stored credential the deploy
+/// flow uses, so pulling updates never asks for a second secret. `None` is
+/// normal and simply means "public repository only".
+pub fn read_token_for_sync() -> Option<String> {
+    read_stored_token(None).map(|(t, _)| t.token)
+}
+
 fn write_stored_token(project_root: Option<&Path>, t: &StoredToken) -> Result<(), String> {
     let body = serde_json::to_string_pretty(t).map_err(|e| e.to_string())?;
     // Prefer project-local; fall back to global.
