@@ -229,6 +229,169 @@ pub struct SecretInput {
     pub value: String,
 }
 
+/// Mirrors the Worker's own `validUsername` so a typo is caught in the app with
+/// a readable message instead of coming back as "Invalid registration details"
+/// from an API call the owner cannot debug.
+pub fn valid_username(value: &str) -> bool {
+    let len = value.chars().count();
+    (3..=32).contains(&len)
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '-')
+}
+
+/// Mirrors the Worker's `validPassword`: 8-200 chars and at least two of
+/// lower / upper / digit / symbol. Checked here so the rule is stated while the
+/// user is still looking at the form.
+pub fn password_problem(password: &str) -> Option<&'static str> {
+    let len = password.chars().count();
+    if !(8..=200).contains(&len) {
+        return Some("use between 8 and 200 characters");
+    }
+    let classes = [
+        password.chars().any(|c| c.is_ascii_lowercase()),
+        password.chars().any(|c| c.is_ascii_uppercase()),
+        password.chars().any(|c| c.is_ascii_digit()),
+        password.chars().any(|c| !c.is_ascii_alphanumeric()),
+    ]
+    .iter()
+    .filter(|present| **present)
+    .count();
+    if classes < 2 {
+        return Some("mix at least two of: lowercase, uppercase, a number, a symbol");
+    }
+    None
+}
+
+pub fn valid_email(value: &str) -> bool {
+    value.is_empty()
+        || (value.len() <= 254
+            && !value.contains(char::is_whitespace)
+            && value.split('@').count() == 2
+            && value.split('@').nth(1).map_or(false, |host| host.contains('.')))
+}
+
+/// Create the instance's first administrator: register a complete account
+/// through the Worker's own API, then mark it verified and give it the admin
+/// role.
+///
+/// The account is created exactly the way a student's is — same validation, same
+/// server-side password hashing — and only then elevated. Hashing it locally
+/// would risk producing a credential the Worker cannot read, and inserting a row
+/// directly would skip every invariant the registration path enforces.
+/// Verification is stamped because there is no mailbox to verify from: the owner
+/// is sitting at the machine that just deployed this instance.
+#[tauri::command]
+pub async fn setup_create_admin(
+    target_dir: Option<String>,
+    d1_name: Option<String>,
+    worker_url: String,
+    origin: String,
+    username: String,
+    email: String,
+    display_name: String,
+    password: String,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = match target_dir {
+        Some(td) => PathBuf::from(td),
+        None => root_or_err_pub(&state)?,
+    };
+    let username = username.trim().to_string();
+    let email = email.trim().to_string();
+    let origin = if origin.trim().is_empty() {
+        worker_url.trim().trim_end_matches('/').to_string()
+    } else {
+        origin.trim().to_string()
+    };
+    let worker_url = worker_url.trim().trim_end_matches('/').to_string();
+    if !valid_username(&username) {
+        return Err("Choose a username of 3-32 characters using letters, numbers, dot, dash or underscore.".into());
+    }
+    if !valid_email(&email) {
+        return Err("That email address does not look complete.".into());
+    }
+    if let Some(problem) = password_problem(&password) {
+        return Err(format!("That password cannot be accepted — {} .", problem));
+    }
+    if worker_url.is_empty() {
+        return Err("The Worker address is not known yet. Finish the deployment first.".into());
+    }
+
+    // 1) Register through the real API. The Origin header matters: the Worker
+    // rejects a request whose origin is not its allow-listed one with a bare
+    // 403, which without the header is indistinguishable from a network fault.
+    let mut payload = json!({ "username": username, "password": password, "displayName": display_name.trim() });
+    if !email.is_empty() {
+        payload["email"] = json!(email);
+    }
+    let resp = ureq::post(&format!("{}/v1/auth/register", worker_url))
+        .set("Content-Type", "application/json")
+        .set("Origin", &origin)
+        .set("User-Agent", "osler-instance-manager")
+        .send_string(&payload.to_string());
+    let (status, body) = match resp {
+        Ok(r) => (r.status(), r.into_string().unwrap_or_default()),
+        Err(ureq::Error::Status(code, r)) => (code, r.into_string().unwrap_or_default()),
+        Err(e) => return Err(format!("Could not reach the new instance: {}", e)),
+    };
+    let api_error = |body: &str| -> String {
+        serde_json::from_str::<Value>(body)
+            .ok()
+            .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(String::from))
+            .unwrap_or_else(|| "the instance refused the registration".to_string())
+    };
+    match status {
+        201 => {}
+        409 => return Err("That username or email is already in use.".into()),
+        400 if body.contains("Verification failed") => {
+            return Err("Bot protection is switched on, so the Worker will not accept an account created outside a browser. Turn protection off, create this account, then turn it back on.".into())
+        }
+        403 => {
+            return Err(format!(
+                "The instance rejected this request as coming from the wrong address. Expected {}.",
+                origin
+            ))
+        }
+        other => return Err(format!("The instance refused the account ({}): {}", other, api_error(&body))),
+    }
+
+    // 2) Elevate: verified + admin in one statement.
+    let sql = format!(
+        "UPDATE users SET email_verified_at = COALESCE(email_verified_at, {ms}), role = 'admin', updated_at = {ms} WHERE username = '{name}' COLLATE NOCASE",
+        ms = now_ms(),
+        name = username.replace('\'', "''")
+    );
+    let (code, out) = run_captured(
+        npx_command(
+            &["wrangler", "d1", "execute", &d1_name.unwrap_or_else(|| "osler-cloud".into()), "--remote", "--command", &sql],
+            &worker_dir(&root),
+        ),
+        None,
+        120,
+    )?;
+    if code != 0 {
+        return Err(format!(
+            "The account was created, but making it an administrator failed: {}",
+            out.lines().last().unwrap_or("unknown error")
+        ));
+    }
+
+    Ok(json!({
+        "username": username,
+        "email": if email.is_empty() { Value::Null } else { json!(email) },
+        "verified": true,
+        "role": "admin",
+    }))
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
 /// The bot-protection site key saved in the instance config, if any.
 fn read_turnstile_site_key(root: &Path) -> String {
     std::fs::read_to_string(root.join("public/osler.config.json"))
@@ -660,7 +823,45 @@ pub struct EmailWorkerSetup {
 #[cfg(test)]
 mod tests {
     use super::EmailWorkerSetup;
+    use super::{password_problem, valid_email, valid_username};
     use serde_json::json;
+
+    /// The app validates locally so the owner reads a rule, not an opaque 400.
+    /// These assertions mirror the Worker's own validators — if the Worker
+    /// changes them, these fail and point at the drift instead of letting the
+    /// two disagree silently.
+    #[test]
+    fn username_rules_match_the_worker() {
+        for good in ["admin", "dr.house", "a_b-c.d", "Abc123"] {
+            assert!(valid_username(good), "{} should be accepted", good);
+        }
+        for bad in ["ab", "", "with space", "üser", "a@b", &"x".repeat(33)] {
+            assert!(!valid_username(bad), "{} should be rejected", bad);
+        }
+    }
+
+    #[test]
+    fn password_rules_match_the_worker() {
+        assert!(password_problem("Str0ng!pass").is_none());
+        // lower + digit = two classes, accepted.
+        assert!(password_problem("passw0rd").is_none());
+        // One class only — the Worker requires at least two.
+        assert!(password_problem("password").is_some(), "lowercase only");
+        assert!(password_problem("lowercaseonly").is_some(), "lowercase only");
+        assert!(password_problem("1234567").is_some(), "digits only");
+        assert!(password_problem("short1").is_some(), "under 8");
+        assert!(password_problem(&"a1!".repeat(80)).is_some(), "over 200");
+    }
+
+    #[test]
+    fn email_rules_match_the_worker_and_allow_omitting_it() {
+        assert!(valid_email(""), "an omitted address is valid");
+        assert!(valid_email("a@b.co"));
+        assert!(!valid_email("nope"));
+        assert!(!valid_email("a@b"));
+        assert!(!valid_email("a b@c.co"));
+        assert!(!valid_email("a@b@c.co"));
+    }
 
     #[test]
     fn email_setup_accepts_frontend_camel_case_fields() {

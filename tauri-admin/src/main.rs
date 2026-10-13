@@ -91,6 +91,7 @@ fn main() {
             setup::setup_delete_secrets,
             setup::setup_set_turnstile,
             setup::setup_promote_admin,
+            setup::setup_create_admin,
             setup::setup_demote_admin,
             setup::setup_list_admins,
             setup::update_worker_origin,

@@ -1220,27 +1220,57 @@
           setupCard.append(tsSave, tsOut);
         }
 
-        // 3) First admin promotion
+        // 3) First administrator. The owner creates a COMPLETE account here — the
+        // same fields the sign-up page asks for — and the app registers it
+        // through the instance's own API, then stamps it verified and admin.
+        // Previously this was "register in the browser, then type the username
+        // here to promote", which split one job across two screens and left the
+        // owner hunting for a promote box after signing up.
         setupCard.appendChild(el("div", { style: { fontWeight: "600", fontSize: "0.8125rem", margin: "0.75rem 0 0.25rem" } }, "👤 " + t("instance.admin.title")));
         setupCard.appendChild(el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", lineHeight: 1.6, marginBottom: "0.5rem" } }, t("instance.admin.hint")));
-        const adminRow = el("div", { style: { display: "flex", gap: "0.5rem" } });
-        const adminInput = el("input", { type: "text", class: "input", value: state.adminUsername, placeholder: t("instance.admin.placeholder") });
-        adminInput.addEventListener("input", () => state.adminUsername = adminInput.value);
-        const adminBtn = el("button", { class: "btn btn-sm" }, t("instance.admin.promote"));
+        const adminGrid = el("div", { style: { display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: "0.5rem", marginBottom: "0.5rem" } });
+        const aUser = el("input", { type: "text", class: "input", value: state.adminUsername, placeholder: t("instance.admin.username"), autocomplete: "username" });
+        const aName = el("input", { type: "text", class: "input", placeholder: t("instance.admin.displayName"), autocomplete: "name" });
+        const aEmail = el("input", { type: "email", class: "input", placeholder: t("instance.admin.email"), autocomplete: "email" });
+        const aPass = el("input", { type: "password", class: "input", placeholder: t("instance.admin.password"), autocomplete: "new-password" });
+        aUser.addEventListener("input", () => state.adminUsername = aUser.value);
+        adminGrid.append(aUser, aName, aEmail, aPass);
+        setupCard.appendChild(adminGrid);
+        setupCard.appendChild(el("div", { style: { fontSize: "0.6875rem", color: "var(--text-muted)", lineHeight: 1.5, marginBottom: "0.5rem" } }, t("instance.admin.passwordRule")));
+        const adminRow = el("div", { style: { display: "flex", gap: "0.5rem", alignItems: "center" } });
+        const adminBtn = el("button", { class: "btn btn-sm btn-primary" }, t("instance.admin.create"));
+        const adminOut = el("span", { style: { fontSize: "0.75rem", color: "var(--text-muted)" } }, "");
         adminBtn.addEventListener("click", async () => {
-          if (!state.adminUsername.trim()) { toast(t("instance.admin.missing"), "error"); return; }
+          const username = aUser.value.trim();
+          const password = aPass.value;
+          if (!username || !password) { toast(t("instance.admin.missing"), "error"); return; }
+          adminBtn.disabled = true;
+          adminOut.textContent = "…";
           try {
-            await invoke("setup_promote_admin", {
+            const res = await invoke("setup_create_admin", {
               targetDir: state.targetDir,
               d1Name: state.cloud.d1Name || "osler-cloud",
-              username: state.adminUsername.trim(),
+              workerUrl: state.cloud.workerUrl,
+              origin: state.cloud.allowedOrigin || state.cloud.workerUrl,
+              username,
+              email: aEmail.value.trim(),
+              displayName: aName.value.trim(),
+              password,
             });
-            toast(t("instance.admin.done"), "success");
+            // Never leave the password sitting in the form after it is used.
+            aPass.value = "";
+            adminOut.textContent = "✓ " + t("instance.admin.done", { name: res.username });
+            adminOut.style.color = "var(--success)";
+            adminBtn.disabled = true;
+            toast(t("instance.admin.done", { name: res.username }), "success");
           } catch (e) {
+            adminOut.textContent = "✗ " + String(e).slice(0, 160);
+            adminOut.style.color = "var(--danger)";
             toast(t("toast.error", { msg: String(e) }), "error");
+            adminBtn.disabled = false;
           }
         });
-        adminRow.append(adminInput, adminBtn);
+        adminRow.append(adminBtn, adminOut);
         setupCard.appendChild(adminRow);
 
         card.appendChild(setupCard);
