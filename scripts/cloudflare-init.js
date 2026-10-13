@@ -171,8 +171,29 @@ function parseEnvFile(p) {
   return out;
 }
 
+/**
+ * Does a usable wrangler resolve from the worker directory?
+ *
+ * The worker package's devDependencies are dominated by the test harness
+ * (workerd + miniflare), about 400 MB, and `wrangler deploy` never touches any
+ * of them — npx resolves `node_modules/.bin` by walking UP the tree, so the
+ * root install (which every path already performs, and which itself depends on
+ * wrangler) is enough. Installing 400 MB up front, in series, to change a dozen
+ * source files was the single largest avoidable cost in a first run. So probe
+ * first and only install when nothing resolves — which keeps the safety net for
+ * a genuinely bare checkout.
+ */
+function workerWranglerAvailable() {
+  try {
+    const res = runFail("npx --no-install wrangler --version", { cwd: WORKER_DIR, quiet: true, allowFail: true });
+    return res.status === 0 && /wrangler/i.test(res.stdout || "");
+  } catch {
+    return false;
+  }
+}
+
 function ensureWorkerDeps() {
-  if (fs.existsSync(path.join(WORKER_DIR, "node_modules"))) return;
+  if (workerWranglerAvailable()) return;
   step("Installing worker dependencies");
   runFail("npm install", { cwd: WORKER_DIR });
 }
@@ -276,6 +297,11 @@ function patchVars(origin, workerUrl) {
   step("Patching wrangler.toml [vars]");
   let text = readFile(WRANGLER_TOML);
   let dirty = false;
+  // Read the CURRENT WORKER_URL before rewriting it. The caller redeploys so
+  // the OAuth callback URL is live, but that redeploy is only worth its
+  // 20-45s when the value actually MOVED — treating an unchanged assignment as
+  // a change made every rerun pay for a second full deploy for nothing.
+  const existingWorkerUrl = (/^WORKER_URL\s*=\s*"([^"]*)"/m.exec(text) || [])[1] || "";
   if (/^ALLOWED_ORIGIN\s*=\s*"[^"]*"/m.test(text)) {
     text = text.replace(/^ALLOWED_ORIGIN\s*=\s*"[^"]*"/m, `ALLOWED_ORIGIN = "${origin}"`);
     dirty = true;
@@ -297,6 +323,7 @@ function patchVars(origin, workerUrl) {
   }
   if (dirty) writeFile(WRANGLER_TOML, text);
   console.log(`  ✓ ALLOWED_ORIGIN = ${origin}\n  ✓ APP_ORIGIN = ${origin}${workerUrl ? `\n  ✓ WORKER_URL = ${workerUrl}` : ""}`);
+  return !!workerUrl && normalizeUrl(existingWorkerUrl) !== normalizeUrl(workerUrl);
 }
 
 // ── Migrations + deploy ────────────────────────────────────────────────
@@ -384,7 +411,7 @@ async function main() {
   let workerUrl = args.workerUrl;
   if (!args.skipWorker) {
     patchWorkerName(args.workerName);
-    patchVars(args.origin, args.workerUrl);
+    const workerUrlMoved = patchVars(args.origin, args.workerUrl);
     runMigrations(args.d1);
     const deployedUrl = deployWorker();
     if (args.workerUrl && normalizeUrl(args.workerUrl) !== normalizeUrl(deployedUrl)) {
@@ -393,10 +420,11 @@ async function main() {
       process.exit(1);
     }
     workerUrl = deployedUrl;
-    if (!args.workerUrl) {
+    if (!args.workerUrl && workerUrlMoved) {
       patchVars(args.origin, workerUrl);
-      // OAuth callbacks derive from WORKER_URL, so deploy the updated vars
-      // before writing secrets or presenting the Google setup step.
+      // OAuth callbacks derive from WORKER_URL, so publish the updated value
+      // before writing secrets or presenting the Google setup step. Only worth
+      // a second deploy when WORKER_URL actually changed.
       deployWorker();
     }
   }

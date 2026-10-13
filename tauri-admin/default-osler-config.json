@@ -18,8 +18,7 @@
     "video":     { "enabled": true,  "label": "Videos",         "singular": "Video",    "color": "oklch(0.68 0.18 195)", "icon": "video" }
   },
   "themes": {
-    "default": "dark",
-    "custom": []
+    "default": "dark"
   },
   "defaults": {
     "view": "dashboard",

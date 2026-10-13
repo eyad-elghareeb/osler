@@ -340,6 +340,34 @@ fn generate_instance_sync(opts: InstanceOptions, template_root: Option<PathBuf>)
             serde_json::to_string_pretty(&package).map_err(|e| e.to_string())? + "\n",
         )
         .map_err(|e| e.to_string())?;
+
+        // The Worker package's migration scripts name the database LITERALLY
+        // (`osler-cloud`). The generator renames the database in
+        // wrangler.toml but left these scripts pointing at the upstream name,
+        // so `npm run deploy:worker` applied migrations to a database that does
+        // not exist here — or, worse, to a different instance's database in
+        // the same account — and then `&&` swallowed the worker deploy.
+        let worker_pkg_path = target.join("cloudflare/worker/package.json");
+        if let Ok(worker_raw) = fs::read_to_string(&worker_pkg_path) {
+            if let Ok(mut worker_pkg) = serde_json::from_str::<Value>(&worker_raw) {
+                let d1 = &cloud.d1_name;
+                if let Some(scripts) = worker_pkg.get_mut("scripts").and_then(Value::as_object_mut) {
+                    for key in ["db:migrate", "db:migrate:local"] {
+                        if let Some(cmd) = scripts.get(key).and_then(Value::as_str).map(str::to_string) {
+                            scripts.insert(
+                                key.into(),
+                                json!(cmd.replace("wrangler d1 migrations apply osler-cloud",
+                                                 &format!("wrangler d1 migrations apply {}", d1))),
+                            );
+                        }
+                    }
+                }
+                let _ = fs::write(
+                    &worker_pkg_path,
+                    serde_json::to_string_pretty(&worker_pkg).map_err(|e| e.to_string())? + "\n",
+                );
+            }
+        }
     }
 
     // ── 2. Content structure ──────────────────────────────────────────

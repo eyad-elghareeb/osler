@@ -229,6 +229,17 @@ pub struct SecretInput {
     pub value: String,
 }
 
+/// The bot-protection site key saved in the instance config, if any.
+fn read_turnstile_site_key(root: &Path) -> String {
+    std::fs::read_to_string(root.join("public/osler.config.json"))
+        .ok()
+        .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+        .and_then(|v| v.pointer("/cloud/turnstileSiteKey").and_then(|k| k.as_str()).map(String::from))
+        .unwrap_or_default()
+        .trim()
+        .to_string()
+}
+
 /// Turn a boolean Worker variable on/off in wrangler.toml without disturbing
 /// anything else in the file, then deploy so the change takes effect.
 ///
@@ -290,6 +301,18 @@ pub async fn setup_set_turnstile(
                 .map(|s| s.trim().to_string())
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| "Enter the secret key from Cloudflare to turn protection on.".to_string())?;
+            // The Worker verifies the challenge FAIL-CLOSED, and the client only
+            // shows the widget when the config carries a site key. Enabling the
+            // Worker flag without one therefore locks every user out of an
+            // instance that has no way to present a challenge — refuse rather
+            // than let that happen behind a "done" message.
+            let site_key = read_turnstile_site_key(&root);
+            if site_key.is_empty() {
+                return Err(
+                    "This instance has no bot-protection site key saved, so turning the check on would lock everyone out. Add the site key on the generator's Cloudflare step first, then try again."
+                        .into(),
+                );
+            }
             let (code, out) = run_captured(
                 npx_command(
                     &["wrangler", "secret", "put", "TURNSTILE_SECRET_KEY"],
