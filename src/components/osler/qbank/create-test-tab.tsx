@@ -3,7 +3,7 @@
 import * as React from "react";
 import { ChevronRight, Minus, Flag, X, Clock, RotateCcw, Plus, ListChecks, Timer as TimerIcon, Sparkles, FileText, Folder, Layers, ArrowLeft, ArrowUpDown, Tag } from "lucide-react";
 import { ENGINE_META } from "@/lib/osler/content";
-import { buildQuestionPool, filterPoolByTags, filterPoolByProgress, filterPoolByChapters, filterPoolByQuestionType, filterPoolByDifficulty, getChapters, pickQuestions, poolFamilyForEngine, sharedPoolFamily, canPoolTogether, type ChapterSummary, type PoolQuestion, type OnlyMode, type OrderMode } from "@/lib/osler/qbank-pool";
+import { buildQuestionPool, filterPoolByTags, filterPoolByProgress, filterPoolByChapters, filterPoolByQuestionType, filterPoolByDifficulty, getChapters, isProgressFilterActive, pickQuestions, poolFamilyForEngine, sharedPoolFamily, canPoolTogether, toggleProgressFilter, type ChapterSummary, type PoolQuestion, type OnlyMode, type OrderMode } from "@/lib/osler/qbank-pool";
 import type { AnyContent, EngineType, ContentTreeNode } from "@/lib/osler/types";
 import { sessions, type WrittenDraft } from "@/lib/osler/storage";
 import { cn } from "@/lib/utils";
@@ -125,7 +125,7 @@ export function CreateTestTab({
   const [selectedSourceUids, setSelectedSourceUids] = React.useState<string[]>([]);
   // Tag filter operates on question-level tags (P2-3).
   const [selectedTags, setSelectedTags] = React.useState<string[]>([]);
-  // Progress-mode filter (P4-2): "all" | "wrong" | "flagged".
+  // Progress filters are combined as a union; "all" clears the selection.
   // Default to "all" so finished packs can always start a new cycle — a
   // "new only" default filters to zero matches after the first full pass and
   // leaves the Start button disabled with no obvious way back.
@@ -292,9 +292,8 @@ export function CreateTestTab({
     if (next.length !== selectedTags.length) setSelectedTags(next);
   }, [availableTags, selectedTags]);
 
-  // Final pool after all filters are applied. poolBeforeProgress keeps the
-  // pool without the progress filter so an empty progress result can fall
-  // back to a full redo (new cycle) instead of dead-ending the builder.
+  // Keep the pre-progress pool to distinguish an empty progress selection
+  // from other filters that have no matching questions.
   const poolBeforeProgress = React.useMemo(() => {
     let pool = filterPoolByTags(mergedPool, selectedTags);
     if (selectedChapterIds.length > 0) pool = filterPoolByChapters(pool, selectedChapterIds);
@@ -362,17 +361,11 @@ export function CreateTestTab({
       return;
     }
     if (mergedPool.length === 0) return;
-    // An empty progress filter never blocks a redo: fall back to the pool
-    // without the progress filter (new cycle) so finished content can always
-    // start again. Other filters (tags/chapters/type/difficulty) still block
-    // when they match nothing — those mean "no such questions exist".
-    let workingPool = filteredPool;
-    let effectiveMode = onlyMode;
-    if (workingPool.length === 0 && poolBeforeProgress.length > 0) {
-      workingPool = poolBeforeProgress;
-      effectiveMode = "all";
+    if (filteredPool.length === 0) {
       toast({ title: t("qbank.create.filterEmptyTitle"), description: t("qbank.create.filterEmptyDesc") });
+      return;
     }
+    const workingPool = filteredPool;
     const effectiveCount = Math.max(1, Math.min(parseInt(countInput) || workingPool.length, workingPool.length));
     const finalPool = pickQuestions(workingPool, effectiveCount, order);
     if (finalPool.length === 0) return;
@@ -396,7 +389,7 @@ export function CreateTestTab({
         ? Math.max(1, Math.min(720, parseInt(timerMinutes, 10) || effectiveCount))
         : undefined,
       tagsFilter: selectedTags,
-      onlyMode: effectiveMode,
+      onlyMode,
     });
   };
 
@@ -653,6 +646,7 @@ export function CreateTestTab({
           <SectionHeading number={4} icon={Flag} description={t("qbank.tracker.wrongAndFlagged")}>
             {t("qbank.create.onlyMode")}
           </SectionHeading>
+          <p className="mt-2 text-xs text-muted-foreground">{t("qbank.create.onlyModeHint")}</p>
           <div className="mt-4 flex flex-wrap gap-2">
             {([
               { id: "all" as const, label: t("qbank.create.onlyAll"), icon: Layers },
@@ -662,9 +656,9 @@ export function CreateTestTab({
             ]).map((opt) => (
               <Pill
                 key={opt.id}
-                active={onlyMode === opt.id}
+                active={opt.id === "all" ? onlyMode === "all" : isProgressFilterActive(onlyMode, opt.id)}
                 icon={opt.icon}
-                onClick={() => { haptic("selection"); setOnlyMode(opt.id); }}
+                onClick={() => { haptic("selection"); setOnlyMode(opt.id === "all" ? "all" : toggleProgressFilter(onlyMode, opt.id)); }}
               >
                 {opt.label}
               </Pill>
@@ -901,7 +895,7 @@ export function CreateTestTab({
               <SummaryRow label={t("qbank.home.testMode")} value={testMode === "timed" ? t("qbank.home.timed") : t("qbank.home.tutor")} />
               <SummaryRow
                 label={t("qbank.home.questionsLabel")}
-                value={totalAvailable > 0 || progressEmptied ? String(progressEmptied ? Math.max(1, Math.min(parseInt(countInput) || poolBeforeProgress.length, poolBeforeProgress.length)) : desiredCount) : "—"}
+                value={totalAvailable > 0 ? String(desiredCount) : "—"}
               />
               {testMode === "timed" && (
                 <SummaryRow
@@ -915,7 +909,7 @@ export function CreateTestTab({
               />
               <SummaryRow
                 label={t("qbank.home.totalAvailable")}
-                value={String(progressEmptied ? poolBeforeProgress.length : totalAvailable)}
+                value={String(totalAvailable)}
               />
               <SummaryRow
                 label={t("qbank.home.tags")}
@@ -923,14 +917,18 @@ export function CreateTestTab({
               />
               <SummaryRow
                 label={t("qbank.create.onlyMode")}
-                value={onlyMode === "all" ? t("qbank.create.onlyAll") : onlyMode === "new" ? t("qbank.create.onlyNew") : onlyMode === "wrong" ? t("qbank.create.onlyWrong") : t("qbank.create.onlyFlagged")}
+                value={onlyMode === "all" ? t("qbank.create.onlyAll") : [
+                  isProgressFilterActive(onlyMode, "new") && t("qbank.create.onlyNew"),
+                  isProgressFilterActive(onlyMode, "wrong") && t("qbank.create.onlyWrong"),
+                  isProgressFilterActive(onlyMode, "flagged") && t("qbank.create.onlyFlagged"),
+                ].filter(Boolean).join(" · ")}
               />
             </div>
 
             <div className="mt-5 pt-4 border-t border-border">
               <Button
                 onClick={handleCreateTest}
-                disabled={selectedEntries.length === 0 || (totalAvailable === 0 && poolBeforeProgress.length === 0)}
+                disabled={selectedEntries.length === 0 || totalAvailable === 0}
                 className="w-full h-11 text-sm font-semibold rounded-xl"
               >
                 <Plus className="size-4 me-2" />
@@ -938,7 +936,7 @@ export function CreateTestTab({
               </Button>
               <p className="text-[11px] text-muted-foreground text-center mt-2">
                 {selectedEntries.length > 0
-                  ? t("qbank.create.availableAfterFilter", { n: progressEmptied ? poolBeforeProgress.length : totalAvailable })
+                  ? t("qbank.create.availableAfterFilter", { n: totalAvailable })
                   : t("qbank.home.noItems")}
               </p>
             </div>

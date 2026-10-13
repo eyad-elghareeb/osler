@@ -1113,8 +1113,8 @@ export interface SavedSession {
   sources?: string[];
   /** Tag filters that were active when the session was built. */
   tagsFilter?: string[];
-  /** Progress-mode filter that was active when the session was built. */
-  onlyMode?: "all" | "wrong" | "flagged" | "new";
+  /** Progress filters that were active when the session was built. */
+  onlyMode?: "all" | "wrong" | "flagged" | "new" | "new+wrong" | "new+flagged" | "wrong+flagged" | "new+wrong+flagged";
   /** Session-bound highlights captured per question index. */
   highlights?: Record<number, HighlightItem[]>;
 }

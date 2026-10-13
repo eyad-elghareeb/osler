@@ -718,18 +718,18 @@ export function QBankStudio({
       if (options.difficulty && options.difficulty !== "all") {
         questions = filterPoolByDifficulty(questions as PoolQuestion[], options.difficulty) as typeof questions;
       }
-      // Apply progress filter (new/wrong/flagged/all) before picking questions.
+      // Apply selected progress categories as a union before picking.
       // Pass the pack uid as fallbackUid so single-pack paths (where
       // sourceUid may not be stamped on every question) still resolve
-      // progress records correctly. An empty result NEVER aborts the launch:
-      // the pack is reopened with the full pre-filter pool (new cycle) so
-      // finished content can always be redone — the filter just informs.
+      // progress records correctly. Empty results remain empty so filtered
+      // sessions never silently repeat questions outside the selection.
       if (options.onlyMode && options.onlyMode !== "all") {
         const filtered = filterPoolByProgress(questions as PoolQuestion[], options.onlyMode, item.uid);
-        if (filtered.length > 0) questions = filtered as typeof questions;
-        else {
+        if (filtered.length === 0) {
           toast({ title: t("qbank.create.filterEmptyTitle"), description: t("qbank.create.filterEmptyDesc") });
+          return;
         }
+        questions = filtered as typeof questions;
       }
       if (options.maxQuestions && options.maxQuestions > 0 && options.maxQuestions < questions.length) {
         questions = pickQuestions(questions, options.maxQuestions, options.order ?? "sequential");
@@ -798,7 +798,20 @@ export function QBankStudio({
         strikethroughs: {},
         autoBlocks: options.autoBlocks
           ? (() => {
-              const chs = getChapters(content);
+              let blockPool = poolContentToQuestions(content, item.uid, item.title, item);
+              if (options.questionType && options.questionType !== "all") {
+                blockPool = filterPoolByQuestionType(blockPool, options.questionType);
+              }
+              if (options.difficulty && options.difficulty !== "all") {
+                blockPool = filterPoolByDifficulty(blockPool, options.difficulty);
+              }
+              if (options.onlyMode && options.onlyMode !== "all") {
+                blockPool = filterPoolByProgress(blockPool, options.onlyMode, item.uid);
+              }
+              const allChapters = getChapters(content);
+              const chs = options.onlyMode && options.onlyMode !== "all"
+                ? allChapters.filter((chapter) => filterPoolByChapters(blockPool, [chapter.id]).length > 0)
+                : allChapters;
               const chapterIds = chs.map((c) => c.id);
               const startedIdx = options.chapters && options.chapters.length > 0
                 ? Math.max(0, chapterIds.indexOf(options.chapters[0]))

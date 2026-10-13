@@ -35,7 +35,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
-import { countQuestions, getChapters, contentToQuestions, filterPoolByProgress, type PoolQuestion } from "@/lib/osler/qbank-pool";
+import { getChapters, contentToQuestions, filterPoolByChapters, filterPoolByProgress, isProgressFilterActive, toggleProgressFilter, type PoolQuestion, type ProgressFilter } from "@/lib/osler/qbank-pool";
 import type { OnlyMode } from "@/lib/osler/qbank-pool";
 import type { AnyContent, BankContent, ContentTreeNode } from "@/lib/osler/types";
 import type {
@@ -78,7 +78,7 @@ function StatPill({ label, value }: { label: string; value: string | number }) {
   );
 }
 
-const ONLY_MODE_OPTIONS: Array<{ id: OnlyMode; icon: LucideIcon; labelKey: string }> = [
+const ONLY_MODE_OPTIONS: Array<{ id: "all" | ProgressFilter; icon: LucideIcon; labelKey: string }> = [
   { id: "all", icon: Layers, labelKey: "qbank.create.onlyAll" },
   { id: "new", icon: Sparkles, labelKey: "qbank.create.onlyNew" },
   { id: "wrong", icon: RotateCcw, labelKey: "qbank.create.onlyWrong" },
@@ -171,16 +171,20 @@ export function SessionStartDialog({
   // here (not at Start time) so the explainer can name where Start begins.
   const autoStartChapter = React.useMemo(() => {
     if (chapters.length === 0) return undefined;
+    const eligibleQuestions = filterPoolByProgress(rawQuestions as PoolQuestion[], onlyMode, item.uid);
     const unfinished = chapters.find((ch) => (chapterAttempted.get(ch.id) ?? 0) < ch.count);
-    const start = unfinished ?? chapters[0];
+    const start = onlyMode === "all"
+      ? unfinished ?? chapters[0]
+      : chapters.find((ch) => filterPoolByChapters(eligibleQuestions as PoolQuestion[], [ch.id]).length > 0);
+    if (!start) return undefined;
     return {
       chapter: start,
-      replayFromStart: !unfinished,
+      replayFromStart: onlyMode === "all" && !unfinished,
       index: Math.max(0, chapters.findIndex((ch) => ch.id === start.id)),
     };
-  }, [chapters, chapterAttempted]);
+  }, [chapters, chapterAttempted, rawQuestions, onlyMode, item.uid]);
 
-  const totalQuestions = chapters.length > 0 ? activeQuestions.length : countQuestions(content);
+  const totalQuestions = activeQuestions.length;
   const passageCount = content.type === "bank" || content.type === "mixed" ? (content as BankContent).passages?.length ?? 0 : 0;
   // Memoised: the dialog holds countInput and timerMinutes state, so every
   // keystroke in the session-size field re-rendered it, and this read walks the
@@ -599,14 +603,15 @@ export function SessionStartDialog({
                   {ONLY_MODE_OPTIONS.map((opt) => (
                     <Pill
                       key={opt.id}
-                      active={onlyMode === opt.id}
+                      active={opt.id === "all" ? onlyMode === "all" : isProgressFilterActive(onlyMode, opt.id)}
                       icon={opt.icon}
-                      onClick={() => { haptic("selection"); onOnlyModeChange(opt.id); }}
+                      onClick={() => { haptic("selection"); onOnlyModeChange(opt.id === "all" ? "all" : toggleProgressFilter(onlyMode, opt.id)); }}
                     >
                       {t(opt.labelKey as Parameters<typeof t>[0])}
                     </Pill>
                   ))}
                 </div>
+                <p className="mt-2 text-xs text-muted-foreground">{t("qbank.create.onlyModeHint")}</p>
                 {onlyMode !== "all" && totalQuestions === 0 && (
                   <p className="mt-2 text-xs text-warning">{t("qbank.launch.filterEmpty")}</p>
                 )}

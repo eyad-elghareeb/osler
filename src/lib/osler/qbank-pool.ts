@@ -128,8 +128,35 @@ export interface ChapterSummary {
   count: number;
 }
 
-export type OnlyMode = "all" | "wrong" | "flagged" | "new";
+export type ProgressFilter = "new" | "wrong" | "flagged";
+export type OnlyMode =
+  | "all"
+  | ProgressFilter
+  | "new+wrong"
+  | "new+flagged"
+  | "wrong+flagged"
+  | "new+wrong+flagged";
 export type OrderMode = "sequential" | "random";
+
+const PROGRESS_FILTER_ORDER: ProgressFilter[] = ["new", "wrong", "flagged"];
+
+export function progressFiltersForMode(mode: OnlyMode): ProgressFilter[] {
+  return mode === "all" ? [] : mode.split("+").filter(
+    (filter): filter is ProgressFilter => PROGRESS_FILTER_ORDER.includes(filter as ProgressFilter),
+  );
+}
+
+export function isProgressFilterActive(mode: OnlyMode, filter: ProgressFilter): boolean {
+  return progressFiltersForMode(mode).includes(filter);
+}
+
+export function toggleProgressFilter(mode: OnlyMode, filter: ProgressFilter): OnlyMode {
+  const filters = new Set(progressFiltersForMode(mode));
+  if (filters.has(filter)) filters.delete(filter);
+  else filters.add(filter);
+  const next = PROGRESS_FILTER_ORDER.filter((item) => filters.has(item)).join("+");
+  return next ? next as OnlyMode : "all";
+}
 
 /* ── Counting ───────────────────────────────────────────────────────── */
 
@@ -648,8 +675,10 @@ export function filterPoolByDifficulty(
  * Filter a pool based on stored progress for each question.
  *
  *   - "all"      → return pool unchanged
- *   - "wrong"    → only questions whose most recent record is incorrect
- *   - "flagged"  → only questions whose most recent record has flagged=true
+ *   - selected categories → include questions matching any selected category
+ *   - "new"      → unanswered questions, including flagged records with zero attempts
+ *   - "wrong"    → attempted questions whose latest answer is incorrect
+ *   - "flagged"  → questions whose latest record has flagged=true
  */
 export function filterPoolByProgress(
   pool: PoolQuestion[],
@@ -657,17 +686,18 @@ export function filterPoolByProgress(
   /** Optional fallback uid when sourceUid is missing (single-pack path). */
   fallbackUid?: string,
 ): PoolQuestion[] {
-  if (mode === "all") return pool;
+  const filters = progressFiltersForMode(mode);
+  if (filters.length === 0) return pool;
   return pool.filter((q) => {
     const uid = q.sourceUid || fallbackUid;
     if (!uid) return false;
     const rec = storage.getRecord(uid, q.id);
-    if (mode === "new") return !rec;
-    if (!rec) return false;
-    if (rec.dismissed) return false;
-    if (mode === "wrong") return !rec.correct;
-    if (mode === "flagged") return rec.flagged;
-    return false;
+    if (filters.includes("new") && (!rec || (!(rec.attempts ?? 0) && !rec.dismissed))) return true;
+    if (!rec || rec.dismissed) return false;
+    return (
+      (filters.includes("wrong") && (rec.attempts ?? 0) > 0 && !rec.correct) ||
+      (filters.includes("flagged") && rec.flagged)
+    );
   });
 }
 
