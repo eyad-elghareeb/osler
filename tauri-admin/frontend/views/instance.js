@@ -855,7 +855,7 @@
         term.scrollTop = term.scrollHeight;
       }
 
-      addLog("🚀 [1/3] Scaffolding instance files and configurations…", "#58a6ff");
+      addLog("🚀 [1/4] Scaffolding instance files and configurations…", "#58a6ff");
       try {
         const genOpts = {
           targetDir: state.targetDir,
@@ -882,7 +882,7 @@
           // Dependencies first: the build step needs the instance's own
           // node_modules, and a fresh scaffold has none. Abort here with a
           // clear message instead of failing midway through the deploy.
-          addLog("📦 Installing instance dependencies (npm install)…", "#58a6ff");
+          addLog("📦 [2/4] Installing instance dependencies (npm install)…", "#58a6ff");
           try {
             const inst = await invoke("install_project_dependencies", { targetDir: state.targetDir });
             addLog(inst.skipped ? "✓ Dependencies already present, skipping install" : "✓ Instance dependencies installed", "#3fb950");
@@ -893,7 +893,7 @@
             renderCurrentStep();
             return;
           }
-          addLog("☁️ [2/3] Initializing Cloudflare D1, R2, Worker and Pages deploy…", "#58a6ff");
+          addLog("☁️ [3/4] Initializing Cloudflare D1, R2, Worker and Pages deploy…", "#58a6ff");
           const depRes = await invoke("deploy_cloudflare_full_stack", {
             targetDir: state.targetDir,
             origin: state.cloud.allowedOrigin || "http://localhost:3000",
@@ -908,7 +908,7 @@
           // Poll deploy logs
           pollDeployStatus(addLog, finishBtn);
         } else {
-          addLog(`📦 ${t("instance.installingDeps")}`, "#58a6ff");
+          addLog(`📦 [2/3] ${t("instance.installingDeps")}`, "#58a6ff");
           try {
             await invoke("install_project_dependencies", { targetDir: state.targetDir });
             addLog(`✓ ${t("instance.depsInstalled")}`, "#3fb950");
@@ -965,7 +965,7 @@
                 return;
               }
               state.provisioning = "succeeded";
-              addLog("🎉 Cloudflare Full Stack Deployment Complete!", "#3fb950");
+              addLog("🎉 [4/4] Cloudflare Full Stack Deployment Complete!", "#3fb950");
               toast(t("instance.deployComplete"), "success");
               // Post-deploy setup: the Worker is live, so optional secrets
               // collected in step 3 (Google OAuth) can be written now.
