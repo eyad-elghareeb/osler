@@ -36,6 +36,12 @@ function useDrag(initialPos?: { x: number; y: number }) {
   const dragRef = React.useRef({ startX: 0, startY: 0, posX: 0, posY: 0, id: -1 });
 
   const onPointerDown = (e: React.PointerEvent) => {
+    // The header is the drag handle, but it also holds the History and Close
+    // buttons. Capturing the pointer here retargets the compatibility mouse
+    // events — including `click` — to the capture target, so pressing either
+    // button did nothing and the calculator could not be closed. A press that
+    // lands on a control is not a drag.
+    if ((e.target as HTMLElement).closest("button")) return;
     const target = e.currentTarget as HTMLElement;
     const rect = target.getBoundingClientRect();
     dragRef.current = {
