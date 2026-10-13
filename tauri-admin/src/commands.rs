@@ -444,6 +444,7 @@ pub async fn install_project_dependencies(
             command
         };
         cmd.current_dir(&root);
+        crate::prereq::apply_fresh_path(&mut cmd);
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;

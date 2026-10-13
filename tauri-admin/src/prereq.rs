@@ -109,7 +109,12 @@ fn expand_env_vars(s: &str) -> String {
 
 /// Point a child command at the refreshed PATH so post-install checks see
 /// newly installed tools without an app restart. No-op off Windows.
-fn apply_fresh_path(cmd: &mut Command) {
+///
+/// Public because EVERY child process in this app is a build/deploy tool
+/// (node, npm, npx, wrangler): a winget-installed Node that is invisible to
+/// the prereq check is equally invisible to the deploy, which is how a
+/// same-session install used to fail at `npm run build`.
+pub fn apply_fresh_path(cmd: &mut Command) {
     #[cfg(target_os = "windows")]
     if let Some(path) = refreshed_path() {
         cmd.env("PATH", path);
@@ -474,6 +479,8 @@ fn r2_verdict(ok: bool, out: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(target_os = "windows")]
+    use std::path::Path;
 
     #[test]
     fn r2_probe_treats_empty_success_as_ready() {
@@ -503,5 +510,30 @@ mod tests {
         let v = r2_verdict(false, "");
         assert_eq!(v["ok"], json!(false));
         assert!(v["message"].as_str().unwrap().contains("Wrangler is installed"));
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn registry_path_is_parsed_into_usable_entries() {
+        // The whole first-run fix rests on this parse: if `reg query` output
+        // shape ever changes, installs silently stop being visible again.
+        let path = refreshed_path().expect("a PATH must be recoverable from the registry");
+        assert!(path.contains(';'), "entries must stay separator-delimited");
+        assert!(
+            path.to_lowercase().contains("windows"),
+            "system32 must survive the parse, got: {}",
+            &path.chars().take(200).collect::<String>()
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn env_var_tokens_expand_against_the_process() {
+        let expanded = expand_env_vars("%TEMP%");
+        assert!(!expanded.contains('%'), "unexpanded token left: {}", expanded);
+        assert!(Path::new(&expanded).is_dir(), "TEMP did not resolve to a dir: {}", expanded);
+        // An unknown token must be preserved verbatim, not swallowed.
+        assert_eq!(expand_env_vars("%OSLER_NOPE%"), "%OSLER_NOPE%");
+        assert_eq!(expand_env_vars("plain"), "plain");
     }
 }

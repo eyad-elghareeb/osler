@@ -51,6 +51,9 @@ fn platform_command(program: &str, args: &[&str], cwd: &Path) -> Command {
         c
     };
     cmd.current_dir(cwd);
+    // A tool installed earlier in this session (winget Node/Git, npm
+    // Wrangler) must be reachable here, not only in the prereq check.
+    crate::prereq::apply_fresh_path(&mut cmd);
     cmd
 }
 
@@ -67,6 +70,7 @@ fn run_captured(
     stdin_data: Option<&str>,
     secs: u64,
 ) -> Result<(i32, String), String> {
+    crate::prereq::apply_fresh_path(&mut cmd);
     cmd.stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .stdin(if stdin_data.is_some() {

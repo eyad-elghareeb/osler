@@ -578,6 +578,7 @@ fn git_push_quiet(root: &Path, secs: u64) -> Result<(), String> {
 /// complete within the limit, preventing orphaned processes that would otherwise
 /// accumulate when `git push` hangs on credential prompts.
 pub(crate) fn run_cmd_timeout(mut cmd: std::process::Command, secs: u64) -> Result<std::process::Output, String> {
+    crate::prereq::apply_fresh_path(&mut cmd);
     use std::io::Read;
     use std::process::Stdio;
     use std::time::{Duration, Instant};
@@ -1207,6 +1208,7 @@ fn run_streaming_cmd(cmd_name: &str, args: &[&str], cwd: &Path) -> Result<String
     cmd.current_dir(cwd);
     cmd.stdout(Stdio::piped());
     cmd.stderr(Stdio::piped());
+    crate::prereq::apply_fresh_path(&mut cmd);
 
     let mut child = cmd.spawn().map_err(|e| format!("Failed to start command: {}", e))?;
 
