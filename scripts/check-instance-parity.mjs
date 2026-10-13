@@ -99,6 +99,12 @@ const SHARED = [
   // has is invisible to a fixed list, and the instance missing it fails to
   // build. Listing it here makes the next omission a reported failure.
   "src/hooks/use-turnstile.ts",
+  // Full-GFM question rendering. Added together because a new shared file is
+  // invisible to a fixed list until someone remembers it — that omission is
+  // exactly how use-turnstile.ts escaped a mirror once.
+  "src/lib/osler/markdown-render.ts",
+  "src/hooks/use-full-markdown.ts",
+  "src/components/osler/qbank/markdown-content.tsx",
 ];
 
 /** Files that are DELIBERATELY different per instance. Listed so the absence of
