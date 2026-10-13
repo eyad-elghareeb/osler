@@ -842,7 +842,7 @@ export const adminApi = {
   /** Rebuild the manifest for one category (or "all"). Pass prefix for a
    *  folder-scoped rebuild (rclone-first workflow), e.g.
    *  "content-files/qbank/cardio/". Admin only. */
-  regenerateManifest: (category: string, prefix?: string) => req<{ ok: boolean; results?: Record<string, string>; scope?: string; category?: string; result?: unknown; partial?: boolean; staleFolders?: string[] }>("/v1/admin/content/regenerate-manifest", "POST", prefix ? { prefix } : { category }),
+  regenerateManifest: (category: string, prefix?: string) => req<{ ok: boolean; results?: Record<string, string>; details?: Record<string, { status: "complete" | "partial" | "incomplete" | "error"; staleFolderCount: number; staleFolders: string[] }>; scope?: string; category?: string; result?: unknown; partial?: boolean; listingTruncated?: boolean; staleFolderCount?: number; staleFolders?: string[] }>("/v1/admin/content/regenerate-manifest", "POST", prefix ? { prefix } : { category }),
 
   /** Read-only preflight for the rclone-first workflow: confirms what an
    *  out-of-band upload landed before backfill. Admin only. */

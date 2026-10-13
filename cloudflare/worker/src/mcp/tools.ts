@@ -2279,7 +2279,8 @@ export const TOOLS: ToolDef[] = [
       const folder = scope.slice(`content-files/${seg}/`.length).replace(/\/+$/g, "");
       const res = await ctx.regenerateManifestScope(seg, folder);
       await ctx.audit("mcp_regenerate_manifest_folder", null, { prefix: scope, category: seg, via: "mcp" });
-      return { ok: true, scope, category: seg, result: res?.manifest ?? "ok", partial: !!res?.partial, staleFolders: res?.staleFolders ?? [] };
+      const staleFolders: string[] = res?.staleFolders ?? [];
+      return { ok: true, scope, category: seg, result: "rebuilt", partial: !!res?.partial, listingTruncated: !!res?.listingTruncated, staleFolderCount: staleFolders.length, staleFolders: staleFolders.slice(0, 100) };
     },
   },
   {

@@ -1022,6 +1022,11 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
         onNewContent={() => setCreateOpen(true)}
         onImport={capabilities.manageUsers ? () => setImportOpen(true) : undefined}
         onRegenerateManifests={canBulkStorage ? actions.regenerateManifests : undefined}
+        onRegenerateFolderManifest={
+          canBulkStorage && currentCategory && currentPathWithinCat && !currentPathWithinCat.split("/").includes("__drafts__")
+            ? () => { if (folderPrefixPrefill) void actions.regenerateFolderManifest(folderPrefixPrefill); }
+            : undefined
+        }
         regenerating={actions.regenerating}
         onBackfill={canBulkStorage ? requestBulkConfirm("backfill") : undefined}
         backfilling={actions.backfilling}

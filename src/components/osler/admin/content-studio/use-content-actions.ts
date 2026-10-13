@@ -211,6 +211,8 @@ export interface ContentActions {
   unpublish: (node: ContentTreeNode) => Promise<void>;
   /** Regenerate every category manifest. */
   regenerateManifests: () => Promise<void>;
+  /** Rebuild one open folder subtree and report when another pass is needed. */
+  regenerateFolderManifest: (prefix: string) => Promise<void>;
   /** Whether the manifest regeneration is in flight. */
   regenerating: boolean;
   /** Whether an adopt() call is in flight. */
@@ -1608,13 +1610,54 @@ export function useContentActions({
       const res = await adminApi.regenerateManifest("all");
       clearContentCache();
       invalidateContentVersion();
-      const failed = Object.entries(res.results ?? {}).filter(([, v]) => !v.startsWith("ok") && v !== "empty");
+      onMutated();
+      const results = Object.entries(res.results ?? {});
+      const failed = results.filter(([, value]) => !["ok", "empty", "partial"].includes(value));
+      const partial = results.filter(([, value]) => value === "partial");
       if (failed.length === 0) {
-        toast({ title: t("admin.toast.manifestsRegenerated") });
+        if (partial.length) {
+          toast({
+            title: t("admin.studio.manifestsPartial"),
+            description: t("admin.studio.manifestsPartialDesc", { n: String(partial.length) }),
+          });
+        } else {
+          toast({ title: t("admin.toast.manifestsRegenerated") });
+        }
       } else {
         toast({ title: t("admin.toast.regeneratedWithErrors", { n: String(failed.length) }), variant: "destructive" });
       }
     } catch (err) {
+      toast({ title: t("admin.toast.regenerateFailed", { error: String(err) }), variant: "destructive" });
+    } finally {
+      setRegenerating(false);
+    }
+  }
+
+  async function regenerateFolderManifest(prefix: string) {
+    if (!capabilities.bulkStorage || !prefix) return;
+    setRegenerating(true);
+    try {
+      let res = await adminApi.regenerateManifest("all", prefix);
+      if (!res.ok) throw new Error(t("admin.toast.regenerateFailed", { error: prefix }));
+      for (let pass = 1; res.partial && !res.listingTruncated && pass < 20; pass++) {
+        res = await adminApi.regenerateManifest("all", prefix);
+        if (!res.ok) throw new Error(t("admin.toast.regenerateFailed", { error: prefix }));
+      }
+      clearContentCache();
+      invalidateContentVersion();
+      onMutated();
+      if (res.partial) {
+        haptic("warning");
+        toast({
+          title: t("admin.studio.folderManifestPartial"),
+          description: t("admin.studio.folderManifestPartialDesc", { n: String(res.staleFolderCount ?? res.staleFolders?.length ?? 0) }),
+        });
+      } else {
+        haptic("success");
+        toast({ title: t("admin.studio.folderManifestRebuilt") });
+      }
+    } catch (err) {
+      haptic("error");
       toast({ title: t("admin.toast.regenerateFailed", { error: String(err) }), variant: "destructive" });
     } finally {
       setRegenerating(false);
@@ -1648,6 +1691,7 @@ export function useContentActions({
     publish,
     unpublish,
     regenerateManifests,
+    regenerateFolderManifest,
     regenerating,
     adopting,
     backfill,

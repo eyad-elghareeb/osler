@@ -2547,6 +2547,18 @@ async function bumpContentVersion(env: Env): Promise<string> {
   return version;
 }
 
+function staleManifestFolders(manifest: any): string[] {
+  const stale: string[] = [];
+  const visit = (nodes: any[]) => {
+    for (const node of nodes) {
+      if (node?.countsStale) stale.push(typeof node.path === "string" ? node.path.replace(/\/$/, "") : "");
+      if (Array.isArray(node?.items)) visit(node.items);
+    }
+  };
+  if (Array.isArray(manifest?.items)) visit(manifest.items);
+  return stale;
+}
+
 async function regenerateManifestForCategory(env: Env, category: string, ledger?: OpLedger): Promise<any> {
   const log = ledger ?? ledgerFrom(env);
   const reserve = opReserve(log.cap);
@@ -2648,7 +2660,18 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
   } catch {}
   const metaBudget: MetaBudget = { used: 0, cap: Math.min(200, Math.max(0, log.cap - log.used - reserve)) };
   const nodes = new Map<string, any>();
-  for (const fp of [...folders.keys()].sort()) {
+  const needsMetadata = (path: string) => {
+    const oldNode = oldNodes.get(path);
+    return oldNode?.countsStale === true || folders.get(path)!.files.some((file) =>
+      file.toLowerCase().endsWith(".json") && !oldNode?.fileMeta?.[file],
+    );
+  };
+  const folderPaths = [...folders.keys()].sort((a, b) => {
+    const aStale = needsMetadata(a);
+    const bStale = needsMetadata(b);
+    return Number(bStale) - Number(aStale) || a.localeCompare(b);
+  });
+  for (const fp of folderPaths) {
     const info = folders.get(fp)!;
     // Uid = <type>-<segments> (no category prefix) — must match the local
     // manifest generator (scripts/generate-content-manifests.js) and its Rust
@@ -3148,9 +3171,9 @@ async function updateManifestIncremental(env: Env, category: string, touchedPath
     if (!onDisk) continue;
     console.warn(
       `updateManifestIncremental: ${raw} exists in R2 but is absent from the ${category} manifest ` +
-        `after the incremental pass; falling back to a full rebuild`,
+        `after the incremental pass; rebuilding its folder subtree`,
     );
-    await regenerateManifestForCategory(env, category, log);
+    await regenerateManifestForScope(env, category, folder, undefined, log);
     return;
   }
 
@@ -3270,7 +3293,8 @@ async function regenerateManifestForScope(
   // Category root (or empty scope) is just a full rebuild.
   if (!clean) {
     const m = await regenerateManifestForCategory(env, category, log);
-    return { manifest: m, partial: false, staleFolders: [], listingTruncated: false };
+    const staleFolders = staleManifestFolders(m);
+    return { manifest: m, partial: !m || staleFolders.length > 0, staleFolders, listingTruncated: !m };
   }
   if (clean.includes("..") || clean.includes("\\")) throw new Error("Invalid scope folder");
   const scopePrefix = `content-files/${category}/${clean}/`;
@@ -3427,8 +3451,8 @@ async function regenerateManifestForScope(
   // because the per-file cache persists). A truncated listing does NOT block:
   // re-running lists the same head, so it can never converge that way; it is
   // reported for the operator to narrow the prefix instead.
-  const partial = staleFolders.length > 0;
   if (listingTruncated) staleFolders.push(`${clean}/…(listing truncated past 40k keys — narrow the prefix)`);
+  const partial = listingTruncated || staleFolders.length > 0;
   return { manifest: persisted, partial, staleFolders, listingTruncated };
 }
 
@@ -7178,8 +7202,8 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
           // is exactly a full rebuild.
           const folder = scope.scope.slice(`content-files/${scope.cat}/`.length).replace(/\/+$/g, "");
           const res = await regenerateManifestForScope(env, scope.cat, folder);
-          await auditLog(env, session.user.id, "regenerate_manifest_prefix", null, { prefix: scope.scope, category: scope.cat, partial: res.partial }, log);
-          return json({ ok: true, scope: scope.scope, category: scope.cat, result: res.manifest ?? "ok", partial: res.partial, staleFolders: res.staleFolders }, 200, origin, log);
+          await auditLog(env, session.user.id, "regenerate_manifest_prefix", null, { prefix: scope.scope, category: scope.cat, partial: res.partial, listingTruncated: res.listingTruncated, staleFolderCount: res.staleFolders.length }, log);
+          return json({ ok: true, scope: scope.scope, category: scope.cat, result: "rebuilt", partial: res.partial, listingTruncated: res.listingTruncated, staleFolderCount: res.staleFolders.length, staleFolders: res.staleFolders.slice(0, 100) }, 200, origin, log);
         } catch (e: any) {
           return json({ ok: false, error: e.message }, 500, origin, log);
         }
@@ -7193,9 +7217,21 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       const routeLedger: OpLedger = ledgerFrom(env);
       const categories = cat === "all" ? [...BACKFILL_CATEGORIES] : [cat];
       const results: Record<string, string> = {};
-      for (const c of categories) { try { results[c] = await regenerateManifestForCategory(env, c, routeLedger) ? "ok" : "empty"; } catch (e: any) { results[c] = "error: " + e.message; } }
-      await auditLog(env, session.user.id, "regenerate_manifest", null, { category: cat }, log);
-      return json({ ok: true, results }, 200, origin, log);
+      const details: Record<string, { status: "complete" | "partial" | "incomplete" | "error"; staleFolderCount: number; staleFolders: string[] }> = {};
+      for (const c of categories) {
+        try {
+          const manifest = await regenerateManifestForCategory(env, c, routeLedger);
+          const staleFolders = staleManifestFolders(manifest);
+          const status = !manifest ? "incomplete" : staleFolders.length ? "partial" : "complete";
+          details[c] = { status, staleFolderCount: staleFolders.length, staleFolders: staleFolders.slice(0, 100) };
+          results[c] = status === "complete" ? "ok" : status;
+        } catch (e: any) {
+          details[c] = { status: "error", staleFolderCount: 0, staleFolders: [] };
+          results[c] = "error: " + e.message;
+        }
+      }
+      await auditLog(env, session.user.id, "regenerate_manifest", null, { category: cat, details }, log);
+      return json({ ok: true, results, details }, 200, origin, log);
     }
     if (request.method === "POST" && path === "/v1/admin/content/adopt-folder") {
       // One-shot rclone-first import (admin only): verify-list one folder,

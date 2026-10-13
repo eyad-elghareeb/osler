@@ -72,6 +72,7 @@ export interface ExplorerToolbarProps {
    *  rather than riding on `canManage`: rebuild, backfill, GC, verify and copy
    *  all write straight to the content R2 bucket. */
   onRegenerateManifests?: () => void;
+  onRegenerateFolderManifest?: () => void;
   regenerating?: boolean;
   onBackfill?: () => void;
   backfilling?: boolean;
@@ -104,7 +105,7 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
     viewMode, onViewModeChange,
     onRefresh, loading, canManage,
     onNewFile, onNewFolder, onUpload, onNewContent, onImport,
-    onRegenerateManifests, regenerating,
+    onRegenerateManifests, onRegenerateFolderManifest, regenerating,
     onBackfill, backfilling, backfillProgress, onCancelBackfill,
     onGcOrphans, gcRunning, gcProgress, onCancelGc,
     onVerifyFolder, onCopyFolder,
@@ -349,6 +350,16 @@ export function ExplorerToolbar(props: ExplorerToolbarProps) {
                   <Sparkles className="me-2 size-3.5" />
                 )}
                 {t("admin.studio.regenerateManifests")}
+              </DropdownMenuItem>
+            )}
+            {onRegenerateFolderManifest && (
+              <DropdownMenuItem onClick={() => { haptic("light"); onRegenerateFolderManifest(); }} disabled={regenerating}>
+                {regenerating ? (
+                  <Loader2 className="me-2 size-3.5 animate-spin" />
+                ) : (
+                  <Sparkles className="me-2 size-3.5" />
+                )}
+                {t("admin.studio.regenerateFolderManifest")}
               </DropdownMenuItem>
             )}
             {onBackfill && (
