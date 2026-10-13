@@ -2570,7 +2570,13 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
     objects.push(...listed.objects);
     if (!listed.truncated) break;
     cursor = listed.cursor;
-    listingTruncated = true;
+    // Deliberately NOT setting listingTruncated here. R2 reporting `truncated`
+    // only means "there is a next page" — a scope of 1,001 keys is reported that
+    // way on its first page. Setting it made every multi-page scope look
+    // incomplete, which switched the merge into upsert-only mode: the stale-node
+    // drop never ran, so a renamed or removed folder stayed in the manifest
+    // forever and its old title survived every regeneration. It is now set only
+    // when we actually STOPPED before the end (page cap, or ledger exhausted).
   }
   const folders = new Map<string, { files: string[]; images: string[]; sizes: Record<string, number>; etags: Record<string, string> }>();
   for (const obj of objects) {
@@ -3275,7 +3281,8 @@ async function regenerateManifestForScope(
     objects.push(...listed.objects);
     if (!listed.truncated) break;
     cursor = listed.cursor;
-    listingTruncated = true;
+    // See the note in regenerateManifestForCategory: `truncated` means "another
+    // page follows", not "we ran out". Only stopping early counts as truncated.
   }
   // Folder map mirrors regenerateManifestForCategory, keyed by
   // category-relative folder path — plus per-file R2 size/etag so the node
