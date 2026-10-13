@@ -29,9 +29,12 @@
 
     const state = {
       targetDir: window.OslerAdmin.projectState?.root || "",
-      checkReport: null,
+      // Defaults so the owner rarely has to type anything: the upstream repo
+      // and its main branch, overridable per instance (a fork updates from its
+      // own fork).
+      ghRepo: "eyad-elghareeb/osler",
+      ghBranch: "main",
       backups: [],
-      busy: false,
     };
 
     // Target instance selector
@@ -83,6 +86,111 @@
 
     view.appendChild(wrap);
 
+    // ── Update from GitHub ──
+    // The local-source updater below only works in a developer checkout: a
+    // shipped installer has no Osler source tree beside it, so it fails with
+    // "Could not locate main Osler source directory". This card is the path
+    // that works for an owner of a generated instance — it diffs the repository
+    // against the instance and moves only the framework files.
+    const ghCard = el("div", { class: "card", style: { padding: "1.25rem", marginTop: "1.5rem" } });
+    ghCard.appendChild(el("div", { class: "label", style: { marginBottom: "0.35rem" } }, t("updater.ghTitle")));
+    ghCard.appendChild(
+      el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", lineHeight: 1.6, marginBottom: "0.75rem" } }, t("updater.ghIntro"))
+    );
+    const ghRow = el("div", { style: { display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" } });
+    const ghRepoInput = el("input", {
+      type: "text",
+      class: "input",
+      value: state.ghRepo,
+      placeholder: "owner/repository",
+      style: { flex: "1", minWidth: "200px", fontFamily: "var(--font-mono)", fontSize: "0.8125rem" },
+    });
+    ghRepoInput.addEventListener("input", () => (state.ghRepo = ghRepoInput.value));
+    const ghCheckBtn = el("button", { class: "btn btn-sm" }, t("updater.ghCheck"));
+    const ghApplyBtn = el("button", { class: "btn btn-sm btn-primary" }, t("updater.ghApply"));
+    const ghOut = el("span", { style: { fontSize: "0.75rem", color: "var(--text-muted)" } }, "");
+    ghApplyBtn.disabled = true;
+
+    async function ghPlan() {
+      if (!state.targetDir.trim()) { toast(t("instance.err.noDir"), "error"); return null; }
+      ghCheckBtn.disabled = true;
+      ghOut.textContent = t("common.loading");
+      ghOut.style.color = "var(--text-muted)";
+      try {
+        const plan = await invoke("plan_core_update", {
+          targetPath: state.targetDir,
+          repo: state.ghRepo.trim() || null,
+          branch: state.ghBranch.trim() || null,
+        });
+        if (plan.blocker) {
+          ghOut.textContent = "✗ " + plan.blocker;
+          ghOut.style.color = "var(--danger)";
+          ghApplyBtn.disabled = true;
+          return null;
+        }
+        if (plan.upToDate) {
+          ghOut.textContent = "✓ " + t("updater.ghUpToDate", { sha: plan.latestCommit.slice(0, 7) });
+          ghOut.style.color = "var(--success)";
+          ghApplyBtn.disabled = true;
+          return plan;
+        }
+        ghOut.textContent = "✓ " + t("updater.ghFound", {
+          count: plan.changedCount + plan.addedCount,
+          sha: plan.latestCommit.slice(0, 7),
+        });
+        ghOut.style.color = "var(--success)";
+        ghApplyBtn.disabled = false;
+        return plan;
+      } catch (e) {
+        ghOut.textContent = "✗ " + String(e).slice(0, 160);
+        ghOut.style.color = "var(--danger)";
+        ghApplyBtn.disabled = true;
+        return null;
+      } finally {
+        ghCheckBtn.disabled = false;
+      }
+    }
+
+    ghCheckBtn.addEventListener("click", () => ghPlan());
+    ghApplyBtn.addEventListener("click", async () => {
+      ghApplyBtn.disabled = true;
+      ghOut.textContent = t("updater.ghApplying");
+      try {
+        const res = await invoke("apply_core_update", {
+          targetPath: state.targetDir,
+          repo: state.ghRepo.trim() || null,
+          branch: state.ghBranch.trim() || null,
+        });
+        if (res.alreadyCurrent) {
+          ghOut.textContent = "✓ " + t("updater.ghUpToDate", { sha: String(res.commit || "").slice(0, 7) });
+          ghOut.style.color = "var(--success)";
+        } else {
+          ghOut.textContent = "✓ " + t("updater.ghDone", {
+            count: (res.updated || 0) + (res.added || 0),
+            backup: res.backupDir || "",
+          });
+          ghOut.style.color = res.success ? "var(--success)" : "var(--warning)";
+          // A partial application is reported, never presented as clean.
+          if (!res.success && res.failed) {
+            toast(t("updater.ghPartial", { count: res.failed }), "warning");
+          }
+        }
+        // The dependency list may have moved with the framework.
+        loadBackups();
+      } catch (e) {
+        ghOut.textContent = "✗ " + String(e).slice(0, 160);
+        ghOut.style.color = "var(--danger)";
+        ghApplyBtn.disabled = false;
+      }
+    });
+    ghRow.append(ghRepoInput, ghCheckBtn, ghApplyBtn);
+    ghCard.appendChild(ghRow);
+    ghCard.appendChild(
+      el("div", { style: { fontSize: "0.6875rem", color: "var(--text-muted)", lineHeight: 1.6, marginTop: "0.75rem" } }, t("updater.ghPreserved"))
+    );
+    ghCard.appendChild(ghOut);
+    wrap.appendChild(ghCard);
+
     if (state.targetDir) {
       doCheck();
     } else {
@@ -103,7 +211,6 @@
 
       try {
         const rep = await invoke("check_instance_update", { targetPath: state.targetDir });
-        state.checkReport = rep;
         renderReport(rep);
       } catch (e) {
         resultHost.innerHTML = "";

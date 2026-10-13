@@ -1,6 +1,6 @@
 [package]
 name = "osler-admin"
-version = "0.4.1"
+version = "0.4.2"
 description = "Osler admin suite — manage instances, cloud deployments, updates, and content."
 authors = ["Osler Team"]
 edition = "2021"

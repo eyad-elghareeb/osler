@@ -57,10 +57,17 @@
     let activeTab = "site"; // site | engines | themes | defaults | cloud | email | raw
 
     // Load existing config (or default skeleton if missing).
+    let configBroken = false;
     try {
       cfg = await invoke("read_config");
     } catch (e) {
-      // No config yet — start with a default skeleton.
+      // Two very different failures land here: "no config file yet" (fine,
+      // start from defaults) and "the file exists but is not valid JSON"
+      // (anything we save now would DESTROY the owner's branding, engines,
+      // themes and cloud wiring with no way back). So the second case loads the
+      // editor read-only instead of silently offering a fresh skeleton to
+      // overwrite.
+      configBroken = /parse|invalid|json/i.test(String(e));
       cfg = {
         schemaVersion: 1,
         site: {
@@ -86,7 +93,7 @@
         email: { enabled: true },
         wizard: { completed: false, version: 1 },
       };
-      toast(t("config.noConfigLoaded"), "info");
+      toast(configBroken ? t("config.unreadableHint") : t("config.noConfigLoaded"), configBroken ? "error" : "info");
     }
 
     // Normalise: older files may predate the cloud/email sections (or carry
@@ -109,6 +116,17 @@
       cfg.email = cfg.email || { enabled: true };
       cfg.wizard = cfg.wizard || { completed: false, version: 1 };
     })();
+
+    // Where the "this file could not be parsed" warning is mounted.
+    const resultHost = el("div");
+    if (configBroken) {
+      resultHost.appendChild(
+        el("div", { class: "card", style: { padding: "1rem", border: "1px solid var(--danger)", marginBottom: "1rem" } },
+          el("div", { style: { color: "var(--danger)", fontWeight: "600", marginBottom: "0.35rem" } }, t("config.unreadableTitle")),
+          el("div", { style: { fontSize: "0.8125rem", color: "var(--text-muted)" } }, t("config.unreadableHint"))
+        )
+      );
+    }
 
     // ── Tab bar ─────────────────────────────────────────────────────
     const tabBar = el("div", { style: { display: "flex", gap: "0.25rem", borderBottom: "1px solid var(--border)", marginBottom: "1rem", flexWrap: "wrap" } });
@@ -138,6 +156,7 @@
       }, tab.label);
       tabBar.appendChild(btn);
     });
+    wrap.appendChild(resultHost);
     wrap.appendChild(tabBar);
 
     function renderTabs() {
@@ -195,6 +214,12 @@
     });
     const saveBtn = el("button", { class: "btn btn-primary" }, t("config.save"));
     saveBtn.addEventListener("click", async () => {
+      // The existing file could not be parsed, so this write would replace the
+      // owner's settings with the defaults shown above.
+      if (configBroken) {
+        toast(t("config.unreadableSaveBlocked"), "error");
+        return;
+      }
       try {
         await invoke("write_config", { config: cfg });
         dirty = false;

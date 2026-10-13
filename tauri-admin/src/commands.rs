@@ -99,21 +99,23 @@ pub fn root_or_err_pub(state: &State<ProjectRoot>) -> Result<PathBuf, String> {
 
 /// Resolve a relative path against the project root. Verifies the result is
 /// still inside the root to prevent path traversal.
+///
+/// The containment test normalises `..` FIRST. A plain string-prefix check does
+/// not: `root.join("../proj-evil/x")` stringifies to `<root>/../proj-evil/x`,
+/// which still starts with `<root>`, so the guard passes and the write lands
+/// outside the project. Canonicalising the parent and appending the file name
+/// is what actually answers "is this inside?".
 fn resolve(root: &Path, rel: &str) -> Result<PathBuf, String> {
     let rel = rel.trim().replace('\\', "/");
     let rel = rel.trim_matches('/');
-    let p = if rel.is_empty() || rel == "." {
-        root.to_path_buf()
-    } else {
-        root.join(&rel)
-    };
-    let p_str = p.to_string_lossy().replace('\\', "/");
-    let root_str = root.to_string_lossy().replace('\\', "/");
-    let root_str = root_str.trim_end_matches('/');
-    if !p_str.starts_with(root_str) {
+    if rel.is_empty() || rel == "." {
+        return Ok(root.to_path_buf());
+    }
+    let joined = root.join(&rel);
+    if !is_inside(root, &joined) {
         return Err(format!("Path escapes project root: {}", rel));
     }
-    Ok(p)
+    Ok(joined)
 }
 
 /// Resolve a content-relative path (relative to `public/osler-content/`).
@@ -125,13 +127,48 @@ fn resolve_content(root: &Path, rel: &str) -> Result<PathBuf, String> {
     if rel.is_empty() {
         return Err("Empty content path".to_string());
     }
-    let p = base.join(&rel);
-    let p_str = p.to_string_lossy().replace('\\', "/");
-    let base_str = base.to_string_lossy().replace('\\', "/");
-    if !p_str.starts_with(&base_str) {
+    let joined = base.join(&rel);
+    if !is_inside(&base, &joined) {
         return Err(format!("Path escapes content root: {}", rel));
     }
-    Ok(p)
+    Ok(joined)
+}
+
+/// Is `candidate` genuinely inside `root`?
+///
+/// Both sides are normalised in the SAME mode. A string-prefix test cannot do
+/// this: `<root>/../evil` still *starts with* the root, so the old guard passed
+/// and the write landed outside the project.
+///
+/// The candidate often does not exist yet — these commands create content files
+/// in folders that have not been written — so canonicalisation falls back to
+/// resolving `.`/`..` lexically. Mixing modes would compare a canonical root
+/// against a lexical candidate and report a false escape whenever the project
+/// path itself contains a symlink, so when the candidate cannot be canonicalised
+/// the root is compared lexically too.
+fn is_inside(root: &Path, candidate: &Path) -> bool {
+    match candidate.canonicalize() {
+        Ok(c) => root.canonicalize().map(|r| c.starts_with(r)).unwrap_or(false),
+        Err(_) => lexical_normalize(candidate).starts_with(lexical_normalize(root)),
+    }
+}
+
+/// Resolve `.` and `..` without touching the filesystem, for paths that do not
+/// exist yet. `Path::components` is the language's own answer to this and needs
+/// no new dependency.
+fn lexical_normalize(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
 }
 
 /* ═══════════════════════════════════════════════════════════════════════
@@ -725,8 +762,13 @@ pub fn git_push(state: State<'_, ProjectRoot>) -> Result<Value, String> {
     }
     let out = crate::deploy::run_cmd_timeout(cmd, 60)
         .map_err(|e| format!("Git push timed out or failed: {}", e))?;
-    let s = String::from_utf8_lossy(&out.stdout).to_string();
-    Ok(json!({ "pushed": true, "output": s }))
+    // A non-zero exit is a FAILED push (auth, non-fast-forward, protected
+    // branch). Reporting success here told the owner their content shipped
+    // when nothing left the machine — git writes the reason to stderr.
+    if !out.status.success() {
+        return Err(git_failure("push", &out));
+    }
+    Ok(json!({ "pushed": true, "output": String::from_utf8_lossy(&out.stdout).trim() }))
 }
 
 #[tauri::command]
@@ -742,8 +784,25 @@ pub fn git_pull(state: State<'_, ProjectRoot>) -> Result<Value, String> {
     }
     let out = crate::deploy::run_cmd_timeout(cmd, 60)
         .map_err(|e| format!("Git pull timed out or failed: {}", e))?;
-    let s = String::from_utf8_lossy(&out.stdout).to_string();
-    Ok(json!({ "pulled": true, "output": s }))
+    if !out.status.success() {
+        return Err(git_failure("pull", &out));
+    }
+    Ok(json!({ "pulled": true, "output": String::from_utf8_lossy(&out.stdout).trim() }))
+}
+
+/// Turn a failed git exit into something the owner can act on. Git puts the
+/// useful line on stderr, and its stdout is often empty.
+fn git_failure(verb: &str, out: &std::process::Output) -> String {
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let detail = stderr
+        .lines()
+        .chain(stdout.lines())
+        .map(str::trim)
+        .rev()
+        .find(|l| !l.is_empty())
+        .unwrap_or("no reason was reported");
+    format!("Git {} failed ({}): {}", verb, out.status, detail)
 }
 
 #[tauri::command]
@@ -1000,4 +1059,80 @@ fn target_dir_absolute(target: &Path) -> String {
 pub fn open_external(url: String, window: Window) -> Result<(), String> {
     use tauri_plugin_opener::OpenerExt;
     window.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::instance_updater::{format_epoch, is_safe_backup_id};
+
+    fn scratch(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("osler-{}-{}", tag, nanos));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// A string-prefix test alone accepts `..`: `<root>/../evil` still *starts
+    /// with* the root string, so the previous guard passed and the write landed
+    /// outside the project. These assert the escape is refused.
+    #[test]
+    fn resolve_rejects_a_relative_path_that_climbs_out() {
+        let root = scratch("resolve");
+        let outside = scratch("outside");
+        let escape = format!(
+            "../{}/stolen.json",
+            outside.file_name().unwrap().to_string_lossy()
+        );
+        assert!(
+            resolve(&root, &escape).is_err(),
+            "must refuse to leave the project root"
+        );
+        // Paths that stay inside are still fine.
+        assert!(resolve(&root, "public/osler-content/qbank/pack.json").is_ok());
+        assert!(resolve(&root, ".").is_ok());
+        assert!(resolve(&root, "").is_ok());
+        // A sibling directory sharing the root's name prefix must not pass.
+        assert!(resolve(&root, format!("../{}-x/y", root.file_name().unwrap().to_string_lossy()).as_str()).is_err());
+        std::fs::remove_dir_all(&root).ok();
+        std::fs::remove_dir_all(&outside).ok();
+    }
+
+    #[test]
+    fn content_resolve_rejects_climbing_out() {
+        let root = scratch("content");
+        std::fs::create_dir_all(content_root(&root)).unwrap();
+        assert!(resolve_content(&root, "../../secrets.env").is_err());
+        assert!(resolve_content(&root, "qbank/pack.json").is_ok());
+        assert!(resolve_content(&root, "").is_err());
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// `Backup @ 1723870000s` was rendered raw in the backups list — it is not a
+    /// date. And a rollback id must be a plain directory name, never a path
+    /// that resolves outside the instance.
+    #[test]
+    fn backup_ids_are_single_directory_names() {
+        for bad in ["../evil", "..", "a/b", "/abs", "sub\\win"] {
+            assert!(
+                !is_safe_backup_id(bad),
+                "{} must not be accepted as a backup id",
+                bad
+            );
+        }
+        for good in ["backup-1723870000", "core-1723870000"] {
+            assert!(is_safe_backup_id(good), "{} should be accepted", good);
+        }
+    }
+
+    #[test]
+    fn backup_dates_read_as_dates_not_epoch_suffixes() {
+        let formatted = format_epoch(1_723_870_000);
+        assert!(!formatted.contains("s\n"), "got {:?}", formatted);
+        assert!(formatted.contains("2024"), "expected a year, got {}", formatted);
+        assert_eq!(format_epoch(0), "Unknown");
+    }
 }

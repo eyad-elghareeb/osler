@@ -307,6 +307,9 @@ pub async fn rollback_instance_patch(
 }
 
 fn rollback_instance_patch_sync(backup_id: String, target_root: PathBuf) -> Result<Value, String> {
+    if !is_safe_backup_id(&backup_id) {
+        return Err("That is not a backup this app created.".into());
+    }
     let backup_dir = target_root.join(".osler-backup").join(&backup_id);
     if !backup_dir.is_dir() {
         return Err(format!("Backup not found: {}", backup_id));
@@ -389,10 +392,38 @@ fn list_instance_backups_sync(target_root: PathBuf) -> Result<Vec<BackupEntry>, 
     Ok(results)
 }
 
-fn format_epoch(secs: u64) -> String {
+/// A backup id is a single directory name we created ourselves (`backup-<ts>` /
+/// `core-<ts>`). Anything with a separator or a `..` could resolve outside the
+/// instance and the restore loop would then copy whatever it found there into
+/// the project.
+pub fn is_safe_backup_id(id: &str) -> bool {
+    !id.is_empty()
+        && id != "."
+        && id != ".."
+        && !id.contains('/')
+        && !id.contains('\\')
+        && !id.contains(':')
+}
+
+/// Format an epoch second as a readable local-agnostic date. The old
+/// `format!("Backup @ {}s", secs)` rendered as a raw number in the backups list.
+pub fn format_epoch(secs: u64) -> String {
     if secs == 0 {
         return "Unknown".into();
     }
-    // Simple readable format
-    format!("Backup @ {}s", secs)
+    let days = secs / 86_400;
+    let rem = secs % 86_400;
+    let (hour, minute) = (rem / 3_600, (rem % 3_600) / 60);
+    // Civil-from-days (Howard Hinnant's algorithm) — no date dependency needed.
+    let z = days as i64 + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{:04}-{:02}-{:02} {:02}:{:02} UTC", y, m, d, hour, minute)
 }

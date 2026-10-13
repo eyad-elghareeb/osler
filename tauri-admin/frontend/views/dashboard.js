@@ -33,11 +33,14 @@
     if (!Array.isArray(items)) return 0;
     let n = 0;
     for (const item of items) {
-      if (item.type === "folder" && Array.isArray(item.items) && item.items.length === 0) {
-        // Leaf folder — potential pack
-        if (Array.isArray(item.files) && item.files.length > 0) n++;
-      } else if (item.type === "folder") {
-        n += countPacks(item.items);
+      // A node with no children is a leaf: the content one. This used to test
+      // `item.files`, a key `list_files` has never returned, so the count was
+      // permanently zero and the tile was dead UI.
+      if (item.type === "folder") {
+        if (Array.isArray(item.items) && item.items.length > 0) n += countPacks(item.items);
+        else n++;
+      } else {
+        n++;
       }
     }
     return n;

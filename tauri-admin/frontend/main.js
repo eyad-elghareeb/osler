@@ -220,6 +220,9 @@
 
   const routes = new Map();
   let currentRoute = null;
+  // Bumped by every navigation; a handler that finishes late compares against
+  // it and discards its output instead of overwriting a newer view.
+  let navGeneration = 0;
 
   function register(route, handler) {
     routes.set(route, handler);
@@ -237,19 +240,37 @@
 
     currentRoute = route;
 
+    // A navigation generation token. Several handlers await a backend call and
+    // only then append their markup, so clicking a second nav item while the
+    // first is still loading used to leave the finished view stacked on top of
+    // the new one — two full pages in one scroller, with the sidebar showing
+    // the newer route. Every stale continuation now bails out.
+    const generation = ++navGeneration;
+
     // Update active nav styling in sidebar
     document.querySelectorAll(".nav-item").forEach((btn) => {
       const active = btn.getAttribute("data-route") === route;
       btn.classList.toggle("active", active);
     });
 
+    // Each navigation renders into its OWN container. A handler that awaits a
+    // backend call then appends its markup: if the user clicked another nav
+    // item in the meantime, the newer navigation has already emptied #view, so
+    // the older handler's output lands in this detached node and simply never
+    // appears. Passing #view directly stacked two full pages in one scroller
+    // while the sidebar showed the newer route.
+    const stage = document.createElement("div");
+    stage.style.display = "contents";
     viewContainer.innerHTML = "";
+    viewContainer.appendChild(stage);
     try {
-      await handler(viewContainer);
+      await handler(stage);
+      if (generation !== navGeneration) return;
     } catch (e) {
+      if (generation !== navGeneration) return;
       console.error(`Error rendering view for ${route}:`, e);
-      viewContainer.innerHTML = "";
-      viewContainer.appendChild(
+      stage.innerHTML = "";
+      stage.appendChild(
         el(
           "div",
           { class: "view osler-fade-in" },
