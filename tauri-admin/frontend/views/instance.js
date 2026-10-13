@@ -69,7 +69,7 @@
       enabledEngines: ENGINES.map((e) => e.id),
       defaultTheme: "dark",
       defaultLang: "en",
-      includeSampleContent: false, // Cloud instances default to R2 cloud storage
+      includeSampleContent: true, // A brand-new instance with five empty categories reads as broken
       cloud: {
         enabled: true,
         workerUrl: "",
@@ -507,6 +507,11 @@
       sampleCheck.addEventListener("change", () => (state.includeSampleContent = sampleCheck.checked));
       sampleRow.append(sampleCheck, el("span", {}, t("instance.includeSample")));
       card.appendChild(sampleRow);
+      // Say what happens next: the single biggest "is this thing broken?"
+      // moment in a new instance is finding every category empty.
+      card.appendChild(
+        el("p", { style: { fontSize: "0.75rem", color: "var(--text-muted)", lineHeight: 1.6, marginTop: "-1rem" } }, t("instance.contentNote"))
+      );
 
       // Nav
       const navRow = el("div", { style: { display: "flex", justifyContent: "space-between" } });
@@ -799,7 +804,11 @@
         }
         if (state.cloud.enabled) {
           const resourceNames = [state.cloud.projectName, state.cloud.workerName, state.cloud.d1Name, state.cloud.r2Name];
-          if (resourceNames.some((name) => !/^[a-z0-9][a-z0-9-]{0,62}$/i.test(name.trim()))) {
+          // Cloudflare requires these names to be lowercase. A case-INSENSITIVE check
+          // let "MySchool-Cloud" pass here, which the generator then sanitised to
+          // lowercase — and the deploy pipeline rewrote the file back to the raw
+          // mixed-case value, so wrangler rejected it at the very last step.
+          if (resourceNames.some((name) => !/^[a-z0-9][a-z0-9-]{0,62}$/.test(name.trim()))) {
             toast(t("instance.err.cloudName"), "error");
             return;
           }
@@ -948,7 +957,34 @@
           }
           state.provisioning = "succeeded";
           addLog("✓ [3/3] Local instance ready!", "#3fb950");
+          // Pages publishes out/, which only exists after a build. Running it
+          // here means the Deploy Pages button can never publish nothing — or
+          // publish a stale out/ from an earlier build.
+          addLog(`🔨 [3/4] ${t("instance.building")}`, "#58a6ff");
+          try {
+            await invoke("build_project", { targetDir: state.targetDir });
+            // The build runs in the background; log the outcome as it lands.
+            const buildWatch = setInterval(async () => {
+              const st = await invoke("deploy_status").catch(() => null);
+              if (!st || st.running) return;
+              clearInterval(buildWatch);
+              if (st.success) {
+                addLog("✓ " + t("instance.buildDone"), "#3fb950");
+              } else {
+                state.provisioning = "failed";
+                addLog(`✗ ${String(st.error || t("toast.error", { msg: "" })).slice(0, 200)}`, "#f85149");
+                renderCurrentStep();
+              }
+            }, 1200);
+          } catch (err) {
+            state.provisioning = "failed";
+            addLog(`✗ Build failed: ${String(err)}`, "#f85149");
+            toast(t("toast.error", { msg: String(err) }), "error");
+            renderCurrentStep();
+            return;
+          }
           if (finishBtn) finishBtn.disabled = false;
+          addLog(`✓ [4/4] ${t("instance.localReady")}`, "#3fb950");
         }
       } catch (err) {
         state.provisioning = "failed";
@@ -1220,29 +1256,35 @@
         actionRow.appendChild(openSiteBtn);
       }
 
-      const deployPagesBtn = el("button", { class: "btn btn-sm btn-primary" }, svgIcon("M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5", 14), "Deploy Pages (npm run deploy:pages)");
-      deployPagesBtn.addEventListener("click", async () => {
-        try {
-          await invoke("set_project_root", { root: state.targetDir });
-          await invoke("deploy_pages_cli");
-          toast("Deploy Pages started", "success");
-        } catch (e) {
-          toast(t("toast.error", { msg: String(e) }), "error");
-        }
-      });
-      actionRow.appendChild(deployPagesBtn);
+      // Redeploying only makes sense for an instance that was actually deployed to
+      // Cloudflare. Offering it for a local-only instance published into
+      // whatever Pages project the template happened to name — so the button is
+      // gated on the same condition as the rest of the cloud actions.
+      if (state.cloud.enabled) {
+        const deployPagesBtn = el("button", { class: "btn btn-sm btn-primary" }, svgIcon("M12 2L2 7l10 5 10-5-10-5zM2 17l10 5 10-5M2 12l10 5 10-5", 14), t("instance.redeploy.pages"));
+        deployPagesBtn.addEventListener("click", async () => {
+          try {
+            await invoke("set_project_root", { root: state.targetDir });
+            await invoke("deploy_pages_cli");
+            toast(t("instance.redeploy.pagesStarted"), "success");
+          } catch (e) {
+            toast(t("toast.error", { msg: String(e) }), "error");
+          }
+        });
+        actionRow.appendChild(deployPagesBtn);
 
-      const deployWorkerBtn = el("button", { class: "btn btn-sm btn-primary" }, svgIcon("M13 10V3L4 14h7v7l9-11h-7z", 14), "Deploy Worker (npm run deploy:worker)");
-      deployWorkerBtn.addEventListener("click", async () => {
-        try {
-          await invoke("set_project_root", { root: state.targetDir });
-          await invoke("deploy_worker_cli");
-          toast("Deploy Worker started", "success");
-        } catch (e) {
-          toast(t("toast.error", { msg: String(e) }), "error");
-        }
-      });
-      actionRow.appendChild(deployWorkerBtn);
+        const deployWorkerBtn = el("button", { class: "btn btn-sm btn-primary" }, svgIcon("M13 10V3L4 14h7v7l9-11h-7z", 14), t("instance.redeploy.worker"));
+        deployWorkerBtn.addEventListener("click", async () => {
+          try {
+            await invoke("set_project_root", { root: state.targetDir });
+            await invoke("deploy_worker_cli");
+            toast(t("instance.redeploy.workerStarted"), "success");
+          } catch (e) {
+            toast(t("toast.error", { msg: String(e) }), "error");
+          }
+        });
+        actionRow.appendChild(deployWorkerBtn);
+      }
 
       const switchBtn = el("button", { class: "btn btn-sm" }, t("instance.result.switchProject"));
       switchBtn.addEventListener("click", async () => {

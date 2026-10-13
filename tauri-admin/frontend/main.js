@@ -273,9 +273,21 @@
     { route: "prereq", icon: "M9 12l2 2 4-4m6 2a9 9 0 1 1-18 0 9 9 0 0 1 18 0z", labelKey: "nav.prereqs" },
   ];
 
-  function navigateDefault(targetRoute = null) {
+  async function navigateDefault(targetRoute = null) {
     renderSidebarNav();
-    navigate(targetRoute || "instance");
+    if (targetRoute) return navigate(targetRoute);
+    // A project with no config file has never been set up, so the guided
+    // Setup Wizard is the only sensible landing page. Previously boot always
+    // jumped straight to the Instance Generator, which left the wizard — the
+    // view its own header says "runs automatically on first launch" — with no
+    // reachable entry point at all.
+    try {
+      const probe = await invoke("config_exists", {});
+      return navigate(probe === false ? "wizard" : "instance");
+    } catch {
+      // A backend that cannot answer must not strand the user on a blank page.
+      return navigate("instance");
+    }
   }
 
   function renderSidebarNav() {
@@ -459,6 +471,9 @@
     register("deploy", window.OslerAdminViews.deploy);
     register("settings", window.OslerAdminViews.settings);
     register("dashboard", window.OslerAdminViews.dashboard);
+    // Registered after the others so a first launch (no config file) can land
+    // here; without this the view existed on disk but was unreachable.
+    register("wizard", window.OslerAdminViews.wizard);
 
     wcInit();
 

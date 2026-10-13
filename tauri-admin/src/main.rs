@@ -77,6 +77,7 @@ fn main() {
             deploy::deploy_status,
             deploy::deploy_stop,
             deploy::clear_deploy_logs,
+            deploy::build_project,
             deploy::deploy_pages_cli,
             deploy::deploy_worker_cli,
             deploy::deploy_cloudflare_full_stack,

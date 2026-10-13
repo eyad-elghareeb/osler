@@ -1244,6 +1244,65 @@ fn run_streaming_cmd(cmd_name: &str, args: &[&str], cwd: &Path) -> Result<String
 }
 
 /// Deploy static Next.js export to Cloudflare Pages via `npm run deploy:pages`.
+/// Build the instance's frontend (`npm run build`) into `out/`.
+///
+/// Deploying Pages publishes the `out/` directory, so without a build the
+/// deploy publishes nothing — or, worse, an `out/` left over from an earlier
+/// build of different code. Making the build an explicit step removes both.
+#[tauri::command]
+pub async fn build_project(
+    target_path: Option<String>,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = match target_path {
+        Some(p) => std::path::PathBuf::from(p),
+        None => crate::commands::root_or_err_pub(&state)?,
+    };
+    if !root.join("package.json").is_file() {
+        return Err(format!("No project found at {}", root.display()));
+    }
+    {
+        let mut g = match shared_deploy().lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        g.provider = "build".into();
+        g.running = true;
+        g.success = false;
+        g.started_at = now_millis();
+        g.ended_at = 0;
+        g.logs.clear();
+        g.error = String::new();
+    }
+    let root_clone = root.clone();
+    std::thread::spawn(move || {
+        log_info("Building the frontend (npm run build)…");
+        let res = run_streaming_cmd("npm", &["run", "build"], &root_clone);
+        let mut g = match shared_deploy().lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        };
+        g.running = false;
+        g.ended_at = now_millis();
+        match res {
+            Ok(out) => {
+                if !root_clone.join("out").is_dir() {
+                    g.success = false;
+                    g.error = "The build finished but produced no out/ folder to publish.".into();
+                } else {
+                    g.success = true;
+                    g.result_url = format!("{}\n{}", g.result_url, out.trim()).trim().to_string();
+                }
+            }
+            Err(e) => {
+                g.success = false;
+                g.error = e;
+            }
+        }
+    });
+    Ok(json!({ "started": true }))
+}
+
 #[tauri::command]
 pub async fn deploy_pages_cli(state: State<'_, ProjectRoot>) -> Result<Value, String> {
     let root = crate::commands::root_or_err_pub(&state)?;
