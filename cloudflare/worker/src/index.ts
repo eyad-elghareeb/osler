@@ -1177,6 +1177,25 @@ async function emailEnabled(env: Env): Promise<boolean> {
 }
 
 /**
+ * Whether the instance actually enforces address verification. Three things
+ * must hold: the owner enabled email, a delivery provider is wired, and
+ * APP_ORIGIN is set (the verification link is built from it).
+ *
+ * The login gate must key off THIS rather than `email_verified_at` alone.
+ * Gating on the column alone locks out every account that registered with an
+ * email address on an instance with no relay worker: issueVerifyEmail
+ * silently returns false, the mail is never sent, and the owner can never
+ * satisfy a check they have no way to clear. The gate exists as anti-spam for
+ * mass-registered bots — with no way to deliver a challenge there is nothing
+ * to spam, so skipping it costs nothing.
+ */
+async function emailVerificationRequired(env: Env): Promise<boolean> {
+  if (!(await emailEnabled(env))) return false;
+  if (!emailProviderReady(env)) return false;
+  return !!env.APP_ORIGIN;
+}
+
+/**
  * Issue (or re-send) the address-verification mail for a user. Reuses an
  * outstanding token when one exists so repeated triggers don't pile rows
  * into email_verify_tokens — registration, the login gate, the resend form,
@@ -8706,6 +8725,14 @@ export default {
         // outage must never fail the registration itself.
         if (email) {
           const mailed = await issueVerifyEmail(env, userId, email);
+          // Withholding the session only makes sense when a challenge can
+          // actually be delivered. On an instance with no relay worker there
+          // is no mail to wait for, so the account signs straight in like a
+          // username-only signup instead of stranding the user in a state
+          // they cannot exit.
+          if (!mailed && !(await emailVerificationRequired(env))) {
+            return json(await issueSessionWithRefresh(user, env, request.headers.get("user-agent")), 201, origin, log);
+          }
           return json({ ok: true, verifySent: mailed }, 201, origin, log);
         }
         return json(await issueSessionWithRefresh(user, env, request.headers.get("user-agent")), 201, origin, log);
@@ -8748,8 +8775,9 @@ export default {
         // email) and Google-provisioned accounts (stamped at link time) are
         // unaffected. A fresh link goes out with the rejection and the resend
         // form is the fallback. The password was correct, so this reveals
-        // nothing beyond what the requester already proved.
-        if (user.email && !user.email_verified_at) {
+        // nothing beyond what the requester already proved. Skipped entirely
+        // when the instance has no way to deliver the challenge.
+        if (user.email && !user.email_verified_at && (await emailVerificationRequired(env))) {
           await issueVerifyEmail(env, user.id, user.email);
           return json({ error: "Verify your email address to sign in — a fresh link is on its way.", code: "email_unverified" }, 403, origin, log);
         }
