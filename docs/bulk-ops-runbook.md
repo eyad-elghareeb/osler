@@ -88,6 +88,30 @@ never alias and re-runs are idempotent.
 the destination after. Renames repoint D1; copies do not. Neither nests
 (a folder can never be copied/moved into itself).
 
+## Folder-scoped regeneration invariants (permanent — do not simplify)
+
+Two rules that a scope depends on, both found the hard way when a display
+rename silently refused to apply. They are NOT temporary and must not be
+"cleaned up":
+
+1. **`listingTruncated` means "we stopped before the end", not "there is
+   another page."** R2 reports `truncated: true` on the first page of *any*
+   scope over 1000 keys, including one that completes on its second page.
+   Setting the flag on that (as it once was) labels every multi-page scope
+   incomplete, which forces the merge into upsert-only mode — the stale-node
+   drop then never runs, so a renamed or removed folder stays in the manifest
+   forever and its old title survives every regeneration. The flag is set only
+   when the page cap or the ledger actually stops the scan.
+2. **Snapshot the previous nodes before pruning them.** The builder reads the
+   previous node's `fileMeta` cache to avoid re-fetching pack bodies it already
+   knows. Pruning first guarantees an empty cache on every run, so each pass
+   re-fetches the alphabetically-first packs, exhausts the metadata budget and
+   marks the rest stale — a scope that can never converge. Snapshots are taken
+   before the prune and passed through as `oldNode`.
+
+Both are covered by `cloudflare/worker/src/__tests__/` regeneration tests; if
+you touch the listing or merge paths, run the worker suite first.
+
 **From the Content Studio:** *More → Verify folder* and *More → Copy
 folder*, both admin-gated and prefilled from the folder on screen. Verify is
 read-only and reports keys / content files / media files / already-adopted plus

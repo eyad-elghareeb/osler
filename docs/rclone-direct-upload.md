@@ -101,10 +101,20 @@ Worker and carries its own copy), and the path, the uid and every key stay
 exactly as they are.
 
 Because the generators read the table, the correction **survives** the next
-`regenerate_manifest_folder` instead of reverting to the typo. To apply it to a
-live instance, write the manifest with `update_published_content` (read it
-first, pass `expectedCurrentBody`), then `smart_update_manifest` or
-`regenerate_manifest_folder` for the category.
+`regenerate_manifest_folder` instead of reverting to the typo.
+
+Applying it to a live instance does **not** mean editing the manifest by hand —
+`update_published_content` refuses keys outside `content-files/`, so a
+hand-written title is not an option. Run the folder-scoped regeneration and let
+the generator write it:
+
+```
+regenerate_manifest_folder { prefix: "content-files/qbank/Opthalmo/" }
+```
+
+Re-run until `partial: false`; the `fileMeta` cache makes each pass cheaper and
+the counts converge (2 runs on the last large folder). See the regeneration
+invariants in `docs/bulk-ops-runbook.md` if it refuses to settle.
 
 ### These entries are per-instance data
 
@@ -120,3 +130,24 @@ block elided (a code edit still fails the audit) and additionally requires the
 block to actually differ (so the allowance cannot rot into covering nothing).
 Adding an override to one instance without adding it to the other is a real
 drift and will fail `check:instances`.
+
+### Removing an override when it is no longer needed
+
+This is a temporary, instance-specific data entry, so it is meant to be deleted
+one day. Three things have to happen together, in this order:
+
+1. **Move the keys first, and only if reader progress can survive it.** A rename
+   moves every key, changes every uid, and each reader's saved sessions, SM-2
+   state, bookmarks and highlights are keyed by path/uid — so all of it resets.
+   Announce it, or expect the loss. If you cannot accept that, keep the override
+   and stop here; it is the cheaper option and it is not doing any harm.
+2. **Rename the folder** with `r2-rename-prefix`, `adopt_folder` the destination,
+   and verify the manifest republishes from it.
+3. **Then delete the entry** from `CONTENT_TITLE_OVERRIDES` in both
+   `cloudflare/worker/src/r2-keys.ts` and `scripts/generate-content-manifests.js`
+   and redeploy the Worker. Leaving it in place after the rename is harmless
+   (it matches nothing), but it hides the fact that the folder is now correct, so
+   remove it in the same change.
+
+Never delete the entry *before* step 1: the typo becomes the display name again
+immediately, because the folder is still misspelled.

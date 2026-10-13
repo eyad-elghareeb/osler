@@ -79,6 +79,12 @@ export const TYPE_CANONICAL_FILE: Record<string, string> = {
  * `tauri-admin/src/manifest.rs`. Regeneration reads this, which is what makes
  * the correction survive the next `regenerate_manifest_folder` instead of
  * silently reverting to the typo.
+ *
+ * Removing an entry when it is no longer needed is a 3-step recipe with an
+ * ordering constraint that matters: see
+ * `docs/rclone-direct-upload.md` § "Removing an override when it is no longer
+ * needed". Deleting it before the folder itself is fixed makes the typo the
+ * display name again.
  */
 export const CONTENT_TITLE_OVERRIDES: Readonly<Record<string, string>> = {
   // ── Instance-specific overrides ────────────────────────────────────────────

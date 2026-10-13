@@ -40,7 +40,10 @@ const ASSET_FOLDERS = new Set(["images", "assets", "media"]);
  * MUST stay identical to `CONTENT_TITLE_OVERRIDES` in
  * `cloudflare/worker/src/r2-keys.ts`, which is the table the live instance's
  * manifest regeneration reads — if these two drift, a regenerated manifest
- * reverts the correction on one deployment path and not the other.
+ * reverts the correction on one deployment path and not the other. Removing an
+ * entry is a 3-step recipe and must happen AFTER the folder itself is fixed:
+ * see `docs/rclone-direct-upload.md` § "Removing an override when it is no
+ * longer needed".
  */
 const CONTENT_TITLE_OVERRIDES = {
   // ── Instance-specific overrides ──────────────────────────────────────────
