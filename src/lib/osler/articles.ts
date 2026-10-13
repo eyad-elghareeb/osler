@@ -505,6 +505,23 @@ export async function listLeafNodes(): Promise<ContentTreeNode[]> {
   return result;
 }
 
+/**
+ * Does this markdown-named file actually hold a standalone HTML document?
+ *
+ * A calculator, an interactive figure or an exported page saved as `index.md`
+ * is classified by extension alone, so it went to the markdown reader: the
+ * doctype/head/body tags are not markdown, and even where raw HTML survives,
+ * the sanitizer strips the inline `<script>`, leaving a page that paints but is
+ * dead. An `.md` extension must not decide this.
+ *
+ * Deliberately narrow — a prose article may contain an HTML *fragment*, and that
+ * must keep rendering as markdown. A complete document (doctype or a root `<html>`
+ * element) is not ambiguous.
+ */
+export function looksLikeHtmlDocument(text: string): boolean {
+  return /^\s*(<!DOCTYPE\s+html|<html[\s>])/i.test(text);
+}
+
 /** Fetch and parse metadata from files in a leaf node (md, pdf, html). */
 async function loadLeafMeta(node: ContentTreeNode): Promise<ArticleMeta[]> {
   await loadConfig();
@@ -559,6 +576,18 @@ async function loadLeafMeta(node: ContentTreeNode): Promise<ArticleMeta[]> {
       const res = await fetchWithLocalFallback(contentFileUrl("library", filePath), localContentUrl("library", filePath));
       if (!res.ok) return null;
       const text = await res.text();
+      // A complete HTML document saved with a .md name is an HTML article, and
+      // it has to be listed as one or the reader picks the wrong renderer.
+      if (looksLikeHtmlDocument(text)) {
+        const titleMatch = text.match(/<title[^>]*>([^<]+)<\/title>/i);
+        return {
+          file: filePath,
+          title: titleMatch?.[1]?.trim() ?? file.replace(/\.(md|html)$/, "").replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+          specialty: node.title,
+          lang: node.lang ?? "en",
+          contentType: "html" as ArticleContentType,
+        } as ArticleMeta;
+      }
       const { meta } = parseFrontmatter(text);
       const articleMeta: ArticleMeta = {
         file: filePath,
@@ -783,6 +812,22 @@ export async function loadArticleContent(filePath: string): Promise<Article | nu
   const res = await fetchWithLocalFallback(contentFileUrl("library", filePath), localContentUrl("library", filePath));
   if (!res.ok) return null;
   const text = await res.text();
+  // An HTML document saved under a .md name (an interactive calculator, an
+  // exported figure) is not markdown. Classified by extension it went to the
+  // markdown reader, where the sanitizer strips its inline <script> — so it
+  // painted and never worked. Serve it as the standalone document it is.
+  if (looksLikeHtmlDocument(text)) {
+    const titleMatch = text.match(/<title[^>]*>([^<]+)<\/title>/i);
+    return cacheParsedArticle(key, {
+      file: filePath.split("/").pop() ?? "",
+      title: titleMatch?.[1]?.trim() ?? (filePath.split("/").pop() ?? "").replace(/\.md$/, "").replace(/-/g, " "),
+      content: text,
+      html: text,
+      fileUrl: `${libraryBaseUrl()}${filePath}`,
+      lang: (await lookupNodeLangForFile(filePath)) ?? "en",
+      contentType: "html",
+    });
+  }
   const { meta, body } = parseFrontmatter(text);
   const articleDir = filePath.includes("/")
     ? filePath.slice(0, filePath.lastIndexOf("/") + 1)
