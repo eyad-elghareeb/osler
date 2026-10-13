@@ -1190,9 +1190,24 @@ async function emailEnabled(env: Env): Promise<boolean> {
  * to spam, so skipping it costs nothing.
  */
 async function emailVerificationRequired(env: Env): Promise<boolean> {
-  if (!(await emailEnabled(env))) return false;
-  if (!emailProviderReady(env)) return false;
-  return !!env.APP_ORIGIN;
+  return shouldRequireEmailVerification({
+    ownerEnabled: await emailEnabled(env),
+    providerReady: emailProviderReady(env),
+    appOrigin: env.APP_ORIGIN,
+  });
+}
+
+/**
+ * The truth table behind `emailVerificationRequired`, kept pure so it can be
+ * tested without a request. `providerReady` covers the relay binding, the
+ * relay URL pair, and Resend.
+ */
+export function shouldRequireEmailVerification(input: {
+  ownerEnabled: boolean;
+  providerReady: boolean;
+  appOrigin?: string;
+}): boolean {
+  return input.ownerEnabled && input.providerReady && !!input.appOrigin;
 }
 
 /**
