@@ -53,7 +53,7 @@ import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-he
 import { aggregateClsRoutes, aggregateMetrics, aggregateShiftSources, type VitalRow } from "./web-vitals";
 import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, copyPageSize, isBackfillCategory, escapeLike, BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, type OpLedger } from "./backfill-scope";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT, metadataForDataFile, mergeFileMetas, type FileMeta } from "./backfill-adopt";
-import { CATEGORY_TO_DEFAULT_TYPE, CATEGORY_TYPE_MAP, clampInt, guessImageContentType, isArticleMetaFileName, r2KeyTooLong, resolvePublishDestination, assertNoSilentMove, MAX_DRAFT_BODY_BYTES, ROUNDTRIP_MAX_ASSETS, ROUNDTRIP_ASSET_FILE_BYTES, assertImportAssetShape } from "./r2-keys";
+import { CATEGORY_TO_DEFAULT_TYPE, CATEGORY_TYPE_MAP, clampInt, guessImageContentType, isArticleMetaFileName, r2KeyTooLong, resolvePublishDestination, assertNoSilentMove, folderNodeTitle, MAX_DRAFT_BODY_BYTES, ROUNDTRIP_MAX_ASSETS, ROUNDTRIP_ASSET_FILE_BYTES, assertImportAssetShape } from "./r2-keys";
 import {
   contentWriteKeyError,
   planParts,
@@ -2665,7 +2665,7 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
         if (oldNodes.has(branchPath)) continue;
         oldNodes.set(branchPath, {
           uid: buildUid(parentType || "quiz", parts.slice(0, depth)),
-          title: parts[depth - 1].replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+          title: folderNodeTitle(category, branchPath, parts[depth - 1].replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())),
           type: parentType || "quiz",
           path: `${branchPath}/`,
           files: [],
@@ -2692,7 +2692,7 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
       const branchType = parentType || inferTypeFromFileName(folders.get(branchPath)?.files || []) || "quiz";
       nodes.set(branchPath, {
         uid: buildUid(branchType, parts.slice(0, depth)),
-        title: parts[depth - 1].replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+        title: folderNodeTitle(category, branchPath, parts[depth - 1].replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())),
         type: branchType,
         path: `${branchPath}/`,
         files: [],
@@ -2977,7 +2977,7 @@ async function buildFolderNode(
   }
   const node: any = {
     uid,
-    title: fp ? fp.split("/").pop()!.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : category,
+    title: fp ? folderNodeTitle(category, fp, fp.split("/").pop()!.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())) : category,
     type: inferredType,
     path: fp ? `${fp}/` : "",
     files,
@@ -3151,7 +3151,7 @@ async function updateManifestIncremental(env: Env, category: string, touchedPath
       const branchType = parentType || "quiz";
       flatNodes.set(branchPath, {
         uid: buildUid(branchType, parts.slice(0, depth)),
-        title: parts[depth - 1].replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+        title: folderNodeTitle(category, branchPath, parts[depth - 1].replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())),
         type: branchType,
         path: `${branchPath}/`,
         files: [],
@@ -3373,7 +3373,7 @@ async function regenerateManifestForScope(
       const branchType = parentType || inferTypeFromFileName(folders.get(branchPath)?.files || []) || "quiz";
       const branch = {
         uid: buildUid(branchType, parts.slice(0, depth)),
-        title: parts[depth - 1].replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+        title: folderNodeTitle(category, branchPath, parts[depth - 1].replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())),
         type: branchType,
         path: `${branchPath}/`,
         files: [],
@@ -3389,7 +3389,7 @@ async function regenerateManifestForScope(
   } else if (!scopedNodes.has(clean) && !flatNodes.has(clean)) {
     scopedNodes.set(clean, {
       uid: buildUid(parentType || "quiz", clean.split("/")),
-      title: clean.split("/").pop()!.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+      title: folderNodeTitle(category, clean, clean.split("/").pop()!.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())),
       type: parentType || "quiz",
       path: `${clean}/`,
       files: [],

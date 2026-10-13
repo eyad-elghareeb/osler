@@ -27,6 +27,41 @@ const MANIFEST_NAME = "manifest.json";
 // list with their `media/` prefix so precache URLs resolve correctly.
 const ASSET_FOLDERS = new Set(["images", "assets", "media"]);
 
+/**
+ * Display names that must not be derived from the folder name.
+ *
+ * A node's title IS its folder name — that is the content convention — but a
+ * folder can be misspelled (`qbank/Opthalmo`, missing the `h`). Correcting it
+ * in storage would move every key, change every uid, and reset each student's
+ * saved sessions, SM-2 state and bookmarks, which are keyed by path/uid. So the
+ * spelling is corrected in the DISPLAY name and the path is left alone.
+ *
+ * Keyed by category + category-relative folder path, with no trailing slash.
+ * MUST stay identical to `CONTENT_TITLE_OVERRIDES` in
+ * `cloudflare/worker/src/r2-keys.ts`, which is the table the live instance's
+ * manifest regeneration reads — if these two drift, a regenerated manifest
+ * reverts the correction on one deployment path and not the other.
+ */
+const CONTENT_TITLE_OVERRIDES = {
+  // ── Instance-specific overrides ──────────────────────────────────────────
+  // Entries here are DATA for one live instance, not behaviour for the product,
+  // and each one is commented out in `osler` so a self-hosted or template
+  // instance never carries a folder name it does not have. Add yours on the
+  // instance and comment it out here.
+  //
+  // "qbank/Opthalmo": "Ophthalmology", // osler-mu61 only — folder is misspelled in storage
+};
+
+/** Title for a folder node: the override for this folder, else its title-cased name. */
+function folderNodeTitle(category, folderPath, fallback) {
+  return CONTENT_TITLE_OVERRIDES[`${category}/${folderPath.replace(/^\/+|\/+$/g, "")}`] || fallback;
+}
+
+/** The folder-name → title rule, used everywhere a node title is derived. */
+function titleFromDirName(dirName) {
+  return dirName.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
 // Direct folder name → type mapping
 const FOLDER_TYPE_MAP = {
   flashcard: "flashcard",
@@ -337,7 +372,7 @@ function getImageFileNames(dirPath) {
 /**
  * Recursively scan a directory and build content tree nodes.
  */
-function scanDirectory(dirPath, relativePath, parentType) {
+function scanDirectory(dirPath, relativePath, parentType, category = "") {
   if (!fs.existsSync(dirPath)) return [];
 
   const entries = fs.readdirSync(dirPath, { withFileTypes: true })
@@ -362,12 +397,12 @@ function scanDirectory(dirPath, relativePath, parentType) {
 
     if (grandSubdirs.length > 0) {
       // Branch node — has subfolders, recurse
-      const children = scanDirectory(childPath, childRelative, parentType);
+      const children = scanDirectory(childPath, childRelative, parentType, category);
       const type = parentType || inferTypeFromFolder(childPath) || "quiz";
       const uid = buildUid(type, childRelative.split("/"));
       nodes.push({
         uid,
-        title: dir.name.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+        title: folderNodeTitle(category, childRelative, titleFromDirName(dir.name)),
         type,
         path: childRelative + "/",
         files: getDataFileNames(childPath),
@@ -383,7 +418,7 @@ function scanDirectory(dirPath, relativePath, parentType) {
       const files = getDataFileNames(childPath);
       nodes.push({
         uid,
-        title: dir.name.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+        title: folderNodeTitle(category, childRelative, titleFromDirName(dir.name)),
         type,
         path: childRelative + "/",
         files,
@@ -402,7 +437,7 @@ function scanDirectory(dirPath, relativePath, parentType) {
     const files = dataFiles.map((e) => e.name).sort();
     return [{
       uid,
-      title: path.basename(dirPath).replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+      title: folderNodeTitle(category, relativePath, titleFromDirName(path.basename(dirPath))),
       type,
       path: relativePath + "/",
       files,
@@ -431,7 +466,7 @@ function generate() {
     const categoryPath = path.join(CONTENT_DIR, category);
     const parentType = FOLDER_TYPE_MAP[category] || null; // null = auto-detect per folder
 
-    const items = scanDirectory(categoryPath, "", parentType);
+    const items = scanDirectory(categoryPath, "", parentType, category);
 
     // Derive manifest type: for mixed categories (qbank), use the most common type
     const manifestType = parentType || (items.length > 0 ? getDominantType(items) : "quiz");

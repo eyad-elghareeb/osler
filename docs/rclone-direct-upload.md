@@ -70,3 +70,53 @@ Three rules the loops depend on, all covered by tests:
   `assetsTruncated` / `complete:false`, so a half-copied pack can't
   masquerade as a published one (the failure that used to surface as images
   randomly 404ing for students).
+
+## 5. Correcting a folder's displayed name (without moving anything)
+
+A manifest node's title **is** its folder name — that is the content convention
+(`scripts/generate-content-manifests.js`, the Worker's manifest builder, and the
+same rule in `tauri-admin`), and it is why a folder needs no metadata file.
+
+So a misspelled or abbreviated folder (`qbank/Opthalmo`, missing the `h`) has
+only one obvious fix: rename the folder. **Do not, unless you accept the cost.**
+Renaming moves every key, changes every node `uid`, and each reader's saved
+sessions, SM-2 scheduling state, bookmarks and highlights are keyed by
+path/uid — so all of it resets. On the `Opthalmo` tree that is 1,357 keys,
+74 packs and 3,748 questions of history.
+
+Instead, correct the **display name only**:
+
+```ts
+// cloudflare/worker/src/r2-keys.ts
+export const CONTENT_TITLE_OVERRIDES: Readonly<Record<string, string>> = {
+  "qbank/Opthalmo": "Ophthalmology",
+};
+```
+
+Keyed by `category/<category-relative folder path>`, with no trailing slash —
+never by `uid`, because a rename must not be able to invalidate the state it is
+protecting. The same entry goes in `CONTENT_TITLE_OVERRIDES` in
+`scripts/generate-content-manifests.js` (the local generator runs outside the
+Worker and carries its own copy), and the path, the uid and every key stay
+exactly as they are.
+
+Because the generators read the table, the correction **survives** the next
+`regenerate_manifest_folder` instead of reverting to the typo. To apply it to a
+live instance, write the manifest with `update_published_content` (read it
+first, pass `expectedCurrentBody`), then `smart_update_manifest` or
+`regenerate_manifest_folder` for the category.
+
+### These entries are per-instance data
+
+An override describes one instance's content, so **comment the entry out in
+`osler`** and keep it active only on the instance that needs it. `osler` is the
+product/template and must never carry a folder name it does not have; a
+self-hosted instance that does have `qbank/Opthalmo` adds its own entry.
+
+This is the one deliberate difference between `osler` and `osler-mu61` in files
+that are otherwise byte-identical, so `npm run check:instances` treats the two
+generator files as *data-only divergent*: it compares them with the override
+block elided (a code edit still fails the audit) and additionally requires the
+block to actually differ (so the allowance cannot rot into covering nothing).
+Adding an override to one instance without adding it to the other is a real
+drift and will fail `check:instances`.

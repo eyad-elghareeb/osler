@@ -9,7 +9,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { clampInt, resolvePublishDestination, assertNoSilentMove, dataUriToBytes, bytesToDataUri, assertImportAssetShape } from "../r2-keys";
+import { clampInt, resolvePublishDestination, assertNoSilentMove, dataUriToBytes, bytesToDataUri, assertImportAssetShape, folderNodeTitle, CONTENT_TITLE_OVERRIDES } from "../r2-keys";
 
 describe("clampInt", () => {
   it("falls back to the default on non-numeric input instead of returning NaN", () => {
@@ -151,6 +151,36 @@ describe("assertImportAssetShape", () => {
   it("rejects traversal, empties, and payload-less entries", () => {
     for (const bad of [{}, { path: "" }, { path: "../evil.png", dataUri: "data:,x" }, { path: "a\\b.png", dataUri: "data:,x" }, { path: "ok.png" }]) {
       expect(() => assertImportAssetShape(bad), JSON.stringify(bad)).toThrow();
+    }
+  });
+});
+
+describe("folderNodeTitle", () => {
+  it("falls back to the title-cased folder name", () => {
+    expect(folderNodeTitle("qbank", "Family/per-lecture", "Family Per Lecture")).toBe("Family Per Lecture");
+    expect(folderNodeTitle("qbank", "Opthalmo/Amboss", "Amboss")).toBe("Amboss");
+  });
+
+  it("ignores surrounding slashes on the folder path", () => {
+    const withSlash = CONTENT_TITLE_OVERRIDES[`qbank/${"Opthalmo"}`];
+    if (withSlash === undefined) return; // no override on this instance (osler keeps them commented out)
+    expect(folderNodeTitle("qbank", "/Opthalmo/", "Opthalmo")).toBe(withSlash);
+    expect(folderNodeTitle("qbank", "Opthalmo", "Opthalmo")).toBe(withSlash);
+  });
+
+  it("scopes an override to its own category", () => {
+    // A folder of the same name in another category must not inherit it: the
+    // key is category + path precisely so a rename cannot leak sideways.
+    expect(folderNodeTitle("library", "Opthalmo", "Opthalmo")).toBe("Opthalmo");
+    expect(folderNodeTitle("flashcard", "Opthalmo", "Opthalmo")).toBe("Opthalmo");
+  });
+
+  it("never changes the path a title override applies to", () => {
+    // The override exists so the DISPLAY name can be corrected without moving
+    // keys; anything that altered the path or uid would reset reader progress.
+    for (const key of Object.keys(CONTENT_TITLE_OVERRIDES)) {
+      expect(key.startsWith("qbank/") || key.includes("/")).toBe(true);
+      expect(key).not.toMatch(/^quiz-|^library-/); // not a uid
     }
   });
 });

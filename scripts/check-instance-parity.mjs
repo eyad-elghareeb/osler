@@ -115,6 +115,26 @@ const EXPECTED_DIFFERENT = {
   "cloudflare/worker/wrangler.toml": "real D1 ids, live bindings, per-instance origins and Turnstile",
 };
 
+/**
+ * Files that differ ONLY in their per-instance data entries — never in code.
+ *
+ * The title-override table is exactly this: the lookup and its call sites are
+ * shared behaviour, while the entries are data one instance adds and the other
+ * keeps commented out. Listing them as plain "expected to differ" would let any
+ * future edit drift silently, so the comparison strips the override BLOCK and
+ * requires the rest of the file to be byte-identical, and additionally requires
+ * the block itself to still differ (otherwise the entry has rotted away and
+ * this allowance would cover nothing).
+ */
+const DATA_ONLY_DIFFERENT = {
+  "cloudflare/worker/src/r2-keys.ts": "CONTENT_TITLE_OVERRIDES entries are per-instance data",
+  "scripts/generate-content-manifests.js": "CONTENT_TITLE_OVERRIDES entries are per-instance data",
+};
+
+/** Replace the override table body with a marker so only its DATA is ignored. */
+const stripOverrideBlock = (s) =>
+  s.replace(/(CONTENT_TITLE_OVERRIDES(?:[^=]*)?=\s*\{)[\s\S]*?(\n\})/, "$1 /* per-instance entries elided */$2");
+
 const norm = (s) => s.replace(/\r\n/g, "\n");
 
 const drift = [];
@@ -130,7 +150,11 @@ for (const f of SHARED) {
     absent.push(`${f} (missing in mu61)`);
     continue;
   }
-  if (norm(readFileSync(a, "utf8")) !== norm(readFileSync(b, "utf8"))) drift.push(f);
+  const read = (p) => norm(readFileSync(p, "utf8"));
+  // A data-only file is compared with its override block elided, so a code edit
+  // still drifts while an added entry does not.
+  const strip = f in DATA_ONLY_DIFFERENT ? stripOverrideBlock : (s) => s;
+  if (strip(read(a)) !== strip(read(b))) drift.push(f);
 }
 
 const reported = drift.length;
@@ -146,6 +170,31 @@ for (const [f, why] of Object.entries(EXPECTED_DIFFERENT)) {
   console.log(`  ${state.padEnd(18)} ${f}  — ${why}`);
 }
 if (VERBOSE) for (const f of drift) console.log(`  DRIFT ${f}`);
+
+console.log(`\nexpected to differ (per-instance data only — code is identical):`);
+for (const [f, why] of Object.entries(DATA_ONLY_DIFFERENT)) {
+  const p = join(OSLER, f);
+  const q = join(MU61, f);
+  if (!existsSync(p) || !existsSync(q)) {
+    console.log(`  ${"MISSING".padEnd(18)} ${f}`);
+    continue;
+  }
+  const raw = (x) => norm(readFileSync(x, "utf8"));
+  const sameCode = stripOverrideBlock(raw(p)) === stripOverrideBlock(raw(q));
+  const hasEntries = /CONTENT_TITLE_OVERRIDES[^=]*=\s*\{[\s\S]*?"[^"]+"\s*:/.test(raw(q));
+  console.log(
+    `  ${(sameCode ? "code identical" : "CODE DRIFTED").padEnd(18)} ${f}  — ${why}` +
+      (sameCode && hasEntries ? "" : sameCode ? "  (mu61 has no entry — allowance covers nothing)" : ""),
+  );
+  if (!sameCode) {
+    console.error(`\naudit:instance-parity — ${f} differs OUTSIDE its per-instance data block\n`);
+    process.exit(1);
+  }
+  if (!hasEntries) {
+    console.error(`\naudit:instance-parity — ${f} is registered as data-only but osler-mu61 has no override entry\n`);
+    process.exit(1);
+  }
+}
 
 if (absent.length) {
   console.error("\naudit:instance-parity — files missing\n");

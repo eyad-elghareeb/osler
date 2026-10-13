@@ -60,9 +60,52 @@ export const TYPE_CANONICAL_FILE: Record<string, string> = {
   library: "index.md",
 };
 
+/**
+ * Display names that must not be derived from the folder name.
+ *
+ * A node's title IS its folder name — that is the whole content convention — but
+ * a folder can be misspelled (`qbank/Opthalmo`, missing the `h`) or use an
+ * abbreviation students would not recognise. Correcting it means renaming the
+ * FOLDER, which moves 1,357 keys, changes every `uid`, and resets each student's
+ * saved sessions, SM-2 state and bookmarks, because those are keyed by
+ * path/uid. So the spelling is corrected in the DISPLAY name only and the
+ * storage path is left exactly where it is.
+ *
+ * Keyed by category + category-relative folder path, NOT by uid or uid prefix:
+ * a rename must not be able to invalidate the very state it is protecting.
+ *
+ * MUST stay identical to `scripts/content-title-overrides.mjs` in the repo root
+ * (the local generator runs outside the Worker), and to the same table in
+ * `tauri-admin/src/manifest.rs`. Regeneration reads this, which is what makes
+ * the correction survive the next `regenerate_manifest_folder` instead of
+ * silently reverting to the typo.
+ */
+export const CONTENT_TITLE_OVERRIDES: Readonly<Record<string, string>> = {
+  // ── Instance-specific overrides ────────────────────────────────────────────
+  // Entries here are DATA for one live instance, not behaviour for the product,
+  // and each one should be commented out in `osler` so a self-hosted or template
+  // instance never carries a folder name it does not have. Add yours on the
+  // instance, and comment it out here.
+  //
+  // qbank/Opthalmo: "Ophthalmology", // osler-mu61 only — folder is misspelled in storage
+};
+
 export function slugifyTitle(input: string): string {
   const s = input.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 80);
   return s || "untitled";
+}
+
+/**
+ * Title for a folder node: the override when one is registered for this exact
+ * folder, otherwise the folder name title-cased the usual way.
+ *
+ * Takes the category so an override can never leak across categories, and the
+ * category-relative `folderPath` WITHOUT a trailing slash — the same shape the
+ * manifest stores in `node.path`, so the key is checkable directly.
+ */
+export function folderNodeTitle(category: string, folderPath: string, fallback: string): string {
+  const normalized = folderPath.replace(/^\/+|\/+$/g, "");
+  return CONTENT_TITLE_OVERRIDES[`${category}/${normalized}`] ?? fallback;
 }
 
 export interface PublishDestination {
