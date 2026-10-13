@@ -1213,6 +1213,38 @@ export const storage = {
     dispatchChange("osler-progress-changed");
   },
 
+  setFlagged(
+    uid: string,
+    qid: string,
+    engine: EngineType,
+    flagged: boolean,
+    metadata: { tags?: string[]; difficulty?: string } = {},
+  ) {
+    const key = `${uid}:${qid}`;
+    const existing = getCached<QuestionRecord>("progress", key);
+    const record: QuestionRecord = {
+      uid,
+      qid,
+      engine,
+      selected: existing?.selected,
+      correct: existing?.correct ?? false,
+      flagged,
+      dismissed: existing?.dismissed ?? false,
+      timestamp: Date.now(),
+      attempts: existing?.attempts ?? 0,
+      correctCount: existing?.correctCount ?? 0,
+      firstAttemptCorrect: existing?.firstAttemptCorrect,
+      firstAttemptAt: existing?.firstAttemptAt,
+      timeMs: existing?.timeMs,
+      avgTimeMs: existing?.avgTimeMs,
+      tags: existing?.tags ?? metadata.tags,
+      difficulty: existing?.difficulty ?? metadata.difficulty,
+    };
+    setCached("progress", key, record);
+    idbPut("progress", key, record).catch(console.warn);
+    dispatchChange("osler-progress-changed");
+  },
+
   getRecord(uid: string, qid: string): QuestionRecord | null {
     const record = getCached<QuestionRecord>("progress", `${uid}:${qid}`);
     return record?.deletedAt ? null : record;

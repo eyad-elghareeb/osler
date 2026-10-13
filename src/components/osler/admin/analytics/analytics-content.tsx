@@ -8,7 +8,7 @@ import {
   Cell, Pie, PieChart, ResponsiveContainer, Tooltip,
 } from "recharts";
 import { useI18n } from "@/components/osler/i18n-provider";
-import { AnimatedDisclosure, ChartCard, MetricBar, StatTile } from "@/components/osler/ui-primitives";
+import { AnimatedDisclosure, MetricBar, StatTile } from "@/components/osler/ui-primitives";
 import {
   ChartContainer, ChartEmpty, ChartTooltip, chartSeries,
 } from "@/components/osler/analytics-primitives";
@@ -130,15 +130,7 @@ export function AnalyticsContentPanel({ data, loading }: AnalyticsContentPanelPr
   }));
 
   return (
-    <ChartCard
-      title={
-        <span className="flex items-center gap-2">
-          <BookOpenCheck className="size-4 text-primary" />
-          {t("admin.analytics.content.title")}
-        </span>
-      }
-      subtitle={t("admin.analytics.content.desc")}
-    >
+    <div className="space-y-4">
       {loading ? (
         <div className="space-y-4">
           <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-3">
@@ -457,6 +449,6 @@ export function AnalyticsContentPanel({ data, loading }: AnalyticsContentPanelPr
           </div>
         </div>
       )}
-    </ChartCard>
+    </div>
   );
 }

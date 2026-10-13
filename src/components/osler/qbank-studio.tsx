@@ -1395,16 +1395,10 @@ export function QBankStudio({
             if (q) {
               const uid = q.sourceUid ?? activeItem?.uid ?? session.itemId;
               if (uid) {
-                const existing = storage.getRecord(uid, q.id);
                 const qEngine = q.correct >= 0 ? "quiz" : (q.rubric?.length ? "written" : session.engine);
-                storage.recordAnswer(uid, q.id, qEngine, {
-                  selected: existing?.selected,
-                  correct: existing?.correct ?? false,
-                  flagged: nextFlagged,
-                  dismissed: existing?.dismissed,
-                  timeMs: existing?.timeMs,
-                  tags: existing?.tags ?? q.tags,
-                  difficulty: existing?.difficulty ?? q.difficulty,
+                storage.setFlagged(uid, q.id, qEngine, nextFlagged, {
+                  tags: q.tags,
+                  difficulty: q.difficulty,
                 });
                 force();
               }
