@@ -146,6 +146,8 @@ export const en = {
     "login.guestTurnstileFailed": "Security check failed. Try again.",
     "login.guestTurnstileRequired": "Complete the security check to continue.",
     "login.turnstilePending": "Complete the security check above to continue.",
+    "login.turnstileFailed": "The security check could not load. It may be blocked by your network or browser privacy settings.",
+    "login.turnstileRetry": "Reload the security check",
     "login.footer": "Osler v1",
     "login.identifier": "Username or email",
     "login.identifierPlaceholder": "Username or email address",

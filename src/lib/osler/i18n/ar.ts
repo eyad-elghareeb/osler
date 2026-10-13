@@ -147,6 +147,8 @@ export const ar = {
     "login.guestTurnstileFailed": "فشل الفحص الأمني. حاول مرة أخرى.",
     "login.guestTurnstileRequired": "أكمل الفحص الأمني للمتابعة.",
     "login.turnstilePending": "أكمل الفحص الأمني أعلاه للمتابعة.",
+    "login.turnstileFailed": "تعذّر تحميل الفحص الأمني. قد يحجبه شبكتك أو إعدادات الخصوصية في المتصفح.",
+    "login.turnstileRetry": "إعادة تحميل الفحص الأمني",
     "login.footer": "أوسلر الإصدار 1",
     "login.identifier": "اسم المستخدم أو البريد الإلكتروني",
     "login.identifierPlaceholder": "اسم المستخدم أو البريد الإلكتروني",

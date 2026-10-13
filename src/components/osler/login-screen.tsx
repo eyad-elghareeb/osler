@@ -14,6 +14,7 @@ import {
   X,
   AlertTriangle,
   CheckCircle2,
+  RotateCcw,
 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
@@ -47,6 +48,7 @@ import {
   startGoogleLogin,
   verifyGuestTurnstile,
 } from "@/lib/osler/cloud";
+import { useTurnstile } from "@/hooks/use-turnstile";
 
 declare global {
   interface Window {
@@ -64,6 +66,8 @@ declare global {
       remove: (widgetId: string) => void;
       /** Re-issue the challenge in-place and produce a fresh single-use token. */
       reset: (widgetId: string) => void;
+      /** Raised when the challenge cannot be delivered (blocked, offline). */
+      "error-callback"?: () => void;
     };
   }
 }
@@ -114,8 +118,6 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
   const [verifySent, setVerifySent] = React.useState(false);
   const [usernameStatus, setUsernameStatus] = React.useState<"idle" | "checking" | "available" | "taken">("idle");
   const [turnstileToken, setTurnstileToken] = React.useState("");
-  const turnstileRef = React.useRef<HTMLDivElement>(null);
-  const turnstileWidgetId = React.useRef("");
   // True while a #cloudAuth ticket is being consumed (set from the initial
   // hash — the provider clears it via navigation on success or the error
   // event on failure). Covers the form so a half-signed-in user can't
@@ -128,31 +130,9 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
   const [guestDialogOpen, setGuestDialogOpen] = React.useState(false);
   const [guestName, setGuestName] = React.useState("");
   const [guestTurnstileToken, setGuestTurnstileToken] = React.useState("");
-  const guestTurnstileRef = React.useRef<HTMLDivElement>(null);
-  const guestTurnstileWidgetId = React.useRef("");
   const [guestVerifying, setGuestVerifying] = React.useState(false);
   const [guestError, setGuestError] = React.useState("");
 
-  // Turnstile tokens are single-use: once a submit fires (success OR failure)
-  // the presented token is spent. Reset the widget so the next attempt carries
-  // a fresh token instead of re-sending a dead one and bouncing off the
-  // server's fail-closed check.
-  const resetTurnstile = React.useCallback(() => {
-    setTurnstileToken("");
-    const widgetId = turnstileWidgetId.current;
-    if (!widgetId || !window.turnstile) return;
-    try {
-      window.turnstile.reset(widgetId);
-    } catch {
-      window.turnstile.remove(widgetId);
-      turnstileWidgetId.current = "";
-    }
-  }, []);
-
-  // Guests have no account to submit the main form, so their Turnstile
-  // challenge lives in the guest dialog. Mirror the main widget's render logic
-  // but scoped to the dialog's container (rendered only while it's open).
-  const guestTurnstileEnabled = cloudActive && !!getConfig().cloud.turnstileSiteKey;
   /** The main form's security check gates submit. Self-hosters without a site
    *  key are never blocked — the worker does not demand a token in that case
    *  either, so gating here would lock them out of their own instance. */
@@ -160,67 +140,42 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
   const turnstilePending = turnstileRequired && !turnstileToken;
   const emailEnabled = getConfig().email?.enabled !== false;
 
-  React.useEffect(() => {
-    const sitekey = getConfig().cloud.turnstileSiteKey;
-    if (!guestDialogOpen || !guestTurnstileEnabled || !sitekey) return;
+  const turnstile = useTurnstile({
+    sitekey: cloudActive ? getConfig().cloud.turnstileSiteKey : undefined,
+    active: cloudActive,
+    onToken: setTurnstileToken,
+    onExpired: () => setTurnstileToken(""),
+  });
+  const turnstileRef = turnstile.containerRef;
 
-    let cancelled = false;
-    let retryId = 0;
-    const render = () => {
-      if (cancelled) return;
-      const container = guestTurnstileRef.current;
-      // The dialog content mounts asynchronously (portal + animation), so the
-      // container may not exist on the first pass — retry briefly instead of
-      // giving up and leaving the Continue button permanently disabled.
-      if (!container || !container.isConnected) {
-        if (retryId < 40) retryId = window.setTimeout(render, 50);
-        return;
-      }
-      if (!window.turnstile) return;
-      if (guestTurnstileWidgetId.current) return;
-      container.replaceChildren();
-      guestTurnstileWidgetId.current = window.turnstile.render(container, {
-        sitekey,
-        callback: (token) => {
-          setGuestTurnstileToken(token);
-          setGuestError("");
-        },
-        "expired-callback": () => setGuestTurnstileToken(""),
-      });
-    };
-    const existing = document.querySelector<HTMLScriptElement>('script[src^="https://challenges.cloudflare.com/turnstile/"]');
-    if (existing) {
-      existing.addEventListener("load", render, { once: true });
-      render();
-    } else {
-      const script = document.createElement("script");
-      script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
-      script.async = true;
-      script.defer = true;
-      script.addEventListener("load", render, { once: true });
-      document.head.appendChild(script);
-    }
-    return () => {
-      cancelled = true;
-      window.clearTimeout(retryId);
-      const widgetId = guestTurnstileWidgetId.current;
-      if (widgetId && window.turnstile) window.turnstile.remove(widgetId);
-      guestTurnstileWidgetId.current = "";
-      setGuestTurnstileToken("");
-    };
-  }, [guestDialogOpen, guestTurnstileEnabled]);
+  // Turnstile tokens are single-use: once a submit fires (success OR failure)
+  // the presented token is spent. Reset the widget so the next attempt carries
+  // a fresh token instead of re-sending a dead one and bouncing off the
+  // server's fail-closed check.
+  const resetTurnstile = React.useCallback(() => {
+    setTurnstileToken("");
+    turnstile.reset();
+  }, [turnstile.reset]);
 
+  // Guests have no account to submit the main form, so their Turnstile
+  // challenge lives in the guest dialog. Same hook, scoped to the dialog's
+  // container (mounted only while it is open).
+  const guestTurnstileEnabled = cloudActive && !!getConfig().cloud.turnstileSiteKey;
+
+  const guestTurnstile = useTurnstile({
+    sitekey: getConfig().cloud.turnstileSiteKey,
+    active: guestDialogOpen && guestTurnstileEnabled,
+    onToken: (token) => {
+      setGuestTurnstileToken(token);
+      setGuestError("");
+    },
+    onExpired: () => setGuestTurnstileToken(""),
+  });
+  const guestTurnstileRef = guestTurnstile.containerRef;
   const resetGuestTurnstile = React.useCallback(() => {
     setGuestTurnstileToken("");
-    const widgetId = guestTurnstileWidgetId.current;
-    if (!widgetId || !window.turnstile) return;
-    try {
-      window.turnstile.reset(widgetId);
-    } catch {
-      window.turnstile.remove(widgetId);
-      guestTurnstileWidgetId.current = "";
-    }
-  }, []);
+    guestTurnstile.reset();
+  }, [guestTurnstile.reset]);
 
   const handleGuestContinue = async () => {
     const name = guestName.trim();
@@ -352,38 +307,6 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
     window.addEventListener("osler-cloud-auth-error", onAuthError);
     return () => window.removeEventListener("osler-cloud-auth-error", onAuthError);
   }, [t]);
-
-  React.useEffect(() => {
-    const sitekey = cloudActive ? getConfig().cloud.turnstileSiteKey : undefined;
-    const container = turnstileRef.current;
-    if (!sitekey || !container) return;
-    let widgetId = "";
-    const render = () => {
-      if (!window.turnstile || !container.isConnected) return;
-      container.replaceChildren();
-      widgetId = window.turnstile.render(container, {
-        sitekey,
-        callback: setTurnstileToken,
-        "expired-callback": () => setTurnstileToken(""),
-      });
-      turnstileWidgetId.current = widgetId;
-    };
-    const existing = document.querySelector<HTMLScriptElement>('script[src^="https://challenges.cloudflare.com/turnstile/"]');
-    if (existing) {
-      existing.addEventListener("load", render, { once: true });
-      render();
-    } else {
-      const script = document.createElement("script");
-      script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
-      script.async = true;
-      script.defer = true;
-      script.addEventListener("load", render, { once: true });
-      document.head.appendChild(script);
-    }
-    return () => {
-      if (widgetId && window.turnstile) window.turnstile.remove(widgetId);
-    };
-  }, [cloudActive]);
 
   // Safety: never trap the user behind the signing-in overlay — if neither
   // success (navigation unmounts us) nor the error event arrives, drop it.
@@ -808,10 +731,23 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
           {turnstileRequired && (
             <>
               <div ref={turnstileRef} className="flex justify-center min-h-[65px]" />
+              {/* The challenge could not be delivered (blocked third-party
+                  script, offline, stale cached bundle). Without this the form
+                  is a dead end: a permanently disabled button and a hint that
+                  blames the user for a network failure. */}
+              {turnstile.failed && (
+                <div className="flex flex-col items-center gap-2">
+                  <p className="text-center text-xs text-muted-foreground">{t("login.turnstileFailed")}</p>
+                  <Button type="button" variant="outline" size="sm" onClick={turnstile.retry}>
+                    <RotateCcw className="size-3.5 rtl-flip-x" />
+                    {t("login.turnstileRetry")}
+                  </Button>
+                </div>
+              )}
               {/* Why the button is disabled. An unexplained disabled control is a
                   dead end; the widget alone does not say "I am the thing you are
                   waiting for". */}
-              {turnstilePending && (
+              {turnstilePending && !turnstile.failed && (
                 <p className="text-center text-xs text-muted-foreground">{t("login.turnstilePending")}</p>
               )}
             </>
@@ -933,7 +869,16 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
               {guestTurnstileEnabled && (
                 <>
                   <div ref={guestTurnstileRef} className="flex justify-center min-h-[65px]" />
-                  {!guestTurnstileToken && (
+                  {guestTurnstile.failed && (
+                    <div className="flex flex-col items-center gap-2">
+                      <p className="text-center text-xs text-muted-foreground">{t("login.turnstileFailed")}</p>
+                      <Button type="button" variant="outline" size="sm" onClick={guestTurnstile.retry}>
+                        <RotateCcw className="size-3.5 rtl-flip-x" />
+                        {t("login.turnstileRetry")}
+                      </Button>
+                    </div>
+                  )}
+                  {!guestTurnstileToken && !guestTurnstile.failed && (
                     <p className="text-center text-xs text-muted-foreground">{t("login.turnstilePending")}</p>
                   )}
                 </>
