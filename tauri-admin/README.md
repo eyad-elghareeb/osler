@@ -56,11 +56,19 @@ tauri-admin/
 
 The **Instance Generator** view walks through the same steps as [SELF-HOSTING.md](../SELF-HOSTING.md) §4:
 
-1. **Prerequisites** — Node.js, Git, Wrangler, Cloudflare login (1-click installers for missing tools).
+1. **Prerequisites** — Node.js, Git, Wrangler, Cloudflare login. Each missing tool gets **Install for me** (winget for Node/Git on Windows, `npm install -g wrangler` for Wrangler) plus an **Install everything** button that does all three in dependency order. A download-page button remains as a manual fallback.
 2. **Site identity & engines** — name, tagline, GitHub repo, engine plugins, theme, language, sample content.
-3. **Cloudflare stack** — Worker/Pages/D1/R2 names, frontend origin, and optional Google Sign-In credentials (Client ID + Secret; the exact redirect URI is confirmed after deploy).
-4. **Automated deploy** — scaffolds the complete runnable instance, creates D1 + R2, preserves the canonical Worker bindings (including realtime Durable Object and cron), applies migrations to the selected D1 database, generates + writes `JWT_SECRET`, deploys the Worker twice so its callback URL is live, records the discovered Worker URL in `osler.config.json`, then builds and deploys Pages.
-5. **Finish setup** — the wizard only unlocks this step after a successful deployment and a saved Worker URL. Verify backend health, register the exact Google callback URI in Google Cloud Console before saving both OAuth credentials, then register and promote the first admin account.
+3. **Cloudflare stack** — Worker/Pages/D1/R2 names, frontend origin, the R2 account guide, the Turnstile how-to, and optional Google Sign-In credentials (Client ID + Secret; the exact redirect URI is confirmed after deploy).
+4. **Automated deploy** — scaffolds the complete runnable instance, runs `npm install` on it, creates D1 + R2, preserves the canonical Worker bindings (including realtime Durable Object and cron), applies migrations to the selected D1 database, generates + writes `JWT_SECRET`, deploys the Worker twice so its callback URL is live, records the discovered Worker URL in `osler.config.json`, then builds and deploys Pages.
+5. **Finish setup** — the wizard only unlocks this step after a successful deployment and a saved Worker URL. Verify backend health, register the exact Google callback URI in Google Cloud Console before saving both OAuth credentials, paste the Turnstile secret if a site key was entered, then register and promote the first admin account.
+
+### Why tools install correctly in one pass
+
+A winget install writes to the registry immediately, but a running process keeps the PATH it inherited at launch. Without intervention, "Install for me" would report success, the next **Check again** would still say Node.js is missing, and the deploy would die with `Failed to start command: node`. `prereq::apply_fresh_path` rebuilds PATH from `HKCU\Environment` + the machine environment block (expanding `%VAR%` tokens) and merges it over the inherited value, and it is applied to **every** child process — the prerequisite probes, the dependency installer, `deploy_cloudflare_full_stack`, and the secret/migration helpers. Two Windows-only unit tests pin the registry parse and the expansion rules.
+
+### Enabling R2 on a Cloudflare account
+
+Cloudflare refuses to create a bucket until R2 has been enabled once per account, and the failure surfaces mid-deploy as an entitlement error. Step 3 therefore carries a four-step guide (open the dashboard → purchase the R2 plan → card verification → verify) plus a **Verify R2 is ready** button backed by the `check_r2_access` command, which runs `wrangler r2 bucket list` and classifies the result into *ready*, *not logged in*, *not entitled*, or *wrangler missing*. An enabled account with zero buckets lists nothing on success, so the probe treats empty-and-exit-0 as ready — pinned by unit tests.
 
 ### Google Sign-In setup for a non-technical administrator
 
