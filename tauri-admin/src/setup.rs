@@ -116,6 +116,45 @@ fn run_captured(
     }
 }
 
+/// Thin re-exports so sibling modules can write Worker vars and run Wrangler
+/// without duplicating the command conventions (and the PATH refresh) that
+/// live in this module.
+pub fn worker_dir_pub(root: &Path) -> PathBuf {
+    worker_dir(root)
+}
+pub fn run_captured_pub(cmd: Command, stdin_data: Option<&str>, secs: u64) -> Result<(i32, String), String> {
+    run_captured(cmd, stdin_data, secs)
+}
+pub fn npx_command_pub(args: &[&str], cwd: &Path) -> Command {
+    npx_command(args, cwd)
+}
+pub use set_worker_var as set_worker_var_pub;
+
+/// Write a top-level string var into the Worker configuration, replacing an
+/// existing assignment of the same key.
+pub fn set_worker_var(root: &Path, key: &str, value: &str) -> Result<(), String> {
+    let toml_path = worker_dir(root).join("wrangler.toml");
+    let raw = std::fs::read_to_string(&toml_path)
+        .map_err(|e| format!("Could not read the Worker configuration: {}", e))?;
+    let mut out = String::with_capacity(raw.len() + value.len() + key.len() + 8);
+    let mut replaced = false;
+    for line in raw.lines() {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with(&format!("{} =", key)) && !line.starts_with(char::is_whitespace) {
+            out.push_str(&format!("{} = \"{}\"", key, value));
+            replaced = true;
+        } else {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    if !replaced {
+        out.push_str(&format!("\n{} = \"{}\"\n", key, value));
+    }
+    std::fs::write(&toml_path, out)
+        .map_err(|e| format!("Could not update the Worker configuration: {}", e))
+}
+
 /// Generate a cryptographically random secret via Node's crypto (Node is a
 /// hard prerequisite of the toolchain, so no extra Rust dependency).
 #[tauri::command]
@@ -188,6 +227,104 @@ pub async fn setup_write_secrets(
 pub struct SecretInput {
     pub name: String,
     pub value: String,
+}
+
+/// Turn a boolean Worker variable on/off in wrangler.toml without disturbing
+/// anything else in the file, then deploy so the change takes effect.
+///
+/// Needed because a secret alone does not enable a feature: the Worker reads
+/// `TURNSTILE_ENABLED` as a plain var, so pasting the Turnstile secret while
+/// the flag is "false" leaves the Worker ignoring it — while the student app,
+/// which keys off the site key in the config, still demands a challenge. The
+/// pair has to move together.
+pub fn set_worker_flag(root: &Path, key: &str, value: bool) -> Result<bool, String> {
+    let toml_path = worker_dir(root).join("wrangler.toml");
+    let raw = std::fs::read_to_string(&toml_path)
+        .map_err(|e| format!("Could not read the Worker configuration: {}", e))?;
+    let wanted = if value { "true" } else { "false" };
+    let mut out = String::with_capacity(raw.len());
+    let mut changed = false;
+    for line in raw.lines() {
+        let trimmed = line.trim_start();
+        // Only a top-level assignment — an indented one belongs to a nested
+        // table and must be left alone.
+        if trimmed.starts_with(&format!("{} =", key)) && !line.starts_with(char::is_whitespace) {
+            out.push_str(&format!("{} = \"{}\"", key, wanted));
+            changed = true;
+        } else {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    if !changed {
+        // Absent rather than false is the common shipped shape; append it to
+        // the top level so the owner's file keeps working.
+        out.push_str(&format!("\n{} = \"{}\"\n", key, wanted));
+    }
+    std::fs::write(&toml_path, out)
+        .map_err(|e| format!("Could not update the Worker configuration: {}", e))?;
+    Ok(changed)
+}
+
+/// Enable or disable bot protection end to end: flip the Worker flag, keep the
+/// secret in step, and redeploy. Disabling removes the secret too, so a stopped
+/// feature leaves nothing behind.
+#[tauri::command]
+pub async fn setup_set_turnstile(
+    target_dir: Option<String>,
+    enabled: bool,
+    secret: Option<String>,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = match target_dir {
+        Some(td) => PathBuf::from(td),
+        None => root_or_err_pub(&state)?,
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = worker_dir(&root);
+        if !dir.is_dir() {
+            return Err(format!("Worker directory not found: {}", dir.display()));
+        }
+        if enabled {
+            let secret = secret
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+                .ok_or_else(|| "Enter the secret key from Cloudflare to turn protection on.".to_string())?;
+            let (code, out) = run_captured(
+                npx_command(
+                    &["wrangler", "secret", "put", "TURNSTILE_SECRET_KEY"],
+                    &dir,
+                ),
+                Some(&secret),
+                120,
+            )?;
+            if code != 0 {
+                return Err(format!(
+                    "Cloudflare rejected the secret: {}",
+                    out.lines().last().unwrap_or("unknown error")
+                ));
+            }
+        } else {
+            // Already-off is a success, so turning it off twice is harmless.
+            let _ = run_captured(
+                npx_command(&["wrangler", "secret", "delete", "TURNSTILE_SECRET_KEY", "-y"], &dir),
+                None,
+                120,
+            );
+        }
+        set_worker_flag(&root, "TURNSTILE_ENABLED", enabled)?;
+        // The flag only takes effect on the next deploy.
+        let (code, out) = run_captured(npx_command(&["wrangler", "deploy"], &dir), None, 600)?;
+        if code != 0 {
+            return Err(format!(
+                "Protection was saved but the Worker could not be redeployed: {}",
+                out.lines().last().unwrap_or("unknown error")
+            ));
+        }
+        Ok(json!({ "enabled": enabled, "deployed": true }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Delete Worker secrets (`npx wrangler secret delete <name> -y`). This is

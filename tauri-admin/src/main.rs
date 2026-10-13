@@ -7,7 +7,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use osler_admin_lib::commands::{ProjectRoot, RunnerState};
-use osler_admin_lib::{commands, config, deploy, github, instance_updater, prereq, setup};
+use osler_admin_lib::{cf_limits, commands, config, core_sync, deploy, github, instance_updater, prereq, setup};
 use std::sync::Arc;
 
 fn main() {
@@ -88,6 +88,7 @@ fn main() {
             setup::setup_generate_secret,
             setup::setup_write_secrets,
             setup::setup_delete_secrets,
+            setup::setup_set_turnstile,
             setup::setup_promote_admin,
             setup::setup_demote_admin,
             setup::setup_list_admins,
@@ -97,6 +98,8 @@ fn main() {
             setup::setup_check_health,
             setup::deploy_email_worker,
             // Instance updater & patches
+            cf_limits::cf_limits_prepare,
+            cf_limits::cf_limits_connect,
             core_sync::plan_core_update,
             core_sync::apply_core_update,
             core_sync::instance_core_version,

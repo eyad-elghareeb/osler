@@ -95,6 +95,10 @@ const SHARED = [
   "docs/plan-upload-manifest-conversion-chapters.md",
   "eslint.config.mjs",
   "tauri-admin/scripts/check-i18n-parity.mjs",
+  // Added after a real drift escaped: a NEW shared file that only one instance
+  // has is invisible to a fixed list, and the instance missing it fails to
+  // build. Listing it here makes the next omission a reported failure.
+  "src/hooks/use-turnstile.ts",
 ];
 
 /** Files that are DELIBERATELY different per instance. Listed so the absence of

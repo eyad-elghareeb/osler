@@ -94,7 +94,7 @@
       // Which optional step-3 sections the user expanded. Defaults keep
       // Google / email / advanced settings hidden so non-technical owners
       // only see what they must fill in.
-      ui: { showAdvanced: false, showGoogle: false, showEmail: false, showR2: false },
+      ui: { showAdvanced: false, showGoogle: false, showEmail: false, showR2: false, showWorkers: false },
     };
 
     function slugifyName(s) {
@@ -654,6 +654,33 @@
           card.appendChild(r2Card);
         }
 
+        // ── Workers guide (nothing to buy, but the subdomain is worth showing) ──
+        const wkBtn = el("button", { class: "btn btn-sm", style: { marginBottom: "0.75rem" } }, (state.ui.showWorkers ? "▾ " : "▸ ") + t("instance.workers.title"));
+        wkBtn.addEventListener("click", () => { state.ui.showWorkers = !state.ui.showWorkers; renderStep3Cloud(); });
+        card.appendChild(wkBtn);
+        if (state.ui.showWorkers) {
+          const wkCard = el("div", {
+            style: {
+              background: "var(--surface-2)",
+              border: "1px solid var(--border)",
+              borderRadius: "var(--radius-sm)",
+              padding: "1rem",
+              marginBottom: "1.25rem",
+            },
+          });
+          wkCard.appendChild(
+            el("div", { style: { fontSize: "0.75rem", color: "var(--text-muted)", lineHeight: 1.6, marginBottom: "0.75rem" } }, t("instance.workers.intro"))
+          );
+          const wkSteps = [1, 2, 3].map((n) => el("li", { style: { marginBottom: "0.35rem" } }, t(`instance.workers.step${n}`)));
+          wkCard.appendChild(el("ol", { style: { margin: "0 0 0.75rem 1.25rem", padding: "0", fontSize: "0.75rem", color: "var(--text-muted)", lineHeight: 1.55 } }, wkSteps));
+          const wkRow = el("div", { style: { display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" } });
+          const wkDashBtn = el("button", { class: "btn btn-sm" }, t("instance.workers.openDash"));
+          wkDashBtn.addEventListener("click", () => invoke("open_external", { url: "https://dash.cloudflare.com/" }).catch((e) => toast(t("toast.error", { msg: String(e) }), "error")));
+          wkRow.appendChild(wkDashBtn);
+          wkCard.appendChild(wkRow);
+          card.appendChild(wkCard);
+        }
+
         // ── Advanced (allowed origin + Turnstile): safe to skip ──
         const advBtn = el("button", { class: "btn btn-sm", style: { marginBottom: "0.75rem" } }, (state.ui.showAdvanced ? "▾ " : "▸ ") + t("instance.cloud.advanced"));
         advBtn.addEventListener("click", () => { state.ui.showAdvanced = !state.ui.showAdvanced; renderStep3Cloud(); });
@@ -1132,18 +1159,26 @@
           tsSave.addEventListener("click", async () => {
             if (!tsSecret.value.trim()) { toast(t("instance.turnstile.missing"), "error"); return; }
             tsOut.textContent = "…";
+            tsSave.disabled = true;
             try {
-              await invoke("setup_write_secrets", {
+              // The Worker reads TURNSTILE_ENABLED as a flag, so the secret
+              // alone leaves it switched off while the app still asks for a
+              // challenge. Flag, secret and redeploy have to move together.
+              await invoke("setup_set_turnstile", {
                 targetDir: state.targetDir,
-                secrets: [{ name: "TURNSTILE_SECRET_KEY", value: tsSecret.value.trim() }],
+                enabled: true,
+                secret: tsSecret.value.trim(),
               });
               tsSecret.value = "";
               tsOut.textContent = "✓ " + t("instance.setup.saved");
               tsOut.style.color = "var(--success)";
               toast(t("instance.turnstile.done"), "success");
             } catch (e) {
-              tsOut.textContent = "✗ " + String(e).slice(0, 80);
+              tsOut.textContent = "✗ " + String(e).slice(0, 120);
               tsOut.style.color = "var(--danger)";
+              toast(t("toast.error", { msg: String(e) }), "error");
+            } finally {
+              tsSave.disabled = false;
             }
           });
           setupCard.append(tsSave, tsOut);

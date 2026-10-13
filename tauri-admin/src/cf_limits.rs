@@ -18,8 +18,11 @@
 //     secret. The owner performs one deliberate step; everything after it is
 //     automated.
 
-use serde_json::Value;
-use std::path::Path;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+
+pub use crate::setup::set_worker_var_pub as set_worker_var;
+pub use crate::setup::worker_dir_pub as worker_dir;
 
 /// Defaults the owner can accept as-is. Anything they type wins.
 pub fn default_token_name(site: &str) -> String {
@@ -117,6 +120,127 @@ pub fn site_name(root: &Path) -> String {
         .and_then(|s| serde_json::from_str::<Value>(&s).ok())
         .and_then(|v| v.pointer("/site/name").and_then(|n| n.as_str()).map(String::from))
         .unwrap_or_default()
+}
+
+// ── Tauri commands ───────────────────────────────────────────────────────────
+
+/// Everything the UI needs to offer the limits connection: the account id we
+/// detected, the ready-made name and description, the exact permission to
+/// enable, and where to do it.
+#[tauri::command]
+pub async fn cf_limits_prepare(
+    target_path: Option<String>,
+) -> Result<Value, String> {
+    let root = target_path.map(PathBuf::from);
+    let site = root.as_deref().map(site_name).unwrap_or_default();
+    let whoami = run_whoami();
+    let accounts = parse_account_ids(&whoami);
+    Ok(json!({
+        "accounts": accounts,
+        "accountId": accounts.first().cloned().unwrap_or_default(),
+        "tokenName": default_token_name(&site),
+        "tokenDescription": DEFAULT_TOKEN_DESCRIPTION,
+        "permission": REQUIRED_PERMISSION,
+        "tokenUrl": accounts
+            .first()
+            .map(|a| token_creation_url(a))
+            .unwrap_or_else(|| "https://dash.cloudflare.com".to_string()),
+        "siteName": site,
+    }))
+}
+
+/// Confirm a pasted token against Cloudflare and, if it is good, wire it up:
+/// store it as a Worker secret, record the account id and bucket, and redeploy
+/// so the dashboard switches from estimates to live numbers.
+#[tauri::command]
+pub async fn cf_limits_connect(
+    target_path: Option<String>,
+    token: String,
+    account_id: String,
+    state: tauri::State<'_, crate::commands::ProjectRoot>,
+) -> Result<Value, String> {
+    let root = match target_path {
+        Some(p) => PathBuf::from(p),
+        None => crate::commands::root_or_err_pub(&state)?,
+    };
+    let (status, name) = verify_token(&token)?;
+    if !status.eq_ignore_ascii_case("active") {
+        return Err(format!(
+            "That token is {}, so it cannot be used. Create an active one.",
+            status
+        ));
+    }
+    let account_id = account_id.trim().to_lowercase();
+    if account_id.len() != 32 || !account_id.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(
+            "The Cloudflare account id is missing. Run the Cloudflare login check on step 1, then try again."
+                .into(),
+        );
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = crate::setup::worker_dir_pub(&root);
+        if !dir.is_dir() {
+            return Err(format!("Worker directory not found: {}", dir.display()));
+        }
+        let (code, out) = crate::setup::run_captured_pub(
+            crate::setup::npx_command_pub(&["wrangler", "secret", "put", "CF_ANALYTICS_TOKEN"], &dir),
+            Some(token.trim()),
+            120,
+        )?;
+        if code != 0 {
+            return Err(format!(
+                "Cloudflare would not store the token: {}",
+                out.lines().last().unwrap_or("unknown error")
+            ));
+        }
+        // The account id and bucket are not secret — plain vars in the toml.
+        crate::setup::set_worker_var_pub(&root, "CF_ACCOUNT_ID", &account_id)?;
+        let bucket = std::fs::read_to_string(root.join("public/osler.config.json"))
+            .ok()
+            .and_then(|s| serde_json::from_str::<Value>(&s).ok())
+            .and_then(|v| v.pointer("/cloud/r2Bucket").and_then(|b| b.as_str()).map(String::from))
+            .unwrap_or_else(|| "osler-content".to_string());
+        crate::setup::set_worker_var_pub(&root, "CF_R2_BUCKET", &bucket)?;
+
+        let (code, out) = crate::setup::run_captured_pub(
+            crate::setup::npx_command_pub(&["wrangler", "deploy"], &dir),
+            None,
+            600,
+        )?;
+        if code != 0 {
+            return Err(format!(
+                "The token was saved but the Worker could not be redeployed: {}",
+                out.lines().last().unwrap_or("unknown error")
+            ));
+        }
+        Ok(json!({
+            "connected": true,
+            "tokenName": name,
+            "accountId": account_id,
+            "bucket": bucket,
+        }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn run_whoami() -> String {
+    use std::process::{Command, Stdio};
+    let mut cmd = if cfg!(target_os = "windows") {
+        let mut c = Command::new("cmd");
+        c.args(["/C", "npx", "--no-install", "wrangler", "whoami"]);
+        c
+    } else {
+        let mut c = Command::new("npx");
+        c.args(["--no-install", "wrangler", "whoami"]);
+        c
+    };
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    crate::prereq::apply_fresh_path(&mut cmd);
+    match cmd.output() {
+        Ok(o) if o.status.success() => String::from_utf8_lossy(&o.stdout).to_string(),
+        _ => String::new(),
+    }
 }
 
 #[cfg(test)]
