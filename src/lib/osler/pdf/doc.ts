@@ -950,15 +950,26 @@ export class PdfDoc {
       }
     }
 
-    if (written && q.modelAnswer && showExpl) {
+    if (written && q.modelAnswer) {
       h += sp(0.5, density);
       const pad = sp(3, density);
       const mRaw = stripMd(q.modelAnswer);
       const mAr = hasArabic(mRaw);
       d.setFont(mAr ? "Cairo" : F.Bi, hs(mAr ? "normal" : "italic"));
       d.setFontSize(8.6 * ts);
-        const bl = d.splitTextToSize(normalizeText(mRaw), cw - pad * 2).length;
+      const bl = d.splitTextToSize(normalizeText(mRaw), cw - pad * 2).length;
       h += sp(4, density) + bl * lh(8.6 * ts, mAr ? 1.3 : 1.45) + sp(1.5, density) + sp(1.5, density);
+    }
+
+    if (written && q.rubric?.length && showExpl) {
+      const rubric = q.rubric.map((item, i) => `${i + 1}. ${item}`).join("\n");
+      const rubricRaw = stripMd(rubric);
+      const rubricAr = hasArabic(rubricRaw);
+      const pad = sp(3, density);
+      d.setFont(rubricAr ? "Cairo" : F.Bi, hs(rubricAr ? "normal" : "italic"));
+      d.setFontSize(8.6 * ts);
+      const lines = d.splitTextToSize(normalizeText(rubricRaw), cw - pad * 2).length;
+      h += sp(0.5, density) + sp(4, density) + lines * lh(8.6 * ts, rubricAr ? 1.3 : 1.45) + sp(1.5, density) + sp(1.5, density);
     }
 
     // "See Answer Key" pointer line + trailing hairline — previously
@@ -1090,7 +1101,7 @@ export class PdfDoc {
       }
     }
 
-    if (isWritten && q.modelAnswer && showExpl) {
+    if (isWritten && q.modelAnswer) {
       this.y += sp(0.5, density);
       cw = opts.twoCol ? this.L.cw : this.L.fw; x = this.colX;
       this.y = this.calloutBox(this.t("pdf.tpl.modelAnswer"), q.modelAnswer, this.y, cw, x, C.PALE_BLUE, C.ROYAL);

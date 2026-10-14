@@ -218,8 +218,21 @@ export function PackExportDialog({
     }
   };
 
-  function toQuestions(content: AnyContent): Array<{ stem: string; choices?: string[]; correct?: number; explanation?: string; modelAnswer?: string; rubric?: string[] }> {
+  function toQuestions(content: AnyContent): Array<{ stem: string; choices?: string[]; correct?: number; explanation?: string; modelAnswer?: string; rubric?: string[]; isWritten?: boolean; difficulty?: number; tags?: string[] }> {
     const c = content as any;
+    const writtenPrompts = Array.isArray(c.prompts)
+      ? c.prompts.map((q: any) => ({
+        stem: q.prompt ?? q.question ?? q.stem ?? "",
+        choices: [],
+        correct: -1,
+        explanation: q.explanation ?? "",
+        modelAnswer: q.modelAnswer,
+        rubric: q.rubric,
+        isWritten: true,
+        difficulty: q.difficulty,
+        tags: q.tags,
+      }))
+      : [];
     // EMQ stems print as standalone MCQs answering from their set's shared
     // option list — the theme rides in the stem so the paper stays grouped.
     const emqStems = Array.isArray(c.emqs)
@@ -236,48 +249,35 @@ export function PackExportDialog({
         }))
       )
       : [];
-    if (c.questions) {
-      return [...c.questions.map((q: any) => ({
-        stem: q.question ?? q.stem ?? "",
+    if (Array.isArray(c.questions) || Array.isArray(c.emqs)) {
+      return [...(Array.isArray(c.questions) ? c.questions : []).map((q: any) => ({
+        stem: q.prompt ?? q.question ?? q.stem ?? "",
         choices: q.options ?? q.choices ?? [],
-        correct: q.correct ?? 0,
+        correct: q.type === "written" || q.correct < 0 ? -1 : q.correct ?? 0,
         explanation: q.explanation ?? "",
         modelAnswer: q.modelAnswer,
         rubric: q.rubric,
+        isWritten: q.type === "written" || q.correct < 0,
         difficulty: q.difficulty,
         tags: q.tags,
-      })), ...emqStems];
+      })), ...emqStems, ...writtenPrompts];
     }
-    if (c.passages) {
+    if (Array.isArray(c.passages)) {
       return [...c.passages.flatMap((p: any) =>
         (p.questions ?? []).map((q: any) => ({
-          stem: `${p.title ? p.title + " - " : ""}${q.question ?? q.stem ?? ""}`,
+          stem: `${p.title ? p.title + " - " : ""}${q.prompt ?? q.question ?? q.stem ?? ""}`,
           choices: q.options ?? q.choices ?? [],
-          correct: q.correct ?? 0,
+          correct: q.type === "written" || q.correct < 0 ? -1 : q.correct ?? 0,
           explanation: q.explanation ?? "",
           modelAnswer: q.modelAnswer,
           rubric: q.rubric,
+          isWritten: q.type === "written" || q.correct < 0,
           difficulty: q.difficulty,
           tags: q.tags,
         }))
-      ), ...emqStems];
+      ), ...emqStems, ...writtenPrompts];
     }
-    if (emqStems.length > 0) return emqStems;
-    if (c.prompts) {
-      // Written prompts have no correct choice index — mark them so the
-      // booklet renders a model-answer/rubric block instead of MCQ choices.
-      return c.prompts.map((q: any) => ({
-        stem: q.question ?? q.stem ?? "",
-        choices: [],
-        correct: -1,
-        explanation: q.explanation ?? "",
-        modelAnswer: q.modelAnswer,
-        rubric: q.rubric,
-        difficulty: q.difficulty,
-        tags: q.tags,
-      }));
-    }
-    return [];
+    return [...emqStems, ...writtenPrompts];
   }
 
   return (
