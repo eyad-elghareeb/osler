@@ -961,17 +961,6 @@ export class PdfDoc {
       h += sp(4, density) + bl * lh(8.6 * ts, mAr ? 1.3 : 1.45) + sp(1.5, density) + sp(1.5, density);
     }
 
-    if (written && q.rubric?.length && showExpl) {
-      const rubric = q.rubric.map((item, i) => `${i + 1}. ${item}`).join("\n");
-      const rubricRaw = stripMd(rubric);
-      const rubricAr = hasArabic(rubricRaw);
-      const pad = sp(3, density);
-      d.setFont(rubricAr ? "Cairo" : F.Bi, hs(rubricAr ? "normal" : "italic"));
-      d.setFontSize(8.6 * ts);
-      const lines = d.splitTextToSize(normalizeText(rubricRaw), cw - pad * 2).length;
-      h += sp(0.5, density) + sp(4, density) + lines * lh(8.6 * ts, rubricAr ? 1.3 : 1.45) + sp(1.5, density) + sp(1.5, density);
-    }
-
     // "See Answer Key" pointer line + trailing hairline — previously
     // omitted, which made checkPage break columns a few mm too early.
     if ((am === "endchapter" || am === "endbook") && !written) {
@@ -1105,20 +1094,6 @@ export class PdfDoc {
       this.y += sp(0.5, density);
       cw = opts.twoCol ? this.L.cw : this.L.fw; x = this.colX;
       this.y = this.calloutBox(this.t("pdf.tpl.modelAnswer"), q.modelAnswer, this.y, cw, x, C.PALE_BLUE, C.ROYAL);
-    }
-
-    if (isWritten && q.rubric?.length && showExpl) {
-      this.y += sp(0.5, density);
-      cw = opts.twoCol ? this.L.cw : this.L.fw; x = this.colX;
-      this.y = this.calloutBox(
-        this.t("pdf.tpl.rubricCriteria"),
-        q.rubric.map((r, ri) => `${ri + 1}. ${r}`).join("\n"),
-        this.y,
-        cw,
-        x,
-        [244, 242, 253],
-        [118, 98, 178],
-      );
     }
 
     if ((answersMode === "endchapter" || answersMode === "endbook") && !isWritten) {
