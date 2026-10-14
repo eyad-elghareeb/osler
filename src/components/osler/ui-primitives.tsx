@@ -1278,7 +1278,7 @@ export function HubSkeleton({
   const Frame = bare ? React.Fragment : "div";
   return (
     <Frame {...(bare ? {} : { className: cn("osler-page", className) })}>
-      <div className={bare ? className : "osler-page__inner--wide"}>
+      <div className={bare ? className : "osler-page__inner--wide w-full"}>
         {header && (
           <div className="mb-6 md:mb-8">
             <Skeleton className="h-3 w-24 mb-2" />
