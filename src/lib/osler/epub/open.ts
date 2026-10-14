@@ -103,12 +103,10 @@ export async function openEpubBook(
   const spineLength = spineList.length || (book.spine as unknown as { spineItems?: unknown[] })?.spineItems?.length || 0;
 
   // Sanitize every section before it reaches an iframe: publisher `<script>`
-  // elements (the section sandbox has no script rights — each one logs a
-  // "blocked script execution" error) and publisher stylesheet `<link>`s
-  // (rewritten to blob: URLs, which the CSP intentionally doesn't
-  // allow-list). Neither can ever take effect — the Osler theme owns section
-  // styling — so removing them changes nothing visually and keeps the
-  // console clean on script/CSS-heavy books. Registered on the spine's
+  // elements have no script rights in the section sandbox, so removing them
+  // avoids blocked-script errors. Publisher stylesheets stay intact; blob:
+  // styles are allowed by the app CSP so book layout and typography survive.
+  // Registered on the spine's
   // shared content hooks (which every section runs pre-serialization), NOT
   // on the rendition hooks (which fire after the iframe already parsed and
   // logged). Failures must never break the open.
@@ -126,15 +124,6 @@ export async function openEpubBook(
     spineHooks?.register?.((doc: Document) => {
       try {
         removeElementsByTag(doc, "script");
-        const links = doc?.getElementsByTagName?.("link");
-        if (links) {
-          for (let i = links.length - 1; i >= 0; i--) {
-            const rel = links[i]?.getAttribute?.("rel") ?? "";
-            if (rel.split(/\s+/).some((t) => t.toLowerCase() === "stylesheet")) {
-              links[i]?.parentNode?.removeChild(links[i]);
-            }
-          }
-        }
       } catch {
         // A half-parsed section document — the sandbox/CSP blocks apply anyway.
       }

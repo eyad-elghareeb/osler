@@ -98,7 +98,7 @@ export function ArtifactEditor({
       </div>
 
       {kind === "epub" ? (
-        <div className="h-[55vh] min-h-[320px] shrink-0 overflow-hidden rounded-xl border border-border bg-card">
+        <div className="flex h-[55vh] min-h-[320px] shrink-0 flex-col overflow-hidden rounded-xl border border-border bg-card">
           {previewLoading ? (
             <LoadingState label={t("common.loading")} />
           ) : previewUrl ? (

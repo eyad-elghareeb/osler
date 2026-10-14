@@ -74,11 +74,10 @@ import { EmptyState } from "./ui-primitives";
  *
  * Security notes: the rendition runs with `allowScriptedContent: false`, so
  * epubjs sandboxes every section iframe without script rights — publisher
- * JavaScript is inert by construction. Publisher stylesheets served as blob:
- * links are intentionally NOT allow-listed in the deployed CSP
- * (`style-src 'self'`), so books fall back to the injected Osler theme;
- * `frame-src blob:` IS allow-listed (public/_headers) because the section
- * iframes themselves need it.
+ * JavaScript is inert by construction. Publisher stylesheets and embedded
+ * fonts extracted to blob: URLs are allow-listed in the deployed CSP
+ * (`public/_headers`) so the book's original layout and type remain available.
+ * `frame-src blob:` is also allow-listed because the section iframes need it.
  */
 
 interface EpubReaderProps {
@@ -319,19 +318,15 @@ export const EpubReader = React.memo(function EpubReader({
   );
 
 /**
- * Remove nodes the browser would only reject loudly: publisher `<script>`
- * elements (the section sandbox has no script rights, so each one logs a
- * "blocked script execution" error) and publisher stylesheet `<link>`s
- * (rewritten to blob: URLs, which the CSP `style-src` intentionally doesn't
- * allow-list — the injected Osler theme owns section styling). Neither can
- * ever take effect, so stripping them changes nothing visually and keeps the
- * console clean on script/CSS-heavy books.
+ * Remove publisher `<script>` elements. Section iframes have no script rights,
+ * while EPUB stylesheets are allowed from blob: URLs by the app CSP so their
+ * layout and typography remain available to the reader.
  */
 function stripBlockedSectionNodes(contents: Contents): void {
   const doc = contents.document;
   if (!doc) return;
   try {
-    doc.querySelectorAll("script, link[rel~='stylesheet']").forEach((el) => el.remove());
+    doc.querySelectorAll("script").forEach((el) => el.remove());
   } catch {
     // A half-parsed section document — the sandbox/CSP blocks apply anyway.
   }

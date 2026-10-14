@@ -954,7 +954,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
    * asset and mirrors it next to the published copy when one exists.
    * Best-effort — a metadata write failure must not fail the body save.
    */
-  async function persistArticleMeta(): Promise<void> {
+  async function persistArticleMeta(required = false): Promise<void> {
     const meta = articleMetaRef.current;
     if (meta === null) return;
     const json = JSON.stringify(meta);
@@ -970,7 +970,9 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
           clearSidecarCache();
         }
       }
-    } catch {}
+    } catch (error) {
+      if (required) throw error;
+    }
   }
 
   async function saveDraft() {
@@ -982,7 +984,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
     if (binaryArtifact) {
       setSaving(true);
       try {
-        await persistArticleMeta();
+        await persistArticleMeta(true);
         setDirty(false);
         setLastSavedAt(Date.now());
         toast({ title: t("admin.content.saved") });
