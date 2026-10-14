@@ -12,6 +12,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { generateResultsPdf, downloadPdf } from "@/lib/osler/pdf";
+import { WRITTEN_PASSING_PERCENT } from "@/lib/osler/grading";
 import { type PdfExportOptions } from "@/components/osler/pdf-export-dialog";
 import { PdfExportDialog } from "@/components/osler/lazy-tools";
 import { PageHeader, SectionHeading, SegmentedControl, StatTile } from "@/components/osler/ui-primitives";
@@ -309,7 +310,7 @@ export function ResultsView({
     // (handles mixed sessions where written questions coexist with other types).
     if (q.rubric && q.rubric.length > 0) {
       const rubric = session.rubricState[q.id] ?? [];
-      if (rubric.filter(Boolean).length / q.rubric.length >= 0.6) nonMcqCorrect++;
+      if (rubric.filter(Boolean).length / q.rubric.length >= WRITTEN_PASSING_PERCENT / 100) nonMcqCorrect++;
     }
   });
   const totalCorrect = correctCount + nonMcqCorrect;

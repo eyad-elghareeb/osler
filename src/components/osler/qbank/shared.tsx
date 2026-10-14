@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { parseBinding, chordMatches } from "@/lib/osler/shortcuts";
 import { useLightbox } from "@/components/osler/lightbox-provider";
 import type { SessionMode, AutoBlockRun } from "@/lib/osler/session-options";
+import { WRITTEN_PASSING_PERCENT } from "@/lib/osler/grading";
 
 
 
@@ -538,7 +539,7 @@ export function saveSession(s: SessionData) {
       return (
         q.rubric &&
         q.rubric.length > 0 &&
-        rubric.filter(Boolean).length / q.rubric.length >= 0.6
+        rubric.filter(Boolean).length / q.rubric.length >= WRITTEN_PASSING_PERCENT / 100
       );
     }
     return false;

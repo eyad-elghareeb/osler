@@ -24,6 +24,7 @@ import {
 import { useContentCache } from "@/hooks/use-content-cache";
 import { useLightbox } from "@/components/osler/lightbox-provider";
 import { setImmersiveMode } from "@/components/osler/immersive-mode";
+import { WRITTEN_PASSING_PERCENT } from "@/lib/osler/grading";
 import { haptic } from "@/lib/osler/native";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
@@ -1312,7 +1313,7 @@ export function QBankStudio({
               const rubricScore = rubricState.filter(Boolean).length;
               const correct =
                 q.rubric && q.rubric.length > 0
-                  ? rubricScore / q.rubric.length >= 0.6
+                  ? rubricScore / q.rubric.length >= WRITTEN_PASSING_PERCENT / 100
                   : true;
               const uid = q.sourceUid ?? activeItem?.uid ?? session.itemId;
               const shouldDismiss = !!session.dismissAfterCorrect && correct;

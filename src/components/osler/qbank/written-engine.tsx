@@ -98,8 +98,8 @@ export function WrittenEvaluationCard({
   onPassFail?: (v: "pass" | "fail") => void;
 }) {
   const { t } = useI18n();
-  const passed = verdict === "pass" || (verdict === null && evaluation.passed);
-  const isManual = evaluation.score === null;
+  const isManual = evaluation.source === "Manual grade";
+  const passed = isManual && verdict ? verdict === "pass" : evaluation.passed;
   return (
     <FadeIn y={4} className="space-y-4">
       {/* Score + verdict */}
@@ -152,7 +152,7 @@ export function WrittenEvaluationCard({
       )}
 
       {/* Manual override */}
-      {onPassFail && (
+      {isManual && onPassFail && (
         <div className="flex gap-3 pt-3 border-t border-border">
           <button
             type="button"
@@ -189,7 +189,7 @@ export function WrittenEvaluationCard({
         </div>
       )}
 
-      {/* Self-grading rubric — only after AI fails / manual grade */}
+      {/* Manual grading guidance */}
       {isManual && (
         <div className="pt-3 border-t border-border">
           <p className="text-xs text-muted-foreground mb-2">
@@ -736,8 +736,6 @@ export function WrittenEngineView({
       : draft.evaluation?.manualVerdict === "fail"
         ? "fail"
         : null;
-  const isManual = draft.evaluation?.score === null;
-  const passed = verdict === "pass" || (verdict === null && draft.evaluation?.passed === true);
   const children = question.children ?? [];
 
   const [cameraOpen, setCameraOpen] = React.useState(false);
@@ -1024,8 +1022,6 @@ export function WrittenEngineView({
 export function WrittenEvaluationPanel({
   draft,
   question,
-  passed,
-  isManual,
   rubricState,
   onRubricToggle,
   onPassFail,
@@ -1033,8 +1029,6 @@ export function WrittenEvaluationPanel({
 }: {
   draft: WrittenDraft;
   question: SessionQuestion;
-  passed: boolean;
-  isManual: boolean;
   rubricState: boolean[];
   onRubricToggle: (idx: number) => void;
   onPassFail?: (v: "pass" | "fail") => void;
@@ -1042,8 +1036,18 @@ export function WrittenEvaluationPanel({
 }) {
   const { t } = useI18n();
   const children = question.children ?? [];
+  const isManualGrade = draft.evaluation?.source === "Manual grade";
+  const explanation = question.explanation ?? "";
+  const normalizedExplanation = explanation.toLocaleLowerCase().replace(/\s+/g, " ");
+  const repeatsRubric = /self[\s-]*grading rubric/i.test(explanation)
+    || !!question.rubric?.length && question.rubric.every((item) =>
+      normalizedExplanation.includes(item.toLocaleLowerCase().replace(/\s+/g, " ")),
+    );
   const scoreCount = useCountUp(draft.evaluation?.score ?? 0, { duration: 500 });
   if (!draft.evaluation) return null;
+  const passed = isManualGrade && draft.evaluation.manualVerdict
+    ? draft.evaluation.manualVerdict === "pass"
+    : draft.evaluation.passed;
   return (
     <FadeIn
       y={8}
@@ -1090,7 +1094,7 @@ export function WrittenEvaluationPanel({
       </div>
 
       {/* ── Rubric (manual grading only) ─────────────────────────── */}
-      {isManual && question.rubric && question.rubric.length > 0 && (
+      {isManualGrade && question.rubric && question.rubric.length > 0 && (
         <div className="bg-card px-5 py-3 space-y-2 border-b border-border">
           <div className="flex items-center justify-between gap-2">
             <h4 className="text-xs font-semibold flex items-center gap-2">
@@ -1158,7 +1162,7 @@ export function WrittenEvaluationPanel({
       )}
 
       {/* ── Explanation — main body (like MCQ explanation section) ── */}
-      {question.explanation && (
+      {question.explanation && (isManualGrade || !repeatsRubric) && (
         <div className="bg-card px-5 py-4" data-explanation>
           <div className="flex items-center gap-2 mb-3">
             <Sparkles className="size-4 text-primary" />
@@ -1171,7 +1175,7 @@ export function WrittenEvaluationPanel({
       )}
 
       {/* ── Pass/Fail override ───────────────────────────────────── */}
-      {onPassFail && (
+      {isManualGrade && onPassFail && (
         <div className="bg-card px-5 py-3 border-t border-border flex gap-3">
           <button
             type="button"
@@ -1226,7 +1230,7 @@ export function WrittenEvaluationPanel({
                   evaluation={childEval}
                   verdict={null}
                   onPassFail={
-                    onChildPassFail
+                    childEval.source === "Manual grade" && onChildPassFail
                       ? (v) => onChildPassFail(ci, v)
                       : undefined
                   }

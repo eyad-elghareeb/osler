@@ -6,6 +6,7 @@
 import type { WrittenEvaluation } from "./storage";
 
 const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta";
+export const WRITTEN_PASSING_PERCENT = 50;
 
 const GRADING_MODELS = [
   ["gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite (default, fastest & cost-efficient)"],
@@ -35,7 +36,7 @@ const SYSTEM_PROMPT = [
   "No markdown fences, no backticks, no preamble, no explanation, no trailing text.",
   'The JSON object must contain exactly these keys:',
   '  "score"         : integer 0–100, or null if the answer cannot be assessed at all',
-  '  "passed"        : boolean — true when final score >= 45',
+  `  "passed"        : boolean — true when final score >= ${WRITTEN_PASSING_PERCENT}`,
   '  "strengths"     : array of strings, minimum 2 items; name specific things the student got right',
   '  "gaps"          : array of strings; missing points phrased constructively ("Could also mention…"); use [] if fully correct',
   '  "feedback"      : string; 1–2 sentences of encouraging, personalised advice',
@@ -46,7 +47,7 @@ const SYSTEM_PROMPT = [
   "Step 3. Compute raw score = (number of covered key points ÷ N) × 100.",
   "Step 4. Round the raw score UP to the nearest multiple of 5.",
   "Step 5. Apply a GENEROSITY BONUS of +5 points, capped at 100.",
-  "Step 6. Set passed = true if final score >= 45.",
+  `Step 6. Set passed = true if final score >= ${WRITTEN_PASSING_PERCENT}.`,
   "",
   "# NEVER PENALISE",
   "• Paraphrasing or using simpler language that conveys the same meaning",
@@ -149,14 +150,7 @@ function normalizeEvaluation(raw: Record<string, unknown>, source: string): Writ
   }
   if (score !== null) score = Math.max(0, Math.min(100, Math.round(score)));
 
-  let passed: boolean;
-  if (typeof raw.passed === "boolean") {
-    passed = raw.passed;
-  } else if (score !== null) {
-    passed = score >= 45;
-  } else {
-    passed = false;
-  }
+  const passed = score !== null && score >= WRITTEN_PASSING_PERCENT;
 
   const strengths = Array.isArray(raw.strengths)
     ? raw.strengths.map(String).filter(Boolean)

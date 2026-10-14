@@ -402,6 +402,15 @@ export function QuizView({
   // always available).
   const isSplitMode = useSplitExplanation && (session.mode === "tutor" || readonly);
 
+  const hasWrittenQuestions = session.questions.some(
+    (question) => question.correct < 0 && (!!question.rubric?.length || !!question.modelAnswer),
+  );
+  React.useEffect(() => {
+    if (hasWrittenQuestions) {
+      void import("@/components/osler/milkdown-editor").catch(() => undefined);
+    }
+  }, [hasWrittenQuestions]);
+
   // Block-level alignment for the ENTIRE content area (question + choices).
   // Applied to the outer content wrapper so the block positions relative to
   // the full viewport / column, not a nested max-width sub-container.
@@ -724,13 +733,6 @@ export function QuizView({
     const peerStat = qSubmitted
       ? peerStats?.[`${question.sourceUid ?? activeItem.uid}::${question.id}`]
       : undefined;
-
-    // Per-question written verdict (for the inline explanation in continuous mode).
-    const qWrittenVerdict: "pass" | "fail" | null =
-      qWrittenDraft.evaluation?.manualVerdict === "pass" ? "pass"
-      : qWrittenDraft.evaluation?.manualVerdict === "fail" ? "fail"
-      : null;
-    const qWrittenPassed = qWrittenVerdict === "pass" || (qWrittenVerdict === null && qWrittenDraft.evaluation?.passed === true);
 
     return (
       <div className="h-full overflow-y-auto osler-scroll pr-1 -mr-1 pb-4" style={{ touchAction: "none" }}>
@@ -1080,8 +1082,6 @@ export function QuizView({
                 <WrittenEvaluationPanel
                   draft={qWrittenDraft}
                   question={question}
-                  passed={qWrittenPassed}
-                  isManual={qWrittenDraft.evaluation?.score === null}
                   rubricState={qRubricState}
                   onRubricToggle={(idx) => onRubricToggle(question.id, idx)}
                   onPassFail={(v) => {
@@ -1127,8 +1127,6 @@ export function QuizView({
                 <WrittenEvaluationPanel
                   draft={qWrittenDraft}
                   question={question}
-                  passed={qWrittenPassed}
-                  isManual={qWrittenDraft.evaluation?.score === null}
                   rubricState={qRubricState}
                   onRubricToggle={(idx) => onRubricToggle(question.id, idx)}
                   onPassFail={(v) => {
@@ -1463,13 +1461,6 @@ export function QuizView({
     rubricChecked: q.rubric ? q.rubric.map(() => false) : [],
     submitted: false,
   };
-  const writtenVerdict: "pass" | "fail" | null =
-    writtenDraft.evaluation?.manualVerdict === "pass"
-      ? "pass"
-      : writtenDraft.evaluation?.manualVerdict === "fail"
-        ? "fail"
-        : null;
-  const writtenPassed = writtenVerdict === "pass" || (writtenVerdict === null && writtenDraft.evaluation?.passed === true);
   const rubricState = session.rubricState[q.id] ?? (q.rubric ? q.rubric.map(() => false) : []);
   const rating = session.ratings[q.id];
 
@@ -1942,8 +1933,6 @@ export function QuizView({
                                 rubricChecked: eq.rubric ? eq.rubric.map(() => false) : [],
                                 submitted: false,
                               };
-                              const eqVerdict = eqDraft.evaluation?.manualVerdict;
-                              const eqPassed = eqVerdict === "pass" || (eqVerdict == null && eqDraft.evaluation?.passed === true);
                               // Explanation cards stay settled here: the vertical page
                               // slide carries this column's transition, so a per-card
                               // entrance fade would stack a second motion on top of
@@ -1954,8 +1943,6 @@ export function QuizView({
                                       <WrittenEvaluationPanel
                                         draft={eqDraft}
                                         question={eq}
-                                        passed={eqPassed}
-                                        isManual={eqDraft.evaluation?.score === null}
                                         rubricState={session.rubricState[eq.id] ?? (eq.rubric ? eq.rubric.map(() => false) : [])}
                                         onRubricToggle={() => {}}
                                         onPassFail={() => {}}
@@ -1984,8 +1971,6 @@ export function QuizView({
                               <WrittenEvaluationPanel
                                 draft={writtenDraft}
                                 question={q}
-                                passed={writtenPassed}
-                                isManual={writtenDraft.evaluation?.score === null}
                                 rubricState={rubricState}
                                 onRubricToggle={(idx) => onRubricToggle(q.id, idx)}
                                 onPassFail={(v) => {
