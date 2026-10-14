@@ -7947,6 +7947,16 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         return json({ ok: true }, 200, origin, log);
       }
       if (request.method === "GET" && !action) {
+        // Artifact editors only need row metadata; avoid reading and
+        // serializing a potentially multi-megabyte EPUB/PDF body to the UI.
+        const artifactKey = obj.published_r2_key || obj.target_path || "";
+        if (
+          url.searchParams.get("skipBinaryArtifactBody") === "1" &&
+          obj.content_type === "library" &&
+          /\.(?:pdf|epub)$/i.test(artifactKey)
+        ) {
+          return json({ ...obj, body: null }, 200, origin, log);
+        }
         // ?slot=draft|pending|published reads one slot explicitly (the bundle
         // export wants the editable draft even for published packs). Default
         // keeps the status-driven slot.

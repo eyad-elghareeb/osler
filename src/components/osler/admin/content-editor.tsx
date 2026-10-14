@@ -755,7 +755,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
           if (rawR2Key.endsWith(".md")) await loadSidecar();
         } else if (id) {
           // Managed mode — fetch the content_object + body from the admin API.
-          const c = await adminApi.getContent(id);
+          const c = await adminApi.getContent(id, { skipBinaryArtifactBody: true });
           if (cancelled) return;
           setObj(c);
           draftTokenRef.current = c.updated_at ?? null;

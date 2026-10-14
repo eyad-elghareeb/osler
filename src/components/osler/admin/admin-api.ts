@@ -534,8 +534,11 @@ export const adminApi = {
   // Content (admin + content_admin)
   listContent:     (status: string, q?: string, page = 1, limit = 50)  => req<{ items: ContentObject[]; total: number; page: number; limit: number }>(`/v1/admin/content?status=${status}${q ? `&q=${encodeURIComponent(q)}` : ""}&page=${page}&limit=${limit}`),
   listAllContent:  (status = "all") => listAllContent(status),
-  getContent:      (id: string, opts?: { slot?: "draft" | "pending" | "published" }) => {
-                        const qs = opts?.slot ? `?slot=${opts.slot}` : "";
+  getContent:      (id: string, opts?: { slot?: "draft" | "pending" | "published"; skipBinaryArtifactBody?: boolean }) => {
+                        const params = new URLSearchParams();
+                        if (opts?.slot) params.set("slot", opts.slot);
+                        if (opts?.skipBinaryArtifactBody) params.set("skipBinaryArtifactBody", "1");
+                        const qs = params.size ? `?${params.toString()}` : "";
                         return req<ContentObject>(`/v1/admin/content/${id}${qs}`);
                       },
   createContent:   (payload: { contentType: ContentType; title: string; language: string; content?: string; targetPath?: string }) =>
