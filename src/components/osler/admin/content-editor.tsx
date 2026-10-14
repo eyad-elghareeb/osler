@@ -145,6 +145,8 @@ const DRAFT_PREVIEW_MAX_BYTES = 40_000_000;
 /** Explicit Replace uploads larger than this are refused before reading. */
 const ARTIFACT_REPLACE_MAX_BYTES = 100 * 1024 * 1024;
 
+class ArtifactPreviewTooLargeError extends Error {}
+
 const STATUS_COLOR: Record<string, string> = {
   draft: "text-muted-foreground",
   pending: "text-warning",
@@ -643,12 +645,23 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
 
   /** Fetch an R2 key's bytes as a Blob (staging via admin, public via worker). */
   async function fetchKeyBlob(r2Key: string): Promise<Blob> {
-    if (r2Key.startsWith("content-staging/")) return adminApi.getR2Binary(r2Key);
+    if (r2Key.startsWith("content-staging/")) {
+      const blob = await adminApi.getR2Binary(r2Key);
+      if (blob.size > DRAFT_PREVIEW_MAX_BYTES) throw new ArtifactPreviewTooLargeError();
+      return blob;
+    }
     const url = r2KeyToWorkerUrl(r2Key);
     if (!url) throw new Error("Cloud not configured");
     const res = await fetch(url);
     if (!res.ok) throw new Error(`${res.status}`);
-    return res.blob();
+    const contentLength = Number(res.headers.get("content-length"));
+    if (Number.isFinite(contentLength) && contentLength > DRAFT_PREVIEW_MAX_BYTES) {
+      await res.body?.cancel();
+      throw new ArtifactPreviewTooLargeError();
+    }
+    const blob = await res.blob();
+    if (blob.size > DRAFT_PREVIEW_MAX_BYTES) throw new ArtifactPreviewTooLargeError();
+    return blob;
   }
 
   // Revoke the preview URL on unmount (navigation re-runs the load effect,
@@ -747,11 +760,18 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
           setObj(c);
           draftTokenRef.current = c.updated_at ?? null;
           const text = c.body ?? "{}";
-          // Managed binary artifacts (EPUB/PDF drafts store the archive as a
-          // data URI) enter artifact mode: the string is never retained in
-          // editor state — only the sidecar is editable.
-          if (c.content_type === "library" && text.startsWith("data:")) {
-            const kind: ArtifactKind = text.startsWith("data:application/pdf") ? "pdf" : "epub";
+          // A published artifact is identified by its file key even when an
+          // older managed record carries a text placeholder instead of a data URI.
+          const artifactKey = c.published_r2_key || c.target_path || c.r2_key_base || "";
+          const lowerArtifactKey = artifactKey.toLowerCase();
+          const artifactKindFromKey: ArtifactKind | null = lowerArtifactKey.endsWith(".pdf")
+            ? "pdf"
+            : lowerArtifactKey.endsWith(".epub")
+              ? "epub"
+              : null;
+          const artifactBody = text.trimStart();
+          if (c.content_type === "library" && (artifactBody.startsWith("data:") || artifactKindFromKey)) {
+            const kind: ArtifactKind = artifactKindFromKey ?? (artifactBody.startsWith("data:application/pdf") ? "pdf" : "epub");
             setBinaryArtifact(kind);
             setArtifactContentType(kind);
             setMode("form");
@@ -762,8 +782,8 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
               try {
                 sideText = await (await adminApi.getAssetBlob(id, "assets/meta.json")).text();
               } catch {}
-              if (!sideText && c.published_r2_key) {
-                const pubUrl = r2KeyToWorkerUrl(sidecarKeyForR2Key(c.published_r2_key));
+              if (!sideText && artifactKey) {
+                const pubUrl = r2KeyToWorkerUrl(sidecarKeyForR2Key(artifactKey));
                 if (pubUrl) {
                   const res = await fetch(pubUrl);
                   if (res.ok) sideText = await res.text();
@@ -777,24 +797,29 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
               // string is dropped as soon as the blob URL exists, and books
               // past the cap skip preview entirely (metadata stays editable).
               const decodeDraft = () => {
-                if (dataUriApproxBytes(text) > DRAFT_PREVIEW_MAX_BYTES) {
+                if (!isEpubDataUri(artifactBody)) {
+                  setPreviewFailed(true);
+                  return;
+                }
+                if (dataUriApproxBytes(artifactBody) > DRAFT_PREVIEW_MAX_BYTES) {
                   setPreviewTooLarge(true);
                   return;
                 }
-                const raw = dataUriToBytes(text);
+                const raw = dataUriToBytes(artifactBody);
                 if (raw) adoptPreviewBlob(new Blob([raw as unknown as BlobPart], { type: EPUB_MIME }));
                 else setPreviewFailed(true);
               };
               setPreviewLoading(true);
               try {
                 // The published copy previews as a blob (no base64 at all).
-                if (c.published_r2_key) {
+                if (artifactKey) {
                   try {
-                    const blob = await fetchKeyBlob(c.published_r2_key);
+                    const blob = await fetchKeyBlob(artifactKey);
                     if (cancelled) return;
                     adoptPreviewBlob(blob);
-                  } catch {
-                    if (!cancelled) decodeDraft();
+                  } catch (error) {
+                    if (!cancelled && error instanceof ArtifactPreviewTooLargeError) setPreviewTooLarge(true);
+                    else if (!cancelled) decodeDraft();
                   }
                 } else {
                   decodeDraft();
@@ -1488,23 +1513,23 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
         }}>
           <ArrowLeft className="size-3.5 rtl-flip-x" />
         </Button>
-        <div className="flex-1 min-w-0">
-          <span className="font-semibold text-sm truncate">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          <span className="min-w-0 flex-1 truncate font-semibold text-sm">
             {isRawMode ? (rawR2Key ?? "").replace(/^content-files\//, "") : (obj?.title ?? t("admin.content.untitled"))}
           </span>
           {isRawMode ? (
-            <span className="ms-2 hidden items-center gap-1 text-xs text-warning sm:inline-flex">
+            <span className="hidden shrink-0 items-center gap-1 text-xs text-warning sm:inline-flex">
               <AlertTriangle className="size-3" />
               {t("admin.content.editor.rawBadge")}
             </span>
           ) : (
-            <span className={cn("ms-2 text-xs font-medium", STATUS_COLOR[obj?.status ?? "draft"])}>
+            <span className={cn("shrink-0 text-xs font-medium", STATUS_COLOR[obj?.status ?? "draft"])}>
               {t(`admin.content.status.${obj?.status ?? "draft"}` as any)}
             </span>
           )}
           {dirty && (
             <span
-              className="ms-2 inline-flex items-center gap-1 text-xs text-muted-foreground"
+              className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground"
               title={t("admin.content.editor.dirty")}
             >
               <span className="size-1.5 rounded-full bg-warning" />
@@ -1512,7 +1537,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
             </span>
           )}
           {!dirty && lastSavedAt && (
-            <span className="ms-2 hidden items-center gap-1 text-xs text-muted-foreground/70 sm:inline-flex">
+            <span className="hidden shrink-0 items-center gap-1 text-xs text-muted-foreground/70 sm:inline-flex">
               <CheckCircle2 className="size-3" />
               {t("admin.content.editor.lastSaved", { time: new Date(lastSavedAt).toLocaleTimeString() })}
             </span>

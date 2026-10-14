@@ -48,9 +48,8 @@ import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/wa
 import type { ContentTreeNode } from "@/lib/osler/types";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { SkeletonText, EmptyState as SharedEmptyState, ComingSoonState } from "./ui-primitives";
+import { EmptyState as SharedEmptyState, ComingSoonState } from "./ui-primitives";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useHideOnScroll } from "@/hooks/use-hide-on-scroll";
 import { useArticleHighlighter } from "@/hooks/use-article-highlighter";
@@ -78,10 +77,8 @@ const MilkdownArticleView = withChunkBoundary(dynamic(
   {
     ssr: false,
     loading: () => (
-      <div className="flex-1 flex flex-col gap-4 p-6 max-w-3xl mx-auto w-full">
-        <Skeleton className="h-8 w-2/3 mb-2" />
-        <Skeleton className="h-4 w-1/3 mb-6" />
-        <SkeletonText lines={6} />
+      <div className="grid min-h-0 flex-1 place-items-center" aria-hidden="true">
+        <Loader2 className="size-6 animate-spin text-muted-foreground" />
       </div>
     ),
   },
@@ -96,10 +93,8 @@ const EpubReader = withChunkBoundary(dynamic(
   {
     ssr: false,
     loading: () => (
-      <div className="flex-1 flex flex-col gap-4 p-6 max-w-3xl mx-auto w-full">
-        <Skeleton className="h-8 w-2/3 mb-2" />
-        <Skeleton className="h-4 w-1/3 mb-6" />
-        <SkeletonText lines={6} />
+      <div className="grid min-h-0 flex-1 place-items-center" aria-hidden="true">
+        <Loader2 className="size-6 animate-spin text-muted-foreground" />
       </div>
     ),
   },
@@ -799,7 +794,7 @@ export function Library({ initialArticleId, onNavigateBack: propOnNavigateBack }
         />
       </aside>
 
-      <main className="flex-1 min-w-0 flex flex-col overflow-hidden">
+      <main className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
         {activeArticle ? (
           <>
             <ArticleHeader
@@ -828,12 +823,8 @@ export function Library({ initialArticleId, onNavigateBack: propOnNavigateBack }
               )}
             >
               {loading ? (
-                <div className="flex-1 flex flex-col gap-4 p-6 max-w-3xl mx-auto w-full">
-                  <Skeleton className="h-8 w-2/3 mb-2" />
-                  <Skeleton className="h-4 w-1/3 mb-6" />
-                  <SkeletonText lines={6} />
-                  <Skeleton className="h-4 w-full mt-4" />
-                  <SkeletonText lines={4} />
+                <div className="grid min-h-0 flex-1 place-items-center" aria-hidden="true">
+                  <Loader2 className="size-6 animate-spin text-muted-foreground" />
                 </div>
               ) : activeArticle.contentType === "pdf" ? (
                 <PdfViewer url={activeArticle.fileUrl!} title={activeArticle.title} />
