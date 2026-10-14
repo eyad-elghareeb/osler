@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ChevronRight, Minus, Flag, X, Clock, RotateCcw, Plus, ListChecks, Timer as TimerIcon, Sparkles, FileText, Folder, Layers, ArrowLeft, ArrowUpDown, Tag } from "lucide-react";
 import { ENGINE_META } from "@/lib/osler/content";
 import { buildQuestionPool, filterPoolByTags, filterPoolByProgress, filterPoolByChapters, filterPoolByQuestionType, filterPoolByDifficulty, getChapters, isProgressFilterActive, pickQuestions, poolFamilyForEngine, sharedPoolFamily, canPoolTogether, toggleProgressFilter, type ChapterSummary, type PoolQuestion, type OnlyMode, type OrderMode } from "@/lib/osler/qbank-pool";
@@ -120,6 +121,11 @@ export function CreateTestTab({
   ) => void;
 }) {
   const { t, rtl } = useI18n();
+  const reduceMotion = useReducedMotion() ?? false;
+  const sourceTransition = reduceMotion
+    ? { duration: 0.12 }
+    : { type: "spring" as const, bounce: 0, duration: 0.24 };
+  const sourceOffset = reduceMotion ? 0 : 4;
   // Source picker state — list of selected pack uids (any folder; the
   // qbank families quiz/bank/written/mixed combine freely in one session).
   const [selectedSourceUids, setSelectedSourceUids] = React.useState<string[]>([]);
@@ -214,12 +220,12 @@ export function CreateTestTab({
     // Defer the scroll until after the DOM updates.
     requestAnimationFrame(() => {
       preselectScrollRef.current?.scrollIntoView({
-        behavior: "smooth",
+        behavior: reduceMotion ? "auto" : "smooth",
         block: "center",
       });
     });
     onConsumeInitialSource?.();
-  }, [initialSourceUid, onConsumeInitialSource, onLoadPack, qbankTree]);
+  }, [initialSourceUid, onConsumeInitialSource, onLoadPack, qbankTree, reduceMotion]);
 
   // Selected pack entries (resolved from uids).
   const selectedEntries = React.useMemo(
@@ -264,6 +270,13 @@ export function CreateTestTab({
     }
     return chapters;
   }, [selectedEntries]);
+  const showChapterFilter = selectedSourceUids.length <= 1 && availableChapters.length > 0;
+
+  React.useEffect(() => {
+    if (selectedSourceUids.length > 1 && selectedChapterIds.length > 0) {
+      setSelectedChapterIds([]);
+    }
+  }, [selectedSourceUids.length, selectedChapterIds.length]);
 
   // Prune selectedChapterIds when source selection changes.
   React.useEffect(() => {
@@ -296,11 +309,13 @@ export function CreateTestTab({
   // from other filters that have no matching questions.
   const poolBeforeProgress = React.useMemo(() => {
     let pool = filterPoolByTags(mergedPool, selectedTags);
-    if (selectedChapterIds.length > 0) pool = filterPoolByChapters(pool, selectedChapterIds);
+    if (selectedSourceUids.length <= 1 && selectedChapterIds.length > 0) {
+      pool = filterPoolByChapters(pool, selectedChapterIds);
+    }
     if (questionType !== "all") pool = filterPoolByQuestionType(pool, questionType);
     if (difficulty !== "all") pool = filterPoolByDifficulty(pool, difficulty);
     return pool;
-  }, [mergedPool, selectedTags, selectedChapterIds, questionType, difficulty]);
+  }, [mergedPool, selectedTags, selectedChapterIds, selectedSourceUids.length, questionType, difficulty]);
 
   const filteredPool = React.useMemo(() => (
     filterPoolByProgress(poolBeforeProgress, onlyMode)
@@ -330,7 +345,16 @@ export function CreateTestTab({
       const engine = entry.node.type as EngineType;
       const newFamily = poolFamilyForEngine(engine);
       if (!newFamily) return;
+      const isSelected = selectedSourceUids.includes(uid);
+      if (!isSelected && selectedSourceUids.length > 0) {
+        const existingEngines = selectedSourceUids
+          .map((sourceUid) => entryByUid.get(sourceUid)?.node.type as EngineType)
+          .filter(Boolean);
+        if (!canPoolTogether([...existingEngines, engine])) return;
+        setSelectedChapterIds([]);
+      }
 
+      haptic("selection");
       setSelectedSourceUids((prev) => {
         if (prev.includes(uid)) {
           return prev.filter((x) => x !== uid);
@@ -348,7 +372,7 @@ export function CreateTestTab({
         return [...prev, uid];
       });
     },
-    [entryByUid, onLoadPack],
+    [entryByUid, onLoadPack, selectedSourceUids],
   );
 
   // Build & start a custom session.
@@ -439,15 +463,25 @@ export function CreateTestTab({
           >
             {t("qbank.create.sources")}
           </SectionHeading>
-          <div className="mt-4 space-y-3">
+          <motion.div layout={!reduceMotion} transition={sourceTransition} className="mt-4 space-y-3">
             {/* Folder hierarchy browser — local search removed; the unified
                 global search bar handles content discovery. */}
-            <div className="rounded-xl border border-border bg-card max-h-80 overflow-y-auto osler-scroll">
+            <motion.div
+              layout={!reduceMotion}
+              transition={sourceTransition}
+              className="rounded-xl border border-border bg-card max-h-80 overflow-y-auto osler-scroll"
+            >
               {selectedFolders.length > 0 ? (
                 /* Subfolder view — children of the selected folder */
-                <div className="p-3">
+                <motion.div
+                  key={`folder-${selectedFolders.map((folder) => folder.uid).join("/")}`}
+                  initial={{ opacity: 0, y: sourceOffset }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={sourceTransition}
+                  className="p-3"
+                >
                   <button
-                    onClick={() => setSelectedFolders((folders) => folders.slice(0, -1))}
+                    onClick={() => { haptic("selection"); setSelectedFolders((folders) => folders.slice(0, -1)); }}
                     className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors mb-3"
                   >
                     <ArrowLeft className={cn("size-3.5", rtl && "rtl-flip-x")} />
@@ -500,7 +534,7 @@ export function CreateTestTab({
                         return (
                           <button
                             key={child.uid}
-                            onClick={() => setSelectedFolders((folders) => [...folders, child])}
+                            onClick={() => { haptic("selection"); setSelectedFolders((folders) => [...folders, child]); }}
                             className="flex items-center gap-3 p-3 rounded-xl border border-border"
                           >
                             <div
@@ -517,10 +551,16 @@ export function CreateTestTab({
                         );
                       })}
                   </div>
-                </div>
+                </motion.div>
               ) : (
                 /* Root view — top-level folders and packs */
-                <div className="p-3 grid grid-cols-1 gap-2">
+                <motion.div
+                  key="source-root"
+                  initial={{ opacity: 0, y: sourceOffset }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={sourceTransition}
+                  className="p-3 grid grid-cols-1 gap-2"
+                >
                   {filteredTree.length === 0 ? (
                     <p className="text-xs text-muted-foreground text-center py-6">
                       {t("qbank.home.noItems")}
@@ -537,7 +577,7 @@ export function CreateTestTab({
                         return (
                           <button
                             key={node.uid}
-                            onClick={() => setSelectedFolders([node])}
+                            onClick={() => { haptic("selection"); setSelectedFolders([node]); }}
                             className="flex items-center gap-3 p-3 rounded-xl border border-border hover:border-primary/30 hover:bg-primary/[0.02] transition-colors text-start group"
                           >
                             <div
@@ -591,30 +631,37 @@ export function CreateTestTab({
                       );
                     })
                   )}
-                </div>
+                </motion.div>
               )}
-            </div>
+            </motion.div>
 
             {selectedEntries.length > 0 && (
-              <div className="flex flex-wrap gap-1.5">
-                {selectedEntries.map(({ node }) => (
-                  <span
-                    key={node.uid}
-                    className="inline-flex items-center gap-1.5 px-2 py-1 rounded-full bg-primary/10 text-primary text-xs font-medium"
-                  >
-                    {node.title}
-                    <button
-                      onClick={() => toggleSource(node.uid)}
-                      className="hover:bg-primary/20 rounded-full size-4 flex items-center justify-center"
-                      aria-label={t("common.remove")}
+              <motion.div layout={!reduceMotion} transition={sourceTransition} className="flex flex-wrap gap-1.5">
+                <AnimatePresence initial={false}>
+                  {selectedEntries.map(({ node }) => (
+                    <motion.span
+                      key={node.uid}
+                      layout={!reduceMotion}
+                      initial={{ opacity: 0, scale: reduceMotion ? 1 : 0.96 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: reduceMotion ? 1 : 0.96 }}
+                      transition={sourceTransition}
+                      className="inline-flex items-center gap-1.5 px-2 py-1 rounded-full bg-primary/10 text-primary text-xs font-medium"
                     >
-                      <X className="size-3" />
-                    </button>
-                  </span>
-                ))}
-              </div>
+                      {node.title}
+                      <button
+                        onClick={() => toggleSource(node.uid)}
+                        className="hover:bg-primary/20 rounded-full size-4 flex items-center justify-center"
+                        aria-label={t("common.remove")}
+                      >
+                        <X className="size-3" />
+                      </button>
+                    </motion.span>
+                  ))}
+                </AnimatePresence>
+              </motion.div>
             )}
-          </div>
+          </motion.div>
         </OslerCard>
 
         {/* Tag filter (P2-3) — question-level tags from selected sources */}
@@ -667,7 +714,7 @@ export function CreateTestTab({
         </OslerCard>
 
         {/* Chapter filter — only shown when selected sources have chapters */}
-        {availableChapters.length > 0 && (
+        {showChapterFilter && (
           <OslerCard>
             <SectionHeading number={5} icon={Layers}
               description={t("qbank.create.chapters")}
@@ -722,7 +769,7 @@ export function CreateTestTab({
 
         {/* Question type + difficulty */}
         <OslerCard>
-          <SectionHeading number={availableChapters.length > 0 ? 6 : 5} icon={ListChecks}
+          <SectionHeading number={showChapterFilter ? 6 : 5} icon={ListChecks}
             description={t("qbank.create.questionType") + " / " + t("qbank.create.difficulty")}
           >
             {t("qbank.create.questionType")}
@@ -763,7 +810,7 @@ export function CreateTestTab({
 
         {/* Count + order (P4-1) */}
         <OslerCard>
-          <SectionHeading number={availableChapters.length > 0 ? 7 : 6} icon={ArrowUpDown} description={t("qbank.home.questionOrder")}>
+          <SectionHeading number={showChapterFilter ? 7 : 6} icon={ArrowUpDown} description={t("qbank.home.questionOrder")}>
             {t("qbank.create.countStepper")}
           </SectionHeading>
           <div className="mt-3 flex flex-wrap items-center gap-3">

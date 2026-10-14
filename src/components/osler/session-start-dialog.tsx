@@ -612,6 +612,9 @@ export function SessionStartDialog({
                   ))}
                 </div>
                 <p className="mt-2 text-xs text-muted-foreground">{t("qbank.create.onlyModeHint")}</p>
+                <p className="mt-2 text-xs font-medium tabular-nums text-foreground">
+                  {t("qbank.create.availableAfterFilter", { n: totalQuestions })}
+                </p>
                 {onlyMode !== "all" && totalQuestions === 0 && (
                   <p className="mt-2 text-xs text-warning">{t("qbank.launch.filterEmpty")}</p>
                 )}
