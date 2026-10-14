@@ -161,77 +161,6 @@ export function collectLeafUids(node: ContentTreeNode): string[] {
 const manifestTreeMemo = new Map<string, Promise<ContentTreeNode[]>>();
 const manifestTreeSyncCache = new Map<string, ContentTreeNode[]>();
 
-/** Short display labels for ENT reference packs; folder names stay stable for URLs and progress. */
-const QBANK_TITLE_OVERRIDES: Record<string, string> = {
-  "ENT/Extra/1000-MCQs/wahba-1000-mcq-ent-part-1/": "Part 1",
-  "ENT/Extra/1000-MCQs/wahba-1000-mcq-ent-part-2/": "Part 2",
-  "ENT/Extra/1000-MCQs/wahba-1000-mcq-ent-part-3/": "Part 3",
-  "ENT/Extra/1000-MCQs/wahba-1000-mcq-ent-part-4/": "Part 4",
-  "ENT/Extra/1000-MCQs/wahba-1000-mcq-ent-part-5/": "Part 5",
-  "ENT/Extra/Kasr/aud-p1-anatomy-and-physiol-gy/": "P1 Ear Anatomy & Physiology",
-  "ENT/Extra/Kasr/aud-p15-traumatic-conditions/": "P15 Traumatic Conditions",
-  "ENT/Extra/Kasr/aud-p16-facial-nerve-paralysis/": "P16 Facial Nerve Paralysis",
-  "ENT/Extra/Kasr/aud-p19-tumours/": "P19 Tumours",
-  "ENT/Extra/Kasr/aud-p20-ear-procedures/": "P20 Ear Procedures",
-  "ENT/Extra/Kasr/aud-p22-symptomatology/": "P22 Symptoms",
-  "ENT/Extra/Kasr/aud-p25-miscillaneous/": "P25 Miscellaneous",
-  "ENT/Extra/Kasr/aud-p26-true-or-false/": "P26 True or False",
-  "ENT/Extra/Kasr/aud-p30-anatomy/": "P30 Anatomy",
-  "ENT/Extra/Kasr/aud-p32-history-examination/": "P32 History & Examination",
-  "ENT/Extra/Kasr/aud-p33-congenital/": "P33 Congenital Conditions",
-  "ENT/Extra/Kasr/aud-p35-inflammatory/": "P35 Inflammatory Conditions",
-  "ENT/Extra/Kasr/aud-p38-tumors/": "P38 Tumors",
-  "ENT/Extra/Kasr/aud-p39-symptomatology/": "P39 Symptoms",
-  "ENT/Extra/Kasr/aud-p41-miscillaneous/": "P41 Miscellaneous",
-  "ENT/Extra/Kasr/aud-p44-operative/": "P44 Operative Topics",
-  "ENT/Extra/Kasr/aud-p5-ear-examination/": "P5 Ear Examination",
-  "ENT/Extra/Kasr/aud-p9-inflammatory-conditions/": "P9 Inflammatory Conditions",
-  "ENT/Extra/Lynch/lynch-ear/": "Ear",
-  "ENT/Extra/Lynch/lynch-nose/": "Nose",
-  "ENT/Extra/Lynch/lynch-throat/": "Throat",
-  "ENT/Extra/Mosaad/araby-ear-anatomy-and-physiology/": "Ear Anatomy & Physiology",
-  "ENT/Extra/Mosaad/araby-ear-audiology/": "Ear Audiology",
-  "ENT/Extra/Mosaad/araby-ear-diseases-of-the-external-ear/": "External Ear Diseases",
-  "ENT/Extra/Mosaad/araby-ear-diseases-of-the-inner-ear-and-vestibulocochlear-ne/": "Inner Ear & CN VIII",
-  "ENT/Extra/Mosaad/araby-ear-diseases-of-the-middle-ear/": "Middle Ear Diseases",
-  "ENT/Extra/Mosaad/araby-ear-operations/": "Ear Operations",
-  "ENT/Extra/Mosaad/araby-ear-symptomatolology/": "Ear Symptoms",
-  "ENT/Extra/Mosaad/araby-ear-the-facial-nerve/": "Facial Nerve",
-  "ENT/Extra/Mosaad/araby-nose-allergic-rhinitis-and-tumors/": "Allergic Rhinitis & Nasal Tumors",
-  "ENT/Extra/Mosaad/araby-nose-anatomy-and-physiology/": "Nasal Anatomy & Physiology",
-  "ENT/Extra/Mosaad/araby-nose-congenital-and-traumatic-diseases/": "Congenital & Traumatic Nasal Diseases",
-  "ENT/Extra/Mosaad/araby-nose-inflammatory-diseases-nasal-septum-and-rhinosinus/": "Nasal Inflammation, Septum & Rhinosinusitis",
-  "ENT/Extra/Mosaad/araby-nose-symptomatology-and-operations/": "Nasal Symptoms & Operations",
-  "ENT/Extra/Mosaad/araby-throat-anatomy-and-physiology-of-the-larynx/": "Laryngeal Anatomy & Physiology",
-  "ENT/Extra/Mosaad/araby-throat-anatomy-and-physiology-of-the-pharynx/": "Pharyngeal Anatomy & Physiology",
-  "ENT/Extra/Mosaad/araby-throat-congenital-traumatic-and-inflammatory-diseases/": "Congenital, Traumatic & Inflammatory Throat Diseases",
-  "ENT/Extra/Mosaad/araby-throat-esophagus-and-palate/": "Esophagus & Palate",
-  "ENT/Extra/Mosaad/araby-throat-inflammations-and-suppurations-of-the-pharynx/": "Pharyngeal Inflammation & Suppuration",
-  "ENT/Extra/Mosaad/araby-throat-laser-phoniatrics-and-neck-swellings/": "Laser, Phoniatrics & Neck Swellings",
-  "ENT/Extra/Mosaad/araby-throat-tumors-paralysis-symptomatology-and-operations/": "Throat Tumors, Paralysis & Operations",
-  "ENT/Extra/Mosaad/araby-throat-tumors-pouch-symptomatology-and-operations-of-t/": "Throat Tumors, Pouches & Operations",
-  "ENT/Extra/oxford/oxford-facial-plastics/": "Facial Plastics",
-  "ENT/Extra/oxford/oxford-general-otolaryngology/": "General ENT",
-  "ENT/Extra/oxford/oxford-head-neck-surgery/": "Head & Neck Surgery",
-  "ENT/Extra/oxford/oxford-otologyand-neuro-otology/": "Otology & Neurotology",
-  "ENT/Extra/oxford/oxford-paediatric-otolaryngology/": "Pediatric ENT",
-  "ENT/Extra/oxford/oxford-rhinology/": "Rhinology",
-  "ENT/Extra/Taylor-&-Francis/taylor-head-and-neck-surgery/": "Head & Neck Surgery",
-  "ENT/Extra/Taylor-&-Francis/taylor-the-ear/": "Ear",
-  "ENT/Extra/Taylor-&-Francis/taylor-the-nose/": "Nose",
-  "ENT/Extra/Taylor-&-Francis/taylor-the-throat/": "Throat",
-};
-
-function applyQbankTitleOverrides(nodes: ContentTreeNode[]): ContentTreeNode[] {
-  return nodes.map((node) => {
-    const items = applyQbankTitleOverrides(node.items);
-    const title = QBANK_TITLE_OVERRIDES[node.path] ?? node.title;
-    return title === node.title && items.every((item, index) => item === node.items[index])
-      ? node
-      : { ...node, title, items };
-  });
-}
-
 async function loadManifestTree(folder: string): Promise<ContentTreeNode[]> {
   await loadConfig();
   const cachedSync = manifestTreeSyncCache.get(folder);
@@ -244,8 +173,7 @@ async function loadManifestTree(folder: string): Promise<ContentTreeNode[]> {
     const res = await fetchWithLocalFallback(manifestUrl(folder), localManifestUrl(folder));
     if (!res.ok) throw new Error(`Failed to load ${folder}/manifest.json: ${res.status}`);
     const manifest = (await res.json()) as CategoryManifest;
-    const unwrappedItems = unwrapCategoryDuplicateRoots(manifest.items, folder);
-    const items = folder === "qbank" ? applyQbankTitleOverrides(unwrappedItems) : unwrappedItems;
+    const items = unwrapCategoryDuplicateRoots(manifest.items, folder);
     manifestTreeSyncCache.set(folder, items);
     return items;
   })();
