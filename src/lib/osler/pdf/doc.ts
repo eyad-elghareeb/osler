@@ -753,10 +753,12 @@ export class PdfDoc {
   }
 
   /**
-   * The correct answer, as the app's own badge: a `success` soft tint with a
-   * hairline of the same hue, a bold label in `success`, and a solid chip
-   * carrying the check. A filled block would shout louder than the app ever
-   * does; the colour belongs in the icon and the label.
+   * The correct answer, as a rectangular verdict bar: a `success` soft tint
+   * with a hairline of the same hue, a bold label in `success`, and a solid
+   * chip carrying the check. Full-width and square-cornered, so it stacks
+   * flush with the explanation callout below it and can never overrun
+   * narrow two-column gutters. A filled block would shout louder than the
+   * app ever does; the colour belongs in the icon and the label.
    */
   correctBadge(letter: string, optText: string, y: number, w: number, x: number): number {
     const d = this.doc;
@@ -771,26 +773,47 @@ export class PdfDoc {
     x = this.colX;
     const boxY = this.y;
 
-    const label = `${this.t("pdf.tpl.correctAnswer")} — ${letter}.  ${truncWords(stripMd(optText), 78)}`;
-    const labelAr = hasArabic(label);
+    // The head (verdict + letter) is never truncated; tail words are shed
+    // until the TRACKED string truly fits. Tracking inserts a real space
+    // per glyph, so a character budget alone always overshoots and maxWidth
+    // shears the label mid-word. Measuring the final string (Arabic goes
+    // untracked to preserve cursive joining) keeps every width honest.
+    const labelAr = hasArabic(optText);
     d.setFont(labelAr ? "Cairo" : F.H, hs("bold"));
     d.setFontSize(size);
 
     const chipR = h * 0.34;
     const padLeft = 1.3;
-    // Generous chip-to-text air: at 2.2 the dark chip and the bold label
-    // read as touching. The pill auto-widens via labelW + inset, so this
-    // only ever adds whitespace, never overflow.
+    // Chip-to-text air: the dark chip and the bold label read as touching
+    // below ~3mm. The bar is full-width, so this only ever adds whitespace.
     const inset = padLeft + chipR * 2 + 3.4;
     const labelMax = w - inset - 2.4;
-    const labelTxt = labelAr ? truncWords(label, 78) : tracked(truncWords(label, 78));
-    const labelW = Math.min(d.getTextWidth(labelTxt), labelMax);
-    const boxW = Math.min(w, inset + labelW + 2.4);
+
+    // The head (verdict + letter) is never truncated; tail words are shed
+    // until the TRACKED string truly fits. Tracking inserts a real space
+    // per glyph, so a character budget alone always overshoots and maxWidth
+    // shears the label mid-word. Measuring the final string under the label
+    // font (Arabic goes untracked to preserve cursive joining) keeps every
+    // width honest.
+    const head = `${this.t("pdf.tpl.correctAnswer")} — ${letter}.`;
+    const tailWords = stripMd(optText).split(/\s+/).filter(Boolean);
+    let kept = tailWords.length;
+    const renderLabel = (n: number): string => {
+      const tail = tailWords.slice(0, n).join(" ") + (n < tailWords.length ? "…" : "");
+      const full = tail ? `${head}  ${tail}` : head;
+      return labelAr ? full : tracked(full);
+    };
+    let labelTxt = renderLabel(kept);
+    while (kept > 1 && d.getTextWidth(labelTxt) > labelMax) {
+      kept -= 1;
+      labelTxt = renderLabel(kept);
+    }
+    const boxW = w;
 
     d.setFillColor(...C.SUCCESS_SOFT);
     d.setDrawColor(...edge(C.SUCCESS, C.SUCCESS_SOFT));
     d.setLineWidth(0.3);
-    d.roundedRect(x, boxY, boxW, h, R.pill, R.pill, "FD");
+    d.roundedRect(x, boxY, boxW, h, 1.5, 1.5, "FD");
 
     const chipCx = labelAr ? x + boxW - padLeft - chipR : x + padLeft + chipR;
     d.setFillColor(...C.SUCCESS_DEEP);
