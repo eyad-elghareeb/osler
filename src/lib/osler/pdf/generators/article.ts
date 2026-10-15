@@ -477,15 +477,18 @@ export async function generateArticlePdf(cfg: ArticlePdfConfig): Promise<jsPDF> 
       0,
     );
     doc.addBookmark(t("pdf.tpl.cover"));
+    // Configure the header BEFORE newPage: newPage draws the chrome, and a
+    // later explicit drawChrome would print a second copy over the same page.
+    doc.setHeader(t("pdf.tpl.article"), "article");
     doc.newPage();
   }
   const contentStartPage = opts.includeCover ? 2 : 1;
 
-  // setHeader BEFORE the first drawChrome — calling both here and inside
-  // newPage drew the header/footer twice on page 1 (double-printed text).
-  doc.setHeader(t("pdf.tpl.article"), "article");
-  doc.y = L.mt;
-  doc.drawChrome();
+  if (!opts.includeCover) {
+    doc.setHeader(t("pdf.tpl.article"), "article");
+    doc.y = L.mt;
+    doc.drawChrome();
+  }
   doc.addBookmark(cfg.title);
 
   const d = doc.doc;

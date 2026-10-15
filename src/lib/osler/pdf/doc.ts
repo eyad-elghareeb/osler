@@ -23,6 +23,13 @@ import type {
   ScoreSummaryData,
 } from "./types";
 
+/**
+ * Air between a heading's rule (or number chip) and the first line beneath it,
+ * in millimetres. Headings return a *content top* rather than a baseline, so a
+ * following line can never reach back up into the rule — see `baseAt`.
+ */
+const HEADING_GAP = 3.0;
+
 export class PdfDoc {
   doc: jsPDF;
   L: Layout;
@@ -590,19 +597,29 @@ export class PdfDoc {
   }
 
   /**
-   * Height a `headingRow` consumes (chip row + rule + gaps). Shared with
-   * `estimateQuestionH` so the two can never drift apart — a heading that
+   * Baseline for a line whose em-box top sits at `top`. Text follows a rule,
+   * a chip or another line by way of this: anchoring a baseline straight onto
+   * the element below lets tall glyphs rise back into it.
+   */
+  private baseAt(top: number, sizePt: number): number {
+    return top + sizePt * 0.3528 * 1.05;
+  }
+
+  /**
+   * Height a `headingRow` consumes (chip row + rule + the gap below). Shared
+   * with `estimateQuestionH` so the two can never drift apart — a heading that
    * draws taller than it reserves is how content overruns a column bottom.
    */
   private headingRowH(): number {
-    const density = this.L.density;
-    return 5.2 * this.L.typeScale + 1.2 + 3.6 * density + sp(1.5, density);
+    return 5.2 * this.L.typeScale + 1.2 + 1.0 + HEADING_GAP;
   }
 
   /**
    * The app's `SectionHeading`: an optional numbered chip, then an uppercase
    * tracked label, then the accent rule beneath — the one heading treatment
-   * used by every section of every document. Returns the y below the rule.
+   * used by every section of every document. Returns the y at which the
+   * section's first line starts (its em-box top), so callers pass it through
+   * `baseAt` and tall glyphs clear the rule instead of rising into it.
    */
   private headingRow(
     label: string,
@@ -638,9 +655,9 @@ export class PdfDoc {
     });
 
     const ruleY = y + chipH + 1.2;
-    if (!withRule) return y + chipH + sp(0.5, this.L.density);
+    if (!withRule) return y + chipH + HEADING_GAP;
     this.accentRule(ruleY, w, x, tone, 1.0);
-    return ruleY + 3.6 * this.L.density + sp(1.5, this.L.density);
+    return ruleY + 1.0 + HEADING_GAP;
   }
 
   /**
@@ -713,7 +730,12 @@ export class PdfDoc {
     // Reserve exactly the leading the box draws with (see below).
     const bodyLineH = lh(effBody, isAr ? 1.3 : 1.45);
     const bodyH = bodyLines.length * bodyLineH;
-    const labelH = sp(4.4, density);
+    // The label gets its own line box, and the body starts one ascent below
+    // it. Centring the label inside a taller row instead would leave the
+    // body's ascenders rising into the label's descender space.
+    const labelSize = 6.8 * ts;
+    const labelH = lh(labelSize, 1.55);
+    const labelBase = padY + labelH * 0.62;
     const totalH = padY + labelH + bodyH + sp(1.4, density);
 
     this.checkPage(totalH + 6);
@@ -734,19 +756,19 @@ export class PdfDoc {
     d.roundedRect(isAr ? x + w - 1.75 : x + 0.35, boxY + 2, 1.4, totalH - 4, 0.7, 0.7, "F");
 
     // Label row: tone icon + uppercase tracked label.
-    const labelCy = boxY + padY + labelH * 0.5;
+    const labelCy = boxY + labelBase - labelSize * 0.3528 * 0.36;
     const iconCx = isAr ? x + w - padX - 1.4 : x + padX + 1.4;
     if (icon === "check") drawCheck(d, iconCx, labelCy, 3.4, tone);
     else if (icon === "warning") drawWarning(d, iconCx, labelCy, 1.9, tone);
     else drawInfo(d, iconCx, labelCy, 1.7, tone);
 
     d.setFont(isAr ? "Cairo" : F.H, hs("bold"));
-    d.setFontSize(6.8 * ts);
+    d.setFontSize(labelSize);
     d.setTextColor(...tone);
-    // The icon's ink reaches ~2.3mm past its centre (check arms + line
-    // width); the label must clear it with real air, not a hairline.
-    const labelX = isAr ? x + w - padX - 4.8 : x + padX + 4.8;
-    d.text(isAr ? label : tracked(label.toUpperCase()), labelX, labelCy + 6.8 * ts * 0.3528 * 0.36, {
+    // The check's ink reaches ~1.9mm past its centre (arms + line width);
+    // 5.7mm of offset leaves ~2.4mm of real air before the first letter.
+    const labelX = isAr ? x + w - padX - 5.7 : x + padX + 5.7;
+    d.text(isAr ? label : tracked(label.toUpperCase()), labelX, boxY + labelBase, {
       align: isAr ? "right" : "left",
     });
 
@@ -755,8 +777,9 @@ export class PdfDoc {
     d.setFont(isAr ? "Cairo" : F.Bi, hs(isAr ? "normal" : "italic"));
     d.setFontSize(effBody);
     d.setTextColor(...C.SLATE);
+    const bodyTop = boxY + padY + labelH + effBody * 0.3528 * 0.78;
     bodyLines.forEach((ln, i) => {
-      const ly = boxY + padY + labelH + i * bodyLineH;
+      const ly = bodyTop + i * bodyLineH;
       if (isAr) d.text(ln, x + padX + bodyMaxW, ly, { align: "right" });
       else d.text(ln, x + padX, ly);
     });
@@ -1162,7 +1185,9 @@ export class PdfDoc {
     } else {
       this.checkPage(34);
       this.y = this.headingRow(this.t("pdf.tpl.chapter"), String(chNum).padStart(2, "0"), ms, this.y, fw, this.T.accent, this.T.accentTint, false);
-      this.y += sp(1.2, density);
+      // The heading returns a top, not a baseline: place the title's em-box
+      // there so its ascenders clear the chip instead of rising into it.
+      this.y = this.baseAt(this.y, 16 * ts);
 
       const titleAr = hasArabic(title);
       const size = 16 * ts;
@@ -1313,6 +1338,9 @@ export class PdfDoc {
     } else {
       const rowTop = this.y;
       this.y = this.headingRow(this.t("pdf.tpl.question"), String(qNum), x, this.y, cw, this.T.accent, this.T.accentTint);
+      // The heading returns a top, not a baseline: the stem's em-box goes
+      // there so its ascenders clear the rule instead of rising into it.
+      this.y = this.baseAt(this.y, 9.5);
       // Session verdict pill: when the question was revealed (results export),
       // stamp the outcome at the row's free end so a skim down the page reads
       // as a column of green/red. It lives inside the heading band the
@@ -1545,9 +1573,8 @@ export class PdfDoc {
     // headroom above the header line keeps the label in view.
     this.answerPages[qNum] = { page: this.page, top: Math.max(this.L.mt - 4, this.y - 8) };
 
-    this.y = this.trackedLabel(`${this.t("pdf.tpl.answers")} ${qNum}`, x, this.y, 9.5, C.SUCCESS_DEEP, cw);
-    this.y = this.hRule(this.y, cw, 1.1, C.SUCCESS);
-    this.y += sp(1, density);
+    this.y = this.headingRow(this.t("pdf.tpl.answers"), String(qNum), x, this.y, cw, C.SUCCESS_DEEP, C.SUCCESS_SOFT);
+    this.y = this.baseAt(this.y, 8);
 
     this.y = this.text(`"${trunc(stripMd(q.stem), 110)}"`, x, this.y, {
       font: "Bi",
