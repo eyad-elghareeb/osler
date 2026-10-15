@@ -27,6 +27,7 @@ export function generateDashboardPdf(cfg: DashboardPdfConfig): jsPDF {
         eyebrow: t("pdf.tpl.oslerReport"),
         author: opts.author || cfg.username,
         date: doc.formatToday(),
+        logoDataUrl: opts.logoDataUrl,
         features: [t("pdf.tpl.feature.overallAccuracy"), t("pdf.tpl.feature.packBreakdownFeature"), t("pdf.tpl.feature.studyStats")],
         footerNote: t("pdf.tpl.preparedByOsler"),
       },
@@ -71,11 +72,11 @@ export function generateDashboardPdf(cfg: DashboardPdfConfig): jsPDF {
       const rowY = doc.y;
       const acc = pack.attempted > 0 ? Math.round((pack.correct / pack.attempted) * 100) : 0;
 
-      d.setFillColor(...C.PALE_BLUE);
+      d.setFillColor(...C.PRIMARY_SOFT);
       d.roundedRect(L.ms, rowY - 3, 22, 6.4, 1, 1, "F");
       d.setFont(F.H, hs("bold"));
       d.setFontSize(5.6 * ts);
-      d.setTextColor(...C.ROYAL);
+      d.setTextColor(...C.PRIMARY);
       d.text(tracked(pack.engine.toUpperCase()), L.ms + 11, rowY + 0.4, { align: "center" });
 
       d.setFont(F.H, hs("bold"));
@@ -106,7 +107,7 @@ export function generateDashboardPdf(cfg: DashboardPdfConfig): jsPDF {
       d.setFillColor(...C.RULE_SOFT);
       d.roundedRect(L.ms + 27, barY, barW, 2.2, 1, 1, "F");
       if (pack.attempted > 0) {
-        d.setFillColor(...C.ROYAL);
+        d.setFillColor(...C.PRIMARY);
         d.roundedRect(L.ms + 27, barY, (pack.correct / pack.attempted) * barW, 2.2, 1, 1, "F");
       }
 

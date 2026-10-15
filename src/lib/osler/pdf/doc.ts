@@ -9,11 +9,11 @@ import { jsPDF } from "jspdf";
 import { registerPdfFonts } from "../pdf-fonts";
 import { bidiReorder, fallbackArabicPres, hasArabic, shapeArabicLetters } from "@/lib/osler/arabic";
 import type { StringKey } from "@/lib/osler/i18n";
-import { C, DOC_THEMES, lerp, type PdfDocTheme, type RGB, type SectionKey, type ThemePalette } from "./tokens";
+import { C, DOC_THEMES, R, edge, type PdfDocTheme, type RGB, type SectionKey, type ThemePalette } from "./tokens";
 import { computeLayout, lh, sp, type Layout, type PdfPageConfig, type StyleMode } from "./layout";
 import { LETTERS, clamp, makeT, normalizeText, ordinalSuffix, stripMd, tracked, tlabel, trunc } from "./text";
 import { F, hs, resolveFonts } from "./fonts";
-import { drawCheck, drawCross, drawPulseMark } from "./icons";
+import { drawCheck, drawCross, drawInfo, drawPulseMark, drawWarning } from "./icons";
 import type {
   CoverConfig,
   FullQuestion,
@@ -502,7 +502,7 @@ export class PdfDoc {
     return y + 8 * this.L.density;
   }
 
-  trackedLabel(text: string, x: number, y: number, size = 10, color: RGB = C.COBALT, maxW?: number): number {
+  trackedLabel(text: string, x: number, y: number, size = 10, color: RGB = C.PRIMARY_DEEP, maxW?: number): number {
     const d = this.doc;
     const isAr = hasArabic(text);
     d.setFont(isAr ? "Cairo" : F.H, hs("bold"));
@@ -516,24 +516,198 @@ export class PdfDoc {
     return y + lh(size * this.L.typeScale, 1.2);
   }
 
+  // ── Surface components ──
+  //
+  // The print counterparts of the app's shared primitives. Every one of them
+  // is deliberately shaped like its screen twin — `cardSurface` is
+  // `OslerCard`, `badge` is `Badge`, `headingRow` is `SectionHeading`,
+  // `metricBar` is `MetricBar` — so a printed page and the view it came from
+  // read as the same design system.
+
+  /**
+   * `OslerCard`: rounded surface, hairline border, and the offset hairline
+   * that stands in for `--shadow-e1`. Print has no blur, so elevation is
+   * drawn as a soft second edge peeking out below the surface.
+   */
+  private cardSurface(
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    o: { fill?: RGB; border?: RGB; radius?: number; shadow?: boolean } = {},
+  ): void {
+    const d = this.doc;
+    const radius = o.radius ?? R.card;
+    if (o.shadow !== false) {
+      d.setFillColor(...C.SHADOW);
+      d.roundedRect(x + 0.5, y + 0.7, w, h, radius, radius, "F");
+    }
+    d.setFillColor(...(o.fill ?? C.WHITE));
+    d.setDrawColor(...(o.border ?? C.RULE));
+    d.setLineWidth(0.35);
+    d.roundedRect(x, y, w, h, radius, radius, "FD");
+  }
+
+  /** A full-width accent rule with rounded caps — the divider under a heading. */
+  private accentRule(y: number, w: number, x: number, color: RGB, h = 1.0): void {
+    const d = this.doc;
+    d.setFillColor(...color);
+    d.roundedRect(x, y, w, h, h / 2, h / 2, "F");
+  }
+
+  /** The app's numbered chip (`SectionHeading`'s `size-5 rounded-full`). */
+  private numberChip(str: string, x: number, cy: number, h: number, fg: RGB, bg: RGB): number {
+    const d = this.doc;
+    const w = h + Math.max(0, str.length - 1) * h * 0.32;
+    d.setFillColor(...bg);
+    d.roundedRect(x, cy - h / 2, w, h, R.chip, R.chip, "F");
+    d.setFont(F.H, hs("bold"));
+    const size = h * 1.62;
+    d.setFontSize(size);
+    d.setTextColor(...fg);
+    d.text(str, x + w / 2, cy + size * 0.3528 * 0.36, { align: "center" });
+    return w;
+  }
+
+  /** The app's `Badge`: soft tint, hairline in the same hue, label in the tone. */
+  private badge(label: string, x: number, cy: number, tone: RGB, tint: RGB, sizePt: number): number {
+    const d = this.doc;
+    const isAr = hasArabic(label);
+    const txt = isAr ? label : tracked(label.toUpperCase());
+    d.setFont(isAr ? "Cairo" : F.H, hs("bold"));
+    d.setFontSize(sizePt);
+    const padX = sizePt * 0.62;
+    const w = d.getTextWidth(txt) + padX * 2;
+    const h = Math.max(4.6, sizePt * 0.3528 * 2.1);
+    d.setFillColor(...tint);
+    d.setDrawColor(...edge(tone, tint));
+    d.setLineWidth(0.25);
+    d.roundedRect(x, cy - h / 2, w, h, h / 2, h / 2, "FD");
+    d.setTextColor(...tone);
+    d.text(txt, x + w / 2, cy + sizePt * 0.3528 * 0.36, { align: "center" });
+    return w;
+  }
+
+  /**
+   * Height a `headingRow` consumes (chip row + rule + gaps). Shared with
+   * `estimateQuestionH` so the two can never drift apart — a heading that
+   * draws taller than it reserves is how content overruns a column bottom.
+   */
+  private headingRowH(): number {
+    const density = this.L.density;
+    return 5.2 * this.L.typeScale + 1.2 + 3.6 * density + sp(1.5, density);
+  }
+
+  /**
+   * The app's `SectionHeading`: an optional numbered chip, then an uppercase
+   * tracked label, then the accent rule beneath — the one heading treatment
+   * used by every section of every document. Returns the y below the rule.
+   */
+  private headingRow(
+    label: string,
+    num: string | null,
+    x: number,
+    y: number,
+    w: number,
+    tone: RGB,
+    tint: RGB,
+    withRule = true,
+  ): number {
+    const d = this.doc;
+    const ts = this.L.typeScale;
+    const isAr = hasArabic(label);
+    const chipH = 5.2 * ts;
+    const cy = y + chipH / 2;
+    const size = 8.0 * ts;
+
+    let tx = x;
+    if (num) {
+      const chipW = chipH + Math.max(0, num.length - 1) * chipH * 0.32;
+      this.numberChip(num, isAr ? x + w - chipW : x, cy, chipH, tone, tint);
+      tx = isAr ? x + w - chipW - 2.6 : x + chipW + 2.6;
+    }
+
+    d.setFont(isAr ? "Cairo" : F.H, hs("bold"));
+    d.setFontSize(size);
+    d.setTextColor(...C.MUTED);
+    d.text(isAr ? label : tracked(label.toUpperCase()), tx, cy + size * 0.3528 * 0.36, {
+      align: isAr ? "right" : "left",
+    });
+
+    const ruleY = y + chipH + 1.2;
+    if (!withRule) return y + chipH + sp(0.5, this.L.density);
+    this.accentRule(ruleY, w, x, tone, 1.0);
+    return ruleY + 3.6 * this.L.density + sp(1.5, this.L.density);
+  }
+
+  /**
+   * The app's `MetricBar` as a segmented distribution: a rounded track with
+   * one fully-rounded pill per populated segment. Pills rather than butted
+   * rectangles because a print bar cannot clip a rounded end.
+   */
+  private metricBar(x: number, y: number, w: number, h: number, segs: Array<{ v: number; c: RGB }>): void {
+    const d = this.doc;
+    const shown = segs.filter((s) => s.v > 0);
+    const total = segs.reduce((a, s) => a + s.v, 0) || 1;
+    const gap = shown.length > 1 ? Math.min(1.8, w * 0.012) : 0;
+    const avail = w - gap * (shown.length - 1);
+
+    d.setFillColor(...C.RULE_SOFT);
+    d.roundedRect(x, y, w, h, h / 2, h / 2, "F");
+
+    let sx = x;
+    for (const s of shown) {
+      const sw = Math.max(h, (s.v / total) * avail);
+      d.setFillColor(...s.c);
+      d.roundedRect(sx, y, sw, h, h / 2, h / 2, "F");
+      sx += sw + gap;
+    }
+  }
+
+  /** A legend dot + label row — pairs with `metricBar`. */
+  private legend(x: number, y: number, items: Array<{ label: string; c: RGB }>, sizePt: number): number {
+    const d = this.doc;
+    d.setFontSize(sizePt);
+    let lx = x;
+    for (const it of items) {
+      d.setFillColor(...it.c);
+      d.circle(lx + 1.1, y - 0.75, 1.1, "F");
+      d.setTextColor(...C.MUTED);
+      d.text(it.label, lx + 3.4, y);
+      lx += d.getTextWidth(it.label) + 9;
+    }
+    return y;
+  }
+
   /** Rounded callout panel (explanation / model answer / rubric). */
-  calloutBox(label: string, body: string, y: number, w: number, x: number, bg: RGB, border: RGB): number {
+  calloutBox(
+    label: string,
+    body: string,
+    y: number,
+    w: number,
+    x: number,
+    bg: RGB,
+    tone: RGB,
+    icon: "check" | "info" | "warning" = "info",
+  ): number {
     const d = this.doc;
     const density = this.L.density;
-    const pad = sp(3, density);
-    const bodySize = 8.6 * this.L.typeScale;
-    const bodyMaxW = w - pad * 2;
+    const ts = this.L.typeScale;
+    const bodySize = 8.6 * ts;
+    const padY = sp(2.4, density);
+    const padX = 1.4 + sp(2.6, density);
+    const bodyMaxW = w - padX * 2 - 0.4;
+    const isAr = hasArabic(label) || hasArabic(body);
 
     const rawBody = stripMd(body);
-    const bodyHasArabic = hasArabic(rawBody);
-    d.setFont(bodyHasArabic ? "Cairo" : F.Bi, hs(bodyHasArabic ? "normal" : "italic"));
+    d.setFont(isAr ? "Cairo" : F.Bi, hs(isAr ? "normal" : "italic"));
     d.setFontSize(bodySize);
     // jsPDF's getStringUnitWidth applies processArabic internally,
     // so splitTextToSize measures shaped widths even from raw text.
     const bodyLines: string[] = d.splitTextToSize(normalizeText(rawBody), bodyMaxW);
-    const bodyH = bodyLines.length * lh(bodySize, bodyHasArabic ? 1.3 : 1.45);
-    const labelH = sp(4, density);
-    const totalH = labelH + bodyH + sp(1.5, density);
+    const bodyH = bodyLines.length * lh(bodySize, isAr ? 1.3 : 1.45);
+    const labelH = sp(4.4, density);
+    const totalH = padY + labelH + bodyH + sp(1.4, density);
 
     this.checkPage(totalH + 6);
     // checkPage may have flipped to the other column — the box must draw
@@ -541,24 +715,35 @@ export class PdfDoc {
     x = this.colX;
     const boxY = this.y;
 
+    // Surface: soft tint + a hairline of the tone (the app's notice card).
     d.setFillColor(...bg);
-    d.setDrawColor(...border);
-    d.setLineWidth(0.5);
-    d.roundedRect(x, boxY, w, totalH, 1.2, 1.2, "FD");
+    d.setDrawColor(...edge(tone, bg));
+    d.setLineWidth(0.35);
+    d.roundedRect(x, boxY, w, totalH, R.tile, R.tile, "FD");
 
-    const labelAr = hasArabic(label);
-    d.setFont(labelAr ? "Cairo" : F.H, hs("bold"));
-    d.setFontSize(6.6 * this.L.typeScale);
-    d.setTextColor(...border);
-    if (labelAr) {
-      d.text(label, x + w - pad, boxY + sp(1.5, density), { align: "right" });
-    } else {
-      d.text(tracked(label), x + pad, boxY + sp(1.5, density));
-    }
+    // Accent rail on the reading-start edge, inset so it reads as a rule
+    // inside the card rather than a second border.
+    d.setFillColor(...tone);
+    d.roundedRect(isAr ? x + w - 1.75 : x + 0.35, boxY + 2, 1.4, totalH - 4, 0.7, 0.7, "F");
 
-    this.text(body, x + pad, boxY + labelH + sp(0.5, density), {
+    // Label row: tone icon + uppercase tracked label.
+    const labelCy = boxY + padY + labelH * 0.5;
+    const iconCx = isAr ? x + w - padX - 1.4 : x + padX + 1.4;
+    if (icon === "check") drawCheck(d, iconCx, labelCy, 3.4, tone);
+    else if (icon === "warning") drawWarning(d, iconCx, labelCy, 1.9, tone);
+    else drawInfo(d, iconCx, labelCy, 1.7, tone);
+
+    d.setFont(isAr ? "Cairo" : F.H, hs("bold"));
+    d.setFontSize(6.8 * ts);
+    d.setTextColor(...tone);
+    const labelX = isAr ? x + w - padX - 3.6 : x + padX + 3.6;
+    d.text(isAr ? label : tracked(label.toUpperCase()), labelX, labelCy + 6.8 * ts * 0.3528 * 0.36, {
+      align: isAr ? "right" : "left",
+    });
+
+    this.text(body, x + padX, boxY + padY + labelH, {
       font: "Bi",
-      size: bodySize / this.L.typeScale,
+      size: bodySize / ts,
       color: C.SLATE,
       maxW: bodyMaxW,
     });
@@ -566,323 +751,393 @@ export class PdfDoc {
     return boxY + totalH + sp(1.5, density);
   }
 
-  /** Correct-answer badge — vector check icon, never a Unicode glyph. */
+  /**
+   * The correct answer, as the app's own badge: a `success` soft tint with a
+   * hairline of the same hue, a bold label in `success`, and a solid chip
+   * carrying the check. A filled block would shout louder than the app ever
+   * does; the colour belongs in the icon and the label.
+   */
   correctBadge(letter: string, optText: string, y: number, w: number, x: number): number {
     const d = this.doc;
     const density = this.L.density;
-    const pad = sp(2.5, density);
-    const badgeH = sp(4.5, density);
+    const ts = this.L.typeScale;
+    const h = 7.2 * ts;
+    const size = 8.2 * ts;
 
-    this.checkPage(badgeH + 4);
+    this.checkPage(h + sp(4, density));
     // checkPage may have flipped to the other column — the badge must draw
     // there, not at the caller's now-stale x.
     x = this.colX;
     const boxY = this.y;
-    d.setFillColor(...C.EMERALD);
-    d.roundedRect(x, boxY, w, badgeH, 1.2, 1.2, "F");
-
-    // All horizontal metrics are OFFSETS within the box (never absolute
-    // coordinates mixed into widths) — mixing them produced a negative
-    // text width that corrupted the badge in the second column.
-    const iconOffset = pad + 1.6;
-    const iconCx = x + iconOffset;
-    const iconCy = boxY + badgeH / 2;
-    d.setFillColor(255, 255, 255);
-    d.circle(iconCx, iconCy, 2.1, "F");
-    drawCheck(d, iconCx, iconCy, 2.4, C.EMERALD);
 
     const label = `${this.t("pdf.tpl.correctAnswer")} — ${letter}.  ${trunc(stripMd(optText), 78)}`;
-    this.text(label, iconCx + 5, boxY + badgeH / 2 + 1.4, {
-      font: "H",
-      style: "bold",
-      size: 8.4,
-      color: C.WHITE,
-      maxW: w - iconOffset - 5 - pad,
+    const labelAr = hasArabic(label);
+    d.setFont(labelAr ? "Cairo" : F.H, hs("bold"));
+    d.setFontSize(size);
+
+    const chipR = h * 0.34;
+    const padLeft = 1.3;
+    const inset = padLeft + chipR * 2 + 2.2;
+    const labelMax = w - inset - 2.4;
+    const labelTxt = labelAr ? trunc(label, 78) : tracked(trunc(label, 78));
+    const labelW = Math.min(d.getTextWidth(labelTxt), labelMax);
+    const boxW = Math.min(w, inset + labelW + 2.4);
+
+    d.setFillColor(...C.SUCCESS_SOFT);
+    d.setDrawColor(...edge(C.SUCCESS, C.SUCCESS_SOFT));
+    d.setLineWidth(0.3);
+    d.roundedRect(x, boxY, boxW, h, R.pill, R.pill, "FD");
+
+    const chipCx = labelAr ? x + boxW - padLeft - chipR : x + padLeft + chipR;
+    d.setFillColor(...C.SUCCESS_DEEP);
+    d.circle(chipCx, boxY + h / 2, chipR, "F");
+    drawCheck(d, chipCx, boxY + h / 2, chipR * 1.6, C.WHITE);
+
+    d.setTextColor(...C.SUCCESS);
+    d.text(labelTxt, labelAr ? x + boxW - inset : x + inset, boxY + h / 2 + size * 0.3528 * 0.36, {
+      align: labelAr ? "right" : "left",
+      maxWidth: labelMax,
     });
 
-    return boxY + badgeH + sp(1.5, density);
+    return boxY + h + sp(1.5, density);
   }
 
   // ── Cover page ──
 
+  /**
+   * Cover, composed the way the app composes a light page: a flat paper
+   * ground (no gradient, no glow — print has no light to fall), the
+   * original app logo at the top of the hierarchy, and the app's own
+   * component shapes (an eyebrow label, an accent rule, stat tiles as
+   * `OslerCard`s) carrying the identity. Ink, slate and muted text read
+   * exactly like the screen the export came from, and the page stays
+   * legible in grayscale.
+   */
   drawCover(cfg: CoverConfig, totalQ: number, chCount: number): void {
     const d = this.doc;
     const { pw, ph } = this.L;
+    const ts = this.L.typeScale;
+    const isArDoc = hasArabic(cfg.title || "") || this.lang === "ar";
 
-    // Base fill.
-    d.setFillColor(...this.T.base);
+    // ── Ground: flat paper. The slim accent bar is the same chrome every
+    // content page carries, so the cover still belongs to the document.
+    d.setFillColor(...C.PAPER);
     d.rect(0, 0, pw, ph, "F");
+    d.setFillColor(...this.T.accent);
+    d.rect(0, 0, pw, 0.85, "F");
 
-    // Simulated vertical vignette — soft light center, deep edges.
-    const bands = 56;
-    for (let i = 0; i < bands; i++) {
-      const t = i / (bands - 1);
-      const curve = Math.sin(Math.PI * t); // 0 at edges, 1 at center
-      const color = lerp(this.T.baseDeep, this.T.baseSoft, curve * 0.55);
-      const bandH = ph / bands;
-      d.setFillColor(...color);
-      d.rect(0, i * bandH, pw, bandH + 0.4, "F");
+    // ── Measure, then place the block so it sits optically centred ──
+    const eyebrow = tlabel((cfg.eyebrow ?? this.t("pdf.tpl.oslerReport")).toUpperCase());
+    const eyebrowSize = 8 * ts;
+    const logo = clamp(pw * 0.15, 24, 30);
+    const title = normalizeText(cfg.title || this.t("pdf.tpl.report"));
+    const titleSize = clamp(pw * 0.12, 22, 34);
+    const titleSpace = isArDoc ? 0 : -titleSize * 0.02;
+    d.setFont(isArDoc ? "Cairo" : F.H, hs("bold"));
+    d.setFontSize(titleSize);
+    const titleLines: string[] = d.splitTextToSize(title, pw * 0.74);
+
+    const subSize = clamp(pw * 0.05, 10.5, 15);
+    const subLines: string[] = cfg.subtitle
+      ? (() => {
+          const subAr = hasArabic(cfg.subtitle!);
+          d.setFont(subAr ? "Cairo" : F.Bi, hs(subAr ? "normal" : "italic"));
+          d.setFontSize(subSize);
+          return d.splitTextToSize(normalizeText(cfg.subtitle!), pw * 0.6);
+        })()
+      : [];
+
+    const metaBits = [cfg.author, cfg.date].filter(Boolean) as string[];
+    const descSize = 8.8 * ts;
+    const descLines: string[] = cfg.description
+      ? (() => {
+          d.setFont(F.Hn, hs("normal"));
+          d.setFontSize(descSize);
+          return d.splitTextToSize(normalizeText(cfg.description!), pw * 0.6);
+        })()
+      : [];
+
+    const tiles: Array<{ value: string; label: string }> = [];
+    if (chCount > 0) {
+      tiles.push({ value: String(chCount), label: tlabel((chCount === 1 ? this.t("pdf.tpl.chapterSingular") : this.t("pdf.tpl.chapters")).toUpperCase()) });
     }
-
-    // Hairline double frame, inset from the edge.
-    const inset = pw * 0.045;
-    const inset2 = inset + 1.1;
-    d.setDrawColor(...this.T.accentDeep);
-    d.setLineWidth(0.35);
-    d.rect(inset, inset, pw - inset * 2, ph - inset * 2, "S");
-    d.setDrawColor(...this.T.accentSoft);
-    d.setLineWidth(0.25);
-    d.rect(inset2, inset2, pw - inset2 * 2, ph - inset2 * 2, "S");
-
-    // Corner registration ticks, just outside the frame.
-    const tick = 4.2;
-    const corners: [number, number, number, number][] = [
-      [inset, inset, 1, 1],
-      [pw - inset, inset, -1, 1],
-      [inset, ph - inset, 1, -1],
-      [pw - inset, ph - inset, -1, -1],
-    ];
-    d.setDrawColor(...this.T.accentSoft);
-    d.setLineWidth(0.3);
-    for (const [cx, cy, dx, dy] of corners) {
-      d.line(cx, cy, cx - dx * tick, cy);
-      d.line(cx, cy, cx, cy - dy * tick);
+    if (totalQ > 0) {
+      tiles.push({ value: String(totalQ), label: tlabel((totalQ === 1 ? this.t("pdf.tpl.questionSingular") : this.t("pdf.tpl.questionsPlural")).toUpperCase()) });
     }
+    const tileW = tiles.length ? Math.min(pw * 0.27, 54) : 0;
+    const tileH = 21 * ts;
+    const tileGap = 6;
 
-    let cy = ph * 0.185;
+    const features = (cfg.features ?? []).slice(0, 4);
+
+    const gap = { eyebrow: 13, logo: 13, title: 5.5, rule: 9, sub: 7, meta: 9.5, tiles: 12, desc: 4, feat: 4 };
+    const totalH =
+      eyebrowSize * 0.3528 +
+      gap.eyebrow +
+      logo +
+      gap.logo +
+      titleLines.length * lh(titleSize, isArDoc ? 1.25 : 1.06) +
+      gap.title +
+      1.1 +
+      gap.rule +
+      (subLines.length ? subLines.length * lh(subSize, hasArabic(cfg.subtitle || "") ? 1.25 : 1.42) + gap.sub : 0) +
+      (metaBits.length ? 8 * 0.3528 + gap.meta : 0) +
+      (tiles.length ? tileH + gap.tiles : 0) +
+      (descLines.length ? descLines.length * lh(descSize, 1.4) + gap.desc : 0) +
+      (features.length ? features.length * 6.8 + gap.feat : 0);
+
+    let cy = Math.max(ph * 0.11, (ph - totalH) * 0.44);
 
     // Eyebrow.
     d.setFont(F.Hl, hs("normal"));
-    d.setFontSize(8.2);
-    d.setTextColor(...this.T.accentSoft);
-    const eyebrow = cfg.eyebrow ?? this.t("pdf.tpl.oslerReport");
-    d.text(tlabel(eyebrow), pw / 2, cy, { align: "center" });
-    cy += 13;
+    d.setFontSize(eyebrowSize);
+    d.setTextColor(...C.MUTED);
+    d.text(eyebrow, pw / 2, cy, { align: "center" });
+    cy += eyebrowSize * 0.3528 + gap.eyebrow;
 
-    // Brand mark.
-    drawPulseMark(d, pw / 2, cy, pw * 0.028, this.T.pulseRing, this.T.accentSoft);
-    cy += pw * 0.028 + 12;
+    // Brand mark — the original app logo. When the preload didn't survive
+    // (offline export, missing asset) the drawn pulse chip stands in, so
+    // the cover never renders a hole.
+    const logoTop = cy;
+    const logoOk = cfg.logoDataUrl?.startsWith("data:image/")
+      ? (() => {
+          try {
+            d.addImage(cfg.logoDataUrl!, "PNG", pw / 2 - logo / 2, logoTop, logo, logo);
+            return true;
+          } catch {
+            return false;
+          }
+        })()
+      : false;
+    if (!logoOk) {
+      d.setFillColor(...this.T.accentTint);
+      d.setDrawColor(...edge(this.T.accent, this.T.accentTint));
+      d.setLineWidth(0.4);
+      d.roundedRect(pw / 2 - logo / 2, logoTop, logo, logo, logo * 0.3, logo * 0.3, "FD");
+      drawPulseMark(d, pw / 2, logoTop + logo / 2, logo * 0.3, this.T.accent, this.T.accentDeep);
+    }
+    cy += logo + gap.logo;
 
-    // Title.
-    const titleSize = clamp(pw * 0.155, 26, 40);
-    const titleIsAr = hasArabic(cfg.title || "");
-    d.setFont(titleIsAr ? "Cairo" : F.H, hs("bold"));
+    // Title, with real negative tracking (large text wants to tighten).
+    d.setFont(isArDoc ? "Cairo" : F.H, hs("bold"));
     d.setFontSize(titleSize);
-    d.setTextColor(...C.WHITE);
-    const titleLines: string[] = d.splitTextToSize(normalizeText(cfg.title || this.t("pdf.tpl.report")), pw * 0.76);
-    d.text(titleLines, pw / 2, cy, { align: "center" });
-    cy += titleLines.length * lh(titleSize, titleIsAr ? 1.25 : 1.08) + 6;
+    d.setTextColor(...C.INK);
+    d.text(titleLines, pw / 2, cy, { align: "center", lineHeightFactor: isArDoc ? 1.25 : 1.06, ...(titleSpace ? { charSpace: titleSpace } : {}) });
+    cy += titleLines.length * lh(titleSize, isArDoc ? 1.25 : 1.06) + gap.title;
+
+    // Accent rule.
+    this.accentRule(cy, pw * 0.18, pw / 2 - pw * 0.09, this.T.accent, 1.1);
+    cy += 1.1 + gap.rule;
 
     // Subtitle.
-    if (cfg.subtitle) {
-      const subSize = clamp(pw * 0.058, 11, 16);
-      const subIsAr = hasArabic(cfg.subtitle);
-      d.setFont(subIsAr ? "Cairo" : F.Bi, hs(subIsAr ? "normal" : "italic"));
+    if (subLines.length) {
+      const subAr = hasArabic(cfg.subtitle!);
+      d.setFont(subAr ? "Cairo" : F.Bi, hs(subAr ? "normal" : "italic"));
       d.setFontSize(subSize);
-      d.setTextColor(...this.T.coverBody);
-      const subLines: string[] = d.splitTextToSize(normalizeText(cfg.subtitle), pw * 0.62);
-      d.text(subLines, pw / 2, cy, { align: "center" });
-      cy += subLines.length * lh(subSize, subIsAr ? 1.25 : 1.45) + 5;
+      d.setTextColor(...C.SLATE);
+      d.text(subLines, pw / 2, cy, { align: "center", lineHeightFactor: subAr ? 1.25 : 1.42 });
+      cy += subLines.length * lh(subSize, subAr ? 1.25 : 1.42) + gap.sub;
     }
 
-    // Divider.
-    cy += 3;
-    d.setDrawColor(...this.T.accent);
-    d.setLineWidth(1.4);
-    d.line(pw * 0.32, cy, pw * 0.68, cy);
-    d.setLineWidth(0.4);
-    d.line(pw * 0.32, cy + 2.2, pw * 0.68, cy + 2.2);
-    cy += 12;
-
-    // Metadata.
-    d.setFont(F.Hl, hs("normal"));
-    d.setFontSize(9.5);
-    d.setTextColor(...this.T.coverMeta);
-    const metaBits = [cfg.author, cfg.date].filter(Boolean) as string[];
+    // Meta.
     if (metaBits.length) {
-      const metaStr = metaBits.join("   ·   ");
-      d.text(tlabel(metaStr), pw / 2, cy, { align: "center" });
-      cy += 8;
-    }
-    if (cfg.description) {
-      d.setFontSize(8.6);
-      const descLines: string[] = d.splitTextToSize(normalizeText(cfg.description), pw * 0.58);
-      d.text(descLines, pw / 2, cy, { align: "center" });
-      cy += descLines.length * lh(8.6) + 4;
+      d.setFont(F.Hl, hs("normal"));
+      d.setFontSize(8 * ts);
+      d.setTextColor(...C.MUTED);
+      d.text(tlabel(metaBits.join("   ·   ")), pw / 2, cy, { align: "center" });
+      cy += 8 * 0.3528 + gap.meta;
     }
 
-    // Stat strip — thin hairline separated inline stats.
-    if (totalQ > 0 || chCount > 0) {
-      cy += 4;
-      const parts: string[] = [];
-      if (chCount > 0) parts.push(`${chCount} ${chCount === 1 ? this.t("pdf.tpl.chapterSingular") : this.t("pdf.tpl.chapters")}`);
-      if (totalQ > 0) parts.push(`${totalQ} ${totalQ === 1 ? this.t("pdf.tpl.questionSingular") : this.t("pdf.tpl.questionsPlural")}`);
-      d.setFont(F.H, hs("bold"));
-      d.setFontSize(9.5);
-      const labeledParts = parts.map((p) => ({ text: tlabel(p), w: d.getTextWidth(tlabel(p)) }));
-      const sepW = 8;
-      const totalW = labeledParts.reduce((a, b) => a + b.w, 0) + sepW * (parts.length - 1);
-      let sx = pw / 2 - totalW / 2;
-      for (let i = 0; i < labeledParts.length; i++) {
-        d.setTextColor(...this.T.accentSoft);
-        d.text(labeledParts[i].text, sx, cy, { align: "left" });
-        sx += labeledParts[i].w;
-        if (i < parts.length - 1) {
-          d.setDrawColor(...this.T.pulseRing);
-          d.setLineWidth(0.3);
-          d.line(sx + sepW / 2, cy - 3, sx + sepW / 2, cy - 3 + 4.2);
-          sx += sepW;
-        }
+    // Stat tiles — the app's StatTile on a light page: white card, hairline
+    // border, ink value, muted label.
+    if (tiles.length) {
+      const rowW = tiles.length * tileW + (tiles.length - 1) * tileGap;
+      let tx = pw / 2 - rowW / 2;
+      for (const tile of tiles) {
+        this.cardSurface(tx, cy, tileW, tileH, {
+          fill: C.WHITE,
+          border: C.RULE,
+          radius: R.tile,
+        });
+        d.setFont(F.H, hs("bold"));
+        d.setFontSize(19 * ts);
+        d.setTextColor(...C.INK);
+        d.text(tile.value, tx + tileW / 2, cy + tileH * 0.48, { align: "center" });
+        d.setFont(hasArabic(tile.label) ? "Cairo" : F.H, hs("bold"));
+        d.setFontSize(6.6 * ts);
+        d.setTextColor(...C.MUTED);
+        d.text(tile.label, tx + tileW / 2, cy + tileH - 5.4, { align: "center" });
+        tx += tileW + tileGap;
       }
-      cy += 10;
+      cy += tileH + gap.tiles;
     }
 
-    // Feature checklist — capped so a very long title/subtitle stack can
-    // never run the list into the pinned footer note.
-    const features = cfg.features ?? [];
-    const featureFloor = ph - inset - 24;
-    if (features.length) {
-      cy += 3;
+    // Description.
+    if (descLines.length) {
       d.setFont(F.Hn, hs("normal"));
-      d.setFontSize(8.6);
+      d.setFontSize(descSize);
+      d.setTextColor(...C.SLATE);
+      d.text(descLines, pw / 2, cy, { align: "center", lineHeightFactor: 1.4 });
+      cy += descLines.length * lh(descSize, 1.4) + gap.desc;
+    }
+
+    // Feature checklist, as the app lists them — a check icon and a line.
+    if (features.length) {
+      d.setFont(F.Hn, hs("normal"));
+      d.setFontSize(8.6 * ts);
       for (const f of features) {
-        if (cy >= featureFloor) break;
         const ft = tlabel(f);
         const fw = d.getTextWidth(ft);
         const fx = pw / 2 - fw / 2;
-        drawCheck(d, fx - 6, cy - 1.6, 3, this.T.accentSoft);
-        d.setTextColor(...this.T.coverBody);
+        drawCheck(d, fx - 6, cy - 1.5, 3.2, this.T.accent);
+        d.setTextColor(...C.SLATE);
         d.text(ft, fx, cy, { align: "left" });
-        cy += 6.4;
+        cy += 6.8;
       }
     }
 
-    // Footer note, inside the frame.
+    // Footer note, whispered.
     d.setFont(F.Hl, hs("normal"));
-    d.setFontSize(7.4);
-    d.setTextColor(96, 118, 144);
-    d.text(tlabel(cfg.footerNote ?? this.t("pdf.tpl.preparedByOsler")), pw / 2, ph - inset - 7, { align: "center" });
+    d.setFontSize(7.4 * ts);
+    d.setTextColor(...C.MUTED_SOFT);
+    d.text(tlabel(cfg.footerNote ?? this.t("pdf.tpl.preparedByOsler")), pw / 2, ph - 14, { align: "center" });
   }
 
   // ── Table of contents ──
 
+  /**
+   * A contents row, shaped like the app's list rows: a numbered chip, the
+   * medium-weight title, the item count on the trailing edge, and the
+   * description indented to align with the title above it.
+   */
   drawTocEntry(chNum: number, title: string, qCount: number, desc: string, targetPage: number): void {
     const d = this.doc;
     const density = this.L.density;
+    const ts = this.L.typeScale;
+    const fw = this.L.fw;
+    const ms = this.L.ms;
     this.checkPage(sp(6, density) + (desc ? 8 : 0));
 
     const entryTop = this.y;
-    d.setFont(F.H, hs("bold"));
-    d.setFontSize(7.6 * this.L.typeScale);
-    d.setTextColor(...this.T.accent);
-    d.text(tlabel(`${this.t("pdf.tpl.ch")} ${String(chNum).padStart(2, "0")}`), this.L.ms, this.y);
-    this.y += sp(2.6, density);
+    const num = String(chNum).padStart(2, "0");
+    const chipH = 6.6 * ts;
+    const chipW = chipH + Math.max(0, num.length - 1) * chipH * 0.32;
+    const cy = this.y + chipH / 2;
+    const titleAr = hasArabic(title);
 
-    d.setFont(F.Hm, hs("normal"));
-    d.setFontSize(11 * this.L.typeScale);
-    d.setTextColor(...C.CHARCOAL);
-    const tocTitleIsAr = hasArabic(title);
-    if (tocTitleIsAr) {
-      d.setFont("Cairo", hs("normal"));
-      d.text(trunc(title, 62), this.L.ms + this.L.fw - 1.5, this.y, { align: "right" });
-    } else {
-      d.text(trunc(title, 62), this.L.ms + 1.5, this.y);
-    }
+    this.numberChip(num, titleAr ? ms + fw - chipW : ms, cy, chipH, this.T.accent, this.T.accentTint);
+
+    const titleSize = 10.6 * ts;
+    d.setFont(titleAr ? "Cairo" : F.Hm, hs("normal"));
+    d.setFontSize(titleSize);
+    d.setTextColor(...C.INK);
+    const titleX = titleAr ? ms + fw - chipW - 3.2 : ms + chipW + 3.2;
+    d.text(trunc(title, 58), titleX, cy + titleSize * 0.3528 * 0.36, { align: titleAr ? "right" : "left" });
 
     d.setFont(F.Hn, hs("normal"));
-    d.setFontSize(7.6 * this.L.typeScale);
+    d.setFontSize(7.6 * ts);
     d.setTextColor(...C.MUTED);
     const qLabel = `${qCount} ${this.t("pdf.tpl.q")}`;
-    const qLabelAr = hasArabic(qLabel);
-    if (qLabelAr) {
-      d.setFont("Cairo", hs("normal"));
-    }
-    d.text(qLabel, this.L.ms + this.L.fw, this.y, { align: "right" });
+    if (hasArabic(qLabel)) d.setFont("Cairo", hs("normal"));
+    d.text(qLabel, titleAr ? ms : ms + fw, cy + 7.6 * ts * 0.3528 * 0.36, { align: titleAr ? "left" : "right" });
 
     const linkH = desc ? 15 : 10;
-    d.link(this.L.ms, entryTop - 5, this.L.fw, linkH, { pageNumber: targetPage });
-    this.y += sp(3, density);
+    d.link(ms, entryTop - 5, fw, linkH, { pageNumber: targetPage });
+    this.y += chipH + sp(1.2, density);
 
     if (desc) {
-      const descIsAr = hasArabic(desc);
-      d.setFont(descIsAr ? "Cairo" : F.Bi, hs(descIsAr ? "normal" : "italic"));
-      d.setFontSize(8.2 * this.L.typeScale);
+      const descAr = hasArabic(desc);
+      const descSize = 8.4 * ts;
+      d.setFont(descAr ? "Cairo" : F.Bi, hs(descAr ? "normal" : "italic"));
+      d.setFontSize(descSize);
       d.setTextColor(...C.MUTED);
-      const lines: string[] = d.splitTextToSize(stripMd(desc), this.L.fw - 8);
-      if (descIsAr) d.text(lines, this.L.ms + this.L.fw - 4, this.y, { align: "right" });
-      else d.text(lines, this.L.ms + 4, this.y);
-      this.y += lines.length * lh(8.2 * this.L.typeScale, descIsAr ? 1.3 : 1.45) + sp(1, density);
+      const indent = chipW + 3.2;
+      const lines: string[] = d.splitTextToSize(stripMd(desc), fw - indent);
+      if (descAr) d.text(lines, ms + fw - indent, this.y, { align: "right" });
+      else d.text(lines, ms + indent, this.y);
+      this.y += lines.length * lh(descSize, descAr ? 1.3 : 1.45) + sp(1, density);
     }
 
-    this.y = this.hRule(this.y, this.L.fw, 0.25);
+    this.y = this.hRule(this.y, fw, 0.25);
     this.y += sp(0.5, density);
   }
 
   // ── Chapter header ──
 
+  /**
+   * Chapter opener. A single-chapter document gets a title page — the title,
+   * a centred accent rule, the description. A multi-chapter document gets the
+   * app's numbered section heading above the title, so the chapter is
+   * addressable the same way a section is on screen.
+   */
   drawChapterHeader(chNum: number, title: string, desc: string, isSingle: boolean): void {
     const d = this.doc;
     const fw = this.L.fw;
+    const ms = this.L.ms;
     const density = this.L.density;
+    const ts = this.L.typeScale;
     this.chapterPages[chNum] = this.page;
 
     if (isSingle) {
       this.checkPage(30);
       if (title) {
-        const titleIsAr = hasArabic(title);
-        d.setFont(titleIsAr ? "Cairo" : F.H, hs("bold"));
-        d.setFontSize(20 * this.L.typeScale);
+        const titleAr = hasArabic(title);
+        const size = 20 * ts;
+        d.setFont(titleAr ? "Cairo" : F.H, hs("bold"));
+        d.setFontSize(size);
         d.setTextColor(...C.INK);
         const lines: string[] = d.splitTextToSize(title, fw);
         // Both scripts center — a lone chapter opener reads as a title page.
-        d.text(lines, this.L.ms + fw / 2, this.y, { align: "center" });
-        this.y += lines.length * lh(20 * this.L.typeScale, 1.2) + sp(1.5, density);
+        d.text(lines, ms + fw / 2, this.y, {
+          align: "center",
+          lineHeightFactor: titleAr ? 1.25 : 1.1,
+          ...(titleAr ? {} : { charSpace: -size * 0.02 }),
+        });
+        this.y += lines.length * lh(size, titleAr ? 1.25 : 1.1) + sp(1.5, density);
       }
       if (desc) {
-        const descIsAr = hasArabic(desc);
-        d.setFont(descIsAr ? "Cairo" : F.Bi, hs(descIsAr ? "normal" : "italic"));
-        d.setFontSize(9.5 * this.L.typeScale);
+        const descAr = hasArabic(desc);
+        d.setFont(descAr ? "Cairo" : F.Bi, hs(descAr ? "normal" : "italic"));
+        d.setFontSize(9.5 * ts);
         d.setTextColor(...C.MUTED);
         const lines: string[] = d.splitTextToSize(stripMd(desc), fw - 10);
-        d.text(lines, this.L.ms + fw / 2, this.y, { align: "center" });
-        this.y += lines.length * lh(9.5 * this.L.typeScale) + sp(2.5, density);
+        d.text(lines, ms + fw / 2, this.y, { align: "center" });
+        this.y += lines.length * lh(9.5 * ts) + sp(2.5, density);
       }
-      this.y = this.hRule(this.y, fw * 0.28, 0.6, this.T.accent, this.L.ms + fw * 0.36);
-      this.y += sp(1.5, density);
+      this.accentRule(this.y, fw * 0.22, ms + fw * 0.39, this.T.accent, 1.0);
+      this.y += 1.0 + sp(1.5, density);
     } else {
       this.checkPage(34);
-      d.setFont(F.H, hs("bold"));
-      d.setFontSize(7.6 * this.L.typeScale);
-      d.setTextColor(...this.T.accent);
-      d.text(tlabel(`${this.t("pdf.tpl.chapter")} ${String(chNum).padStart(2, "0")}`), this.L.ms, this.y);
-      this.y += sp(3, density);
+      this.y = this.headingRow(this.t("pdf.tpl.chapter"), String(chNum).padStart(2, "0"), ms, this.y, fw, this.T.accent, this.T.accentTint, false);
+      this.y += sp(1.2, density);
 
-      d.setFont(F.H, hs("bold"));
-      d.setFontSize(16 * this.L.typeScale);
+      const titleAr = hasArabic(title);
+      const size = 16 * ts;
+      d.setFont(titleAr ? "Cairo" : F.H, hs("bold"));
+      d.setFontSize(size);
       d.setTextColor(...C.INK);
-      const titleIsAr = hasArabic(title);
-      if (titleIsAr) {
-        d.setFont("Cairo", hs("bold"));
+      if (titleAr) {
         const lines: string[] = d.splitTextToSize(title, fw);
-        d.text(lines, this.L.ms + fw, this.y, { align: "right" });
-        this.y += lines.length * lh(16 * this.L.typeScale, 1.3);
+        d.text(lines, ms + fw, this.y, { align: "right", lineHeightFactor: 1.3 });
+        this.y += lines.length * lh(size, 1.3);
       } else {
-        d.text(title, this.L.ms, this.y);
-        this.y += sp(3.5, density);
+        d.text(title, ms, this.y, { charSpace: -size * 0.02 });
+        this.y += lh(size, 1.15);
       }
+      this.y += sp(1.5, density);
 
       if (desc) {
-        const descIsAr = hasArabic(desc);
-        d.setFont(descIsAr ? "Cairo" : F.Bi, hs(descIsAr ? "normal" : "italic"));
-        d.setFontSize(8.6 * this.L.typeScale);
+        const descAr = hasArabic(desc);
+        d.setFont(descAr ? "Cairo" : F.Bi, hs(descAr ? "normal" : "italic"));
+        d.setFontSize(8.6 * ts);
         d.setTextColor(...C.MUTED);
         const lines: string[] = d.splitTextToSize(stripMd(desc), fw - 10);
-        if (descIsAr) d.text(lines, this.L.ms + fw - 5, this.y, { align: "right" });
-        else d.text(lines, this.L.ms, this.y);
-        this.y += lines.length * lh(8.6 * this.L.typeScale, descIsAr ? 1.3 : 1.45) + sp(2.5, density);
+        if (descAr) d.text(lines, ms + fw - 5, this.y, { align: "right" });
+        else d.text(lines, ms, this.y);
+        this.y += lines.length * lh(8.6 * ts, descAr ? 1.3 : 1.45) + sp(2, density);
       }
-      this.y = this.hRule(this.y, fw, 1, this.T.accent);
-      this.y += sp(2.5, density);
+      this.accentRule(this.y, fw, ms, this.T.accent, 1.2);
+      this.y += 1.2 + sp(2.5, density);
     }
   }
 
@@ -907,7 +1162,9 @@ export class PdfDoc {
     if (style === "mcqnotes") {
       h += sp(1.5, density);
     } else {
-      h += lh(9.5 * ts, 1.2) + sp(0.5, density) + 4 + sp(1.5, density);
+      // headingRowH() is the exact height headingRow() consumes; the extra
+      // 0.6mm is the same slack the previous fixed estimate carried.
+      h += this.headingRowH() + 0.6;
     }
 
     // ── Stem ──
@@ -1001,10 +1258,7 @@ export class PdfDoc {
       }
       this.y += sp(1.5, density);
     } else {
-      this.y = this.trackedLabel(`${this.t("pdf.tpl.question")} ${qNum}`, x, this.y, 9.5, C.COBALT, cw);
-      this.y += sp(0.5, density);
-      this.y = this.hRule(this.y, cw, 1.1, C.ROYAL, x);
-      this.y += sp(1.5, density);
+      this.y = this.headingRow(this.t("pdf.tpl.question"), String(qNum), x, this.y, cw, this.T.accent, this.T.accentTint);
     }
 
     // ── Stem ──
@@ -1037,41 +1291,46 @@ export class PdfDoc {
         const markCorrect = isCorrect && (showInline || revealedQ);
         const markWrong = revealedQ && opts.userAnswer === i && !isCorrect;
         const highlight = markCorrect || markWrong;
-        const markColor: RGB = markWrong ? C.CRIMSON : C.EMERALD;
+        const markColor: RGB = markWrong ? C.DANGER : C.SUCCESS_DEEP;
         const choiceText = q.choices[i];
         const isChoiceArabic = hasArabic(stripMd(choiceText));
 
-        if (isChoiceArabic) {
-          d.setFont("Cairo", hs("bold"));
-          d.setFontSize(8.4 * this.L.typeScale);
-          d.setTextColor(...(highlight ? markColor : C.ROYAL));
-          d.text(`${letter}`, x + cw - 3.2, this.y, { align: "right" });
-          if (markCorrect) drawCheck(d, x + cw - 8.6, this.y - 1.4, 2.4, C.EMERALD);
-          else if (markWrong) drawCross(d, x + cw - 8.6, this.y - 1.4, 2.4, C.CRIMSON);
-          this.y = this.text(choiceText, x, this.y, {
-            font: "B", size: 8.6,
-            color: (highlight ? markColor : C.SLATE),
-            // Mirrors the LTR letter column: text right edge lands beside
-            // the check/letter zone instead of 15mm short of it.
-            maxW: cw - 13,
-            align: "right",
-            paginate: true,
-          });
-        } else {
-          d.setFont(F.H, hs("bold"));
-          d.setFontSize(8.4 * this.L.typeScale);
-          d.setTextColor(...(highlight ? markColor : C.ROYAL));
-          d.text(`${letter}`, x + 3.2, this.y);
-          if (markCorrect) drawCheck(d, x + 8.6, this.y - 1.4, 2.4, C.EMERALD);
-          else if (markWrong) drawCross(d, x + 8.6, this.y - 1.4, 2.4, C.CRIMSON);
-          this.y = this.text(choiceText, x + 13, this.y, {
-            font: highlight ? "Bb" : "B",
-            size: 8.6,
-            color: (highlight ? markColor : C.SLATE),
-            maxW: cw - 15,
-            paginate: true,
-          });
-        }
+        // The letter marker is the app's chip: a tinted rounded square, so the
+        // options read as a list of selectable rows rather than a column of
+        // floating letters. Geometry (the 13mm marker zone) is unchanged, so
+        // the pagination estimate still measures this row correctly.
+        const ts2 = this.L.typeScale;
+        const chipH = 4.8 * ts2;
+        const chipCy = this.y - 1.35;
+        const chipFill = highlight ? (markWrong ? C.DANGER_SOFT : C.SUCCESS_SOFT) : C.RULE_SOFT;
+        const chipX = isChoiceArabic ? x + cw - chipH : x;
+        d.setFillColor(...chipFill);
+        d.roundedRect(chipX, chipCy - chipH / 2, chipH, chipH, 1.4, 1.4, "F");
+        d.setFont(F.H, hs("bold"));
+        d.setFontSize(8.4 * ts2);
+        d.setTextColor(...(highlight ? markColor : C.PRIMARY));
+        d.text(letter, chipX + chipH / 2, chipCy + 8.4 * ts2 * 0.3528 * 0.34, { align: "center" });
+        const markCx = isChoiceArabic ? x + cw - 8.9 : x + 8.9;
+        if (markCorrect) drawCheck(d, markCx, chipCy, 2.6, C.SUCCESS_DEEP);
+        else if (markWrong) drawCross(d, markCx, chipCy, 2.6, C.DANGER);
+
+        this.y = isChoiceArabic
+          ? this.text(choiceText, x, this.y, {
+              font: "B", size: 8.6,
+              color: (highlight ? markColor : C.SLATE),
+              // Mirrors the LTR letter column: text right edge lands beside
+              // the check/letter zone instead of 15mm short of it.
+              maxW: cw - 13,
+              align: "right",
+              paginate: true,
+            })
+          : this.text(choiceText, x + 13, this.y, {
+              font: highlight ? "Bb" : "B",
+              size: 8.6,
+              color: (highlight ? markColor : C.SLATE),
+              maxW: cw - 15,
+              paginate: true,
+            });
         this.y += sp(0.4, density);
       }
     }
@@ -1086,14 +1345,14 @@ export class PdfDoc {
       if (showExpl && q.explanation) {
         this.y += sp(0.5, density);
         cw = opts.twoCol ? this.L.cw : this.L.fw; x = this.colX;
-        this.y = this.calloutBox(this.t("pdf.tpl.explanation"), q.explanation, this.y, cw, x, C.PALE_GREEN, C.SAGE);
+        this.y = this.calloutBox(this.t("pdf.tpl.explanation"), q.explanation, this.y, cw, x, C.SUCCESS_SOFT, C.SUCCESS, "check");
       }
     }
 
     if (isWritten && q.modelAnswer) {
       this.y += sp(0.5, density);
       cw = opts.twoCol ? this.L.cw : this.L.fw; x = this.colX;
-      this.y = this.calloutBox(this.t("pdf.tpl.modelAnswer"), q.modelAnswer, this.y, cw, x, C.PALE_BLUE, C.ROYAL);
+      this.y = this.calloutBox(this.t("pdf.tpl.modelAnswer"), q.modelAnswer, this.y, cw, x, C.PRIMARY_SOFT, C.PRIMARY, "info");
     }
 
     if ((answersMode === "endchapter" || answersMode === "endbook") && !isWritten) {
@@ -1107,7 +1366,7 @@ export class PdfDoc {
       const seeAnswerAr = hasArabic(seeAnswerText);
       d.setFont(seeAnswerAr ? "Cairo" : F.Hn, hs("normal"));
       d.setFontSize(7 * this.L.typeScale);
-      d.setTextColor(...C.LINK);
+      d.setTextColor(...C.PRIMARY);
       const textW = d.getTextWidth(fullText);
       // Record the position of this "See Answer Key" text plus its question
       // number, so a hyperlink to THAT question's answer block can be added
@@ -1165,29 +1424,40 @@ export class PdfDoc {
     );
   }
 
+  /**
+   * The answer-key opener: the one deliberately FILLED surface in a booklet
+   * (a filled fill is right for a single call to attention), in the site's
+   * own `success` hue, with a white icon chip and the title in white caps.
+   */
   drawAnswerKeyBanner(title: string): void {
     const d = this.doc;
     const density = this.L.density;
     const fw = this.L.fw;
-    const bannerH = sp(9, density);
+    const ms = this.L.ms;
+    const ts = this.L.typeScale;
+    const bannerH = sp(9.5, density);
     this.checkPage(bannerH + sp(3, density));
 
-    d.setFillColor(...C.EMERALD);
-    d.roundedRect(this.L.ms, this.y, fw, bannerH, 1.2, 1.2, "F");
-
     const titleAr = hasArabic(title);
-    // Accent edge sits on the reading-start side of the banner.
-    d.setFillColor(...this.T.accent);
-    d.rect(titleAr ? this.L.ms + fw - 1.6 : this.L.ms, this.y, 1.6, bannerH, "F");
+    const y = this.y;
 
+    this.cardSurface(ms, y, fw, bannerH, { fill: C.SUCCESS_DEEP, border: C.SUCCESS_DEEP, radius: R.tile, shadow: false });
+
+    // White icon chip on the reading-start edge, the colour carried at full
+    // strength the way the app's badges carry it.
+    const chipCx = titleAr ? ms + fw - 7.2 : ms + 7.2;
+    d.setFillColor(...C.WHITE);
+    d.circle(chipCx, y + bannerH / 2, 3.1, "F");
+    drawCheck(d, chipCx, y + bannerH / 2, 4.6, C.SUCCESS_DEEP);
+
+    const size = 10.5 * ts;
     d.setFont(titleAr ? "Cairo" : F.H, hs("bold"));
-    d.setFontSize(11 * this.L.typeScale);
+    d.setFontSize(size);
     d.setTextColor(...C.WHITE);
-    if (titleAr) {
-      d.text(title, this.L.ms + fw - 8, this.y + bannerH / 2 + 1.6, { align: "right" });
-    } else {
-      d.text(tracked(title), this.L.ms + 8, this.y + bannerH / 2 + 1.6);
-    }
+    const textX = titleAr ? ms + fw - 12.6 : ms + 12.6;
+    d.text(titleAr ? title : tracked(title), textX, y + bannerH / 2 + size * 0.3528 * 0.36, {
+      align: titleAr ? "right" : "left",
+    });
 
     this.y += bannerH + sp(2.5, density);
     this.colTopY = this.y;
@@ -1207,8 +1477,8 @@ export class PdfDoc {
     // headroom above the header line keeps the label in view.
     this.answerPages[qNum] = { page: this.page, top: Math.max(this.L.mt - 4, this.y - 8) };
 
-    this.y = this.trackedLabel(`${this.t("pdf.tpl.answers")} ${qNum}`, x, this.y, 9.5, C.EMERALD, cw);
-    this.y = this.hRule(this.y, cw, 1.1, C.SAGE);
+    this.y = this.trackedLabel(`${this.t("pdf.tpl.answers")} ${qNum}`, x, this.y, 9.5, C.SUCCESS_DEEP, cw);
+    this.y = this.hRule(this.y, cw, 1.1, C.SUCCESS);
     this.y += sp(1, density);
 
     this.y = this.text(`"${trunc(stripMd(q.stem), 110)}"`, x, this.y, {
@@ -1272,7 +1542,7 @@ export class PdfDoc {
     d.setTextColor(...C.MUTED);
     d.text(tlabel(this.t("pdf.tpl.yourScore")), cx, this.y + cardH * 0.22, { align: "center" });
 
-    const scoreCol: RGB = score.pct >= 70 ? C.EMERALD : score.pct >= 50 ? this.T.accentDeep : C.CRIMSON;
+    const scoreCol: RGB = score.pct >= 70 ? C.SUCCESS_DEEP : score.pct >= 50 ? this.T.accentDeep : C.DANGER;
     d.setFont(F.H, hs("bold"));
     d.setFontSize(25 * ts);
     d.setTextColor(...scoreCol);
@@ -1292,7 +1562,7 @@ export class PdfDoc {
 
     d.setFont(F.H, hs("bold"));
     d.setFontSize(25 * ts);
-    d.setTextColor(...C.ROYAL);
+    d.setTextColor(...C.PRIMARY);
     d.text(`${score.percentile}`, cx, this.y + cardH * 0.6, { align: "center" });
     const numW = d.getTextWidth(`${score.percentile}`);
     // English ordinals decline (1st/2nd/3rd/4th); Arabic omits the marker.
@@ -1347,19 +1617,19 @@ export class PdfDoc {
     d.setFillColor(...C.RULE_SOFT);
     d.roundedRect(x, this.y, fw, barH, 1.2, 1.2, "F");
     if (correctW > 0) {
-      d.setFillColor(...C.ROYAL);
+      d.setFillColor(...C.PRIMARY);
       d.roundedRect(x, this.y, correctW, barH, 1.2, 1.2, "F");
     }
     if (incorrectW > 0) {
-      d.setFillColor(...C.CRIMSON);
+      d.setFillColor(...C.DANGER);
       d.rect(x + correctW, this.y, incorrectW, barH, "F");
     }
     this.y += barH + sp(2, density);
 
     d.setFontSize(6.2 * ts);
     const legends: [string, RGB][] = [
-      [this.t("pdf.tpl.correctCount"), C.ROYAL],
-      [this.t("pdf.tpl.incorrect"), C.CRIMSON],
+      [this.t("pdf.tpl.correctCount"), C.PRIMARY],
+      [this.t("pdf.tpl.incorrect"), C.DANGER],
       [this.t("pdf.tpl.unanswered"), C.MUTED],
     ];
     let lx = x;
@@ -1402,13 +1672,13 @@ export class PdfDoc {
         d.setTextColor(...C.MUTED);
         d.text(String(q.num), badgeCx, badgeCy + 1, { align: "center" });
       } else if (q.correct) {
-        d.setFillColor(...C.PALE_BLUE);
+        d.setFillColor(...C.PRIMARY_SOFT);
         d.circle(badgeCx, badgeCy, badgeR, "F");
-        drawCheck(d, badgeCx, badgeCy, badgeR * 0.95, C.ROYAL);
+        drawCheck(d, badgeCx, badgeCy, badgeR * 0.95, C.PRIMARY);
       } else {
-        d.setFillColor(...C.PALE_ROSE);
+        d.setFillColor(...C.DANGER_SOFT);
         d.circle(badgeCx, badgeCy, badgeR, "F");
-        drawCross(d, badgeCx, badgeCy, badgeR * 0.95, C.CRIMSON);
+        drawCross(d, badgeCx, badgeCy, badgeR * 0.95, C.DANGER);
       }
 
       this.y = this.text(q.stem, this.L.ms + 10, this.y, {

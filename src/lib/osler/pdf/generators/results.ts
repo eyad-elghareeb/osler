@@ -22,6 +22,7 @@ export function generateResultsPdf(cfg: ResultsPdfConfig): jsPDF {
         eyebrow: t("pdf.tpl.testResults"),
         author: opts.author,
         date: doc.formatToday(),
+        logoDataUrl: opts.logoDataUrl,
         features: [
           t("pdf.tpl.feature.scoreAnalysis"),
           opts.answersMode === "inline"

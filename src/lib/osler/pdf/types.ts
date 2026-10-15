@@ -21,6 +21,12 @@ export interface CoverConfig {
   eyebrow?: string;
   features?: string[];
   footerNote?: string;
+  /**
+   * PNG data URL of the app logo, preloaded once per export by the pdf
+   * barrel (`index.ts`). When absent the cover falls back to the drawn
+   * vector mark — the cover never breaks offline.
+   */
+  logoDataUrl?: string;
 }
 
 export interface ScoreSummaryData {
@@ -70,6 +76,11 @@ export interface PdfExportOptions {
   fontType?: "serif" | "sans";
   /** UI language for PDF template strings (QUESTION, EXPLANATION, etc.). Defaults to "en". */
   lang?: PdfLang;
+  /**
+   * Carries the preloaded cover logo from the pdf barrel into the
+   * generators — set in `index.ts`, never by dialog code.
+   */
+  logoDataUrl?: string;
 }
 
 export interface QuestionDrawOpts {

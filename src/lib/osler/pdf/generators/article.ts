@@ -38,21 +38,21 @@ type ArticleBlock =
  * cautionary, red severe, gray neutral).
  */
 const CALLOUT_ACCENTS: Record<string, RGB> = {
-  note: C.COBALT,
-  info: C.COBALT,
-  abstract: C.COBALT,
-  question: C.COBALT,
-  tip: C.EMERALD,
-  success: C.EMERALD,
-  warning: C.GOLD,
-  "exam-alert": C.GOLD,
-  danger: C.CRIMSON,
-  failure: C.CRIMSON,
-  bug: C.CRIMSON,
+  note: C.PRIMARY_DEEP,
+  info: C.PRIMARY_DEEP,
+  abstract: C.PRIMARY_DEEP,
+  question: C.PRIMARY_DEEP,
+  tip: C.SUCCESS_DEEP,
+  success: C.SUCCESS_DEEP,
+  warning: C.ACCENT,
+  "exam-alert": C.ACCENT,
+  danger: C.DANGER,
+  failure: C.DANGER,
+  bug: C.DANGER,
   example: C.SLATE,
   quote: C.SLATE,
-  "clinical-pearl": C.ROYAL,
-  mnemonic: C.ROYAL,
+  "clinical-pearl": C.PRIMARY,
+  mnemonic: C.PRIMARY,
 };
 
 function mergeRuns(runs: ArticleRun[]): ArticleRun[] {
@@ -394,7 +394,7 @@ function renderRichParagraph(
       font = F.B;
       styl = "normal";
     }
-    const rc: RGB = r.code ? C.COBALT : color;
+    const rc: RGB = r.code ? C.PRIMARY_DEEP : color;
     r.text.split("\n").forEach((seg, idx) => {
       if (idx > 0) toks.push({ t: "\n", font, style: styl, color: rc, w: 0 });
       for (const wd of seg.split(/(\s+)/)) {
@@ -470,6 +470,7 @@ export async function generateArticlePdf(cfg: ArticlePdfConfig): Promise<jsPDF> 
         eyebrow: t("pdf.tpl.libraryArticle"),
         author: opts.author || cfg.author,
         date: doc.formatToday(),
+        logoDataUrl: opts.logoDataUrl,
         features: [t("pdf.tpl.feature.printedFromLibrary")],
       },
       0,
@@ -520,7 +521,7 @@ export async function generateArticlePdf(cfg: ArticlePdfConfig): Promise<jsPDF> 
   for (const block of blocks) {
     switch (block.type) {
       case "h": {
-        const style = { 2: { size: 14, font: F.H, color: C.INK, rule: true }, 3: { size: 11.5, font: F.H, color: C.COBALT, rule: false }, 4: { size: 10.4, font: F.Hm, color: C.SLATE, rule: false } }[block.level];
+        const style = { 2: { size: 14, font: F.H, color: C.INK, rule: true }, 3: { size: 11.5, font: F.H, color: C.PRIMARY_DEEP, rule: false }, 4: { size: 10.4, font: F.Hm, color: C.SLATE, rule: false } }[block.level];
         doc.checkPage(sp(style.size * 0.55, density));
         doc.y += sp(1, density);
         const hText = normalizeText(block.runs.map((r) => r.text).join("").trim());
@@ -555,7 +556,7 @@ export async function generateArticlePdf(cfg: ArticlePdfConfig): Promise<jsPDF> 
           const marker = block.ordered ? `${i + 1}.` : "\u2022";
           d.setFont(itemIsAr ? "Cairo" : F.Hm, hs("normal"));
           d.setFontSize(8.8 * ts);
-          d.setTextColor(...C.COBALT);
+          d.setTextColor(...C.PRIMARY_DEEP);
           const markerW = d.getTextWidth(marker) + 2;
           // Reserve room for at least two body lines so a marker is never
           // stranded at a column/page bottom.
@@ -576,14 +577,14 @@ export async function generateArticlePdf(cfg: ArticlePdfConfig): Promise<jsPDF> 
         doc.checkPage(sp(5, density));
         doc.y += sp(0.3, density);
         renderRichParagraph(doc, [{ text: stripMd(block.text) }], x + 5, fw - 7, 9.4, C.SLATE, {
-          barColor: C.COBALT,
+          barColor: C.PRIMARY_DEEP,
           italicAll: !hasArabic(block.text),
         });
         doc.y += sp(1.1, density);
         break;
       }
       case "callout": {
-        const accent = CALLOUT_ACCENTS[block.kind] ?? C.COBALT;
+        const accent = CALLOUT_ACCENTS[block.kind] ?? C.PRIMARY_DEEP;
         doc.checkPage(sp(5, density));
         doc.y += sp(0.5, density);
         if (block.title) {
@@ -620,7 +621,7 @@ export async function generateArticlePdf(cfg: ArticlePdfConfig): Promise<jsPDF> 
           d.setDrawColor(...C.RULE);
           d.setLineWidth(0.3);
           d.roundedRect(x, doc.y, fw, panelH, 1, 1, "FD");
-          d.setFillColor(...C.COBALT);
+          d.setFillColor(...C.PRIMARY_DEEP);
           d.rect(x, doc.y, 1.2, panelH, "F");
           d.setFont(F.Hn, hs("normal"));
           d.setFontSize(8.2 * ts);
@@ -734,13 +735,13 @@ function drawTableRow(
   for (let ci = 0; ci < colCount; ci++) {
     const cellX = x + ci * colW;
     const cell = row[ci] ?? { text: "", isAr: false, lines: [] as string[] };
-    d.setFillColor(...(isHeader ? C.PALE_BLUE : C.WHITE));
+    d.setFillColor(...(isHeader ? C.PRIMARY_SOFT : C.WHITE));
     d.setDrawColor(...C.RULE);
     d.setLineWidth(0.2);
     d.rect(cellX, doc.y, colW, cellH, "FD");
     d.setFont(cell.isAr ? "Cairo" : F.Hm, hs(isHeader ? "bold" : "normal"));
     d.setFontSize(isHeader ? 7.6 * ts : 7.2 * ts);
-    d.setTextColor(...(isHeader ? C.COBALT : C.CHARCOAL));
+    d.setTextColor(...(isHeader ? C.PRIMARY_DEEP : C.CHARCOAL));
     const shown = cell.lines.slice(0, 4);
     if (cell.isAr) {
       d.text(shown, cellX + colW - 1.5, doc.y + 3.4, { align: "right" });

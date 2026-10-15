@@ -18,7 +18,7 @@
  * `@/lib/osler/pdf` — never from the internal files.
  */
 import type { jsPDF } from "jspdf";
-import type { ArticlePdfConfig, DashboardPdfConfig, PdfExportConfig, ResultsPdfConfig } from "./types";
+import type { ArticlePdfConfig, CoverConfig, DashboardPdfConfig, PdfExportConfig, PdfExportOptions, ResultsPdfConfig } from "./types";
 
 export type { PdfPageConfig } from "./layout";
 export type {
@@ -46,9 +46,50 @@ async function ensurePdfFonts(): Promise<void> {
   await loadPdfFonts();
 }
 
+const COVER_LOGO_SRC = "/assets/icons/icon-512.png";
+let coverLogoCache: string | null | undefined;
+
+/**
+ * The original app logo as a PNG data URL jsPDF can embed. Fetched once
+ * per session and cached — every export family shares it. Returns null
+ * when the fetch fails (offline / missing asset); the cover then falls
+ * back to the drawn vector mark instead of breaking the export.
+ */
+async function loadCoverLogo(): Promise<string | null> {
+  if (coverLogoCache !== undefined) return coverLogoCache;
+  try {
+    const res = await fetch(COVER_LOGO_SRC);
+    if (!res.ok) throw new Error(`logo fetch: ${res.status}`);
+    const blob = await res.blob();
+    if (!/^image\/(png|jpeg)/.test(blob.type)) throw new Error(`logo type: ${blob.type}`);
+    coverLogoCache = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result as string);
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    coverLogoCache = null;
+  }
+  return coverLogoCache;
+}
+
+/**
+ * Hands the preloaded logo to whichever cover shape the config carries —
+ * `cover` directly (compilation) or nested under `opts` (results,
+ * dashboard, article). Never overwrites an explicitly provided logo.
+ */
+async function withCoverLogo(cfg: { cover?: CoverConfig; opts?: PdfExportOptions }): Promise<void> {
+  const logo = await loadCoverLogo();
+  if (!logo) return;
+  if (cfg.cover && !cfg.cover.logoDataUrl) cfg.cover.logoDataUrl = logo;
+  if (cfg.opts && !cfg.opts.logoDataUrl) cfg.opts.logoDataUrl = logo;
+}
+
 /** Multi-chapter quiz booklet with cover, linked TOC and answer keys. */
 export async function generateQuizCompilationPdf(cfg: PdfExportConfig): Promise<jsPDF> {
   await ensurePdfFonts();
+  await withCoverLogo(cfg);
   const { generateQuizCompilationPdf: generate } = await import("./generators/compilation");
   return generate(cfg);
 }
@@ -56,6 +97,7 @@ export async function generateQuizCompilationPdf(cfg: PdfExportConfig): Promise<
 /** Single-attempt session results with tutor-style answer marking. */
 export async function generateResultsPdf(cfg: ResultsPdfConfig): Promise<jsPDF> {
   await ensurePdfFonts();
+  await withCoverLogo(cfg);
   const { generateResultsPdf: generate } = await import("./generators/results");
   return generate(cfg);
 }
@@ -63,6 +105,7 @@ export async function generateResultsPdf(cfg: ResultsPdfConfig): Promise<jsPDF> 
 /** Overall performance report with pack-by-pack breakdown. */
 export async function generateDashboardPdf(cfg: DashboardPdfConfig): Promise<jsPDF> {
   await ensurePdfFonts();
+  await withCoverLogo(cfg);
   const { generateDashboardPdf: generate } = await import("./generators/dashboard");
   return generate(cfg);
 }
@@ -70,6 +113,7 @@ export async function generateDashboardPdf(cfg: DashboardPdfConfig): Promise<jsP
 /** Library article rendered to mirror the print view. */
 export async function generateArticlePdf(cfg: ArticlePdfConfig): Promise<jsPDF> {
   await ensurePdfFonts();
+  await withCoverLogo(cfg);
   const { generateArticlePdf: generate } = await import("./generators/article");
   return generate(cfg);
 }
