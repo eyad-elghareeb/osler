@@ -109,6 +109,18 @@ export function trunc(text: string, max: number): string {
   return text.length <= max ? text : text.slice(0, max - 1) + "\u2026";
 }
 
+/**
+ * trunc() that refuses to split a word: cuts at the last space inside the
+ * budget and appends the ellipsis there. Falls back to a hard cut for a
+ * single over-long token (a URL, a drug name) so the width contract still
+ * holds. Used by single-line badges where "observatio…" reads broken.
+ */
+export function truncWords(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const cut = text.lastIndexOf(" ", max - 1);
+  return (cut > max * 0.5 ? text.slice(0, cut) : text.slice(0, max - 1)) + "…";
+}
+
 export function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
 }

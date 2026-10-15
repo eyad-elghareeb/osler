@@ -11,7 +11,7 @@ import { bidiReorder, fallbackArabicPres, hasArabic, shapeArabicLetters } from "
 import type { StringKey } from "@/lib/osler/i18n";
 import { C, DOC_THEMES, R, edge, type PdfDocTheme, type RGB, type SectionKey, type ThemePalette } from "./tokens";
 import { computeLayout, lh, sp, type Layout, type PdfPageConfig, type StyleMode } from "./layout";
-import { LETTERS, clamp, makeT, normalizeText, ordinalSuffix, stripMd, tracked, tlabel, trunc } from "./text";
+import { LETTERS, clamp, makeT, normalizeText, ordinalSuffix, stripMd, tracked, tlabel, trunc, truncWords } from "./text";
 import { F, hs, resolveFonts } from "./fonts";
 import { drawCheck, drawCross, drawInfo, drawPulseMark, drawWarning } from "./icons";
 import type {
@@ -570,7 +570,7 @@ export class PdfDoc {
   }
 
   /** The app's `Badge`: soft tint, hairline in the same hue, label in the tone. */
-  private badge(label: string, x: number, cy: number, tone: RGB, tint: RGB, sizePt: number): number {
+  private badge(label: string, x: number, cy: number, tone: RGB, tint: RGB, sizePt: number, rightEdge?: number): number {
     const d = this.doc;
     const isAr = hasArabic(label);
     const txt = isAr ? label : tracked(label.toUpperCase());
@@ -579,12 +579,13 @@ export class PdfDoc {
     const padX = sizePt * 0.62;
     const w = d.getTextWidth(txt) + padX * 2;
     const h = Math.max(4.6, sizePt * 0.3528 * 2.1);
+    const bx = rightEdge !== undefined ? rightEdge - w : x;
     d.setFillColor(...tint);
     d.setDrawColor(...edge(tone, tint));
     d.setLineWidth(0.25);
-    d.roundedRect(x, cy - h / 2, w, h, h / 2, h / 2, "FD");
+    d.roundedRect(bx, cy - h / 2, w, h, h / 2, h / 2, "FD");
     d.setTextColor(...tone);
-    d.text(txt, x + w / 2, cy + sizePt * 0.3528 * 0.36, { align: "center" });
+    d.text(txt, bx + w / 2, cy + sizePt * 0.3528 * 0.36, { align: "center" });
     return w;
   }
 
@@ -770,7 +771,7 @@ export class PdfDoc {
     x = this.colX;
     const boxY = this.y;
 
-    const label = `${this.t("pdf.tpl.correctAnswer")} — ${letter}.  ${trunc(stripMd(optText), 78)}`;
+    const label = `${this.t("pdf.tpl.correctAnswer")} — ${letter}.  ${truncWords(stripMd(optText), 78)}`;
     const labelAr = hasArabic(label);
     d.setFont(labelAr ? "Cairo" : F.H, hs("bold"));
     d.setFontSize(size);
@@ -779,7 +780,7 @@ export class PdfDoc {
     const padLeft = 1.3;
     const inset = padLeft + chipR * 2 + 2.2;
     const labelMax = w - inset - 2.4;
-    const labelTxt = labelAr ? trunc(label, 78) : tracked(trunc(label, 78));
+    const labelTxt = labelAr ? truncWords(label, 78) : tracked(truncWords(label, 78));
     const labelW = Math.min(d.getTextWidth(labelTxt), labelMax);
     const boxW = Math.min(w, inset + labelW + 2.4);
 
@@ -791,7 +792,9 @@ export class PdfDoc {
     const chipCx = labelAr ? x + boxW - padLeft - chipR : x + padLeft + chipR;
     d.setFillColor(...C.SUCCESS_DEEP);
     d.circle(chipCx, boxY + h / 2, chipR, "F");
-    drawCheck(d, chipCx, boxY + h / 2, chipR * 1.6, C.WHITE);
+    // The glyph must live INSIDE the chip: at 1.6x it overran the circle and
+    // bled white onto the pill and the label's first letter.
+    drawCheck(d, chipCx, boxY + h / 2, chipR * 0.95, C.WHITE);
 
     d.setTextColor(...C.SUCCESS);
     d.text(labelTxt, labelAr ? x + boxW - inset : x + inset, boxY + h / 2 + size * 0.3528 * 0.36, {
@@ -799,7 +802,7 @@ export class PdfDoc {
       maxWidth: labelMax,
     });
 
-    return boxY + h + sp(1.5, density);
+    return boxY + h + sp(2, density);
   }
 
   // ── Cover page ──
@@ -813,6 +816,18 @@ export class PdfDoc {
    * exactly like the screen the export came from, and the page stays
    * legible in grayscale.
    */
+  /**
+   * Count-aware noun for tile labels. English needs one/many; Arabic needs
+   * one (1), dual (2), paucal (3–10) and plural (11+) — "12 أسئلة" is as
+   * wrong as "1 Questions", so the 1/many shortcut cannot stand.
+   */
+  private countNoun(n: number, forms: { one: string; two: string; few: string; many: string }): string {
+    if (this.lang !== "ar") return n === 1 ? forms.one : forms.many;
+    if (n === 1) return forms.one;
+    if (n === 2) return forms.two;
+    return n <= 10 ? forms.few : forms.many;
+  }
+
   drawCover(cfg: CoverConfig, totalQ: number, chCount: number): void {
     const d = this.doc;
     const { pw, ph } = this.L;
@@ -859,10 +874,10 @@ export class PdfDoc {
 
     const tiles: Array<{ value: string; label: string }> = [];
     if (chCount > 0) {
-      tiles.push({ value: String(chCount), label: tlabel((chCount === 1 ? this.t("pdf.tpl.chapterSingular") : this.t("pdf.tpl.chapters")).toUpperCase()) });
+      tiles.push({ value: String(chCount), label: tlabel(this.countNoun(chCount, { one: this.t("pdf.tpl.chapterSingular"), two: this.t("pdf.tpl.chapterDual"), few: this.t("pdf.tpl.chapters"), many: this.t("pdf.tpl.chapterMany") }).toUpperCase()) });
     }
     if (totalQ > 0) {
-      tiles.push({ value: String(totalQ), label: tlabel((totalQ === 1 ? this.t("pdf.tpl.questionSingular") : this.t("pdf.tpl.questionsPlural")).toUpperCase()) });
+      tiles.push({ value: String(totalQ), label: tlabel(this.countNoun(totalQ, { one: this.t("pdf.tpl.questionSingular"), two: this.t("pdf.tpl.questionDual"), few: this.t("pdf.tpl.questionsPlural"), many: this.t("pdf.tpl.questionMany") }).toUpperCase()) });
     }
     const tileW = tiles.length ? Math.min(pw * 0.27, 54) : 0;
     const tileH = 21 * ts;
@@ -1193,7 +1208,7 @@ export class PdfDoc {
     // ── Inline answer + explanation ──
     if (am === "inline" && !written) {
       if (showExpl && q.correct >= 0 && q.correct < q.choices.length) {
-        h += sp(0.5, density) + sp(4.5, density) + sp(1.5, density);
+        h += sp(0.5, density) + sp(4.5, density) + sp(2, density);
       }
       if (showExpl && q.explanation) {
         h += sp(0.5, density);
@@ -1258,7 +1273,22 @@ export class PdfDoc {
       }
       this.y += sp(1.5, density);
     } else {
+      const rowTop = this.y;
       this.y = this.headingRow(this.t("pdf.tpl.question"), String(qNum), x, this.y, cw, this.T.accent, this.T.accentTint);
+      // Session verdict pill: when the question was revealed (results export),
+      // stamp the outcome at the row's free end so a skim down the page reads
+      // as a column of green/red. It lives inside the heading band the
+      // estimate already reserves, so pagination is unaffected.
+      if (opts.revealed && q.correct >= 0 && !isWritten) {
+        const answered = opts.userAnswer !== undefined && opts.userAnswer >= 0;
+        const ok = answered && opts.userAnswer === q.correct;
+        const tone: RGB = !answered ? C.MUTED : ok ? C.SUCCESS : C.DANGER;
+        const tint: RGB = !answered ? C.RULE_SOFT : ok ? C.SUCCESS_SOFT : C.DANGER_SOFT;
+        const word = !answered ? this.t("pdf.tpl.unanswered") : ok ? this.t("pdf.tpl.correct") : this.t("pdf.tpl.incorrect");
+        const pillCy = rowTop + (5.2 * this.L.typeScale) / 2;
+        if (this.lang === "ar") this.badge(word, x, pillCy, tone, tint, 7.2);
+        else this.badge(word, x, pillCy, tone, tint, 7.2, x + cw);
+      }
     }
 
     // ── Stem ──
@@ -1506,7 +1536,7 @@ export class PdfDoc {
 
     cw = this.twoColEnabled ? this.L.cw : this.L.fw;
     x = this.colX;
-    this.y = this.hRule(this.y, cw, 0.3, [190, 218, 200]);
+    this.y = this.hRule(this.y, cw, 0.3, C.SUCCESS_SOFT);
     this.y += sp(1.5, density);
   }
 
@@ -1530,10 +1560,17 @@ export class PdfDoc {
     const midX = x + colW;
     const rightX = x + 2 * colW;
 
+    const scoreCol: RGB = score.pct >= 70 ? C.SUCCESS_DEEP : score.pct >= 50 ? this.T.accentDeep : C.DANGER;
+
     d.setDrawColor(...C.RULE);
     d.setLineWidth(0.25);
     d.line(midX, this.y + 4, midX, this.y + cardH - 4);
     d.line(rightX, this.y + 4, rightX, this.y + cardH - 4);
+
+    // Verdict rail — the card's outer rail carries the score colour so the
+    // outcome reads before a single number is parsed. Mirrored for RTL.
+    d.setFillColor(...scoreCol);
+    d.roundedRect(this.lang === "ar" ? x + fw - 4 : x + 2.4, this.y + 2.6, 1.6, cardH - 5.2, 0.8, 0.8, "F");
 
     // Col 1 — score.
     let cx = x + colW / 2;
@@ -1542,7 +1579,6 @@ export class PdfDoc {
     d.setTextColor(...C.MUTED);
     d.text(tlabel(this.t("pdf.tpl.yourScore")), cx, this.y + cardH * 0.22, { align: "center" });
 
-    const scoreCol: RGB = score.pct >= 70 ? C.SUCCESS_DEEP : score.pct >= 50 ? this.T.accentDeep : C.DANGER;
     d.setFont(F.H, hs("bold"));
     d.setFontSize(25 * ts);
     d.setTextColor(...scoreCol);
