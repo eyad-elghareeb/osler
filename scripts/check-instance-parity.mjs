@@ -126,9 +126,10 @@ const SHARED = [
   "src/lib/osler/pdf-fonts.ts",
   "src/lib/osler/arabic.ts",
   "src/components/osler/pdf-export-dialog.tsx",
-  // The export preview page is how the module's output is inspected and
-  // regenerated; a one-instance copy would silently rot.
-  "src/app/pdf-preview/page.tsx",
+  // The preview harness (src/app/pdf-preview) is deliberately absent: it is a
+  // temporary page used to render example PDFs for visual checks, dropped in
+  // from scratch while PDF output is under review and removed afterwards. It
+  // belongs to neither tree, so listing it here would manufacture drift.
 ];
 
 /** Files that are DELIBERATELY different per instance. Listed so the absence of
