@@ -778,7 +778,10 @@ export class PdfDoc {
 
     const chipR = h * 0.34;
     const padLeft = 1.3;
-    const inset = padLeft + chipR * 2 + 2.2;
+    // Generous chip-to-text air: at 2.2 the dark chip and the bold label
+    // read as touching. The pill auto-widens via labelW + inset, so this
+    // only ever adds whitespace, never overflow.
+    const inset = padLeft + chipR * 2 + 3.4;
     const labelMax = w - inset - 2.4;
     const labelTxt = labelAr ? truncWords(label, 78) : tracked(truncWords(label, 78));
     const labelW = Math.min(d.getTextWidth(labelTxt), labelMax);
