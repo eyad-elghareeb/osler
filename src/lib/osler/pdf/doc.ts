@@ -625,7 +625,9 @@ export class PdfDoc {
     if (num) {
       const chipW = chipH + Math.max(0, num.length - 1) * chipH * 0.32;
       this.numberChip(num, isAr ? x + w - chipW : x, cy, chipH, tone, tint);
-      tx = isAr ? x + w - chipW - 2.6 : x + chipW + 2.6;
+      // Chip-to-label air matches the callout label row: a dark chip beside
+      // tracked caps needs ~4mm to read as separated, not adjacent.
+      tx = isAr ? x + w - chipW - 4.2 : x + chipW + 4.2;
     }
 
     d.setFont(isAr ? "Cairo" : F.H, hs("bold"));
