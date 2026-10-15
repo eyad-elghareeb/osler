@@ -923,9 +923,13 @@ export class PdfDoc {
 
     const metaBits = [cfg.author, cfg.date].filter(Boolean) as string[];
     const descSize = 8.8 * ts;
+    const descAr = !!cfg.description && hasArabic(cfg.description);
+    const descLead = descAr ? 1.35 : 1.4;
     const descLines: string[] = cfg.description
       ? (() => {
-          d.setFont(F.Hn, hs("normal"));
+          // Split with the face it will be drawn in, or the wrap is measured
+          // against the wrong glyph widths.
+          d.setFont(descAr ? F.Ar : F.Hn, hs("normal"));
           d.setFontSize(descSize);
           return d.splitTextToSize(normalizeText(cfg.description!), pw * 0.6);
         })()
@@ -957,13 +961,13 @@ export class PdfDoc {
       (subLines.length ? subLines.length * lh(subSize, hasArabic(cfg.subtitle || "") ? 1.25 : 1.42) + gap.sub : 0) +
       (metaBits.length ? 8 * 0.3528 + gap.meta : 0) +
       (tiles.length ? tileH + gap.tiles : 0) +
-      (descLines.length ? descLines.length * lh(descSize, 1.4) + gap.desc : 0) +
+      (descLines.length ? descLines.length * lh(descSize, descLead) + gap.desc : 0) +
       (features.length ? features.length * 6.8 + gap.feat : 0);
 
     let cy = Math.max(ph * 0.11, (ph - totalH) * 0.44);
 
     // Eyebrow.
-    d.setFont(F.Hl, hs("normal"));
+    d.setFont(hasArabic(eyebrow) ? F.Ar : F.Hl, hs("normal"));
     d.setFontSize(eyebrowSize);
     d.setTextColor(...C.MUTED);
     d.text(eyebrow, pw / 2, cy, { align: "center" });
@@ -1015,10 +1019,12 @@ export class PdfDoc {
 
     // Meta.
     if (metaBits.length) {
-      d.setFont(F.Hl, hs("normal"));
+      const meta = metaBits.join("   ·   ");
+      const metaAr = hasArabic(meta);
+      d.setFont(metaAr ? F.Ar : F.Hl, hs("normal"));
       d.setFontSize(8 * ts);
       d.setTextColor(...C.MUTED);
-      d.text(tlabel(metaBits.join("   ·   ")), pw / 2, cy, { align: "center" });
+      d.text(metaAr ? meta : tlabel(meta), pw / 2, cy, { align: "center" });
       cy += 8 * 0.3528 + gap.meta;
     }
 
@@ -1048,33 +1054,47 @@ export class PdfDoc {
 
     // Description.
     if (descLines.length) {
-      d.setFont(F.Hn, hs("normal"));
+      d.setFont(descAr ? F.Ar : F.Hn, hs("normal"));
       d.setFontSize(descSize);
       d.setTextColor(...C.SLATE);
-      d.text(descLines, pw / 2, cy, { align: "center", lineHeightFactor: 1.4 });
-      cy += descLines.length * lh(descSize, 1.4) + gap.desc;
+      d.text(descLines, pw / 2, cy, { align: "center", lineHeightFactor: descLead });
+      cy += descLines.length * lh(descSize, descLead) + gap.desc;
     }
 
-    // Feature checklist, as the app lists them — a check icon and a line.
+    // Feature checklist, as the app lists them — a check column and a line.
+    // The text is anchored with jsPDF's own alignment rather than a measured
+    // width: getTextWidth under-measures shaped Arabic, which slid the icon
+    // into the first word. Aligned edges also make the checks a neat column.
     if (features.length) {
-      d.setFont(F.Hn, hs("normal"));
-      d.setFontSize(8.6 * ts);
+      const lead = pw / 2 - pw * 0.34;
+      const trail = pw / 2 + pw * 0.34;
       for (const f of features) {
-        const ft = tlabel(f);
-        const fw = d.getTextWidth(ft);
-        const fx = pw / 2 - fw / 2;
-        drawCheck(d, fx - 6, cy - 1.5, 3.2, this.T.accent);
+        const fAr = hasArabic(f);
+        const ft = fAr ? normalizeText(f) : tlabel(f);
+        d.setFont(fAr ? F.Ar : F.Hn, hs("normal"));
+        d.setFontSize(8.6 * ts);
         d.setTextColor(...C.SLATE);
-        d.text(ft, fx, cy, { align: "left" });
+        if (fAr) {
+          d.text(ft, trail, cy, { align: "right" });
+          // 5.6, not 4.2: jsPDF's own metric is slightly optimistic about the
+          // drawn width, so the longest line overshoots its anchor by a
+          // millimetre or two and would otherwise graze the check.
+          drawCheck(d, trail + 5.6, cy - 1.5, 3.2, this.T.accent);
+        } else {
+          d.text(ft, lead, cy, { align: "left" });
+          drawCheck(d, lead - 6, cy - 1.5, 3.2, this.T.accent);
+        }
         cy += 6.8;
       }
     }
 
     // Footer note, whispered.
-    d.setFont(F.Hl, hs("normal"));
+    const foot = cfg.footerNote ?? this.t("pdf.tpl.preparedByOsler");
+    const footAr = hasArabic(foot);
+    d.setFont(footAr ? F.Ar : F.Hl, hs("normal"));
     d.setFontSize(7.4 * ts);
     d.setTextColor(...C.MUTED_SOFT);
-    d.text(tlabel(cfg.footerNote ?? this.t("pdf.tpl.preparedByOsler")), pw / 2, ph - 14, { align: "center" });
+    d.text(footAr ? normalizeText(foot) : tlabel(foot), pw / 2, ph - 14, { align: "center" });
   }
 
   // ── Table of contents ──
