@@ -12,9 +12,9 @@ export const DENSITY: Record<StyleMode, number> = {
   mcqnotes: 0.55,
 };
 
-/** 4pt base grid, scaled by density (style mode), never by type size. */
+/** 4pt base grid in millimetres, scaled by density (style mode), never by type size. */
 export function sp(n: number, density = 1.0): number {
-  return Math.round(n * 4 * density * 10) / 10;
+  return Math.round(n * 4 * 0.3528 * density * 10) / 10;
 }
 
 export function lh(sizePt: number, factor = 1.45): number {

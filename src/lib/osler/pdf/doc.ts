@@ -695,6 +695,8 @@ export class PdfDoc {
     const density = this.L.density;
     const ts = this.L.typeScale;
     const bodySize = 8.6 * ts;
+    // Mirror text(): the user font-size multiplier applies to the draw size.
+    const effBody = bodySize * this.L.fontSizeMultiplier;
     const padY = sp(2.4, density);
     const padX = 1.4 + sp(2.6, density);
     const bodyMaxW = w - padX * 2 - 0.4;
@@ -702,11 +704,13 @@ export class PdfDoc {
 
     const rawBody = stripMd(body);
     d.setFont(isAr ? "Cairo" : F.Bi, hs(isAr ? "normal" : "italic"));
-    d.setFontSize(bodySize);
+    d.setFontSize(effBody);
     // jsPDF's getStringUnitWidth applies processArabic internally,
     // so splitTextToSize measures shaped widths even from raw text.
     const bodyLines: string[] = d.splitTextToSize(normalizeText(rawBody), bodyMaxW);
-    const bodyH = bodyLines.length * lh(bodySize, isAr ? 1.3 : 1.45);
+    // Reserve exactly the leading the box draws with (see below).
+    const bodyLineH = lh(effBody, isAr ? 1.3 : 1.45);
+    const bodyH = bodyLines.length * bodyLineH;
     const labelH = sp(4.4, density);
     const totalH = padY + labelH + bodyH + sp(1.4, density);
 
@@ -742,11 +746,15 @@ export class PdfDoc {
       align: isAr ? "right" : "left",
     });
 
-    this.text(body, x + padX, boxY + padY + labelH, {
-      font: "Bi",
-      size: bodySize / ts,
-      color: C.SLATE,
-      maxW: bodyMaxW,
+    // Draw at the reserved leading, line by line — a single d.text() array
+    // would use jsPDF's 1.15x leading and strand the reserved air.
+    d.setFont(isAr ? "Cairo" : F.Bi, hs(isAr ? "normal" : "italic"));
+    d.setFontSize(effBody);
+    d.setTextColor(...C.SLATE);
+    bodyLines.forEach((ln, i) => {
+      const ly = boxY + padY + labelH + i * bodyLineH;
+      if (isAr) d.text(ln, x + padX + bodyMaxW, ly, { align: "right" });
+      else d.text(ln, x + padX, ly);
     });
 
     return boxY + totalH + sp(1.5, density);
