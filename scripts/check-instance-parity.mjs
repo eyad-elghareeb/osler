@@ -105,6 +105,30 @@ const SHARED = [
   "src/lib/osler/markdown-render.ts",
   "src/hooks/use-full-markdown.ts",
   "src/components/osler/qbank/markdown-content.tsx",
+  // The PDF export module is shared end to end: one design language, one set of
+  // layout metrics, one Arabic shaping path. The design pass that fixed the
+  // answer badge, the heading/rule collisions and the Arabic cover touched 13
+  // of these files and not one was listed, so the whole module could drift
+  // unseen — it was caught only because someone asked for a manual mirror.
+  "src/lib/osler/pdf/doc.ts",
+  "src/lib/osler/pdf/download.ts",
+  "src/lib/osler/pdf/fonts.ts",
+  "src/lib/osler/pdf/icons.ts",
+  "src/lib/osler/pdf/index.ts",
+  "src/lib/osler/pdf/layout.ts",
+  "src/lib/osler/pdf/text.ts",
+  "src/lib/osler/pdf/tokens.ts",
+  "src/lib/osler/pdf/types.ts",
+  "src/lib/osler/pdf/generators/article.ts",
+  "src/lib/osler/pdf/generators/compilation.ts",
+  "src/lib/osler/pdf/generators/dashboard.ts",
+  "src/lib/osler/pdf/generators/results.ts",
+  "src/lib/osler/pdf-fonts.ts",
+  "src/lib/osler/arabic.ts",
+  "src/components/osler/pdf-export-dialog.tsx",
+  // The export preview page is how the module's output is inspected and
+  // regenerated; a one-instance copy would silently rot.
+  "src/app/pdf-preview/page.tsx",
 ];
 
 /** Files that are DELIBERATELY different per instance. Listed so the absence of
