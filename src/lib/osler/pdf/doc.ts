@@ -808,12 +808,11 @@ export class PdfDoc {
     x = this.colX;
     const boxY = this.y;
 
-    // The head (verdict + letter) is never truncated; tail words are shed
-    // until the TRACKED string truly fits. Tracking inserts a real space
-    // per glyph, so a character budget alone always overshoots and maxWidth
-    // shears the label mid-word. Measuring the final string (Arabic goes
-    // untracked to preserve cursive joining) keeps every width honest.
-    const labelAr = hasArabic(optText);
+    // The label's font must cover every script in it. In an Arabic UI the
+    // head is Arabic even when the answer text is Latin, and Helvetica has
+    // no Arabic glyphs — the prefix drew blank.
+    const head = `${this.t("pdf.tpl.correctAnswer")} — ${letter}.`;
+    const labelAr = hasArabic(head) || hasArabic(optText);
     d.setFont(labelAr ? "Cairo" : F.H, hs("bold"));
     d.setFontSize(size);
 
@@ -830,7 +829,6 @@ export class PdfDoc {
     // shears the label mid-word. Measuring the final string under the label
     // font (Arabic goes untracked to preserve cursive joining) keeps every
     // width honest.
-    const head = `${this.t("pdf.tpl.correctAnswer")} — ${letter}.`;
     const tailWords = stripMd(optText).split(/\s+/).filter(Boolean);
     let kept = tailWords.length;
     const renderLabel = (n: number): string => {
@@ -1270,7 +1268,8 @@ export class PdfDoc {
 
     // ── Inline answer + explanation ──
     if (am === "inline" && !written) {
-      if (showExpl && q.correct >= 0 && q.correct < q.choices.length) {
+      // Mirrors drawQuestion: no answer badge when an explanation follows.
+      if (showExpl && !q.explanation && q.correct >= 0 && q.correct < q.choices.length) {
         h += sp(0.5, density) + sp(4.5, density) + sp(2, density);
       }
       if (showExpl && q.explanation) {
@@ -1433,7 +1432,12 @@ export class PdfDoc {
 
     // ── Inline answer + explanation ──
     if (answersMode === "inline" && !isWritten) {
-      if (showExpl && q.correct >= 0 && q.correct < q.choices.length) {
+      // Inline mode already ticks the correct choice in green, so the badge
+      // would only say it a second time whenever an explanation follows. Keep
+      // it when there is no explanation — there it is the only statement of
+      // the answer.
+      const badge = showExpl && !q.explanation && q.correct >= 0 && q.correct < q.choices.length;
+      if (badge) {
         this.y += sp(0.5, density);
         cw = opts.twoCol ? this.L.cw : this.L.fw; x = this.colX;
         this.y = this.correctBadge(LETTERS[q.correct], q.choices[q.correct], this.y, cw, x);
