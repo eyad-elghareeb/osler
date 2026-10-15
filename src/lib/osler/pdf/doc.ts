@@ -741,7 +741,9 @@ export class PdfDoc {
     d.setFont(isAr ? "Cairo" : F.H, hs("bold"));
     d.setFontSize(6.8 * ts);
     d.setTextColor(...tone);
-    const labelX = isAr ? x + w - padX - 3.6 : x + padX + 3.6;
+    // The icon's ink reaches ~2.3mm past its centre (check arms + line
+    // width); the label must clear it with real air, not a hairline.
+    const labelX = isAr ? x + w - padX - 4.8 : x + padX + 4.8;
     d.text(isAr ? label : tracked(label.toUpperCase()), labelX, labelCy + 6.8 * ts * 0.3528 * 0.36, {
       align: isAr ? "right" : "left",
     });
