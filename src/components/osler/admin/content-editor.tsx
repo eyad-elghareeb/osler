@@ -121,6 +121,7 @@ const ConvertDialog = dynamic(
   { ssr: false },
 );
 import { convertOptionsFrom } from "@/components/osler/admin/content-studio/converters";
+import { studioFolderForKey } from "@/components/osler/admin/content-studio/types";
 import {
   PublishDivergedDialog,
   LIVE_DIVERGED_MARKER,
@@ -374,6 +375,22 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   const recentKey = isRawMode ? `raw:${rawR2Key ?? ""}` : (obj?.id ?? null);
   function recentEntry(): AdminRecentItem | null {
     if (!recentKey) return null;
+    // The rail's "show in folder" button needs the studio folder holding
+    // the file. Prefer the published key (full category path); unpublished
+    // packs fall back to target_path under their engine's category.
+    let folder: string | null = null;
+    if (isRawMode) {
+      folder = studioFolderForKey(rawR2Key);
+    } else if (obj?.published_r2_key) {
+      folder = studioFolderForKey(obj.published_r2_key);
+    } else if (obj?.target_path) {
+      const cat = obj.content_type === "flashcard" ? "flashcard"
+        : obj.content_type === "osce" ? "osce"
+        : obj.content_type === "library" ? "library"
+        : obj.content_type === "video" ? "videos"
+        : "qbank";
+      folder = `${cat}/${obj.target_path}`.replace(/\/$/, "") || null;
+    }
     return {
       id: recentKey,
       title: isRawMode
@@ -382,6 +399,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
       type: isRawMode ? "raw" : (obj?.content_type ?? "draft"),
       at: Date.now(),
       rawKey: isRawMode ? (rawR2Key ?? null) : null,
+      folder,
     };
   }
   React.useEffect(() => {

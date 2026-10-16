@@ -3268,6 +3268,7 @@ export const en = {
     "admin.studio.unpinFolder": "Unpin this folder",
     "admin.studio.pinnedFolders": "Pinned folders",
     "admin.studio.removeRecent": "Remove from recent",
+    "admin.studio.showInFolder": "Show in folder",
     "admin.studio.selected": "{n} selected",
     "admin.studio.filesCount": "{n} files",
     "admin.studio.foldersCount": "{n} folders",

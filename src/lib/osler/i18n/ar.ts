@@ -3264,6 +3264,7 @@ export const ar = {
     "admin.studio.unpinFolder": "إلغاء تثبيت هذا المجلد",
     "admin.studio.pinnedFolders": "المجلدات المثبتة",
     "admin.studio.removeRecent": "إزالة من الأخيرة",
+    "admin.studio.showInFolder": "إظهار في المجلد",
     "admin.studio.selected": "{n} محدد",
     "admin.studio.filesCount": "{n} ملف",
     "admin.studio.foldersCount": "{n} مجلد",

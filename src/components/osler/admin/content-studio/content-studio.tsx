@@ -62,7 +62,7 @@ import {
   type ValidationState,
   type ViewMode,
   type R2Item,
-  type UploadProgress, isDraftsFolder, stripKeyspace } from "./types";
+  type UploadProgress, isDraftsFolder, stripKeyspace, studioFolderForKey } from "./types";
 import { buildUnifiedTree, countLeaves } from "./unified-tree";
 import { CategoryRail } from "./category-rail";
 import { FileExplorer, type ContextMenuActions } from "./file-explorer";
@@ -176,7 +176,10 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
   }, [adminSettings.pinnedFolders, updateAdminSettings]);
   const railShortcuts = {
     pinned: adminSettings.pinnedItems,
-    recent: adminSettings.recentItems,
+    // The rail is a shortcut strip, not an archive — the full history stays
+    // in settings (and feeds pinning), but only the last 5 show so the
+    // category tiles are never pushed out of view.
+    recent: adminSettings.recentItems.slice(0, 5),
     onOpenItem: openShortcutItem,
     onTogglePin: toggleShortcutPin,
     onRemoveRecent: removeShortcutRecent,
@@ -623,6 +626,14 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
     setActiveFolder(path);
     setSelectedIds(new Set());
     setSearch("");
+  }
+  /** Navigate the explorer to the folder holding a recent item's file.
+   *  Entries recorded before the folder was stored gain it on next open. */
+  function goToItemFolder(item: AdminRecentItem) {
+    const folder = item.folder ?? (item.rawKey ? studioFolderForKey(item.rawKey) : null);
+    if (!folder) return;
+    haptic("selection");
+    navigateTo(folder);
   }
   function goBack() {
     if (historyIdx <= 0) return;
@@ -1088,6 +1099,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
                   totalCount={counts.__total ?? 0}
                   onDropFiles={handleDropFiles}
                   {...railShortcuts}
+                  onOpenItemFolder={(item) => goToItemFolder(item)}
                   pinnedFolders={adminSettings.pinnedFolders ?? []}
                   onOpenFolder={navigateTo}
                   onUnpinFolder={togglePinFolder}
@@ -1314,6 +1326,10 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
                 onOpenItem={(item) => {
                   setMobileRailOpen(false);
                   openShortcutItem(item);
+                }}
+                onOpenItemFolder={(item) => {
+                  setMobileRailOpen(false);
+                  goToItemFolder(item);
                 }}
               />
             </div>

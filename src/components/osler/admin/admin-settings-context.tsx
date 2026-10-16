@@ -27,13 +27,17 @@ import { toast } from "@/hooks/use-toast";
 export type AdminLanding = "dashboard" | "content" | "review" | "audit";
 
 /** One entry in the studio's Recent / Pinned lists. `rawKey` is set for
- *  raw R2 edits (no backing content_object); otherwise `id` opens `?id=`. */
+ *  raw R2 edits (no backing content_object); otherwise `id` opens `?id=`.
+ *  `folder` is the studio folder holding the file ("qbank/cardio/acs") —
+ *  the rail's "show in folder" button navigates there. Older entries lack it
+ *  and gain it on their next open. */
 export interface AdminRecentItem {
   id: string;
   title: string;
   type: string;
   at: number;
   rawKey?: string | null;
+  folder?: string | null;
 }
 
 export interface AdminSettings {

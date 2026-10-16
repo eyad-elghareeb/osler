@@ -292,6 +292,17 @@ export function parentPath(path: string): string {
   return idx >= 0 ? path.slice(0, idx) : "";
 }
 
+/** Studio folder holding an R2 file key ("qbank/cardio/acs") — the parent
+ *  directory with the keyspace stripped. Null when the key is not a
+ *  content-files/ (or staging) file path. Used for the rail's "show in
+ *  folder" shortcut, which navigates the explorer to the file's location. */
+export function studioFolderForKey(key: string | null | undefined): string | null {
+  if (!key) return null;
+  const rel = stripKeyspace(key);
+  if (!rel || rel === key) return null;
+  return parentPath(rel) || null;
+}
+
 /** Collect every staged (content-staging/) key under a node — the node's
  *  own key if it's a staged file, or all staged descendant keys if it's a
  *  folder. */

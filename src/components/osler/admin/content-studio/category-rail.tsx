@@ -45,6 +45,8 @@ interface CategoryRailProps {
   pinned?: AdminRecentItem[];
   recent?: AdminRecentItem[];
   onOpenItem?: (item: AdminRecentItem) => void;
+  /** Navigate the explorer to the folder holding the item's file. */
+  onOpenItemFolder?: (item: AdminRecentItem) => void;
   onTogglePin?: (item: AdminRecentItem) => void;
   onRemoveRecent?: (id: string) => void;
   /** Pinned folders for quick access (studio folder paths). */
@@ -55,7 +57,7 @@ interface CategoryRailProps {
 
 export function CategoryRail({
   activeFolder, onSelect, counts, totalCount, onDropFiles, className,
-  pinned = [], recent = [], onOpenItem, onTogglePin, onRemoveRecent,
+  pinned = [], recent = [], onOpenItem, onOpenItemFolder, onTogglePin, onRemoveRecent,
   pinnedFolders = [], onOpenFolder, onUnpinFolder,
 }: CategoryRailProps) {
   const { t } = useI18n();
@@ -90,6 +92,14 @@ export function CategoryRail({
           onOpenItem={onOpenItem}
           trailing={(item) => (
             <>
+              {(item.folder || item.rawKey) && (
+                <ShortcutIconButton
+                  label={t("admin.studio.showInFolder")}
+                  onClick={() => onOpenItemFolder?.(item)}
+                >
+                  <Folder className="size-3" />
+                </ShortcutIconButton>
+              )}
               <ShortcutIconButton
                 label={t("admin.studio.pinItem")}
                 onClick={() => onTogglePin?.(item)}
