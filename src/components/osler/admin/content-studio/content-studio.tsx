@@ -75,6 +75,7 @@ import { useAdminIdentity } from "@/components/osler/admin/admin-context";
 import { useAdminSettings } from "@/components/osler/admin/admin-settings-context";
 import type { AdminRecentItem } from "@/components/osler/admin/admin-settings-context";
 import { ConvertDialog } from "./convert-dialog";
+import { PublishDivergedDialog } from "./publish-diverged-dialog";
 import { VerifyFolderDialog } from "./verify-folder-dialog";
 import { CopyFolderDialog } from "./copy-folder-dialog";
 import { buildPrefix, type ContentCategory } from "./folder-prefix";
@@ -1420,6 +1421,15 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
         onOpenChange={(o) => !o && actions.closeConvertDialog()}
         node={dialog.convertNode}
         onConverted={(id) => { actions.closeConvertDialog(); router.push(`/admin/content?id=${encodeURIComponent(id)}`); }}
+      />
+      <PublishDivergedDialog
+        open={dialog.divergedPublish !== null}
+        onOpenChange={(o) => { if (!o) actions.closeDivergedDialog(); }}
+        packTitle={dialog.divergedPublish?.node.name ?? ""}
+        detail={dialog.divergedPublish?.detail ?? ""}
+        busy={actions.divergedBusy}
+        onUseLive={() => { const p = dialog.divergedPublish; if (p) void actions.confirmDivergedUseLive(p.node); }}
+        onForcePublish={() => { const p = dialog.divergedPublish; if (p) void actions.confirmDivergedForce(p.node, p.targetPath); }}
       />
       <VerifyFolderDialog
         open={verifyOpen}

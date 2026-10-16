@@ -552,8 +552,13 @@ export const adminApi = {
    *  `targetPath` lets you choose where the content lands inside the category
    *  folder (e.g. "cardiology/acute-coronary/questions.json"). Pass `hybrid:
    *  false` to skip the student-facing copy. */
-  publishDirect:   (id: string, opts?: { targetPath?: string; hybrid?: boolean }) =>
+  publishDirect:   (id: string, opts?: { targetPath?: string; hybrid?: boolean; force?: boolean }) =>
                                                     req<{ ok: boolean; status: string; hybridKeys: string[]; moved?: boolean; previousKey?: string | null; publishedKey?: string; updatedAt?: number }>(`/v1/admin/content/${id}/publish`, "POST", opts ?? {}),
+  /** Heal a draft that fell behind its live student file: the worker copies
+   *  the published bytes into the draft slot. Discards unsaved draft edits
+   *  by design — call it only from the divergence dialog. */
+  syncFromLive:    (id: string, opts?: { expectedUpdatedAt?: number }) =>
+                                                    req<{ ok: boolean; updatedAt: number; bytes: number }>(`/v1/admin/content/${id}/sync-from-live`, "POST", opts ?? {}),
   unpublish:       (id: string)                  => req<{ ok: boolean; status: string }>(`/v1/admin/content/${id}/unpublish`, "POST"),
   /** Re-upload an offline-edited bundle: updates matched packs, creates the
    *  rest. Validates before writing; dryRun previews match + validation. */
@@ -1075,8 +1080,8 @@ export const adminApi = {
   // Review (admin only)
   pendingQueue:    ()                            => req<{ items: ContentObject[] }>("/v1/admin/content/pending"),
   getDiff:         (id: string)                  => req<{ pending: string | null; published: string | null }>(`/v1/admin/content/${id}/diff`),
-  approveContent:  (id: string, targetPath?: string) =>
-                                                    req<{ ok: boolean; status: string; hybridKeys: string[] }>(`/v1/admin/content/${id}/approve`, "POST", targetPath ? { targetPath } : {}),
+  approveContent:  (id: string, targetPath?: string, opts?: { force?: boolean }) =>
+                                                    req<{ ok: boolean; status: string; hybridKeys: string[] }>(`/v1/admin/content/${id}/approve`, "POST", { ...(targetPath ? { targetPath } : {}), ...(opts?.force ? { force: true } : {}) }),
   rejectContent:   (id: string, reason: string)  => req<{ ok: boolean; status: string }>(`/v1/admin/content/${id}/reject`, "POST", { reason }),
 
   // Support tickets (admin + content_admin)

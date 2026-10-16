@@ -34,6 +34,7 @@ import { collectStagedKeys, folderPathOf, keyspaceOf, stripKeyspace, isDraftsFol
 import { downloadBlob } from "@/lib/osler/download";
 import { buildBundle, bundleFileName, BUNDLE_MAX_ASSETS, type BundlePack, type BundleSource } from "./bundle";
 import type { BundleImportItemResult, BundleImportResult } from "@/components/osler/admin/admin-api";
+import { LIVE_DIVERGED_MARKER } from "./publish-diverged-dialog";
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -155,6 +156,9 @@ export interface DialogState {
   /** Convert dialog. */
   convertNode: ContentTreeNode | null;
   convertOpen: boolean;
+  /** Publish-divergence dialog: the live student file changed since the last
+   *  publish, so publishing the draft needs an explicit choice. */
+  divergedPublish: { node: ContentTreeNode; targetPath: string | null; detail: string } | null;
   /** Move dialog. */
   moveNodes: ContentTreeNode[];
   moveOpen: boolean;
@@ -205,8 +209,18 @@ export interface ContentActions {
   publishStaged: (node: ContentTreeNode | ContentTreeNode[]) => Promise<void>;
   /** Discard all staged keys under a node. */
   discardStaged: (node: ContentTreeNode | ContentTreeNode[]) => Promise<void>;
-  /** Direct-publish a managed object. */
-  publish: (node: ContentTreeNode) => Promise<void>;
+  /** Direct-publish a managed object. When the live student file changed
+   *  since the last publish the worker refuses, and the divergence dialog
+   *  opens instead of a toast — `force` skips the dialog (dialog confirm). */
+  publish: (node: ContentTreeNode, opts?: { force?: boolean }) => Promise<void>;
+  /** Close the publish-divergence dialog. */
+  closeDivergedDialog: () => void;
+  /** Load the live student file into the draft (divergence dialog). */
+  confirmDivergedUseLive: (node: ContentTreeNode) => Promise<void>;
+  /** Publish despite the divergence (divergence dialog). */
+  confirmDivergedForce: (node: ContentTreeNode, targetPath: string | null) => Promise<void>;
+  /** Which divergence-dialog action is in flight, if any. */
+  divergedBusy: null | "live" | "force";
   /** Unpublish a managed object. */
   unpublish: (node: ContentTreeNode) => Promise<void>;
   /** Regenerate every category manifest. */
@@ -268,9 +282,11 @@ export function useContentActions({
     deleteOpen: false,
     convertNode: null,
     convertOpen: false,
+    divergedPublish: null,
     moveNodes: [],
     moveOpen: false,
   });
+  const [divergedBusy, setDivergedBusy] = React.useState<null | "live" | "force">(null);
   const [adopting, setAdopting] = React.useState(false);
   const [regenerating, setRegenerating] = React.useState(false);
   const [backfilling, setBackfilling] = React.useState(false);
@@ -1567,7 +1583,17 @@ export function useContentActions({
   }
 
   // ── Managed publish / unpublish ───────────────────────────────────────
-  async function publish(node: ContentTreeNode) {
+  async function requestPublish(node: ContentTreeNode, targetPath: string | null, force: boolean) {
+    if (!node.cloudObject) return;
+    await adminApi.publishDirect(node.cloudObject.id, { ...(targetPath ? { targetPath } : {}), ...(force ? { force: true } : {}) });
+    setDialog((d) => ({ ...d, divergedPublish: null }));
+    toast({ title: t("admin.content.published") });
+    // hybridPublish regenerates the category manifest and bumps the content
+    // version itself.
+    invalidateLocalCaches();
+    onMutated();
+  }
+  async function publish(node: ContentTreeNode, opts?: { force?: boolean }) {
     // The one mutator in this file that lacked the capability check every
     // other one has. Both call sites gate on canManage today, so this is
     // defence in depth rather than a live hole.
@@ -1577,15 +1603,58 @@ export function useContentActions({
       // Preserve the object's existing student-facing location: without a
       // targetPath the worker falls back to "<objectId>.<ext>" at the
       // category root, which orphans the file's original folder.
-      const targetPath = deriveTargetPath(node);
-      await adminApi.publishDirect(node.cloudObject.id, targetPath ? { targetPath } : {});
-      toast({ title: t("admin.content.published") });
-      // hybridPublish regenerates the category manifest and bumps the content
-      // version itself.
+      const targetPath = deriveTargetPath(node) ?? null;
+      await requestPublish(node, targetPath, opts?.force === true);
+    } catch (err: any) {
+      const msg = errText(err);
+      if (opts?.force !== true && msg.includes(LIVE_DIVERGED_MARKER)) {
+        // The live student file changed since the last publish — publishing
+        // blind would delete that change, so ask instead of toasting.
+        const targetPath = deriveTargetPath(node) ?? null;
+        setDialog((d) => ({ ...d, divergedPublish: { node, targetPath, detail: msg } }));
+        return;
+      }
+      toast({ title: t("admin.toast.publishFailed"), description: String(err?.message ?? err), variant: "destructive" });
+    }
+  }
+  function closeDivergedDialog() {
+    if (divergedBusy) return;
+    setDialog((d) => ({ ...d, divergedPublish: null }));
+  }
+  async function confirmDivergedUseLive(node: ContentTreeNode) {
+    if (!node.cloudObject || divergedBusy) return;
+    setDivergedBusy("live");
+    try {
+      await adminApi.syncFromLive(node.cloudObject.id);
+      haptic("success");
+      setDialog((d) => ({ ...d, divergedPublish: null }));
+      toast({ title: t("admin.toast.liveLoaded") });
       invalidateLocalCaches();
       onMutated();
+    } catch (err) {
+      haptic("error");
+      toast({ title: t("admin.toast.syncFailed", { error: errText(err) }), variant: "destructive" });
+    } finally {
+      setDivergedBusy(null);
+    }
+  }
+  async function confirmDivergedForce(node: ContentTreeNode, targetPath: string | null) {
+    if (!node.cloudObject || divergedBusy) return;
+    setDivergedBusy("force");
+    try {
+      await requestPublish(node, targetPath, true);
+      haptic("success");
     } catch (err: any) {
+      haptic("error");
+      const msg = errText(err);
+      if (msg.includes(LIVE_DIVERGED_MARKER)) {
+        const freshTarget = deriveTargetPath(node) ?? null;
+        setDialog((d) => ({ ...d, divergedPublish: { node, targetPath: freshTarget, detail: msg } }));
+        return;
+      }
       toast({ title: t("admin.toast.publishFailed"), description: String(err?.message ?? err), variant: "destructive" });
+    } finally {
+      setDivergedBusy(null);
     }
   }
   async function unpublish(node: ContentTreeNode) {
@@ -1689,6 +1758,10 @@ export function useContentActions({
     publishStaged,
     discardStaged,
     publish,
+    closeDivergedDialog,
+    confirmDivergedUseLive,
+    confirmDivergedForce,
+    divergedBusy,
     unpublish,
     regenerateManifests,
     regenerateFolderManifest,
@@ -1704,7 +1777,7 @@ export function useContentActions({
     cancelGc,
     publishingStaged,
     mutating,
-  }), [capabilities, onMutated, onPromoted, adopting, regenerating, backfilling, gcRunning, publishingStaged, mutating, t, toast, router, autoRebuildForCategory]);
+  }), [capabilities, onMutated, onPromoted, adopting, regenerating, backfilling, gcRunning, publishingStaged, mutating, divergedBusy, t, toast, router, autoRebuildForCategory]);
 
   return { actions, dialog, setDialog };
 }

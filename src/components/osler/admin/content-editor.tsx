@@ -122,6 +122,10 @@ const ConvertDialog = dynamic(
 );
 import { convertOptionsFrom } from "@/components/osler/admin/content-studio/converters";
 import {
+  PublishDivergedDialog,
+  LIVE_DIVERGED_MARKER,
+} from "@/components/osler/admin/content-studio/publish-diverged-dialog";
+import {
   arrayBufferToDataUri,
   dataUriApproxBytes,
   dataUriToBytes,
@@ -195,6 +199,11 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   const [lastSavedAt, setLastSavedAt] = React.useState<number | null>(null);
   const [deleteOpen, setDeleteOpen] = React.useState(false);
   const [publishOpen, setPublishOpen] = React.useState(false);
+  /** Live-divergence refusal from the last publish attempt (409): the live
+   *  student file changed since the last publish, so the dialog asks before
+   *  the draft overwrites it. */
+  const [diverged, setDiverged] = React.useState<{ detail: string; targetPath?: string } | null>(null);
+  const [divergedBusy, setDivergedBusy] = React.useState<null | "live" | "force">(null);
   const [convertOpen, setConvertOpen] = React.useState(false);
   // Duplicate dialog state — intra-pack pairs merge in place, the library
   // tab scans every other MCQ pack read-only.
@@ -1170,8 +1179,8 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
     }
   }
 
-  async function doPublish(targetPath?: string) {
-    if (!id || !canEdit) return;
+  async function doPublish(targetPath?: string, force = false): Promise<boolean> {
+    if (!id || !canEdit) return false;
     haptic("light");
     flushFormBody();
     warnIntraPackDuplicates();
@@ -1185,12 +1194,12 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
         // silently drop the user's latest edits.
         haptic("error");
         toast({ title: t("admin.content.saveConflict"), description: errText(saved.error), variant: "destructive" });
-        return;
+        return false;
       }
       await persistArticleMeta();
     }
     try {
-      const res = await adminApi.publishDirect(id, targetPath ? { targetPath } : {});
+      const res = await adminApi.publishDirect(id, { ...(targetPath ? { targetPath } : {}), ...(force ? { force: true } : {}) });
       if (res.updatedAt !== undefined) draftTokenRef.current = res.updatedAt;
       // Mirror the sidecar next to the freshly published article so the
       // student app merges it over frontmatter without a republish.
@@ -1208,7 +1217,48 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
           ? t("admin.content.syncedToStudent", { count: res.hybridKeys.length })
           : undefined,
       });
-    } catch (err) {          toast({ title: t("admin.toast.publishFailed"), description: errText(err), variant: "destructive" });
+      return true;
+    } catch (err) {
+      const msg = errText(err);
+      if (!force && msg.includes(LIVE_DIVERGED_MARKER)) {
+        // The live student file changed since the last publish — publishing
+        // blind would delete that change, so ask instead of toasting.
+        setDiverged({ detail: msg, targetPath });
+        return false;
+      }
+      toast({ title: t("admin.toast.publishFailed"), description: msg, variant: "destructive" });
+      return false;
+    }
+  }
+
+  async function handleDivergedUseLive() {
+    if (!id || divergedBusy) return;
+    setDivergedBusy("live");
+    try {
+      await adminApi.syncFromLive(id);
+      haptic("success");
+      setDiverged(null);
+      // The editor buffer still holds the overwritten draft — reload from the
+      // freshly synced draft so the next save starts from what students see.
+      setDirty(false);
+      setLoadNonce((n) => n + 1);
+      toast({ title: t("admin.toast.liveLoaded") });
+    } catch (err) {
+      haptic("error");
+      toast({ title: t("admin.toast.syncFailed", { error: errText(err) }), variant: "destructive" });
+    } finally {
+      setDivergedBusy(null);
+    }
+  }
+
+  async function handleDivergedForce() {
+    if (divergedBusy) return;
+    const targetPath = diverged?.targetPath;
+    setDivergedBusy("force");
+    try {
+      if (await doPublish(targetPath, true)) setDiverged(null);
+    } finally {
+      setDivergedBusy(null);
     }
   }
 
@@ -2279,7 +2329,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
             <Button
               onClick={() => {
                 setPublishOpen(false);
-                doPublish(publishTargetPath.trim() || undefined);
+                void doPublish(publishTargetPath.trim() || undefined);
               }}
             >
               <Upload className="size-3.5 me-1.5" />
@@ -2288,6 +2338,20 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Live-divergence dialog — the live student file changed since the
+          last publish, so the draft must not overwrite it blindly. */}
+      {!isRawMode && obj && (
+        <PublishDivergedDialog
+          open={diverged !== null}
+          onOpenChange={(o) => { if (!o) setDiverged(null); }}
+          packTitle={obj.title || id || ""}
+          detail={diverged?.detail ?? ""}
+          busy={divergedBusy}
+          onUseLive={() => void handleDivergedUseLive()}
+          onForcePublish={() => void handleDivergedForce()}
+        />
+      )}
 
       {/* Unsaved-changes-on-back confirmation — replaces the old
           `confirm()` so the prompt is a proper modal that supports
