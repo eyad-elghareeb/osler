@@ -1,0 +1,23 @@
+-- 0015_content_published_sha.sql - record what each publish actually wrote.
+--
+-- Three copies of a pack can drift apart: the editable draft slot, the
+-- per-object published slot, and the student-facing file under
+-- content-files/. A hotfix rewrites only the latter two, so the next publish
+-- of a stale draft silently reverts the hotfix — on one instance this
+-- deleted 5 appended exam questions from a Retina pack in a single click
+-- (80 questions became 74), and left 18 packs with drafts behind their live
+-- files. The admin editor loads the published slot and saves the draft, so
+-- neither surface shows the drift until the publish detonates it.
+--
+-- The fix: every successful publish records SHA-1 of the exact bytes it
+-- wrote. The next publish re-reads the live file and refuses (409) when the
+-- live bytes match neither this baseline (something changed them out of
+-- band) nor the draft being published (which would make the publish a
+-- byte-identical no-op). Explicit force consent opts out; a sync-from-live
+-- repair heals the draft from the file students actually see.
+--
+-- Nullable with no default, so every existing INSERT keeps working and the
+-- content-inserts audit needs no change. Rows written before this migration
+-- (and packs adopted without a hash) simply skip the check once and record
+-- the baseline on their next publish.
+ALTER TABLE content_objects ADD COLUMN published_body_sha1 TEXT;

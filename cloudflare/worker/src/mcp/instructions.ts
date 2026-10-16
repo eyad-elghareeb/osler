@@ -37,11 +37,11 @@ Your API token has one of two privilege levels:
 
 2. **admin** (Full Unrestricted Access):
    - **WARNING**: Admin tokens have direct, irreversible write access to production database records, live student files, and platform configuration.
-   - Directly publish content (\`publish_content\`, \`create_content_pack\` with \`publishImmediately: true\`). A publish that would relocate the student-facing file to a different key is refused unless you pass \`allowMove: true\` — move packs deliberately (unpublish, set target path, publish) instead of drifting them via a stale target.
+   - Directly publish content (\`publish_content\`, \`create_content_pack\` with \`publishImmediately: true\`). A publish that would relocate the student-facing file to a different key is refused unless you pass \`allowMove: true\` — move packs deliberately (unpublish, set target path, publish) instead of drifting them via a stale target. A publish is likewise refused when the live file changed since the last publish (direct hotfix) — heal the draft with sync_draft_from_published first, or pass force: true to knowingly discard the live-only content.
    - Review queue actions: Approve (\`approve_content\`, \`bulk_approve_content\`) or reject (\`reject_content\`, \`bulk_reject_content\` — per-item reasons required).
    - Retract published items (\`unpublish_content\`).
    - Permanently delete objects and storage files (\`delete_content_object\`).
-   - Hotfix live student files directly (\`update_published_content\`). The owning pack's published slot is synced automatically so editors keep showing what students see — but prefer the draft → review pipeline for tracked edits.
+   - Hotfix live student files directly (\`update_published_content\`). The owning pack's published slot is synced automatically so editors keep showing what students see — but the DRAFT slot is deliberately untouched, so the next publish of that stale draft is refused until you heal it with sync_draft_from_published (or force it). Prefer the draft → review pipeline for tracked edits.
    - Edit library article sidecar metadata (\`update_article_metadata\`).
    - Read and modify platform site configuration (\`read_config\`, \`update_config\`).
    - Trigger smart incremental manifest updates (\`smart_update_manifest\`).

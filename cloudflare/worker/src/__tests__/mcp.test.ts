@@ -675,6 +675,7 @@ describe("MCP placement guards", () => {
   const OID = "11111111-1111-4111-8111-111111111111";
   const BASE = "content/quiz/obj1";
   const FILE_KEY = "content-files/qbank/cardio/questions.json";
+  const VALID_QUIZ_LIVE = JSON.stringify({ questions: [{ id: "q9", question: "Live?", options: ["a", "b"], correct: 0 }] });
 
   // Programmable D1 stand-in: routes on SQL text. `row` is the content_objects
   // row (with a mutable updated_at), `owners` the published_r2_key claimants.
@@ -749,21 +750,41 @@ describe("MCP placement guards", () => {
     expect(JSON.stringify(r.result.content[0].text)).toMatch(/changed since you read it/);
   });
 
-  it("publish_content forwards allowMove and echoes relocation reporting", async () => {
+  it("publish_content forwards allowMove and force and echoes relocation reporting", async () => {
     const row = { id: OID, r2_key_base: BASE, content_type: "quiz", title: "T", language: "en", status: "draft", created_by: "user-1", updated_at: 100 };
     let seen: any = null;
     const ctx = ctxWithDb(row, [], {
-      publishObject: (async (objectId: string, targetPath?: string | null, opts?: { allowMove?: boolean }) => {
+      publishObject: (async (objectId: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean }) => {
         seen = { objectId, targetPath, opts };
         return { ok: true, hybridKeys: ["content-files/qbank/new/questions.json"], moved: true, previousKey: "content-files/qbank/old/questions.json", publishedKey: "content-files/qbank/new/questions.json" };
       }) as any,
     });
-    const r = await call(ctx, "tools/call", { name: "publish_content", arguments: { id: OID, allowMove: true } });
+    const r = await call(ctx, "tools/call", { name: "publish_content", arguments: { id: OID, allowMove: true, force: true } });
     const out = r.result.structuredContent;
-    expect(seen.opts).toEqual({ allowMove: true });
+    expect(seen.opts).toEqual({ allowMove: true, force: true });
     expect(out.moved).toBe(true);
     expect(out.previousKey).toBe("content-files/qbank/old/questions.json");
     expect(out.publishedKey).toBe("content-files/qbank/new/questions.json");
+  });
+
+  it("sync_draft_from_published heals the draft from the live file", async () => {
+    const row = { id: OID, r2_key_base: BASE, content_type: "quiz", title: "T", language: "en", status: "published", created_by: "user-1", updated_at: 100, published_r2_key: FILE_KEY };
+    const ctx = ctxWithDb(row, [{ id: OID, r2_key_base: BASE }]);
+    await ctx.r2Put(FILE_KEY, VALID_QUIZ_LIVE);
+    const r = await call(ctx, "tools/call", { name: "sync_draft_from_published", arguments: { id: OID, expectedUpdatedAt: 100 } });
+    const out = r.result.structuredContent;
+    expect(out.ok).toBe(true);
+    expect(out.bytes).toBe(VALID_QUIZ_LIVE.length);
+    expect(out.updatedAt).toBeGreaterThan(100);
+    const diff = await call(ctx, "tools/call", { name: "get_object_diff", arguments: { id: OID, maxChars: 0 } });
+    expect(diff.result.structuredContent.draft).toBe(VALID_QUIZ_LIVE);
+  });
+
+  it("sync_draft_from_published refuses a pack that was never published", async () => {
+    const row = { id: OID, r2_key_base: BASE, content_type: "quiz", title: "T", language: "en", status: "draft", created_by: "user-1", updated_at: 100, published_r2_key: null };
+    const ctx = ctxWithDb(row, []);
+    const r = await call(ctx, "tools/call", { name: "sync_draft_from_published", arguments: { id: OID } });
+    expect(JSON.stringify(r.result.content[0].text)).toMatch(/never published/);
   });
 });
 

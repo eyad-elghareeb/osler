@@ -52,6 +52,7 @@ import { supportThreadsWithMessages } from "./support-threads";
 import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-head";
 import { aggregateClsRoutes, aggregateMetrics, aggregateShiftSources, type VitalRow } from "./web-vitals";
 import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, copyPageSize, isBackfillCategory, escapeLike, BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, type OpLedger } from "./backfill-scope";
+import { checkLiveDivergence, liveDivergenceMessage, sha1Hex, syncDraftFromLive } from "./publish-guard";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT, metadataForDataFile, mergeFileMetas, type FileMeta } from "./backfill-adopt";
 import { CATEGORY_TO_DEFAULT_TYPE, CATEGORY_TYPE_MAP, clampInt, guessImageContentType, isArticleMetaFileName, r2KeyTooLong, resolvePublishDestination, assertNoSilentMove, folderNodeTitle, MAX_DRAFT_BODY_BYTES, ROUNDTRIP_MAX_ASSETS, ROUNDTRIP_ASSET_FILE_BYTES, assertImportAssetShape } from "./r2-keys";
 import {
@@ -2242,7 +2243,7 @@ const CATEGORY_TYPE_TO_TYPE: Record<string, string[]> = {
 
 /** Publish-location tables live in r2-keys.ts (resolvePublishDestination). */
 
-async function hybridPublish(env: Env, obj: any, body: string, targetPath?: string | null, opts?: { allowMove?: boolean }): Promise<{ hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string }> {
+async function hybridPublish(env: Env, obj: any, body: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean }): Promise<{ hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string }> {
   const category = CONTENT_TYPE_TO_CATEGORY[obj.content_type] ?? obj.content_type;
   // One resolver for derivation, guards, and the write itself — the key the
   // guards check is always the key the publish writes (see r2-keys.ts).
@@ -2291,6 +2292,17 @@ async function hybridPublish(env: Env, obj: any, body: string, targetPath?: stri
   } catch (e: any) {
     if (e?.message?.startsWith("Refusing to publish")) throw e;
   }
+  // Live-divergence guard: a hotfix (or any out-of-band write) that landed
+  // after the last publish must not be silently reverted by publishing a
+  // stale draft. Rows without a recorded baseline (pre-migration, adopted)
+  // only record it here. A byte-identical re-publish always passes — there
+  // is nothing to lose, which is also what lets publish-after-sync through.
+  if (opts?.force !== true && (obj as any).published_body_sha1) {
+    let live: string | null = null;
+    try { live = await r2Get(env, r2Key); } catch { live = null; }
+    const check = await checkLiveDivergence({ storedSha: (obj as any).published_body_sha1, liveBody: live, newBody: body });
+    if (check.diverged) throw new Error(liveDivergenceMessage(r2Key, check));
+  }
   const ct = obj.content_type === "library" ? "text/markdown" : "application/json";
   await env.CONTENT.put(r2Key, body, { httpMetadata: { contentType: ct } });
 
@@ -2300,9 +2312,12 @@ async function hybridPublish(env: Env, obj: any, body: string, targetPath?: stri
   // Best-effort: a not-yet-migrated DB (missing the column) must not fail
   // the publish itself.
   try {
-    await env.DB.prepare("UPDATE content_objects SET published_r2_key = ? WHERE id = ?").bind(r2Key, obj.id).run();
+    await env.DB.prepare("UPDATE content_objects SET published_r2_key = ?, published_body_sha1 = ? WHERE id = ?").bind(r2Key, await sha1Hex(body), obj.id).run();
   } catch (e) {
     console.error("published_r2_key update failed:", e);
+    try {
+      await env.DB.prepare("UPDATE content_objects SET published_r2_key = ? WHERE id = ?").bind(r2Key, obj.id).run();
+    } catch {}
   }
 
   const hybridKeys: string[] = [r2Key];
@@ -2362,13 +2377,12 @@ async function hybridPublish(env: Env, obj: any, body: string, targetPath?: stri
 }
 
 /** Helper for publishing a content object from MCP or API. */
-async function publishContentObject(env: Env, objectId: string, reviewerId: string, targetPath?: string | null, opts?: { allowMove?: boolean }): Promise<{ ok: boolean; hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string }> {
+async function publishContentObject(env: Env, objectId: string, reviewerId: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean }): Promise<{ ok: boolean; hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string }> {
   if (!env.CONTENT) throw new Error("Content storage not configured");
   const obj = await env.DB.prepare("SELECT * FROM content_objects WHERE id = ?").bind(objectId).first<any>();
   if (!obj) throw new Error("Content object not found");
   const draft = (await r2Get(env, r2Draft(obj.r2_key_base))) ?? (await r2Get(env, r2Pending(obj.r2_key_base)));
   if (!draft) throw new Error("Draft content is empty");
-  await r2Put(env, r2Published(obj.r2_key_base), draft);
   if (targetPath) {
     try {
       await env.DB.prepare("UPDATE content_objects SET target_path = ? WHERE id = ?").bind(targetPath, objectId).run();
@@ -2376,6 +2390,11 @@ async function publishContentObject(env: Env, objectId: string, reviewerId: stri
     } catch {}
   }
   const pub = await hybridPublish(env, obj, draft, targetPath, opts);
+  // The published slot mirrors the draft only once the student file actually
+  // landed — writing it before hybridPublish meant a refused publish (move
+  // guard, live-divergence guard) left the slot ahead of the file, and the
+  // next editor load showed bytes students never saw.
+  await r2Put(env, r2Published(obj.r2_key_base), draft);
   const hybridKeys = pub.hybridKeys;
   await env.DB.prepare("UPDATE content_objects SET status = 'published', reviewed_by = ?, reviewed_at = ?, rejection_reason = NULL, updated_at = ? WHERE id = ?")
     .bind(reviewerId, now(), now(), objectId)
@@ -2391,7 +2410,13 @@ async function unpublishContentObject(env: Env, objectId: string, actorId: strin
   if (staleKey && env.CONTENT) {
     try { await env.CONTENT.delete(staleKey); } catch (e) { console.error("unpublish r2 cleanup failed:", e); }
   }
-  await env.DB.prepare("UPDATE content_objects SET status = 'draft', published_r2_key = NULL, updated_at = ? WHERE id = ?").bind(now(), objectId).run();
+  // published_body_sha1 may not exist on a not-yet-migrated DB — fall back
+  // to the pre-migration column set rather than failing the unpublish.
+  try {
+    await env.DB.prepare("UPDATE content_objects SET status = 'draft', published_r2_key = NULL, published_body_sha1 = NULL, updated_at = ? WHERE id = ?").bind(now(), objectId).run();
+  } catch {
+    await env.DB.prepare("UPDATE content_objects SET status = 'draft', published_r2_key = NULL, updated_at = ? WHERE id = ?").bind(now(), objectId).run();
+  }
   if (staleKey && staleKey.startsWith("content-files/")) {
     const rel = staleKey.slice("content-files/".length);
     const cat = rel.split("/")[0];
@@ -8010,6 +8035,41 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         await env.DB.prepare("UPDATE content_objects SET title = COALESCE(?, title), updated_at = ? WHERE id = ?").bind(newTitle, stamp, objectId).run();
         return json({ ok: true, updatedAt: stamp }, 200, origin, log);
       }
+      if (request.method === "POST" && action === "sync-from-live") {
+        // Heal a draft that fell behind its own student file (hotfix written
+        // outside the draft flow, then a publish refused by the divergence
+        // guard). Copies the live bytes students see into the draft slot —
+        // never the reverse — so this can only rescue content, never delete
+        // it. Discards any unsaved draft edits by design; the 409 dialog
+        // names that before calling.
+        if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+        if (!isAdmin(session) && obj.created_by !== session.user.id) return json({ error: "Forbidden" }, 403, origin, log);
+        let expected: unknown;
+        try { const b: any = await request.clone().json(); expected = b?.expectedUpdatedAt; } catch { expected = undefined; }
+        try {
+          const res = await syncDraftFromLive(
+            {
+              r2Get: (key) => r2Get(env, key),
+              r2Put: (key, text) => r2Put(env, key, text),
+              db: env.DB,
+              draftKey: (base) => r2Draft(base),
+            },
+            obj,
+            expected,
+          );
+          await auditLog(env, session.user.id, "sync_draft_from_live", objectId, { title: obj.title, bytes: res.bytes }, log);
+          return json({ ok: true, updatedAt: res.updatedAt, bytes: res.bytes }, 200, origin, log);
+        } catch (e: any) {
+          const msg = String(e?.message ?? "Sync failed");
+          if (msg.startsWith("SYNC_NO_KEY")) return json({ error: "This pack was never published, so there is no live file to load — edit the draft instead" }, 400, origin, log);
+          if (msg.startsWith("SYNC_NO_LIVE")) return json({ error: "The live student file is missing — it may have been deleted outside the app" }, 404, origin, log);
+          if (msg.startsWith("SYNC_STALE")) {
+            const fresh = await env.DB.prepare("SELECT updated_at FROM content_objects WHERE id = ?").bind(objectId).first<any>();
+            return json({ error: "This pack changed since you opened it — reload and retry instead of overwriting it.", currentUpdatedAt: fresh?.updated_at ?? null }, 409, origin, log);
+          }
+          throw e;
+        }
+      }
       if (request.method === "POST" && action === "submit") {
         if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
         if (!isAdmin(session) && obj.created_by !== session.user.id) return json({ error: "Forbidden" }, 403, origin, log);
@@ -8035,19 +8095,21 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
         const draft = await r2Get(env, r2Draft(obj.r2_key_base));
         if (!draft) return json({ error: "Draft is empty" }, 400, origin, log);
-        await r2Put(env, r2Published(obj.r2_key_base), draft);
-        let targetPath: string | null = null; let doHybrid = true; let allowMove = false;
-        try { const b: any = await request.clone().json(); if (typeof b.targetPath === "string") targetPath = b.targetPath.trim().replace(/^\/+|\/+$/g, ""); if (targetPath && (targetPath.includes("..") || targetPath.includes("\\"))) return json({ error: "Invalid targetPath" }, 400, origin, log); if (b.hybrid === false) doHybrid = false; if (b.allowMove === true) allowMove = true; } catch {}
+        let targetPath: string | null = null; let doHybrid = true; let allowMove = false; let force = false;
+        try { const b: any = await request.clone().json(); if (typeof b.targetPath === "string") targetPath = b.targetPath.trim().replace(/^\/+|\/+$/g, ""); if (targetPath && (targetPath.includes("..") || targetPath.includes("\\"))) return json({ error: "Invalid targetPath" }, 400, origin, log); if (b.hybrid === false) doHybrid = false; if (b.allowMove === true) allowMove = true; if (b.force === true) force = true; } catch {}
         if (targetPath) { try { await env.DB.prepare("UPDATE content_objects SET target_path = ? WHERE id = ?").bind(targetPath, objectId).run(); (obj as any).target_path = targetPath; } catch {} }
         let pub = { hybridKeys: [] as string[], moved: false, previousKey: obj.published_r2_key ?? null, publishedKey: obj.published_r2_key ?? "" };
         if (doHybrid) {
           try {
-            pub = await hybridPublish(env, obj, draft, targetPath, { allowMove });
+            pub = await hybridPublish(env, obj, draft, targetPath, { allowMove, force });
           } catch (e: any) {
             const msg = String(e?.message ?? "Publish failed");
             if (msg.startsWith("Refusing to ")) return json({ error: msg }, 409, origin, log);
             throw e;
           }
+          // Mirror the draft into the published slot only now that the
+          // student file landed — see publishContentObject.
+          await r2Put(env, r2Published(obj.r2_key_base), draft);
         }
         const hybridKeys = pub.hybridKeys;
         if (!doHybrid) {
@@ -8066,19 +8128,21 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
         const pending = await r2Get(env, r2Pending(obj.r2_key_base));
         if (!pending) return json({ error: "No pending snapshot found" }, 400, origin, log);
-        await r2Put(env, r2Published(obj.r2_key_base), pending);
-        let targetPath: string | null = null; let allowMove = false;
-        try { const b: any = await request.clone().json(); if (typeof b.targetPath === "string") targetPath = b.targetPath.trim().replace(/^\/+|\/+$/g, ""); if (targetPath && (targetPath.includes("..") || targetPath.includes("\\"))) return json({ error: "Invalid targetPath" }, 400, origin, log); if (b.allowMove === true) allowMove = true; } catch {}
+        let targetPath: string | null = null; let allowMove = false; let force = false;
+        try { const b: any = await request.clone().json(); if (typeof b.targetPath === "string") targetPath = b.targetPath.trim().replace(/^\/+|\/+$/g, ""); if (targetPath && (targetPath.includes("..") || targetPath.includes("\\"))) return json({ error: "Invalid targetPath" }, 400, origin, log); if (b.allowMove === true) allowMove = true; if (b.force === true) force = true; } catch {}
         if (targetPath) { try { await env.DB.prepare("UPDATE content_objects SET target_path = ? WHERE id = ?").bind(targetPath, objectId).run(); (obj as any).target_path = targetPath; } catch {} }
         let hybridKeys: string[] = []; let moved = false; let previousKey: string | null = obj.published_r2_key ?? null; let publishedKey = obj.published_r2_key ?? "";
         try {
-          const pub = await hybridPublish(env, obj, pending, targetPath, { allowMove });
+          const pub = await hybridPublish(env, obj, pending, targetPath, { allowMove, force });
           hybridKeys = pub.hybridKeys; moved = pub.moved; previousKey = pub.previousKey; publishedKey = pub.publishedKey;
         } catch (e: any) {
           const msg = String(e?.message ?? "Approve failed");
           if (msg.startsWith("Refusing to ")) return json({ error: msg }, 409, origin, log);
           throw e;
         }
+        // Mirror into the published slot only now that the student file
+        // landed — see publishContentObject.
+        await r2Put(env, r2Published(obj.r2_key_base), pending);
         await env.DB.prepare("UPDATE content_objects SET status = 'published', reviewed_by = ?, reviewed_at = ?, rejection_reason = NULL, updated_at = ? WHERE id = ?").bind(session.user.id, now(), now(), objectId).run();
         const assetsTruncated = lastAssetCopyTruncated.get(objectId) === true;
         await auditLog(env, session.user.id, "approve", objectId, { title: obj.title, hybridKeys, moved, previousKey, assetsTruncated }, log);
@@ -8104,7 +8168,14 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         if (staleKey && env.CONTENT) {
           try { await env.CONTENT.delete(staleKey); } catch (e) { console.error("unpublish r2 cleanup failed:", e); }
         }
-        await env.DB.prepare("UPDATE content_objects SET status = 'draft', published_r2_key = NULL, updated_at = ? WHERE id = ?").bind(now(), objectId).run();
+        // published_body_sha1 may not exist on a not-yet-migrated DB — fall
+        // back to the pre-migration column set rather than failing the
+        // unpublish itself.
+        try {
+          await env.DB.prepare("UPDATE content_objects SET status = 'draft', published_r2_key = NULL, published_body_sha1 = NULL, updated_at = ? WHERE id = ?").bind(now(), objectId).run();
+        } catch {
+          await env.DB.prepare("UPDATE content_objects SET status = 'draft', published_r2_key = NULL, updated_at = ? WHERE id = ?").bind(now(), objectId).run();
+        }
         if (staleKey && staleKey.startsWith("content-files/")) {
           const rel = staleKey.slice("content-files/".length);
           const cat = rel.split("/")[0];

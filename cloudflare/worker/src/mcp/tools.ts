@@ -13,6 +13,7 @@ import { parseMcqText, parseWrittenText } from "./pdf-structure";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT } from "../backfill-adopt";
 import { clampInt, r2KeyTooLong, bytesToDataUri, MAX_DRAFT_BODY_BYTES, ROUNDTRIP_MAX_ASSETS, ROUNDTRIP_ASSET_FILE_BYTES, assertImportAssetShape } from "../r2-keys";
 import { escapeLike, ledgerFrom, listingPageCap, copyPageSize, opReserve, isBackfillCategory, BACKFILL_CATEGORIES, parseBackfillScope, parseCopyPrefix, type OpLedger } from "../backfill-scope";
+import { sha1Hex, syncDraftFromLive } from "../publish-guard";
 
 export interface McpLog {
   info(msg: string, extra?: Record<string, unknown>): void;
@@ -48,7 +49,7 @@ export interface McpCtx {
   pendingKey(base: string): string;
   publishedKey(base: string): string;
   validateContent(contentType: string, parsed: unknown): string[];
-  publishObject?(objectId: string, targetPath?: string | null, opts?: { allowMove?: boolean }): Promise<{ ok: boolean; hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string }>;
+  publishObject?(objectId: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean }): Promise<{ ok: boolean; hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string }>;
   unpublishObject?(objectId: string): Promise<{ ok: boolean }>;
   deleteObject?(objectId: string): Promise<{ ok: boolean }>;
   updateManifestIncremental?(category: string, touchedPaths?: string[]): Promise<any>;
@@ -247,17 +248,16 @@ const draftTitle = (body: string): string | null => {
   }
 };
 
-/** SHA-1 hex digest — used only as a change-detection fingerprint, never for security. */
-async function sha1Hex(text: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-1", new TextEncoder().encode(text));
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
+// (SHA-1 change-detection fingerprints live in ../publish-guard, shared with
+// the HTTP publish path.)
 
 // ─── Shared mutation cores ───────────────────────────────────────────────────
 // Single-item tools and their bulk siblings both run through these, so the
 // ownership checks, size caps, and audit entries can't drift apart. Bulk
 // wrappers catch per-item ToolErrors and report them inline — one bad item
 // never aborts the rest of the batch.
+// (SHA-1 change-detection fingerprints live in ../publish-guard, shared with
+// the HTTP publish path.)
 
 function checkDraftBody(body: unknown): string {
   if (typeof body !== "string" || !body || body.length > MAX_DRAFT_BODY_BYTES) {
@@ -314,12 +314,12 @@ async function submitPackForReview(ctx: McpCtx, id: unknown) {
   return { ok: true as const, id: obj.id, status: "pending", note: "Awaiting approval." };
 }
 
-async function approvePack(ctx: McpCtx, id: unknown, targetPathInput: unknown, allowMoveInput?: unknown) {
+async function approvePack(ctx: McpCtx, id: unknown, targetPathInput: unknown, allowMoveInput?: unknown, forceInput?: unknown) {
   const obj = await loadOwnedObject(ctx, id, true);
   if (obj.status !== "pending") throw new ToolError(`Object status is '${obj.status}', expected 'pending'`);
   if (!ctx.publishObject) throw new ToolError("Host publishObject not wired");
   const targetPath = sanitizeTargetPath(targetPathInput) ?? obj.target_path ?? null;
-  const res = await ctx.publishObject(obj.id, targetPath, { allowMove: allowMoveInput === true });
+  const res = await ctx.publishObject(obj.id, targetPath, { allowMove: allowMoveInput === true, force: forceInput === true });
   await ctx.audit("mcp_approve_content", obj.id, { title: obj.title, hybridKeys: res.hybridKeys, moved: res.moved, previousKey: res.previousKey, via: "mcp" });
   return { ok: true as const, id: obj.id, status: "published", hybridKeys: res.hybridKeys, moved: res.moved, previousKey: res.previousKey, publishedKey: res.publishedKey };
 }
@@ -1523,13 +1523,14 @@ export const TOOLS: ToolDef[] = [
 
   {
     name: "publish_content",
-    description: "Directly publish a draft or pending content object to student files and trigger smart manifest sync. Refuses to silently relocate the pack: if the destination differs from the current student-facing key, re-call with allowMove. (Admin only).",
+    description: "Directly publish a draft or pending content object to student files and trigger smart manifest sync. Refuses to silently relocate the pack: if the destination differs from the current student-facing key, re-call with allowMove. Refuses with a divergence error when the live file changed since the last publish (direct hotfix) — sync the draft from the live file first, or re-call with force. (Admin only).",
     inputSchema: {
       type: "object",
       properties: {
         id: str("Content object id"),
         targetPath: str('Optional destination path inside category (e.g. "cardiology/acute-coronary")'),
         allowMove: { type: "boolean", description: "Consent to relocate the student-facing file when the destination differs from the current key" },
+        force: { type: "boolean", description: "Publish even though the live file changed since the last publish, discarding the live-only content. Prefer syncing the draft from the live file instead." },
       },
       required: ["id"],
     },
@@ -1538,22 +1539,22 @@ export const TOOLS: ToolDef[] = [
       if (!ctx.publishObject) throw new ToolError("Host publishObject not wired");
       const obj = await loadOwnedObject(ctx, args?.id, true);
       const targetPath = sanitizeTargetPath(args?.targetPath) ?? obj.target_path ?? null;
-      const res = await ctx.publishObject(obj.id, targetPath, { allowMove: args?.allowMove === true });
-      await ctx.audit("mcp_publish_content", obj.id, { title: obj.title, hybridKeys: res.hybridKeys, moved: res.moved, previousKey: res.previousKey, via: "mcp" });
+      const res = await ctx.publishObject(obj.id, targetPath, { allowMove: args?.allowMove === true, force: args?.force === true });
+      await ctx.audit("mcp_publish_content", obj.id, { title: obj.title, hybridKeys: res.hybridKeys, moved: res.moved, previousKey: res.previousKey, forced: args?.force === true, via: "mcp" });
       return { ok: true, status: "published", hybridKeys: res.hybridKeys, moved: res.moved, previousKey: res.previousKey, publishedKey: res.publishedKey };
     },
   },
   {
     name: "approve_content",
-    description: "Approve a pending content object from review queue and publish to student files with smart manifest sync. Refuses to silently relocate the pack — see publish_content. (Admin only).",
+    description: "Approve a pending content object from review queue and publish to student files with smart manifest sync. Refuses to silently relocate the pack — see publish_content. Refuses on live-file divergence like publish_content — see its force flag. (Admin only).",
     inputSchema: {
       type: "object",
-      properties: { id: str("Content object id"), targetPath: str("Optional target path override"), allowMove: { type: "boolean", description: "Consent to relocate the student-facing file when the destination differs from the current key" } },
+      properties: { id: str("Content object id"), targetPath: str("Optional target path override"), allowMove: { type: "boolean", description: "Consent to relocate the student-facing file when the destination differs from the current key" }, force: { type: "boolean", description: "Publish even though the live file changed since the last publish. Prefer syncing first — see publish_content." } },
       required: ["id"],
     },
     async run(ctx, args) {
       requireAdmin(ctx, "approve_content");
-      return approvePack(ctx, args?.id, args?.targetPath, args?.allowMove);
+      return approvePack(ctx, args?.id, args?.targetPath, args?.allowMove, args?.force);
     },
   },
   {
@@ -1861,6 +1862,42 @@ export const TOOLS: ToolDef[] = [
       }
       await ctx.audit("mcp_update_published_file", null, { key, size: args.body.length, ownerId, objectSynced, via: "mcp" });
       return { ok: true, key, size: args.body.length, objectSynced, ownerId, ...(ownerWarning ? { warning: ownerWarning } : {}) };
+    },
+  },
+  {
+    name: "sync_draft_from_published",
+    description:
+      "Heal a draft that fell behind its own live student file: copies the published file's bytes into the draft slot so the next edit and publish start from what students actually see. Use it after a publish refused on live-file divergence, or whenever get_object_diff shows the draft missing live-only items. Copies live → draft only, so it can rescue content but never delete it; still, any unsaved draft edits are discarded by design. Publishing stays explicit — sync, review, then publish.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: str("Content object id"),
+        expectedUpdatedAt: { type: "number", description: "updated_at from your get_content_object read — the sync lands only if the pack is unchanged since" },
+      },
+      required: ["id"],
+    },
+    async run(ctx, args) {
+      const obj = await loadOwnedObject(ctx, args?.id);
+      try {
+        const res = await syncDraftFromLive(
+          {
+            r2Get: (key) => ctx.r2Get(key),
+            r2Put: (key, text) => ctx.r2Put(key, text),
+            db: ctx.env.DB,
+            draftKey: (base) => ctx.draftKey(base),
+          },
+          obj,
+          args?.expectedUpdatedAt,
+        );
+        await ctx.audit("mcp_sync_draft_from_live", obj.id, { title: obj.title, bytes: res.bytes, via: "mcp" });
+        return { ok: true as const, id: obj.id, updatedAt: res.updatedAt, bytes: res.bytes };
+      } catch (e: any) {
+        const msg = String(e?.message ?? "Sync failed");
+        if (msg.startsWith("SYNC_NO_KEY")) throw new ToolError("This pack was never published, so there is no live file to load — edit the draft instead");
+        if (msg.startsWith("SYNC_NO_LIVE")) throw new ToolError("The live student file is missing — it may have been deleted outside the app");
+        if (msg.startsWith("SYNC_STALE")) throw new ToolError(`${msg.slice("SYNC_STALE: ".length)} Re-read it with get_content_object and retry.`);
+        throw e;
+      }
     },
   },
   {
