@@ -33,6 +33,7 @@ import {
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { choiceLetter } from "@/lib/osler/i18n";
 import { cn } from "@/lib/utils";
 import { AdminAssetImage } from "@/components/osler/admin/use-asset-url";
 import { Button } from "@/components/ui/button";
@@ -187,10 +188,9 @@ function MetaPill({ label }: { label: string }) {
 
 // ── Per-type previews ───────────────────────────────────────────────────────
 
-function QuizPreview({ data, r2Key }: { data: any; r2Key?: string }) {
+function QuizPreview({ data, r2Key, lang }: { data: any; r2Key?: string; lang?: string }) {
   const { t } = useI18n();
   const qs = Array.isArray(data?.questions) ? data.questions : [];
-  const letters = ["A", "B", "C", "D", "E", "F", "G", "H"];
   const reveal = useReveal(qs.length);
   return (
     <div className="space-y-1.5">
@@ -217,7 +217,7 @@ function QuizPreview({ data, r2Key }: { data: any; r2Key?: string }) {
                     <CheckCircle2 className="mt-px size-2.5 shrink-0" />
                   ) : (
                     <span className="mt-px w-2.5 shrink-0 text-center text-[11px] text-muted-foreground">
-                      {letters[oi] ?? oi + 1}
+                      {choiceLetter(oi, lang)}
                     </span>
                   )}
                   <span className="min-w-0"><MarkdownBody compact md={opt} r2Key={r2Key} /></span>
@@ -242,7 +242,7 @@ function QuizPreview({ data, r2Key }: { data: any; r2Key?: string }) {
   );
 }
 
-function BankPreview({ data, r2Key }: { data: any; r2Key?: string }) {
+function BankPreview({ data, r2Key, lang }: { data: any; r2Key?: string; lang?: string }) {
   const { t } = useI18n();
   const passages = Array.isArray(data?.passages) ? data.passages : [];
   const reveal = useReveal(passages.length);
@@ -250,16 +250,15 @@ function BankPreview({ data, r2Key }: { data: any; r2Key?: string }) {
     <div className="space-y-1.5">
       <PreviewHeader icon={BookOpenText} title={t("admin.studio.preview.passages", { n: passages.length })} />
       {passages.slice(0, reveal.shown).map((p: any, i: number) => (
-        <BankPassage key={p?.id ?? i} passage={p} index={i} r2Key={r2Key} />
+        <BankPassage key={p?.id ?? i} passage={p} index={i} r2Key={r2Key} lang={lang} />
       ))}
       <ShowAllToggle total={passages.length} shown={reveal.shown} expanded={reveal.expanded} onToggle={reveal.toggle} />
     </div>
   );
 }
 
-function BankPassage({ passage, index, r2Key }: { passage: any; index: number; r2Key?: string }) {
+function BankPassage({ passage, index, r2Key, lang }: { passage: any; index: number; r2Key?: string; lang?: string }) {
   const { t } = useI18n();
-  const letters = ["A", "B", "C", "D", "E", "F", "G", "H"];
   const pQs = Array.isArray(passage?.questions) ? passage.questions : [];
   const pReveal = useReveal(pQs.length);
   return (
@@ -296,7 +295,7 @@ function BankPassage({ passage, index, r2Key }: { passage: any; index: number; r
                         <CheckCircle2 className="mt-px size-2.5 shrink-0" />
                       ) : (
                         <span className="mt-px w-2.5 shrink-0 text-center text-[11px] text-muted-foreground">
-                          {letters[oi] ?? oi + 1}
+                          {choiceLetter(oi, lang)}
                         </span>
                       )}
                       <span className="min-w-0"><MarkdownBody compact md={opt} r2Key={r2Key} /></span>
@@ -499,9 +498,9 @@ export function RenderedContentPreview({
   const body = (() => {
     switch (contentType) {
       case "quiz":
-        return <QuizPreview data={data} r2Key={node.r2Key} />;
+        return <QuizPreview data={data} r2Key={node.r2Key} lang={lang} />;
       case "bank":
-        return <BankPreview data={data} r2Key={node.r2Key} />;
+        return <BankPreview data={data} r2Key={node.r2Key} lang={lang} />;
       case "written":
         return <WrittenPreview data={data} />;
       case "mixed": {
@@ -510,7 +509,7 @@ export function RenderedContentPreview({
         const hasPrompts = Array.isArray(data?.prompts) && data.prompts.length > 0;
         return (
           <>
-            {hasPassages ? <BankPreview data={data} r2Key={node.r2Key} /> : hasQuestions ? <QuizPreview data={data} r2Key={node.r2Key} /> : null}
+            {hasPassages ? <BankPreview data={data} r2Key={node.r2Key} lang={lang} /> : hasQuestions ? <QuizPreview data={data} r2Key={node.r2Key} lang={lang} /> : null}
             {hasPrompts ? <WrittenPreview data={data} /> : null}
           </>
         );

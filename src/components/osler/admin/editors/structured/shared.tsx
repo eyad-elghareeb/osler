@@ -4,6 +4,7 @@ import * as React from "react";
 import dynamic from "next/dynamic";
 import { ChevronUp, ChevronDown, ChevronRight, ChevronsDown, ChevronsUp, Plus, Trash2, ImagePlus, Image as ImageIcon, GripVertical, Upload, Eye, Loader2, Copy, CopyPlus, ClipboardPaste, MoreHorizontal, X, Tags } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { choiceLetter } from "@/lib/osler/i18n";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -343,7 +344,7 @@ export const OptionsPreview = React.memo(function OptionsPreview({ item }: { ite
             )}
           >
             <span className="shrink-0 font-mono opacity-60">
-              {String.fromCharCode(65 + i)}.
+              {choiceLetter(i)}.
             </span>
             <span className="truncate">{text}</span>
           </li>

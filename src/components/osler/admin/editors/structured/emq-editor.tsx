@@ -3,6 +3,7 @@
 import * as React from "react";
 import { CheckCircle2, ChevronDown, ChevronUp, ImagePlus, Plus, Trash2 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { choiceLetter } from "@/lib/osler/i18n";
 import { cn } from "@/lib/utils";
 import { AnimatedDisclosure } from "@/components/osler/ui-primitives";
 import { Button } from "@/components/ui/button";
@@ -18,11 +19,11 @@ import { freshId } from "@/components/osler/admin/editors/item-clipboard";
  * sub-questions) but stay linked via the set id, so the editor keeps the
  * shared list and the stems in one card instead of repeating the options
  * per stem.
+ *
+ * Option labels use the shared content-language sequence with its Latin
+ * default: the pack's language is not carried on the editor body, and these
+ * labels are authoring aids rather than student-facing output.
  */
-
-function choiceLetter(i: number): string {
-  return String.fromCharCode(65 + i);
-}
 
 export function EmqsEditor({ value, onChange, readOnly, r2KeyBase, rawR2Key, focusId }: StructuredEditorProps) {
   const { t } = useI18n();

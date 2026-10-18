@@ -79,12 +79,11 @@ import { WRITTEN_PASSING_PERCENT } from "@/lib/osler/grading";
 
 
 
-export const LETTERS = ["A", "B", "C", "D", "E", "F", "G", "H"];
-export const ARABIC_LETTERS = ["أ", "ب", "ج", "د", "ه", "و", "ز", "ح", "ط", "ي"];
-// Choice indicators localised to the content language — Arabic content uses
-// the Abjad-style sequence أ,ب,ت,… instead of Latin A,B,C,…
-export const choiceLetter = (idx: number, lang?: string): string =>
-  (lang && lang.startsWith("ar") ? ARABIC_LETTERS : LETTERS)[idx] ?? "?";
+// Choice indicators are content-language driven (English packs use A–Z, Arabic
+// packs the Abjad sequence أ,ب,ج…); the sequences live in the i18n language
+// table. Re-exported here because every session renderer imports it from this
+// module.
+export { choiceLetter } from "@/lib/osler/i18n";
 export const HIGHLIGHT_COLORS = HIGHLIGHT_COLOR_KEYS;
 
 /** How many saved sessions the Tracker tab shows before collapsing into the

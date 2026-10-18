@@ -40,7 +40,7 @@ import { resolveImageForPreview } from "@/components/osler/admin/editors/image-u
 import type { CardAssetBase } from "@/lib/osler/flashcard-render";
 import { renderRichText } from "@/lib/osler/richtext";
 import type { Flashcard } from "@/lib/osler/types";
-import type { StringKey } from "@/lib/osler/i18n";
+import { choiceLetter, type StringKey } from "@/lib/osler/i18n";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
@@ -60,7 +60,6 @@ const STATUS_BADGE_CLASS: Record<AdminSupportTicket["status"], string> = {
   in_progress: "bg-info-soft text-info border-info/30",
   resolved: "bg-success-soft text-success border-success/30",
 };
-const CHOICE_KEYS = ["A", "B", "C", "D", "E", "F", "G", "H"];
 const ROLE_I18N: Record<string, StringKey> = {
   student: "admin.users.roles.student",
   content_admin: "admin.users.roles.content_admin",
@@ -204,7 +203,7 @@ function ReportedQuestion({ question, assetBase }: {
                     !isCorrect && !isSelected && "text-muted-foreground",
                   )}
                 >
-                  <span className="font-mono text-xs mt-0.5 shrink-0">{CHOICE_KEYS[i] ?? i}.</span>
+                  <span className="font-mono text-xs mt-0.5 shrink-0">{choiceLetter(i)}.</span>
                   <span
                     className="osler-prose min-w-0 flex-1 break-words"
                     dangerouslySetInnerHTML={{ __html: rich(choice) }}

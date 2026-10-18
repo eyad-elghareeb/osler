@@ -28,7 +28,20 @@ export interface LangMeta {
   dir: "ltr" | "rtl";
   /** BCP-47 tag for <html lang=...> */
   bcp47: string;
+  /**
+   * Choice-indicator labels for CONTENT in this language, in option order
+   * (option 0 → `optionLetters[0]`). Latin A–Z for English; for Arabic the
+   * 28-letter Abjad order, whose first ten entries are the sequence Arabic
+   * content already used. An EMQ set can carry more options than any alphabet
+   * has letters — `choiceLetter` falls back to the option's number past the end.
+   */
+  optionLetters: readonly string[];
 }
+
+/** Latin option labels, A→Z (the full English alphabet). */
+const LATIN_OPTION_LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("");
+/** Arabic Abjad order (أ ب ج د …) — all 28 letters, so Arabic options never run out. */
+const ARABIC_OPTION_LETTERS = [..."أبجدهوزحطيكلمنسعفصقرشتثخذضظغ"];
 
 export const LANGUAGES = {
   en: {
@@ -37,6 +50,7 @@ export const LANGUAGES = {
     nativeName: "English",
     dir: "ltr",
     bcp47: "en",
+    optionLetters: LATIN_OPTION_LETTERS,
   },
   ar: {
     code: "ar",
@@ -44,6 +58,7 @@ export const LANGUAGES = {
     nativeName: "العربية",
     dir: "rtl",
     bcp47: "ar",
+    optionLetters: ARABIC_OPTION_LETTERS,
   },
 } as const satisfies Record<string, LangMeta>;
 

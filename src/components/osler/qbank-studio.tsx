@@ -1518,6 +1518,7 @@ export function QBankStudio({
                   correct: session.questions[session.current].correct,
                   engine: session.engine,
                   submitted: session.revealed[session.current] || false,
+                  lang: session.packLang,
                 }
               : undefined
           }

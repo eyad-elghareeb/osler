@@ -149,6 +149,26 @@ export function dirForContent(lang?: string | null): "rtl" | "ltr" | "auto" {
 }
 
 /**
+ * Choice-indicator sequence for CONTENT in `lang` — the labels a quiz renders
+ * beside each option (option 0 → index 0). Content-language driven, exactly
+ * like `dirForContent`: an Arabic pack shows the Abjad sequence even in an
+ * English UI. Unknown or undeclared content falls back to the default language.
+ */
+function choiceLettersFor(lang?: string | null): readonly string[] {
+  const code = UI_LANGS.find((c) => lang?.startsWith(c));
+  return LANGUAGES[code ?? DEFAULT_UI_LANG].optionLetters;
+}
+
+/**
+ * The label for option `idx` of content in `lang`. Past the end of the
+ * language's sequence the option's 1-based number is shown, so an EMQ set with
+ * more options than the alphabet has letters still labels every choice.
+ */
+export function choiceLetter(idx: number, lang?: string | null): string {
+  return choiceLettersFor(lang)[idx] ?? String(idx + 1);
+}
+
+/**
  * Inline script that runs before React hydration to set <html lang> and <html dir>
  * from localStorage. Prevents a flash of LTR when the user previously picked Arabic.
  *

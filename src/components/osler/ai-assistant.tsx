@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { choiceLetter } from "@/lib/osler/i18n";
 import { usePlatform } from "@/hooks/use-platform";
 import { useI18n } from "@/components/osler/i18n-provider";
 import {
@@ -80,6 +81,8 @@ interface AiAssistantProps {
     correct?: number;
     engine: string;
     submitted: boolean;
+    /** Declared language of the pack — so option letters match the session. */
+    lang?: string;
   };
 }
 
@@ -105,15 +108,14 @@ function buildSystemPrompt(): string {
 }
 
 function buildUserPrompt(context: NonNullable<AiAssistantProps["questionContext"]>, userQuery: string): string {
-  const keys = ["A", "B", "C", "D", "E", "F", "G", "H"];
   let ctx = "## Current Question\n" + (context.stem || "");
   if (context.choices?.length) {
     context.choices.forEach((opt, i) => {
-      ctx += "\n" + (keys[i] || i) + ". " + opt;
+      ctx += "\n" + choiceLetter(i, context.lang) + ". " + opt;
     });
     const correctIdx = context.correct ?? -1;
     if (context.submitted && correctIdx >= 0 && context.choices[correctIdx]) {
-      ctx += "\n\nCorrect answer: " + (keys[correctIdx] || correctIdx) + ". " + context.choices[correctIdx];
+      ctx += "\n\nCorrect answer: " + choiceLetter(correctIdx, context.lang) + ". " + context.choices[correctIdx];
     }
   }
   ctx += "\n\n## My Question\n" + userQuery;
@@ -534,7 +536,7 @@ export function AiAssistant({
                 <div className="px-4 py-2 bg-muted/20 text-xs space-y-1 max-h-28 overflow-y-auto">
                   <p className="font-medium text-foreground">{questionContext.stem?.slice(0, 200)}</p>
                   {questionContext.choices?.map((opt, i) => {
-                    const letter = String.fromCharCode(65 + i);
+                    const letter = choiceLetter(i, questionContext.lang);
                     const isCorrect = questionContext.submitted && questionContext.correct != null && i === questionContext.correct;
                     return (
                       <p key={i} className={`pl-2 ${isCorrect ? "text-primary-bright font-medium" : "text-muted-foreground"}`}>
