@@ -349,9 +349,10 @@ export function QuizView({
         correct: q.correct,
         explanation: q.explanation || undefined,
         selected,
+        lang: session.packLang,
       },
     };
-  }, [q, session.itemId, session.itemTitle, selected]);
+  }, [q, session.itemId, session.itemTitle, session.packLang, selected]);
 
   // Map settings → CSS
   const fontFamilyCss = React.useMemo(() => {
@@ -1403,8 +1404,11 @@ export function QuizView({
         case "qbank.answer1": case "qbank.answer2": case "qbank.answer3":
         case "qbank.answer4": case "qbank.answer5": {
           if (isMCQ && !submitted) {
+            // The digit is read off the binding, so a custom binding ending in
+            // "0" would compute -1 — and -1 is always < length. Guard both
+            // ends: an index outside the choice list is never a selection.
             const idx = parseInt(actionId.slice(-1), 10) - 1;
-            if (idx < q.choices.length) { e.preventDefault(); selectWithHaptic(idx); }
+            if (idx >= 0 && idx < q.choices.length) { e.preventDefault(); selectWithHaptic(idx); }
           }
           break;
         }

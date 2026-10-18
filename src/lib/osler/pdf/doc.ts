@@ -11,7 +11,7 @@ import { bidiReorder, fallbackArabicPres, hasArabic, shapeArabicLetters } from "
 import type { StringKey } from "@/lib/osler/i18n";
 import { C, DOC_THEMES, R, edge, type PdfDocTheme, type RGB, type SectionKey, type ThemePalette } from "./tokens";
 import { computeLayout, lh, sp, type Layout, type PdfPageConfig, type StyleMode } from "./layout";
-import { LETTERS, clamp, makeT, normalizeText, ordinalSuffix, stripMd, tracked, tlabel, trunc, truncWords } from "./text";
+import { choiceLetter, clamp, makeT, normalizeText, ordinalSuffix, stripMd, tracked, tlabel, trunc, truncWords } from "./text";
 import { F, hs, resolveFonts } from "./fonts";
 import { drawCheck, drawCross, drawInfo, drawPulseMark, drawWarning } from "./icons";
 import type {
@@ -1399,7 +1399,7 @@ export class PdfDoc {
         // the drawing column before every choice.
         cw = opts.twoCol ? this.L.cw : this.L.fw;
         x = this.colX;
-        const letter = LETTERS[i] ?? String(i + 1);
+        const letter = choiceLetter(i, this.lang);
         const isCorrect = i === q.correct;
         // Tutor-style marking: correct choice always emerald; in session
         // reports a wrong pick is additionally crossed out in crimson.
@@ -1421,7 +1421,10 @@ export class PdfDoc {
         const chipX = isChoiceArabic ? x + cw - chipH : x;
         d.setFillColor(...chipFill);
         d.roundedRect(chipX, chipCy - chipH / 2, chipH, chipH, 1.4, 1.4, "F");
-        d.setFont(F.H, hs("bold"));
+        // The letter may be Arabic (an Arabic document labels its options in
+        // the abjad order) — Helvetica has no Arabic glyphs and would draw it
+        // blank, exactly as the verdict bar did before.
+        d.setFont(hasArabic(letter) ? F.Ar : F.H, hs("bold"));
         d.setFontSize(8.4 * ts2);
         d.setTextColor(...(highlight ? markColor : C.PRIMARY));
         d.text(letter, chipX + chipH / 2, chipCy + 8.4 * ts2 * 0.3528 * 0.34, { align: "center" });
@@ -1460,7 +1463,7 @@ export class PdfDoc {
       if (badge) {
         this.y += sp(0.5, density);
         cw = opts.twoCol ? this.L.cw : this.L.fw; x = this.colX;
-        this.y = this.correctBadge(LETTERS[q.correct], q.choices[q.correct], this.y, cw, x);
+        this.y = this.correctBadge(choiceLetter(q.correct, this.lang), q.choices[q.correct], this.y, cw, x);
       }
       if (showExpl && q.explanation) {
         this.y += sp(0.5, density);
@@ -1612,7 +1615,7 @@ export class PdfDoc {
     if (q.correct >= 0 && q.correct < q.choices.length) {
       cw = this.twoColEnabled ? this.L.cw : this.L.fw;
       x = this.colX;
-      this.y = this.correctBadge(LETTERS[q.correct], q.choices[q.correct], this.y, cw, x);
+      this.y = this.correctBadge(choiceLetter(q.correct, this.lang), q.choices[q.correct], this.y, cw, x);
     }
 
     if (q.explanation && showExpl) {

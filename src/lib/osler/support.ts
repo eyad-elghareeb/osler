@@ -42,6 +42,10 @@ export interface TicketQuestionContext {
   explanation?: string;
   /** Index of the reporter's chosen choice at report time. */
   selected?: number;
+  /** Declared language of the reported pack ("en" | "ar"). The admin preview
+   *  labels the choices the way the reporter saw them — Latin letters vs the
+   *  abjad order. Absent on tickets filed before this was recorded. */
+  lang?: string;
 }
 
 /** The card a flashcard report was filed from. Field-for-field what the student

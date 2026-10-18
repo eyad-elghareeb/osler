@@ -282,7 +282,7 @@ const EmqOptionsEditor = React.memo(function EmqOptionsEditor({
   onChange: (next: string[], remap: (oldIdx: number) => number) => void;
   readOnly?: boolean;
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const identity = (c: number) => c;
 
   function addOption() {
@@ -312,14 +312,14 @@ const EmqOptionsEditor = React.memo(function EmqOptionsEditor({
         {options.map((o, i) => (
           <div key={i} className="flex items-center gap-2">
             <span className="size-7 rounded-md border border-border bg-muted/40 flex items-center justify-center shrink-0 text-xs font-bold text-muted-foreground">
-              {choiceLetter(i)}
+              {choiceLetter(i, lang)}
             </span>
             <Input
               value={o}
               onChange={(e) => patchOption(i, e.target.value)}
               readOnly={readOnly}
               className="flex-1"
-              placeholder={`${t("admin.structured.emqOptionPlaceholder")} ${choiceLetter(i)}`}
+              placeholder={`${t("admin.structured.emqOptionPlaceholder")} ${choiceLetter(i, lang)}`}
             />
             {!readOnly && (
               <>
@@ -476,7 +476,7 @@ export const StemRow = React.memo(function StemRow({
   rawR2Key?: string;
   options: string[];
 }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const handleMove = React.useCallback((d: number) => onMove(i, d), [onMove, i]);
   const handleRemove = React.useCallback(() => onRemove(i), [onRemove, i]);
   const title = React.useMemo(
@@ -539,7 +539,7 @@ export const StemRow = React.memo(function StemRow({
                       ? "border-success bg-success-soft"
                       : "border-border bg-card hover:border-success/50",
                   )}
-                  aria-label={`${choiceLetter(oi)}${o ? `: ${o}` : ""}`}
+                  aria-label={`${choiceLetter(oi, lang)}${o ? `: ${o}` : ""}`}
                 >
                   <span
                     className={cn(
@@ -549,10 +549,10 @@ export const StemRow = React.memo(function StemRow({
                         : "border-border text-muted-foreground",
                     )}
                   >
-                    {st.correct === oi ? <CheckCircle2 className="size-3.5" /> : choiceLetter(oi)}
+                    {st.correct === oi ? <CheckCircle2 className="size-3.5" /> : choiceLetter(oi, lang)}
                   </span>
                   <span className={cn("truncate", o ? "text-foreground" : "text-muted-foreground italic")}>
-                    {o || t("admin.structured.emqEmptyOption", { letter: choiceLetter(oi) })}
+                    {o || t("admin.structured.emqEmptyOption", { letter: choiceLetter(oi, lang) })}
                   </span>
                 </button>
               ))}

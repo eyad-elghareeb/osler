@@ -323,6 +323,7 @@ export function useFocusScroll(focusId?: string | null) {
  *  Memoized: the parent re-renders on every keystroke anywhere in the pack,
  *  and untouched rows keep their item identity (patch maps preserve refs). */
 export const OptionsPreview = React.memo(function OptionsPreview({ item }: { item: any }) {
+  const { lang } = useI18n();
   const options: unknown[] = Array.isArray(item?.options)
     ? item.options
     : Array.isArray(item?.choices)
@@ -344,7 +345,7 @@ export const OptionsPreview = React.memo(function OptionsPreview({ item }: { ite
             )}
           >
             <span className="shrink-0 font-mono opacity-60">
-              {choiceLetter(i)}.
+              {choiceLetter(i, lang)}.
             </span>
             <span className="truncate">{text}</span>
           </li>

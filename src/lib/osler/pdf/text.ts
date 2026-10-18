@@ -17,7 +17,14 @@ export function makeT(lang: PdfLang) {
 ;
 
 
-export const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+/**
+ * Option labels are read from the document's language: Latin `A`–`Z` for
+ * English, the abjad sequence for Arabic. Re-exported through this module
+ * because every string destined for the page is bound here. Past the end of a
+ * sequence the label falls back to the option's number, so an EMQ option list
+ * longer than an alphabet still labels every choice.
+ */
+export { choiceLetter } from "@/lib/osler/i18n";
 
 export function stripMd(text: string): string {
   return text

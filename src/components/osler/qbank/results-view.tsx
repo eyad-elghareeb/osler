@@ -738,6 +738,7 @@ export function ResultsView({
         onOpenChange={setPdfDialogOpen}
         defaultTitle={item.title}
         defaultSubtitle={session.mode === "timed" ? t("qbank.session.timedMode") : t("qbank.session.tutorMode")}
+        contentLang={session.packLang}
         variant="results"
         onExport={handleExportPdf}
       />

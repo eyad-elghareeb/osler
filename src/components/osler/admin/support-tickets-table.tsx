@@ -203,7 +203,7 @@ function ReportedQuestion({ question, assetBase }: {
                     !isCorrect && !isSelected && "text-muted-foreground",
                   )}
                 >
-                  <span className="font-mono text-xs mt-0.5 shrink-0">{choiceLetter(i)}.</span>
+                  <span className="font-mono text-xs mt-0.5 shrink-0">{choiceLetter(i, question.lang)}.</span>
                   <span
                     className="osler-prose min-w-0 flex-1 break-words"
                     dangerouslySetInnerHTML={{ __html: rich(choice) }}
