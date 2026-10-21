@@ -6,6 +6,7 @@
 import type { EngineType } from "./types";
 import type { AchievementRecord } from "./achievements";
 import { randomId } from "./random";
+import { sourceCardId } from "./flashcard-card";
 import {
   DEFAULT_SCHEDULER_CONFIG,
   normalizeState,
@@ -2274,7 +2275,7 @@ export const flashcardReview = {
     for (const { uid, reviewIds } of decks) {
       const dueCards = new Set<string>();
       for (const id of reviewIds) {
-        const cardId = id.split("::")[0];
+        const cardId = sourceCardId(id);
         if (dueCards.has(cardId)) continue;
         const r = reviews[flashcardKey(uid, id)];
         if (!r || r.dueDate <= now) dueCards.add(cardId);

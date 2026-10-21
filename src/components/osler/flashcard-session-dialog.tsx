@@ -29,6 +29,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
+import { sourceCardId } from "@/lib/osler/flashcard-card";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import {
   MetricBar,
@@ -159,7 +160,7 @@ export function FlashcardSessionDialog({
   const inGroup = React.useCallback(
     (id: string) => {
       if (group === UNFILED) return true;
-      const cardId = id.split("::")[0];
+      const cardId = sourceCardId(id);
       return buckets.some((b) => b.id === group && b.cardIds.includes(cardId));
     },
     [group, buckets],

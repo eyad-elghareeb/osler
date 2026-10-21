@@ -1,5 +1,6 @@
 import type { RawReviewRecord } from "./state";
 import { normalizeState } from "./state";
+import { sourceCardId, splitCardReviewId } from "../flashcard-card";
 import type { SchedulerConfig } from "./types";
 
 /**
@@ -77,7 +78,7 @@ export function filterByScope(cards: PoolCard[], scope: DeckScope): PoolCard[] {
  *  filter — otherwise the pill says 3 while Start can only ever open 1. */
 export function scopeCardCounts(cards: PoolCard[]): Record<DeckScope, number> {
   const distinct = (scope: DeckScope) =>
-    new Set(filterByScope(cards, scope).map((c) => c.reviewId.split("::")[0])).size;
+    new Set(filterByScope(cards, scope).map((c) => sourceCardId(c.reviewId))).size;
   return {
     due: distinct("due"),
     new: distinct("new"),
@@ -149,7 +150,7 @@ export function collapseToCards(reviewIds: string[], cap: number): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const id of reviewIds) {
-    const cardId = id.split("::")[0];
+    const cardId = sourceCardId(id);
     if (seen.has(cardId)) continue;
     seen.add(cardId);
     out.push(id);
@@ -178,7 +179,7 @@ function shuffle<T>(input: T[]): T[] {
 export function shuffleCardGroups(reviewIds: string[]): string[] {
   const groups = new Map<string, string[]>();
   for (const id of reviewIds) {
-    const cardId = id.split("::")[0];
+    const cardId = sourceCardId(id);
     const group = groups.get(cardId);
     if (group) group.push(id);
     else groups.set(cardId, [id]);
@@ -208,7 +209,7 @@ export function pickOneUnitPerCard(
   const dueAt = (id: string): number => lookup(id)?.dueDate ?? Number.NEGATIVE_INFINITY;
   const best = new Map<string, string>();
   for (const id of reviewIds) {
-    const cardId = id.split("::")[0];
+    const cardId = sourceCardId(id);
     const incumbent = best.get(cardId);
     if (incumbent === undefined || dueAt(id) < dueAt(incumbent)) best.set(cardId, id);
   }
@@ -227,9 +228,9 @@ export function pickOneUnitPerCard(
  * Returns the ids to REMOVE from the pool, so the caller can keep the rest.
  */
 export function siblingReviewIds(reviewId: string, allReviewIds: string[]): string[] {
-  const cardId = reviewId.split("::")[0];
-  if (!reviewId.includes("::")) return [];
-  return allReviewIds.filter((id) => id !== reviewId && id.split("::")[0] === cardId);
+  const { cardId, clozeIdx } = splitCardReviewId(reviewId);
+  if (clozeIdx === null) return [];
+  return allReviewIds.filter((id) => id !== reviewId && sourceCardId(id) === cardId);
 }
 
 /** Re-exported so a caller can normalise a record without importing two modules. */

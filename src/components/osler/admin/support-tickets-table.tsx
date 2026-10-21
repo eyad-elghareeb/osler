@@ -48,6 +48,7 @@ import { adminApi, AdminApiError, errText, type AdminSupportTicket, type TicketS
 import { useAdminSettings } from "@/components/osler/admin/admin-settings-context";
 import { TICKET_CATEGORY_I18N, TICKET_STATUS_I18N } from "@/lib/osler/support";
 import { loadNodeByUid } from "@/lib/osler/content";
+import { sourceCardId } from "@/lib/osler/flashcard-card";
 
 const SOURCE_ICON = {
   qbank: ClipboardList,
@@ -336,7 +337,7 @@ async function resolveReportedTarget(
     }
   }
   if (candidates.length > 1 && ctx.qid) {
-    const needle = ctx.qid.split("::")[0];
+    const needle = source === "flashcard" ? sourceCardId(ctx.qid) : ctx.qid;
     for (const key of candidates) {
       try {
         const r = await adminApi.getR2Content(key);

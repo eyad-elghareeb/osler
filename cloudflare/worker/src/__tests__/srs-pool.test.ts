@@ -11,6 +11,7 @@ import {
   shuffleCardGroups,
   siblingReviewIds,
 } from "../../../../src/lib/osler/srs/pool";
+import { sourceCardId, splitCardReviewId } from "../../../../src/lib/osler/flashcard-card";
 
 /** A review record as `classifyCards` sees it. */
 const rec = (o: Partial<{ reviewCount: number; lapses: number; dueDate: number; lastReviewed: number }>) => ({
@@ -108,6 +109,19 @@ describe("scopeCardCounts", () => {
     // would promise a session Start cannot deliver.
     const cards = classifyCards(["a::c1", "a::c2", "a::c3", "b"], lookup({}), NOW);
     expect(scopeCardCounts(cards)).toEqual({ due: 2, new: 2, leech: 0, all: 2 });
+  });
+
+  it("preserves source ids that contain the cloze delimiter", () => {
+    const cards = classifyCards(["pack::section::c1", "pack::section::c2", "other"], lookup({}), NOW);
+    expect(scopeCardCounts(cards)).toEqual({ due: 2, new: 2, leech: 0, all: 2 });
+  });
+});
+
+describe("flashcard review ids", () => {
+  it("parses the cloze suffix from the end and retains delimiters in card ids", () => {
+    expect(splitCardReviewId("pack::section::c2")).toEqual({ cardId: "pack::section", clozeIdx: 2 });
+    expect(sourceCardId("pack::section::c2")).toBe("pack::section");
+    expect(splitCardReviewId("pack::section")).toEqual({ cardId: "pack::section", clozeIdx: null });
   });
 });
 
@@ -222,6 +236,11 @@ describe("collapseToCards", () => {
 
   it("cap 0 means every card", () => {
     expect(collapseToCards(["a::c1", "a::c2", "b"], 0)).toEqual(["a::c1", "b"]);
+  });
+
+  it("groups cloze units when a source card id contains the delimiter", () => {
+    expect(collapseToCards(["pack::section::c1", "pack::section::c2", "other"], 0))
+      .toEqual(["pack::section::c1", "other"]);
   });
 
   it("an empty list stays empty", () => {

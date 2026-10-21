@@ -81,6 +81,7 @@ import {
   clozeIndices,
   expandCards,
   isClozeCard,
+  sourceCardId,
   type StudyCard,
 } from "@/lib/osler/flashcard-card";
 import {
@@ -895,6 +896,7 @@ function FlashcardStudioInner({
    *  beat on every cold deck (deep link, first tap after a reload), which looks
    *  like the deck is empty rather than still arriving. */
   const [deckWarming, setDeckWarming] = React.useState(false);
+  const deckWarmRequestRef = React.useRef(0);
 
   // The deck's cards, as review ids — what the sheet filters. Recomputed when
   // the node or its merged content changes, so the sheet's counts are current.
@@ -975,7 +977,7 @@ function FlashcardStudioInner({
   // blank so the sheet can rotate between them, but a card is one card to the
   // "All" pill, the ladder and the coverage denominator.
   const deckCardCount = React.useMemo(
-    () => new Set(sessionReviewIds.map((id) => id.split("::")[0])).size,
+    () => new Set(sessionReviewIds.map(sourceCardId)).size,
     [sessionReviewIds],
   );
 
@@ -992,7 +994,7 @@ function FlashcardStudioInner({
     if (!studyNode || sessionReviewIds.length === 0) return {};
     return flashcardReview.recordsForCards(
       sessionReviewIds.map((reviewId) => ({
-        deckUid: leafUidByCardId.get(reviewId.split("::")[0]) ?? studyNode.uid,
+        deckUid: leafUidByCardId.get(sourceCardId(reviewId)) ?? studyNode.uid,
         reviewId,
       })),
     );
@@ -1133,11 +1135,17 @@ function FlashcardStudioInner({
     // its real counts a beat later instead of the click appearing to do nothing.
     setStudyNodeUid(node.uid);
     setSessionDialogOpen(true);
+    await warmDeck(node);
+  }
+
+  /** Only the latest overlapping warm request may clear the loading state. */
+  async function warmDeck(node: ContentTreeNode) {
+    const request = ++deckWarmRequestRef.current;
     setDeckWarming(true);
     try {
       await ensureLoaded(node);
     } finally {
-      setDeckWarming(false);
+      if (deckWarmRequestRef.current === request) setDeckWarming(false);
     }
   }
 
@@ -1171,12 +1179,7 @@ function FlashcardStudioInner({
   async function restartDeck() {
     if (!studyNode) return;
     setSessionDialogOpen(true);
-    setDeckWarming(true);
-    try {
-      await ensureLoaded(studyNode);
-    } finally {
-      setDeckWarming(false);
-    }
+    await warmDeck(studyNode);
   }
 
   /** Forget this deck's review history — explicit, and asked for first. */
@@ -1187,7 +1190,7 @@ function FlashcardStudioInner({
     // clearing them under the folder uid would tombstone nothing the cards read.
     const byLeaf = new Map<string, string[]>();
     for (const reviewId of sessionReviewIds) {
-      const leafUid = leafUidByCardId.get(reviewId.split("::")[0]) ?? studyNode.uid;
+      const leafUid = leafUidByCardId.get(sourceCardId(reviewId)) ?? studyNode.uid;
       const list = byLeaf.get(leafUid);
       if (list) list.push(reviewId);
       else byLeaf.set(leafUid, [reviewId]);

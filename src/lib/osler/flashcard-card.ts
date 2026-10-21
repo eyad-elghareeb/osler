@@ -56,9 +56,14 @@ export function splitCardReviewId(reviewId?: string | null): {
   clozeIdx: number | null;
 } {
   if (!reviewId) return { cardId: "", clozeIdx: null };
-  const [cardId = "", tail = ""] = reviewId.split("::");
-  const m = tail.match(/^c(\d+)$/);
-  return { cardId, clozeIdx: m ? parseInt(m[1], 10) : null };
+  const m = reviewId.match(/^(.*)::c(\d+)$/);
+  const cardId = m ? m[1] : reviewId;
+  return { cardId, clozeIdx: m ? parseInt(m[2], 10) : null };
+}
+
+/** Return the authored card id for either a basic or cloze review id. */
+export function sourceCardId(reviewId: string): string {
+  return splitCardReviewId(reviewId).cardId;
 }
 
 /**

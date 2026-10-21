@@ -109,6 +109,11 @@ function schemaFor(base: Record<string, unknown>): Record<string, unknown> {
 const CACHE_LIMIT = 300;
 const cache = new Map<string, string>();
 
+function escapeAttributeValue(value: string, quote: string): string {
+  const escapedQuote = quote === "\"" ? /\"/g : /'/g;
+  return value.replace(/&/g, "&amp;").replace(escapedQuote, quote === "\"" ? "&quot;" : "&#39;");
+}
+
 /** Absolute / data URLs pass through; a bare filename resolves in the pack's images/ folder. */
 function resolveImage(src: string, category: string, packPath: string): string | null {
   const resolved = resolveContentAsset(src, category, packPath);
@@ -133,7 +138,7 @@ export async function renderFullMarkdown(
 ): Promise<string> {
   const fallback = renderRichText(markdown, category, packPath);
   if (!markdown.trim()) return fallback;
-  const key = `${category}|${packPath}|${markdown}`;
+  const key = JSON.stringify([category, packPath, markdown]);
   const cached = cache.get(key);
   if (cached !== undefined) {
     // Refresh LRU position.
@@ -156,7 +161,7 @@ export async function renderFullMarkdown(
       /<img\b([^>]*?)\bsrc=(["'])([^"']+)\2([^>]*)>/gi,
       (_full, before: string, quote: string, url: string, after: string) => {
         const resolved = resolveImage(url, category, packPath);
-        return resolved ? `<img${before}src=${quote}${resolved}${quote}${after}>` : "";
+        return resolved ? `<img${before}src=${quote}${escapeAttributeValue(resolved, quote)}${quote}${after}>` : "";
       },
     );
     const file = await p.unified()

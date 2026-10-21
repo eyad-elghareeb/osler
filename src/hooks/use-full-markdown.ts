@@ -41,22 +41,21 @@ export function useFullMarkdown(
     () => renderRichText(markdown, category, packPath),
     [markdown, category, packPath],
   );
-  const [full, setFull] = React.useState<string | null>(null);
+  const renderKey = JSON.stringify([category, packPath, markdown]);
+  const [rendered, setRendered] = React.useState<{ key: string; html: string } | null>(null);
 
   React.useEffect(() => {
-    // Already rendered in full for this exact text — nothing to wait for.
-    if (full === immediate) return;
+    if (rendered?.key === renderKey) return;
     let cancelled = false;
     void renderFullMarkdown(markdown, category, packPath).then((result) => {
-      if (!cancelled) setFull(result);
+      if (!cancelled) setRendered({ key: renderKey, html: result });
     });
     return () => {
       cancelled = true;
     };
-  }, [markdown, category, packPath, immediate, full]);
+  }, [markdown, category, packPath, immediate, renderKey, rendered]);
 
-  // Never show the previous question's markup while the new one renders.
-  const settled = full !== null && full !== immediate;
-  const html = settled ? (full as string) : immediate;
-  return { immediate, html, ready: settled };
+  // A previous question's completed HTML is never valid for the current key.
+  const current = rendered?.key === renderKey ? rendered : null;
+  return { immediate, html: current?.html ?? immediate, ready: current !== null };
 }
