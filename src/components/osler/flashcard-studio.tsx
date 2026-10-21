@@ -29,6 +29,7 @@ import {
   Sliders,
   NotebookPen,
   LifeBuoy,
+  Play,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { ENGINE_META, loadContentByUid, collectPackUrls, collectLeafUids, flattenTree, findNodeByUid } from "@/lib/osler/content";
@@ -112,8 +113,34 @@ import { downloadBlob } from "@/lib/osler/download";
 
 type ViewMode = "decks" | "study" | "complete";
 
-/** Stable empty node list (see the `tree` binding below). */
+/**
+ * A running study session, frozen at the moment Start is pressed.
+ *
+ * The cards are a SNAPSHOT, not a live view of the deck: the session's size,
+ * order and contents must not move under the student while they rate cards.
+ * Rendering the deck instead of this list was the bug that made a 5-card
+ * session paint the deck's first five cards — and then paint the same first
+ * five again when a new session was started.
+ */
+interface ActiveFlashcardSession {
+  /** Stable key: a fresh session remounts the gallery even on the same deck. */
+  id: string;
+  /** Deck/folder the session was launched from — reviews are recorded against it. */
+  deckUid: string;
+  /** Ordered study cards chosen by the session sheet, immutable for its lifetime. */
+  cards: StudyCard[];
+}
+
+/** Stable empty lists so memo/effect identities never change while idle. */
 const EMPTY_NODES: ContentTreeNode[] = [];
+const EMPTY_STUDY_CARDS: StudyCard[] = [];
+
+let sessionSeq = 0;
+/** Runtime-unique session key (the gallery remounts on a new session). */
+function nextSessionId(): string {
+  sessionSeq += 1;
+  return `fc-${Date.now().toString(36)}-${sessionSeq}`;
+}
 
 interface FlashcardStudioProps {
   uid?: string | null;
@@ -480,7 +507,9 @@ function FlashcardStudioInner({
   const [flipped, setFlipped] = React.useState(false);
   const [isFlipping, setIsFlipping] = React.useState(false);
   const [navDir, setNavDir] = React.useState<"next" | "prev">("next");
-  const [sessionCards, setSessionCards] = React.useState<string[]>([]);
+  /** The running session. Null outside a study session (decks/complete screen
+   *  still has it — completion is a phase of the same session, not a reset). */
+  const [activeSession, setActiveSession] = React.useState<ActiveFlashcardSession | null>(null);
   const [sessionResults, setSessionResults] = React.useState<
     { cardId: string; rating: ReviewRating }[]
   >([]);
@@ -489,11 +518,16 @@ function FlashcardStudioInner({
    * back exactly. `previous` is the record as it stood BEFORE the rating — the
    * only thing that can be restored faithfully, since the scheduler's ease, fuzz
    * and lapse maths do not invert.
+   *
+   * `previousRating` is the session's own prior result for that card (when the
+   * student navigated back and re-rated it), so undo restores the earlier result
+   * instead of erasing the card from the session.
    */
   const [undoEntry, setUndoEntry] = React.useState<{
     cardIndex: number;
     cardId: string;
     previous: FlashcardReviewRecord | null;
+    previousRating: ReviewRating | null;
   } | null>(null);
   const [stats, setStats] = React.useState({
     new: 0,
@@ -689,6 +723,9 @@ function FlashcardStudioInner({
       }
       setStudyNodeUid(null);
       setMode("decks");
+      setActiveSession(null);
+      setSessionResults([]);
+      setUndoEntry(null);
     }
   }, [pathNodes, folderUidPath.length, tree, studyNodeUid, mode, toast, t]);
 
@@ -742,6 +779,9 @@ function FlashcardStudioInner({
     return expandCards(mergeCards(collectLeafUids(studyNode)));
   }, [studyNode, mergeCards]);
 
+  /** The cards this session actually runs, in the order the sheet chose. */
+  const sessionCards = activeSession?.cards ?? EMPTY_STUDY_CARDS;
+
   // Card id → the folder it was authored in (so image assets resolve against
   // the right pack) and → the data file when the leaf holds exactly one.
   // Built by walking the flashcard tree once and matching leaf uids to content.
@@ -777,8 +817,8 @@ function FlashcardStudioInner({
   // The deck's cards, as review ids — what the sheet filters. Recomputed when
   // the node or its merged content changes, so the sheet's counts are current.
   const sessionReviewIds = React.useMemo(
-    () => (studyNode ? expandCards(mergeCards(collectLeafUids(studyNode))).map((c) => c.reviewId) : []),
-    [studyNode, mergeCards],
+    () => currentDeckCards.map((c) => c.reviewId),
+    [currentDeckCards],
   );
 
   /* Buckets the session dialog can filter by.
@@ -868,10 +908,9 @@ function FlashcardStudioInner({
     return map;
   }, [tree, leafContent]);
 
-  const currentCard = currentDeckCards[cardIndex];
-  const isSessionCard = currentCard
-    ? sessionCards.includes(currentCard.reviewId)
-    : false;
+  // The gallery and every action below read the SESSION, never the deck —
+  // otherwise a 5-card session would paint the deck's first five cards.
+  const currentCard = sessionCards[cardIndex];
 
   /** Seeds the note NotesPanel creates for this card. `engine` + `itemId` are
    *  what let a later reader (or the report dialog) jump back to the exact card
@@ -896,12 +935,12 @@ function FlashcardStudioInner({
   const ratePreview = React.useMemo(
     () =>
       flashcardReview.previewIntervals(
-        studyNode?.uid ?? "",
+        activeSession?.deckUid ?? "",
         currentCard?.reviewId ?? "",
       ),
     // reviewTick is the invalidation signal for a scheduler read backed by an
     // external store — without it the labels would freeze after the first tap.
-    [studyNode?.uid, currentCard?.reviewId, reviewTick],
+    [activeSession?.deckUid, currentCard?.reviewId, reviewTick],
   );
 
   /** Report context for the current card. `qid` carries the CARD's review id,
@@ -935,15 +974,30 @@ function FlashcardStudioInner({
   }, [currentCard, studyNode?.uid, studyNode?.title]);
 
   /** Open a session on an explicit set of study-card ids. The set is chosen by
-   *  the session sheet — this function only mounts the session. */
+   *  the session sheet — this function only mounts the session.
+   *
+   *  The ids are resolved to a CARD SNAPSHOT right here, so the session is
+   *  immutable: later content refreshes cannot reorder it, resize it, or swap
+   *  in cards the student did not choose. */
   function startSession(reviewIds: string[]) {
-    if (reviewIds.length === 0) return;
+    if (reviewIds.length === 0 || !studyNode) return;
+    const byId = new Map(currentDeckCards.map((card) => [card.reviewId, card]));
+    const cards = reviewIds
+      .map((id) => byId.get(id))
+      .filter((card): card is StudyCard => card !== undefined);
+    if (cards.length === 0) return;
     haptic("selection");
-    setSessionCards(reviewIds);
+    setActiveSession({
+      id: nextSessionId(),
+      deckUid: studyNode.uid,
+      cards,
+    });
     setCardIndex(0);
     setFlipped(false);
     setIsFlipping(false);
+    setNavDir("next");
     setSessionResults([]);
+    setUndoEntry(null);
     setMode("study");
   }
 
@@ -992,18 +1046,26 @@ function FlashcardStudioInner({
   }
 
   function rateCard(rating: ReviewRating) {
-    if (!studyNode || !currentCard) return;
+    if (!activeSession || !currentCard) return;
     haptic(rating === "again" ? "light" : "selection");
+    const cardId = currentCard.reviewId;
+    const previousRating = sessionResults.find((r) => r.cardId === cardId)?.rating ?? null;
     const { previous } = flashcardReview.recordReview(
-      studyNode.uid,
-      currentCard.reviewId,
+      activeSession.deckUid,
+      cardId,
       rating,
     );
-    setSessionResults((prev) => [
-      ...prev,
-      { cardId: currentCard.reviewId, rating },
-    ]);
-    setUndoEntry({ cardIndex, cardId: currentCard.reviewId, previous });
+    // Idempotent by card id: navigating back and re-rating replaces that card's
+    // result instead of appending a second one (which used to push "reviewed"
+    // past the session size and double-count it on the completion screen).
+    setSessionResults((prev) => {
+      const at = prev.findIndex((r) => r.cardId === cardId);
+      if (at < 0) return [...prev, { cardId, rating }];
+      const next = prev.slice();
+      next[at] = { cardId, rating };
+      return next;
+    });
+    setUndoEntry({ cardIndex, cardId, previous, previousRating });
 
     if (cardIndex < sessionCards.length - 1) {
       setCardIndex((i) => i + 1);
@@ -1023,13 +1085,16 @@ function FlashcardStudioInner({
    * student into a deck view with no session behind it.
    */
   function undoLastRating() {
-    if (!undoEntry || !studyNode) return;
+    if (!undoEntry || !activeSession) return;
     haptic("light");
-    flashcardReview.revertReview(studyNode.uid, undoEntry.cardId, undoEntry.previous);
+    flashcardReview.revertReview(activeSession.deckUid, undoEntry.cardId, undoEntry.previous);
     setSessionResults((prev) => {
-      const at = prev.findIndex((r) => r.cardId === undoEntry.cardId);
-      if (at < 0) return prev;
-      return [...prev.slice(0, at), ...prev.slice(at + 1)];
+      const rest = prev.filter((r) => r.cardId !== undoEntry.cardId);
+      // Re-rating an earlier card replaces its result; undo restores that
+      // earlier result instead of deleting the card from the session.
+      return undoEntry.previousRating
+        ? [...rest, { cardId: undoEntry.cardId, rating: undoEntry.previousRating }]
+        : rest;
     });
     setUndoEntry(null);
     setMode("study");
@@ -1185,12 +1250,11 @@ function FlashcardStudioInner({
                 {t("flash.cloze")}
               </div>
             </div>
-            {/* Scroll container: plain flex-col + an inner `m-auto` wrapper
-                below. `justify-center` on a scrollable flex clips the top of
-                tall content (the revealed answer + extra push the main text
-                out of reach); `m-auto` centers short cards identically while
-                letting tall ones scroll from the very top. */}
-            <div className="flex-1 min-h-0 flex flex-col overflow-y-auto overscroll-contain osler-scroll" style={{ touchAction: "none" }}>
+            {/* Content well. Fixed, never scrollable: the vertical gesture
+                belongs to the gallery, so one swipe always changes the card.
+                `m-auto` centers short cards; a card taller than the well
+                clips at the bottom rather than trapping the gesture. */}
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden" style={{ touchAction: "none" }}>
               <div className="m-auto w-full flex flex-col items-center px-4 sm:px-8 py-6">
               {renderImages(frontImages, packPath)}
               {/* Keyed by reveal state so the deletion morphs with a gentle
@@ -1255,7 +1319,7 @@ function FlashcardStudioInner({
             />
           </div>
           <motion.div
-            className="flex-1 min-h-0 flex flex-col overflow-y-auto overscroll-contain osler-scroll bg-[color-mix(in_oklch,var(--primary)_4%,var(--card))] rounded-b-xl"
+            className="flex-1 min-h-0 flex flex-col overflow-hidden bg-[color-mix(in_oklch,var(--primary)_4%,var(--card))] rounded-b-xl"
             style={{ touchAction: "none" }}
             animate={{
               opacity: isFlipped ? 1 : 0.35,
@@ -1293,7 +1357,7 @@ function FlashcardStudioInner({
         {/* Front cover — content dissolves, then the empty shell collapses
             upward to reveal the answer rising underneath. */}
         <motion.div
-          className="absolute inset-0 flex flex-col overflow-y-auto overscroll-contain osler-scroll bg-card rounded-xl"
+          className="absolute inset-0 flex flex-col overflow-hidden bg-card rounded-xl"
           style={{ originY: 0, touchAction: "none", pointerEvents: isFlipped ? "none" : "auto" }}
           aria-hidden={isFlipped}
           animate={{
@@ -1341,8 +1405,9 @@ function FlashcardStudioInner({
     setCardIndex(0);
     setFlipped(false);
     setIsFlipping(false);
-    setSessionCards([]);
+    setActiveSession(null);
     setSessionResults([]);
+    setUndoEntry(null);
   }
 
   // Closing a session returns to the folder it started from (the drill
@@ -1354,8 +1419,9 @@ function FlashcardStudioInner({
     setCardIndex(0);
     setFlipped(false);
     setIsFlipping(false);
-    setSessionCards([]);
+    setActiveSession(null);
     setSessionResults([]);
+    setUndoEntry(null);
   }
 
   /** Export a folder (or leaf deck) to Anki TSV — branches aggregate. */
@@ -1844,8 +1910,8 @@ function FlashcardStudioInner({
               </Button>
             )}
             <Button size="lg" onClick={restartDeck} className="w-full">
-              <RotateCcw className="size-4" />
-              {t("flash.home.studyAgain")}
+              <Play className="size-4" />
+              {t("flash.session.newSession")}
             </Button>
             {/* Forgetting the deck is destructive and irreversible, so it is a
                 separate, confirmed action rather than the same button. */}
@@ -1994,7 +2060,7 @@ function FlashcardStudioInner({
         <div className="shrink-0 h-1 bg-muted/40">
           <div
             className="h-full bg-primary transition-all duration-200"
-            style={{ width: `${(doneCount / totalCount) * 100}%` }}
+            style={{ width: `${totalCount > 0 ? Math.min(100, (doneCount / totalCount) * 100) : 0}%` }}
           />
         </div>
 
@@ -2010,7 +2076,8 @@ function FlashcardStudioInner({
             again with an oversized bottom pad. */}
         <div className="flex-1 min-h-0 bg-card" data-walkthrough="flash-card">
           <VerticalSnapGallery
-            items={currentDeckCards}
+            key={activeSession?.id ?? "session"}
+            items={sessionCards}
             currentIndex={cardIndex}
             onNavigateNext={nextCard}
             onNavigatePrev={prevCard}
@@ -2018,6 +2085,11 @@ function FlashcardStudioInner({
             disabled={!canSwipe}
             rtl={rtl}
             threshold={70}
+            // One swipe = one card, always. With content-scroll mode on, a
+            // deliberate drag inside a long card scrolled the card instead of
+            // paging, so the session felt stuck. Cards are fixed surfaces now;
+            // the gesture belongs to the gallery.
+            scrollMode={false}
             className="w-full h-full"
             cardClassName="w-full h-full"
             renderItem={(card, idx, _interactive) => (

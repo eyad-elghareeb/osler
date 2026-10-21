@@ -220,6 +220,17 @@ export function FlashcardSessionDialog({
     if (group !== UNFILED && count === 0) setGroup(UNFILED);
   }, [group, count]);
 
+  // Same rule for the scope: finishing the due queue and pressing "New
+  // session" used to reopen the sheet on an empty "Due" scope with Start
+  // disabled, which reads as a dead end. Move to the first scope that can
+  // actually start a session. Empty pills are already disabled, so this can
+  // only ever replace an emptied selection, never a choice the student made.
+  React.useEffect(() => {
+    if (kind !== "schedule" || counts[scope] > 0) return;
+    const next = SCOPES.find((value) => counts[value] > 0);
+    if (next) setScope(next);
+  }, [kind, scope, counts]);
+
   const handleStart = () => {
     if (resolved.length === 0) return;
     haptic("success");

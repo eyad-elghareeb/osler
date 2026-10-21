@@ -827,9 +827,9 @@ export const en = {
     "flash.home.subdecks": "{n} subdecks",
     "flash.home.studyAll": "Study All",
     "flash.home.allDecks": "All Decks",
-    "flash.home.studyAgain": "Study Again",
 
     "flash.session.completeTitle": "Session Complete!",
+    "flash.session.newSession": "New session",
     "flash.session.reviewed": "Reviewed",
     "flash.session.accuracy": "Accuracy",
     "flash.session.rateAgain": "Again",

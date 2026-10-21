@@ -828,9 +828,9 @@ export const ar = {
     "flash.home.subdecks": "{n} رزم فرعية",
     "flash.home.studyAll": "ذاكر الكل",
     "flash.home.allDecks": "كل الرزم",
-    "flash.home.studyAgain": "ذاكر مرة أخرى",
 
     "flash.session.completeTitle": "اكتملت الجلسة!",
+    "flash.session.newSession": "جلسة جديدة",
     "flash.session.reviewed": "تمت المراجعة",
     "flash.session.accuracy": "الدقة",
     "flash.session.rateAgain": "مرة أخرى",
