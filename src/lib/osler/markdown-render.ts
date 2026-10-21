@@ -152,6 +152,12 @@ export async function renderFullMarkdown(
         const resolved = resolveImage(url, category, packPath);
         return resolved ? `![${alt}](${resolved})` : "";
       },
+    ).replace(
+      /<img\b([^>]*?)\bsrc=(["'])([^"']+)\2([^>]*)>/gi,
+      (_full, before: string, quote: string, url: string, after: string) => {
+        const resolved = resolveImage(url, category, packPath);
+        return resolved ? `<img${before}src=${quote}${resolved}${quote}${after}>` : "";
+      },
     );
     const file = await p.unified()
       .use(p.remarkParse as never)
