@@ -1,10 +1,10 @@
 "use client";
 
 /**
- * Shared rendered-markdown preview used by the content editor's article
- * preview and the MarkdownEditor's preview / split views. Encapsulates the
- * exact preview recipe (`.preview-md` typography, frontmatter stripping,
- * mermaid rendering, image resolution) so every surface renders identically.
+ * Shared rendered-markdown preview for the content editor and written-response
+ * views. It encapsulates the exact preview recipe (`.preview-md` typography,
+ * frontmatter stripping, mermaid rendering, and image resolution) so every
+ * surface renders identically.
  */
 
 import * as React from "react";

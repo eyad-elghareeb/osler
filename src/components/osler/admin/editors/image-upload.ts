@@ -2,7 +2,6 @@
  * Shared image-upload helpers for the admin content editors.
  *
  * Used by:
- *   · src/components/osler/admin/editors/markdown-editor.tsx  (MarkdownEditor)
  *   · src/components/osler/admin/editors/structured-editors.tsx (ImageListField)
  *
  * End-to-end workflow:
