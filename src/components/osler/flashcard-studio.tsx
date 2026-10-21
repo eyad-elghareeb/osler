@@ -51,7 +51,6 @@ import { useToast } from "@/hooks/use-toast";
 import { useShortcutBindings } from "@/hooks/use-shortcuts";
 import { isTextInput } from "@/lib/osler/shortcuts";
 import { matchSingleChordBinding } from "@/components/osler/qbank/shared";
-import { VerticalSnapGallery } from "./vertical-snap-gallery";
 import { MOTION_TRANSITION, MOTION_SPRING } from "@/lib/osler/motion";
 
 import { cn } from "@/lib/utils";
@@ -123,7 +122,7 @@ type ViewMode = "decks" | "study" | "complete";
  * five again when a new session was started.
  */
 interface ActiveFlashcardSession {
-  /** Stable key: a fresh session remounts the gallery even on the same deck. */
+  /** Stable key: a fresh session remounts the card face even on the same deck. */
   id: string;
   /** Deck/folder the session was launched from — reviews are recorded against it. */
   deckUid: string;
@@ -136,7 +135,7 @@ const EMPTY_NODES: ContentTreeNode[] = [];
 const EMPTY_STUDY_CARDS: StudyCard[] = [];
 
 let sessionSeq = 0;
-/** Runtime-unique session key (the gallery remounts on a new session). */
+/** Runtime-unique session key (the card face remounts on a new session). */
 function nextSessionId(): string {
   sessionSeq += 1;
   return `fc-${Date.now().toString(36)}-${sessionSeq}`;
@@ -506,7 +505,6 @@ function FlashcardStudioInner({
   const [cardIndex, setCardIndex] = React.useState(0);
   const [flipped, setFlipped] = React.useState(false);
   const [isFlipping, setIsFlipping] = React.useState(false);
-  const [navDir, setNavDir] = React.useState<"next" | "prev">("next");
   /** The running session. Null outside a study session (decks/complete screen
    *  still has it — completion is a phase of the same session, not a reset). */
   const [activeSession, setActiveSession] = React.useState<ActiveFlashcardSession | null>(null);
@@ -908,7 +906,7 @@ function FlashcardStudioInner({
     return map;
   }, [tree, leafContent]);
 
-  // The gallery and every action below read the SESSION, never the deck —
+  // The card area and every action below read the SESSION, never the deck —
   // otherwise a 5-card session would paint the deck's first five cards.
   const currentCard = sessionCards[cardIndex];
 
@@ -995,7 +993,6 @@ function FlashcardStudioInner({
     setCardIndex(0);
     setFlipped(false);
     setIsFlipping(false);
-    setNavDir("next");
     setSessionResults([]);
     setUndoEntry(null);
     setMode("study");
@@ -1043,6 +1040,17 @@ function FlashcardStudioInner({
     setIsFlipping(true);
     setFlipped((f) => !f);
     setTimeout(() => setIsFlipping(false), 350);
+  }
+
+  /** A tap on the card reveals it — unless it landed on a link or control
+   *  inside the rich text, which must keep its own behaviour. */
+  function handleCardTap(e: React.MouseEvent<HTMLDivElement>) {
+    const target = e.target as HTMLElement;
+    // Images open the app-wide lightbox; links, controls and text selections
+    // keep their own behaviour. Everything else on the face reveals the card.
+    if (target.closest("a, button, input, textarea, select, label, img, [role='button'], [data-no-flip]")) return;
+    if (window.getSelection()?.toString()) return;
+    flipCard();
   }
 
   function rateCard(rating: ReviewRating) {
@@ -1108,7 +1116,6 @@ function FlashcardStudioInner({
   function nextCard() {
     if (cardIndex < sessionCards.length - 1) {
       haptic("selection");
-      setNavDir("next");
       setCardIndex((i) => i + 1);
       setFlipped(false);
       setIsFlipping(false);
@@ -1118,7 +1125,6 @@ function FlashcardStudioInner({
   function prevCard() {
     if (cardIndex > 0) {
       haptic("selection");
-      setNavDir("prev");
       setCardIndex((i) => i - 1);
       setFlipped(false);
       setIsFlipping(false);
@@ -1168,16 +1174,10 @@ function FlashcardStudioInner({
     return () => window.removeEventListener("keydown", handler);
   }, [mode, flipped, cardIndex, isFlipping, currentCard, sessionCards, studyNode, bindings]);
 
-  // Vertical snap navigation — handled by the reusable VerticalSnapGallery
-  // component. The gallery renders prev/current/next cards driven by a
-  // single motion value for the Instagram-Reels / TikTok feel. Drag works
-  // from anywhere on the screen that isn't an interactive control.
-  // Tap-to-flip is preserved via the onTap callback (suppressed after a swipe).
-  // Available on both touch and desktop — touch users drag up/down, desktop
-  // users use wheel/trackpad.
-  const canSwipe = mode === "study";
-
-  
+  // The card is a single scrolling surface, not a swipe gallery: a long
+  // question or answer scrolls under the thumb instead of paging away. The
+  // header chevrons and arrow-key shortcuts still move between cards, and a
+  // tap anywhere on the card reveals it.
 
   // Render an image list for a card face. Entries are pre-normalized by
   // asImageList, but the guard below keeps a malformed authoring payload
@@ -1217,8 +1217,8 @@ function FlashcardStudioInner({
   // surface where the flip toggles the active deletion between `[…]` and the
   // highlighted answer.
   //
-  // `isFlipped` only affects the current card — preview cards in the
-  // gallery (prev/next) are always rendered unflipped.
+  // `isFlipped` belongs to the session's current card only — the snapshot's
+  // cards are all rendered from this same face when they become current.
   const renderFlashcardFace = (
     study: StudyCard | undefined,
     isFlipped: boolean,
@@ -1250,11 +1250,9 @@ function FlashcardStudioInner({
                 {t("flash.cloze")}
               </div>
             </div>
-            {/* Content well. Fixed, never scrollable: the vertical gesture
-                belongs to the gallery, so one swipe always changes the card.
-                `m-auto` centers short cards; a card taller than the well
-                clips at the bottom rather than trapping the gesture. */}
-            <div className="flex-1 min-h-0 flex flex-col overflow-hidden" style={{ touchAction: "none" }}>
+            {/* Content well: the card's own scroll surface. Short content is
+                centred by `m-auto`; tall content scrolls from the very top. */}
+            <div className="flex-1 min-h-0 flex flex-col overflow-y-auto overscroll-contain osler-scroll">
               <div className="m-auto w-full flex flex-col items-center px-4 sm:px-8 py-6">
               {renderImages(frontImages, packPath)}
               {/* Keyed by reveal state so the deletion morphs with a gentle
@@ -1319,8 +1317,7 @@ function FlashcardStudioInner({
             />
           </div>
           <motion.div
-            className="flex-1 min-h-0 flex flex-col overflow-hidden bg-[color-mix(in_oklch,var(--primary)_4%,var(--card))] rounded-b-xl"
-            style={{ touchAction: "none" }}
+            className="flex-1 min-h-0 flex flex-col overflow-y-auto overscroll-contain osler-scroll bg-[color-mix(in_oklch,var(--primary)_4%,var(--card))] rounded-b-xl"
             animate={{
               opacity: isFlipped ? 1 : 0.35,
               y: isFlipped ? 0 : 10,
@@ -1357,8 +1354,8 @@ function FlashcardStudioInner({
         {/* Front cover — content dissolves, then the empty shell collapses
             upward to reveal the answer rising underneath. */}
         <motion.div
-          className="absolute inset-0 flex flex-col overflow-hidden bg-card rounded-xl"
-          style={{ originY: 0, touchAction: "none", pointerEvents: isFlipped ? "none" : "auto" }}
+          className="absolute inset-0 flex flex-col overflow-y-auto overscroll-contain osler-scroll bg-card rounded-xl"
+          style={{ originY: 0, pointerEvents: isFlipped ? "none" : "auto" }}
           aria-hidden={isFlipped}
           animate={{
             scaleY: isFlipped ? 0 : 1,
@@ -2064,42 +2061,22 @@ function FlashcardStudioInner({
           />
         </div>
 
-        {/* Card area — vertical Reels/TikTok-style snap gallery.
-            The gallery fills the ENTIRE flex-1 area so the user can start
-            a drag from anywhere — including the empty space above/below
-            the card. The surrounding empty space is part of the snap
-            interaction zone. The rating bar below is IN the flex flow with a
-            constant height (it is mounted whether or not it is revealed), so
-            flipping the answer resizes nothing and the card never shifts. That
-            in-flow footprint is why the page padding is symmetric: the bar
-            already reserves its own space, so nothing has to be reserved
-            again with an oversized bottom pad. */}
-        <div className="flex-1 min-h-0 bg-card" data-walkthrough="flash-card">
-          <VerticalSnapGallery
-            key={activeSession?.id ?? "session"}
-            items={sessionCards}
-            currentIndex={cardIndex}
-            onNavigateNext={nextCard}
-            onNavigatePrev={prevCard}
-            onTap={flipCard}
-            disabled={!canSwipe}
-            rtl={rtl}
-            threshold={70}
-            // One swipe = one card, always. With content-scroll mode on, a
-            // deliberate drag inside a long card scrolled the card instead of
-            // paging, so the session felt stuck. Cards are fixed surfaces now;
-            // the gesture belongs to the gallery.
-            scrollMode={false}
-            className="w-full h-full"
-            cardClassName="w-full h-full"
-            renderItem={(card, idx, _interactive) => (
-              <div className="w-full h-full flex items-center justify-center p-4 sm:p-6">
-                <div className={cn("w-full self-stretch", flashcardWidthClass(flashSettings.cardWidth))}>
-                  {renderFlashcardFace(card, idx === cardIndex ? flipped : false)}
-                </div>
-              </div>
-            )}
-          />
+        {/* Card area — one scrolling card, full height. The rating bar below
+            is IN the flex flow with a constant height (it is mounted whether
+            or not it is revealed), so flipping the answer resizes nothing and
+            the card never shifts. That in-flow footprint is why the page
+            padding is symmetric: the bar already reserves its own space, so
+            nothing has to be reserved again with an oversized bottom pad. */}
+        <div className="flex-1 min-h-0 bg-card p-4 sm:p-6" data-walkthrough="flash-card">
+          <div className="w-full h-full flex items-center justify-center">
+            <div
+              key={`${activeSession?.id ?? "session"}:${currentCard.reviewId}`}
+              className={cn("w-full h-full", flashcardWidthClass(flashSettings.cardWidth))}
+              onClick={handleCardTap}
+            >
+              {renderFlashcardFace(currentCard, flipped)}
+            </div>
+          </div>
         </div>
 
         {/* Rating bar — IN the flex flow, and mounted whether or not the answer is
