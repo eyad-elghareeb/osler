@@ -7,6 +7,7 @@ import {
   CalendarClock,
   Layers,
   ListChecks,
+  Loader2,
   Minus,
   Play,
   Plus,
@@ -42,7 +43,10 @@ import {
   buildCramSession,
   buildSession,
   classifyCards,
-  scopeCounts,
+  collapseToCards,
+  pickOneUnitPerCard,
+  scopeCardCounts,
+  shuffleCardGroups,
   DECK_CAP_CHOICES,
   type CardOrder,
   type DeckScope,
@@ -82,6 +86,9 @@ export interface FlashcardSessionDialogProps {
   cardCount: number;
   /** Called with the chosen review ids. Resolves nothing itself. */
   onStart: (reviewIds: string[]) => void;
+  /** The deck's cards are still arriving — the sheet is otherwise showing a
+   *  true-looking zero. Start stays disabled, but says so honestly. */
+  loading?: boolean;
 }
 
 type SessionKind = "schedule" | "cram";
@@ -124,6 +131,7 @@ export function FlashcardSessionDialog({
   records,
   buckets,
   cardCount,
+  loading = false,
   onStart,
 }: FlashcardSessionDialogProps) {
   const { t } = useI18n();
@@ -167,30 +175,36 @@ export function FlashcardSessionDialog({
   // filter labels are always the current truth — including after a session that
   // scheduled half the deck away.
   const cards = React.useMemo(() => classifyCards(scopedIds, lookup), [scopedIds, lookup]);
-  const counts = React.useMemo(() => scopeCounts(cards), [cards]);
+  const counts = React.useMemo(() => scopeCardCounts(cards), [cards]);
 
   /** What Start will actually open — computed once and reused for BOTH the
    *  button's enabled state and its label, so the two cannot disagree.
    *
-   *  Cloze de-duplication happens here rather than after the fact, because a
-   *  button promising 10 cards that then opens 4 is a bug the student feels. A
-   *  three-blank card is three study cards sharing one source; showing them
-   *  together turns review into re-reading a page just memorised, and rating
-   *  the first blank leaks the answer to the next. */
-  const { resolved, count } = React.useMemo(() => {
-    const raw =
-      kind === "cram"
-        ? buildCramSession(cards, cap || cards.length, lookup)
-        : buildSession(cards, { scope, cap, order });
-    const seen = new Set<string>();
-    const kept = raw.filter((id) => {
-      const cardId = id.split("::")[0];
-      if (seen.has(cardId)) return false;
-      seen.add(cardId);
-      return true;
-    });
-    return { resolved: kept, count: kept.length };
+   *  Cloze de-duplication happens BEFORE the cap, because a button promising
+   *  10 cards that then opens 8 is a bug the student feels. A three-blank card
+   *  is three study units sharing one source; showing them together turns
+   *  review into re-reading a page just memorised, and rating the first blank
+   *  leaks the answer to the next. Collapsing first also makes `cap` count
+   *  cards, which is what the size field and the coverage bar already say. */
+  const picked = React.useMemo(() => {
+    if (kind === "cram") {
+      // Rank every unit (so the blank a card is worst at wins), keep the best
+      // one per card, then take the cap in cards.
+      return collapseToCards(buildCramSession(cards, cards.length, lookup), cap || cards.length);
+    }
+    // Order first (shuffle or authored), then keep the most-due unit per card,
+    // then cap in cards. Picking the most-due sibling — rather than always the
+    // first — is what lets a cloze card's second and third blanks ever be
+    // studied; `collapseToCards` alone would hide `c1` forever.
+    //
+    // Shuffle is by SOURCE CARD, not by unit: shuffling units would give a
+    // three-blank cloze card three chances to land inside the cap and a basic
+    // card only one, so a random session would over-pick cloze cards.
+    const ordered = buildSession(cards, { scope, cap: 0, order: "deck" });
+    const shuffled = order === "random" ? shuffleCardGroups(ordered) : ordered;
+    return pickOneUnitPerCard(shuffled, lookup, cap);
   }, [kind, cards, cap, scope, order, lookup]);
+  const count = picked.length;
 
   /** How many study cards the WHOLE deck can produce — the ceiling the ladder may
    *  reach, the counterpart of QBank's `totalQuestions`.
@@ -207,11 +221,7 @@ export function FlashcardSessionDialog({
    *  the Start label both state the real number; bounding the ladder by the
    *  filtered pool instead would make it jump as the filters change, which is the
    *  behaviour being replaced. */
-  const deckStudyCount = React.useMemo(() => {
-    const seen = new Set<string>();
-    for (const id of reviewIds) seen.add(id.split("::")[0]);
-    return seen.size;
-  }, [reviewIds]);
+  const deckStudyCount = React.useMemo(() => collapseToCards(reviewIds, 0).length, [reviewIds]);
 
   // A group that has just been emptied (the session you were in scheduled it
   // away) must not leave the dialog showing zero cards with no way back except
@@ -232,9 +242,9 @@ export function FlashcardSessionDialog({
   }, [kind, scope, counts]);
 
   const handleStart = () => {
-    if (resolved.length === 0) return;
+    if (picked.length === 0) return;
     haptic("success");
-    onStart(resolved);
+    onStart(picked);
     onClose();
   };
 
@@ -298,16 +308,14 @@ export function FlashcardSessionDialog({
 
   /* Share of the CHOSEN SCOPE this session covers.
    *
-   * The denominator counts SOURCE CARDS, not review units. `count` is already
-   * de-duplicated (a three-blank cloze is one card, not three), so dividing by
-   * review units made every deck containing a multi-blank card read as half
-   * covered while the button said "Study 1 card". Both sides have to be in the
-   * same unit or the percentage lies.
+   * The denominator counts SOURCE CARDS, not review units — `count` is already
+   * de-duplicated the same way, so both sides are in the same unit or the
+   * percentage lies.
    *
    * When a group is active the denominator is that group, not the whole deck —
    * otherwise selecting the smallest subdeck reads as a sliver of a bar it has
    * no part in. */
-  const coverageDenominator = new Set(scopedIds.map((id) => id.split("::")[0])).size;
+  const coverageDenominator = counts.all;
   const coverage = coverageDenominator > 0 ? Math.round((count / coverageDenominator) * 100) : 0;
 
   /** What the group row is called, and which icon its pills carry. */
@@ -342,7 +350,7 @@ export function FlashcardSessionDialog({
                         : `${title} · ${activeBucket?.source === "unfiled" ? t("flash.session.subdeckUnassigned") : activeBucket?.title ?? groupLabel}`}
                     </DialogTitle>
                     <DialogDescription className="mt-0.5 text-xs leading-relaxed sm:text-sm">
-                      {t("flash.session.sheetSubtitle", { total: scopedIds.length })}
+                      {t("flash.session.sheetSubtitle", { total: counts.all })}
                     </DialogDescription>
                   </div>
                 </div>
@@ -588,8 +596,12 @@ export function FlashcardSessionDialog({
                 disabled={count === 0}
                 data-walkthrough="flash-session-start"
               >
-                <Play className="size-4" />
-                {count === 0 ? t("flash.session.nothingDue") : t("flash.session.startWith", { count })}
+                {loading ? <Loader2 className="size-4 animate-spin" /> : <Play className="size-4" />}
+                {loading
+                  ? t("flash.session.loadingDeck")
+                  : count === 0
+                    ? t("flash.session.nothingDue")
+                    : t("flash.session.startWith", { count })}
               </Button>
             </div>
           </DialogFooter>

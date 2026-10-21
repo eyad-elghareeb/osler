@@ -32,7 +32,7 @@ import {
   Play,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { ENGINE_META, loadContentByUid, collectPackUrls, collectLeafUids, flattenTree, findNodeByUid } from "@/lib/osler/content";
+import { ENGINE_META, loadContentByUid, collectPackUrls, collectLeafUids, flattenAllNodes, flattenTree, findNodeByUid } from "@/lib/osler/content";
 import type {
   AnyContent,
   FlashcardContent,
@@ -113,6 +113,20 @@ import { downloadBlob } from "@/lib/osler/download";
 type ViewMode = "decks" | "study" | "complete";
 
 /**
+ * One card in a frozen session, bound to the LEAF deck it was authored in.
+ *
+ * A session can be launched from a folder that aggregates many leaf decks, and
+ * reviews are stored per leaf (`<leafUid>:<reviewId>`). Carrying the leaf on the
+ * card — instead of assuming the whole session belongs to the launch node — is
+ * what lets a folder session record and advance every card correctly.
+ */
+interface SessionCard {
+  /** Leaf deck the card was authored in — the review key's first half. */
+  deckUid: string;
+  study: StudyCard;
+}
+
+/**
  * A running study session, frozen at the moment Start is pressed.
  *
  * The cards are a SNAPSHOT, not a live view of the deck: the session's size,
@@ -124,10 +138,8 @@ type ViewMode = "decks" | "study" | "complete";
 interface ActiveFlashcardSession {
   /** Stable key: a fresh session remounts the card face even on the same deck. */
   id: string;
-  /** Deck/folder the session was launched from — reviews are recorded against it. */
-  deckUid: string;
   /** Ordered study cards chosen by the session sheet, immutable for its lifetime. */
-  cards: StudyCard[];
+  cards: SessionCard[];
 }
 
 /** Stable empty lists so memo/effect identities never change while idle. */
@@ -211,13 +223,11 @@ function AnkiExportDialog({
 }
 
 /** Due-card counts for every node in the given trees, computed in ONE review-
- *  cache pass. The naive version calls nodeDueCount per rendered deck, and
- *  each call walks the whole hydrated cache — O(decks × cache) per render.
- *  This walks each deck's cards once against a single snapshot instead, and
- *  re-subscribes to review writes so studying updates the grid without a
- *  content reload. Cards resolve through leafContent (populated by the
- *  content-tree warm pass); decks whose bodies haven't landed yet read 0
- *  until they do, exactly like the per-node version. */
+ *  cache pass. Each deck's cards are walked once against a single snapshot
+ *  instead of once per rendered node, and the result re-subscribes to review
+ *  writes so studying updates the grid without a content reload. Cards resolve
+ *  through leafContent (populated by the content-tree warm pass); decks whose
+ *  bodies haven't landed yet read 0 until they do. */
 function useDeckDueCounts(
   roots: ContentTreeNode[],
   leafContent: Map<string, AnyContent>,
@@ -228,18 +238,37 @@ function useDeckDueCounts(
     [],
   );
   return React.useMemo(() => {
-    const all: ContentTreeNode[] = roots.flatMap((n) => [n, ...flattenTree(n.items)]);
-    return flashcardReview.dueCounts(
-      all.map((node) => ({
-        uid: node.uid,
-        cardIds: collectLeafUids(node).flatMap((uid) => {
-          const c = leafContent.get(uid);
-          return c?.type === "flashcard"
-            ? (c as FlashcardContent).cards.map((card) => card.id)
-            : [];
-        }),
-      })),
+    // EVERY node, not just the roots and their leaves: a branch's due count is
+    // the sum over its leaves, and a root whose only child is a folder (Learn's
+    // `clinical-rotation/…` shape) used to be the only node missing from this
+    // list while its grandchildren were present.
+    const all = flattenAllNodes(roots);
+    // Every leaf's review units, expanded once: a cloze card's blanks are
+    // separate units, and `dueCounts` collapses them back to source cards.
+    const leaves = new Map<string, string[]>();
+    for (const node of all) {
+      if (node.items.length > 0) continue;
+      const c = leafContent.get(node.uid);
+      leaves.set(
+        node.uid,
+        c?.type === "flashcard"
+          ? expandCards((c as FlashcardContent).cards).map((u) => u.reviewId)
+          : [],
+      );
+    }
+    const perLeaf = flashcardReview.dueCounts(
+      [...leaves].map(([uid, reviewIds]) => ({ uid, reviewIds })),
     );
+    // Roll each leaf up into its ancestors. Counting per node (the old way)
+    // looked up every cloze sibling as its own card and read a cloze deck as
+    // always fully due.
+    const out = new Map<string, number>();
+    for (const node of all) {
+      let sum = 0;
+      for (const uid of collectLeafUids(node)) sum += perLeaf.get(uid) ?? 0;
+      out.set(node.uid, sum);
+    }
+    return out;
   }, [roots, leafContent, reviewTick]);
 }
 
@@ -289,6 +318,22 @@ const FLASHCARD_COLOR = ENGINE_META.flashcard.color;
  *  setting — it is a definition, not a preference, and a number the student can
  *  change is a number that stops meaning anything across their devices. */
 const MATURE_INTERVAL_DAYS = 21;
+
+/** Next card after `from` with no result yet, wrapping past the end; -1 when
+ *  every card in the session has been rated. Rating the LAST POSITION used to
+ *  complete the session even with earlier cards untouched — a student could
+ *  page to the end, rate one card, and be told the session was done. */
+function findNextUnrated(
+  from: number,
+  cards: StudyCard[],
+  rated: Set<string>,
+): number {
+  for (let step = 1; step <= cards.length; step++) {
+    const index = (from + step) % cards.length;
+    if (!rated.has(cards[index].reviewId)) return index;
+  }
+  return -1;
+}
 
 /** Per-field cap on the card body attached to a report. A pack's cards carry
  *  16-31 inline image tags between them, so a long `back` can be most of a
@@ -426,7 +471,6 @@ function FlashcardStudioInner({
     collectLeafUids,
     mergeCards,
     nodeCardCount,
-    nodeDueCount,
     ensureLoaded,
   } = useContentTree({ types: ["flashcard"] });
 
@@ -524,6 +568,8 @@ function FlashcardStudioInner({
   const [undoEntry, setUndoEntry] = React.useState<{
     cardIndex: number;
     cardId: string;
+    /** Leaf deck the rating was written to. */
+    deckUid: string;
     previous: FlashcardReviewRecord | null;
     previousRating: ReviewRating | null;
   } | null>(null);
@@ -636,22 +682,37 @@ function FlashcardStudioInner({
       for (const [uid, content] of leafContent) {
         if (content.type !== "flashcard") continue;
         const fc = content as FlashcardContent;
-        const studyCards = expandCards(fc.cards);
-        for (const sc of studyCards) {
+        for (const card of fc.cards) {
+          // Everything below counts SOURCE cards, matching the deck grid and the
+          // session sheet. A three-blank cloze card is ONE card that owes three
+          // reviews — counting its units here said "12 cards" over a 4-card deck,
+          // and read every partially-studied cloze card as freshly new.
           totalC += 1;
-          if (sc.clozeIdx === null) basicC += 1;
-          else clozeC += 1;
-          const r = reviews[`${uid}:${sc.reviewId}`];
-          if (!r || r.deletedAt) {
-            newC += 1;
-            dueC += 1; // a never-seen card is due now
-            continue;
+          if (isClozeCard(card)) clozeC += 1;
+          else basicC += 1;
+          let cardDue = false;
+          let units = 0;
+          let reviewed = 0;
+          let matureUnits = 0;
+          for (const sc of expandCards([card])) {
+            units += 1;
+            const r = reviews[`${uid}:${sc.reviewId}`];
+            if (!r || r.deletedAt) {
+              cardDue = true; // a never-seen blank is due now
+              continue;
+            }
+            reviewed += 1;
+            if (r.dueDate <= now) cardDue = true;
+            // A record with no positive interval is mid-relearning: it was
+            // rated again and the scheduler parked it in a short step. Interval
+            // is in days, so `0` is the only "not graduated" value.
+            if (r.interval >= MATURE_INTERVAL_DAYS) matureUnits += 1;
           }
-          if (r.dueDate <= now) dueC += 1;
-          // A record with no positive interval is mid-relearning: it was rated
-          // again and the scheduler parked it in a short step. Interval is in
-          // days, so `0` is the only "not graduated" value.
-          if (r.interval >= MATURE_INTERVAL_DAYS) matureC += 1;
+          if (cardDue) dueC += 1;
+          // Worst blank wins: a card is only as learned as its least-learned
+          // deletion, so a half-mature cloze card is learning, not mature.
+          if (reviewed === 0) newC += 1;
+          else if (matureUnits === units) matureC += 1;
           else learningC += 1;
         }
       }
@@ -659,7 +720,7 @@ function FlashcardStudioInner({
         new: newC,
         due: dueC,
         total: totalC,
-        decks: flattenTree(tree).filter((n) => n.items.length === 0).length,
+        decks: flattenTree(tree).length,
         learning: learningC,
         mature: matureC,
         accuracy: totalReviewCount > 0 ? Math.round((totalCorrectCount / totalReviewCount) * 100) : null,
@@ -721,6 +782,7 @@ function FlashcardStudioInner({
       }
       setStudyNodeUid(null);
       setMode("decks");
+      setSessionDialogOpen(false);
       setActiveSession(null);
       setSessionResults([]);
       setUndoEntry(null);
@@ -771,14 +833,28 @@ function FlashcardStudioInner({
   const studyTrail = studyNodeUid ? folderChain(studyNodeUid) ?? [] : [];
 
   // The study node's cards, expanded into reviewable units (cloze cards
-  // split into one unit per cloze index).
+  // split into one unit per cloze index). The sheet FILTERS in these units and
+  // collapses to one per source card when Start is pressed — collapsing here
+  // instead left every cloze deck with only its first blank reachable forever,
+  // because the sheet never saw `c2`/`c3` to choose from.
   const currentDeckCards = React.useMemo<StudyCard[]>(() => {
     if (!studyNode) return [];
-    return expandCards(mergeCards(collectLeafUids(studyNode)));
+    const seen = new Set<string>();
+    return expandCards(mergeCards(collectLeafUids(studyNode))).filter((card) => {
+      if (seen.has(card.reviewId)) return false;
+      seen.add(card.reviewId);
+      return true;
+    });
   }, [studyNode, mergeCards]);
 
   /** The cards this session actually runs, in the order the sheet chose. */
-  const sessionCards = activeSession?.cards ?? EMPTY_STUDY_CARDS;
+  const sessionCards = React.useMemo(
+    () => activeSession?.cards.map((c) => c.study) ?? EMPTY_STUDY_CARDS,
+    [activeSession],
+  );
+
+  /** The card on screen, with the leaf deck it belongs to. */
+  const currentSessionCard = activeSession?.cards[cardIndex];
 
   // Card id → the folder it was authored in (so image assets resolve against
   // the right pack) and → the data file when the leaf holds exactly one.
@@ -796,8 +872,11 @@ function FlashcardStudioInner({
         const content = leafContent.get(node.uid);
         if (content?.type === "flashcard") {
           for (const card of (content as FlashcardContent).cards) {
-            path.set(card.id, node.path);
-            if (node.files?.length === 1) file.set(card.id, node.files[0]);
+            // First writer wins: duplicate ids are a content error, and the
+            // first card is the one `mergeCards` KEEPS — resolving the image
+            // against the second pack would point at the wrong bucket.
+            if (!path.has(card.id)) path.set(card.id, node.path);
+            if (node.files?.length === 1 && !file.has(card.id)) file.set(card.id, node.files[0]);
           }
         }
         return;
@@ -811,6 +890,11 @@ function FlashcardStudioInner({
   /* ── Session setup sheet ─────────────────────────────────────────── */
   const [sessionDialogOpen, setSessionDialogOpen] = React.useState(false);
   const [resetConfirmOpen, setResetConfirmOpen] = React.useState(false);
+  /** True while the sheet has been opened on a deck whose cards are still
+   *  loading. Without it the sheet reads "Nothing due" and disables Start for a
+   *  beat on every cold deck (deep link, first tap after a reload), which looks
+   *  like the deck is empty rather than still arriving. */
+  const [deckWarming, setDeckWarming] = React.useState(false);
 
   // The deck's cards, as review ids — what the sheet filters. Recomputed when
   // the node or its merged content changes, so the sheet's counts are current.
@@ -871,20 +955,48 @@ function FlashcardStudioInner({
 
   // Stored records for that deck, so the sheet can classify new / due / leech
   // without every predicate reaching into the store.
-  const [deckRecords, setDeckRecords] = React.useState<Record<string, RawReviewRecord>>({});
-  // De-duplicated SOURCE cards in this deck — the number buckets and coverage
-  // are measured against. Distinct from sessionReviewIds, which counts cloze
-  // blanks separately.
+
+  /** Source card id → the leaf deck it lives in. Reviews are stored per leaf,
+   *  so a folder session must know each card's own deck, not the folder uid. */
+  const leafUidByCardId = React.useMemo(() => {
+    const map = new Map<string, string>();
+    if (!studyNode) return map;
+    for (const leafUid of collectLeafUids(studyNode)) {
+      const content = leafContent.get(leafUid);
+      if (content?.type !== "flashcard") continue;
+      for (const card of (content as FlashcardContent).cards) {
+        if (!map.has(card.id)) map.set(card.id, leafUid);
+      }
+    }
+    return map;
+  }, [studyNode, leafContent]);
+
+  // Source cards, not review units: `sessionReviewIds` now carries every cloze
+  // blank so the sheet can rotate between them, but a card is one card to the
+  // "All" pill, the ladder and the coverage denominator.
   const deckCardCount = React.useMemo(
     () => new Set(sessionReviewIds.map((id) => id.split("::")[0])).size,
     [sessionReviewIds],
   );
-  React.useEffect(() => {
-    if (!studyNode || sessionReviewIds.length === 0) return;
-    // Bump on every open so a session that just scheduled half the deck away
-    // cannot leave the sheet showing the pre-session counts.
-    setDeckRecords(flashcardReview.recordsForDeck(studyNode.uid, sessionReviewIds));
-  }, [studyNode, sessionReviewIds, sessionDialogOpen]);
+
+  /** Bumps on every review so scheduler reads backed by the external store
+   *  refresh. Declared here because the sheet's record lookup needs it too. */
+  const reviewTick = useReviewTick();
+
+  // Stored records for this deck, so the sheet can classify new / due / leech
+  // without every predicate reaching into the store. Derived rather than state:
+  // an effect would let the sheet paint one frame of the PREVIOUS deck's records
+  // (every card reading as new) before the lookup landed. `sessionDialogOpen`
+  // invalidates on reopen — reviews may have changed while it was closed.
+  const deckRecords = React.useMemo<Record<string, RawReviewRecord>>(() => {
+    if (!studyNode || sessionReviewIds.length === 0) return {};
+    return flashcardReview.recordsForCards(
+      sessionReviewIds.map((reviewId) => ({
+        deckUid: leafUidByCardId.get(reviewId.split("::")[0]) ?? studyNode.uid,
+        reviewId,
+      })),
+    );
+  }, [studyNode, sessionReviewIds, sessionDialogOpen, leafUidByCardId, reviewTick]);
 
   // Card id → declared pack lang, so study faces follow the CONTENT's
   // direction (Arabic decks render RTL even when the UI is English).
@@ -895,7 +1007,7 @@ function FlashcardStudioInner({
         const content = leafContent.get(node.uid);
         if (content?.type === "flashcard") {
           for (const card of (content as FlashcardContent).cards) {
-            map.set(card.id, node.lang);
+            if (!map.has(card.id)) map.set(card.id, node.lang);
           }
         }
         return;
@@ -908,7 +1020,11 @@ function FlashcardStudioInner({
 
   // The card area and every action below read the SESSION, never the deck —
   // otherwise a 5-card session would paint the deck's first five cards.
-  const currentCard = sessionCards[cardIndex];
+  const currentCard = currentSessionCard?.study;
+
+  /** The leaf deck the current card's reviews belong to. Inside a session it
+   *  comes from the frozen card; outside (the sheet's own preview) the deck. */
+  const currentDeckUid = currentSessionCard?.deckUid ?? studyNode?.uid ?? "";
 
   /** Seeds the note NotesPanel creates for this card. `engine` + `itemId` are
    *  what let a later reader (or the report dialog) jump back to the exact card
@@ -929,16 +1045,15 @@ function FlashcardStudioInner({
   // What each rating would schedule for the current card. Reads through the same
   // scheduler `recordReview` calls, so the button labels cannot drift from the
   // maths. Falls back to a never-reviewed card when there is nothing loaded.
-  const reviewTick = useReviewTick();
   const ratePreview = React.useMemo(
     () =>
       flashcardReview.previewIntervals(
-        activeSession?.deckUid ?? "",
+        currentDeckUid,
         currentCard?.reviewId ?? "",
       ),
     // reviewTick is the invalidation signal for a scheduler read backed by an
     // external store — without it the labels would freeze after the first tap.
-    [activeSession?.deckUid, currentCard?.reviewId, reviewTick],
+    [currentDeckUid, currentCard?.reviewId, reviewTick],
   );
 
   /** Report context for the current card. `qid` carries the CARD's review id,
@@ -953,9 +1068,10 @@ function FlashcardStudioInner({
     if (!currentCard) return undefined;
     const card = currentCard.card;
     const clip = (v?: string) => (v ? v.slice(0, TICKET_CARD_FIELD_MAX) : undefined);
+    const packTitle = findNodeByUid(tree, currentDeckUid)?.title ?? studyNode?.title;
     return {
-      packUid: studyNode?.uid,
-      packTitle: studyNode?.title,
+      packUid: currentDeckUid || studyNode?.uid,
+      packTitle,
       qid: currentCard.reviewId,
       engine: "flashcard",
       questionExcerpt: cardNoteTitle(currentCard.card) || undefined,
@@ -969,7 +1085,7 @@ function FlashcardStudioInner({
         extra: clip(card.extra),
       },
     };
-  }, [currentCard, studyNode?.uid, studyNode?.title]);
+  }, [currentCard, currentDeckUid, studyNode?.uid, studyNode?.title, tree]);
 
   /** Open a session on an explicit set of study-card ids. The set is chosen by
    *  the session sheet — this function only mounts the session.
@@ -982,12 +1098,17 @@ function FlashcardStudioInner({
     const byId = new Map(currentDeckCards.map((card) => [card.reviewId, card]));
     const cards = reviewIds
       .map((id) => byId.get(id))
-      .filter((card): card is StudyCard => card !== undefined);
+      .filter((card): card is StudyCard => card !== undefined)
+      .map((study) => ({
+        // The leaf the card was authored in — a folder session aggregates many
+        // leaves and reviews are keyed per leaf.
+        deckUid: leafUidByCardId.get(study.card.id) ?? studyNode.uid,
+        study,
+      }));
     if (cards.length === 0) return;
     haptic("selection");
     setActiveSession({
       id: nextSessionId(),
-      deckUid: studyNode.uid,
       cards,
     });
     setCardIndex(0);
@@ -998,13 +1119,43 @@ function FlashcardStudioInner({
     setMode("study");
   }
 
-  /** Load a deck/folder and open the session-setup sheet on it. */
+  /** Load a deck/folder and open the session-setup sheet on it.
+   *
+   *  Deliberately does NOT bail when the content hasn't landed yet: the sheet
+   *  renders from `currentDeckCards`, which fills in as the warm pass commits,
+   *  so a cold deck opens on "0" for a beat and then shows its real counts.
+   *  Reading the merged cards straight after `await ensureLoaded` was a stale
+   *  closure — the state update had not committed — and made a click on an
+   *  unwarmed deck silently do nothing. */
   async function openSessionDialog(node: ContentTreeNode) {
-    await ensureLoaded(node);
-    if (mergeCards(collectLeafUids(node)).length === 0) return;
+    // Open first, warm second: the sheet renders from `currentDeckCards`, which
+    // fills in as the leaf commits, so a cold deck shows its header at once and
+    // its real counts a beat later instead of the click appearing to do nothing.
     setStudyNodeUid(node.uid);
     setSessionDialogOpen(true);
+    setDeckWarming(true);
+    try {
+      await ensureLoaded(node);
+    } finally {
+      setDeckWarming(false);
+    }
   }
+
+  /** A bare `/flashcards?uid=<deck>` link must land ON that deck, not on the hub.
+   *  `uid` is otherwise only validated for a friendlier "not found" state, so a
+   *  link shared from a deck card (or a browser reload of one) used to lose the
+   *  deck entirely. Guarded by a ref so closing the sheet does not reopen it,
+   *  and skipped while a session is in flight rather than interrupting it. */
+  const deepLinkOpenedRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (!uid || tree.length === 0 || deepLinkError) return;
+    if (mode === "study" || mode === "complete") return;
+    if (deepLinkOpenedRef.current === uid) return;
+    const node = findNodeByUid(tree, uid);
+    if (!node) return;
+    deepLinkOpenedRef.current = uid;
+    void openSessionDialog(node);
+  }, [uid, tree, deepLinkError, mode]);
 
   /**
    * Re-run the current deck.
@@ -1019,16 +1170,35 @@ function FlashcardStudioInner({
    */
   async function restartDeck() {
     if (!studyNode) return;
-    await ensureLoaded(studyNode);
-    if (mergeCards(collectLeafUids(studyNode)).length === 0) return;
     setSessionDialogOpen(true);
+    setDeckWarming(true);
+    try {
+      await ensureLoaded(studyNode);
+    } finally {
+      setDeckWarming(false);
+    }
   }
 
   /** Forget this deck's review history — explicit, and asked for first. */
   function resetDeckProgress() {
     if (!studyNode || sessionReviewIds.length === 0) return;
     haptic("warning");
-    flashcardReview.clearDeck(studyNode.uid, sessionReviewIds);
+    // Clear each card under its OWN leaf: a folder's records live per leaf, and
+    // clearing them under the folder uid would tombstone nothing the cards read.
+    const byLeaf = new Map<string, string[]>();
+    for (const reviewId of sessionReviewIds) {
+      const leafUid = leafUidByCardId.get(reviewId.split("::")[0]) ?? studyNode.uid;
+      const list = byLeaf.get(leafUid);
+      if (list) list.push(reviewId);
+      else byLeaf.set(leafUid, [reviewId]);
+    }
+    for (const [leafUid, ids] of byLeaf) flashcardReview.clearDeck(leafUid, ids);
+    // A branch session may have written legacy records under the folder uid
+    // before cards carried their leaf; tombstone those too so the reset is
+    // complete for anyone upgrading mid-history.
+    if (studyNode.items.length > 0) {
+      flashcardReview.clearDeck(studyNode.uid, sessionReviewIds);
+    }
     setResetConfirmOpen(false);
     setSessionDialogOpen(true);
     toast({ title: t("flash.deck.reset") });
@@ -1042,9 +1212,23 @@ function FlashcardStudioInner({
     setTimeout(() => setIsFlipping(false), 350);
   }
 
+  /** Where the current press started, so a scroll-drag inside the card is not
+   *  mistaken for a tap. A long answer scrolls under the thumb; without this,
+   *  dragging it revealed the back the moment the finger lifted. */
+  const tapStartRef = React.useRef<{ x: number; y: number } | null>(null);
+
+  function handleCardPointerDown(e: React.PointerEvent<HTMLDivElement>) {
+    tapStartRef.current = { x: e.clientX, y: e.clientY };
+  }
+
   /** A tap on the card reveals it — unless it landed on a link or control
    *  inside the rich text, which must keep its own behaviour. */
   function handleCardTap(e: React.MouseEvent<HTMLDivElement>) {
+    const start = tapStartRef.current;
+    tapStartRef.current = null;
+    // A drag is a scroll, not a tap. `click` still fires after a short drag on
+    // most browsers, and the card face is the scroll surface itself.
+    if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) return;
     const target = e.target as HTMLElement;
     // Images open the app-wide lightbox; links, controls and text selections
     // keep their own behaviour. Everything else on the face reveals the card.
@@ -1059,24 +1243,30 @@ function FlashcardStudioInner({
     const cardId = currentCard.reviewId;
     const previousRating = sessionResults.find((r) => r.cardId === cardId)?.rating ?? null;
     const { previous } = flashcardReview.recordReview(
-      activeSession.deckUid,
+      currentDeckUid,
       cardId,
       rating,
     );
     // Idempotent by card id: navigating back and re-rating replaces that card's
     // result instead of appending a second one (which used to push "reviewed"
     // past the session size and double-count it on the completion screen).
-    setSessionResults((prev) => {
-      const at = prev.findIndex((r) => r.cardId === cardId);
-      if (at < 0) return [...prev, { cardId, rating }];
-      const next = prev.slice();
+    const nextResults = (() => {
+      const at = sessionResults.findIndex((r) => r.cardId === cardId);
+      if (at < 0) return [...sessionResults, { cardId, rating }];
+      const next = sessionResults.slice();
       next[at] = { cardId, rating };
       return next;
-    });
-    setUndoEntry({ cardIndex, cardId, previous, previousRating });
+    })();
+    setSessionResults(nextResults);
+    setUndoEntry({ cardIndex, cardId, deckUid: currentDeckUid, previous, previousRating });
 
-    if (cardIndex < sessionCards.length - 1) {
-      setCardIndex((i) => i + 1);
+    // Advance to the next card that has no rating yet, wrapping to the start.
+    // Ending on "I rated the last POSITION" let a student page to the end,
+    // rate one card and be told the session was complete with N-1 unrated.
+    const rated = new Set(nextResults.map((r) => r.cardId));
+    const nextIndex = findNextUnrated(cardIndex, sessionCards, rated);
+    if (nextIndex >= 0) {
+      setCardIndex(nextIndex);
       setFlipped(false);
       setIsFlipping(false);
     } else {
@@ -1095,7 +1285,7 @@ function FlashcardStudioInner({
   function undoLastRating() {
     if (!undoEntry || !activeSession) return;
     haptic("light");
-    flashcardReview.revertReview(activeSession.deckUid, undoEntry.cardId, undoEntry.previous);
+    flashcardReview.revertReview(undoEntry.deckUid, undoEntry.cardId, undoEntry.previous);
     setSessionResults((prev) => {
       const rest = prev.filter((r) => r.cardId !== undoEntry.cardId);
       // Re-rating an earlier card replaces its result; undo restores that
@@ -1137,6 +1327,10 @@ function FlashcardStudioInner({
     if (mode !== "study") return;
     const handler = (e: KeyboardEvent) => {
       if (e.defaultPrevented || isTextInput(e.target)) return;
+      // A sheet/panel over the card owns the keyboard. Without this, opening
+      // the session sheet from inside study left the digits rating the card
+      // hidden behind it and Esc closing the whole session under the sheet.
+      if (sessionDialogOpen || settingsOpen || notesOpen || reportOpen || resetConfirmOpen) return;
       const actionId = matchSingleChordBinding(e, bindings, "flashcard");
       if (!actionId) return;
       switch (actionId) {
@@ -1172,7 +1366,7 @@ function FlashcardStudioInner({
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [mode, flipped, cardIndex, isFlipping, currentCard, sessionCards, studyNode, bindings]);
+  }, [mode, flipped, cardIndex, isFlipping, currentCard, sessionCards, studyNode, bindings, sessionDialogOpen, settingsOpen, notesOpen, reportOpen, resetConfirmOpen]);
 
   // The card is a single scrolling surface, not a swipe gallery: a long
   // question or answer scrolls under the thumb instead of paging away. The
@@ -1318,6 +1512,11 @@ function FlashcardStudioInner({
           </div>
           <motion.div
             className="flex-1 min-h-0 flex flex-col overflow-y-auto overscroll-contain osler-scroll bg-[color-mix(in_oklch,var(--primary)_4%,var(--card))] rounded-b-xl"
+            aria-hidden={!isFlipped}
+            // The answer layer is mounted (it slides up from underneath) but a
+            // hidden answer must not be reachable by keyboard or a screen
+            // reader — 35% opacity is not invisible to assistive tech.
+            inert={!isFlipped}
             animate={{
               opacity: isFlipped ? 1 : 0.35,
               y: isFlipped ? 0 : 10,
@@ -1357,6 +1556,9 @@ function FlashcardStudioInner({
           className="absolute inset-0 flex flex-col overflow-y-auto overscroll-contain osler-scroll bg-card rounded-xl"
           style={{ originY: 0, pointerEvents: isFlipped ? "none" : "auto" }}
           aria-hidden={isFlipped}
+          // Collapsed to scaleY 0 rather than unmounted (so the flip can animate
+          // both ways); its links must not stay in the tab order afterwards.
+          inert={isFlipped}
           animate={{
             scaleY: isFlipped ? 0 : 1,
             opacity: isFlipped ? 0 : 1,
@@ -1835,6 +2037,7 @@ function FlashcardStudioInner({
       records={deckRecords}
       buckets={deckBuckets}
       cardCount={deckCardCount}
+      loading={deckWarming && sessionReviewIds.length === 0}
       onStart={startSession}
     />
   );
@@ -2073,6 +2276,7 @@ function FlashcardStudioInner({
               key={`${activeSession?.id ?? "session"}:${currentCard.reviewId}`}
               className={cn("w-full h-full", flashcardWidthClass(flashSettings.cardWidth))}
               onClick={handleCardTap}
+              onPointerDown={handleCardPointerDown}
             >
               {renderFlashcardFace(currentCard, flipped)}
             </div>

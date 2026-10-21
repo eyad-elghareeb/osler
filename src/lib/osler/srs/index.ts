@@ -20,9 +20,12 @@ export {
   isLeech,
   classifyCards,
   filterByScope,
-  scopeCounts,
+  scopeCardCounts,
   buildSession,
   buildCramSession,
+  collapseToCards,
+  pickOneUnitPerCard,
+  shuffleCardGroups,
   siblingReviewIds,
 } from "./pool";
 export type { DeckScope, CardOrder, PoolCard, RecordLookup } from "./pool";

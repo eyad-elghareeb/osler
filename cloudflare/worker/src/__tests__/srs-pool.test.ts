@@ -3,9 +3,12 @@ import {
   LEECH_LAPSE_THRESHOLD,
   classifyCards,
   filterByScope,
-  scopeCounts,
+  scopeCardCounts,
   buildSession,
   buildCramSession,
+  collapseToCards,
+  pickOneUnitPerCard,
+  shuffleCardGroups,
   siblingReviewIds,
 } from "../../../../src/lib/osler/srs/pool";
 
@@ -82,8 +85,8 @@ describe("filterByScope", () => {
   });
 });
 
-describe("scopeCounts", () => {
-  it("counts every scope, and they need not sum to the total", () => {
+describe("scopeCardCounts", () => {
+  it("counts every scope in SOURCE CARDS, and they need not sum to the total", () => {
     const cards = classifyCards(
       ids,
       lookup({
@@ -94,10 +97,17 @@ describe("scopeCounts", () => {
       }),
       NOW,
     );
-    const c = scopeCounts(cards);
+    const c = scopeCardCounts(cards);
     // new + due overlap (a new card is due), so the scopes deliberately do not
     // sum to the total — the UI labels each filter independently.
     expect(c).toEqual({ due: 2, new: 1, leech: 1, all: 5 });
+  });
+
+  it("counts a three-blank cloze card once, not three times", () => {
+    // The session sheet can only open one blank per card, so a pill saying 3
+    // would promise a session Start cannot deliver.
+    const cards = classifyCards(["a::c1", "a::c2", "a::c3", "b"], lookup({}), NOW);
+    expect(scopeCardCounts(cards)).toEqual({ due: 2, new: 2, leech: 0, all: 2 });
   });
 });
 
@@ -190,6 +200,81 @@ describe("buildCramSession", () => {
       recent: rec({ reviewCount: 3, lapses: 1, lastReviewed: NOW - 1000 }),
     });
     expect(buildCramSession(tied, 2, l)).toEqual(["old", "recent"]);
+  });
+});
+
+describe("collapseToCards", () => {
+  it("keeps one unit per source card, in the incoming order", () => {
+    const units = ["a::c1", "a::c2", "b::c1", "a::c3", "c", "b::c2"];
+    expect(collapseToCards(units, 0)).toEqual(["a::c1", "b::c1", "c"]);
+  });
+
+  it("caps in CARDS, not in review units", () => {
+    // The regression this guards: a three-blank card must not consume three
+    // slots of a two-card session.
+    const units = ["a::c1", "a::c2", "a::c3", "b::c1", "c::c1"];
+    expect(collapseToCards(units, 2)).toEqual(["a::c1", "b::c1"]);
+  });
+
+  it("leaves basic decks untouched", () => {
+    expect(collapseToCards(["a", "b", "c"], 2)).toEqual(["a", "b"]);
+  });
+
+  it("cap 0 means every card", () => {
+    expect(collapseToCards(["a::c1", "a::c2", "b"], 0)).toEqual(["a::c1", "b"]);
+  });
+
+  it("an empty list stays empty", () => {
+    expect(collapseToCards([], 10)).toEqual([]);
+  });
+});
+
+describe("pickOneUnitPerCard", () => {
+  const units = ["a::c1", "a::c2", "a::c3", "b::c1", "solo"];
+
+  it("keeps the incoming card order, one unit per card", () => {
+    const l = lookup({});
+    expect(pickOneUnitPerCard(units, l, 0)).toEqual(["a::c1", "b::c1", "solo"]);
+  });
+
+  it("prefers a never-reviewed sibling over a scheduled one", () => {
+    // c1 has been reviewed (c2/c3 have not), so the next session must teach a
+    // blank the student has never seen instead of repeating c1 forever.
+    const l = lookup({ "a::c1": rec({ reviewCount: 4, dueDate: NOW - 10_000 }) });
+    expect(pickOneUnitPerCard(units, l, 0)[0]).toBe("a::c2");
+  });
+
+  it("when every sibling is scheduled, takes the most overdue", () => {
+    const l = lookup({
+      "a::c1": rec({ reviewCount: 2, dueDate: NOW - 1_000 }),
+      "a::c2": rec({ reviewCount: 2, dueDate: NOW - 90_000 }),
+      "a::c3": rec({ reviewCount: 2, dueDate: NOW - 5_000 }),
+    });
+    expect(pickOneUnitPerCard(units, l, 0)[0]).toBe("a::c2");
+  });
+
+  it("caps in cards, not in units", () => {
+    expect(pickOneUnitPerCard(units, lookup({}), 2)).toEqual(["a::c1", "b::c1"]);
+  });
+
+  it("a basic card stays itself", () => {
+    expect(pickOneUnitPerCard(["solo"], lookup({}), 10)).toEqual(["solo"]);
+  });
+});
+
+describe("shuffleCardGroups", () => {
+  it("keeps a card's units together in authored order", () => {
+    const ids = ["a::c1", "a::c2", "b", "c::c1", "c::c2", "c::c3"];
+    const out = shuffleCardGroups(ids);
+    expect([...out].sort()).toEqual([...ids].sort());
+    // Units of one card must be contiguous: a cap that cut a group in half
+    // would reintroduce the multi-unit bias this function removes.
+    const cardIds = out.map((id) => id.split("::")[0]);
+    for (let i = 1; i < cardIds.length; i++) {
+      if (cardIds[i] === cardIds[i - 1]) continue;
+      expect(cardIds.slice(i)).not.toContain(cardIds[i - 1]);
+    }
+    expect(out.filter((id) => id.startsWith("a::"))).toEqual(["a::c1", "a::c2"]);
   });
 });
 

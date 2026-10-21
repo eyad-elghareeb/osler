@@ -250,6 +250,29 @@ function unwrapCategoryDuplicateRoots(nodes: ContentTreeNode[], folder: string):
  */
 const ASSET_DIR_NAMES = new Set(["images", "assets"]);
 
+/**
+ * Every node in the tree — branches AND leaves — in document order.
+ *
+ * `flattenTree` returns only leaves, so a caller that needs to roll a per-leaf
+ * figure up the tree (a branch's due count, a folder's card total) had no way to
+ * address an intermediate folder: it existed in the tree, but never in the list.
+ * Asset subdirectories are skipped here for the same reason they are skipped
+ * there — they are not content, and a manifest may still list them as nodes.
+ */
+export function flattenAllNodes(nodes: ContentTreeNode[]): ContentTreeNode[] {
+  const out: ContentTreeNode[] = [];
+  function walk(list: ContentTreeNode[]) {
+    for (const node of list) {
+      const lastSeg = node.path.replace(/\/$/, "").split("/").pop() ?? "";
+      if (ASSET_DIR_NAMES.has(lastSeg)) continue;
+      out.push(node);
+      if (node.items.length > 0) walk(node.items);
+    }
+  }
+  walk(nodes);
+  return out;
+}
+
 export function flattenTree(nodes: ContentTreeNode[]): ContentTreeNode[] {
   const leaves: ContentTreeNode[] = [];
   function walk(list: ContentTreeNode[]) {

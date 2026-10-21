@@ -895,6 +895,7 @@ export const en = {
     "flash.deck.resetConfirm": "Reset deck",
     "flash.deck.resetAction": "Reset deck progress",
     "flash.session.nothingDue": "Nothing due in this deck",
+    "flash.session.loadingDeck": "Loading cards…",
     "flash.undo": "Undo last rating",
     "flash.report": "Report a problem with this card",
     "support.contextCardId": "Card ID",

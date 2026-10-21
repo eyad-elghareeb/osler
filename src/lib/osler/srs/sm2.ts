@@ -63,12 +63,14 @@ export function schedule(
   }
 
   if (rating !== "again" && interval > 0) {
-    interval = Math.min(interval, config.maxIntervalDays);
-    // Fuzz only where a small relative jitter is meaningful.
+    // Fuzz only where a small relative jitter is meaningful. Applied BEFORE the
+    // ceiling clamp: clamping first lets a +5% jitter push a 365-day interval
+    // past `maxIntervalDays`, which is a bound the user configured.
     if (reps >= config.fuzzAfterReps && config.fuzzPercent > 0) {
       const jitter = (Math.random() * 2 - 1) * config.fuzzPercent;
       interval = Math.max(1, interval * (1 + jitter));
     }
+    interval = Math.min(interval, config.maxIntervalDays);
   }
 
   const dueInMinutes = relearnStep > 0

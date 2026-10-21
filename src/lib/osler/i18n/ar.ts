@@ -896,6 +896,7 @@ export const ar = {
     "flash.deck.resetConfirm": "إعادة الضبط",
     "flash.deck.resetAction": "إعادة ضبط تقدّم الحزمة",
     "flash.session.nothingDue": "لا توجد بطاقات مستحقة في هذه الحزمة",
+    "flash.session.loadingDeck": "جارٍ تحميل البطاقات…",
     "flash.undo": "تراجع عن آخر تقييم",
     "flash.report": "الإبلاغ عن مشكلة في هذه البطاقة",
     "support.contextCardId": "معرّف البطاقة",

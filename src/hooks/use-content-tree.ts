@@ -9,7 +9,6 @@ import type {
   EngineType,
   FlashcardContent,
 } from "@/lib/osler/types";
-import { flashcardReview } from "@/lib/osler/storage";
 
 type LeafItem = { node: ContentTreeNode; content: AnyContent | null };
 
@@ -45,9 +44,6 @@ interface UseContentTreeResult {
 
   /** Count total cards under a node */
   nodeCardCount(node: ContentTreeNode): number;
-
-  /** Count due cards under a node */
-  nodeDueCount(node: ContentTreeNode): number;
 
   /** Flatten a tree to leaf nodes */
   flattenTree(nodes: ContentTreeNode[]): ContentTreeNode[];
@@ -169,19 +165,6 @@ export function useContentTree(options?: UseContentTreeOptions): UseContentTreeR
     return mergeCards(collectLeafUids(node)).length;
   }, [mergeCards]);
 
-  const nodeDueCount = React.useCallback((node: ContentTreeNode): number => {
-    const uids = collectLeafUids(node);
-    let sum = 0;
-    for (const uid of uids) {
-      const content = leafContent.get(uid);
-      if (content?.type === "flashcard") {
-        const cardIds = (content as FlashcardContent).cards.map((c) => c.id);
-        sum += flashcardReview.getCardsDue(uid, cardIds).length;
-      }
-    }
-    return sum;
-  }, [leafContent]);
-
   const ensureLoaded = React.useCallback(async (node: ContentTreeNode): Promise<void> => {
     const leaves = flattenTree([node]);
 
@@ -213,7 +196,6 @@ export function useContentTree(options?: UseContentTreeOptions): UseContentTreeR
     collectLeafUids,
     mergeCards,
     nodeCardCount,
-    nodeDueCount,
     flattenTree,
-  }), [trees, items, leafContent, loading, loadError, ensureLoaded, mergeCards, nodeCardCount, nodeDueCount]);
+  }), [trees, items, leafContent, loading, loadError, ensureLoaded, mergeCards, nodeCardCount]);
 }

@@ -70,13 +70,19 @@ export function filterByScope(cards: PoolCard[], scope: DeckScope): PoolCard[] {
   }
 }
 
-/** Counts for every scope, so the UI can label each filter before selecting it. */
-export function scopeCounts(cards: PoolCard[]): Record<DeckScope, number> {
+/** Counts for every scope, so the UI can label each filter before selecting it.
+ *
+ *  In SOURCE CARDS, not review units: the sheet opens at most one unit per card
+ *  (see `collapseToCards`), so a three-blank cloze card must count once in every
+ *  filter — otherwise the pill says 3 while Start can only ever open 1. */
+export function scopeCardCounts(cards: PoolCard[]): Record<DeckScope, number> {
+  const distinct = (scope: DeckScope) =>
+    new Set(filterByScope(cards, scope).map((c) => c.reviewId.split("::")[0])).size;
   return {
-    due: cards.filter((c) => c.isDue).length,
-    new: cards.filter((c) => c.isNew).length,
-    leech: cards.filter((c) => c.lapses >= LEECH_LAPSE_THRESHOLD).length,
-    all: cards.length,
+    due: distinct("due"),
+    new: distinct("new"),
+    leech: distinct("leech"),
+    all: distinct("all"),
   };
 }
 
@@ -124,6 +130,34 @@ export function buildCramSession(
   return ranked.slice(0, Math.max(0, count)).map((c) => c.reviewId);
 }
 
+/**
+ * Keep at most one study unit per source card, in the given order.
+ *
+ * A cloze card expands into one unit per blank, but the session sheet shows
+ * them one card at a time: showing every blank of one passage back to back is
+ * memorising the page, and rating the first leaks the answer to the next.
+ *
+ * Collapsing AFTER capping is the bug this exists to prevent — a three-blank
+ * card could fill three of ten slots and the sheet would promise ten cards
+ * while opening eight. Collapsing BEFORE capping makes `cap` count cards.
+ * The first unit of a card in the incoming order wins, so the caller's
+ * ordering (deck, shuffled, or cram-ranked) decides which blank is shown.
+ *
+ * `cap = 0` means no cap.
+ */
+export function collapseToCards(reviewIds: string[], cap: number): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const id of reviewIds) {
+    const cardId = id.split("::")[0];
+    if (seen.has(cardId)) continue;
+    seen.add(cardId);
+    out.push(id);
+    if (cap > 0 && out.length >= cap) break;
+  }
+  return out;
+}
+
 /** Fisher-Yates. Returns a new array; the input is untouched. */
 function shuffle<T>(input: T[]): T[] {
   for (let i = input.length - 1; i > 0; i--) {
@@ -131,6 +165,55 @@ function shuffle<T>(input: T[]): T[] {
     [input[i], input[j]] = [input[j], input[i]];
   }
   return input;
+}
+
+/**
+ * Shuffle by SOURCE CARD, keeping each card's cloze units together.
+ *
+ * Shuffling review units and then taking one per card would bias the sample
+ * toward cloze cards: a three-blank card has three chances to land in the first
+ * `cap` units, a basic card only one. Shuffling card groups and then picking a
+ * representative gives every card the same probability of being chosen.
+ */
+export function shuffleCardGroups(reviewIds: string[]): string[] {
+  const groups = new Map<string, string[]>();
+  for (const id of reviewIds) {
+    const cardId = id.split("::")[0];
+    const group = groups.get(cardId);
+    if (group) group.push(id);
+    else groups.set(cardId, [id]);
+  }
+  return shuffle([...groups.values()]).flat();
+}
+
+/**
+ * One study unit per source card, picking the unit that most needs review.
+ *
+ * A cloze card is one source card with several blanks. A session must show at
+ * most one blank (see `collapseToCards`), but always keeping the FIRST unit
+ * means only `c1` is ever studied: `c2` and `c3` accumulate a schedule and are
+ * never shown. Ordering siblings by due date — and putting a never-reviewed
+ * sibling ahead of any reviewed one — rotates the blanks naturally, because the
+ * unit just rated moves out of the due queue while its untouched siblings stay
+ * in it.
+ *
+ * Card ORDER is the incoming order: only the representative unit changes.
+ */
+export function pickOneUnitPerCard(
+  reviewIds: string[],
+  lookup: RecordLookup,
+  cap: number,
+): string[] {
+  /** Never reviewed sorts ahead of every real due date: teach the blank first. */
+  const dueAt = (id: string): number => lookup(id)?.dueDate ?? Number.NEGATIVE_INFINITY;
+  const best = new Map<string, string>();
+  for (const id of reviewIds) {
+    const cardId = id.split("::")[0];
+    const incumbent = best.get(cardId);
+    if (incumbent === undefined || dueAt(id) < dueAt(incumbent)) best.set(cardId, id);
+  }
+  const out = [...best.values()];
+  return cap > 0 ? out.slice(0, cap) : out;
 }
 
 /**

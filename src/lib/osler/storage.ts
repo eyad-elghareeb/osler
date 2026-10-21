@@ -2250,16 +2250,6 @@ function flashcardKey(deckUid: string, cardId: string): string {
 }
 
 export const flashcardReview = {
-  get(cardId: string): FlashcardReviewRecord | null {
-    // Search through cache for this cardId (tombstoned resets read as absent)
-    for (const [k, v] of memoryCache) {
-      if (k.startsWith("flashcardReviews:") && k.endsWith(`:${cardId}`)) {
-        return (v as FlashcardReviewRecord).deletedAt ? null : (v as FlashcardReviewRecord);
-      }
-    }
-    return null;
-  },
-
   getAll(): Record<string, FlashcardReviewRecord> {
     const result: Record<string, FlashcardReviewRecord> = {};
     for (const [k, v] of memoryCache) {
@@ -2271,30 +2261,25 @@ export const flashcardReview = {
     return result;
   },
 
-  getCardsDue(deckUid: string, cardIds: string[]): string[] {
-    const reviews = flashcardReview.getAll();
-    const now = Date.now();
-    return cardIds.filter((id) => {
-      const key = flashcardKey(deckUid, id);
-      const r = reviews[key];
-      return !r || r.dueDate <= now;
-    });
-  },
-
-  /** Due counts for many decks in ONE cache pass. The per-deck getCardsDue
-   *  above walks the whole hydrated cache each call, so a grid that calls it
-   *  per deck pays O(decks × cache) — this pays O(cache + cards) total. */
-  dueCounts(decks: Array<{ uid: string; cardIds: string[] }>): Map<string, number> {
+  /** Due counts for many decks in ONE cache pass.
+   *
+   *  Counted in SOURCE CARDS, not review units: a cloze card expands into one
+   *  unit per blank, and a deck tile that says "3 due" while the session sheet
+   *  can only open one card per source is a lie. A card is due when any of its
+   *  units is due. `reviewIds` may therefore contain sibling units. */
+  dueCounts(decks: Array<{ uid: string; reviewIds: string[] }>): Map<string, number> {
     const reviews = flashcardReview.getAll();
     const now = Date.now();
     const out = new Map<string, number>();
-    for (const { uid, cardIds } of decks) {
-      let due = 0;
-      for (const id of cardIds) {
+    for (const { uid, reviewIds } of decks) {
+      const dueCards = new Set<string>();
+      for (const id of reviewIds) {
+        const cardId = id.split("::")[0];
+        if (dueCards.has(cardId)) continue;
         const r = reviews[flashcardKey(uid, id)];
-        if (!r || r.dueDate <= now) due++;
+        if (!r || r.dueDate <= now) dueCards.add(cardId);
       }
-      out.set(uid, due);
+      out.set(uid, dueCards.size);
     }
     return out;
   },
@@ -2396,16 +2381,22 @@ export const flashcardReview = {
   },
 
   /**
-   * One deck's records, keyed by bare review id — the lookup shape the session
-   * builder needs, so the studio does not have to reach into the raw cache-key
-   * format (`<uid>:<reviewId>`) itself.
+   * Records for a set of study units, keyed by bare review id — the lookup
+   * shape the session builder needs, so callers do not have to reach into the
+   * raw cache-key format (`<uid>:<reviewId>`).
+   *
+   * Takes (uid, reviewId) pairs rather than one deck uid because a branch
+   * session aggregates many leaf decks: a folder's cards must be looked up in
+   * the leaf they were authored in, not under the folder's own uid.
    */
-  recordsForDeck(deckUid: string, reviewIds: string[]): Record<string, RawReviewRecord> {
+  recordsForCards(
+    cards: Array<{ deckUid: string; reviewId: string }>,
+  ): Record<string, RawReviewRecord> {
     const all = flashcardReview.getAll();
     const out: Record<string, RawReviewRecord> = {};
-    for (const id of reviewIds) {
-      const r = all[flashcardKey(deckUid, id)];
-      if (r) out[id] = r;
+    for (const { deckUid, reviewId } of cards) {
+      const r = all[flashcardKey(deckUid, reviewId)];
+      if (r) out[reviewId] = r;
     }
     return out;
   },
