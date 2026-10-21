@@ -810,9 +810,9 @@ The admin frontend exposes three new views (registered in
 
 ## Architecture
 
-### Single-page view routing
+### App routing
 
-The app uses real **path-based Next.js App Router routes** (e.g. `/qbank/[uid]`, `/library/[article]`, `/settings/[section]`) rather than query-param view state. All app views live under the `(app)` route group; the studios render in hub or session mode depending on whether a dynamic segment (`uid` / `article` / `video` / `section`) is present.
+The app uses **static Next.js App Router route files** with query parameters for selected content (for example, `/qbank/?uid=<pack>`, `/library/?article=<id>`, and `/settings/?section=<section>`). There are no dynamic path-segment routes. App views live under the `(app)` route group; each page reads its query parameters with `useSearchParams()` and renders its hub or selected content.
 
 Navigation goes through `useOslerRouter()` / `routeFor()` in `@/lib/osler/navigation.ts`:
 

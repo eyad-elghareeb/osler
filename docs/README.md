@@ -33,7 +33,7 @@ This folder contains the complete documentation for the Osler medical study plat
 | [`tauri-admin.md`](./tauri-admin.md) | Operators | Tauri desktop admin app: build, first-run, setup wizard, config editor, instance generator, content editor, build runner, git ops, deployment providers, troubleshooting. |
 | [`contributing.md`](./contributing.md) | Contributors | Dev setup, coding conventions, i18n rule, git workflow, adding content packs / engine plugins / admin endpoints, releasing. |
 | [`design-library-roadmap.md`](./design-library-roadmap.md) | Designers / Contributors | Decision framework and integration rules for bringing curated motion, form, analytics, and marketing components into Osler without fragmenting its design system. |
-| [`routing-migration-plan.md`](./routing-migration-plan.md) | Developers | Path-based routing + cookie-auth implementation notes, route map, security fixes, and rollback plan. |
+| [`routing-migration-plan.md`](./routing-migration-plan.md) | Developers | Historical v0.2 routing and cookie-auth migration notes. Current static-export routing and sessions are documented in [`cloudflare-static-worker.md`](./cloudflare-static-worker.md) and [`security.md`](./security.md). |
 
 ## Related files outside `docs/`
 

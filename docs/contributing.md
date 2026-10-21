@@ -183,13 +183,12 @@ A high-level map of the repo. Linked files are the canonical entry points — re
 ```
 osler/
 ├── src/
-│   ├── app/                      ← Next.js App Router (path-based routes under `(app)`)
-│   │   ├── (app)/                ← Protected views — dashboard, learn, qbank, library, flashcards, osce, videos, profile, settings (+ `[uid]` / `[article]` / `[video]` / `[section]` dynamic routes)
+│   ├── app/                      ← Next.js App Router (static route files under `(app)`)
+│   │   ├── (app)/                ← App views; selected content uses query params on static routes
 │   │   ├── login/                ← Login gate with `next` param validation
-│   │   ├── api/                  ← API routes (auth/session issues the osler-session cookie, r2-fetch)
 │   │   ├── layout.tsx            ← Root layout — fonts, theme provider, i18n provider
 │   │   ├── globals.css           ← Design tokens (@theme inline) + utility classes
-│   │   └── sw.ts                 ← Service worker (Serwist) — precache + runtime cache
+│   ├── sw.ts                     ← Service worker entry point, built into `public/sw.js`
 │   ├── components/
 │   │   ├── osler/                ← App-specific components (the bulk of the codebase)
 │   │   │   ├── app-shell.tsx     ← Top bar + nav + view routing
@@ -208,13 +207,7 @@ osler/
 │   │   │   └── ...               ← Many more (notes, AI assistant, calculator, lab-values, sync)
 │   │   └── ui/                   ← 49 shadcn/ui primitives — do NOT add custom logic here
 │   ├── hooks/                    ← Shared React hooks
-│   │   ├── use-content-tree.ts   ← Content loading + tree queries
-│   │   ├── use-content-cache.ts  ← Per-pack precaching for offline use
-│   │   ├── use-native.ts         ← useNetworkInfo / useBiometricAvailability / useDocumentVisibility
-│   │   ├── use-shortcuts.ts      ← Keyboard shortcut system
-│   │   ├── use-article-highlighter.ts
-│   │   ├── use-gestures.ts
-│   │   └── ...
+│   │   └── ...                   ← Shared content, native, navigation, and UI hooks
 │   └── lib/
 │       ├── utils.ts              ← cn() helper
 │       └── osler/                ← Business logic
@@ -227,9 +220,9 @@ osler/
 │           ├── i18n.ts           ← UI dictionary (en + ar) — EVERY new key in BOTH
 │           ├── shortcuts.ts
 │           ├── grading.ts        ← Gemini answer grading + photo OCR
-│           ├── pdf.ts            ← jsPDF export engine (uses arabic.ts + pdf-fonts.ts)
+│           ├── pdf/              ← Lazy-loaded PDF module (public API: `@/lib/osler/pdf`)
 │           ├── arabic.ts         ← BiDi reordering + letter shaping for PDF
-│           ├── pdf-fonts.ts      ← Embedded Poppins / Lora / Cairo fonts
+│           ├── pdf-fonts.ts      ← Embedded font assets and registration
 │           ├── cloud/            ← Cloudflare Worker client (accounts, sync, admin)
 │           ├── sync/             ← P2P sync (WebRTC + MQTT + QR + file)
 │           └── native/           ← PWA native wrappers (haptics, VT, biometric, network, wake-lock)
@@ -263,7 +256,7 @@ osler/
 ├── SELF-HOSTING.md               ← User-facing self-hosting guide
 ├── README.md                     ← Project overview
 ├── CHANGELOG.md                  ← Release notes
-├── Caddyfile                     ← Sample reverse-proxy config for self-hosted
+├── Caddyfile                     ← Docker Compose Caddy proxy sample (`osler:80` upstream)
 ├── .nvmrc                        ← Node version pin (22)
 ├── .env.example                  ← Environment variable template
 └── package.json

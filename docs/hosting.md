@@ -205,7 +205,7 @@ npm run build
 
 ### Step 3: Serve the static export
 
-Osler is a static export — there is no Node server process. Caddy serves the `out/` directory directly:
+Osler is a static export, so there is no Next.js server runtime. This option uses `serve` as a small static file server on localhost; systemd keeps it running and Caddy handles public TLS and reverse proxying.
 
 ```bash
 sudo apt install -y caddy
@@ -245,10 +245,7 @@ sudo systemctl status osler
 ```caddyfile
 your-domain.com {
     encode gzip zstd
-    root * /opt/osler/out
-    file_server
-
-    try_files {path} {path}/ /index.html
+    reverse_proxy localhost:3000
 
     # Security headers
     header {
@@ -269,12 +266,14 @@ sudo systemctl reload caddy
 
 Caddy will auto-provision a Let's Encrypt TLS certificate on first request.
 
-### Step 5: Backend (Cloudflare Worker or local SQLite)
+### Step 5: Backend (Cloudflare Worker or offline)
 
-For self-hosted deployments you have two backend choices:
+For self-hosted deployments you have two supported choices:
 
 1. **Cloudflare Worker** — same as Option A. Point `ALLOWED_ORIGIN` to your VPS domain.
 2. **No backend** — set `cloud.enabled = false` in `osler.config.json`. The app runs entirely offline; no accounts, no sync.
+
+The repository does not include a local SQLite backend. Accounts and cross-device sync require the Cloudflare Worker unless you build and maintain a separate backend.
 
 ### Step 6: Updating
 
@@ -290,7 +289,7 @@ sudo systemctl restart osler
 
 ## 6. Option D: Docker container
 
-Osler is a static export, so the production image just needs to serve `out/`. A minimal Dockerfile (save as `Dockerfile` in the repo root):
+Osler is a static export, so the production image just needs to serve `out/`. Create a `Dockerfile` in the repo root; the repository does not include one:
 
 ```dockerfile
 # syntax=docker/dockerfile:1.7
@@ -299,6 +298,9 @@ WORKDIR /app
 COPY package*.json ./
 RUN npm ci
 COPY . .
+ARG NEXT_PUBLIC_CLOUD_API_URL
+ENV NEXT_PUBLIC_CLOUD_API_URL=${NEXT_PUBLIC_CLOUD_API_URL}
+RUN npm run generate-manifests
 RUN npm run build
 
 FROM nginx:1.27-alpine AS runner
@@ -308,7 +310,7 @@ EXPOSE 80
 CMD ["nginx", "-g", "daemon off;"]
 ```
 
-An `nginx.conf` that serves the static export (the app has no dynamic path-segment routes — pack/reader navigation uses query params on real static files, so no rewrite config is needed):
+Save the following as `nginx.conf` beside the Dockerfile. It serves the static export's real route files and returns 404 for missing paths; query parameters do not require rewrite rules:
 
 ```nginx
 server {
@@ -317,7 +319,7 @@ server {
     index index.html;
 
     location / {
-        try_files $uri $uri/ $uri/index.html /index.html;
+        try_files $uri $uri/ =404;
     }
 
     location /_next/static/ {
@@ -327,29 +329,30 @@ server {
 }
 ```
 
-Build and run:
+The cloud API URL is baked into the static export at build time. Pass it as a Docker build argument (or set `cloud.apiUrl` in `public/osler.config.json` before building):
 
 ```bash
-docker build -t osler:latest .
+docker build --build-arg NEXT_PUBLIC_CLOUD_API_URL=https://osler-cloud.example.workers.dev -t osler:latest .
 docker run -d \
   --name osler \
   -p 3000:80 \
-  -e NEXT_PUBLIC_CLOUD_API_URL=https://osler-cloud.example.workers.dev \
   --restart unless-stopped \
   osler:latest
 ```
 
 For Docker Compose with Caddy as TLS terminator:
 
+Put `NEXT_PUBLIC_CLOUD_API_URL=https://osler-cloud.example.workers.dev` in a `.env` file beside `docker-compose.yml`. Compose passes it to the image build; setting it only when the container starts cannot change the already-built static files.
+
 ```yaml
 # docker-compose.yml
 services:
   osler:
-    build: .
+    build:
+      context: .
+      args:
+        NEXT_PUBLIC_CLOUD_API_URL: ${NEXT_PUBLIC_CLOUD_API_URL:-}
     restart: unless-stopped
-    environment:
-      NODE_ENV: production
-      NEXT_PUBLIC_CLOUD_API_URL: https://osler-cloud.example.workers.dev
     expose:
       - "80"
 
@@ -371,14 +374,7 @@ volumes:
   caddy_config:
 ```
 
-`Caddyfile`:
-
-```caddyfile
-your-domain.com {
-    reverse_proxy osler:80
-    encode gzip zstd
-}
-```
+The root [`Caddyfile`](../Caddyfile) is used by this Compose example. Change `your-domain.com` to the domain pointed at this host before starting the stack.
 
 ```bash
 docker compose up -d
@@ -473,7 +469,7 @@ After deploying, run through this checklist to confirm everything works:
 | Cloudflare Worker | `cd cloudflare/worker && npm run tail` |
 | Cloudflare Pages | Dashboard → Pages → your project → Functions → Logs |
 | Vercel | Dashboard → your project → Logs |
-| VPS / systemd | `journalctl -u osler -f` |
+| VPS / systemd static file server | `journalctl -u osler -f` |
 | Docker | `docker compose logs -f osler` |
 
 ### Database inspection (Cloudflare D1)
@@ -496,7 +492,7 @@ npx wrangler r2 object get osler-content/content/library/abc123/published.json /
 
 - **D1**: `npx wrangler d1 export osler-cloud --remote --output=backup.sql`
 - **R2**: Use `r2 object get` per object or a script that walks the prefix tree
-- **VPS / Docker**: back up the entire `/opt/osler/out/` directory plus any local SQLite
+- **VPS / Docker**: retain the previous static build and Docker image tags for frontend rollback. User study progress is stored in each browser; back up D1 and R2 for cloud data. A custom backend's database needs its own backup plan.
 
 ### Scheduling cron
 

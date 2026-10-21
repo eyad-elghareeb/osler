@@ -425,7 +425,7 @@ If running with the Cloudflare Worker backend, set `cloud.enabled = true` and `c
 
 ### Step 5: Serve the static export
 
-Osler is a static export — there is no Node server process. Serve the `out/` directory directly with `npx serve` behind a systemd service.
+Osler is a static export, so there is no Next.js server runtime. This runbook uses `serve` as a small static file server on localhost; systemd keeps it running and Caddy handles public TLS and reverse proxying.
 
 Create `/etc/systemd/system/osler.service`:
 
@@ -478,11 +478,7 @@ Create `/etc/caddy/Caddyfile` (replaces the default):
 ```caddyfile
 your-domain.com {
     encode gzip zstd
-    root * /opt/osler/out
-    file_server
-
-    # SPA fallback so client-side routes (/qbank/<uid>, /admin/content/<id>, …) resolve
-    try_files {path} {path}/ /index.html
+    reverse_proxy localhost:3000
 
     # Security headers
     header {
@@ -518,7 +514,7 @@ curl -I https://your-domain.com
 # Should return 200 with headers including strict-transport-security
 ```
 
-### Step 7: Backend (Worker or local SQLite)
+### Step 7: Backend (Worker or offline)
 
 Two choices:
 
@@ -565,7 +561,7 @@ A single Docker image that runs anywhere — k8s, ECS, Nomad, local Docker, Podm
 
 ### Step 1: Create the Dockerfile
 
-Save as `Dockerfile` in the repo root (already shipped with the repo, but reproduced here for clarity):
+Create `Dockerfile` in the repo root. A Dockerfile is not included in the repository; this example builds the static export and serves it with Nginx.
 
 ```dockerfile
 # syntax=docker/dockerfile:1.7
@@ -575,6 +571,8 @@ WORKDIR /app
 # Install deps first (cached layer)
 COPY package*.json ./
 RUN npm ci
+ARG NEXT_PUBLIC_CLOUD_API_URL
+ENV NEXT_PUBLIC_CLOUD_API_URL=${NEXT_PUBLIC_CLOUD_API_URL}
 
 # Copy source and build
 COPY . .
@@ -596,7 +594,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
 CMD ["nginx", "-g", "daemon off;"]
 ```
 
-`nginx.conf` (serves the static export — no dynamic path-segment routes, so no rewrite config is needed):
+Save the following as `nginx.conf` beside the Dockerfile. It serves the static export's real route files and returns 404 for missing paths; query parameters do not require rewrite rules.
 
 ```nginx
 server {
@@ -605,7 +603,7 @@ server {
     index index.html;
 
     location / {
-        try_files $uri $uri/ $uri/index.html /index.html;
+        try_files $uri $uri/ =404;
     }
 
     location /_next/static/ {
@@ -617,14 +615,14 @@ server {
 
 ### Step 2: Build and run locally
 
+The cloud API URL is baked into the static export at build time. Pass it as a Docker build argument (or set `cloud.apiUrl` in `public/osler.config.json` before building).
+
 ```bash
-docker build -t osler:latest .
+docker build --build-arg NEXT_PUBLIC_CLOUD_API_URL=https://osler-cloud.example.workers.dev -t osler:latest .
 
 docker run -d \
   --name osler \
   -p 3000:80 \
-  -e NEXT_PUBLIC_CLOUD_API_URL=https://osler-cloud.example.workers.dev \
-  -e NEXT_PUBLIC_INVIDIOUS_HOST= \
   --restart unless-stopped \
   osler:latest
 
@@ -636,13 +634,16 @@ docker logs -f osler
 
 `docker-compose.yml`:
 
+For Compose, put `NEXT_PUBLIC_CLOUD_API_URL=https://osler-cloud.example.workers.dev` in a `.env` file beside `docker-compose.yml`. Compose passes it to the image build; setting it only when the container starts cannot change the already-built static files.
+
 ```yaml
 services:
   osler:
-    build: .
+    build:
+      context: .
+      args:
+        NEXT_PUBLIC_CLOUD_API_URL: ${NEXT_PUBLIC_CLOUD_API_URL:-}
     restart: unless-stopped
-    environment:
-      NEXT_PUBLIC_CLOUD_API_URL: https://osler-cloud.example.workers.dev
     expose:
       - "80"
     healthcheck:
@@ -670,20 +671,7 @@ volumes:
   caddy_config:
 ```
 
-`Caddyfile` (alongside `docker-compose.yml`):
-
-```caddyfile
-your-domain.com {
-    reverse_proxy osler:80
-    encode gzip zstd
-    header {
-        Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
-        X-Content-Type-Options nosniff
-        X-Frame-Options DENY
-        Referrer-Policy strict-origin-when-cross-origin
-    }
-}
-```
+The root [`Caddyfile`](../Caddyfile) is used by this Compose example. Change `your-domain.com` to the domain pointed at this host before starting the stack.
 
 ```bash
 docker compose up -d
@@ -1177,9 +1165,9 @@ git push origin main
 
 Below are reference GitHub Actions workflows for each host. They are intentionally minimal — extend with caching, Slack notifications, and approval gates as your team needs.
 
-### Cloudflare Pages + Worker — `.github/workflows/deploy-cloudflare.yml`
+### Cloudflare Pages + Worker — example workflow
 
-A working workflow ships in the repo (deploys both the backend `osler-cloud` Worker and the static export `out/` to Cloudflare Pages on every push to `main`). Required GitHub repo secrets:
+The workflow below is a reference example you can save as `.github/workflows/deploy-cloudflare.yml`; it is not currently tracked in the repository. The tracked [`release.yml`](../.github/workflows/release.yml) publishes the Tauri admin desktop app, not the website. Required GitHub repository secrets for this example:
 
 | Secret | Purpose |
 |---|---|

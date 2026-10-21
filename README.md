@@ -79,7 +79,7 @@ Each engine is a toggleable plugin — disabled engines disappear from the UI an
 
 ```
 src/                        Next.js app (App Router, components, hooks, lib)
-├── app/                    Path-based routes under (app)/ + login
+├── app/                    Static route files under (app)/ + login; content selection uses query params
 ├── components/osler/       App components (studios, shell, admin, sync panels)
 ├── components/ui/          49 shadcn/ui primitives
 ├── hooks/                  Shared React hooks

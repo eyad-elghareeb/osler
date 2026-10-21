@@ -1,18 +1,18 @@
-# Routing Migration Plan — Proper Routes, Cookie Auth, Solid State & URL Handling
+# Routing Migration Plan — Historical v0.2 Design
 
-> Status: **superseded** — this document describes the cookie-auth +
-> middleware implementation that shipped in v0.2. In v0.3 the app moved to a
-> **static export** (`output: "export"`): the middleware, `server-session.ts`,
-> and `/api/auth/session` were removed, and route gating is now client-side via
-> `RouteGuard`. The path-based routing decisions below still hold; the
-> cookie-auth sections are retained for historical reference only. See
-> [`cloudflare-static-worker.md`](./cloudflare-static-worker.md) for the
-> current architecture.
+> **Historical reference only — do not follow this plan as current architecture.**
+> It records the v0.2 path-routing and cookie-auth design. The current app is a
+> **static export** (`output: "export"`) that uses query parameters on static
+> route files; it has no Next.js middleware, server session cookie, or auth API
+> route. See [`cloudflare-static-worker.md`](./cloudflare-static-worker.md) for
+> current routing and [`security.md`](./security.md) for the current session
+> model. The route map, implementation notes, and verification checklist below
+> describe the superseded v0.2 design.
 > Stack: Next 16 App Router, React 19, Serwist PWA, IndexedDB-backed
 > `storage` singleton, Cloudflare Worker (D1 + R2) on the free tier.
 > No new dependencies.
 
-## Decisions (confirmed)
+## Historical decisions (v0.2; superseded)
 
 - **Full path-based routes** — real segments (`/qbank/[uid]`, `/library/[article]`, `/settings/[section]`) replace query-param view state.
 - **Legacy `?view=` deep links are dropped** — no redirect shim; old URLs stop resolving.

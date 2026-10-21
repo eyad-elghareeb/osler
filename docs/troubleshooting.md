@@ -988,7 +988,7 @@ The Tauri admin's `validate.rs` also lints Osler-specific schema requirements.
 **Diagnose.** Lighthouse → Performance. Look at the "Avoid enormous network payloads" audit and the largest content requests.
 
 **Fix.**
-- Self-hosted: put Caddy (or Cloudflare) in front of Node so static assets are served without hitting the app server. The Caddyfile in [`hosting.md` §5](./hosting.md#5-option-c-self-hosted-vps-with-caddy) already does this.
+- Self-hosted: Caddy terminates TLS and compresses responses; the `serve` utility behind it serves the static export. For CDN caching, put Cloudflare or another CDN in front of Caddy.
 - Cloudflare Pages: enable "Brotli compression" and "HTTP/3" in the project settings.
 - Trim large content packs — split any pack over 500 KB into multiple smaller packs.
 

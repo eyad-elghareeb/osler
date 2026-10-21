@@ -364,7 +364,7 @@ Users can self-delete via `DELETE /v1/account` (requires `confirm: "DELETE"` and
 
 - **D1**: `npx wrangler d1 export osler-cloud --remote --output=backup.sql`
 - **R2**: Use `r2 object get` per object or write a script that walks the prefix tree
-- **Self-hosted**: back up the entire app directory plus any local SQLite
+- **Self-hosted frontend**: retain source/configuration and a previous static build for rollback. Study progress is stored in each browser; back up D1/R2 when using the Cloudflare backend. Any separately built backend needs its own database backup plan.
 
 Restore by importing the SQL dump into a fresh D1 database and re-pointing `wrangler.toml`.
 
