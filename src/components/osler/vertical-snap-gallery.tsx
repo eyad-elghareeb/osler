@@ -12,16 +12,16 @@
  *
  *  • **Drag-from-anywhere.** The hook listens on the outer `containerRef`,
  *    not on each rendered card. The user can start a swipe from any pixel
- *    inside the container — including padding, gutters, the question stem,
- *    etc. — as long as the pointer didn't land on an interactive element.
+ *    inside the container — padding, gutters, the question stem, a choice
+ *    button — and a tap that never moves still reaches its real target.
  *
- *  • **Smart interactive-element guard.** Before starting a swipe, the hook
- *    walks the event target's ancestor chain (up to the gallery root)
- *    looking for "interactive" markers: <button>, <a>, <input>, <textarea>,
- *    <select>, [contenteditable], [data-no-swipe], [role="button"], or any
- *    element with an `onClick` that the consumer has flagged as primary
- *    (via [data-swipe-interactive]). If any ancestor matches, the gesture
- *    is suppressed so the underlying click target keeps working.
+ *  • **Wheel ownership guard.** A wheel notch turns the page from anywhere
+ *    inside the gallery — including on top of an answer choice, link or
+ *    label, since those are the bulk of a question's surface. Only a
+ *    control that gives the wheel a meaning of its own keeps the notch:
+ *    <select>, a numeric / range / date <input>, or anything the consumer
+ *    opted out with [data-no-swipe] / [data-swipe-interactive]. Scrollable
+ *    regions keep it while they can still scroll in that direction.
  *
  *  • **Scroll-then-snap (dual-mode).** Because `touch-action: none`
  *    prevents the browser from scrolling at all, the hook owns ALL
@@ -100,10 +100,10 @@
  *     renderItem={(card, idx, interactive) => <CardFace card={card} />}
  *   />
  *
- * To opt a child element OUT of swipe-start detection (e.g. a sticky
- * header inside the gallery that should always scroll naturally), add
- * `data-no-swipe` to it. To opt a non-button element IN as interactive
- * (so swipes starting on it are suppressed), add `data-swipe-interactive`.
+ * To opt a child element OUT of wheel paging (e.g. a sticky header inside
+ * the gallery that should always scroll naturally, or a chart that pans
+ * with the wheel), add `data-no-swipe` to it. `data-swipe-interactive`
+ * does the same for elements whose interactivity isn't a native control.
  */
 
 import * as React from "react";
@@ -193,26 +193,34 @@ export interface VerticalSnapGalleryProps<T> {
   scrollMode?: boolean;
 }
 
-/* ─────────────── Interactive-element hit-testing ──────────────── */
+/* ────────────── Wheel-owning controls hit-testing ─────────────── */
 
-const INTERACTIVE_TAGS = new Set([
-  "BUTTON",
-  "A",
-  "INPUT",
-  "TEXTAREA",
-  "SELECT",
-  "LABEL",
-  "SUMMARY",
-  "DETAILS",
-  "VIDEO",
-  "AUDIO",
+/** Inputs where a wheel notch means "change my value", so the notch must
+ *  not be spent turning the page. */
+const WHEEL_OWNED_INPUT_TYPES = new Set([
+  "number",
+  "range",
+  "date",
+  "time",
+  "month",
+  "week",
+  "datetime-local",
 ]);
 
 /**
  * Walk the DOM from `target` up to (but not including) `root`, returning
- * true if any ancestor is an "interactive" element.
+ * true if the wheel notch belongs to a control rather than to the page.
+ *
+ * Only controls that give the wheel a native meaning of its own qualify: a
+ * <select>, or a numeric / range / date input whose value the notch changes,
+ * plus anything a consumer opted out with `data-no-swipe` /
+ * `data-swipe-interactive`. Buttons, links and labels deliberately do NOT —
+ * a wheel over an answer choice must still turn the page, otherwise the
+ * choice list (the largest part of a question) becomes a dead zone. A
+ * scrollable region is handled separately by the ancestor walk in the wheel
+ * handler, which lets native scrolling win until it reaches its edge.
  */
-function isInteractiveTarget(target: EventTarget | null, root: HTMLElement): boolean {
+function wheelOwnedByControl(target: EventTarget | null, root: HTMLElement): boolean {
   let node = target as HTMLElement | null;
   while (node && node !== root) {
     if (node.nodeType !== Node.ELEMENT_NODE) {
@@ -220,16 +228,10 @@ function isInteractiveTarget(target: EventTarget | null, root: HTMLElement): boo
       continue;
     }
     const el = node as HTMLElement;
-    if (INTERACTIVE_TAGS.has(el.tagName)) return true;
-    if (el.isContentEditable) return true;
     if (el.hasAttribute("data-no-swipe")) return true;
     if (el.hasAttribute("data-swipe-interactive")) return true;
-    const role = el.getAttribute("role");
-    if (
-      role === "button" || role === "link" || role === "checkbox" ||
-      role === "radio" || role === "tab" || role === "menuitem" ||
-      role === "option" || role === "combobox"
-    ) {
+    if (el.tagName === "SELECT") return true;
+    if (el.tagName === "INPUT" && WHEEL_OWNED_INPUT_TYPES.has((el as HTMLInputElement).type)) {
       return true;
     }
     node = el.parentElement;
@@ -970,6 +972,11 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
   // arrow-key shortcuts, with no glide running that later input could halt.
   // Trackpads accumulate sub-notch deltas across ticks; a short lockout
   // after each step keeps fast spins controllable instead of runaway.
+  //
+  // Hit-testing here is deliberately NOT the old "is this an interactive
+  // element" guard: a page turn must survive the cursor resting on a choice
+  // button, a link or a label. Only a control that gives the wheel its own
+  // meaning (see wheelOwnedByControl) keeps the notch.
   React.useEffect(() => {
     const container = containerRef.current;
     if (!container || disabled) return;
@@ -981,7 +988,7 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
       if (gestureActiveRef.current || deadRef.current) return;
       // Pinch-zoom (ctrl/meta + wheel) belongs to the browser — never hijack.
       if (e.ctrlKey || e.metaKey) return;
-      if (isInteractiveTarget(e.target, container)) return;
+      if (wheelOwnedByControl(e.target, container)) return;
       if (Math.abs(e.deltaY) < 1) return;
       if (Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
 

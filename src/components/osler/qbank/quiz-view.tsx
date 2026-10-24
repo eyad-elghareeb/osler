@@ -534,7 +534,8 @@ export function QuizView({
   // single-page (continuous) and 2-page (split) tutor mode. The gallery
   // shows prev/current/next pages driven by a single motion value for the
   // Instagram-Reels / TikTok feel. Drag works from anywhere on the screen
-  // that isn't an interactive control or a scrollable region mid-scroll.
+  // (including on a choice); a scrollable region scrolls first and only
+  // snaps once it reaches its edge.
   const canSwipeQuestion = !isPausedOrLocked;
 
   const goNext = React.useCallback(() => { onNext(); }, [onNext]);
