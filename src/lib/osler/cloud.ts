@@ -44,6 +44,12 @@ export function sessionNeedsRefresh(session: CloudSession | null): boolean {
 // Exponential backoff for failed syncs (conflicts, transient 5xx, offline).
 const RETRY_BASE_MS = 1_000;
 const RETRY_MAX_MS = 30_000;
+// Narrow cross-tab rotation race: the loser's 401 can land before the winner
+// persists the rotated refresh token — delay once and re-read storage.
+const ROTATION_RACE_BACKOFF_MS = 750;
+// Storage-quota (413) retry: a permanent limit only clears when the user
+// frees space, so a slow pull-biased cycle beats the expo 30s cap.
+const QUOTA_RETRY_DELAY_MS = 15 * 60_000;
 // Only gzip request bodies that actually benefit from it (large sync snapshots).
 const GZIP_BODY_THRESHOLD = 4 * 1024;
 
@@ -456,8 +462,9 @@ export async function refreshCloudSession(session: CloudSession): Promise<CloudS
  * Rotation-race tolerant: refresh tokens are single-use server-side, so when
  * two tabs spend the same token at once the loser gets a 401 even though a
  * valid rotated token now sits in shared localStorage (written by the
- * winner). On a 401 it re-reads storage once and retries with the fresh
- * token instead of wrongly declaring the device dead.
+ * winner). On a 401 it re-reads storage once — and once more after a short
+ * backstop delay for the narrow "loser's 401 beat the winner's persist"
+ * window — instead of wrongly declaring the device dead.
  */
 async function rotateViaRefreshTokenOrThrow(refreshToken: string, retried = false): Promise<CloudSession | null> {
   try {
@@ -467,6 +474,13 @@ async function rotateViaRefreshTokenOrThrow(refreshToken: string, retried = fals
     if (!retried && error instanceof CloudApiError && error.status === 401) {
       const current = readRefreshToken();
       if (current && current !== refreshToken) return rotateViaRefreshTokenOrThrow(current, true);
+      // Same stored token: the winning tab's 401 came back before it
+      // persisted the rotation. One bounded delay-and-re-read backstop
+      // covers that race instead of declaring this device dead while a
+      // sibling tab is perfectly signed in.
+      await new Promise((resolve) => setTimeout(resolve, ROTATION_RACE_BACKOFF_MS));
+      const latest = readRefreshToken();
+      if (latest && latest !== refreshToken) return rotateViaRefreshTokenOrThrow(latest, true);
     }
     throw error;
   }
@@ -1187,15 +1201,26 @@ export function startCloudSync(session: CloudSession): () => void {
   };
 
   const runSync = async (pullOnly = false, pokeKinds?: SyncKind[]) => {
+    // A poked pull whose debounce timer fires while another cycle is running
+    // must not lose the kinds it announced: re-buffer them and let the
+    // running cycle's finally drain the buffer, so the other device's change
+    // always converges instead of waiting for the next foreground reconcile.
+    if (pokeKinds && pokeKinds.length && (syncing || stopped)) {
+      for (const kind of pokeKinds) pokeKindsBuffer.add(kind);
+      pokePending = true;
+      return;
+    }
     if (stopped || syncing) return;
     if (!pullOnly && dirtyKinds.size === 0) return;
     if (!navigator.onLine) {
       notifySyncStatus("offline");
+      if (timer) clearTimeout(timer);
       timer = setTimeout(() => void runSync(pullOnly, pokeKinds), SYNC_DEBOUNCE_MS);
       return;
     }
     const sinceLastSync = Date.now() - lastSyncAt;
     if (sinceLastSync < MIN_SYNC_INTERVAL_MS) {
+      if (timer) clearTimeout(timer);
       timer = setTimeout(() => void runSync(pullOnly, pokeKinds), MIN_SYNC_INTERVAL_MS - sinceLastSync);
       return;
     }
@@ -1364,6 +1389,16 @@ export function startCloudSync(session: CloudSession): () => void {
           for (const kind of SYNC_KINDS) dirtyKinds.add(kind as SyncKind);
           lastSyncAt = 0;
           forceReconcile = true;
+        } else if (error.status === 413) {
+          // Storage ceiling (25MB quota or one oversized document): this only
+          // clears when the user frees space, so the 30s expo retry would
+          // just hammer a permanent refusal forever. Back way off, keep
+          // everything dirty so the data lands the moment space frees, and
+          // surface the reason once per session — otherwise the widget sits
+          // on "offline" with no hint why.
+          retryDelayOverrideMs = QUOTA_RETRY_DELAY_MS;
+          notifySyncStatus("offline");
+          window.dispatchEvent(new CustomEvent("osler-cloud-sync-error", { detail: { error: error.message } }));
         } else if (error.status === 429) {
           // Throttled: defer to the server's Retry-After when present (±20%
           // jitter so a herd doesn't return in lockstep), else the backoff
