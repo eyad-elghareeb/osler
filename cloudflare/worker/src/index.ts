@@ -926,22 +926,48 @@ const SECURITY_HEADERS: Record<string, string> = {
  * site by dropping the logger: the response would silently lose both headers.
  */
 function json(body: unknown, status = 200, origin = "", options: { cacheControl?: string; csp?: string; requestId?: string; startedAt?: number; retryAfterSec?: number } = {}): Response {
+  const headers: Record<string, string> = responseHeaders(origin, options);
+  if (options.csp) headers["content-security-policy"] = options.csp;
+  return stampServerTiming(
+    new Response(JSON.stringify(body), { status, headers }),
+    options.startedAt,
+  );
+}
+
+function responseHeaders(origin: string, options: { cacheControl?: string; requestId?: string; retryAfterSec?: number } = {}): Record<string, string> {
   const headers: Record<string, string> = {
     ...SECURITY_HEADERS,
     "content-type": "application/json; charset=utf-8",
     "cache-control": options.cacheControl ?? "no-store",
     ...cors(origin),
   };
-  if (options.csp) headers["content-security-policy"] = options.csp;
   if (options.requestId) headers["x-request-id"] = options.requestId;
   // Lets well-behaved clients back off with jitter instead of hammering a
   // hot bucket for the rest of the window (exam-herd 429 storms).
   if (options.retryAfterSec != null) headers["retry-after"] = String(Math.max(1, Math.floor(options.retryAfterSec)));
-  return stampServerTiming(
-    new Response(JSON.stringify(body), { status, headers }),
-    options.startedAt,
-  );
+  return headers;
 }
+
+// Sync pull responses are the app's largest payloads (a full reconcile can
+// be megabytes of JSON); gzipping them at the edge cuts the wire cost at the
+// same ~5-8x ratio the storage layer already measures. The client's
+// response.json() decompresses transparently. Small bodies pay gzip's CPU
+// for nothing, so they keep the plain path; a client that did not advertise
+// gzip is never poisoned with an encoded body.
+const GZIP_RESPONSE_MIN_BYTES = 1024;
+
+/** Exported as a test shim (see requestBodyText's precedent). */
+async function gzippedJson(request: Request, body: unknown, status = 200, origin = "", options: { cacheControl?: string; requestId?: string; startedAt?: number; retryAfterSec?: number } = {}): Promise<Response> {
+  const accepts = (request.headers.get("accept-encoding") || "").includes("gzip");
+  const plain = JSON.stringify(body);
+  if (!accepts || encoder.encode(plain).length < GZIP_RESPONSE_MIN_BYTES) return json(body, status, origin, options);
+  const headers = responseHeaders(origin, options);
+  headers["content-encoding"] = "gzip";
+  headers["vary"] = `${headers["vary"] ? `${headers["vary"]}, ` : ""}Accept-Encoding`;
+  const stream = new Blob([plain]).stream().pipeThrough(new CompressionStream("gzip"));
+  return stampServerTiming(new Response(stream, { status, headers }), options.startedAt);
+}
+export { gzippedJson };
 
 function cors(origin: string): Record<string, string> {
   // Derive the per-kind OCC headers from SYNC_KINDS + RETIRED_SYNC_KINDS so a
@@ -9696,7 +9722,7 @@ export default {
         const isHead = url.searchParams.get("head") === "true" || url.searchParams.get("head") === "1";
         if (isHead) {
           const { timestamps, counts, usedBytes } = await getSyncHead(env, session.user);
-          return json({ timestamps, counts, quota: { usedBytes, limitBytes: MAX_USER_STORAGE_BYTES } }, 200, origin, log);
+          return await gzippedJson(request, { timestamps, counts, quota: { usedBytes, limitBytes: MAX_USER_STORAGE_BYTES } }, 200, origin, log);
         }
         const requestedKinds = url.searchParams.get("kinds")?.split(",").map(k => k.trim()).filter(Boolean);
         // The batch SELECT already carries raw_bytes, so the storage total comes
@@ -9708,7 +9734,7 @@ export default {
         const { docs, usedBytes } = requestedKinds && requestedKinds.length > 0
           ? await getSelectedDocuments(env, session.user, requestedKinds)
           : await getAllDocuments(env, session.user);
-        return json({
+        return await gzippedJson(request, {
           ...docs,
           ...(coversAllKinds ? { quota: { usedBytes, limitBytes: MAX_USER_STORAGE_BYTES } } : {}),
         }, 200, origin, log);
@@ -9822,17 +9848,24 @@ export default {
             if (hasLegacyPlain) {
               statements.push(syncDb(env, syncShard).prepare("DELETE FROM progress_documents WHERE user_id = ? AND kind = ?").bind(session.user.id, kind));
             }
-            for (const segment of segments) {
-              const segmentBytes = encoder.encode(segment.json).length;
-              changedKindBytes.set(kind, (changedKindBytes.get(kind) ?? 0) + segmentBytes);
-              if (unchanged.has(segment.kind)) continue;
-              // Store gzip-compressed to save D1 space (~5-8x); raw_bytes
-              // tracks the uncompressed JSON so the per-user budget is
-              // enforced on real content, not compressed size.
-              const compressedB64 = await gzipString(segment.json);
+            // Every segment's byte count feeds the quota projection whether it
+            // is written or skipped, so compute it first. The gzips then run
+            // concurrently — only for segments that actually changed, since
+            // byte-identical rows skip their write (and with it the encode).
+            // The await used to run one segment at a time, so a big re-pack
+            // paid its serial CPU latency on the push it needed most.
+            const segmentBytes = segments.map((segment) => encoder.encode(segment.json).length);
+            changedKindBytes.set(kind, (changedKindBytes.get(kind) ?? 0) + segmentBytes.reduce((sum, bytes) => sum + bytes, 0));
+            const compressed = await Promise.all(segments.map(async (segment, i) => {
+              if (unchanged.has(segment.kind)) return null;
+              return await gzipString(segment.json);
+            }));
+            for (let i = 0; i < segments.length; i++) {
+              const compressedB64 = compressed[i];
+              if (compressedB64 === null) continue;
               const storedBytes = encoder.encode(compressedB64).length;
               if (storedBytes > MAX_STORED_PAYLOAD_BYTES) return json({ error: "Progress document is too large to store" }, 400, origin, log);
-              statements.push(syncDb(env, syncShard).prepare("INSERT INTO progress_documents (user_id, kind, payload, compressed, raw_bytes, record_count, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?) ON CONFLICT(user_id, kind) DO UPDATE SET payload = excluded.payload, compressed = 1, raw_bytes = excluded.raw_bytes, record_count = excluded.record_count, updated_at = excluded.updated_at").bind(session.user.id, segment.kind, compressedB64, segmentBytes, Object.keys(segment.records).length, updatedAt));
+              statements.push(syncDb(env, syncShard).prepare("INSERT INTO progress_documents (user_id, kind, payload, compressed, raw_bytes, record_count, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?) ON CONFLICT(user_id, kind) DO UPDATE SET payload = excluded.payload, compressed = 1, raw_bytes = excluded.raw_bytes, record_count = excluded.record_count, updated_at = excluded.updated_at").bind(session.user.id, segments[i].kind, compressedB64, segmentBytes[i], Object.keys(segments[i].records).length, updatedAt));
             }
           } else {
             const mergedBytes = encoder.encode(merged.json).length;
@@ -9876,7 +9909,7 @@ export default {
         // Include the storage budget in the PUT response so push-only sync
         // cycles (which no longer HEAD first) keep the client's quota widget
         // fresh without an extra request.
-        return json({ ...response, quota: { usedBytes: projectedBytes, limitBytes: MAX_USER_STORAGE_BYTES } }, 200, origin, log);
+        return await gzippedJson(request, { ...response, quota: { usedBytes: projectedBytes, limitBytes: MAX_USER_STORAGE_BYTES } }, 200, origin, log);
       }
 
       return json({ error: "Not found" }, 404, origin, log);
