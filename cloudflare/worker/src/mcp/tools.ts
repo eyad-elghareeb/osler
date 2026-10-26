@@ -559,13 +559,202 @@ async function batchItem<T>(id: unknown, fn: () => Promise<T>): Promise<T | { ok
   }
 }
 
-async function readAccessiblePack(ctx: McpCtx, id: unknown) {
+/** Body token cap for get_content_object / bulk_get_content_objects. Mirrors
+ *  get_object_diff's slot cap: an agent triaging many packs rarely needs every
+ *  byte, and uncapped bodies flood the context for a single pack. `maxChars: 0`
+ *  restores the full body. */
+const DEFAULT_BODY_PREVIEW_CHARS = 20_000;
+
+function capBodyChars(body: string, maxChars: unknown): { body: string; truncated: boolean } {
+  const cap = typeof maxChars === "number" && maxChars > 0 ? Math.floor(maxChars) : null;
+  if (cap === null || body.length <= cap) return { body, truncated: false };
+  return { body: body.slice(0, cap), truncated: true };
+}
+
+async function readPackAtSlot(ctx: McpCtx, storageRoot: "draft" | "pending" | "published", shardedBase: string, maxChars?: unknown) {
+  const bodyKey =
+    storageRoot === "draft" ? ctx.draftKey(shardedBase) : storageRoot === "pending" ? ctx.pendingKey(shardedBase) : ctx.publishedKey(shardedBase);
+  const raw = await ctx.r2Get(bodyKey);
+  if (raw === null) return { bodyKey, body: null };
+  const capped = capBodyChars(raw, maxChars);
+  return { bodyKey, body: capped.body, truncated: capped.truncated };
+}
+
+async function readAccessiblePack(ctx: McpCtx, id: unknown, maxChars?: unknown) {
   const obj = await loadAccessibleObject(ctx, id);
-  let bodyKey = ctx.draftKey(obj.r2_key_base);
-  if (obj.status === "published") bodyKey = ctx.publishedKey(obj.r2_key_base);
-  else if (obj.status === "pending") bodyKey = ctx.pendingKey(obj.r2_key_base);
-  const body = await ctx.r2Get(bodyKey);
-  return { ...obj, body: body ?? null };
+  const slot = obj.status === "published" ? "published" : obj.status === "pending" ? "pending" : "draft";
+  const { body, truncated } = await readPackAtSlot(ctx, slot, obj.r2_key_base, maxChars);
+  return { ...obj, body, ...(truncated ? { truncated: true, bodyChars: body!.length } : {}) };
+}
+
+/** JSON-pointer (RFC 6901) helpers for surgical reads and patches of student
+ *  files. Restricted form: absolute pointers ("/a/b/3"), "~1"→"/" escapes,
+ *  numeric segments address arrays only. */
+
+const MAX_POINTER_DEPTH = 64;
+
+function parsePointer(pointer: unknown): string[] {
+  if (typeof pointer !== "string" || !pointer.startsWith("/") || pointer.length > 4096) {
+    throw new ToolError("pointer must be a '/'-separated path like /questions/3/explanation");
+  }
+  const segments = pointer
+    .split("/")
+    .slice(1)
+    .map((s) => s.replace(/~1/g, "/").replace(/~0/g, "~"));
+  if (segments.length > MAX_POINTER_DEPTH) throw new ToolError("pointer is too deep");
+  if (segments.some((s) => s === "")) throw new ToolError("pointer contains an empty segment");
+  return segments;
+}
+
+/** Strict array index (read/delete): must exist. "-"-appends are set-only. */
+function indexSegment(segment: string, length: number): number {
+  if (!/^\d{1,8}$/.test(segment)) throw new ToolError(`array segment "${segment}" is not an index`);
+  const idx = Number(segment);
+  if (idx >= length) throw new ToolError(`array index ${segment} is out of range (length ${length})`);
+  return idx;
+}
+
+function walkToParent(root: unknown, segments: string[]): unknown {
+  let current: unknown = root;
+  for (let i = 0; i < segments.length - 1; i++) {
+    const segment = segments[i];
+    if (Array.isArray(current)) current = current[indexSegment(segment, current.length)];
+    else if (current !== null && typeof current === "object" && segment in (current as Record<string, unknown>)) {
+      current = (current as Record<string, unknown>)[segment];
+    } else {
+      throw new ToolError(`pointer does not resolve — no "${segment}" in the file`);
+    }
+  }
+  return current;
+}
+
+function pointerGet(root: unknown, pointer: string): unknown {
+  const segments = parsePointer(pointer);
+  const parent = walkToParent(root, segments);
+  const last = segments[segments.length - 1];
+  if (Array.isArray(parent)) return parent[indexSegment(last, parent.length)];
+  if (parent !== null && typeof parent === "object" && last in (parent as Record<string, unknown>)) {
+    return (parent as Record<string, unknown>)[last];
+  }
+  throw new ToolError(`pointer does not resolve — no "${last}" in the file`);
+}
+
+function lastIndexSegment(segment: string, length: number, isDelete: boolean): number {
+  if (!/^\d{1,8}$/.test(segment)) throw new ToolError(`array segment "${segment}" is not an index`);
+  const idx = Number(segment);
+  if (isDelete ? idx >= length : idx > length) throw new ToolError(`array index ${segment} is out of range (length ${length})`);
+  return idx;
+}
+
+function childWrite(container: unknown, target: string, value: unknown, isDelete: boolean): void {
+  if (Array.isArray(container)) {
+    const length = container.length;
+    if (target === "-" && !isDelete) {
+      container.push(value);
+      return;
+    }
+    const idx = lastIndexSegment(target, length, isDelete);
+    if (isDelete) container.splice(idx, 1);
+    else container[idx] = value;
+    return;
+  }
+  if (container !== null && typeof container === "object") {
+    const record = container as Record<string, unknown>;
+    if (isDelete && !(target in record)) throw new ToolError(`no "${target}" to remove`);
+    if (isDelete) delete record[target];
+    else record[target] = value;
+    return;
+  }
+  throw new ToolError("pointer parent is not an object or array");
+}
+
+function pointerSet(root: unknown, pointer: string, value: unknown): void {
+  const segments = parsePointer(pointer);
+  if (!segments.length) throw new ToolError("pointer must name a child, not the document root");
+  childWrite(walkToParent(root, segments), segments[segments.length - 1], value, false);
+}
+
+function pointerRemove(root: unknown, pointer: string): void {
+  const segments = parsePointer(pointer);
+  if (!segments.length) throw new ToolError("pointer must name a child, not the document root");
+  childWrite(walkToParent(root, segments), segments[segments.length - 1], undefined, true);
+}
+
+/** Find/replace for text hotfixes: refuses silent ambiguity — a find that
+ *  matches twice must either be made unique or say "all": true. */
+function textReplace(content: string, find: string, replace: string, all: boolean): { text: string; occurrences: number } {
+  if (!find) throw new ToolError("find must be a non-empty string");
+  const occurrences = content.split(find).length - 1;
+  if (occurrences === 0) throw new ToolError("find text not present in this file — re-read it with read_content_file");
+  if (occurrences > 1 && !all) throw new ToolError(`find matches ${occurrences} times — make find unique or pass all: true`);
+  return { text: content.split(find).join(replace), occurrences };
+}
+
+/** ── Published-hotfix plumbing, shared by the whole-body and surgical paths ── */
+
+function checkPublishedKey(raw: unknown): string {
+  const key = typeof raw === "string" ? raw.trim() : "";
+  if (!key.startsWith("content-files/") || key.includes("..") || key.includes("\\")) {
+    throw new ToolError("Key must start with 'content-files/'");
+  }
+  return key;
+}
+
+/** Optimistic-concurrency guard for live hotfixes. The hotfix is a blind
+ *  overwrite of a student-facing file — refusing on a stale sha forces a
+ *  fresh read instead of silently reverting another process's edit. */
+async function assertPublishFresh(ctx: McpCtx, key: string, expectedSha: unknown): Promise<void> {
+  if (typeof expectedSha !== "string" || !expectedSha) return;
+  const current = await ctx.r2Get(key);
+  const currentSha = current == null ? null : await sha1Hex(current);
+  if (currentSha !== expectedSha) {
+    throw new ToolError(
+      `The published file changed since you last read it (expected SHA-1 ${expectedSha.slice(0, 12)}…, found ${currentSha == null ? "<deleted>" : currentSha.slice(0, 12)}…). Re-read the file with read_content_file and re-apply your edit on the fresh copy.`,
+    );
+  }
+}
+
+/** Heal the file/object split on a live-file write: when exactly one managed
+ *  pack publishes to this key, its PUBLISHED slot gets the same body so the
+ *  editors show what students see. The draft slot is deliberately untouched.
+ *  Unmanaged or duplicated keys are reported, never failed. */
+async function healPublishedOwner(ctx: McpCtx, key: string, body: string): Promise<{ ownerId: string | null; objectSynced: boolean; warning?: string }> {
+  const base = { ownerId: null as string | null, objectSynced: false };
+  try {
+    const owners = await ctx.env.DB.prepare("SELECT id, r2_key_base FROM content_objects WHERE published_r2_key = ?").bind(key).all<any>();
+    const rows = owners.results || [];
+    if (rows.length === 1 && rows[0]?.r2_key_base) {
+      const ownerId = rows[0].id;
+      await ctx.r2Put(ctx.publishedKey(rows[0].r2_key_base), body);
+      try {
+        await ctx.env.DB.prepare("UPDATE content_objects SET updated_at = ? WHERE id = ?").bind(now(), ownerId).run();
+      } catch {}
+      return { ownerId, objectSynced: true };
+    }
+    if (rows.length === 0) {
+      return { ...base, warning: "No managed pack publishes to this key — editors will not show this change. Adopt the file or edit the owning draft instead for tracked content." };
+    }
+    return { ...base, warning: `Multiple packs claim this key (${rows.map((r: any) => r.id).join(", ")}) — leaving all published slots untouched; resolve the duplicate first.` };
+  } catch (e: any) {
+    return { ...base, warning: `Owner lookup failed (${String(e?.message ?? e)}) — published slots untouched.` };
+  }
+}
+
+/** Smart incremental manifest update for the category a hotfix touched. */
+async function manifestTouch(ctx: McpCtx, key: string): Promise<void> {
+  const rel = key.slice("content-files/".length);
+  const category = rel.split("/")[0];
+  const folderPath = rel.includes("/") ? rel.slice(category.length + 1, rel.lastIndexOf("/")) : "";
+  if (!ctx.updateManifestIncremental || !category) return;
+  try {
+    await ctx.updateManifestIncremental(category, folderPath ? [folderPath] : undefined);
+  } catch (e: any) {
+    ctx.log.warn("incremental manifest update error", { error: e.message });
+  }
+}
+
+function truncateTo120(text: string): string {
+  return text.length <= 120 ? text : `${text.slice(0, 117)}…`;
 }
 
 /** Asset caps for the offline round-trip: a bundle with hundreds of images
@@ -770,19 +959,27 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "get_content_object",
-    description: "Fetch one managed content object by id — metadata plus its body (draft, pending, or published copy).",
-    inputSchema: { type: "object", properties: { id: str("Content object id") }, required: ["id"] },
+    description: "Fetch one managed content object by id — metadata plus its body (draft, pending, or published copy). Bodies are capped at 20000 chars (truncated:true tells you); pass maxChars:0 for the full body.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: str("Content object id"),
+        maxChars: { type: "number", description: "Cap the returned body at this many chars (default 20000; 0 = full)" },
+      },
+      required: ["id"],
+    },
     async run(ctx, args) {
-      return readAccessiblePack(ctx, args?.id);
+      return readAccessiblePack(ctx, args?.id, args?.maxChars);
     },
   },
   {
     name: "bulk_get_content_objects",
-    description: "Fetch up to 50 managed content objects by id in one call (same view-all read access as get_content_object). Unknown ids fail inline without aborting the rest.",
+    description: "Fetch up to 50 managed content objects by id in one call (same view-all read access as get_content_object). Unknown ids fail inline without aborting the rest. Bodies capped at 20000 chars (truncated:true); maxChars:0 for full.",
     inputSchema: {
       type: "object",
       properties: {
         ids: { type: "array", description: "Content object ids. Max 50 per call.", items: { type: "string" } },
+        maxChars: { type: "number", description: "Cap each returned body (default 20000; 0 = full)" },
       },
       required: ["ids"],
     },
@@ -791,7 +988,7 @@ export const TOOLS: ToolDef[] = [
       if (!ids.length || ids.length > 50) throw new ToolError("ids must be an array of 1-50 content object ids");
       const results = [];
       for (const id of ids) {
-        results.push(await batchItem(id, () => readAccessiblePack(ctx, id)));
+        results.push(await batchItem(id, () => readAccessiblePack(ctx, id, args?.maxChars)));
       }
       const succeeded = results.filter((r: any) => !(r as any).error).length;
       return { total: results.length, succeeded, failed: results.length - succeeded, results };
@@ -1332,8 +1529,15 @@ export const TOOLS: ToolDef[] = [
   {
     name: "read_content_file",
     description:
-      "Read a published student-facing file or manifest from R2. Returns the raw body plus bodySha1 — pass that SHA-1 as expectedCurrentBody when later hotfixing the file with update_published_content so a concurrent edit can't be silently overwritten.",
-    inputSchema: { type: "object", properties: { key: str('R2 key, e.g. "content-files/qbank/cardiology/ecg/questions.json"') }, required: ["key"] },
+      "Read a published student-facing file or manifest from R2. Returns the raw body plus bodySha1 — pass that SHA-1 as expectedCurrentBody when later hotfixing the file with update_published_content / patch_published_content so a concurrent edit can't be silently overwritten. For JSON, pass jsonPointer to return only that slice (huge token savings on big question files); bodySha1 still covers the whole file so the guard still works.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        key: str('R2 key, e.g. "content-files/qbank/cardiology/ecg/questions.json"'),
+        jsonPointer: str('Optional JSON-pointer slice to read instead of the full body, e.g. "/questions/3" or "/chapters"'),
+      },
+      required: ["key"],
+    },
     async run(ctx, args) {
       const bucket = requireEnv(ctx);
       const key = typeof args?.key === "string" ? args.key.trim() : "";
@@ -1344,7 +1548,24 @@ export const TOOLS: ToolDef[] = [
       const obj = await bucket.get(key);
       if (!obj) throw new ToolError("Key not found");
       const body = await obj.text();
-      return { key, contentType: obj.httpMetadata?.contentType ?? "application/octet-stream", size: body.length, bodySha1: await sha1Hex(body), body };
+      const bodySha1 = await sha1Hex(body);
+      const pointer = typeof args?.jsonPointer === "string" ? args.jsonPointer.trim() : "";
+      if (pointer) {
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(body);
+        } catch {
+          throw new ToolError("jsonPointer applies only to JSON files — this file is not valid JSON; omit the pointer for the raw body");
+        }
+        let value: unknown;
+        try {
+          value = pointerGet(parsed, pointer);
+        } catch (e) {
+          throw e instanceof ToolError ? e : new ToolError(String((e as Error)?.message ?? e));
+        }
+        return { key, jsonPointer: pointer, size: body.length, bodySha1, value };
+      }
+      return { key, contentType: obj.httpMetadata?.contentType ?? "application/octet-stream", size: body.length, bodySha1, body };
     },
   },
   {
@@ -1796,10 +2017,7 @@ export const TOOLS: ToolDef[] = [
     },
     async run(ctx, args) {
       requireAdmin(ctx, "update_published_content");
-      const key = typeof args?.key === "string" ? args.key.trim() : "";
-      if (!key.startsWith("content-files/") || key.includes("..") || key.includes("\\")) {
-        throw new ToolError("Key must start with 'content-files/'");
-      }
+      const key = checkPublishedKey(args?.key);
       if (typeof args.body !== "string" || !args.body || args.body.length > MAX_PUBLISHED_BODY_BYTES) {
         throw new ToolError(`body must be a non-empty string up to ${MAX_PUBLISHED_BODY_BYTES / 1_000_000} MB`);
       }
@@ -1808,60 +2026,120 @@ export const TOOLS: ToolDef[] = [
       // live student file. If the agent read the file a while ago and someone
       // else edited it since, applying the stale-based diff would silently
       // revert their work. Refusing on mismatch forces a fresh read.
-      if (typeof args?.expectedCurrentBody === "string" && args.expectedCurrentBody) {
-        const current = await ctx.r2Get(key);
-        const currentSha = current == null ? null : await sha1Hex(current);
-        if (currentSha !== args.expectedCurrentBody) {
-          throw new ToolError(
-            `The published file changed since you last read it (expected SHA-1 ${args.expectedCurrentBody.slice(0, 12)}…, found ${currentSha == null ? "<deleted>" : currentSha.slice(0, 12)}…). Re-read the file with read_content_file and re-apply your edit on the fresh copy.`,
-          );
+      await assertPublishFresh(ctx, key, args?.expectedCurrentBody);
+
+      await ctx.r2Put(key, args.body, extContentType(key, "application/json"));
+      const healed = await healPublishedOwner(ctx, key, args.body);
+      await manifestTouch(ctx, key);
+      await ctx.audit("mcp_update_published_file", null, { key, size: args.body.length, ownerId: healed.ownerId, objectSynced: healed.objectSynced, via: "mcp" });
+      return { ok: true, key, size: args.body.length, objectSynced: healed.objectSynced, ownerId: healed.ownerId, ...(healed.warning ? { warning: healed.warning } : {}) };
+    },
+  },
+  {
+    name: "patch_published_content",
+    description:
+      "Token-cheap hotfix of a published student file: send SURGICAL edits (JSON-pointer set/remove, or unique find/replace) instead of re-uploading the whole body — ideal for large question files. Only a JSON file may carry pointer ops; a markdown/HTML file uses the find/replace op. Reads the target with read_content_file first and pass its bodySha1 as expectedCurrentBody. Use update_published_content instead when you already hold the whole replacement body. (Admin only).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        key: str('Published R2 key under content-files/, e.g. "content-files/qbank/cardiology/questions.json"'),
+        ops: {
+          type: "array",
+          description:
+            'Edits in order. JSON-pointer ops on JSON files: { "op": "set", "pointer": "/questions/2/explanation", "value": <any JSON> } (value + "-" index appends, "" index appends at the array end) or { "op": "remove", "pointer": "/questions/2/images/0" }. Text op on any file: { "op": "replace", "find": "unique text", "replace": "new text", "all": false }. A call is all-pointer or all-replace (mix rejected); ≤50 ops.',
+          items: {
+            type: "object",
+            properties: {
+              op: { type: "string", enum: ["set", "remove", "replace"] },
+              pointer: { type: "string" },
+              value: { description: "Any JSON value (set op only)" },
+              find: { type: "string" },
+              replace: { type: "string" },
+              all: { type: "boolean", description: "Replace every occurrence (default false = find must be unique)" },
+            },
+            required: ["op"],
+          },
+        },
+        expectedCurrentBody: str("Safety guard: the SHA-1 of the file's current body (read_content_file's bodySha1). The write is refused if it changed since you read it"),
+      },
+      required: ["key", "ops"],
+    },
+    async run(ctx, args) {
+      requireAdmin(ctx, "patch_published_content");
+      const key = checkPublishedKey(args?.key);
+      const ops: unknown[] = Array.isArray(args?.ops) ? args.ops : [];
+      if (!ops.length || ops.length > 50) throw new ToolError("ops must be an array of 1-50 edits");
+
+      const bucket = requireEnv(ctx);
+      const obj = await bucket.get(key);
+      if (!obj) throw new ToolError("Key not found");
+      const current = await obj.text();
+
+      // Concurrency guard before any op runs — the same contract as the
+      // whole-body hotfix, enforced against the sha the agent read.
+      const currentSha = await sha1Hex(current);
+      await assertPublishFresh(ctx, key, args?.expectedCurrentBody);
+
+      // One call is either pointer-land (a parsed document) or text-land (raw
+      // find/replace). Mixing the two re-serializes mid-sequence, which both
+      // mangles the other mode's match anchors and invites confusing failures.
+      const pointerOps = ops.filter((o: any) => o && o.op === "set" || o && o.op === "remove") as any[];
+      const replaceOps = ops.filter((o: any) => o && o.op === "replace") as any[];
+      if (ops.length !== pointerOps.length + replaceOps.length) throw new ToolError('Every op needs op: "set" | "remove" | "replace"');
+      if (pointerOps.length && replaceOps.length) throw new ToolError("A patch is either JSON-pointer ops or replace ops — send the other kind in a second call");
+
+      let finalBody = current;
+      let details: string[] = [];
+      if (pointerOps.length) {
+        let parsed: any;
+        try {
+          parsed = JSON.parse(current);
+        } catch {
+          throw new ToolError("This file is not valid JSON, so pointer ops cannot apply to it — use replace ops instead");
+        }
+        // Preserve the file's own serialization style so a one-field edit does
+        // not reflow the entire file into a sea of diff noise.
+        let style: "compact" | "pretty";
+        try {
+          style = JSON.stringify(parsed, null, 2) === current ? "pretty" : "compact";
+        } catch {
+          style = "compact";
+        }
+        for (const op of pointerOps) {
+          if (op.op === "set") {
+            if (!("value" in op)) throw new ToolError('set op needs a "value"');
+            pointerSet(parsed, op.pointer, op.value);
+          } else pointerRemove(parsed, op.pointer);
+        }
+        finalBody = style === "pretty" ? JSON.stringify(parsed, null, 2) : JSON.stringify(parsed);
+        details = pointerOps.map((op) => `${op.op} ${op.pointer}`);
+      } else {
+        for (const op of replaceOps) {
+          if (typeof op.find !== "string" || typeof op.replace !== "string") throw new ToolError('replace op needs "find" and "replace" strings');
+          const result = textReplace(finalBody, op.find, op.replace, op.all === true);
+          finalBody = result.text;
+          details.push(`replace ×${result.occurrences} “${truncateTo120(op.find)}”`);
         }
       }
+      if (finalBody === current) throw new ToolError("No op changed the file — every edit was a no-op");
+      if (finalBody.length > MAX_PUBLISHED_BODY_BYTES) throw new ToolError(`Patched body exceeds the ${MAX_PUBLISHED_BODY_BYTES / 1_000_000} MB cap`);
 
       const ct = extContentType(key, "application/json");
-      await ctx.r2Put(key, args.body, ct);
-
-      // Heal the file/object split at the source: when exactly one managed
-      // pack publishes to this key, its published slot is brought to the same
-      // body so the editors show what students see. The DRAFT slot is
-      // deliberately untouched — it may hold in-progress edits that must not
-      // be clobbered by a hotfix. Unmanaged files (no owner) keep working as
-      // before, with a warning that no editor will show the change.
-      let ownerId: string | null = null;
-      let objectSynced = false;
-      let ownerWarning: string | null = null;
-      try {
-        const owners = await ctx.env.DB.prepare("SELECT id, r2_key_base FROM content_objects WHERE published_r2_key = ?").bind(key).all<any>();
-        const rows = owners.results || [];
-        if (rows.length === 1 && rows[0]?.r2_key_base) {
-          ownerId = rows[0].id;
-          await ctx.r2Put(ctx.publishedKey(rows[0].r2_key_base), args.body);
-          try {
-            await ctx.env.DB.prepare("UPDATE content_objects SET updated_at = ? WHERE id = ?").bind(now(), ownerId).run();
-          } catch {}
-          objectSynced = true;
-        } else if (rows.length === 0) {
-          ownerWarning = "No managed pack publishes to this key — editors will not show this change. Adopt the file or edit the owning draft instead for tracked content.";
-        } else {
-          ownerWarning = `Multiple packs claim this key (${rows.map((r: any) => r.id).join(", ")}) — leaving all published slots untouched; resolve the duplicate first.`;
-        }
-      } catch (e: any) {
-        if (!ownerWarning) ownerWarning = `Owner lookup failed (${String(e?.message ?? e)}) — published slots untouched.`;
-      }
-
-      // Trigger smart incremental manifest update
-      const rel = key.slice("content-files/".length);
-      const category = rel.split("/")[0];
-      const folderPath = rel.includes("/") ? rel.slice(category.length + 1, rel.lastIndexOf("/")) : "";
-      if (ctx.updateManifestIncremental && category) {
-        try {
-          await ctx.updateManifestIncremental(category, folderPath ? [folderPath] : undefined);
-        } catch (e: any) {
-          ctx.log.warn("incremental manifest update error", { error: e.message });
-        }
-      }
-      await ctx.audit("mcp_update_published_file", null, { key, size: args.body.length, ownerId, objectSynced, via: "mcp" });
-      return { ok: true, key, size: args.body.length, objectSynced, ownerId, ...(ownerWarning ? { warning: ownerWarning } : {}) };
+      await ctx.r2Put(key, finalBody, ct);
+      const healed = await healPublishedOwner(ctx, key, finalBody);
+      await manifestTouch(ctx, key);
+      await ctx.audit("mcp_patch_published_file", null, { key, ops: details.length, size: finalBody.length, ownerId: healed.ownerId, objectSynced: healed.objectSynced, via: "mcp" });
+      return {
+        ok: true,
+        key,
+        applied: details,
+        size: finalBody.length,
+        // The new sha lets the next patch chain without re-reading the file.
+        bodySha1: await sha1Hex(finalBody),
+        objectSynced: healed.objectSynced,
+        ownerId: healed.ownerId,
+        ...(healed.warning ? { warning: healed.warning } : {}),
+      };
     },
   },
   {
@@ -2587,6 +2865,175 @@ export const TOOLS: ToolDef[] = [
       const limit = clampInt(args?.limit, 20, 100);
       const items = await ctx.getJsErrors({ since: Date.now() - days * 86_400_000, limit });
       return { days, count: items.length, items };
+    },
+  },
+  // ─── Support tickets (admin triage) ──────────────────────────────────────
+  // list → get (context tells you exactly what the reporter saw) → fix the
+  // content → update_ticket with a reply. Resolving means the fix is live.
+
+  {
+    name: "list_tickets",
+    description:
+      "List support tickets in a compact triage view: id, status, version (for update_ticket's optimistic guard), category, source, reporter, subject and a message preview. Full report, attached interaction context and thread ride along only on get_ticket. (Admin only).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        status: { type: "string", enum: ["open", "in_progress", "resolved", "all"], description: "Filter by status (default all)" },
+        category: { type: "string", enum: ["bug", "content", "feature", "other"], description: "Filter by category" },
+        q: str("Subject or message substring search"),
+        limit: { type: "number", description: "Rows per call, 1-50 (default 20)" },
+      },
+    },
+    async run(ctx, args) {
+      requireAdmin(ctx, "list_tickets");
+      const status = ["open", "in_progress", "resolved"].includes(args?.status) ? args.status : null;
+      const category = ["bug", "content", "feature", "other"].includes(args?.category) ? args.category : null;
+      const q = typeof args?.q === "string" && args.q.trim() && args.q.length <= 100 ? args.q.trim() : null;
+      const limit = clampInt(args?.limit, 20, 50);
+      const where = ["deleted_at IS NULL"];
+      const params: unknown[] = [];
+      if (status) { where.push("status = ?"); params.push(status); }
+      if (category) { where.push("category = ?"); params.push(category); }
+      if (q) { where.push(`(subject LIKE ? ESCAPE '\\' OR message LIKE ? ESCAPE '\\')`); params.push(`%${escapeLike(q)}%`, `%${escapeLike(q)}%`); }
+      const [rows, counts] = await Promise.all([
+        ctx.env.DB.prepare(
+          `SELECT id, status, version, category, source, user_id, username, subject, message, created_at, updated_at
+           FROM support_tickets WHERE ${where.join(" AND ")} ORDER BY updated_at DESC LIMIT ?`,
+        ).bind(...params, limit).all(),
+        ctx.env.DB.prepare("SELECT status, COUNT(*) AS n FROM support_tickets WHERE deleted_at IS NULL GROUP BY status").all(),
+      ]);
+      const countsByStatus: Record<string, number> = {};
+      for (const row of (counts.results ?? []) as any[]) countsByStatus[row.status] = row.n;
+      const items = ((rows.results ?? []) as any[]).map((r) => ({
+        id: r.id,
+        status: r.status,
+        version: Number.isFinite(r.version) ? r.version : 1,
+        category: r.category,
+        source: r.source,
+        reportedBy: r.user_id ? (r.username ?? r.user_id) : "guest",
+        subject: r.subject,
+        messagePreview: typeof r.message === "string" ? r.message.slice(0, 160) : null,
+        createdAt: r.created_at,
+        updatedAt: r.updated_at,
+      }));
+      return { counts: countsByStatus, count: items.length, items };
+    },
+  },
+  {
+    name: "get_ticket",
+    description:
+      "One support ticket in full: the report message, the attached context (e.g. the exact QBank question the reporter flagged), reporter information, admin reply, and the whole thread. Pairs with list_tickets for triage and update_ticket to reply/resolve. (Admin only).",
+    inputSchema: { type: "object", properties: { id: str("Ticket id (from list_tickets)") }, required: ["id"] },
+    async run(ctx, args) {
+      requireAdmin(ctx, "get_ticket");
+      const id = typeof args?.id === "string" && args.id.length > 0 && args.id.length <= 64 && !/[\x00-\x1f\x7f]/.test(args.id) ? args.id : null;
+      if (!id) throw new ToolError("Valid ticket id required");
+      const row = await ctx.env.DB.prepare("SELECT * FROM support_tickets WHERE id = ? AND deleted_at IS NULL").bind(id).first<any>();
+      if (!row) throw new ToolError("Ticket not found");
+      const threadId = typeof row.thread_id === "string" && row.thread_id ? row.thread_id : id;
+      let context: unknown = null;
+      try { context = row.context ? JSON.parse(row.context) : null; } catch { context = null; }
+      let messages: any[] = [];
+      try {
+        const mrows = await ctx.env.DB.prepare(
+          "SELECT author_type, author_id, message, created_at FROM support_messages WHERE thread_id = ? AND deleted_at IS NULL ORDER BY created_at ASC, id ASC",
+        ).bind(threadId).all<any>();
+        messages = ((mrows.results ?? []) as any[]).map((m) => ({
+          authorType: m.author_type === "admin" ? "admin" : "user",
+          message: m.message,
+          createdAt: m.created_at,
+        }));
+      } catch {
+        // support_messages may not exist yet on an unmigrated instance — the
+        // ticket itself is still returned intact.
+      }
+      return {
+        id: row.id,
+        threadId,
+        status: row.status,
+        version: Number.isFinite(row.version) ? row.version : 1,
+        category: row.category,
+        source: row.source,
+        reportedBy: { userId: row.user_id ?? null, username: row.username ?? null },
+        subject: row.subject,
+        message: row.message ?? null,
+        context,
+        reply: row.reply ?? null,
+        messages,
+        createdAt: row.created_at,
+        updatedAt: row.updated_at,
+        resolvedAt: row.resolved_at ?? null,
+      };
+    },
+  },
+  {
+    name: "update_ticket",
+    description:
+      "Act on a support ticket: set status (in_progress while you work, resolved when the fix is live) and/or reply to the reporter. expectedVersion guards against clobbering another admin's edit — a mismatch is refused, not merged. Resolve only after the fix actually landed; a resolved ticket with no reply tells the reporter nothing. Mirrors the change into the SUPPORT thread and pokes the reporter's devices. (Admin only).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: str("Ticket id"),
+        expectedVersion: { type: "number", description: "version you last read (list_tickets / get_ticket) — refused on mismatch" },
+        status: { type: "string", enum: ["open", "in_progress", "resolved"], description: "New status (optional)" },
+        reply: str("Message to the reporter, ≤2000 chars — lands in the support thread (optional)"),
+      },
+      required: ["id", "expectedVersion"],
+    },
+    async run(ctx, args) {
+      requireAdmin(ctx, "update_ticket");
+      const id = typeof args?.id === "string" && args.id.length > 0 && args.id.length <= 64 && !/[\x00-\x1f\x7f]/.test(args.id) ? args.id : null;
+      if (!id) throw new ToolError("Valid ticket id required");
+      if (!Number.isInteger(args?.expectedVersion)) throw new ToolError("expectedVersion (number) is required — read it from list_tickets or get_ticket");
+      const status = ["open", "in_progress", "resolved"].includes(args?.status) ? args.status : null;
+      const reply = args?.reply === null || args?.reply === undefined
+        ? undefined
+        : typeof args.reply === "string" ? args.reply.trim().slice(0, 2000) || null : undefined;
+      if (!status && reply === undefined) throw new ToolError("Nothing to update — pass status and/or reply");
+      const expected = Number(args.expectedVersion);
+
+      const existing = await ctx.env.DB.prepare("SELECT id, thread_id, status, version, user_id FROM support_tickets WHERE id = ? AND deleted_at IS NULL").bind(id).first<any>();
+      if (!existing) throw new ToolError("Ticket not found");
+      if (expected !== Number(existing.version ?? 1)) {
+        throw new ToolError(
+          `Ticket changed since you read it (it is at v${Number(existing.version ?? 1)}, you expected v${expected}). Re-read with get_ticket and decide again.`,
+        );
+      }
+      const nextStatus = status ?? (["open", "in_progress", "resolved"].includes(existing.status as string) ? existing.status : "open");
+      const nextReply = reply === undefined ? existing.reply ?? null : reply;
+      const t = now();
+      // The WHERE-version clause makes the write repeat the check atomically —
+      // a concurrent update between the read and here lands zero rows, not a
+      // clobbered ticket.
+      const update = await ctx.env.DB.prepare(
+        "UPDATE support_tickets SET status = ?, reply = ?, updated_at = ?, resolved_at = ?, version = COALESCE(version, 0) + 1 WHERE id = ? AND COALESCE(version, 1) = ?",
+      ).bind(nextStatus, nextReply, t, nextStatus === "resolved" ? t : null, id, expected).run();
+      if ((update.meta?.changes ?? 0) === 0) {
+        throw new ToolError("Ticket changed under you — re-read with get_ticket and retry");
+      }
+      const threadId = typeof existing.thread_id === "string" && existing.thread_id ? existing.thread_id : id;
+      // Mirror to the normalized thread tables the student app reads
+      // (same compatibility contract as the admin PATCH route).
+      try {
+        const threadUpdate = ctx.env.DB.prepare(
+          "UPDATE support_threads SET status = ?, version = COALESCE(version, 0) + 1, updated_at = ?, resolved_at = ? WHERE id = ? AND deleted_at IS NULL",
+        ).bind(nextStatus, t, nextStatus === "resolved" ? t : null, threadId);
+        const messageInsert = nextReply
+          ? ctx.env.DB.prepare(
+              "INSERT OR IGNORE INTO support_messages (id, thread_id, author_type, author_id, message, created_at) VALUES (?, ?, 'admin', NULL, ?, ?)",
+            ).bind(`${id}:admin:${t}`, threadId, nextReply, t)
+          : null;
+        await ctx.env.DB.batch(messageInsert ? [threadUpdate, messageInsert] : [threadUpdate]);
+      } catch (e: any) {
+        ctx.log.warn("support thread mirror skipped", { error: String(e?.message ?? e) });
+      }
+      // Best-effort live poke to the reporter's other devices; without the
+      // binding the app simply finds the reply on its next poll.
+      if (existing.user_id && ctx.env.USER_SYNC_HUB) {
+        void ctx.env.USER_SYNC_HUB.getByName(String(existing.user_id)).notifySupport("", threadId).catch(() => {});
+      }
+      await ctx.audit("mcp_update_ticket", id, { status: nextStatus, replied: nextReply != null, via: "mcp" });
+      return { ok: true, id, threadId, status: nextStatus, version: Number(existing.version ?? 1) + 1, replied: nextReply != null };
     },
   },
   {

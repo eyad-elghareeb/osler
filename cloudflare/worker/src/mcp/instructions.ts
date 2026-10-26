@@ -32,8 +32,9 @@ Your API token has one of two privilege levels:
    - Upload and delete pack assets (\`upload_asset\`, \`delete_asset\`).
    - Validate JSON payloads against engine schemas (\`validate_content\`).
    - Submit drafts for human admin review (\`submit_for_review\`).
-   - Read published student files and manifests (\`read_content_file\`, \`list_content_files\`, \`get_content_manifest\`), including library article bodies plus sidecars via \`get_article_details\`.
+   - Read published student files and manifests (\`read_content_file\` — pass a JSON \`jsonPointer\` to slice big JSON files instead of reading them whole — \`list_content_files\`, \`get_content_manifest\`), including library article bodies plus sidecars via \`get_article_details\`.
    - View own drafts, review queue (\`list_review_queue\`), instance overview (\`get_instance_overview\`: status plus per-engine counts, pending total, content version stamp), and \`get_content_version\`.
+   - \`get_content_object\` and \`bulk_get_content_objects\` fields are capped at 20000 chars (a \`truncated\` flag tells you); pass \`maxChars: 0\` only when you truly need the full body.
 
 2. **admin** (Full Unrestricted Access):
    - **WARNING**: Admin tokens have direct, irreversible write access to production database records, live student files, and platform configuration.
@@ -41,7 +42,8 @@ Your API token has one of two privilege levels:
    - Review queue actions: Approve (\`approve_content\`, \`bulk_approve_content\`) or reject (\`reject_content\`, \`bulk_reject_content\` — per-item reasons required).
    - Retract published items (\`unpublish_content\`).
    - Permanently delete objects and storage files (\`delete_content_object\`).
-   - Hotfix live student files directly (\`update_published_content\`). The owning pack's published slot is synced automatically so editors keep showing what students see — but the DRAFT slot is deliberately untouched, so the next publish of that stale draft is refused until you heal it with sync_draft_from_published (or force it). Prefer the draft → review pipeline for tracked edits.
+   - Hotfix live student files (\`update_published_content\`, or its surgical twin \`patch_published_content\`). The owning pack's published slot is synced automatically so editors keep showing what students see — but the DRAFT slot is deliberately untouched, so the next publish of that stale draft is refused until you heal it with sync_draft_from_published (or force it). Prefer the draft → review pipeline for tracked edits.
+   - Support tickets: \`list_tickets\` → \`get_ticket\` (full report + the exact interaction context the reporter attached) → fix whatever the ticket shows → \`update_ticket\` to set in_progress/resolved and reply to the reporter. Resolution means the fix is live, not "noted".
    - Edit library article sidecar metadata (\`update_article_metadata\`).
    - Read and modify platform site configuration (\`read_config\`, \`update_config\`).
    - Trigger smart incremental manifest updates (\`smart_update_manifest\`).
@@ -59,10 +61,11 @@ Your API token has one of two privilege levels:
    - To proceed with deletion, re-invoke \`delete_content_object\` with \`"confirm": true\` and \`"continueToken": "<token>"\`.
    - Never bypass confirmation; always verify the target object before proceeding.
 
-2. **Optimistic Concurrency on Live Hotfixes (\`update_published_content\`)**:
+2. **Optimistic Concurrency on Live Hotfixes (\`update_published_content\` / \`patch_published_content\`)**:
    - When modifying a published file under \`content-files/\`, first read it via \`read_content_file\`.
-   - \`read_content_file\` returns a \`bodySha1\` hash of the file.
-   - Pass this hash as \`expectedCurrentBody\` when calling \`update_published_content\`. If another process edited the file in the meantime, the hotfix is safely refused rather than silently overwriting work.
+   - \`read_content_file\` returns a \`bodySha1\` hash of the file (valid even when you sliced with \`jsonPointer\`).
+   - Pass this hash as \`expectedCurrentBody\`. If another process edited the file in the meantime, the hotfix is safely refused rather than silently overwriting work.
+   - For big JSON files, prefer \`patch_published_content\`: JSON-pointer \`set\`/\`remove\` ops (or unique find/\`replace\` ops) instead of re-uploading the whole body, and it echoes the new \`bodySha1\` so the next patch chains without a re-read.
 
 3. **Optimistic Concurrency on Drafts (\`update_draft_body\`)**:
    - \`get_content_object\` returns the pack's current \`updated_at\`.
@@ -72,6 +75,7 @@ Your API token has one of two privilege levels:
    - Call \`get_instance_overview\` at the start of a session to check token scope, current content counts, and the live content version stamp.
    - Call \`list_review_queue\` to inspect pending items awaiting review or rejected items needing revisions.
    - Call \`get_content_version\` to verify the current client-facing cache-buster stamp.
+   - Prefer capped/sliced reads: \`get_object_diff\` (20000-char slots) over whole bodies, \`maxChars\` on content-object gets, \`jsonPointer\` on big published JSON. Read the whole body once when you must, then act on slices.
 
 4. **PDF Import (verbatim-first)**:
    - Transcribe stems, options, correct letters, and explanations from the source EXACTLY — no paraphrasing, no reordering options, no completing truncated sentences from knowledge, no "improved" vignettes.

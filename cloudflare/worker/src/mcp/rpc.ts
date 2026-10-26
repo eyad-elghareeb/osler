@@ -46,7 +46,11 @@ export const ERR_METHOD = -32601;
 export const ERR_PARAMS = -32602;
 
 function toolText(value: unknown): string {
-  return typeof value === "string" ? value : JSON.stringify(value, null, 2);
+  // Compact JSON, not pretty-printed: every tool response is mirrored into the
+  // text-content block clients actually read, and indentation roughly doubles
+  // its tokens for zero information. Machine-readable clients use
+  // structuredContent, which keeps the parsed value.
+  return typeof value === "string" ? value : JSON.stringify(value);
 }
 
 /** Handles one batch-or-single JSON-RPC payload. Returns null for pure notifications (→ HTTP 202). */

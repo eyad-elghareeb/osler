@@ -16,6 +16,10 @@ const ADMIN_ROLES = new Set(["admin", "content_admin"]);
 export interface McpEnv {
   DB: D1Database;
   CONTENT?: R2Bucket;
+  /** Realtime poke hub (realtime-hub.ts). Optional: an instance without the
+   *  binding still resolves every tool — the ticket update just skips the
+   *  live "you have a reply" poke and the student app polls as before. */
+  USER_SYNC_HUB?: { getByName(userId: string): { notifySupport(origin: string, threadId: string): Promise<void> } };
 }
 
 export interface ApiTokenRow {
