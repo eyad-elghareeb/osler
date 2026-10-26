@@ -703,13 +703,24 @@ function checkPublishedKey(raw: unknown): string {
   return key;
 }
 
-/** Optimistic-concurrency guard for live hotfixes. The hotfix is a blind
- *  overwrite of a student-facing file — refusing on a stale sha forces a
- *  fresh read instead of silently reverting another process's edit. */
-async function assertPublishFresh(ctx: McpCtx, key: string, expectedSha: unknown): Promise<void> {
-  if (typeof expectedSha !== "string" || !expectedSha) return;
-  const current = await ctx.r2Get(key);
-  const currentSha = current == null ? null : await sha1Hex(current);
+/** Optimistic-concurrency guard for live hotfixes. Both hotfix paths are a
+ *  blind overwrite of a student-facing file, so the sha the agent read is
+ *  REQUIRED — omitting it would let a stale write silently revert another
+ *  process's edit. Refusing on mismatch forces a fresh read instead. When the
+ *  caller already holds the file's current body (the surgical path reads it to
+ *  apply ops), pass it in and the guard compares locally instead of paying a
+ *  second R2 read. */
+async function assertPublishFresh(ctx: McpCtx, key: string, expectedSha: unknown, currentBody?: string | null): Promise<void> {
+  if (typeof expectedSha !== "string" || !expectedSha) {
+    throw new ToolError("expectedCurrentBody (the bodySha1 from read_content_file) is required — read the file first and pass it back, so a concurrent hotfix can never be silently reverted");
+  }
+  let currentSha: string | null;
+  if (typeof currentBody === "string") {
+    currentSha = await sha1Hex(currentBody);
+  } else {
+    const current = await ctx.r2Get(key);
+    currentSha = current == null ? null : await sha1Hex(current);
+  }
   if (currentSha !== expectedSha) {
     throw new ToolError(
       `The published file changed since you last read it (expected SHA-1 ${expectedSha.slice(0, 12)}…, found ${currentSha == null ? "<deleted>" : currentSha.slice(0, 12)}…). Re-read the file with read_content_file and re-apply your edit on the fresh copy.`,
@@ -2008,15 +2019,15 @@ export const TOOLS: ToolDef[] = [
   {
     name: "update_published_content",
     description:
-      "Directly hotfix a student-facing published file (e.g. 'content-files/qbank/Cardiology/questions.json') and trigger smart manifest sync. Bypasses the draft→review pipeline — read the current file first (read_content_file) and verify your edit with validate_content. The owning pack's published slot is synced automatically so editors keep showing what students see. (Admin only).",
+      "Directly hotfix a student-facing published file (e.g. 'content-files/qbank/Cardiology/questions.json') and trigger smart manifest sync. Bypasses the draft→review pipeline — read the current file first (read_content_file) and pass its bodySha1 as the required expectedCurrentBody, and verify your edit with validate_content. The owning pack's published slot is synced automatically so editors keep showing what students see. (Admin only).",
     inputSchema: {
       type: "object",
       properties: {
         key: str('Published R2 key under content-files/, e.g. "content-files/qbank/cardiology/questions.json"'),
         body: str("New text / JSON / markdown content"),
-        expectedCurrentBody: str("Safety guard: the SHA-1 of the file's current body. The write is refused if it changed since you read it — re-read and redo your edit. Send the literal string returned by read_content_file's bodySha1 field"),
+        expectedCurrentBody: str("Required safety guard: the SHA-1 of the file's current body. The write is refused if it changed since you read it — re-read and redo your edit. Send the literal string returned by read_content_file's bodySha1 field"),
       },
-      required: ["key", "body"],
+      required: ["key", "body", "expectedCurrentBody"],
     },
     async run(ctx, args) {
       requireAdmin(ctx, "update_published_content");
@@ -2028,7 +2039,8 @@ export const TOOLS: ToolDef[] = [
       // Optimistic-concurrency guard: the hotfix is a blind overwrite of a
       // live student file. If the agent read the file a while ago and someone
       // else edited it since, applying the stale-based diff would silently
-      // revert their work. Refusing on mismatch forces a fresh read.
+      // revert their work. The sha is required because without it this write
+      // has no way to notice such a revert — refusing forces the fresh read.
       await assertPublishFresh(ctx, key, args?.expectedCurrentBody);
 
       await ctx.r2Put(key, args.body, extContentType(key, "application/json"));
@@ -2041,7 +2053,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "patch_published_content",
     description:
-      "Token-cheap hotfix of a published student file: send SURGICAL edits (JSON-pointer set/remove, or unique find/replace) instead of re-uploading the whole body — ideal for large question files. Only a JSON file may carry pointer ops; a markdown/HTML file uses the find/replace op. Reads the target with read_content_file first and pass its bodySha1 as expectedCurrentBody. Use update_published_content instead when you already hold the whole replacement body. (Admin only).",
+      "Token-cheap hotfix of a published student file: send SURGICAL edits (JSON-pointer set/remove, or unique find/replace) instead of re-uploading the whole body — ideal for large question files. Only a JSON file may carry pointer ops; a markdown/HTML file uses the find/replace op. Read the target with read_content_file first and pass its bodySha1 as the REQUIRED expectedCurrentBody. Use update_published_content instead when you already hold the whole replacement body. (Admin only).",
     inputSchema: {
       type: "object",
       properties: {
@@ -2063,9 +2075,9 @@ export const TOOLS: ToolDef[] = [
             required: ["op"],
           },
         },
-        expectedCurrentBody: str("Safety guard: the SHA-1 of the file's current body (read_content_file's bodySha1). The write is refused if it changed since you read it"),
+        expectedCurrentBody: str("Required safety guard: the SHA-1 of the file's current body (read_content_file's bodySha1). The write is refused if it changed since you read it"),
       },
-      required: ["key", "ops"],
+      required: ["key", "ops", "expectedCurrentBody"],
     },
     async run(ctx, args) {
       requireAdmin(ctx, "patch_published_content");
@@ -2073,23 +2085,24 @@ export const TOOLS: ToolDef[] = [
       const ops: unknown[] = Array.isArray(args?.ops) ? args.ops : [];
       if (!ops.length || ops.length > 50) throw new ToolError("ops must be an array of 1-50 edits");
 
+      // One call is either pointer-land (a parsed document) or text-land (raw
+      // find/replace). Mixing the two re-serializes mid-sequence, which both
+      // mangles the other mode's match anchors and invites confusing failures.
+      // Validated before the read so a malformed call never pays the R2 op.
+      const pointerOps = ops.filter((o: any) => o && o.op === "set" || o && o.op === "remove") as any[];
+      const replaceOps = ops.filter((o: any) => o && o.op === "replace") as any[];
+      if (ops.length !== pointerOps.length + replaceOps.length) throw new ToolError('Every op needs op: "set" | "remove" | "replace"');
+      if (pointerOps.length && replaceOps.length) throw new ToolError("A patch is either JSON-pointer ops or replace ops — send the other kind in a second call");
+
       const bucket = requireEnv(ctx);
       const obj = await bucket.get(key);
       if (!obj) throw new ToolError("Key not found");
       const current = await obj.text();
 
       // Concurrency guard before any op runs — the same contract as the
-      // whole-body hotfix, enforced against the sha the agent read.
-      const currentSha = await sha1Hex(current);
-      await assertPublishFresh(ctx, key, args?.expectedCurrentBody);
-
-      // One call is either pointer-land (a parsed document) or text-land (raw
-      // find/replace). Mixing the two re-serializes mid-sequence, which both
-      // mangles the other mode's match anchors and invites confusing failures.
-      const pointerOps = ops.filter((o: any) => o && o.op === "set" || o && o.op === "remove") as any[];
-      const replaceOps = ops.filter((o: any) => o && o.op === "replace") as any[];
-      if (ops.length !== pointerOps.length + replaceOps.length) throw new ToolError('Every op needs op: "set" | "remove" | "replace"');
-      if (pointerOps.length && replaceOps.length) throw new ToolError("A patch is either JSON-pointer ops or replace ops — send the other kind in a second call");
+      // whole-body hotfix, enforced against the sha the agent read. The file
+      // was just read above, so the guard compares locally.
+      await assertPublishFresh(ctx, key, args?.expectedCurrentBody, current);
 
       let finalBody = current;
       let details: string[] = [];
@@ -2101,12 +2114,21 @@ export const TOOLS: ToolDef[] = [
           throw new ToolError("This file is not valid JSON, so pointer ops cannot apply to it — use replace ops instead");
         }
         // Preserve the file's own serialization style so a one-field edit does
-        // not reflow the entire file into a sea of diff noise.
-        let style: "compact" | "pretty";
-        try {
-          style = JSON.stringify(parsed, null, 2) === current ? "pretty" : "compact";
-        } catch {
-          style = "compact";
+        // not reflow the entire file into a sea of diff noise. If the file's
+        // serialization is not one this patcher can reproduce exactly (compact,
+        // or 2/4-space pretty), pointer ops are refused: re-serializing a file
+        // we cannot regenerate byte-exactly (e.g. one with \uXXXX escapes)
+        // would touch bytes far beyond the edited field. replace ops — plain
+        // text splicing — still apply to such a file.
+        const indent = JSON.stringify(parsed) === current
+          ? 0
+          : JSON.stringify(parsed, null, 2) === current
+            ? 2
+            : JSON.stringify(parsed, null, 4) === current
+              ? 4
+              : null;
+        if (indent === null) {
+          throw new ToolError("This file's JSON serialization is not compact or plain 2/4-space pretty, so pointer ops cannot edit it exactly — use replace ops instead, or rewrite it whole with update_published_content");
         }
         for (const op of pointerOps) {
           if (op.op === "set") {
@@ -2114,7 +2136,7 @@ export const TOOLS: ToolDef[] = [
             pointerSet(parsed, op.pointer, op.value);
           } else pointerRemove(parsed, op.pointer);
         }
-        finalBody = style === "pretty" ? JSON.stringify(parsed, null, 2) : JSON.stringify(parsed);
+        finalBody = indent === 0 ? JSON.stringify(parsed) : JSON.stringify(parsed, null, indent);
         details = pointerOps.map((op) => `${op.op} ${op.pointer}`);
       } else {
         for (const op of replaceOps) {
@@ -2989,6 +3011,7 @@ export const TOOLS: ToolDef[] = [
       if (!id) throw new ToolError("Valid ticket id required");
       if (!Number.isInteger(args?.expectedVersion)) throw new ToolError("expectedVersion (number) is required — read it from list_tickets or get_ticket");
       const status = ["open", "in_progress", "resolved"].includes(args?.status) ? args.status : null;
+      if (typeof args?.reply === "string" && !args.reply.trim()) throw new ToolError("reply must not be empty — omit it when there is no message");
       const reply = args?.reply === null || args?.reply === undefined
         ? undefined
         : typeof args.reply === "string" ? args.reply.trim().slice(0, 2000) || null : undefined;
@@ -3016,7 +3039,12 @@ export const TOOLS: ToolDef[] = [
       }
       const threadId = typeof existing.thread_id === "string" && existing.thread_id ? existing.thread_id : id;
       // Mirror to the normalized thread tables the student app reads
-      // (same compatibility contract as the admin PATCH route).
+      // (same compatibility contract as the admin PATCH route). The message id
+      // is deterministic per (ticket, version) so a retried call cannot
+      // duplicate the reply; a success never hides a failed mirror from the
+      // caller. The student-facing reply lives in this mirror, not the legacy
+      // ticket row — a silently skipped UPDATE would strand the message.
+      let threadSynced = true;
       try {
         const threadUpdate = ctx.env.DB.prepare(
           "UPDATE support_threads SET status = ?, version = COALESCE(version, 0) + 1, updated_at = ?, resolved_at = ? WHERE id = ? AND deleted_at IS NULL",
@@ -3024,19 +3052,29 @@ export const TOOLS: ToolDef[] = [
         const messageInsert = nextReply
           ? ctx.env.DB.prepare(
               "INSERT OR IGNORE INTO support_messages (id, thread_id, author_type, author_id, message, created_at) VALUES (?, ?, 'admin', NULL, ?, ?)",
-            ).bind(`${id}:admin:${t}`, threadId, nextReply, t)
+            ).bind(`${id}:admin:${await sha1Hex(`${id}\u0000${nextReply}`)}`, threadId, nextReply, t)
           : null;
         await ctx.env.DB.batch(messageInsert ? [threadUpdate, messageInsert] : [threadUpdate]);
       } catch (e: any) {
-        ctx.log.warn("support thread mirror skipped", { error: String(e?.message ?? e) });
+        threadSynced = false;
+        ctx.log.warn("support thread mirror failed", { error: String(e?.message ?? e) });
       }
       // Best-effort live poke to the reporter's other devices; without the
       // binding the app simply finds the reply on its next poll.
       if (existing.user_id && ctx.env.USER_SYNC_HUB) {
         void ctx.env.USER_SYNC_HUB.getByName(String(existing.user_id)).notifySupport("", threadId).catch(() => {});
       }
-      await ctx.audit("mcp_update_ticket", id, { status: nextStatus, replied: nextReply != null, via: "mcp" });
-      return { ok: true, id, threadId, status: nextStatus, version: Number(existing.version ?? 1) + 1, replied: nextReply != null };
+      await ctx.audit("mcp_update_ticket", id, { status: nextStatus, replied: nextReply != null, threadSynced, via: "mcp" });
+      return {
+        ok: true,
+        id,
+        threadId,
+        status: nextStatus,
+        version: Number(existing.version ?? 1) + 1,
+        replied: nextReply != null,
+        threadSynced,
+        ...(threadSynced ? {} : { warning: "The ticket was updated but the support-thread mirror failed — the student's thread view may not show the reply. Re-read with get_ticket and call update_ticket again to re-send." }),
+      };
     },
   },
   {

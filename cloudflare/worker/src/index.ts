@@ -5582,9 +5582,13 @@ async function handleSupportThreadUpdate(env: Env, threadId: string, status: str
   const changed = (result.meta?.changes ?? 0) > 0;
   if (!changed) return false;
   if (reply) {
+    // Content-derived id (not timestamp-derived): a client retrying the same
+    // PATCH lands on the same id, so INSERT OR IGNORE dedupes it instead of
+    // writing a duplicate admin message into the thread.
+    const text = reply.slice(0, 2000);
     await env.DB.prepare(
       "INSERT OR IGNORE INTO support_messages (id, thread_id, author_type, author_id, message, created_at) VALUES (?, ?, 'admin', NULL, ?, ?)"
-    ).bind(threadId + ":admin:" + t, threadId, reply.slice(0, 2000), t).run();
+    ).bind(threadId + ":admin:" + await sha1Hex(threadId + "\u0000" + text), threadId, text, t).run();
   }
   return true;
 }

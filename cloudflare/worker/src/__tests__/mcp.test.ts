@@ -3,6 +3,7 @@ import { handleRpc } from "../mcp/rpc";
 import { findTool, type McpCtx } from "../mcp/tools";
 import { ledgerFrom } from "../backfill-scope";
 import { PROMPTS, SERVER_INSTRUCTIONS } from "../mcp/instructions";
+import { sha1Hex } from "../publish-guard";
 
 // Pure tests — dispatch and tool logic against a stub context. No Cloudflare
 // runtime needed: handlers only touch env.DB / CONTENT on success paths that
@@ -716,7 +717,8 @@ describe("MCP placement guards", () => {
   it("hotfix syncs the owning pack's published slot so editors match students", async () => {
     const row = { id: OID, r2_key_base: BASE, content_type: "quiz", title: "T", language: "en", status: "published", created_by: "user-1", updated_at: 100 };
     const ctx = ctxWithDb(row, [{ id: OID, r2_key_base: BASE }]);
-    const r = await call(ctx, "tools/call", { name: "update_published_content", arguments: { key: FILE_KEY, body: '{"fixed":true}' } });
+    await ctx.r2Put(FILE_KEY, '{"live":true}');
+    const r = await call(ctx, "tools/call", { name: "update_published_content", arguments: { key: FILE_KEY, body: '{"fixed":true}', expectedCurrentBody: await sha1Hex('{"live":true}') } });
     const out = r.result.structuredContent;
     expect(out.ok).toBe(true);
     expect(out.objectSynced).toBe(true);
@@ -724,10 +726,19 @@ describe("MCP placement guards", () => {
     expect(out.warning).toBeUndefined();
   });
 
+  it("hotfix requires the sha the agent read — a blind write is refused", async () => {
+    const row = { id: OID, r2_key_base: BASE, content_type: "quiz", title: "T", language: "en", status: "published", created_by: "user-1", updated_at: 100 };
+    const ctx = ctxWithDb(row, []);
+    const refused = await call(ctx, "tools/call", { name: "update_published_content", arguments: { key: FILE_KEY, body: '{"x":1}' } });
+    expect(JSON.stringify(refused.result.content[0].text)).toMatch(/is required/);
+    expect(await ctx.r2Get(FILE_KEY)).toBe(null);
+  });
+
   it("hotfix on an unmanaged file warns instead of pretending editors see it", async () => {
     const row = { id: OID, r2_key_base: BASE, content_type: "quiz", title: "T", language: "en", status: "published", created_by: "user-1", updated_at: 100 };
     const ctx = ctxWithDb(row, []);
-    const r = await call(ctx, "tools/call", { name: "update_published_content", arguments: { key: FILE_KEY, body: '{"fixed":true}' } });
+    await ctx.r2Put(FILE_KEY, '{"live":true}');
+    const r = await call(ctx, "tools/call", { name: "update_published_content", arguments: { key: FILE_KEY, body: '{"fixed":true}', expectedCurrentBody: await sha1Hex('{"live":true}') } });
     const out = r.result.structuredContent;
     expect(out.ok).toBe(true);
     expect(out.objectSynced).toBe(false);
@@ -1092,6 +1103,7 @@ describe("MCP surgical reads and patches", () => {
           { op: "set", pointer: "/questions/0/explanation", value: "new" },
           { op: "set", pointer: "/questions/0/difficulty", value: "medium" },
         ],
+        expectedCurrentBody: await sha1Hex(PRETTY),
       },
     });
     const out = r.result.structuredContent;
@@ -1108,11 +1120,11 @@ describe("MCP surgical reads and patches", () => {
   it("patch with a '-' index appends a question; remove deletes an index", async () => {
     const ctx = makeCtx({ scope: "admin" } as any);
     await ctx.r2Put(FILE_KEY, PRETTY);
-    await call(ctx, "tools/call", { name: "patch_published_content", arguments: { key: FILE_KEY, ops: [{ op: "set", pointer: "/questions/-", value: { id: "q2", question: "Q2?", options: ["a"], correct: 0 } }] } });
+    await call(ctx, "tools/call", { name: "patch_published_content", arguments: { key: FILE_KEY, ops: [{ op: "set", pointer: "/questions/-", value: { id: "q2", question: "Q2?", options: ["a"], correct: 0 } }], expectedCurrentBody: await sha1Hex(PRETTY) } });
     const after = await call(ctx, "tools/call", { name: "read_content_file", arguments: { key: FILE_KEY } });
     let doc = JSON.parse(after.result.structuredContent.body);
     expect(doc.questions).toHaveLength(2);
-    await call(ctx, "tools/call", { name: "patch_published_content", arguments: { key: FILE_KEY, ops: [{ op: "remove", pointer: "/questions/1" }] } });
+    await call(ctx, "tools/call", { name: "patch_published_content", arguments: { key: FILE_KEY, ops: [{ op: "remove", pointer: "/questions/1" }], expectedCurrentBody: after.result.structuredContent.bodySha1 } });
     doc = JSON.parse((await call(ctx, "tools/call", { name: "read_content_file", arguments: { key: FILE_KEY } })).result.structuredContent.body);
     expect(doc.questions).toHaveLength(1);
   });
@@ -1126,9 +1138,9 @@ describe("MCP surgical reads and patches", () => {
       arguments: { key: FILE_KEY, ops: [{ op: "replace", find: "Drill", replace: "Core" }, { op: "set", pointer: "/x", value: 1 }] },
     });
     expect(JSON.stringify(mixed.result.content[0].text)).toMatch(/either JSON-pointer/);
-    const ambiguous = await call(ctx, "tools/call", { name: "patch_published_content", arguments: { key: FILE_KEY, ops: [{ op: "replace", find: "Drill", replace: "Core" }] } });
+    const ambiguous = await call(ctx, "tools/call", { name: "patch_published_content", arguments: { key: FILE_KEY, ops: [{ op: "replace", find: "Drill", replace: "Core" }], expectedCurrentBody: await sha1Hex(md) } });
     expect(JSON.stringify(ambiguous.result.content[0].text)).toMatch(/matches 2 times/);
-    const all = await call(ctx, "tools/call", { name: "patch_published_content", arguments: { key: FILE_KEY, ops: [{ op: "replace", find: "Drill", replace: "Core", all: true }] } });
+    const all = await call(ctx, "tools/call", { name: "patch_published_content", arguments: { key: FILE_KEY, ops: [{ op: "replace", find: "Drill", replace: "Core", all: true }], expectedCurrentBody: await sha1Hex(md) } });
     expect(all.result.structuredContent.applied).toEqual(["replace ×2 “Drill”"]);
     expect((await ctx.r2Get(FILE_KEY) as string)).toBe("Core: deep veins. Core: shallow veins.");
   });
@@ -1138,6 +1150,21 @@ describe("MCP surgical reads and patches", () => {
     await ctx.r2Put(FILE_KEY, PRETTY);
     const stale = await call(ctx, "tools/call", { name: "patch_published_content", arguments: { key: FILE_KEY, ops: [{ op: "set", pointer: "/x", value: 1 }], expectedCurrentBody: "0".repeat(40) } });
     expect(JSON.stringify(stale.result.content[0].text)).toMatch(/changed since you last read it/);
+  });
+
+  it("patch requires the sha and refuses a serialization it cannot reproduce byte-exactly", async () => {
+    const ctx = makeCtx({ scope: "admin" } as any);
+    await ctx.r2Put(FILE_KEY, PRETTY);
+    const noSha = await call(ctx, "tools/call", { name: "patch_published_content", arguments: { key: FILE_KEY, ops: [{ op: "set", pointer: "/x", value: 1 }] } });
+    expect(JSON.stringify(noSha.result.content[0].text)).toMatch(/is required/);
+    // A file whose bytes carry a \uXXXX escape cannot be re-serialized exactly,
+    // so pointer ops refuse instead of reflowing it; the file stays untouched.
+    const escaped = '{"questions":[{"a":"\\u0645"}]}';
+    const escapedKey = "content-files/qbank/cardio/escaped.json";
+    await ctx.r2Put(escapedKey, escaped);
+    const reflow = await call(ctx, "tools/call", { name: "patch_published_content", arguments: { key: escapedKey, ops: [{ op: "set", pointer: "/x", value: 1 }], expectedCurrentBody: await sha1Hex(escaped) } });
+    expect(JSON.stringify(reflow.result.content[0].text)).toMatch(/serialization is not compact/);
+    expect(await ctx.r2Get(escapedKey)).toBe(escaped);
   });
 
   it("patch and hotfix check Published files only via key validation", async () => {
@@ -1228,5 +1255,50 @@ describe("MCP support tickets", () => {
     (ctx as any).scope = "admin";
     const r = await call(ctx, "tools/call", { name: "update_ticket", arguments: { id: TID, expectedVersion: 3, status: "resolved" } });
     expect(JSON.stringify(r.result.content[0].text)).toMatch(/changed since you read it/);
+  });
+
+  it("update_ticket refuses a whitespace-only reply without touching the ticket", async () => {
+    const ticket: any = { id: TID, thread_id: null, status: "open", version: 3, user_id: null, __expectedVersion: 3 };
+    const ctx = makeCtx({ env: { ...makeCtx().env, DB: ticketDb(ticket) } } as any);
+    (ctx as any).scope = "admin";
+    const r = await call(ctx, "tools/call", { name: "update_ticket", arguments: { id: TID, expectedVersion: 3, reply: "   " } });
+    expect(JSON.stringify(r.result.content[0].text)).toMatch(/must not be empty/);
+  });
+
+  it("update_ticket dedupes a retried reply by content and reports a failed thread mirror", async () => {
+    const ticket: any = { id: TID, thread_id: "thr-1", status: "open", version: 3, user_id: "u1", __expectedVersion: 3 };
+    const db = ticketDb(ticket) as any;
+    const reply = "Fixed in the latest pack update.";
+    let failedOnce = false;
+    const realBatch = db.batch;
+    db.batch = async (stmts: unknown[]) => {
+      if (failedOnce) return realBatch(stmts);
+      failedOnce = true;
+      throw new Error("D1 batch unavailable");
+    };
+    const insertIds: string[] = [];
+    const realPrepare = db.prepare.bind(db);
+    db.prepare = (sql: string) => {
+      const stmt = realPrepare(sql);
+      const realBind = stmt.bind.bind(stmt);
+      stmt.bind = (...a: unknown[]) => {
+        if (/INSERT OR IGNORE INTO support_messages/.test(sql)) insertIds.push(String(a[0]));
+        return realBind(...a);
+      };
+      return stmt;
+    };
+    const ctx = makeCtx({ env: { ...makeCtx().env, DB: db } as any, scope: "admin" } as any);
+    const first = await call(ctx, "tools/call", { name: "update_ticket", arguments: { id: TID, expectedVersion: 3, status: "in_progress", reply } });
+    expect(first.result.structuredContent.ok).toBe(true);
+    expect(first.result.structuredContent.threadSynced).toBe(false); // mirror failed → told honestly
+    expect(JSON.stringify(first.result.content[0].text)).toMatch(/mirror failed/);
+    // Retry lands after the stub's batch is healthy again.
+    const second = await call(ctx, "tools/call", { name: "update_ticket", arguments: { id: TID, expectedVersion: 3, status: "in_progress", reply } });
+    expect(second.result.structuredContent.threadSynced).toBe(true);
+    // The retried reply derives the same message id → the INSERT OR IGNORE
+    // dedupes it; the id carries no timestamp that a retry could shift.
+    expect(insertIds).toHaveLength(2);
+    expect(insertIds[0]).toBe(insertIds[1]);
+    expect(insertIds[0]).not.toMatch(/:\d+$/);
   });
 });
