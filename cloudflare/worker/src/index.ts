@@ -3708,8 +3708,9 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
   // 429 here. It used to be, before the body was parsed, which made presence
   // pings and real measurements die together — see the ping-dropping logic at
   // the end of this function, which spends the budget on measurements first.
-
-  const body = await readJson(request);
+  // Non-throwing read: a malformed beacon is a lost batch, never a 500 that
+  // pollutes the error log from the highest-traffic route on the instance.
+  const body = await readBodyOrNull(request);
   const events = Array.isArray(body?.events) ? body.events : null;
   if (!events) return json({ error: "Missing events array" }, 400, origin, log);
   if (events.length > ANALYTICS_MAX_BATCH) {
@@ -3836,7 +3837,9 @@ async function handleQuestionStatsReport(request: Request, env: Env, session: Se
     return json({ error: "Choice stats daily write cap reached" }, 429, origin, log);
   }
 
-  const body = await readJson(request);
+  // Non-throwing read: the `!uid || !answers` 400 below already handles the
+  // null body a malformed payload produces.
+  const body = await readBodyOrNull(request);
   const uid = sanitizeStatsId(body?.uid);
   const answers = Array.isArray(body?.answers) ? body.answers : null;
   if (!uid || !answers) return json({ error: "Missing uid or answers" }, 400, origin, log);
@@ -5688,7 +5691,10 @@ async function handleSupportTicketsMine(env: Env, session: Session, origin: stri
 }
 
 async function handleSupportTicketsStatus(request: Request, env: Env, session: Session | null, origin: string, log: Logger): Promise<Response> {
-  const body = await readJson(request);
+  // Non-throwing read: guest receipt-verification on a malformed body is a
+  // 400-shape empty request, never a 500 ("our servers hiccuped" for a
+  // request that fails identically on every retry).
+  const body = await readBodyOrNull(request);
   const ids = Array.isArray(body?.ids)
     ? (body.ids as unknown[]).filter((id): id is string => typeof id === "string" && id.length > 0 && id.length <= 64).slice(0, 200)
     : [];

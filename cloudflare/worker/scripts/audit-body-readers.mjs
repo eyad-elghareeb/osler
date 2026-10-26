@@ -29,7 +29,7 @@
  */
 import { readFileSync } from "node:fs";
 
-const IN_SCOPE = [/^\/v1\/auth\//, /^\/v1\/account/, /^\/v1\/guest\//, /^\/v1\/admin\/tickets/, /^\/v1\/sync$/];
+const IN_SCOPE = [/^\/v1\/auth\//, /^\/v1\/account/, /^\/v1\/guest\//, /^\/v1\/admin\/tickets/, /^\/v1\/support\//, /^\/v1\/sync$/];
 
 const src = readFileSync(new URL("../src/index.ts", import.meta.url), "utf8");
 const lines = src.split(/\r?\n/);
@@ -37,14 +37,15 @@ const lines = src.split(/\r?\n/);
 /** The route string nearest above `idx`, for a readable failure message. */
 function routeFor(idx) {
   for (let i = idx; i >= 0 && i > idx - 400; i--) {
-    const m = /url\.pathname === "([^"]+)"|path\.startsWith\("([^"]+)"\)/.exec(lines[i]);
-    if (m) return m[1] ?? m[2];
+    const m = /url\.pathname === "([^"]+)"|path === "([^"]+)"|path\.startsWith\("([^"]+)"\)/.exec(lines[i]);
+    if (m) return m[1] ?? m[2] ?? m[3];
   }
   return "(unresolved)";
 }
 
 const CALL = /await (readJsonLarge|readJsonBody|readJson)\(request(?:,\s*[^)]+)?\)/;
 const failures = [];
+const unresolved = [];
 let checked = 0;
 
 for (let i = 0; i < lines.length; i++) {
@@ -53,6 +54,11 @@ for (let i = 0; i < lines.length; i++) {
   if (!call) continue;
 
   const route = routeFor(i);
+  // The audit reads the route string NEAREST ABOVE each call, so a handler
+  // function defined far from its dispatch block (support handlers sit
+  // thousands of lines from their route matches) resolves to nothing — those
+  // calls must stay visible rather than silently scoping themselves out.
+  if (route === "(unresolved)") unresolved.push(`L${i + 1}: ${call[1]}`);
   if (!IN_SCOPE.some((re) => re.test(route))) continue;
   // A path.startsWith block reports its prefix; anything under it is in scope
   // only if that prefix matches.
@@ -81,4 +87,8 @@ if (failures.length) {
   console.error(`\n${failures.length} failure(s) of ${checked} in-scope body reads`);
   process.exit(1);
 }
-console.log(`OK  - all ${checked} user-facing body reads are guarded; none can answer 500 on a bad body`);
+if (unresolved.length) {
+  console.error("audit:body-readers — WARNING (route could not be resolved; kept out of scope by accident once, keep this list short)");
+  for (const u of unresolved) console.error(`  ${u}`);
+}
+console.log(`OK  - all ${checked} user-facing body reads are guarded; none can answer 500 on a bad body (${unresolved.length} unresolved out of scope)`);
