@@ -171,13 +171,13 @@ Authoring surface (default `content_admin` scope):
 | `parse_pdf` | Extract page-by-page text from an inline PDF (base64, ≤20 MB) |
 | `parse_qbank_pdf` | Parse an exam PDF into a draft `{ questions }` + warnings |
 | `parse_written_pdf` | Parse a written-exam PDF into a draft `{ prompts }` + warnings |
-| `read_content_file` | Read a student-facing file or manifest (+ `bodySha1` for the hotfix guard) |
+| `read_content_file` | Read a student-facing file or manifest (+ `bodySha1` for the hotfix guard; optional `jsonPointer` slice for token-cheap reads of big JSON) |
 | `list_content_files` | Browse `content-files/` keys (or `content-manifests/` with that prefix) |
 | `get_content_manifest` | Fetch a category manifest tree |
 | `get_article_details` | Library article body + sidecar metadata |
 | `get_content_version` | Current cache-buster stamp |
 
-Admin-only tools (`admin` scope): `publish_content`, `approve_content` / `bulk_approve_content`, `reject_content` / `bulk_reject_content` (per-item reasons), `unpublish_content`, `delete_content_object` / `bulk_delete_content_objects` (two-step confirm), `update_published_content` (with `bodySha1` concurrency guard), `update_article_metadata`, `smart_update_manifest`, `read_config` / `update_config` (≤1 MB), `get_audit_trail`, `get_analytics_overview`, `get_js_errors`.
+Admin-only tools (`admin` scope): `publish_content`, `approve_content` / `bulk_approve_content`, `reject_content` / `bulk_reject_content` (per-item reasons), `unpublish_content`, `delete_content_object` / `bulk_delete_content_objects` (two-step confirm), `update_published_content` (whole-body hotfix with the `bodySha1` concurrency guard), `patch_published_content` (surgical hotfix: JSON-pointer set/remove or unique find/replace instead of re-uploading the body), `update_article_metadata`, `smart_update_manifest`, `read_config` / `update_config` (≤1 MB), `get_audit_trail`, `get_analytics_overview`, `get_js_errors`, `list_tickets` / `get_ticket` / `update_ticket` (support-ticket triage: read → fix → reply/resolve with version-guarded updates).
 
 The server also exposes **prompts** — these surface in the client's slash
 (`/`) menu (Claude, Cursor, Codex, …) as ready-made workflows:

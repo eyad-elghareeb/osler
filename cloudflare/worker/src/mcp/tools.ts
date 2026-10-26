@@ -566,8 +566,11 @@ async function batchItem<T>(id: unknown, fn: () => Promise<T>): Promise<T | { ok
 const DEFAULT_BODY_PREVIEW_CHARS = 20_000;
 
 function capBodyChars(body: string, maxChars: unknown): { body: string; truncated: boolean } {
-  const cap = typeof maxChars === "number" && maxChars > 0 ? Math.floor(maxChars) : null;
-  if (cap === null || body.length <= cap) return { body, truncated: false };
+  // Explicit positive number = an explicit cap; explicit 0 = full body;
+  // omitted or null = the modest default preview. Bodies without a cap are
+  // the most expensive thing an agent can pour into its context window.
+  const cap = typeof maxChars === "number" && Number.isFinite(maxChars) ? (maxChars > 0 ? Math.floor(maxChars) : 0) : DEFAULT_BODY_PREVIEW_CHARS;
+  if (!cap || body.length <= cap) return { body, truncated: false };
   return { body: body.slice(0, cap), truncated: true };
 }
 
@@ -1681,7 +1684,7 @@ export const TOOLS: ToolDef[] = [
     },
     async run(ctx, args) {
       const bucket = requireEnv(ctx);
-      const src = await readAccessiblePack(ctx, args?.id) as any;
+      const src = await readAccessiblePack(ctx, args?.id, 0) as any;
       if (!src.body) throw new ToolError("Source has no readable body to duplicate");
       const title = (typeof args?.title === "string" && args.title.trim() ? args.title.trim() : `Copy of ${src.title ?? "untitled"}`).slice(0, 200);
       const objectId = ctx.uuid();
