@@ -9773,6 +9773,16 @@ export default {
         ]);
         const currentByKind = new Map<string, { records: Record<string, any>; updatedAt: number }>();
         kindsToSync.forEach((kind, i) => { currentByKind.set(kind, currentDocs[i]); });
+        // All segmented kinds in this push share ONE stored-payload SELECT and
+        // one parallel gunzip, built before the merge loop runs. Previously
+        // every segmented kind issued its own point-SELECT and gunzipped its
+        // rows serially inside the loop — with two segmented kinds that was
+        // two round-trips plus N serial decodes standing between the merges
+        // and the writes.
+        const segmentedInPush = kindsToSync.filter((kind) => SEGMENTED_KINDS.has(kind));
+        const storedRowsPromise = segmentedInPush.length
+          ? syncDb(env, syncShard).prepare(`SELECT kind, payload, compressed FROM progress_documents WHERE user_id = ? AND (${segmentedInPush.map(() => "kind = ? OR kind LIKE ?").join(" OR ")})`).bind(session.user.id, ...segmentedInPush.flatMap((kind) => [kind, `${kind}${":"}%`])).all<{ kind: string; payload: string; compressed: number }>()
+          : null;
         const retiredSet = new Set<string>(RETIRED_SYNC_KINDS);
         // Retired kinds (RETIRED_SYNC_KINDS): legacy per-kind docs are dead
         // weight now that session-bound data rides inside the sessions doc.
@@ -9785,6 +9795,37 @@ export default {
         // out of the baseline and `changedKindBytes` supplies their new size;
         // a pushed kind that turned out to be a no-op keeps its current size.
         const changedKindBytes = new Map<string, number>();
+        // The stored segment JSON keyed by physical segment row ("qbank:2"),
+        // shared by every segmented kind — keys are globally unique per user
+        // so one kind can never see another's rows. Unreadable rows stay
+        // absent → always rewritten (self-heal).
+        const storedJson = new Map<string, string>();
+        if (storedRowsPromise) {
+          try {
+            const storedRows = await storedRowsPromise;
+            const decoded = await Promise.all((storedRows.results || []).map(async (row) => {
+              try {
+                return row.compressed ? await gunzipBytes(base64ToBytes(row.payload)) : row.payload;
+              } catch { return null; }
+            }));
+            (storedRows.results || []).forEach((row, i) => {
+              const json = decoded[i];
+              if (json !== null) storedJson.set(row.kind, json);
+            });
+          } catch { /* stored comparison unavailable → rewrite all, as before */ }
+        }
+        // Phase-2 encode jobs, in body order: the merge loop (pure CPU) kicks
+        // off every kind's gzip concurrently and the validation/statements pass
+        // below awaits them all at once, so a plain kind's merge no longer
+        // waits on the previous kind's encode and a big segmented re-pack does
+        // not stall the kinds behind it.
+        const pendingEncodes: Array<{
+          kind: string;
+          updatedAt: number;
+          plain?: { mergedBytes: number; recordCount: number };
+          segmented?: { segments: ReturnType<typeof packKindSegments>["segments"]; segmentBytes: number[] };
+          encoded: Promise<Array<string | null> | string>;
+        }> = [];
         for (const kind of kindsToSync) {
           const local = body[kind].records;
           if (!local || typeof local !== "object" || Array.isArray(local)) return json({ error: "Invalid progress document" }, 400, origin, log);
@@ -9825,22 +9866,9 @@ export default {
             const existingSegmentCount = rowKinds.filter((k) => splitSegmentKind(k)?.base === kind).length;
             const hasLegacyPlain = rowKinds.includes(kind);
             const { segments, deleteKinds } = packKindSegments(kind, merged.records, existingSegmentCount);
-            // One point-range SELECT for this kind's stored segment payloads.
             // Row READS come from the abundant 5M/day budget; every skipped
             // segment below saves a gzip plus a DELETE+INSERT pair from the
             // binding 100k/day WRITE budget.
-            const storedJson = new Map<string, string>();
-            try {
-              const storedRows = await syncDb(env, syncShard).prepare(
-                "SELECT kind, payload, compressed FROM progress_documents WHERE user_id = ? AND (kind = ? OR kind LIKE ?)"
-              ).bind(session.user.id, kind, `${kind}${":"}%`).all<{ kind: string; payload: string; compressed: number }>();
-              for (const row of storedRows.results || []) {
-                if (splitSegmentKind(row.kind)?.base !== kind) continue;
-                try {
-                  storedJson.set(row.kind, row.compressed ? await gunzipBytes(base64ToBytes(row.payload)) : row.payload);
-                } catch { /* unreadable → absent → always rewritten (self-heal) */ }
-              }
-            } catch { /* stored comparison unavailable → rewrite all, as before */ }
             const unchanged = unchangedSegmentKinds(segments, storedJson);
             for (const stale of deleteKinds) {
               statements.push(syncDb(env, syncShard).prepare("DELETE FROM progress_documents WHERE user_id = ? AND kind = ?").bind(session.user.id, stale));
@@ -9849,36 +9877,54 @@ export default {
               statements.push(syncDb(env, syncShard).prepare("DELETE FROM progress_documents WHERE user_id = ? AND kind = ?").bind(session.user.id, kind));
             }
             // Every segment's byte count feeds the quota projection whether it
-            // is written or skipped, so compute it first. The gzips then run
-            // concurrently — only for segments that actually changed, since
-            // byte-identical rows skip their write (and with it the encode).
-            // The await used to run one segment at a time, so a big re-pack
-            // paid its serial CPU latency on the push it needed most.
+            // is written or skipped. Changed segments encode immediately but
+            // are validated/stored in the phase-2 pass, in body order, below.
             const segmentBytes = segments.map((segment) => encoder.encode(segment.json).length);
             changedKindBytes.set(kind, (changedKindBytes.get(kind) ?? 0) + segmentBytes.reduce((sum, bytes) => sum + bytes, 0));
-            const compressed = await Promise.all(segments.map(async (segment, i) => {
-              if (unchanged.has(segment.kind)) return null;
-              return await gzipString(segment.json);
-            }));
-            for (let i = 0; i < segments.length; i++) {
-              const compressedB64 = compressed[i];
-              if (compressedB64 === null) continue;
-              const storedBytes = encoder.encode(compressedB64).length;
-              if (storedBytes > MAX_STORED_PAYLOAD_BYTES) return json({ error: "Progress document is too large to store" }, 400, origin, log);
-              statements.push(syncDb(env, syncShard).prepare("INSERT INTO progress_documents (user_id, kind, payload, compressed, raw_bytes, record_count, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?) ON CONFLICT(user_id, kind) DO UPDATE SET payload = excluded.payload, compressed = 1, raw_bytes = excluded.raw_bytes, record_count = excluded.record_count, updated_at = excluded.updated_at").bind(session.user.id, segments[i].kind, compressedB64, segmentBytes[i], Object.keys(segments[i].records).length, updatedAt));
-            }
+            pendingEncodes.push({
+              kind,
+              updatedAt,
+              segmented: { segments, segmentBytes },
+              encoded: Promise.all(segments.map(async (segment) => {
+                if (unchanged.has(segment.kind)) return null;
+                return await gzipString(segment.json);
+              })),
+            });
           } else {
             const mergedBytes = encoder.encode(merged.json).length;
             if (mergedBytes > MAX_DOCUMENT_BYTES) return json({ error: "Progress document is too large after merge" }, 400, origin, log);
+            changedKindBytes.set(kind, (changedKindBytes.get(kind) ?? 0) + mergedBytes);
+            pendingEncodes.push({ kind, updatedAt, plain: { mergedBytes, recordCount: Object.keys(merged.records).length }, encoded: gzipString(merged.json) });
+          }
+        }
+        // Phase 2: await every encode, then validate and assemble statements
+        // in body order. The order reproduces the serial path's FIRST-failing
+        // check exactly — same messages, same request outcome — while a
+        // re-pack no longer pays other kinds' serial encode latency ahead of
+        // its own. Segment STORED-size failures abort the request (nothing is
+        // written; the batch has not run), identical to the old mid-loop
+        // early return.
+        const encodedList = await Promise.all(pendingEncodes.map((pending) => pending.encoded));
+        for (let n = 0; n < pendingEncodes.length; n++) {
+          const pending = pendingEncodes[n];
+          if (pending.segmented) {
+            const { segments, segmentBytes } = pending.segmented;
+            const compressed = encodedList[n] as Array<string | null>;
+            for (let i = 0; i < segments.length; i++) {
+              const compressedB64 = compressed[i];
+              if (compressedB64 === null) continue;
+              if (encoder.encode(compressedB64).length > MAX_STORED_PAYLOAD_BYTES) return json({ error: "Progress document is too large to store" }, 400, origin, log);
+              statements.push(syncDb(env, syncShard).prepare("INSERT INTO progress_documents (user_id, kind, payload, compressed, raw_bytes, record_count, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?) ON CONFLICT(user_id, kind) DO UPDATE SET payload = excluded.payload, compressed = 1, raw_bytes = excluded.raw_bytes, record_count = excluded.record_count, updated_at = excluded.updated_at").bind(session.user.id, segments[i].kind, compressedB64, segmentBytes[i], Object.keys(segments[i].records).length, pending.updatedAt));
+            }
+          } else {
+            const plainInfo = pending.plain!;
+            const compressedB64 = encodedList[n] as string;
             // Guard the STORED size too: base64 gzip of a 2MB raw doc stays far
             // under D1's 2MB row limit for compressible progress data, but this
             // check guarantees it even for incompressible (e.g. already-encoded)
             // content that gzip can't shrink.
-            const compressedB64 = await gzipString(merged.json);
-            const storedBytes = encoder.encode(compressedB64).length;
-            if (storedBytes > MAX_STORED_PAYLOAD_BYTES) return json({ error: "Progress document is too large to store" }, 400, origin, log);
-            changedKindBytes.set(kind, (changedKindBytes.get(kind) ?? 0) + mergedBytes);
-            statements.push(syncDb(env, syncShard).prepare("INSERT INTO progress_documents (user_id, kind, payload, compressed, raw_bytes, record_count, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?) ON CONFLICT(user_id, kind) DO UPDATE SET payload = excluded.payload, compressed = 1, raw_bytes = excluded.raw_bytes, record_count = excluded.record_count, updated_at = excluded.updated_at").bind(session.user.id, kind, compressedB64, mergedBytes, Object.keys(merged.records).length, updatedAt));
+            if (encoder.encode(compressedB64).length > MAX_STORED_PAYLOAD_BYTES) return json({ error: "Progress document is too large to store" }, 400, origin, log);
+            statements.push(syncDb(env, syncShard).prepare("INSERT INTO progress_documents (user_id, kind, payload, compressed, raw_bytes, record_count, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?) ON CONFLICT(user_id, kind) DO UPDATE SET payload = excluded.payload, compressed = 1, raw_bytes = excluded.raw_bytes, record_count = excluded.record_count, updated_at = excluded.updated_at").bind(session.user.id, pending.kind, compressedB64, plainInfo.mergedBytes, plainInfo.recordCount, pending.updatedAt));
           }
         }
         // One authoritative total, computed AFTER every kind is known — the
