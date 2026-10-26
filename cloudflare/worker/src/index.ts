@@ -9780,8 +9780,11 @@ export default {
         // two round-trips plus N serial decodes standing between the merges
         // and the writes.
         const segmentedInPush = kindsToSync.filter((kind) => SEGMENTED_KINDS.has(kind));
+        // The trailing .catch keeps a fire-and-forget SELECT (an OCC 409 or an
+        // early 400 below) from surfacing as an unhandled rejection; the
+        // awaiting site still treats null as "comparison unavailable".
         const storedRowsPromise = segmentedInPush.length
-          ? syncDb(env, syncShard).prepare(`SELECT kind, payload, compressed FROM progress_documents WHERE user_id = ? AND (${segmentedInPush.map(() => "kind = ? OR kind LIKE ?").join(" OR ")})`).bind(session.user.id, ...segmentedInPush.flatMap((kind) => [kind, `${kind}${":"}%`])).all<{ kind: string; payload: string; compressed: number }>()
+          ? syncDb(env, syncShard).prepare(`SELECT kind, payload, compressed FROM progress_documents WHERE user_id = ? AND (${segmentedInPush.map(() => "kind = ? OR kind LIKE ?").join(" OR ")})`).bind(session.user.id, ...segmentedInPush.flatMap((kind) => [kind, `${kind}${":"}%`])).all<{ kind: string; payload: string; compressed: number }>().catch(() => null)
           : null;
         const retiredSet = new Set<string>(RETIRED_SYNC_KINDS);
         // Retired kinds (RETIRED_SYNC_KINDS): legacy per-kind docs are dead
@@ -9801,8 +9804,8 @@ export default {
         // absent → always rewritten (self-heal).
         const storedJson = new Map<string, string>();
         if (storedRowsPromise) {
-          try {
-            const storedRows = await storedRowsPromise;
+          const storedRows = await storedRowsPromise;
+          if (storedRows) {
             const decoded = await Promise.all((storedRows.results || []).map(async (row) => {
               try {
                 return row.compressed ? await gunzipBytes(base64ToBytes(row.payload)) : row.payload;
@@ -9812,7 +9815,7 @@ export default {
               const json = decoded[i];
               if (json !== null) storedJson.set(row.kind, json);
             });
-          } catch { /* stored comparison unavailable → rewrite all, as before */ }
+          }
         }
         // Phase-2 encode jobs, in body order: the merge loop (pure CPU) kicks
         // off every kind's gzip concurrently and the validation/statements pass
