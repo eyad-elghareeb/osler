@@ -1,7 +1,8 @@
 // Sync orchestrator — maps LOGICAL sync kinds (what clients and the realtime
-// hub speak) onto PHYSICAL progress_documents rows. Large kinds (qbank) are
-// segmented across multiple rows ("qbank:1", "qbank:2", …) so a single kind
-// can exceed D1's 2MB per-row limit; every other kind stays one-row-one-kind.
+// hub speak) onto PHYSICAL progress_documents rows. Large kinds (qbank,
+// sessions) are segmented across multiple rows ("qbank:1", "qbank:2", …) so a
+// single kind can exceed D1's 2MB per-row limit; every other kind stays
+// one-row-one-kind.
 // The mapping is invisible to clients: they keep pushing and pulling whole
 // logical kinds, and the realtime hub keeps poking per logical kind — a
 // segmented push costs exactly one poke, never one per segment.
@@ -17,9 +18,12 @@
 import { MAX_DOCUMENT_BYTES } from "./sync-docs";
 
 /** Kinds whose documents are segmented across multiple rows. qbank (quiz
- *  progress) is the per-user kind that outgrows one row; add further kinds
- *  here and their rows follow the same packing rules. */
-export const SEGMENTED_KINDS: ReadonlySet<string> = new Set(["qbank"]);
+ *  progress) and sessions (attempt history) are the per-user kinds that
+ *  can outgrow one row: an unsegmented kind whose merged document passes
+ *  MAX_DOCUMENT_BYTES can never sync again — the write 400s mid-loop before
+ *  ANY kind of the batch is stored, starving the user's entire sync forever.
+ *  Add further kinds here and their rows follow the same packing rules. */
+export const SEGMENTED_KINDS: ReadonlySet<string> = new Set(["qbank", "sessions"]);
 
 export const SEGMENT_SEPARATOR = ":";
 

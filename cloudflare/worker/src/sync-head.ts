@@ -11,7 +11,7 @@
 // was never recorded, and only once per row ever.
 
 import { baseKindOfRow } from "./sync-orchestrator";
-import { SYNC_KINDS, base64ToBytes, gunzipBytes } from "./sync-docs";
+import { RETIRED_SYNC_KINDS, SYNC_KINDS, base64ToBytes, gunzipBytes } from "./sync-docs";
 
 /** One row of the metadata pass — everything the HEAD needs except payloads. */
 export interface HeadMetaRow {
@@ -39,6 +39,8 @@ export interface HeadSummary {
  * Segment rows fold into their logical kind (newest timestamp wins, counts
  * sum), so clients see the same per-kind view as the document batch.
  */
+const RETIRED = new Set<string>(RETIRED_SYNC_KINDS);
+
 export function summarizeHeadMeta(rows: HeadMetaRow[]): HeadSummary {
   const timestamps: Record<string, number> = {};
   const counts: Record<string, number> = {};
@@ -46,6 +48,10 @@ export function summarizeHeadMeta(rows: HeadMetaRow[]): HeadSummary {
   let usedBytes = 0;
   const backfillKinds: string[] = [];
   for (const row of rows) {
+    // Retired legacy rows are dead weight the next PUT lazily deletes — the
+    // storage total must not bill them, or the quota widget alone of the
+    // three sync surfaces (HEAD, pull, PUT projection) over-reports.
+    if (RETIRED.has(baseKindOfRow(row.kind ?? ""))) continue;
     usedBytes += Number(row.raw_bytes || 0);
     const count = Number(row.record_count ?? 0);
     // A row whose count was never recorded needs one payload parse to learn

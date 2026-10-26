@@ -52,6 +52,18 @@ describe("summarizeHeadMeta", () => {
     expect(out.counts.qbank).toBe(0);
     expect(out.backfillKinds).toEqual([]);
   });
+
+  it("does not bill retired legacy rows — the quota widget must match the PUT projection", () => {
+    const out = summarizeHeadMeta([
+      meta("highlights", 45_000, 900, 100),
+      meta("writtenDrafts", 12_000, 4, 120),
+      meta("qbank", 2_000, 40, 200),
+    ]);
+    expect(out.usedBytes).toBe(2000);
+    expect(out.counts.qbank).toBe(40);
+    expect(out.counts.highlights).toBe(undefined);
+    expect(out.timestamps.highlights).toBe(undefined);
+  });
 });
 
 describe("countHeadPayload", () => {

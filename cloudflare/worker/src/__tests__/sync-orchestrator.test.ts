@@ -25,13 +25,20 @@ describe("sync orchestrator: kind mapping", () => {
 
   it("treats only segmented kinds' numbered rows as segments", () => {
     expect(SEGMENTED_KINDS.has("qbank")).toBe(true);
+    // sessions became segmented for the same reason qbank is: an attempt
+    // history over one row's 2MB cap could otherwise never sync again — the
+    // write 400s mid-loop before ANY kind of the batch is stored.
+    expect(SEGMENTED_KINDS.has("sessions")).toBe(true);
     expect(isSegmentRow("qbank:1")).toBe(true);
     expect(isSegmentRow("qbank:10")).toBe(true);
+    expect(isSegmentRow("sessions:1")).toBe(true);
     expect(isSegmentRow("flashcards:1")).toBe(false);
     expect(isSegmentRow("flashcards")).toBe(false);
     expect(baseKindOfRow("qbank:3")).toBe("qbank");
     expect(baseKindOfRow("qbank")).toBe("qbank");
     expect(baseKindOfRow("sessions")).toBe("sessions");
+    expect(baseKindOfRow("sessions:2")).toBe("sessions");
+    expect(baseKindOfRow("flashcards:5")).toBe("flashcards");
     expect(segmentKind("qbank", 2)).toBe("qbank:2");
   });
 });
