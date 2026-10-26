@@ -132,7 +132,20 @@ async function request<T>(path: string, init: RequestInit = {}, token?: string, 
       ...init.headers,
     },
   });
-  const bodyJson = await response.json().catch(() => ({})) as T & { error?: string; code?: string };
+  // Read the body once, as text: a 2xx whose body cannot be parsed is a
+  // FAILURE, never an empty result. `response.json().catch(() => ({}))` used to
+  // turn an unreadable payload into "{}", so the sync loop merged nothing and
+  // still reported "Synced" — the exact shape of the double-compressed-pull bug.
+  const raw = await response.text();
+  let bodyJson: (T & { error?: string; code?: string }) | null = null;
+  let unreadable = false;
+  if (raw) {
+    try {
+      bodyJson = JSON.parse(raw) as T & { error?: string; code?: string };
+    } catch {
+      unreadable = true;
+    }
+  }
   if (!response.ok) {
     // Honor the server's Retry-After (sync/content 429s carry one): without
     // it every throttled client retries on its own guess and re-hammers the
@@ -143,9 +156,10 @@ async function request<T>(path: string, init: RequestInit = {}, token?: string, 
       const secs = Number(retryAfterRaw);
       if (Number.isFinite(secs) && secs >= 0) retryAfterMs = Math.min(secs * 1000, 120_000);
     }
-    throw new CloudApiError(response.status, bodyJson.error || "Cloud request failed", bodyJson.code, retryAfterMs);
+    throw new CloudApiError(response.status, bodyJson?.error || "Cloud request failed", bodyJson?.code, retryAfterMs);
   }
-  return bodyJson;
+  if (unreadable) throw new CloudApiError(502, "Cloud sent a response this device could not read", "unreadableResponse");
+  return (bodyJson ?? {}) as T;
 }
 
 export async function cloudEnabled(): Promise<boolean> {

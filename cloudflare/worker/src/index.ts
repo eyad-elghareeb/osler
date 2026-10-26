@@ -948,26 +948,13 @@ function responseHeaders(origin: string, options: { cacheControl?: string; reque
   return headers;
 }
 
-// Sync pull responses are the app's largest payloads (a full reconcile can
-// be megabytes of JSON); gzipping them at the edge cuts the wire cost at the
-// same ~5-8x ratio the storage layer already measures. The client's
-// response.json() decompresses transparently. Small bodies pay gzip's CPU
-// for nothing, so they keep the plain path; a client that did not advertise
-// gzip is never poisoned with an encoded body.
-const GZIP_RESPONSE_MIN_BYTES = 1024;
-
-/** Exported as a test shim (see requestBodyText's precedent). */
-async function gzippedJson(request: Request, body: unknown, status = 200, origin = "", options: { cacheControl?: string; requestId?: string; startedAt?: number; retryAfterSec?: number } = {}): Promise<Response> {
-  const accepts = (request.headers.get("accept-encoding") || "").includes("gzip");
-  const plain = JSON.stringify(body);
-  if (!accepts || encoder.encode(plain).length < GZIP_RESPONSE_MIN_BYTES) return json(body, status, origin, options);
-  const headers = responseHeaders(origin, options);
-  headers["content-encoding"] = "gzip";
-  headers["vary"] = `${headers["vary"] ? `${headers["vary"]}, ` : ""}Accept-Encoding`;
-  const stream = new Blob([plain]).stream().pipeThrough(new CompressionStream("gzip"));
-  return stampServerTiming(new Response(stream, { status, headers }), options.startedAt);
-}
-export { gzippedJson };
+// Sync responses are the app's largest payloads (a full reconcile runs to
+// megabytes of JSON), so compressing them is tempting. Don't: the Workers
+// runtime treats a response carrying `content-encoding` as *unencoded input*
+// and gzips it again on the way out, so the client's single decode leaves raw
+// gzip bytes behind and JSON.parse fails on every pull. The runtime already
+// negotiates brotli/gzip from the client's `accept-encoding` and compresses
+// these responses itself, so `json()` is the whole implementation.
 
 function cors(origin: string): Record<string, string> {
   // Derive the per-kind OCC headers from SYNC_KINDS + RETIRED_SYNC_KINDS so a
@@ -9726,7 +9713,7 @@ export default {
         const isHead = url.searchParams.get("head") === "true" || url.searchParams.get("head") === "1";
         if (isHead) {
           const { timestamps, counts, usedBytes } = await getSyncHead(env, session.user);
-          return await gzippedJson(request, { timestamps, counts, quota: { usedBytes, limitBytes: MAX_USER_STORAGE_BYTES } }, 200, origin, log);
+          return json({ timestamps, counts, quota: { usedBytes, limitBytes: MAX_USER_STORAGE_BYTES } }, 200, origin, log);
         }
         const requestedKinds = url.searchParams.get("kinds")?.split(",").map(k => k.trim()).filter(Boolean);
         // The batch SELECT already carries raw_bytes, so the storage total comes
@@ -9738,7 +9725,7 @@ export default {
         const { docs, usedBytes } = requestedKinds && requestedKinds.length > 0
           ? await getSelectedDocuments(env, session.user, requestedKinds)
           : await getAllDocuments(env, session.user);
-        return await gzippedJson(request, {
+        return json({
           ...docs,
           ...(coversAllKinds ? { quota: { usedBytes, limitBytes: MAX_USER_STORAGE_BYTES } } : {}),
         }, 200, origin, log);
@@ -9962,7 +9949,7 @@ export default {
         // Include the storage budget in the PUT response so push-only sync
         // cycles (which no longer HEAD first) keep the client's quota widget
         // fresh without an extra request.
-        return await gzippedJson(request, { ...response, quota: { usedBytes: projectedBytes, limitBytes: MAX_USER_STORAGE_BYTES } }, 200, origin, log);
+        return json({ ...response, quota: { usedBytes: projectedBytes, limitBytes: MAX_USER_STORAGE_BYTES } }, 200, origin, log);
       }
 
       return json({ error: "Not found" }, 404, origin, log);

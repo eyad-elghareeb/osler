@@ -69,9 +69,33 @@ const SHARED = [
   "cloudflare/worker/src/mcp/tools.ts",
   "cloudflare/worker/src/mcp/index.ts",
   "cloudflare/worker/src/mcp/instructions.ts",
+  "cloudflare/worker/src/mcp/auth.ts",
+  // The cloud-sync path, end to end. None of it was listed, so the Worker
+  // side of a ticket-reply poke (McpEnv.USER_SYNC_HUB) went missing from one
+  // instance's mirror while this check reported "every shared file agrees" —
+  // the instance then failed to typecheck. A shared subsystem belongs in the
+  // list as a subsystem, not one lucky file at a time.
+  "cloudflare/worker/src/sync-head.ts",
+  "cloudflare/worker/src/sync-orchestrator.ts",
+  "cloudflare/worker/src/realtime-hub.ts",
+  "cloudflare/worker/src/__tests__/sync-head.test.ts",
+  "cloudflare/worker/src/__tests__/sync-orchestrator.test.ts",
+  "cloudflare/worker/src/__tests__/srs-pool.test.ts",
+  "src/lib/osler/cloud.ts",
+  "src/lib/osler/cloud/realtime.ts",
+  "src/lib/osler/storage.ts",
+  "src/lib/osler/sync/index.ts",
+  "src/lib/osler/sync/sync-protocol.ts",
+  "src/lib/osler/sync/sync-helpers.ts",
+  "src/lib/osler/sync/network-transport.ts",
+  "src/lib/osler/sync/qr-sync.ts",
+  "src/lib/osler/sync/file-sync.ts",
+  "src/components/osler/sync/cloud-sync-status.tsx",
+  "src/components/osler/sync/sync-settings-section.tsx",
   "cloudflare/worker/migrations/0014_content_published_key_unique.sql",
   "cloudflare/worker/scripts/audit-body-readers.mjs",
   "cloudflare/worker/scripts/audit-content-inserts.mjs",
+  "cloudflare/worker/scripts/audit-response-encoding.mjs",
   "cloudflare/worker/scripts/fuzz-helpers.mjs",
   "cloudflare/worker/src/__tests__/admin-rate-bucket.test.ts",
   "cloudflare/worker/src/__tests__/adopt-registry-guard.test.ts",
