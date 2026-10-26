@@ -231,6 +231,26 @@ export function AppShell({ children }: AppShellProps) {
     return () => window.removeEventListener("osler-cloud-sync-status", onSyncStatus);
   }, []);
 
+  // The sync loop's 413 (storage full) retry backs off for 15 minutes against
+  // a limit that only clears when the user frees space — silently waiting
+  // that long would read as "sync is broken". Toast once per session instead;
+  // repeats while still over the limit stay quiet.
+  React.useEffect(() => {
+    let announced = false;
+    const onSyncError = (e: Event) => {
+      if (announced) return;
+      announced = true;
+      toast({
+        title: t("settings.account.syncStorageFullTitle"),
+        description: t("settings.account.syncStorageFullBody"),
+        variant: "destructive",
+        duration: 12000,
+      });
+    };
+    window.addEventListener("osler-cloud-sync-error", onSyncError);
+    return () => window.removeEventListener("osler-cloud-sync-error", onSyncError);
+  }, [t]);
+
   // Track remote content version changes so freshly published packs appear
   // without a hard refresh (see lib/osler/content-version.ts).
   React.useEffect(() => {

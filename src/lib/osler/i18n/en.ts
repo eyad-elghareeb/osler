@@ -251,6 +251,8 @@ export const en = {
     "settings.account.syncSynced": "Synced with Cloud",
     "settings.account.syncSyncing": "Syncing progress…",
     "settings.account.syncOffline": "Offline mode",
+    "settings.account.syncStorageFullTitle": "Sync paused — storage is full",
+    "settings.account.syncStorageFullBody": "Your study progress is safe on this device. Free some cloud storage (Settings → Account) and sync again to upload it.",
     "settings.account.syncOff": "Sync is off",
     "settings.account.lastSynced": "Last synced: {time}",
     "settings.account.syncNow": "Sync Now",

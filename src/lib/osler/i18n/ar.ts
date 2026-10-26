@@ -252,6 +252,8 @@ export const ar = {
     "settings.account.syncSynced": "متزامن مع السحابة",
     "settings.account.syncSyncing": "جارٍ مزامنة التقدّم…",
     "settings.account.syncOffline": "وضع عدم الاتصال",
+    "settings.account.syncStorageFullTitle": "تم إيقاف المزامنة مؤقتًا — المساحة ممتلئة",
+    "settings.account.syncStorageFullBody": "تقدم دراستك محفوظ بأمان على هذا الجهاز. قم بتحرير بعض مساحة التخزين السحابي (الإعدادات ← الحساب) ثم أعد المزامنة لرفعه.",
     "settings.account.syncOff": "المزامنة معطّلة",
     "settings.account.lastSynced": "آخر مزامنة: {time}",
     "settings.account.syncNow": "مزامنة الآن",
