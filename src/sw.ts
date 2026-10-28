@@ -284,10 +284,21 @@ function shellKey(url: URL): string {
   return new URL(url.origin + canonicalPath(url.pathname)).href;
 }
 
-/** Cache key for an RSC flight payload: full href, because the query carries
- *  the tree fingerprint. Never share this keyspace with shells. */
+/** Cache key for an RSC flight payload: canonical pathname + a private
+ *  `__rsc` marker query. In a static export the flight file for a route is
+ *  query-independent — search params are consumed client-side — while the
+ *  runtime fetch carries the navigation's own query AND the router's
+ *  per-navigation `_rsc` cache-buster, so keying by full href made every
+ *  deep link (`/qbank/?uid=…`) a guaranteed cache miss. An offline miss
+ *  rethrows, the router answers with a hard navigation (full reload), and
+ *  the reload drops all client state — the "offline pack click closes the
+ *  subfolders" report. One entry per route, warmed by the shell warm, now
+ *  serves every deep link. The marker keeps this keyspace separate from
+ *  shells: an RSC request must never be answered with an HTML shell (or
+ *  vice versa) — that produced blank routes. */
 function rscKey(url: URL): string {
-  return url.href;
+  const p = url.pathname.endsWith(".txt") ? url.pathname : canonicalPath(url.pathname);
+  return new URL(`${url.origin}${p}?__rsc`).href;
 }
 
 function canonicalPath(pathname: string): string {
@@ -325,7 +336,7 @@ const PAGE_PAYLOAD_MAX_ENTRIES = 90;
 function isShellKey(key: string): boolean {
   try {
     const u = new URL(key);
-    return !u.pathname.endsWith(".txt") && !u.searchParams.has("_rsc");
+    return !u.pathname.endsWith(".txt") && !u.searchParams.has("_rsc") && !u.searchParams.has("__rsc");
   } catch {
     return true;
   }
@@ -455,9 +466,10 @@ const runtimeCaching: RuntimeCaching[] = [
       const isNavigate = request.mode === "navigate";
 
       // Local-first: serve instantly from the cache, revalidate behind. Shells
-      // and RSC payloads live in SEPARATE keyspaces — a flight payload must
-      // never be answered with an HTML shell (or vice versa), which is what
-      // produced blank routes.
+      // and RSC payloads live in SEPARATE keyspaces — shells by canonical
+      // pathname, payloads by canonical pathname + `__rsc` (query-independent,
+      // see rscKey) — a flight payload must never be answered with an HTML
+      // shell (or vice versa), which is what produced blank routes.
       const isPrefetch = request.headers.get("next-router-prefetch") !== null;
       // A user-initiated reload (⌘R / pull-to-refresh) asks the network
       // first, so a bad deploy is always escapable without clearing caches.
@@ -852,9 +864,10 @@ async function precacheAppShell(client: Client | null, urls: string[]) {
       }
       const res = await fetch(u.href, { cache: "default" }).then(cleanResponse);
       if (res.ok && !isUnusableForCache(res)) {
-        // Same keyspace rule as the fetch handler: flight payloads keep their
-        // full href, route shells are keyed by canonical pathname, everything
-        // else (config, manifest.webmanifest, offline.html) by exact href.
+        // Same keyspace rule as the fetch handler: flight payloads are keyed
+        // by canonical pathname + `__rsc` marker (query-independent, see
+        // rscKey), route shells by canonical pathname, everything else
+        // (config, manifest.webmanifest, offline.html) by exact href.
         const key = targetCache === pageCache ? (isPayload ? rscKey(u) : shellKey(u)) : u.href;
         await targetCache.put(key, res.clone());
       }
