@@ -96,7 +96,7 @@ export function getContributorId(): string {
 function bindLifecycleFlush(): void {
   if (listenersBound || typeof window === "undefined") return;
   listenersBound = true;
-  const flush = () => void flushQuestionStats();
+  const flush = () => void flushQuestionStats({ reason: "background" });
   window.addEventListener("pagehide", flush);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") flush();
@@ -113,8 +113,13 @@ export function queueChoiceStat(uid: string, qid: string, choice: number, option
   answers.set(qid, [choice, Math.min(optionsCount, 12)]);
 }
 
-/** POST every buffered choice as one report per pack. Concurrent calls collapse. */
-export async function flushQuestionStats(): Promise<void> {
+/** POST every buffered choice as one report per pack. Concurrent calls
+ *  collapse. `reason` "end" (default) — a session finished, so the consumer
+ *  refetches to show the fresh aggregates. "background" — the lifecycle
+ *  safety net (pagehide / tab hidden); the POST still protects the buffer,
+ *  but no refetch is triggered since nobody is looking at the screen. */
+export async function flushQuestionStats(opts: { reason?: "end" | "background" } = {}): Promise<void> {
+  const { reason = "end" } = opts;
   if (flushing || pending.size === 0) return;
   flushing = true;
   const snapshot = [...pending];
@@ -141,7 +146,7 @@ export async function flushQuestionStats(): Promise<void> {
       }),
     );
   } finally {
-    bumpStatsEpoch();
+    if (reason !== "background") bumpStatsEpoch();
     flushing = false;
   }
 }

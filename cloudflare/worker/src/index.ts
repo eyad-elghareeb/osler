@@ -3857,6 +3857,11 @@ async function handleQuestionStatsReport(request: Request, env: Env, session: Se
   const answers = Array.isArray(body?.answers) ? body.answers : null;
   if (!uid || !answers) return json({ error: "Missing uid or answers" }, 400, origin, log);
 
+  if (answers.length > QBANK_STATS_MAX_BATCH) {
+    return json({ error: `Too many answers (max ${QBANK_STATS_MAX_BATCH} per report)` }, 413, origin, log);
+  }
+  if (answers.length === 0) return json({ ok: true, accepted: 0 }, 200, origin, log);
+
   // Contributor id — the dedup key that makes each user count exactly once
   // per question regardless of retakes, cleared progress, or extra devices:
   //   * signed-in → HMAC-style SHA-256(user.id + server secret), computed
@@ -3864,6 +3869,8 @@ async function handleQuestionStatsReport(request: Request, env: Env, session: Se
   //   * guest → client-generated random UUID from localStorage. Not linked to
   //     any account; losing it (cleared browser data) just means the guest may
   //     contribute again, which is acceptable for anonymous aggregates.
+  // Computed only after the payload checks above — rejected or empty reports
+  // never pay for the digest.
   let aid: string;
   if (session) {
     const digest = await crypto.subtle.digest(
@@ -3875,11 +3882,6 @@ async function handleQuestionStatsReport(request: Request, env: Env, session: Se
     const clientAid = typeof body?.aid === "string" ? body.aid.slice(0, QBANK_STATS_AID_MAX_LEN) : "";
     aid = /^[A-Za-z0-9_-]+$/.test(clientAid) ? clientAid : id(); // invalid/missing ⇒ ephemeral id (counts once, dedups never)
   }
-
-  if (answers.length > QBANK_STATS_MAX_BATCH) {
-    return json({ error: `Too many answers (max ${QBANK_STATS_MAX_BATCH} per report)` }, 413, origin, log);
-  }
-  if (answers.length === 0) return json({ ok: true, accepted: 0 }, 200, origin, log);
 
   const t = now();
   const seen = new Set<string>();
