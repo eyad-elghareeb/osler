@@ -17,6 +17,9 @@
  *      dropped. This must never throw into the quiz flow.
  *   4. Reads are cached for 5 minutes — stats are eventually-consistent
  *      aggregates, so flipping between review screens costs zero requests.
+ *      A successful flush drops the flushed packs' cache entries and bumps
+ *      an epoch (subscribeStatsEpoch) so the consumer refetches — the
+ *      review right after a session shows the user's own contribution.
  */
 
 import {
@@ -34,6 +37,25 @@ const STATS_CACHE_TTL_MS = 5 * 60 * 1000;
 const CONTRIBUTOR_ID_KEY = "osler-qstats-contributor-id";
 /** Hard cap so a runaway loop can't grow the buffer unbounded. */
 const BUFFER_LIMIT_PER_PACK = 500;
+/** Per-POST answer cap — must stay ≤ the worker's QBANK_STATS_MAX_BATCH
+ *  (250), which 413-refuses a larger batch and would lose the whole report. */
+const MAX_ANSWERS_PER_POST = 250;
+
+const epochListeners = new Set<() => void>();
+let statsEpoch = 0;
+
+/** Subscribe to post-flush invalidations. Callers (useQuestionStats) refetch
+ *  so the review that follows a session shows the user's own contribution
+ *  immediately instead of the pre-session cached snapshot. */
+export function subscribeStatsEpoch(listener: () => void): () => void {
+  epochListeners.add(listener);
+  return () => epochListeners.delete(listener);
+}
+
+function bumpStatsEpoch(): void {
+  statsEpoch++;
+  for (const listener of epochListeners) listener();
+}
 
 /** uid → qid → [chosenIndex, optionsCount] */
 const pending = new Map<string, Map<string, [number, number]>>();
@@ -102,14 +124,24 @@ export async function flushQuestionStats(): Promise<void> {
     await Promise.all(
       snapshot.map(async ([uid, answers]) => {
         if (answers.size === 0) return;
+        const entries: Array<[string, number, number]> = [...answers.entries()].map(([qid, v]) => [qid, v[0], v[1]]);
         try {
-          await reportQuestionStats(uid, aid, [...answers.entries()].map(([qid, v]) => [qid, v[0], v[1]]));
+          // Split oversized sessions across POSTs — the worker refuses a
+          // batch larger than MAX_ANSWERS_PER_POST, and one 413 must not
+          // discard the entire report.
+          for (let i = 0; i < entries.length; i += MAX_ANSWERS_PER_POST) {
+            await reportQuestionStats(uid, aid, entries.slice(i, i + MAX_ANSWERS_PER_POST));
+          }
+          // This pack's aggregates just changed: drop the read cache so the
+          // next fetch (the review after this session) serves fresh data.
+          cache.delete(uid);
         } catch {
-          // Dropped — best-effort by contract.
+          // Dropped — best-effort by contract; the cache stays as-was.
         }
       }),
     );
   } finally {
+    bumpStatsEpoch();
     flushing = false;
   }
 }
