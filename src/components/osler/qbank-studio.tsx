@@ -923,7 +923,42 @@ export function QBankStudio({
     navigate("qbank");
   }, [activeItem, navigate]);
 
+  // Bank a finished timed attempt into per-question progress records. The
+  // timed flow blocks per-question reveals (and therefore the reveal-path
+  // recordAnswer), so a timed session reached the tracker (session record)
+  // while the daily activity and recent activity cards — both built from
+  // progress: records — never counted it. Written prompts are skipped: they
+  // grade later (rubric / AI evaluation), not at finish. The completedAt
+  // guard at the call site keeps a timer-expiry + manual-finish race from
+  // recording each answer twice.
+  const recordTimedAnswers = (s: SessionData) => {
+    for (let i = 0; i < s.questions.length; i++) {
+      const q = s.questions[i];
+      const selected = s.answers[i];
+      if (!q || q.correct < 0 || selected === undefined) continue;
+      // P2-5 chain, same as recordAnswer: real source pack, then the
+      // single-pack path, then the session item id (legacy).
+      const uid = q.sourceUid ?? activeItem?.uid ?? s.itemId;
+      if (!uid) continue;
+      const correct = selected === q.correct;
+      storage.recordAnswer(uid, q.id, "quiz", {
+        selected,
+        correct,
+        flagged: !!s.flagged[i],
+        dismissed: !!s.dismissAfterCorrect && correct,
+        timeMs: stampQuestionTime(i, q),
+        tags: q.tags,
+        difficulty: q.difficulty,
+      });
+    }
+    force();
+  };
+
   const endSession = React.useCallback(() => {
+    const preFinish = sessionRef.current;
+    if (preFinish && preFinish.mode === "timed" && !preFinish.isReview && !preFinish.completedAt) {
+      recordTimedAnswers(preFinish);
+    }
     setSession((s) => {
       if (!s) return s;
       const now = Date.now();
