@@ -989,10 +989,10 @@ export function QBankStudio({
     });
     sessions.clearActive();
     // Flush buffered first-attempt choice stats — one small POST per pack,
-    // exactly once per finished session. "end" reason also drops the read
-    // cache and bumps the stats epoch so the results view shows fresh
+    // exactly once per finished session. A successful flush drops the read
+    // cache and bumps the stats epoch, so the results view shows fresh
     // aggregates (including this session's own contribution).
-    void flushQuestionStats({ reason: "end" });
+    void flushQuestionStats();
     // P3-1: review sessions skip the results view and exit straight to home
     // (no score to show — answers were already known at save time).
     if (session?.isReview) {

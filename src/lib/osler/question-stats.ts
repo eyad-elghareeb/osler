@@ -17,9 +17,11 @@
  *      dropped. This must never throw into the quiz flow.
  *   4. Reads are cached for 5 minutes — stats are eventually-consistent
  *      aggregates, so flipping between review screens costs zero requests.
- *      A successful flush drops the flushed packs' cache entries and bumps
- *      an epoch (subscribeStatsEpoch) so the consumer refetches — the
- *      review right after a session shows the user's own contribution.
+ *      A flush that changed anything server-side drops the flushed packs'
+ *      cache entries and bumps an epoch (subscribeStatsEpoch) so the
+ *      consumer refetches — the review right after a session shows the
+ *      user's own contribution, and returning to a tab mid-session heals
+ *      anything its background flush already reported.
  */
 
 import {
@@ -96,7 +98,7 @@ export function getContributorId(): string {
 function bindLifecycleFlush(): void {
   if (listenersBound || typeof window === "undefined") return;
   listenersBound = true;
-  const flush = () => void flushQuestionStats({ reason: "background" });
+  const flush = () => void flushQuestionStats();
   window.addEventListener("pagehide", flush);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") flush();
@@ -114,18 +116,19 @@ export function queueChoiceStat(uid: string, qid: string, choice: number, option
 }
 
 /** POST every buffered choice as one report per pack. Concurrent calls
- *  collapse. `reason` "end" (default) — a session finished, so the consumer
- *  refetches to show the fresh aggregates. "background" — the lifecycle
- *  safety net (pagehide / tab hidden); the POST still protects the buffer,
- *  but no refetch is triggered since nobody is looking at the screen. */
-export async function flushQuestionStats(opts: { reason?: "end" | "background" } = {}): Promise<void> {
-  const { reason = "end" } = opts;
+ *  collapse. A successful flush drops the flushed packs' read cache and
+ *  bumps the stats epoch so consumers refetch — the post-session review
+ *  shows the user's own contribution. Lifecycle flushes (pagehide / tab
+ *  hidden) go through the same path: their refetch runs while hidden and
+ *  is what keeps the stats fresh when the user returns mid-session. */
+export async function flushQuestionStats(): Promise<void> {
   if (flushing || pending.size === 0) return;
   flushing = true;
   const snapshot = [...pending];
   const aid = ensureContributorId();
   pending.clear();
   try {
+    let anySuccess = false;
     await Promise.all(
       snapshot.map(async ([uid, answers]) => {
         if (answers.size === 0) return;
@@ -140,13 +143,16 @@ export async function flushQuestionStats(opts: { reason?: "end" | "background" }
           // This pack's aggregates just changed: drop the read cache so the
           // next fetch (the review after this session) serves fresh data.
           cache.delete(uid);
+          anySuccess = true;
         } catch {
           // Dropped — best-effort by contract; the cache stays as-was.
         }
       }),
     );
+    // One bump per flush cycle that actually changed something server-side —
+    // failed reports (offline) don't send consumers refetching.
+    if (anySuccess) bumpStatsEpoch();
   } finally {
-    if (reason !== "background") bumpStatsEpoch();
     flushing = false;
   }
 }
