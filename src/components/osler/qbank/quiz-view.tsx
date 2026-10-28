@@ -733,7 +733,7 @@ export function QuizView({
     const qTimeMs = session.questionTimes?.[question.id] ?? null;
     // Peer stats are per-question — resolve once, shared across all choice rows.
     const peerStat = qSubmitted
-      ? peerStats?.[`${question.sourceUid ?? activeItem.uid}::${question.id}`]
+      ? peerStats?.[`${question.sourceUid ?? activeItem?.uid}::${question.id}`]
       : undefined;
 
     return (
