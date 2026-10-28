@@ -950,6 +950,9 @@ export function QBankStudio({
         tags: q.tags,
         difficulty: q.difficulty,
       });
+      // Peer stats, same as the reveal path — endSession flushes the buffer
+      // right after this, and the worker dedupes per contributor.
+      queueChoiceStat(uid, q.id, selected, q.choices.length);
     }
     force();
   };
