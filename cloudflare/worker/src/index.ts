@@ -585,17 +585,16 @@ const SHARD_SCHEMA_MIGRATIONS: Record<"sync" | "telemetry", string[]> = {
   // failure surfaces on the real query. Keep byte-identical with
   // migrations-sync/ + migrations/.
   //
-  // The three `DROP INDEX IF EXISTS` statements remove the analytics_events
-  // indexes the 2026-10-30 D1 quota audit identified as pure write-cost
-  // (billed rows with no serving query). They run once per isolate
-  // bootstrap, are no-ops once gone, and the CREATE block above no longer
-  // recreates them.
+  // The telemetry DROP INDEX statements for the three unserved analytics_events
+  // indexes are deliberately NOT here: Cloudflare documents DDL as "may
+  // contribute a mix of read and write rows" and does not say how many, so a
+  // bootstrap that ran them on a 200K-row table would spend an unknown slice of
+  // the account's 100K/day write budget on a deploy. They ship as
+  // `npm run drop:analytics-indexes` instead — one statement at a time, with
+  // D1's reported rows_written printed after each, so the operator sees the
+  // bill before paying the rest.
   sync: ["ALTER TABLE progress_documents ADD COLUMN record_count INTEGER NOT NULL DEFAULT 0"],
-  telemetry: [
-    "DROP INDEX IF EXISTS analytics_events_type_metric_time",
-    "DROP INDEX IF EXISTS analytics_events_session",
-    "DROP INDEX IF EXISTS analytics_events_path",
-  ],
+  telemetry: [],
 };
 
 const shardSchemaReady: Partial<Record<string, Promise<void>>> = {};

@@ -12,17 +12,20 @@
 --      no index upkeep, cron-pruned once it is a day old). The admin live
 --      tickers read this table instead of scanning raw events.
 --
---   2. The three secondary indexes that no query actually needed are
---      dropped. Every panel reads by a time window, most filtered by
---      event type first; metric_name and path filters run inside small
---      typed windows, and session_id is only ever COUNT(DISTINCT)-ed over
---      a bounded window, which the created_at index serves. Post-audit an
---      event insert bills ~4 rows written (table + PK + 2 indexes).
+--   2. The three secondary indexes that no query actually needed are NOT dropped
+--      here. Cloudflare documents DDL as "may contribute a mix of read rows and
+--      write rows" without saying how many, and a migration that ran on
+--      deploy against a 200K-row table could spend an unknown slice of the
+--      account's 100K/day write budget (a hard-failing limit). They ship as
+--      `npm run drop:analytics-indexes`, which drops them one statement at a
+--      time and prints D1's reported rows_written after each, so the cost is
+--      measured rather than guessed. Run it once, on a fresh UTC day, after the
+--      table has shrunk (retention keeps it at 30 days). Until then an event
+--      insert still bills ~6.4 rows written instead of ~4.
 --
--- Twin of the same file in the sibling migrations/ and migrations-telemetry/
--- folders (keep the pair byte-identical). The SHARD_SCHEMA_SQL bootstrap in
--- src/index.ts mirrors both halves; its migrations array re-runs the DROPs
--- per isolate bootstrap so a rebuilt table never resurrects them.
+-- Twin of the same file in the sibling migrations/ folder (keep the pair
+-- byte-identical). The SHARD_SCHEMA_SQL bootstrap in src/index.ts mirrors both
+-- halves; it creates these tables and deliberately does not run the DROPs.
 --
 -- Note on the ping CHECK constraint: analytics_events' CHECK list still
 -- includes 'ping' (older workers persist it), but new ingest never writes
@@ -43,6 +46,9 @@ CREATE TABLE IF NOT EXISTS analytics_day_stats (
   sessions INTEGER NOT NULL DEFAULT 0
 ) WITHOUT ROWID;
 
-DROP INDEX IF EXISTS analytics_events_type_metric_time;
-DROP INDEX IF EXISTS analytics_events_session;
-DROP INDEX IF EXISTS analytics_events_path;
+-- The three unserved analytics_events indexes are NOT dropped here: DDL write
+-- cost is undocumented ("may contribute a mix of read and write rows") and this
+-- migration can run against a 200K-row table on an instance whose telemetry
+-- lives in the core database. Use `npm run drop:analytics-indexes` instead — it
+-- drops them one statement at a time and prints D1's reported rows_written.
+-- See migrations-telemetry/0005 for the full rationale.
