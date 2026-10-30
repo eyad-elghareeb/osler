@@ -506,11 +506,16 @@ const SHARD_SCHEMA_SQL: Record<"sync" | "telemetry", string[]> = {
     // the highest-insert table costs ~1 billed row per event forever. The
     // two indexes below are the only ones any query actually uses (every
     // panel filters by a time window, most by event type first). The former
-    // session / path / (event_type, metric_name) indexes were dropped -
-    // 2026-10-30 quota audit: they tripled the account's analytics write
-    // bill while no panel needed them (metric_name and path filter inside
-    // small typed windows; session_id is only ever COUNT(DISTINCT)-ed over
-    // a time window, which the created index serves).
+    // session / path / (event_type, metric_name) indexes are no longer
+    // created here; dropping the ones that still exist on the live table is
+    // `npm run drop:analytics-indexes`, a measured operator step — Cloudflare
+    // documents DDL write cost as "may contribute a mix of read and write
+    // rows", so a bootstrap or migration would spend it blind on whatever day
+    // a deploy runs. 2026-10-30 quota audit: those three indexes tripled the
+    // account's analytics write bill while no panel needed them (metric_name
+    // and path filter inside small typed windows; session_id is only ever
+    // COUNT(DISTINCT)-ed over a time window, which the created_at index
+    // serves).
     "CREATE INDEX IF NOT EXISTS analytics_events_type_time ON analytics_events(event_type, created_at DESC)",
     "CREATE INDEX IF NOT EXISTS analytics_events_time      ON analytics_events(created_at DESC)",
     // Presence heartbeats live in a compact two-column table instead of
@@ -4490,7 +4495,7 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
     // per-day distinct tabs from analytics_day_stats) for every closed day in
     // range, plus one bounded live count over TODAY's raw rows - no overlap,
     // no double count. That keeps the response independent of the raw window
-    // (14 days) even for a 30d range, and replaces what used to be the
+    // (30 days) even for a longer range, and replaces what used to be the
     // instance's most expensive read: a COUNT(DISTINCT session_id) scan of
     // every raw event in range, ~100K rows per call. Boundary days round to
     // whole UTC days: the first day of the range is included whole (a few
@@ -4632,7 +4637,7 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
    *     minutes and carries no identity, so this counts active tabs -
    *     guests and signed-in alike, one id space, no double count.
    *     Idle-but-open tabs stay visible through `ping` heartbeats (the
-   *     client sends at most one every 2 minutes while visible and
+   *     client sends at most one every 4 minutes while visible and
    *     otherwise idle; the worker upserts them into analytics_presence
    *     instead of storing event rows). Volume aggregates exclude pings;
    *     the live visitor count is presence-only. Sessions counts from raw
