@@ -287,7 +287,14 @@ const QBANK_STATS_ID_MAX_LEN = 160;
 // it per-deployment via the QBANK_STATS_MIN_SAMPLE env var (e.g. "1" on a
 // small self-hosted instance, where the default would hide all data).
 const QBANK_STATS_DEFAULT_MIN_SAMPLE = 5;
-const QBANK_STATS_DAILY_WRITE_CAP = 25_000;
+// Logical rows/day for choice-stats reports, sized in D1's BILLED units: each
+// answer writes a stats upsert (PK + updated_at index + row ≈ 2.3) and a
+// respondent insert (PK + created_at index + row ≈ 3), so this bound is worth
+// ~2.5 billed rows each. At 10K it caps the pair at ~25K billed/day (a quarter
+// of the free tier's account-wide 100K), while current traffic sits near 5.5K
+// logical (~14K billed) - leaving 2x headroom for a class-sized exam day before
+// the cap sheds rather than letting the account limit fail every query.
+const QBANK_STATS_DAILY_WRITE_CAP = 10_000;
 
 /** Minimum gap between `sessions.last_seen_at` heartbeats for one session.
  *  D1 bills the ROW written, not the query, so batching these would save
@@ -2073,7 +2080,10 @@ async function cleanupStale(env: Env, _log?: Logger): Promise<void> {
       // Choice-stats respondent rows: only needed to dedup contributors;
       // past this window a contributor may legitimately count again. The
       // choice AGGREGATES in question_choice_stats are never pruned.
-      telemetryDb(env).prepare("DELETE FROM question_choice_respondents WHERE created_at < ?").bind(now() - QBANK_STATS_RESPONDENT_RETENTION_MS),
+      // Bounded like the event prune: steady state deletes what the day wrote
+      // (~2.6K rows), and a bound keeps a backlog from billing the whole table
+      // in one hourly burst.
+      telemetryDb(env).prepare("DELETE FROM question_choice_respondents WHERE rowid IN (SELECT rowid FROM question_choice_respondents WHERE created_at < ? LIMIT 500)").bind(now() - QBANK_STATS_RESPONDENT_RETENTION_MS),
     ]);
     log.info("cleanupStale completed");
   } catch (error: any) {
