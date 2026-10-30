@@ -170,18 +170,25 @@ async function main() {
     `  mode     : ${opts.write ? "WRITE" : "dry run (pass --write to apply)"}\n\n`,
   );
 
-  // Schema guard: on an instance that has not run the new worker yet, neither
-  // table exists. Fail loudly instead of writing into nothing.
+  // Schema guard: on an instance that has not run the new worker yet, the new
+  // tables do not exist. Fail loudly instead of writing into nothing. Note the
+  // CORE database still carries legacy analytics_events/daily_counters tables
+  // from before the telemetry shard split, so "the table is missing" here does
+  // not prove the db name is wrong — the message says both.
   const tables = await d1(
     "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('analytics_events', 'analytics_day_stats') ORDER BY name",
     opts,
   );
   const have = new Set(tables.rows.map((r) => r.name));
-  if (!have.has("analytics_events")) throw new Error("analytics_events is missing — wrong database?");
+  if (!have.has("analytics_events")) {
+    throw new Error(`${opts.db} has no analytics_events table — is that the telemetry shard? (default: osler-telemetry)`);
+  }
   if (!have.has("analytics_day_stats")) {
     throw new Error(
-      "analytics_day_stats is missing. Deploy the worker once (the shard bootstrap creates it) " +
-      "and re-run; the migration also ships as migrations-telemetry/0005_analytics_presence.sql.",
+      `analytics_day_stats is missing on ${opts.db}. Deploy the worker once (the shard bootstrap creates it) ` +
+      "and re-run; the migration also ships as migrations-telemetry/0005_analytics_presence.sql. " +
+      "If you passed --db, check it: the core database keeps legacy analytics tables from before the shard split, " +
+      "and this script belongs on the telemetry shard (osler-telemetry).",
     );
   }
 
