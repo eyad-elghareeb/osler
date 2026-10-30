@@ -11,7 +11,9 @@
  * The classes are shed cheapest-information-first, because the panels that
  * consume these rows are diagnostics:
  *
- *  - `ping` carries a single bit ("a tab was open in the last 5 minutes").
+ *  - `ping` carries a single bit ("a tab was open in the last 5 minutes")
+ *    and costs the least to store since it upserts the compact
+ *    analytics_presence table (1 billed row, no index maintenance).
  *    "Visitors now" degrades to an undercount when pings are sparse.
  *  - `js_error` volume is driven by a DEFECT, not by user activity — one
  *    message thrown per render emits a row per occurrence — and it is the
@@ -50,10 +52,12 @@ export interface ShedResult<T> {
 }
 
 export interface ShedBudgets {
-  /** Main analytics budget already spent for the day. */
+  /** Main analytics (event-row) budget already spent for the day. */
   analyticsAtCap: boolean;
   /** The js_error sub-cap already spent for the day. */
   jsErrorAtCap: boolean;
+  /** The presence (analytics_presence) sub-cap already spent for the day. */
+  presenceAtCap: boolean;
 }
 
 /**
@@ -63,7 +67,7 @@ export interface ShedBudgets {
  */
 export function planShed<T>(candidates: ShedCandidate<T>[], budgets: ShedBudgets): ShedResult<T> {
   const dropError = budgets.jsErrorAtCap;
-  const dropPing = budgets.analyticsAtCap;
+  const dropPing = budgets.analyticsAtCap || budgets.presenceAtCap;
   const kept: T[] = [];
   let droppedPings = 0;
   let droppedJsErrors = 0;

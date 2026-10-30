@@ -4,10 +4,11 @@ import { planShed, type ShedCandidate } from "../analytics-shed";
 /** Label a row with its shed class, mirroring how the ingest handler tags it. */
 const row = (label: string, cls: ShedCandidate<string>["cls"]): ShedCandidate<string> => ({ item: label, cls });
 
-const both = { analyticsAtCap: false, jsErrorAtCap: false };
-const mainCap = { analyticsAtCap: true, jsErrorAtCap: false };
-const errorCap = { analyticsAtCap: false, jsErrorAtCap: true };
-const allCap = { analyticsAtCap: true, jsErrorAtCap: true };
+const both = { analyticsAtCap: false, jsErrorAtCap: false, presenceAtCap: false };
+const mainCap = { analyticsAtCap: true, jsErrorAtCap: false, presenceAtCap: false };
+const errorCap = { analyticsAtCap: false, jsErrorAtCap: true, presenceAtCap: false };
+const allCap = { analyticsAtCap: true, jsErrorAtCap: true, presenceAtCap: false };
+const presenceCap = { analyticsAtCap: false, jsErrorAtCap: false, presenceAtCap: true };
 
 describe("planShed", () => {
   it("keeps everything when no budget is spent", () => {
@@ -59,6 +60,16 @@ describe("planShed", () => {
 
   it("returns an empty plan for an empty batch", () => {
     expect(planShed([], allCap)).toEqual({ kept: [], droppedPings: 0, droppedJsErrors: 0 });
+  });
+
+  // Presence pings are shed on their OWN budget too: the events rows were
+  // never their storage (they upsert analytics_presence), so the events cap
+  // alone does not speak for them.
+  it("sheds pings on the presence sub-cap, not the events cap", () => {
+    const batch = [row("vital", null), row("ping", "ping")];
+    const out = planShed(batch, presenceCap);
+    expect(out.kept).toEqual(["vital"]);
+    expect(out.droppedPings).toBe(1);
   });
 
   it("counts each shed class separately when both caps bind", () => {

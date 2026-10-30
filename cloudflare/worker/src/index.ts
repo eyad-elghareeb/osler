@@ -219,28 +219,44 @@ const RATE_LIMIT_MAX: Record<string, number> = {
 
 const MAX_SESSIONS_PER_USER = 12;
 const AUDIT_RETENTION_MS = 365 * 24 * 60 * 60 * 1000;
-// Analytics events are pruned after 30 days — plenty for trend analysis
-// while keeping D1 row counts comfortably within the Cloudflare free tier.
-const ANALYTICS_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
-// Per-batch caps for /v1/analytics/events POST — bounds worker CPU time
-// AND D1 row-write quota. Each event = 1 row written. The D1 free tier
-// allows 100,000 rows written per day for the ENTIRE database (auth, sync,
-// content, analytics). The caps below + the daily global cap keep analytics
-// from starving the rest of the app. Larger batches cost fewer WORKER
+// Analytics events are pruned after 14 days - every admin analytics panel
+// offers at most a 30d range, and the 24h/7d panels are unaffected; a 30d
+// panel simply saturates at the retained window (the all-time totals keep
+// coming from the permanent analytics_daily rollup). Raising the raw window
+// to 30 days quadrupled the biggest day-row scan reads, so the full-raw-row
+// trend view is what the retention constant actually prices.
+const ANALYTICS_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
+// Per-batch caps for /v1/analytics/events POST - bounds worker CPU time
+// AND D1 row-write quota. The D1 free tier allows 100,000 rows written
+// per day for the ENTIRE database (auth, sync, content, analytics), and
+// it bills index maintenance too - an event row costs ~4 billed rows
+// (table + PK + 2 secondary indexes) vs 1 for a presence ping. The caps
+// below + the daily global cap keep analytics from starving the rest of
+// the app. Larger batches cost fewer WORKER
 // requests (the free tier's 100K/day request budget) without changing the
-// D1 row math — the client flushes in exactly this batch size.
+// D1 row math - the client flushes in exactly this batch size.
 const ANALYTICS_MAX_BATCH = 50;
 const ANALYTICS_MAX_PATH_LEN = 255;
 const ANALYTICS_MAX_DETAIL_BYTES = 512;
-// Global daily write cap for analytics events. When exceeded, new events
+// Global daily write cap for analytics EVENT rows. When exceeded, new events
 // are rejected with 429 until the next UTC midnight. This protects the D1
-// daily row-write quota (100K/day, ACCOUNT-WIDE — sharding does not
-// multiply it) from being exhausted. Sized with room to grow: 25K rows is
-// ~4x the current ~6.4K/day peak, covering the `ping` presence heartbeats
-// (~30 rows per tab-hour) plus traffic growth — while still leaving 75% of
-// the write budget for auth, sync, and content, which are the flows users
-// actually notice.
-const ANALYTICS_DAILY_WRITE_CAP = 25_000;
+// daily row-write quota (100K/day, ACCOUNT-WIDE - sharding does not
+// multiply it) from being exhausted. Sized against what a row actually
+// BILLS, not what it stores: D1 counts index maintenance in "rows written",
+// so one event insert with a rowid-table PK plus two secondary indexes is
+// ~4 billed rows. 15K logical rows/day is therefore ~60K billed - roughly
+// 2x the current event volume - while leaving 40% of the write budget for
+// auth, sync, and content, which are the flows users actually notice.
+// Presence pings are a separate, much cheaper class (see below).
+const ANALYTICS_DAILY_WRITE_CAP = 15_000;
+
+// Per-day cap for `ping` presence writes (its own daily counter). A ping
+// never becomes an analytics_events row - it upserts one row in
+// analytics_presence, which is 1 billed write instead of ~4. Two-minute
+// heartbeats across a busy day still add up, so they are capped on their
+// own budget: at the cap, idle-tab visibility degrades to an undercount in
+// "visitors now" while measurements keep flowing.
+const ANALYTICS_PRESENCE_DAILY_WRITE_CAP = 20_000;
 
 // Per-day sub-cap for `js_error` rows, counted on its own daily counter.
 // Errors are the one event type whose volume is driven by a DEFECT rather than
@@ -473,11 +489,27 @@ const SHARD_SCHEMA_SQL: Record<"sync" | "telemetry", string[]> = {
   connection   TEXT,
   created_at   INTEGER NOT NULL
 )`,
+    // D1 bills INDEX MAINTENANCE as rows written, so every secondary index on
+    // the highest-insert table costs ~1 billed row per event forever. The
+    // two indexes below are the only ones any query actually uses (every
+    // panel filters by a time window, most by event type first). The former
+    // session / path / (event_type, metric_name) indexes were dropped -
+    // 2026-10-30 quota audit: they tripled the account's analytics write
+    // bill while no panel needed them (metric_name and path filter inside
+    // small typed windows; session_id is only ever COUNT(DISTINCT)-ed over
+    // a time window, which the created index serves).
     "CREATE INDEX IF NOT EXISTS analytics_events_type_time ON analytics_events(event_type, created_at DESC)",
-    "CREATE INDEX IF NOT EXISTS analytics_events_type_metric_time ON analytics_events(event_type, metric_name, created_at DESC)",
     "CREATE INDEX IF NOT EXISTS analytics_events_time      ON analytics_events(created_at DESC)",
-    "CREATE INDEX IF NOT EXISTS analytics_events_session   ON analytics_events(session_id, created_at DESC)",
-    "CREATE INDEX IF NOT EXISTS analytics_events_path      ON analytics_events(path, created_at DESC)",
+    // Presence heartbeats live in a compact 3-byte-per-column table instead
+    // of becoming analytics_events rows: 1 billed write per ping instead of
+    // ~4, a couple hundred live rows for the "visitors now" count, and no
+    // extra index maintenance (WITHOUT ROWID + text PK only). Rows are cron
+    // pruned after 24h, so the table never grows past one row per
+    // tab-session seen that day.
+    `CREATE TABLE IF NOT EXISTS analytics_presence (
+  session_id TEXT PRIMARY KEY,
+  last_seen  INTEGER NOT NULL
+) WITHOUT ROWID`,
     `CREATE TABLE IF NOT EXISTS question_choice_stats (
   uid           TEXT NOT NULL,
   qid           TEXT NOT NULL,
@@ -503,16 +535,25 @@ const SHARD_SCHEMA_SQL: Record<"sync" | "telemetry", string[]> = {
   PRIMARY KEY (name, day)
 )`,
     // Permanent daily rollup of the raw event stream: the cron finalizes
-    // closed UTC days into it (earliest ~01:00 after the day ends — ingest
-    // clamps client timestamps to the last hour), and analytics_events rows
-    // older than 30 days are pruned — the rollup is what keeps all-time
-    // aggregate statistics alive after the raw rows are gone.
+    // closed UTC days into it (earliest ~01:00 after the day ends - ingest
+    // clamps client timestamps to the last hour), and raw events prune after
+    // 14 days - the rollup is what keeps all-time aggregate statistics alive
+    // after the raw rows are gone.
     `CREATE TABLE IF NOT EXISTS analytics_daily (
   day        TEXT NOT NULL,
   event_type TEXT NOT NULL,
   events     INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (day, event_type)
 )`,
+    // One row per UTC day: the day's COUNT(DISTINCT session_id), finalized by
+    // the same cron window as analytics_daily. Lets the admin overview total
+    // range sessions over ~30 rollup rows instead of a COUNT(DISTINCT) scan
+    // of raw events (previously ~100K rows read per 30d call). Days predating
+    // this table stay at 0 - meaningfully-priced ranges start when it did.
+    `CREATE TABLE IF NOT EXISTS analytics_day_stats (
+  day      TEXT NOT NULL PRIMARY KEY,
+  sessions INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID`,
     // Rollup progress marker: every day <= last_day is fully reflected in
     // analytics_daily and is never rescanned by the cron.
     `CREATE TABLE IF NOT EXISTS analytics_rollup_state (
@@ -526,12 +567,22 @@ const SHARD_SCHEMA_MIGRATIONS: Record<"sync" | "telemetry", string[]> = {
   // Best-effort ALTERs that bring shard tables created by the CREATE block
   // (or by an older worker build) up to the current shape. SQLite has no
   // `ADD COLUMN IF NOT EXISTS`, so these are run OUTSIDE the main batch with
-  // failures swallowed — a "duplicate column" error means the migration
+  // failures swallowed - a "duplicate column" error means the migration
   // already applied (migrations remain the source of truth); any other
   // failure surfaces on the real query. Keep byte-identical with
   // migrations-sync/ + migrations/.
+  //
+  // The three `DROP INDEX IF EXISTS` statements remove the analytics_events
+  // indexes the 2026-10-30 D1 quota audit identified as pure write-cost
+  // (billed rows with no serving query). They run once per isolate
+  // bootstrap, are no-ops once gone, and the CREATE block above no longer
+  // recreates them.
   sync: ["ALTER TABLE progress_documents ADD COLUMN record_count INTEGER NOT NULL DEFAULT 0"],
-  telemetry: [],
+  telemetry: [
+    "DROP INDEX IF EXISTS analytics_events_type_metric_time",
+    "DROP INDEX IF EXISTS analytics_events_session",
+    "DROP INDEX IF EXISTS analytics_events_path",
+  ],
 };
 
 const shardSchemaReady: Partial<Record<string, Promise<void>>> = {};
@@ -1972,16 +2023,43 @@ async function cleanupStale(env: Env, _log?: Logger): Promise<void> {
     const lastFinalizedIso = utcDateString(Date.parse(finalizableBeforeIso) - 86_400_000);
     await tdb.batch([
       ...(Number.isFinite(windowStart) && Number.isFinite(windowEnd) && windowEnd > windowStart
-        ? [tdb.prepare(`INSERT INTO analytics_daily (day, event_type, events)
+        ? [
+          tdb.prepare(`INSERT INTO analytics_daily (day, event_type, events)
         SELECT strftime('%Y-%m-%d', created_at / 1000, 'unixepoch') AS day, event_type, COUNT(*) AS events
         FROM analytics_events WHERE created_at >= ? AND created_at < ? GROUP BY day, event_type
-        ON CONFLICT(day, event_type) DO UPDATE SET events = excluded.events`).bind(windowStart, windowEnd)]
+        ON CONFLICT(day, event_type) DO UPDATE SET events = excluded.events`).bind(windowStart, windowEnd),
+          // Per-day distinct-tab counts: analytics_day_stats carries one row
+          // per day so the admin overview can total a range over ~30 tiny
+          // rollup rows instead of a COUNT(DISTINCT session_id) scan of
+          // every raw event in range (the single largest D1 read the
+          // instance made - 100K+ rows per call). Days are only finalized
+          // once in this table, so a range spanning pre-rollup days reports
+          // those days' sessions as 0 - the counts resume being exact from
+          // the day the table was created.
+          tdb.prepare(`INSERT INTO analytics_day_stats (day, sessions)
+        SELECT strftime('%Y-%m-%d', created_at / 1000, 'unixepoch') AS day, COUNT(DISTINCT session_id) AS sessions
+        FROM analytics_events WHERE created_at >= ? AND created_at < ? GROUP BY day
+        ON CONFLICT(day) DO UPDATE SET sessions = excluded.sessions`).bind(windowStart, windowEnd),
+        ]
         : []),
       // MAX() keeps the marker monotonic across clock jitter; ISO dates
       // compare correctly as strings.
       tdb.prepare(`INSERT INTO analytics_rollup_state (id, last_day) VALUES (1, ?)
         ON CONFLICT(id) DO UPDATE SET last_day = MAX(last_day, excluded.last_day)`).bind(lastFinalizedIso),
-      telemetryDb(env).prepare("DELETE FROM analytics_events WHERE created_at < ?").bind(analyticsCutoff),
+      // Retention prune. DELETEs bill as row writes too (D1 counts the
+      // removed rows, and possibly the index entries they drop), so the
+      // prune is bounded - at most 250 rows per hourly run - instead of one
+      // unbounded DELETE. When retention tightens, the old-row backlog
+      // drains invisibly across days at a fixed worst-case billing rate
+      // (250 rows/run x 24 runs x ~4 billed rows = ~24K/day even in the
+      // worst case) rather than fanning out hundreds of thousands of billed
+      // writes in one day. In steady state one run deletes only the ~5K
+      // rows/day that aged out, which never bounds.
+      tdb.prepare("DELETE FROM analytics_events WHERE id IN (SELECT id FROM analytics_events WHERE created_at < ? LIMIT 250)").bind(analyticsCutoff),
+      // Presence rows expire one day after their last heartbeat: the table
+      // only needs to answer "who is live right now" (5-minute window), so
+      // this keeps it at one row per tab-session seen today.
+      tdb.prepare("DELETE FROM analytics_presence WHERE last_seen < ?").bind(t - 24 * 60 * 60 * 1000),
       // Daily write-cap counters: keep ~90 days for trend debugging, then drop.
       telemetryDb(env).prepare("DELETE FROM daily_counters WHERE day < ?").bind(utcDateString(now() - 90 * 24 * 60 * 60 * 1000)),
       // Choice-stats respondent rows: only needed to dedup contributors;
@@ -3740,11 +3818,33 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
   const t = now();
   const candidates: ShedCandidate<D1PreparedStatement>[] = [];
   let jsErrorCount = 0;
+  let pingCount = 0;
 
   for (const ev of events) {
     if (!ev || typeof ev !== "object") continue;
     const eventType = sanitizeAnalyticsString((ev as any).type, 32, ANALYTICS_VALID_EVENT_TYPES);
     if (!eventType) continue;
+    // A ping is pure presence: it never becomes an analytics_events row.
+    // It upserts one row into analytics_presence instead - 1 billed write
+    // (no index maintenance to pay for) vs ~4 for an event row, and "visitors
+    // now" reads a couple hundred live rows rather than scanning raw events.
+    if (eventType === "ping") {
+      pingCount += 1;
+      // Client may send its own ts (epoch ms); clamp to the last hour like
+      // real events - MAX() then keeps the presence row monotonic across
+      // late-arriving batches.
+      const clientTs = typeof (ev as any).ts === "number" && isFinite((ev as any).ts)
+        ? Math.min(t, Math.max(t - 60 * 60 * 1000, (ev as any).ts as number))
+        : t;
+      candidates.push({
+        item: telemetryDb(env).prepare(
+          `INSERT INTO analytics_presence (session_id, last_seen) VALUES (?, ?)
+           ON CONFLICT(session_id) DO UPDATE SET last_seen = MAX(last_seen, excluded.last_seen)`
+        ).bind(clientSessionId, clientTs),
+        cls: "ping",
+      });
+      continue;
+    }
     const path = sanitizeAnalyticsPath((ev as any).path);
     // Metric name validation depends on event type:
     //   - web_vital: must be one of the known metrics (LCP, INP, CLS, TTFB, FCP, FID)
@@ -3768,7 +3868,9 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
       item: telemetryDb(env).prepare(
         "INSERT INTO analytics_events (id, session_id, event_type, path, metric_name, value, detail, browser, device, connection, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
       ).bind(id(), clientSessionId, eventType, path, metricName, value, detail, browser, device, connection, clientTs),
-      cls: eventType === "ping" || eventType === "js_error" ? eventType : null,
+      // Ping rows never reach this statement branch - they were routed to
+      // analytics_presence above - so the only shed class left here is js_error.
+      cls: eventType === "js_error" ? eventType : null,
     });
     if (eventType === "js_error") jsErrorCount += 1;
   }
@@ -3780,11 +3882,12 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
   // and why arrival order made a positional splice wrong.
   const analyticsAtCap = !(await dailyWriteCountOk(env, "analytics", ANALYTICS_DAILY_WRITE_CAP));
   const jsErrorAtCap = !(await dailyWriteCountOk(env, "analytics_js_error", ANALYTICS_JS_ERROR_DAILY_WRITE_CAP));
-  const { kept: stmts, droppedPings, droppedJsErrors } = planShed(candidates, { analyticsAtCap, jsErrorAtCap });
+  const presenceAtCap = !(await dailyWriteCountOk(env, "analytics_presence", ANALYTICS_PRESENCE_DAILY_WRITE_CAP));
+  const { kept: stmts, droppedPings, droppedJsErrors } = planShed(candidates, { analyticsAtCap, jsErrorAtCap, presenceAtCap });
 
   if (stmts.length === 0) {
     if (analyticsAtCap) {
-      // Budget gone and nothing cheap to shed. Refuse the writes — the cap
+      // Budget gone and nothing cheap to shed. Refuse the writes - the cap
       // exists to protect the D1 free-tier row budget, and D1 started
       // hard-failing queries on limit breach in Sep 2026.
       return json({ error: "Analytics daily write cap reached" }, 429, origin, log);
@@ -3792,26 +3895,31 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
     return json({ ok: true, accepted: 0, droppedPings, droppedJsErrors }, 200, origin, log);
   }
 
-  // Rows that actually reach D1 — `candidates` counted everything that parsed,
-  // shed classes may since have been dropped.
-  const written = stmts.length;
+  // Rows that actually reach D1 - `candidates` counted everything that parsed,
+  // shed classes may since have been dropped. Event rows and presence pings
+  // count against SEPARATE daily counters, so kept presence = pings shed none.
+  const keptPresence = pingCount - droppedPings;
+  const eventWritten = stmts.length - keptPresence;
   // Ping and js_error are disjoint classes, so the js_error rows written are
   // its count minus whatever the sub-cap shed.
   const jsErrorWritten = jsErrorCount - droppedJsErrors;
-  // Bump today's write counters in the same batch — no extra round-trip, and
-  // the daily cap guards stay 1-row point reads. The js_error sub-cap needs its
-  // own counter or shedding errors would silently starve the main budget.
-  stmts.push(dailyCounterBumpStmt(env, "analytics", written));
+  // Bump today's write counters in the same batch - no extra round-trip, and
+  // the daily cap guards stay 1-row point reads. The js_error and presence
+  // sub-cap need their own counters or shedding that class would silently
+  // starve the main budget.
+  stmts.push(dailyCounterBumpStmt(env, "analytics", eventWritten));
   if (jsErrorWritten > 0) stmts.push(dailyCounterBumpStmt(env, "analytics_js_error", jsErrorWritten));
+  if (keptPresence > 0) stmts.push(dailyCounterBumpStmt(env, "analytics_presence", keptPresence));
   try {
     await telemetryDb(env).batch(stmts);
-    bumpCachedDailyCounter("analytics", written);
+    bumpCachedDailyCounter("analytics", eventWritten);
     if (jsErrorWritten > 0) bumpCachedDailyCounter("analytics_js_error", jsErrorWritten);
+    if (keptPresence > 0) bumpCachedDailyCounter("analytics_presence", keptPresence);
   } catch (error: any) {
     log.error("analytics ingest failed", { error: error.message, count: stmts.length });
     return json({ error: "Failed to store analytics events" }, 500, origin, log);
   }
-  return json({ ok: true, accepted: written, droppedPings, droppedJsErrors }, 200, origin, log);
+  return json({ ok: true, accepted: eventWritten, droppedPings, droppedJsErrors }, 200, origin, log);
 }
 
 /* ── QBank choice stats ──
@@ -4353,6 +4461,32 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
     if (overviewHit) return overviewHit;
     const since = now() - analyticsRangeMs(url);
     const since24h = now() - 24 * 60 * 60 * 1000;
+    const todayIso = utcDateString(now());
+    // Range totals read per-day rollups (events volume from analytics_daily,
+    // per-day distinct tabs from analytics_day_stats) for every closed day in
+    // range, plus one bounded live count over TODAY's raw rows - no overlap,
+    // no double count. That keeps the response independent of the raw window
+    // (14 days) even for a 30d range, and replaces what used to be the
+    // instance's most expensive read: a COUNT(DISTINCT session_id) scan of
+    // every raw event in range, ~100K rows per call. Boundary days round to
+    // whole UTC days: the first day of the range is included whole (a few
+    // events before `since` may enter the sum; sessions across the boundary
+    // count once per day they appear).
+    const rollupRow = await telemetryDb(env).prepare(
+      `SELECT
+         COALESCE(SUM(events), 0) AS total_events,
+         COALESCE(SUM(CASE WHEN event_type = 'page_view'    THEN events ELSE 0 END), 0) AS page_views,
+         COALESCE(SUM(CASE WHEN event_type = 'js_error'     THEN events ELSE 0 END), 0) AS js_errors,
+         COALESCE(SUM(CASE WHEN event_type = 'web_vital'    THEN events ELSE 0 END), 0) AS web_vitals,
+         COALESCE(SUM(CASE WHEN event_type = 'api_call'     THEN events ELSE 0 END), 0) AS api_calls,
+         COALESCE(SUM(CASE WHEN event_type = 'route_change' THEN events ELSE 0 END), 0) AS route_changes
+       FROM analytics_daily WHERE day >= ? AND day < ? AND event_type != 'ping'`
+    ).bind(utcDateString(since), todayIso).first<any>().catch(() => null);
+    const dayStatsRow = await telemetryDb(env).prepare(
+      "SELECT COALESCE(SUM(sessions), 0) AS n FROM analytics_day_stats WHERE day >= ? AND day < ?"
+    ).bind(utcDateString(since), todayIso).first<{ n: number }>().catch(() => ({ n: 0 }));
+    // Live edge of the range: everything that happened today (or inside the
+    // last 24h if the range is shorter), scanned once over a bounded window.
     const row = await telemetryDb(env).prepare(
       `SELECT
          SUM(CASE WHEN event_type != 'ping' THEN 1 ELSE 0 END) AS total_events,
@@ -4364,7 +4498,7 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
          SUM(CASE WHEN event_type = 'route_change' THEN 1 ELSE 0 END) AS route_changes,
          MAX(created_at) AS last_event_at
        FROM analytics_events WHERE created_at >= ?`
-    ).bind(since).first<any>();
+    ).bind(Math.max(since, Date.parse(todayIso))).first<any>();
     const row24 = await telemetryDb(env).prepare(
       `SELECT
          SUM(CASE WHEN event_type != 'ping' THEN 1 ELSE 0 END) AS events_24h,
@@ -4373,27 +4507,27 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
        FROM analytics_events WHERE created_at >= ?`
     ).bind(since24h).first<any>();
     // All-time aggregate: analytics_daily keeps every rolled-up day forever
-    // (raw events prune at 30 days; the cron rolls up before pruning), and
-    // today's raw events are counted live on top — no overlap, no double count.
-    // `ping` heartbeats are presence only: excluded from every volume count
-    // here (but included in the distinct-session counts above, which is what
-    // makes idle readers visible in "visitors now").
-    const todayIso = utcDateString(now());
-    const [rollupRow, todayCountRow] = await Promise.all([
+    // (raw events prune at 14 days; the cron rolls up before pruning), and
+    // today's raw events are counted live on top - no overlap, no double count.
+    // `ping` heartbeats are presence only: excluded from every volume and
+    // session count here (ping rows never reach analytics_events at all -
+    // they upsert the analytics_presence table, which is what the live
+    // "visitors now" tickers read instead).
+    const [allRollupRow, todayCountRow] = await Promise.all([
       telemetryDb(env).prepare("SELECT COALESCE(SUM(events), 0) AS n FROM analytics_daily WHERE day < ? AND event_type != 'ping'").bind(todayIso).first<{ n: number }>().catch(() => ({ n: 0 })),
       telemetryDb(env).prepare("SELECT SUM(CASE WHEN event_type != 'ping' THEN 1 ELSE 0 END) AS n FROM analytics_events WHERE created_at >= ?").bind(Date.parse(todayIso)).first<{ n: number }>().catch(() => ({ n: 0 })),
     ]);
-    const allTimeEvents = (Number(rollupRow?.n) || 0) + (Number(todayCountRow?.n) || 0);
+    const allTimeEvents = (Number(allRollupRow?.n) || 0) + (Number(todayCountRow?.n) || 0);
     const payload = {
       range: analyticsRangeLabel(url),
-      totalEvents:          row?.total_events ?? 0,
+      totalEvents:          (Number(rollupRow?.total_events) || 0) + (Number(row?.total_events) || 0),
       allTimeEvents,
-      totalSessions:        row?.total_sessions ?? 0,
-      pageViews:            row?.page_views ?? 0,
-      jsErrors:             row?.js_errors ?? 0,
-      webVitals:            row?.web_vitals ?? 0,
-      apiCalls:             row?.api_calls ?? 0,
-      routeChanges:         row?.route_changes ?? 0,
+      totalSessions:        (Number(dayStatsRow?.n) || 0) + (Number(row?.total_sessions) || 0),
+      pageViews:            (Number(rollupRow?.page_views) || 0) + (Number(row?.page_views) || 0),
+      jsErrors:             (Number(rollupRow?.js_errors) || 0) + (Number(row?.js_errors) || 0),
+      webVitals:            (Number(rollupRow?.web_vitals) || 0) + (Number(row?.web_vitals) || 0),
+      apiCalls:             (Number(rollupRow?.api_calls) || 0) + (Number(row?.api_calls) || 0),
+      routeChanges:         (Number(rollupRow?.route_changes) || 0) + (Number(row?.route_changes) || 0),
       lastEventAt:          row?.last_event_at ?? null,
       events24h:            row24?.events_24h ?? 0,
       sessions24h:          row24?.sessions_24h ?? 0,
@@ -4414,7 +4548,7 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
     if (aiHit) return aiHit;
     const range = analyticsRangeLabel(url);
     const since = now() - analyticsRangeMs(url);
-    const [keyRow, modelRows, usageRow, sessionsRow] = await Promise.all([
+    const [keyRow, modelRows, usageRow, sessionsRow, todayRow] = await Promise.all([
       env.DB.prepare(
         `SELECT COUNT(*) AS total,
            SUM(CASE WHEN gemini_api_key IS NOT NULL THEN 1 ELSE 0 END) AS with_key
@@ -4430,13 +4564,18 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
          FROM analytics_events
          WHERE event_type = 'api_call' AND metric_name = 'POST /v1/account/gemini/proxy' AND created_at >= ?`
       ).bind(since).first<any>(),
+      // Range sessions: sum of per-day distinct tabs (analytics_day_stats,
+      // closed days) + today's live distinct - no raw range scan.
       telemetryDb(env).prepare(
-        `SELECT COUNT(DISTINCT session_id) AS n FROM analytics_events WHERE created_at >= ?`
-      ).bind(since).first<any>(),
+        "SELECT COALESCE(SUM(sessions), 0) AS n FROM analytics_day_stats WHERE day >= ? AND day < ?"
+      ).bind(utcDateString(since), utcDateString(now())).first<{ n: number }>(),
+      telemetryDb(env).prepare(
+        "SELECT COUNT(DISTINCT session_id) AS n FROM analytics_events WHERE created_at >= ?"
+      ).bind(Math.max(since, Date.parse(utcDateString(now())))).first<any>(),
     ]);
     const totalUsers = Number(keyRow?.total) || 0;
     const usersWithKey = Number(keyRow?.with_key) || 0;
-    const activeSessions = Number(sessionsRow?.n) || 0;
+    const activeSessions = (Number(sessionsRow?.n) || 0) + (Number(todayRow?.n) || 0);
     const aiSessions = Number(usageRow?.sessions) || 0;
     const payload = {
       range,
@@ -4461,33 +4600,39 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
    * already pays for — no extra endpoint, no extra full-range query:
    *   - `visitors` per bucket = distinct session ids in that bucket,
    *     computed as one more aggregate over the rows already read.
-   *   - `visitorsNow` = distinct session ids with an event in the last 5
-   *     minutes (one tiny indexed query). The session id rotates per tab
-   *     every 30 minutes and carries no identity, so this counts active
-   *     tabs — guests and signed-in alike, one id space, no double count.
-   *     Idle-but-open tabs stay visible through `ping` heartbeats (a
-   *     session-id-only presence event the client sends at most every 2
-   *     minutes while visible and otherwise idle — without it, a tab left
-   *     open on an article emits nothing for minutes and wrongly drops out
-   *     of the live count). Volume aggregates exclude pings; session and
-   *     visitor counts include them.
+   *   - `visitorsNow` = rows in the presence table with a heartbeat in the
+   *     last 5 minutes. The presence table holds one row per tab session
+   *     (cron-pruned after 24h), so this is a tiny full-table count, never
+   *     a scan of raw events. The session id rotates per tab every 30
+   *     minutes and carries no identity, so this counts active tabs -
+   *     guests and signed-in alike, one id space, no double count.
+   *     Idle-but-open tabs stay visible through `ping` heartbeats (the
+   *     client sends at most one every 2 minutes while visible and
+   *     otherwise idle; the worker upserts them into analytics_presence
+   *     instead of storing event rows). Volume aggregates exclude pings;
+   *     the live visitor count is presence-only. Sessions counts from raw
+   *     events count tabs that emitted real events; a tab that truly never
+   *     navigated shows up only here.
    * `?live=1` skips the heavy bucket scan and returns only
-   * `{ range, visitorsNow, at }` — the cheap poll for "visitors now"
-   * tickers (one 5-minute-window query per poll). */
+   * `{ range, visitorsNow, at }` - the cheap poll for "visitors now"
+   * tickers. */
   if (request.method === "GET" && path === "/v1/admin/analytics/timeseries") {
     const range = analyticsRangeLabel(url);
     const t = now();
-    // Live-only poll: no bucket scan, just the 5-minute distinct count.
+    // Live-only poll: no bucket scan, just the presence-table count. Idle
+    // tabs prove liveness via pings upserting analytics_presence, so the
+    // count reads a couple hundred tiny rows instead of a raw-events scan.
     if (url.searchParams.get("live") === "1") {
       const nowRow = await telemetryDb(env).prepare(
-        "SELECT COUNT(DISTINCT session_id) AS n FROM analytics_events WHERE created_at >= ?"
+        "SELECT COUNT(*) AS n FROM analytics_presence WHERE last_seen >= ?"
       ).bind(t - 5 * 60 * 1000).first<any>();
       return json({ range, visitorsNow: Number(nowRow?.n) ?? 0, at: t }, 200, origin, log);
     }
-    // The bucket scan below reads every row in range — share it per POP for
-    // 60s. The ?live=1 ticker above stays uncached by design: it exists
-    // precisely for freshness ("visitors now"), and it is already one tiny
-    // indexed query.
+      // The bucket scan below reads every row in range - share it per POP for
+      // 60s. The ?live=1 ticker above stays uncached by design: it exists
+      // precisely for freshness ("visitors now"), and it is one tiny
+      // presence-table count (analytics_presence is cron-pruned to 24h, so
+      // the scanned table is a couple hundred rows).
     const timeseriesHit = await matchCachedAdminJson(request, origin, log);
     if (timeseriesHit) return timeseriesHit;
     const rangeMs = analyticsRangeMs(url);
@@ -4507,7 +4652,7 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
          ORDER BY bucket ASC`
       ).bind(bucketMs, bucketMs, since).all<any>(),
       telemetryDb(env).prepare(
-        "SELECT COUNT(DISTINCT session_id) AS n FROM analytics_events WHERE created_at >= ?"
+        "SELECT COUNT(*) AS n FROM analytics_presence WHERE last_seen >= ?"
       ).bind(t - 5 * 60 * 1000).first<any>(),
     ]);
     const buckets = new Map<number, Record<string, number>>();
@@ -9430,35 +9575,52 @@ export default {
           getAnalyticsOverview: async (e, days) => {
             const since = Date.now() - days * 86_400_000;
             const since24h = Date.now() - 24 * 60 * 60 * 1000;
-            const [row, row24] = await Promise.all([
+            const todayIso = utcDateString(Date.now());
+            // Same rollup-backed shape as the HTTP admin overview: volumes
+            // for closed days come from analytics_daily, sessions from
+            // analytics_day_stats, and only today's tail is a raw scan.
+            const [rollupRow, dayStatsRow, row, row24] = await Promise.all([
               telemetryDb(e).prepare(
                 `SELECT
-                  SUM(CASE WHEN event_type != 'ping' THEN 1 ELSE 0 END) AS total_events,
-                  COUNT(DISTINCT session_id) AS total_sessions,
-                  SUM(CASE WHEN event_type = 'page_view' THEN 1 ELSE 0 END) AS page_views,
-                  SUM(CASE WHEN event_type = 'js_error' THEN 1 ELSE 0 END) AS js_errors,
-                  SUM(CASE WHEN event_type = 'web_vital' THEN 1 ELSE 0 END) AS web_vitals,
-                  SUM(CASE WHEN event_type = 'api_call' THEN 1 ELSE 0 END) AS api_calls,
-                  SUM(CASE WHEN event_type = 'route_change' THEN 1 ELSE 0 END) AS route_changes,
-                  MAX(created_at) AS last_event_at
-                FROM analytics_events WHERE created_at >= ?`
-              ).bind(since).first<any>(),
+                   COALESCE(SUM(events), 0) AS total_events,
+                   COALESCE(SUM(CASE WHEN event_type = 'page_view'    THEN events ELSE 0 END), 0) AS page_views,
+                   COALESCE(SUM(CASE WHEN event_type = 'js_error'     THEN events ELSE 0 END), 0) AS js_errors,
+                   COALESCE(SUM(CASE WHEN event_type = 'web_vital'    THEN events ELSE 0 END), 0) AS web_vitals,
+                   COALESCE(SUM(CASE WHEN event_type = 'api_call'     THEN events ELSE 0 END), 0) AS api_calls,
+                   COALESCE(SUM(CASE WHEN event_type = 'route_change' THEN events ELSE 0 END), 0) AS route_changes
+                 FROM analytics_daily WHERE day >= ? AND day < ? AND event_type != 'ping'`
+              ).bind(utcDateString(since), todayIso).first<any>().catch(() => null),
+              telemetryDb(e).prepare(
+                "SELECT COALESCE(SUM(sessions), 0) AS n FROM analytics_day_stats WHERE day >= ? AND day < ?"
+              ).bind(utcDateString(since), todayIso).first<{ n: number }>().catch(() => ({ n: 0 })),
               telemetryDb(e).prepare(
                 `SELECT
-                  SUM(CASE WHEN event_type != 'ping' THEN 1 ELSE 0 END) AS events_24h,
-                  COUNT(DISTINCT session_id) AS sessions_24h,
-                  SUM(CASE WHEN event_type = 'js_error' THEN 1 ELSE 0 END) AS js_errors_24h
-                FROM analytics_events WHERE created_at >= ?`
+                   SUM(CASE WHEN event_type != 'ping' THEN 1 ELSE 0 END) AS total_events,
+                   COUNT(DISTINCT session_id) AS total_sessions,
+                   SUM(CASE WHEN event_type = 'page_view' THEN 1 ELSE 0 END) AS page_views,
+                   SUM(CASE WHEN event_type = 'js_error' THEN 1 ELSE 0 END) AS js_errors,
+                   SUM(CASE WHEN event_type = 'web_vital' THEN 1 ELSE 0 END) AS web_vitals,
+                   SUM(CASE WHEN event_type = 'api_call' THEN 1 ELSE 0 END) AS api_calls,
+                   SUM(CASE WHEN event_type = 'route_change' THEN 1 ELSE 0 END) AS route_changes,
+                   MAX(created_at) AS last_event_at
+                 FROM analytics_events WHERE created_at >= ?`
+              ).bind(Math.max(since, Date.parse(todayIso))).first<any>(),
+              telemetryDb(e).prepare(
+                `SELECT
+                   SUM(CASE WHEN event_type != 'ping' THEN 1 ELSE 0 END) AS events_24h,
+                   COUNT(DISTINCT session_id) AS sessions_24h,
+                   SUM(CASE WHEN event_type = 'js_error' THEN 1 ELSE 0 END) AS js_errors_24h
+                 FROM analytics_events WHERE created_at >= ?`
               ).bind(since24h).first<any>(),
             ]);
             return {
-              totalEvents: row?.total_events ?? 0,
-              totalSessions: row?.total_sessions ?? 0,
-              pageViews: row?.page_views ?? 0,
-              jsErrors: row?.js_errors ?? 0,
-              webVitals: row?.web_vitals ?? 0,
-              apiCalls: row?.api_calls ?? 0,
-              routeChanges: row?.route_changes ?? 0,
+              totalEvents: (Number(rollupRow?.total_events) || 0) + (Number(row?.total_events) || 0),
+              totalSessions: (Number(dayStatsRow?.n) || 0) + (Number(row?.total_sessions) || 0),
+              pageViews: (Number(rollupRow?.page_views) || 0) + (Number(row?.page_views) || 0),
+              jsErrors: (Number(rollupRow?.js_errors) || 0) + (Number(row?.js_errors) || 0),
+              webVitals: (Number(rollupRow?.web_vitals) || 0) + (Number(row?.web_vitals) || 0),
+              apiCalls: (Number(rollupRow?.api_calls) || 0) + (Number(row?.api_calls) || 0),
+              routeChanges: (Number(rollupRow?.route_changes) || 0) + (Number(row?.route_changes) || 0),
               lastEventAt: row?.last_event_at ?? null,
               events24h: row24?.events_24h ?? 0,
               sessions24h: row24?.sessions_24h ?? 0,

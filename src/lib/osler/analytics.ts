@@ -15,8 +15,9 @@
  *      We do NOT collect: user id, username, email, IP, full user-agent
  *      string, query parameters, cookies, or referrer URLs.
  *      `ping` is a presence heartbeat (session id only — no path, metric,
- *      or value). Volume dashboards exclude it; it exists solely so the
- *      "visitors now" count sees idle-but-open tabs.
+ *      or value; the worker upserts it into a compact presence table
+ *      instead of storing an event row). Volume dashboards exclude it; it
+ *      exists solely so the "visitors now" count sees idle-but-open tabs.
  *
  *   2. Best-effort delivery. If the network is offline, the worker is
  *      unreachable, or the user has telemetry disabled in their browser,
@@ -90,13 +91,14 @@ const FLUSH_THRESHOLD = 40;
 const MAX_BATCH_PER_POST = 50;
 /** Fraction of SUCCESSFUL api_call events recorded (failures always are).
  *  Cloud requests are the highest-volume event source; the trend dashboards
- *  are sampling-tolerant, and this cuts telemetry rows ~4x at scale. */
-const API_CALL_SAMPLE_RATE = 0.25;
+ *  are sampling-tolerant, and this cuts telemetry rows ~8x at scale. */
+const API_CALL_SAMPLE_RATE = 0.125;
 const SESSION_ROTATION_MS = 30 * 60 * 1000;
-/** Minimum gap between presence heartbeats. 2 minutes keeps every visible
- *  tab inside the server's 5-minute "visitors now" window with ~2-3 pings
- *  while costing ~30 rows per tab-hour — well inside the daily write cap. */
-const HEARTBEAT_MIN_INTERVAL_MS = 2 * 60 * 1000;
+/** Minimum gap between presence heartbeats. 4 minutes keeps every visible
+ *  tab inside the server's 5-minute "visitors now" window (the worker
+ *  upserts a single presence row per ping - 1 billed D1 write, vs ~4 for a
+ *  row in the events table) while costing ~15 writes per tab-hour. */
+const HEARTBEAT_MIN_INTERVAL_MS = 4 * 60 * 1000;
 /** Max consecutive network failures before we drop the buffer to avoid
  *  unbounded stale-event re-queueing (e.g. persistent 401 after logout). */
 const MAX_CONSECUTIVE_FAILURES = 3;
@@ -487,7 +489,9 @@ function onBeforeUnload(): void { void flush(); }
  *  Real events already prove liveness, so pings only fill the gaps — at most
  *  one per HEARTBEAT_MIN_INTERVAL_MS. Hidden tabs never ping (they age out
  *  of the live window instead of ghosting). Delivery, batching, and failure
- *  accounting ride the normal flush path. */
+ *  accounting ride the normal flush path; the worker consumes the ping by
+ *  upserting analytics_presence (one billed write) rather than storing a
+ *  row in the events table. */
 function maybeHeartbeat(): void {
   if (typeof document !== "undefined" && document.visibilityState !== "visible") return;
   if (buffer.length > 0) return;
