@@ -219,13 +219,16 @@ const RATE_LIMIT_MAX: Record<string, number> = {
 
 const MAX_SESSIONS_PER_USER = 12;
 const AUDIT_RETENTION_MS = 365 * 24 * 60 * 60 * 1000;
-// Analytics events are pruned after 14 days - every admin analytics panel
-// offers at most a 30d range, and the 24h/7d panels are unaffected; a 30d
-// panel simply saturates at the retained window (the all-time totals keep
-// coming from the permanent analytics_daily rollup). Raising the raw window
-// to 30 days quadrupled the biggest day-row scan reads, so the full-raw-row
-// trend view is what the retention constant actually prices.
-const ANALYTICS_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
+// Analytics events are pruned after 30 days - every admin analytics panel
+// offers at most a 30d range, so 30 days of raw rows keeps every window
+// exact. The prune below removes ~one day of inflow per day; tightening this
+// constant does NOT smoothly shrink the table: the first prune after a
+// tightening deletes the whole excess at once (~16 days x daily inflow for a
+// 30->14 change), which bills tens of thousands of rows written in one day
+// against the same account budget this module exists to protect. Shorten the
+// retention only as a deliberate, chunked backlog cleanup, never by editing
+// this constant alone.
+const ANALYTICS_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 // Per-batch caps for /v1/analytics/events POST - bounds worker CPU time
 // AND D1 row-write quota. The D1 free tier allows 100,000 rows written
 // per day for the ENTIRE database (auth, sync, content, analytics), and
@@ -238,25 +241,28 @@ const ANALYTICS_RETENTION_MS = 14 * 24 * 60 * 60 * 1000;
 const ANALYTICS_MAX_BATCH = 50;
 const ANALYTICS_MAX_PATH_LEN = 255;
 const ANALYTICS_MAX_DETAIL_BYTES = 512;
-// Global daily write cap for analytics EVENT rows. When exceeded, new events
-// are rejected with 429 until the next UTC midnight. This protects the D1
-// daily row-write quota (100K/day, ACCOUNT-WIDE - sharding does not
-// multiply it) from being exhausted. Sized against what a row actually
-// BILLS, not what it stores: D1 counts index maintenance in "rows written",
-// so one event insert with a rowid-table PK plus two secondary indexes is
-// ~4 billed rows. 15K logical rows/day is therefore ~60K billed - roughly
-// 2x the current event volume - while leaving 40% of the write budget for
-// auth, sync, and content, which are the flows users actually notice.
-// Presence pings are a separate, much cheaper class (see below).
-const ANALYTICS_DAILY_WRITE_CAP = 15_000;
+// Global daily write cap for analytics EVENT rows. When exceeded, event rows
+// are shed for the rest of the UTC day (presence pings keep flowing on their
+// own, cheaper budget). This protects the D1 daily row-write quota (100K/day,
+// ACCOUNT-WIDE - sharding does not multiply it) from being exhausted. Sized
+// against what a row actually BILLS, not what it stores: D1 counts index
+// maintenance in "rows written", so one event insert with a rowid-table PK
+// plus two secondary indexes is ~4 billed rows. 12K logical rows/day is
+// therefore ~48K billed - roughly 1.5x the current event volume - while
+// leaving half the write budget for auth, sync, content, and the prune, which
+// are the flows users actually notice. The cap MUST actually stop event
+// writes (see planShed): D1 started hard-failing queries on limit breach in
+// Sep 2026, so an advisory cap would trade a panel for the whole app.
+const ANALYTICS_DAILY_WRITE_CAP = 12_000;
 
 // Per-day cap for `ping` presence writes (its own daily counter). A ping
 // never becomes an analytics_events row - it upserts one row in
-// analytics_presence, which is 1 billed write instead of ~4. Two-minute
-// heartbeats across a busy day still add up, so they are capped on their
-// own budget: at the cap, idle-tab visibility degrades to an undercount in
+// analytics_presence, which is 1 billed write instead of ~4. Only IDLE tabs
+// ping (any accepted event batch also refreshes the session's presence row),
+// at most every HEARTBEAT_MIN_INTERVAL_MS, so this covers ~600 tab-hours/day
+// with headroom. At the cap, idle-tab visibility degrades to an undercount in
 // "visitors now" while measurements keep flowing.
-const ANALYTICS_PRESENCE_DAILY_WRITE_CAP = 20_000;
+const ANALYTICS_PRESENCE_DAILY_WRITE_CAP = 10_000;
 
 // Per-day sub-cap for `js_error` rows, counted on its own daily counter.
 // Errors are the one event type whose volume is driven by a DEFECT rather than
@@ -500,8 +506,8 @@ const SHARD_SCHEMA_SQL: Record<"sync" | "telemetry", string[]> = {
     // a time window, which the created index serves).
     "CREATE INDEX IF NOT EXISTS analytics_events_type_time ON analytics_events(event_type, created_at DESC)",
     "CREATE INDEX IF NOT EXISTS analytics_events_time      ON analytics_events(created_at DESC)",
-    // Presence heartbeats live in a compact 3-byte-per-column table instead
-    // of becoming analytics_events rows: 1 billed write per ping instead of
+    // Presence heartbeats live in a compact two-column table instead of
+    // becoming analytics_events rows: 1 billed write per ping instead of
     // ~4, a couple hundred live rows for the "visitors now" count, and no
     // extra index maintenance (WITHOUT ROWID + text PK only). Rows are cron
     // pruned after 24h, so the table never grows past one row per
@@ -537,7 +543,7 @@ const SHARD_SCHEMA_SQL: Record<"sync" | "telemetry", string[]> = {
     // Permanent daily rollup of the raw event stream: the cron finalizes
     // closed UTC days into it (earliest ~01:00 after the day ends - ingest
     // clamps client timestamps to the last hour), and raw events prune after
-    // 14 days - the rollup is what keeps all-time aggregate statistics alive
+    // 30 days - the rollup is what keeps all-time aggregate statistics alive
     // after the raw rows are gone.
     `CREATE TABLE IF NOT EXISTS analytics_daily (
   day        TEXT NOT NULL,
@@ -2047,15 +2053,17 @@ async function cleanupStale(env: Env, _log?: Logger): Promise<void> {
       tdb.prepare(`INSERT INTO analytics_rollup_state (id, last_day) VALUES (1, ?)
         ON CONFLICT(id) DO UPDATE SET last_day = MAX(last_day, excluded.last_day)`).bind(lastFinalizedIso),
       // Retention prune. DELETEs bill as row writes too (D1 counts the
-      // removed rows, and possibly the index entries they drop), so the
-      // prune is bounded - at most 250 rows per hourly run - instead of one
-      // unbounded DELETE. When retention tightens, the old-row backlog
-      // drains invisibly across days at a fixed worst-case billing rate
-      // (250 rows/run x 24 runs x ~4 billed rows = ~24K/day even in the
-      // worst case) rather than fanning out hundreds of thousands of billed
-      // writes in one day. In steady state one run deletes only the ~5K
-      // rows/day that aged out, which never bounds.
-      tdb.prepare("DELETE FROM analytics_events WHERE id IN (SELECT id FROM analytics_events WHERE created_at < ? LIMIT 250)").bind(analyticsCutoff),
+      // removed rows and the index entries they drop, ~4 per event row), so
+      // the prune is BOUNDED rather than one unbounded DELETE. Sized for
+      // steady state: the table gains ~8K event rows/day after pings stopped
+      // being rows, and each run removes at most 500, so 24 runs/day give
+      // ~12K/day of capacity - comfortably above inflow, with a fixed
+      // worst-case billing ceiling (~12K rows x ~4) even if a future traffic
+      // spike outruns it. A retention SHORTENING is a separate, deliberate
+      // operation (see ANALYTICS_RETENTION_MS): the backlog it creates must be
+      // drained in planned chunks, because this bound would otherwise sit
+      // maxed for weeks and bill the delete path every day.
+      tdb.prepare("DELETE FROM analytics_events WHERE id IN (SELECT id FROM analytics_events WHERE created_at < ? LIMIT 500)").bind(analyticsCutoff),
       // Presence rows expire one day after their last heartbeat: the table
       // only needs to answer "who is live right now" (5-minute window), so
       // this keeps it at one row per tab-session seen today.
@@ -3883,43 +3891,50 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
   const analyticsAtCap = !(await dailyWriteCountOk(env, "analytics", ANALYTICS_DAILY_WRITE_CAP));
   const jsErrorAtCap = !(await dailyWriteCountOk(env, "analytics_js_error", ANALYTICS_JS_ERROR_DAILY_WRITE_CAP));
   const presenceAtCap = !(await dailyWriteCountOk(env, "analytics_presence", ANALYTICS_PRESENCE_DAILY_WRITE_CAP));
-  const { kept: stmts, droppedPings, droppedJsErrors } = planShed(candidates, { analyticsAtCap, jsErrorAtCap, presenceAtCap });
+  const { kept, droppedPings, droppedJsErrors, droppedEvents } = planShed(candidates, { analyticsAtCap, jsErrorAtCap, presenceAtCap });
 
-  if (stmts.length === 0) {
-    if (analyticsAtCap) {
-      // Budget gone and nothing cheap to shed. Refuse the writes - the cap
-      // exists to protect the D1 free-tier row budget, and D1 started
-      // hard-failing queries on limit breach in Sep 2026.
-      return json({ error: "Analytics daily write cap reached" }, 429, origin, log);
-    }
-    return json({ ok: true, accepted: 0, droppedPings, droppedJsErrors }, 200, origin, log);
+  // Any accepted batch also refreshes this session's presence row, so an
+  // ACTIVE tab stays in "visitors now" without spending a heartbeat ping -
+  // the client only pings when it has nothing else to send. One extra billed
+  // write per batch (batches are far rarer than events), skipped when the
+  // presence budget is spent.
+  const touchPresence = !presenceAtCap;
+  const presenceWrites = pingCount - droppedPings + (touchPresence ? 1 : 0);
+  const eventWritten = kept.length - (pingCount - droppedPings);
+
+  if (kept.length === 0 && !touchPresence) {
+    // Nothing may be stored. Answer 200 with the shed counts rather than 429:
+    // the counters have already proven the budget is gone, and a 429 would
+    // make the client retry a batch that cannot ever be accepted today.
+    return json({ ok: true, accepted: 0, droppedPings, droppedJsErrors, droppedEvents }, 200, origin, log);
   }
 
-  // Rows that actually reach D1 - `candidates` counted everything that parsed,
-  // shed classes may since have been dropped. Event rows and presence pings
-  // count against SEPARATE daily counters, so kept presence = pings shed none.
-  const keptPresence = pingCount - droppedPings;
-  const eventWritten = stmts.length - keptPresence;
-  // Ping and js_error are disjoint classes, so the js_error rows written are
-  // its count minus whatever the sub-cap shed.
-  const jsErrorWritten = jsErrorCount - droppedJsErrors;
+  const stmts = [...kept];
+  if (touchPresence) {
+    stmts.push(telemetryDb(env).prepare(
+      `INSERT INTO analytics_presence (session_id, last_seen) VALUES (?, ?)
+       ON CONFLICT(session_id) DO UPDATE SET last_seen = MAX(last_seen, excluded.last_seen)`
+    ).bind(clientSessionId, t));
+  }
   // Bump today's write counters in the same batch - no extra round-trip, and
-  // the daily cap guards stay 1-row point reads. The js_error and presence
-  // sub-cap need their own counters or shedding that class would silently
-  // starve the main budget.
-  stmts.push(dailyCounterBumpStmt(env, "analytics", eventWritten));
+  // the daily cap guards stay 1-row point reads. Event rows and presence rows
+  // count against SEPARATE daily counters, so shedding one class can never
+  // silently starve the other's budget. A zero delta is skipped: the counter
+  // is what proves a cap, so bumping it by 0 would be a write for nothing.
+  const jsErrorWritten = jsErrorCount - droppedJsErrors;
+  if (eventWritten > 0) stmts.push(dailyCounterBumpStmt(env, "analytics", eventWritten));
   if (jsErrorWritten > 0) stmts.push(dailyCounterBumpStmt(env, "analytics_js_error", jsErrorWritten));
-  if (keptPresence > 0) stmts.push(dailyCounterBumpStmt(env, "analytics_presence", keptPresence));
+  if (presenceWrites > 0) stmts.push(dailyCounterBumpStmt(env, "analytics_presence", presenceWrites));
   try {
     await telemetryDb(env).batch(stmts);
-    bumpCachedDailyCounter("analytics", eventWritten);
+    if (eventWritten > 0) bumpCachedDailyCounter("analytics", eventWritten);
     if (jsErrorWritten > 0) bumpCachedDailyCounter("analytics_js_error", jsErrorWritten);
-    if (keptPresence > 0) bumpCachedDailyCounter("analytics_presence", keptPresence);
+    if (presenceWrites > 0) bumpCachedDailyCounter("analytics_presence", presenceWrites);
   } catch (error: any) {
     log.error("analytics ingest failed", { error: error.message, count: stmts.length });
     return json({ error: "Failed to store analytics events" }, 500, origin, log);
   }
-  return json({ ok: true, accepted: eventWritten, droppedPings, droppedJsErrors }, 200, origin, log);
+  return json({ ok: true, accepted: eventWritten, droppedPings, droppedJsErrors, droppedEvents }, 200, origin, log);
 }
 
 /* ── QBank choice stats ──
@@ -4565,10 +4580,11 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
          WHERE event_type = 'api_call' AND metric_name = 'POST /v1/account/gemini/proxy' AND created_at >= ?`
       ).bind(since).first<any>(),
       // Range sessions: sum of per-day distinct tabs (analytics_day_stats,
-      // closed days) + today's live distinct - no raw range scan.
+      // closed days) + today's live distinct - no raw range scan. Tolerates a
+      // pre-bootstrap isolate where the table does not exist yet.
       telemetryDb(env).prepare(
         "SELECT COALESCE(SUM(sessions), 0) AS n FROM analytics_day_stats WHERE day >= ? AND day < ?"
-      ).bind(utcDateString(since), utcDateString(now())).first<{ n: number }>(),
+      ).bind(utcDateString(since), utcDateString(now())).first<{ n: number }>().catch(() => ({ n: 0 })),
       telemetryDb(env).prepare(
         "SELECT COUNT(DISTINCT session_id) AS n FROM analytics_events WHERE created_at >= ?"
       ).bind(Math.max(since, Date.parse(utcDateString(now())))).first<any>(),

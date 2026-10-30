@@ -22,8 +22,12 @@
  *    per-row function result no index can serve. A rare genuine error still
  *    lands at the top of the panel long before a per-day sub-cap bites.
  *  - everything else is a measurement (web_vital, api_call, page_view,
- *    route_change) that cannot be reconstructed later, so it is never shed
- *    here; the caller refuses the batch instead.
+ *    route_change). These are shed only when the MAIN event budget is spent,
+ *    and only because the alternative is worse: an advisory cap that keeps
+ *    writing is exactly how the account limit gets hit, and a breach stops
+ *    every query the app makes (auth, sync, content) — not just a panel.
+ *    When the main cap bites, the plan reports `droppedEvents` so the client
+ *    and the response can see the loss instead of it passing silently.
  *
  * ## Why the indices matter
  *
@@ -41,7 +45,7 @@ export type ShedClass = "ping" | "js_error";
 export interface ShedCandidate<T> {
   /** The row to keep or drop. */
   item: T;
-  /** Shed class, or null for a measurement that must never be shed here. */
+  /** Shed class, or null for a measurement (shed only at the main cap). */
   cls: ShedClass | null;
 }
 
@@ -49,6 +53,8 @@ export interface ShedResult<T> {
   kept: T[];
   droppedPings: number;
   droppedJsErrors: number;
+  /** Measurements refused because the main event-row budget was spent. */
+  droppedEvents: number;
 }
 
 export interface ShedBudgets {
@@ -66,18 +72,24 @@ export interface ShedBudgets {
  * batch minus the shed classes.
  */
 export function planShed<T>(candidates: ShedCandidate<T>[], budgets: ShedBudgets): ShedResult<T> {
-  const dropError = budgets.jsErrorAtCap;
+  // Every event row - measurement or js_error - shares the main budget, so a
+  // spent main budget stops all of them. Pings live in their own table and are
+  // governed by the two caps that own that budget.
+  const dropError = budgets.jsErrorAtCap || budgets.analyticsAtCap;
+  const dropEvent = budgets.analyticsAtCap;
   const dropPing = budgets.analyticsAtCap || budgets.presenceAtCap;
   const kept: T[] = [];
   let droppedPings = 0;
   let droppedJsErrors = 0;
+  let droppedEvents = 0;
   for (const { item, cls } of candidates) {
     if (cls === "js_error" && dropError) { droppedJsErrors += 1; continue; }
-    // A ping is only shed once js_error is already gone: dropping the row that
-    // says "someone is online right now" is a smaller loss than dropping the
-    // measurement that proves the site got slow.
+    // A ping is only shed once the event classes are already gone: dropping
+    // the row that says "someone is online right now" is a smaller loss than
+    // dropping the measurement that proves the site got slow.
     if (cls === "ping" && dropPing) { droppedPings += 1; continue; }
+    if (cls === null && dropEvent) { droppedEvents += 1; continue; }
     kept.push(item);
   }
-  return { kept, droppedPings, droppedJsErrors };
+  return { kept, droppedPings, droppedJsErrors, droppedEvents };
 }

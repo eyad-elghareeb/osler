@@ -9,7 +9,7 @@
 --   1. Presence pings stop becoming analytics_events rows at all. `ping`
 --      now upserts one row into analytics_presence (a session id + a
 --      timestamp, WITHOUT ROWID + text PK = 1 billed write per heartbeat,
---      no index upkeep, cron-pruned after 24h latency). The admin live
+--      no index upkeep, cron-pruned once it is a day old). The admin live
 --      tickers read this table instead of scanning raw events.
 --
 --   2. The three secondary indexes that no query actually needed are
