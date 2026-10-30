@@ -89,10 +89,15 @@ const FLUSH_INTERVAL_MS = 60_000;
 const FLUSH_THRESHOLD = 40;
 /** Per-POST event cap — must stay ≤ the worker's ANALYTICS_MAX_BATCH. */
 const MAX_BATCH_PER_POST = 50;
-/** Fraction of SUCCESSFUL api_call events recorded (failures always are).
- *  Cloud requests are the highest-volume event source; the trend dashboards
- *  are sampling-tolerant, and this cuts telemetry rows ~8x at scale. */
-const API_CALL_SAMPLE_RATE = 0.125;
+/** Fraction of SUCCESSFUL api_call events recorded (failures and slow calls
+ *  are always kept). Cloud requests are the highest-volume event source by an
+ *  order of magnitude — measured on the live instance, api_call was 93% of all
+ *  event rows (8.3K of 9.0K/day), and every row costs ~4 billed D1 writes.
+ *  A uniform 4% sample still gives the performance panel ~90 samples per
+ *  endpoint per day (more over its default multi-day range) while cutting the
+ *  dominant telemetry line ~25x. Percentiles stay unbiased: the kept tail is
+ *  the only non-uniform part, and it can only matter where it matters. */
+const API_CALL_SAMPLE_RATE = 0.04;
 const SESSION_ROTATION_MS = 30 * 60 * 1000;
 /** Minimum gap between presence heartbeats. 4 minutes keeps every visible
  *  tab inside the server's 5-minute "visitors now" window (the worker
