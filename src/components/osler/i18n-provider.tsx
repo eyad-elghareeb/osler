@@ -16,6 +16,7 @@ import {
   translateList,
   ensureUiLang,
   onStringsLoaded,
+  uiLangReady,
   isRtl,
   dirFor,
 } from "@/lib/osler/i18n";
@@ -79,8 +80,25 @@ export function OslerI18nProvider({ children }: { children: React.ReactNode }) {
   const [, setStringsVersion] = React.useState(0);
 
   // One subscription covers every future table load; onStringsLoaded returns
-  // an unsubscribe.
-  React.useEffect(() => onStringsLoaded(() => setStringsVersion((v) => v + 1)), []);
+  // an unsubscribe. Reconnects re-try a dictionary that failed while offline
+  // at boot — otherwise an Arabic session that first loaded offline stays on
+  // the English fallback until the user flips language manually.
+  React.useEffect(() => {
+    const unsub = onStringsLoaded(() => setStringsVersion((v) => v + 1));
+    const retry = () => {
+      if (lang !== DEFAULT_UI_LANG && !uiLangReady(lang)) {
+        void ensureUiLang(lang).then(
+          () => setStringsVersion((v) => v + 1),
+          () => {},
+        );
+      }
+    };
+    window.addEventListener("online", retry);
+    return () => {
+      unsub();
+      window.removeEventListener("online", retry);
+    };
+  }, [lang]);
 
   // Load osler.config.json on mount so the brand mark / tagline reflect the
   // user's customisation. We bump a version counter to force consumers to

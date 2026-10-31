@@ -202,7 +202,9 @@ export function PackExportDialog({
         lang: node.lang?.startsWith("ar") ? "ar" : node.lang?.startsWith("en") ? "en" : loadUiLang(),
         chapters,
       };
-      await ensureUiLang(cfg.lang ?? "en");
+      // Same degrading rule as the PDF export dialog: a dictionary load
+      // failure falls back to English labels instead of blocking the export.
+      await ensureUiLang(cfg.lang ?? "en").catch(() => {});
       const doc = await generateQuizCompilationPdf(cfg);
       downloadPdf(doc, node.title ?? t("pdf.exportQuiz"));
       haptic("success");

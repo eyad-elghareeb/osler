@@ -164,8 +164,10 @@ export function PdfExportDialog({
         : langMode === "site" ? loadUiLang()
         : ((contentLang?.startsWith("ar") ? "ar" : contentLang?.startsWith("en") ? "en" : loadUiLang()) as PdfLang);
       // The PDF engines translate with an explicit language, not the UI
-      // language — make sure that dictionary is in memory first.
-      await ensureUiLang(pdfLangInput);
+      // language — make sure that dictionary is in memory first. A failed
+      // load only degrades to the English fallback table, so don't block
+      // the export on it.
+      await ensureUiLang(pdfLangInput).catch(() => {});
       await onExport({
         title,
         subtitle: subtitle || undefined,

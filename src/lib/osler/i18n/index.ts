@@ -125,10 +125,19 @@ export function ensureUiLang(lang: UiLang): Promise<void> {
   const code = lang as Exclude<UiLang, "en">;
   let pending = PENDING_DICTIONARIES.get(code);
   if (!pending) {
-    pending = import("./ar").then((mod) => {
-      STRING_TABLES[code] = mod.ar as unknown as StringTable;
-      notifyStringsLoaded();
-    });
+    pending = import("./ar")
+      .then((mod) => {
+        STRING_TABLES[code] = mod.ar as unknown as StringTable;
+        notifyStringsLoaded();
+      })
+      // A failed load (offline first launch, deploy race) must not poison the
+      // single-flight slot: clear it so the next call (a setLang, a remount,
+      // the online event) retries instead of re-awaiting the rejected promise
+      // forever, and re-throw so the caller still learns it failed.
+      .catch((err) => {
+        PENDING_DICTIONARIES.delete(code);
+        throw err;
+      });
     PENDING_DICTIONARIES.set(code, pending);
   }
   return pending;
@@ -170,6 +179,13 @@ export function ensureAdminStrings(lang: UiLang): Promise<void> {
           if (arAdmin) Object.assign(table, arAdmin.arAdmin as unknown as StringTable);
         }
         notifyStringsLoaded();
+      })
+      // Same single-flight rule as ensureUiLang: a failed admin merge (the
+      // layout effect re-runs on remount and language change) must retry
+      // rather than re-await the rejected promise forever.
+      .catch((err) => {
+        PENDING_ADMIN.delete(lang);
+        throw err;
       });
     PENDING_ADMIN.set(lang, pending);
   }
