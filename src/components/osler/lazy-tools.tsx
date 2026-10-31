@@ -189,9 +189,16 @@ export function warmLazySurfaces(): void {
   const next = (i: number) => {
     if (i >= heavy.length) return;
     const w = window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void };
-    const run = () => void heavy[i]().catch(() => undefined).then(() => next(i + 1));
-    if (typeof w.requestIdleCallback === "function") w.requestIdleCallback(run, { timeout: 6000 });
-    else window.setTimeout(run, 800);
+    // Each heavy chunk evaluates synchronously (epub ~290 ms, notes+Milkdown
+    // ~320 ms even locally); when one resolves, wait before the next idle
+    // tick instead of chaining back-to-back — two consecutive 300 ms
+    // stop-the-world pauses were as bad as the burst this chain replaced.
+    const schedule = () => {
+      if (typeof w.requestIdleCallback === "function") w.requestIdleCallback(run, { timeout: 6000 });
+      else window.setTimeout(run, 400);
+    };
+    const run = () => void heavy[i]().catch(() => undefined).then(() => window.setTimeout(() => next(i + 1), 1500));
+    schedule();
   };
   next(0);
 }
