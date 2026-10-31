@@ -193,12 +193,20 @@ export function warmLazySurfaces(): void {
     // ~320 ms even locally); when one resolves, wait before the next idle
     // tick instead of chaining back-to-back — two consecutive 300 ms
     // stop-the-world pauses were as bad as the burst this chain replaced.
-    const schedule = () => {
-      if (typeof w.requestIdleCallback === "function") w.requestIdleCallback(run, { timeout: 6000 });
-      else window.setTimeout(run, 400);
+    // The chain also starts 2 s in, not on the very first idle tick: a user's
+    // first navigation lands in seconds 1-2 and must not share the main
+    // thread with a chunk evaluation (measured 280 ms collision on QBank).
+    const schedule = (timeout: number) => {
+      window.setTimeout(
+        () => {
+          if (typeof w.requestIdleCallback === "function") w.requestIdleCallback(run, { timeout: 4000 });
+          else window.setTimeout(run, 200);
+        },
+        timeout,
+      );
     };
     const run = () => void heavy[i]().catch(() => undefined).then(() => window.setTimeout(() => next(i + 1), 1500));
-    schedule();
+    schedule(i === 0 ? 2000 : 400);
   };
   next(0);
 }
