@@ -20,6 +20,7 @@ import type { StringKey } from "@/lib/osler/i18n";
 import { haptic } from "@/lib/osler/native";
 import { isTextInput, describeBinding } from "@/lib/osler/shortcuts";
 import { useShortcutBindings } from "@/hooks/use-shortcuts";
+import { OptInBlock } from "@/components/osler/admin/opt-in-data";
 import { matchSingleChordBinding } from "@/components/osler/qbank/shared";
 import { EmptyState, LoadingState, SectionHeading } from "@/components/osler/ui-primitives";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
@@ -69,7 +70,11 @@ export function ReviewQueue() {
 
   // Pending content_object submissions (draft → pending → approve/reject).
   const [items, setItems] = useState<ContentObject[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
+  // Deferred: the pending queue + the staging scan (a pendingQueue query
+  // plus one R2 listing per category) wait for an explicit click.
+  const [primed, setPrimed] = useState(false);
+  const [failed, setFailed] = useState(false);
   // First-paint gate for the entrance stagger below: once set, list mutations
   // render without replaying the cascade.
   const paintedRef = useRef(false);
@@ -81,7 +86,7 @@ export function ReviewQueue() {
   // that never creates a content_object row, so it has to be listed directly
   // from R2 instead of going through the pending content query.
   const [staged, setStaged] = useState<StagedFile[]>([]);
-  const [stagedLoading, setStagedLoading] = useState(true);
+  const [stagedLoading, setStagedLoading] = useState(false);
 
   // Selection state for bulk actions.
   const [selectedPending, setSelectedPending] = useState<Set<string>>(new Set());
@@ -193,8 +198,8 @@ export function ReviewQueue() {
   const load = useCallback(() => {
     setLoading(true);
     adminApi.pendingQueue()
-      .then((r) => setItems(r.items))
-      .catch(() => toast({ title: t("admin.toast.failedLoadQueue"), variant: "destructive" }))
+      .then((r) => { setItems(r.items); setFailed(false); })
+      .catch(() => { toast({ title: t("admin.toast.failedLoadQueue"), variant: "destructive" }); setFailed(true); })
       .finally(() => setLoading(false));
   }, [toast, t]);
 
@@ -212,8 +217,14 @@ export function ReviewQueue() {
       .finally(() => setStagedLoading(false));
   }, [toast, t]);
 
-  useEffect(() => { load(); }, [load]);
-  useEffect(() => { loadStaged(); }, [loadStaged]);
+  useEffect(() => {
+    if (!primed) return;
+    load();
+  }, [load, primed]);
+  useEffect(() => {
+    if (!primed) return;
+    loadStaged();
+  }, [loadStaged, primed]);
 
   // Group staged keys by their parent folder (category-relative), so each
   // folder can be reviewed + published/discarded as one unit.
@@ -502,6 +513,20 @@ export function ReviewQueue() {
     haptic("selection");
     if (typeof window !== "undefined" && window.innerWidth >= 1024) setPreview(target);
     else setMobilePreview(target);
+  }
+
+  // Deferred gate — after every hook so hook order never changes between
+  // the prompt and the queue renders.
+  if (!primed || failed) {
+    return (
+      <OptInBlock
+        icon={ClipboardList}
+        title={t("admin.review.title")}
+        busy={loading || stagedLoading}
+        failed={primed}
+        onAction={() => (primed ? load() : setPrimed(true))}
+      />
+    );
   }
 
   // Stale-while-revalidate: the full spinner shows until BOTH first

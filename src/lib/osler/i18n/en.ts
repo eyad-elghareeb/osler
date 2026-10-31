@@ -2227,6 +2227,11 @@ export const en = {
     "admin.stats.pending": "Pending Review",
     "admin.stats.loadFailed": "Dashboard data unavailable",
     "admin.stats.loadFailedDesc": "We could not load the latest admin statistics. Try again shortly.",
+    "admin.stats.title": "Usage snapshot",
+    "admin.onDemand.load": "Load data",
+    "admin.onDemand.retry": "Try again",
+    "admin.onDemand.hint": "Data on this page is fetched only when you ask, so an idle visit costs the database nothing. Click to load it now.",
+    "admin.onDemand.failed": "The load failed — nothing is cached. Click to try again.",
 
     "admin.inventory.title": "Content inventory",
     "admin.inventory.subtitle": "Live question and item counts derived from the content manifests.",

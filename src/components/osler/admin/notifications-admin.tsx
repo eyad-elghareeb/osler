@@ -17,6 +17,7 @@ import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
 import { randomId } from "@/lib/osler/random";
 import { adminApi, AdminApiError, errText, type AdminUser } from "@/components/osler/admin/admin-api";
+import { OptInBlock } from "@/components/osler/admin/opt-in-data";
 import {
   ANNOUNCEMENTS_R2_KEY,
   NOTIF_SETTINGS_R2_KEY,
@@ -63,6 +64,10 @@ export function NotificationsAdmin() {
   const [deletingId, setDeletingId] = React.useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = React.useState<Announcement | null>(null);
   const [loadError, setLoadError] = React.useState(false);
+  // Deferred: the announcements + notifications-settings reads wait for a
+  // click, like every admin surface.
+  const [primed, setPrimed] = React.useState(false);
+  const [failed, setFailed] = React.useState(false);
   // Optional single-user target (username). Blank = broadcast to everyone.
   // The match must resolve to a real user before publishing so a typo can't
   // send the announcement into the void.
@@ -78,10 +83,11 @@ export function NotificationsAdmin() {
     setItems(null);
     setLoadError(false);
     readAnnouncements()
-      .then((list) => setItems([...list].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))))
+      .then((list) => { setItems([...list].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))); setFailed(false); })
       .catch(() => {
         setItems([]);
         setLoadError(true);
+        setFailed(true);
       });
     adminApi
       .getR2Content(NOTIF_SETTINGS_R2_KEY)
@@ -97,8 +103,9 @@ export function NotificationsAdmin() {
   }, []);
 
   React.useEffect(() => {
+    if (!primed) return;
     load();
-  }, [load]);
+  }, [load, primed]);
 
   // Debounced username resolution for the target field (exact match,
   // case-insensitive). A lookup failure leaves the field unvalidated
@@ -213,6 +220,20 @@ export function NotificationsAdmin() {
       setSavingAlerts(false);
     }
   };
+
+  // Deferred gate — after every hook so hook order never changes between
+  // the prompt and the panel renders.
+  if (!primed || failed) {
+    return (
+      <OptInBlock
+        icon={Megaphone}
+        title={t("admin.nav.notifications")}
+        busy={items === null}
+        failed={primed}
+        onAction={() => (primed ? load() : setPrimed(true))}
+      />
+    );
+  }
 
   return (
     <div className="space-y-6">

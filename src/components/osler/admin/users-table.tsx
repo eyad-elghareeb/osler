@@ -26,6 +26,7 @@ import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { adminApi, errText, type AdminUser, type AdminGuest, type AdminUsersFilter } from "@/components/osler/admin/admin-api";
 import { Label } from "@/components/ui/label";
 import { EmptyState, SectionHeading } from "@/components/osler/ui-primitives";
+import { OptInBlock } from "@/components/osler/admin/opt-in-data";
 import { useAdminSettings } from "@/components/osler/admin/admin-settings-context";
 import { useToast } from "@/hooks/use-toast";
 
@@ -151,7 +152,12 @@ export function UsersTable() {
   // Mobile-only: the filter block collapses behind a toggle (see the filter
   // row). Desktop ignores this entirely via the `md:flex` classes.
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
+  // Deferred: no users/guest query fires until OptInBlock is clicked.
+  const [primed, setPrimed] = useState(false);
+  // A failed first load shows a retry prompt instead of an empty state that
+  // would falsely imply nobody is registered.
+  const [failed, setFailed] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<AdminUser | null>(null);
   const [roleTarget, setRoleTarget] = useState<{ user: AdminUser; role: Role } | null>(null);
   const [resetTarget, setResetTarget] = useState<AdminUser | null>(null);
@@ -195,12 +201,19 @@ export function UsersTable() {
   const load = useCallback(() => {
     setLoading(true);
     adminApi.users(page, debouncedQ, filters, pageSize)
-      .then((r) => { setUsers(r.users); setTotal(r.total); setGuests(r.guests ?? []); setGuestTotal(r.guestTotal ?? 0); })
+      .then((r) => { setUsers(r.users); setTotal(r.total); setGuests(r.guests ?? []); setGuestTotal(r.guestTotal ?? 0); setFailed(false); })
       .catch(() => toast({ title: t("admin.toast.failedLoadUsers"), variant: "destructive" }))
       .finally(() => setLoading(false));
   }, [page, debouncedQ, filters, pageSize]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (!primed) return;
+    load();
+  }, [load, primed]);
+
+  if (!primed || failed) {
+    return <OptInBlock icon={UserRound} title={t("admin.users.title")} busy={loading} failed={primed} onAction={() => (primed ? load() : setPrimed(true))} />;
+  }
 
   async function changeRole(user: AdminUser, role: Role) {
     haptic("selection");

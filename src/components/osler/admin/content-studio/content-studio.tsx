@@ -28,11 +28,12 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { AlertCircle, RefreshCw, Loader2, FolderInput, Copy, UploadCloud, Trash2, X, Archive } from "lucide-react";
+import { AlertCircle, RefreshCw, Loader2, FolderInput, Copy, UploadCloud, Trash2, X, Archive, FolderTree } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { useShortcutBindings } from "@/hooks/use-shortcuts";
 import { matchSingleChordBinding } from "@/components/osler/qbank/shared";
+import { OptInBlock } from "@/components/osler/admin/opt-in-data";
 import {
   ResizableHandle,
   ResizablePanel,
@@ -203,7 +204,10 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
   const [unifiedStagedByCat, setUnifiedStagedByCat] = React.useState<Record<string, R2Item[]>>({});
   const [manifestTree, setManifestTree] = React.useState<ContentTreeNode[]>([]);
   const [hydrated, setHydrated] = React.useState(false);
-  const [unifiedLoading, setUnifiedLoading] = React.useState(true);
+  const [unifiedLoading, setUnifiedLoading] = React.useState(false);
+  // Deferred: the studio's manifest pass + full R2 listing wait for an
+  // explicit click (the workspace is unusable without the tree anyway).
+  const [studioPrimed, setStudioPrimed] = React.useState(false);
   const [statusFilter, setStatusFilter] = React.useState<StatusFilter>("all");
   const [r2Missing, setR2Missing] = React.useState(false);
   /** Irreversible bulk operations confirm first. `backfill` and `gcOrphans`
@@ -434,6 +438,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
   }, [canBulkStorage, toast, t]);
 
   React.useEffect(() => {
+    if (!studioPrimed) return;
     let cancelled = false;
 
     async function loadManifestFirst() {
@@ -461,7 +466,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
 
     void loadManifestFirst();
     return () => { cancelled = true; };
-  }, [loadUnified, t]);
+  }, [loadUnified, t, studioPrimed]);
 
   // ── Build the unified tree ────────────────────────────────────────────
   const unifiedTree = React.useMemo(() => {
@@ -959,6 +964,22 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
       setBulkBusy(false);
     }
   }, [selectedNodes, actions, bulkBusy]);
+
+  // ── Render: deferred gate ──────────────────────────────────────────────
+  // After every hook so hook order never changes between the prompt and
+  // the studio renders. The studio paints its chrome only with a tree
+  // behind it, so the prompt replaces the whole workspace; the deep-link
+  // shortcut bar stays out of reach until the admin asks for data.
+  if (!studioPrimed) {
+    return (
+      <OptInBlock
+        icon={FolderTree}
+        title={t("admin.studio.title")}
+        busy={unifiedLoading}
+        onAction={() => { setStudioPrimed(true); setUnifiedLoading(true); }}
+      />
+    );
+  }
 
   // ── Render: R2 not configured ─────────────────────────────────────────
   if (r2Missing && unifiedTree.length === 0) {

@@ -11,10 +11,11 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
-import { AnimatedDisclosure, EmptyState, SectionHeading, StatTile } from "@/components/osler/ui-primitives";
+import { AnimatedDisclosure, SectionHeading, StatTile } from "@/components/osler/ui-primitives";
 import { Skeleton } from "@/components/ui/skeleton";
 import { flattenTree, loadCategoryTree } from "@/lib/osler/content";
 import type { ContentTreeNode } from "@/lib/osler/types";
+import { OptInBlock } from "@/components/osler/admin/opt-in-data";
 
 /** Leaf types whose `questionCount` counts MCQs (mixed packs hold MCQs plus written prompts). */
 const MCQ_TYPES = new Set(["quiz", "bank", "mixed"]);
@@ -113,9 +114,15 @@ export function ContentInventory() {
   const { t } = useI18n();
   const [inventory, setInventory] = useState<Inventory | null>(null);
   const [failed, setFailed] = useState(false);
+  // Deferred like every dashboard section: the manifests (three network
+  // reads even when served from cache) wait for an explicit click.
+  const [primed, setPrimed] = useState(false);
+  const [reloadSeq, setReloadSeq] = useState(0);
 
   useEffect(() => {
+    if (!primed) return;
     let cancelled = false;
+    setFailed(false);
     Promise.allSettled([
       loadCategoryTree("quiz"),
       loadCategoryTree("library"),
@@ -157,16 +164,30 @@ export function ContentInventory() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [primed, reloadSeq]);
+
+  if (!primed) {
+    return (
+      <section aria-label={t("admin.inventory.title")}>
+        <SectionHeading icon={BarChart3}>{t("admin.inventory.title")}</SectionHeading>
+        <OptInBlock
+          icon={Database}
+          title={t("admin.inventory.title")}
+          onAction={() => setPrimed(true)}
+        />
+      </section>
+    );
+  }
 
   if (failed) {
     return (
       <section aria-label={t("admin.inventory.title")}>
         <SectionHeading icon={BarChart3}>{t("admin.inventory.title")}</SectionHeading>
-        <EmptyState
+        <OptInBlock
           icon={Database}
-          title={t("admin.inventory.empty")}
-          description={t("admin.inventory.emptyDesc")}
+          title={t("admin.inventory.title")}
+          failed
+          onAction={() => setReloadSeq((n) => n + 1)}
         />
       </section>
     );

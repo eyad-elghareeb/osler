@@ -2223,6 +2223,11 @@ export const ar = {
     "admin.stats.pending": "في انتظار المراجعة",
     "admin.stats.loadFailed": "بيانات لوحة التحكم غير متاحة",
     "admin.stats.loadFailedDesc": "تعذر تحميل أحدث إحصاءات الإدارة. حاول مرة أخرى بعد قليل.",
+    "admin.stats.title": "موجز الاستخدام",
+    "admin.onDemand.load": "تحميل البيانات",
+    "admin.onDemand.retry": "إعادة المحاولة",
+    "admin.onDemand.hint": "تُجلب بيانات هذه الصفحة عند الطلب فقط، حتى لا تكلف الزيارة الخاملة قاعدة البيانات شيئًا. انقر للتحميل الآن.",
+    "admin.onDemand.failed": "فشل التحميل — لا توجد بيانات مخزنة. انقر لإعادة المحاولة.",
 
     "admin.inventory.title": "جرد المحتوى",
     "admin.inventory.subtitle": "أعداد الأسئلة والعناصر المباشرة المستمدة من بيانات المحتوى.",

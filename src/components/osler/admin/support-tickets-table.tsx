@@ -18,6 +18,7 @@ import {
   Pencil,
   Save,
   Settings2,
+  Ticket,
   Trash2,
 } from "lucide-react";
 import {
@@ -46,6 +47,7 @@ import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
 import { adminApi, AdminApiError, errText, type AdminSupportTicket, type TicketStatusFilter } from "@/components/osler/admin/admin-api";
 import { useAdminSettings } from "@/components/osler/admin/admin-settings-context";
+import { OptInBlock } from "@/components/osler/admin/opt-in-data";
 import { TICKET_CATEGORY_I18N, TICKET_STATUS_I18N } from "@/lib/osler/support";
 import { loadNodeByUid } from "@/lib/osler/content";
 import { sourceCardId } from "@/lib/osler/flashcard-card";
@@ -745,7 +747,12 @@ export function SupportTicketsTable() {
   const [openCount, setOpenCount] = useState(0);
   const [page, setPage] = useState(1);
   const [filter, setFilter] = useState<TicketStatusFilter>("active");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
+  // Deferred like every admin list: the queue waits for OptInBlock. A
+  // deep-linked `?ticket=` still resolves on its own (a targeted fetch the
+  // admin explicitly asked for via URL) before the list is ever loaded.
+  const [primed, setPrimed] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [activeTicketId, setActiveTicketId] = useState<string | null>(null);
   /** Ticket opened via `?ticket=<id>` that is not on the current list page
    *  (another filter/page) — fetched directly so the editor's back button
@@ -766,12 +773,19 @@ export function SupportTicketsTable() {
         setTickets(r.items ?? []);
         setTotal(r.total);
         setOpenCount(r.openCount);
+        setFailed(false);
       })
-      .catch(() => toast({ title: t("admin.tickets.loadFailed"), variant: "destructive" }))
+      .catch((err) => {
+        toast({ title: t("admin.tickets.loadFailed"), description: errText(err), variant: "destructive" });
+        setFailed(true);
+      })
       .finally(() => setLoading(false));
   }, [page, filter, pageSize]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (!primed) return;
+    load();
+  }, [load, primed]);
 
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
   const activeTicket =
@@ -833,6 +847,21 @@ export function SupportTicketsTable() {
     setDeepTicket(null);
     writeTicketParam(null);
   };
+
+  // Deferred gate — after every hook, so a later load keeps hook order.
+  // An open deep-linked ticket bypasses the prompt: the dialog owns its
+  // data and the admin explicitly navigated to it.
+  if ((!primed || failed) && !activeTicket) {
+    return (
+      <OptInBlock
+        icon={Ticket}
+        title={t("admin.nav.tickets")}
+        busy={loading}
+        failed={primed}
+        onAction={() => (primed ? load() : setPrimed(true))}
+      />
+    );
+  }
 
   return (
     <div className="space-y-4">

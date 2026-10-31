@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
 import { emailApi, type EmailOverview } from "@/components/osler/admin/admin-api";
+import { OptInBlock } from "@/components/osler/admin/opt-in-data";
 
 function fmtTime(ts: number | null | undefined): string {
   if (!ts) return "—";
@@ -20,7 +21,10 @@ function fmtTime(ts: number | null | undefined): string {
 export function EmailAdmin() {
   const { t } = useI18n();
   const [data, setData] = useState<EmailOverview | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
+  // Deferred: the overview (relay health probe included) waits for a click.
+  const [primed, setPrimed] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
@@ -36,8 +40,10 @@ export function EmailAdmin() {
     setError(null);
     try {
       setData(await emailApi.overview());
+      setFailed(false);
     } catch (e) {
       setError(String(e).replace(/^AdminApiError:\s*/, ""));
+      setFailed(true);
     } finally {
       setLoading(false);
     }
@@ -47,8 +53,9 @@ export function EmailAdmin() {
   useEffect(() => { setLogPageIdx(0); }, [data]);
 
   useEffect(() => {
+    if (!primed) return;
     void load();
-  }, [load]);
+  }, [load, primed]);
 
   const sendTest = useCallback(async () => {
     const to = testTo.trim();
@@ -71,6 +78,20 @@ export function EmailAdmin() {
       setTesting(false);
     }
   }, [load, t, testTo]);
+
+  // Deferred gate — after every hook so hook order never changes between
+  // the prompt and the panel renders.
+  if (!primed || failed) {
+    return (
+      <OptInBlock
+        icon={Mail}
+        title={t("admin.nav.email")}
+        busy={loading}
+        failed={primed}
+        onAction={() => (primed ? void load() : setPrimed(true))}
+      />
+    );
+  }
 
   if (loading && !data) {
     return <LoadingState label={t("common.loading")} />;

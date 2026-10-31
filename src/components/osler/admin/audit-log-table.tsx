@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Download, Loader2, ScrollText, Search, X } from "lucide-react";
+import { ClipboardList, Download, Loader2, ScrollText, Search, X } from "lucide-react";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
@@ -14,6 +14,7 @@ import { adminApi, errText, type AdminAuditEntry } from "@/components/osler/admi
 import { AdminTable } from "@/components/osler/admin/admin-table";
 import { useAdminSettings } from "@/components/osler/admin/admin-settings-context";
 import { useToast } from "@/hooks/use-toast";
+import { OptInBlock } from "@/components/osler/admin/opt-in-data";
 import { downloadBlob } from "@/lib/osler/download";
 
 const ACTION_COLORS: Record<string, string> = {
@@ -66,7 +67,11 @@ export function AuditLogTable() {
   const [appliedQuery, setAppliedQuery] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
+  // Deferred: the audit log (the heaviest admin read — an indexed range scan
+  // per page) waits for an explicit click.
+  const [primed, setPrimed] = useState(false);
+  const [failed, setFailed] = useState(false);
   const [exporting, setExporting] = useState(false);
   // Page size is an admin preference; the Worker clamps it server-side too.
   // Changing it on a later page would strand the view, so jump back to 1.
@@ -89,12 +94,15 @@ export function AuditLogTable() {
       if (Number.isFinite(ms)) filters.to = ms;
     }
     adminApi.auditLog(page, action === "all" ? undefined : action, pageSize, filters)
-      .then((r) => { setEntries(r.items); setTotal(r.total); })
+      .then((r) => { setEntries(r.items); setTotal(r.total); setFailed(false); })
       .catch(() => toast({ title: t("admin.toast.failedLoadAuditLog"), variant: "destructive" }))
       .finally(() => setLoading(false));
   }, [page, action, appliedQuery, from, to, pageSize]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    if (!primed) return;
+    load();
+  }, [load, primed]);
 
   const resetPage = useCallback(() => setPage(1), []);
 
@@ -159,6 +167,20 @@ export function AuditLogTable() {
     setTo("");
     resetPage();
   };
+
+  // Deferred gate — after every hook so hook order never changes between
+  // the prompt and the table renders.
+  if (!primed || failed) {
+    return (
+      <OptInBlock
+        icon={ClipboardList}
+        title={t("admin.nav.audit")}
+        busy={loading}
+        failed={primed}
+        onAction={() => (primed ? load() : setPrimed(true))}
+      />
+    );
+  }
 
   return (
     <div className="space-y-4">

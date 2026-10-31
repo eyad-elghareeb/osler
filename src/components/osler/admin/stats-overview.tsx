@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { haptic } from "@/lib/osler/native";
 import { adminApi, type AdminStats } from "@/components/osler/admin/admin-api";
+import { OptInBlock } from "@/components/osler/admin/opt-in-data";
 
 /**
  * StatsOverview — admin dashboard KPI row.
@@ -18,7 +19,9 @@ import { adminApi, type AdminStats } from "@/components/osler/admin/admin-api";
  * + icon) so the transition to populated content is seamless. When the
  * stats land, each tile shows its value plus a `MetricBar` that relates
  * the stat to the max across the row — giving an instant visual sense
- * of relative scale without a separate chart.
+ * of relative scale without a separate chart. Nothing loads on page
+ * open: the row waits for an explicit click (OptInBlock) so an idle
+ * dashboard visit costs the database nothing.
  */
 export function StatsOverview() {
   const { t } = useI18n();
@@ -26,6 +29,7 @@ export function StatsOverview() {
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [error, setError] = useState(false);
   const [reloadSeq, setReloadSeq] = useState(0);
+  const [primed, setPrimed] = useState(false);
 
   function go(href: string) {
     haptic("selection");
@@ -33,12 +37,23 @@ export function StatsOverview() {
   }
 
   useEffect(() => {
+    if (!primed) return;
     setError(false);
     setStats(null);
     adminApi.stats()
       .then(setStats)
       .catch(() => setError(true));
-  }, [reloadSeq]);
+  }, [reloadSeq, primed]);
+
+  if (!primed) {
+    return (
+      <OptInBlock
+        icon={Activity}
+        title={t("admin.stats.title")}
+        onAction={() => setPrimed(true)}
+      />
+    );
+  }
 
   if (error) {
     return (
