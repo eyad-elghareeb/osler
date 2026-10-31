@@ -8,6 +8,8 @@
  *   - `./languages.ts`  → metadata (LANGUAGES, UiLang, UI_LANGS, storage keys, dir helpers)
  *   - `./en.ts`         → English dictionary
  *   - `./ar.ts`         → Arabic dictionary
+ *   - `./en-admin.ts` / `./ar-admin.ts` → the admin.* namespace, merged into
+ *     the active table only on admin surfaces via `ensureAdminStrings`
  *
  * To add a new language (e.g. `es`):
  *   1. Create `./es.ts` exporting `export const es = { ... } as const;`
@@ -78,13 +80,30 @@ export const STRINGS = {
   // es,  // ← uncomment after creating ./es.ts
 };
 export type StringTable = Record<string, string | string[]>;
-export type StringKey = keyof typeof en;
+
+// The admin.* namespace is typed from its own file but NEVER statically
+// imported — a type-only `typeof import(...)` costs nothing at runtime.
+type AdminDict = (typeof import("./en-admin"))["enAdmin"];
+export type StringKey = keyof typeof en | keyof AdminDict;
 
 /* ─────────── On-demand dictionary loading (see ensureUiLang) ─────────── */
 
 const STRING_TABLES = STRINGS as unknown as
   & { en: StringTable }
   & Record<Exclude<UiLang, "en">, StringTable | undefined>;
+
+/** Subscribers notified whenever a lazy table lands (language or admin). */
+const TABLE_LISTENERS = new Set<() => void>();
+
+/** Subscribe to dictionary loads; returns an unsubscribe function. */
+export function onStringsLoaded(listener: () => void): () => void {
+  TABLE_LISTENERS.add(listener);
+  return () => TABLE_LISTENERS.delete(listener);
+}
+
+function notifyStringsLoaded(): void {
+  for (const fn of TABLE_LISTENERS) fn();
+}
 
 /** Single-flight loaders keyed by language code. */
 const PENDING_DICTIONARIES = new Map<Exclude<UiLang, "en">, Promise<void>>();
@@ -108,8 +127,51 @@ export function ensureUiLang(lang: UiLang): Promise<void> {
   if (!pending) {
     pending = import("./ar").then((mod) => {
       STRING_TABLES[code] = mod.ar as unknown as StringTable;
+      notifyStringsLoaded();
     });
     PENDING_DICTIONARIES.set(code, pending);
+  }
+  return pending;
+}
+
+/* ────────── On-demand ADMIN namespace (see ensureAdminStrings) ────────── */
+
+/**
+ * The `admin.*` strings live in per-language companion tables split from the
+ * main dictionaries — 1,747 keys that only admin surfaces ever read. Loading
+ * them here, on admin mount, keeps them (roughly 40% of the base dictionary's
+ * bytes and parse time) out of every student session's boot graph.
+ *
+ * The merge is one-way: admin keys are appended onto the active language's
+ * table (and onto `en` for English sessions), so `translate` reads them with
+ * zero extra lookups. Re-calling on a language change before the admin mount
+ * effect re-runs is handled by single-flight per language.
+ */
+const PENDING_ADMIN = new Map<"en" | Exclude<UiLang, "en">, Promise<void>>();
+
+export function adminStringsReady(lang: UiLang): boolean {
+  return STRING_TABLES[lang]?.["admin.shell.brand"] !== undefined;
+}
+
+export function ensureAdminStrings(lang: UiLang): Promise<void> {
+  if (adminStringsReady(lang)) return Promise.resolve();
+  let pending = PENDING_ADMIN.get(lang);
+  if (!pending) {
+    // Chain through ensureUiLang first: for non-English languages the base
+    // dictionary may still be in flight when an admin surface mounts, and the
+    // admin merge must land ON it (en is always present).
+    pending = ensureUiLang(lang)
+      .catch(() => {})
+      .then(() => Promise.all([import("./en-admin"), lang === "ar" ? import("./ar-admin") : null]))
+      .then(([enAdmin, arAdmin]) => {
+        const table = lang === "en" ? STRING_TABLES.en : STRING_TABLES[lang];
+        if (table) {
+          Object.assign(table, enAdmin.enAdmin as unknown as StringTable);
+          if (arAdmin) Object.assign(table, arAdmin.arAdmin as unknown as StringTable);
+        }
+        notifyStringsLoaded();
+      });
+    PENDING_ADMIN.set(lang, pending);
   }
   return pending;
 }

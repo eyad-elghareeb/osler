@@ -15,6 +15,7 @@ import {
   translate,
   translateList,
   ensureUiLang,
+  onStringsLoaded,
   isRtl,
   dirFor,
 } from "@/lib/osler/i18n";
@@ -72,11 +73,14 @@ export function OslerI18nProvider({ children }: { children: React.ReactNode }) {
   // Whether the osler.config has been loaded — used to force a re-render of
   // any consumer that reads site name / tagline via t("app.name") etc.
   const [, setConfigVersion] = React.useState(0);
-  // Bumped when the dictionary for the active language finishes loading, so
-  // every consumer re-renders and swaps from the English fallback strings to
-  // the real translations. The language itself is already correct before this
-  // (layout/dir flip synchronously below), only the strings lag the chunk.
+  // Bumped when ANY lazy dictionary lands (a UI language, or the admin.*
+  // namespace once an admin surface mounts), so consumers re-render and swap
+  // from English fallback strings to the real translations.
   const [, setStringsVersion] = React.useState(0);
+
+  // One subscription covers every future table load; onStringsLoaded returns
+  // an unsubscribe.
+  React.useEffect(() => onStringsLoaded(() => setStringsVersion((v) => v + 1)), []);
 
   // Load osler.config.json on mount so the brand mark / tagline reflect the
   // user's customisation. We bump a version counter to force consumers to

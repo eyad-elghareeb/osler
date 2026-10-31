@@ -13,8 +13,8 @@
  * Usage: node scripts/audit-i18n-parity.mjs [--verbose]   (exit 1 on failure)
  */
 
-import { readFileSync, readdirSync } from "node:fs";
-import { join, resolve, dirname, relative, sep } from "node:path";
+import { readFileSync, readdirSync, existsSync } from "node:fs";
+import { join, resolve, dirname, relative, sep, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -61,6 +61,24 @@ const en = parse(readFileSync(join(ROOT, "src/lib/osler/i18n/en.ts"), "utf8"), "
 const ar = parse(readFileSync(join(ROOT, "src/lib/osler/i18n/ar.ts"), "utf8"), "ar");
 
 const failures = [];
+
+// The admin.* namespace lives in companion dictionaries loaded on demand by
+// admin surfaces. They must satisfy the same en/ar parity guarantees, so the
+// audit parses and MERGES them into the language sets before every check.
+const adminFiles = [
+  join(ROOT, "src/lib/osler/i18n/en-admin.ts"),
+  join(ROOT, "src/lib/osler/i18n/ar-admin.ts"),
+].filter(existsSync);
+const adminExports = { "en-admin": "enAdmin", "ar-admin": "arAdmin" };
+for (const f of adminFiles) {
+  const base = basename(f).replace(".ts", "");
+  const table = parse(readFileSync(f, "utf8"), adminExports[base]);
+  const langSet = base.startsWith("en") ? en : ar;
+  for (const [k, v] of table) {
+    if (langSet.has(k)) failures.push(`duplicate key ${k} in ${basename(f)} and the main dictionary`);
+    else langSet.set(k, v);
+  }
+}
 
 /**
  * Every `t("…")` key used in source must exist. Parity alone cannot catch this:

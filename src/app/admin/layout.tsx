@@ -8,6 +8,7 @@ import { LoadingState } from "@/components/osler/ui-primitives";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { Button } from "@/components/ui/button";
 import { cloudEnabled } from "@/lib/osler/cloud";
+import { ensureAdminStrings } from "@/lib/osler/i18n";
 
 /**
  * Admin layout — static-export compatible.
@@ -35,7 +36,13 @@ import { cloudEnabled } from "@/lib/osler/cloud";
  */
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  // Admin surfaces are the only readers of the admin.* string namespace, so
+  // they own its dictionary load — chunked per language, merged into the
+  // active table in place (see ensureAdminStrings).
+  React.useEffect(() => {
+    void ensureAdminStrings(lang);
+  }, [lang]);
   // `null` = still resolving, `false` = no Worker, `"error"` = the check
   // itself failed. A boolean alone left the last case spinning forever.
   const [cloudOn, setCloudOn] = React.useState<boolean | "error" | null>(null);
