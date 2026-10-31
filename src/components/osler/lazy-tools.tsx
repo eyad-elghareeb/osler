@@ -161,18 +161,37 @@ export const MarkdownPreview = withChunkBoundary(dynamic(
  * so without warming the first offline play/open finds no chunk and the
  * player/reader never boots. Both are student offline-critical, unlike the
  * admin-only editors above.
+ *
+ * Sequencing: the small modal surfaces all resolve together (they own early
+ * taps), but the heavyweight modules — notes-panel statically bundles the
+ * Milkdown editor (941 KB) and epubjs is 511 KB — fire one at a time behind
+ * idle callbacks. Fired together they turned the idle warm into a ~900 ms
+ * main-thread burst just after boot: three 300 ms chunk evaluations
+ * back-to-back stalled the first taps on the hub that had just handed over
+ * interactivity. Sequential (lists in eval cost order) keeps each task under
+ * the single worst chunk's own size.
  */
 export function warmLazySurfaces(): void {
   void Promise.allSettled([
     import("@/components/osler/calculator"),
     import("@/components/osler/lab-values"),
-    import("@/components/osler/notes-panel"),
     import("@/components/osler/quiz-settings-panel"),
     import("@/components/osler/session-start-dialog"),
     import("@/components/osler/article-modal"),
     import("@/components/osler/pdf-export-dialog"),
     import("@/components/osler/ai-assistant"),
     import("plyr"),
-    import("epubjs"),
   ]);
+  const heavy: Array<() => Promise<unknown>> = [
+    () => import("epubjs"),
+    () => import("@/components/osler/notes-panel"),
+  ];
+  const next = (i: number) => {
+    if (i >= heavy.length) return;
+    const w = window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void };
+    const run = () => void heavy[i]().catch(() => undefined).then(() => next(i + 1));
+    if (typeof w.requestIdleCallback === "function") w.requestIdleCallback(run, { timeout: 6000 });
+    else window.setTimeout(run, 800);
+  };
+  next(0);
 }
