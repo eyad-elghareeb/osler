@@ -25,7 +25,7 @@ import { useI18n } from "./i18n-provider";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
 import type { PdfPageConfig, PdfLang } from "@/lib/osler/pdf";
-import { loadUiLang, type StringKey } from "@/lib/osler/i18n";
+import { ensureUiLang, loadUiLang, type StringKey } from "@/lib/osler/i18n";
 
 export interface PdfExportOptions {
   title: string;
@@ -158,6 +158,14 @@ export function PdfExportDialog({
     if (exporting) return;
     setExporting(true);
     try {
+      const pdfLangInput =
+        langMode === "en" ? "en"
+        : langMode === "ar" ? "ar"
+        : langMode === "site" ? loadUiLang()
+        : ((contentLang?.startsWith("ar") ? "ar" : contentLang?.startsWith("en") ? "en" : loadUiLang()) as PdfLang);
+      // The PDF engines translate with an explicit language, not the UI
+      // language — make sure that dictionary is in memory first.
+      await ensureUiLang(pdfLangInput);
       await onExport({
         title,
         subtitle: subtitle || undefined,

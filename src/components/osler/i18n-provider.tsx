@@ -14,6 +14,7 @@ import {
   saveContentLangFilter,
   translate,
   translateList,
+  ensureUiLang,
   isRtl,
   dirFor,
 } from "@/lib/osler/i18n";
@@ -54,7 +55,14 @@ export function OslerI18nProvider({ children }: { children: React.ReactNode }) {
   React.useLayoutEffect(() => {
     try {
       const storedLang = loadUiLang();
-      if (storedLang !== DEFAULT_UI_LANG) setLangState(storedLang);
+      if (storedLang !== DEFAULT_UI_LANG) {
+        setLangState(storedLang);
+        // Dictionaries load on demand: flip to the stored language now (layout
+        // mirrors before paint, same as before) and re-render once its strings
+        // arrive. First visit after a fresh bundle pays one chunk fetch; the
+        // service worker serves it from cache afterwards.
+        void ensureUiLang(storedLang).then(() => setStringsVersion((v) => v + 1), () => {});
+      }
       const storedFilter = loadContentLangFilter();
       if (storedFilter !== DEFAULT_CONTENT_LANG_FILTER) setContentFilterState(storedFilter);
     } catch {
@@ -64,6 +72,11 @@ export function OslerI18nProvider({ children }: { children: React.ReactNode }) {
   // Whether the osler.config has been loaded — used to force a re-render of
   // any consumer that reads site name / tagline via t("app.name") etc.
   const [, setConfigVersion] = React.useState(0);
+  // Bumped when the dictionary for the active language finishes loading, so
+  // every consumer re-renders and swaps from the English fallback strings to
+  // the real translations. The language itself is already correct before this
+  // (layout/dir flip synchronously below), only the strings lag the chunk.
+  const [, setStringsVersion] = React.useState(0);
 
   // Load osler.config.json on mount so the brand mark / tagline reflect the
   // user's customisation. We bump a version counter to force consumers to
@@ -91,7 +104,10 @@ export function OslerI18nProvider({ children }: { children: React.ReactNode }) {
   const setLang = React.useCallback((next: UiLang) => {
     setLangState(next);
     saveUiLang(next);
-  }, []);
+    // setStringsVersion is a stable setState, eslint's exhaustive-deps wants
+    // it listed even though it's provably constant.
+    void ensureUiLang(next).then(() => setStringsVersion((v) => v + 1), () => {});
+  }, [setStringsVersion]);
 
   const setContentFilter = React.useCallback((next: ContentLangFilter) => {
     setContentFilterState(next);

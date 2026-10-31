@@ -13,7 +13,8 @@
  *   1. Create `./es.ts` exporting `export const es = { ... } as const;`
  *      (mirror the keys in `en.ts`).
  *   2. Add `es` to `LANGUAGES` in `./languages.ts`.
- *   3. Import it here and add it to the `STRINGS` map below.
+ *   3. Register it in `ensureUiLang` below — new dictionaries are loaded on
+ *      demand, never statically imported.
  *   4. Update the `LANG_INIT_SCRIPT` switch in this file if you want the
  *      pre-hydration script to honor it (one-line addition).
  *
@@ -31,8 +32,8 @@
  */
 
 import { en } from "./en";
-import { ar } from "./ar";
-// To add a language: import it here.
+// Non-default dictionaries are NOT statically imported. `ensureUiLang` loads
+// them on demand, so a session never executes a dictionary it isn't reading.
 // import { es } from "./es";
 
 import {
@@ -63,17 +64,55 @@ export {
 
 /**
  * The combined string dictionary. Each value is a flat key→string (or
- * key→string[]) map. To add a language, import its file above and add it
- * here — `UiLang` is derived from `LANGUAGES`, so TypeScript will tell you
- * if you forget.
+ * key→string[]) map. To add a language, import its file above (dynamically
+ * inside `ensureUiLang`) and add it here — `UiLang` is derived from
+ * `LANGUAGES`, so TypeScript will tell you if you forget.
+ *
+ * Only `en` is bundled eagerly: it is the fallback table every key is typed
+ * from, and the language a default session reads. Every other dictionary
+ * registers here at runtime via `ensureUiLang`, so an English session never
+ * parses or executes code for a language it isn't reading.
  */
 export const STRINGS = {
   en,
-  ar,
   // es,  // ← uncomment after creating ./es.ts
-} as const;
+};
+export type StringTable = Record<string, string | string[]>;
+export type StringKey = keyof typeof en;
 
-export type StringKey = keyof (typeof STRINGS)["en"];
+/* ─────────── On-demand dictionary loading (see ensureUiLang) ─────────── */
+
+const STRING_TABLES = STRINGS as unknown as
+  & { en: StringTable }
+  & Record<Exclude<UiLang, "en">, StringTable | undefined>;
+
+/** Single-flight loaders keyed by language code. */
+const PENDING_DICTIONARIES = new Map<Exclude<UiLang, "en">, Promise<void>>();
+
+/** Whether the dictionary for `lang` is in memory. `en` never loads. */
+export function uiLangReady(lang: UiLang): boolean {
+  return lang === "en" || STRING_TABLES[lang] !== undefined;
+}
+
+/**
+ * Load the dictionary for a UI language on demand. Idempotent, single-flight,
+ * and a no-op for `en` (already bundled). Resolves as soon as the table is
+ * registered, which `translate`/`translateList` read directly — callers
+ * re-render and pick up the translations at their next render.
+ */
+export function ensureUiLang(lang: UiLang): Promise<void> {
+  if (uiLangReady(lang)) return Promise.resolve();
+  if (lang !== "ar") return Promise.reject(new Error(`no dictionary loader for "${lang}"`));
+  const code = lang as Exclude<UiLang, "en">;
+  let pending = PENDING_DICTIONARIES.get(code);
+  if (!pending) {
+    pending = import("./ar").then((mod) => {
+      STRING_TABLES[code] = mod.ar as unknown as StringTable;
+    });
+    PENDING_DICTIONARIES.set(code, pending);
+  }
+  return pending;
+}
 
 /* ─────────────────────────── Translate ───────────────────────────────── */
 
@@ -83,9 +122,8 @@ export function translate(
   key: StringKey,
   params?: Record<string, string | number>,
 ): string {
-  const table = STRINGS[lang] as unknown as Record<string, string | string[]>;
-  const fallback = STRINGS.en as unknown as Record<string, string | string[]>;
-  let value = (table[key] ?? fallback[key] ?? key) as string;
+  const table = STRING_TABLES[lang] ?? STRING_TABLES.en;
+  let value = (table[key] ?? STRING_TABLES.en[key] ?? key) as string;
   if (params) {
     for (const [k, v] of Object.entries(params)) {
       value = value.replace(new RegExp(`\\{${k}\\}`, "g"), String(v));
@@ -96,9 +134,8 @@ export function translate(
 
 /** Get a list value (used for the keyboard-shortcut tips list). */
 export function translateList(lang: UiLang, key: StringKey): string[] {
-  const table = STRINGS[lang] as unknown as Record<string, string | string[]>;
-  const fallback = STRINGS.en as unknown as Record<string, string | string[]>;
-  const value = table[key] ?? fallback[key];
+  const table = STRING_TABLES[lang] ?? STRING_TABLES.en;
+  const value = table[key] ?? STRING_TABLES.en[key];
   return Array.isArray(value) ? value : [];
 }
 

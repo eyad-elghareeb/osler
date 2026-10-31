@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { haptic } from "@/lib/osler/native";
 import { useI18n } from "@/components/osler/i18n-provider";
-import { loadUiLang } from "@/lib/osler/i18n";
+import { ensureUiLang, loadUiLang } from "@/lib/osler/i18n";
 import { generateQuizCompilationPdf, downloadPdf, type PdfExportConfig } from "@/lib/osler/pdf";
 import { type PdfExportOptions } from "@/components/osler/pdf-export-dialog";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -202,6 +202,7 @@ export function PackExportDialog({
         lang: node.lang?.startsWith("ar") ? "ar" : node.lang?.startsWith("en") ? "en" : loadUiLang(),
         chapters,
       };
+      await ensureUiLang(cfg.lang ?? "en");
       const doc = await generateQuizCompilationPdf(cfg);
       downloadPdf(doc, node.title ?? t("pdf.exportQuiz"));
       haptic("success");
