@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Users, Activity, FileText, ClipboardList, RefreshCw, type LucideIcon } from "lucide-react";
+import { Users, Activity, FileText, ClipboardList, RefreshCw, Ticket, type LucideIcon } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { EmptyState, StatTile, MetricBar } from "@/components/osler/ui-primitives";
 import { Button } from "@/components/ui/button";
@@ -72,11 +72,11 @@ export function StatsOverview() {
     );
   }
 
-  // Loading skeleton — 4 placeholder tiles mirroring the real layout.
+  // Loading skeleton — 5 placeholder tiles mirroring the real layout.
   if (!stats) {
     return (
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {[0, 1, 2, 3].map((i) => (
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-5">
+        {[0, 1, 2, 3, 4].map((i) => (
           <div key={i} className="osler-stat-tile">
             <div className="flex items-center justify-between mb-2">
               <Skeleton className="h-3 w-20" />
@@ -90,14 +90,15 @@ export function StatsOverview() {
     );
   }
 
-  // Compute the max numeric value across the four stats so each tile's
-  // MetricBar shows relative scale (0..max). All four stats are counts,
+  // Compute the max numeric value across the five stats so each tile's
+  // MetricBar shows relative scale (0..max). All five stats are counts,
   // so the comparison is meaningful.
   const values = [
     stats.userCount,
     stats.sessionCount,
     stats.contentCount,
     stats.pendingCount,
+    stats.ticketCount ?? 0,
   ];
   const max = Math.max(...values, 1);
 
@@ -122,7 +123,16 @@ export function StatsOverview() {
       href: "/admin/users",
     },
     { label: t("admin.stats.sessions"), value: stats.sessionCount, icon: Activity, color: "info", href: "/admin/users" },
-    { label: t("admin.stats.content"), value: stats.contentCount, icon: FileText, color: "success", href: "/admin/content" },
+    {
+      label: t("admin.stats.content"),
+      value: stats.contentCount,
+      icon: FileText,
+      color: "success",
+      // The object-count split the worker already returns: published vs
+      // draft, so the tile states what the number is made of.
+      footerNote: t("admin.stats.contentBreakdown", { published: String(stats.publishedCount), drafts: String(stats.draftCount) }),
+      href: "/admin/content",
+    },
     {
       label: t("admin.stats.pending"),
       value: stats.pendingCount,
@@ -130,10 +140,21 @@ export function StatsOverview() {
       color: stats.pendingCount ? "warning" : "primary",
       href: "/admin/review",
     },
+    {
+      label: t("admin.stats.tickets"),
+      value: stats.ticketCount ?? 0,
+      icon: Ticket,
+      color: (stats.ticketCount ?? 0) ? "warning" : "primary",
+      // Total non-deleted tickets, when it differs from the headline.
+      footerNote: (stats.ticketTotalCount ?? 0) > (stats.ticketCount ?? 0)
+        ? t("admin.stats.ticketTotal", { n: String(stats.ticketTotalCount ?? 0) })
+        : undefined,
+      href: "/admin/tickets",
+    },
   ];
 
   return (
-    <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-5">
       {tiles.map((tile) => (
         <StatTile
           key={tile.label}

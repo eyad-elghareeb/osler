@@ -6200,7 +6200,14 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
     // Guests (local-only sessions reporting via /v1/guest/presence). Missing
     // table (migration 0005 pending) reads as zero, never a 500.
     const guestCount = ((await env.DB.prepare("SELECT COUNT(*) as n FROM guest_presence").first<{ n: number }>().catch(() => ({ n: 0 }))) as { n: number } | null)?.n ?? 0;
-    return json({ userCount: (userCount as any)?.n ?? 0, sessionCount: (sessionCount as any)?.n ?? 0, contentCount: (contentCount as any)?.n ?? 0, pendingCount: (pendingCount as any)?.n ?? 0, publishedCount: (publishedCount as any)?.n ?? 0, draftCount: (draftCount as any)?.n ?? 0, guestCount }, 200, origin, log);
+    // Support tickets: active (open+in_progress — same wording the tickets
+    // list uses) and non-deleted total. Table is in the 0001 baseline, so
+    // these run unconditionally like the users/sessions/content counts.
+    const [ticketCount, ticketTotalCount] = await Promise.all([
+      env.DB.prepare("SELECT COUNT(*) as n FROM support_tickets WHERE deleted_at IS NULL AND status IN ('open', 'in_progress')").first<{ n: number }>(),
+      env.DB.prepare("SELECT COUNT(*) as n FROM support_tickets WHERE deleted_at IS NULL").first<{ n: number }>(),
+    ]);
+    return json({ userCount: (userCount as any)?.n ?? 0, sessionCount: (sessionCount as any)?.n ?? 0, contentCount: (contentCount as any)?.n ?? 0, pendingCount: (pendingCount as any)?.n ?? 0, publishedCount: (publishedCount as any)?.n ?? 0, draftCount: (draftCount as any)?.n ?? 0, guestCount, ticketCount: (ticketCount as any)?.n ?? 0, ticketTotalCount: (ticketTotalCount as any)?.n ?? 0 }, 200, origin, log);
   }
 
   /* ── Audit log ── */

@@ -79,6 +79,11 @@ export interface AdminStats {
   pendingCount: number;
   publishedCount: number;
   draftCount: number;
+  /** Active support tickets (open + in_progress, not deleted) — same
+   *  wording the tickets list uses. Absent (older Workers) — treat as 0. */
+  ticketCount?: number;
+  /** All non-deleted support tickets. Absent (older Workers) — treat as 0. */
+  ticketTotalCount?: number;
 }
 
 /** A local-only guest session reported via /v1/guest/presence — no account,
