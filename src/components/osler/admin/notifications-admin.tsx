@@ -17,7 +17,7 @@ import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
 import { randomId } from "@/lib/osler/random";
 import { adminApi, AdminApiError, errText, type AdminUser } from "@/components/osler/admin/admin-api";
-import { OptInBlock } from "@/components/osler/admin/opt-in-data";
+import { OptInBlock, useAutoPrime } from "@/components/osler/admin/opt-in-data";
 import {
   ANNOUNCEMENTS_R2_KEY,
   NOTIF_SETTINGS_R2_KEY,
@@ -223,6 +223,7 @@ export function NotificationsAdmin() {
 
   // Deferred gate — after every hook so hook order never changes between
   // the prompt and the panel renders.
+  useAutoPrime(() => setPrimed(true));
   if (!primed || failed) {
     return (
       <OptInBlock

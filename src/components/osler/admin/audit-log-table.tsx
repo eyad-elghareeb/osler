@@ -14,7 +14,7 @@ import { adminApi, errText, type AdminAuditEntry } from "@/components/osler/admi
 import { AdminTable } from "@/components/osler/admin/admin-table";
 import { useAdminSettings } from "@/components/osler/admin/admin-settings-context";
 import { useToast } from "@/hooks/use-toast";
-import { OptInBlock } from "@/components/osler/admin/opt-in-data";
+import { OptInBlock, useAutoPrime } from "@/components/osler/admin/opt-in-data";
 import { downloadBlob } from "@/lib/osler/download";
 
 const ACTION_COLORS: Record<string, string> = {
@@ -170,6 +170,7 @@ export function AuditLogTable() {
 
   // Deferred gate — after every hook so hook order never changes between
   // the prompt and the table renders.
+  useAutoPrime(() => setPrimed(true));
   if (!primed || failed) {
     return (
       <OptInBlock

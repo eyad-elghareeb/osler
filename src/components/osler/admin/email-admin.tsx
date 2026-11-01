@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
 import { emailApi, type EmailOverview } from "@/components/osler/admin/admin-api";
-import { OptInBlock } from "@/components/osler/admin/opt-in-data";
+import { OptInBlock, useAutoPrime } from "@/components/osler/admin/opt-in-data";
 
 function fmtTime(ts: number | null | undefined): string {
   if (!ts) return "—";
@@ -81,6 +81,7 @@ export function EmailAdmin() {
 
   // Deferred gate — after every hook so hook order never changes between
   // the prompt and the panel renders.
+  useAutoPrime(() => setPrimed(true));
   if (!primed || failed) {
     return (
       <OptInBlock

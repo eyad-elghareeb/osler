@@ -47,7 +47,7 @@ import { useToast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
 import { adminApi, AdminApiError, errText, type AdminSupportTicket, type TicketStatusFilter } from "@/components/osler/admin/admin-api";
 import { useAdminSettings } from "@/components/osler/admin/admin-settings-context";
-import { OptInBlock } from "@/components/osler/admin/opt-in-data";
+import { OptInBlock, useAutoPrime } from "@/components/osler/admin/opt-in-data";
 import { TICKET_CATEGORY_I18N, TICKET_STATUS_I18N } from "@/lib/osler/support";
 import { loadNodeByUid } from "@/lib/osler/content";
 import { sourceCardId } from "@/lib/osler/flashcard-card";
@@ -851,6 +851,7 @@ export function SupportTicketsTable() {
   // Deferred gate — after every hook, so a later load keeps hook order.
   // An open deep-linked ticket bypasses the prompt: the dialog owns its
   // data and the admin explicitly navigated to it.
+  useAutoPrime(() => setPrimed(true));
   if ((!primed || failed) && !activeTicket) {
     return (
       <OptInBlock

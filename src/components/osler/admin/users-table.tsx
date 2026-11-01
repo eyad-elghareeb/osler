@@ -26,7 +26,7 @@ import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { adminApi, errText, type AdminUser, type AdminGuest, type AdminUsersFilter } from "@/components/osler/admin/admin-api";
 import { Label } from "@/components/ui/label";
 import { EmptyState, SectionHeading } from "@/components/osler/ui-primitives";
-import { OptInBlock } from "@/components/osler/admin/opt-in-data";
+import { OptInBlock, useAutoPrime } from "@/components/osler/admin/opt-in-data";
 import { useAdminSettings } from "@/components/osler/admin/admin-settings-context";
 import { useToast } from "@/hooks/use-toast";
 
@@ -211,6 +211,7 @@ export function UsersTable() {
     load();
   }, [load, primed]);
 
+  useAutoPrime(() => setPrimed(true));
   if (!primed || failed) {
     return <OptInBlock icon={UserRound} title={t("admin.users.title")} busy={loading} failed={primed} onAction={() => (primed ? load() : setPrimed(true))} />;
   }

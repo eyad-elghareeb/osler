@@ -20,7 +20,7 @@ import type { StringKey } from "@/lib/osler/i18n";
 import { haptic } from "@/lib/osler/native";
 import { isTextInput, describeBinding } from "@/lib/osler/shortcuts";
 import { useShortcutBindings } from "@/hooks/use-shortcuts";
-import { OptInBlock } from "@/components/osler/admin/opt-in-data";
+import { OptInBlock, useAutoPrime } from "@/components/osler/admin/opt-in-data";
 import { matchSingleChordBinding } from "@/components/osler/qbank/shared";
 import { EmptyState, LoadingState, SectionHeading } from "@/components/osler/ui-primitives";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
@@ -517,6 +517,7 @@ export function ReviewQueue() {
 
   // Deferred gate — after every hook so hook order never changes between
   // the prompt and the queue renders.
+  useAutoPrime(() => setPrimed(true));
   if (!primed || failed) {
     return (
       <OptInBlock

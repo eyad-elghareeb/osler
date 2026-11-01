@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { haptic } from "@/lib/osler/native";
 import { adminApi, type AdminStats } from "@/components/osler/admin/admin-api";
-import { OptInBlock } from "@/components/osler/admin/opt-in-data";
+import { OptInBlock, useAutoPrime } from "@/components/osler/admin/opt-in-data";
 
 /**
  * StatsOverview — admin dashboard KPI row.
@@ -45,6 +45,7 @@ export function StatsOverview() {
       .catch(() => setError(true));
   }, [reloadSeq, primed]);
 
+  useAutoPrime(() => setPrimed(true));
   if (!primed) {
     return (
       <OptInBlock

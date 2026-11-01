@@ -12,6 +12,9 @@
  *  - defaultLanding: which admin page to land on after sign-in
  *  - pageSize: how many rows to show in tables (10/25/50)
  *  - autoSaveDrafts: boolean — auto-save content drafts every N seconds
+ *  - autoLoadSections: optional boolean — deferred admin data gates
+ *    (OptInBlock) auto-open and fetch on arrival when true; absent means
+ *    "not chosen yet" and false restores the per-page click-to-load bar
  *  - showAdvancedFields: boolean — show "advanced" metadata in editors
  *  - sidebarCollapsed: boolean — collapse the desktop sidebar
  *  - recentItems / pinnedItems: editor shortcuts for the studio rail
@@ -45,6 +48,10 @@ export interface AdminSettings {
   defaultLanding: AdminLanding;
   pageSize: number;
   autoSaveDrafts: boolean;
+  /** Tri-state by omission: undefined = never chosen, true = deferred
+   *  sections fetch on open, false = the admin deliberately restored the
+   *  click-to-load bar. OptInBlock's first click promotes undefined→true. */
+  autoLoadSections?: boolean;
   showAdvancedFields: boolean;
   sidebarCollapsed: boolean;
   /** Last-opened editor items (most recent first, capped). */

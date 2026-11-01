@@ -33,7 +33,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { useShortcutBindings } from "@/hooks/use-shortcuts";
 import { matchSingleChordBinding } from "@/components/osler/qbank/shared";
-import { OptInBlock } from "@/components/osler/admin/opt-in-data";
+import { OptInBlock, useAutoPrime } from "@/components/osler/admin/opt-in-data";
 import {
   ResizableHandle,
   ResizablePanel,
@@ -970,6 +970,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
   // the studio renders. The studio paints its chrome only with a tree
   // behind it, so the prompt replaces the whole workspace; the deep-link
   // shortcut bar stays out of reach until the admin asks for data.
+  useAutoPrime(() => { setStudioPrimed(true); setUnifiedLoading(true); });
   if (!studioPrimed) {
     return (
       <OptInBlock

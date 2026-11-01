@@ -15,7 +15,7 @@ import { AnimatedDisclosure, SectionHeading, StatTile } from "@/components/osler
 import { Skeleton } from "@/components/ui/skeleton";
 import { flattenTree, loadCategoryTree } from "@/lib/osler/content";
 import type { ContentTreeNode } from "@/lib/osler/types";
-import { OptInBlock } from "@/components/osler/admin/opt-in-data";
+import { OptInBlock, useAutoPrime } from "@/components/osler/admin/opt-in-data";
 
 /** Leaf types whose `questionCount` counts MCQs (mixed packs hold MCQs plus written prompts). */
 const MCQ_TYPES = new Set(["quiz", "bank", "mixed"]);
@@ -166,6 +166,7 @@ export function ContentInventory() {
     };
   }, [primed, reloadSeq]);
 
+  useAutoPrime(() => setPrimed(true));
   if (!primed) {
     return (
       <section aria-label={t("admin.inventory.title")}>

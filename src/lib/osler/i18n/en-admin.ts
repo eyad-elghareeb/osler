@@ -51,6 +51,8 @@ export const enAdmin = {
     "admin.onDemand.retry": "Try again",
     "admin.onDemand.hint": "Data on this page is fetched only when you ask, so an idle visit costs the database nothing. Click to load it now.",
     "admin.onDemand.failed": "The load failed — nothing is cached. Click to try again.",
+    "admin.settings.behavior.autoLoad": "Load sections automatically",
+    "admin.settings.behavior.autoLoadDesc": "Open every deferred admin page and fetch its data on arrival instead of waiting for a click. Idle visits then reach the database on every visit, so leave this off on tight quota plans. The first \"Load data\" click on any page turns it on; turn it off to restore per-page confirmation.",
     "admin.inventory.title": "Content inventory",
     "admin.inventory.subtitle": "Live question and item counts derived from the content manifests.",
     "admin.inventory.breakdown": "Per-site breakdown",

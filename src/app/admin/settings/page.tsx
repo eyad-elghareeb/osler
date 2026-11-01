@@ -283,6 +283,12 @@ function BehaviorSettingsSection() {
           onChange={(v) => update("autoSaveDrafts", v, t("admin.settings.behavior.autoSave"))}
         />
         <ToggleRow
+          label={t("admin.settings.behavior.autoLoad")}
+          desc={t("admin.settings.behavior.autoLoadDesc")}
+          checked={settings.autoLoadSections ?? false}
+          onChange={(v) => update("autoLoadSections", v, t("admin.settings.behavior.autoLoad"))}
+        />
+        <ToggleRow
           label={t("admin.settings.behavior.advanced")}
           desc={t("admin.settings.behavior.advancedDesc")}
           checked={settings.showAdvancedFields}
