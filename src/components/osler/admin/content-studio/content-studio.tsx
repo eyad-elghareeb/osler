@@ -64,7 +64,7 @@ import {
   type ViewMode,
   type R2Item,
   type UploadProgress, isDraftsFolder, stripKeyspace, studioFolderForKey } from "./types";
-import { buildUnifiedTree, countLeaves } from "./unified-tree";
+import { buildUnifiedTree, countLeaves, keepR2Item } from "./unified-tree";
 import { CategoryRail } from "./category-rail";
 import { FileExplorer, type ContextMenuActions } from "./file-explorer";
 import { DetailPanel } from "./detail-panel";
@@ -203,7 +203,6 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
   const [unifiedR2ByCat, setUnifiedR2ByCat] = React.useState<Record<string, R2Item[]>>({});
   const [unifiedStagedByCat, setUnifiedStagedByCat] = React.useState<Record<string, R2Item[]>>({});
   const [manifestTree, setManifestTree] = React.useState<ContentTreeNode[]>([]);
-  const [hydrated, setHydrated] = React.useState(false);
   const [unifiedLoading, setUnifiedLoading] = React.useState(false);
   // Deferred: the studio's manifest pass + full R2 listing wait for an
   // explicit click (the workspace is unusable without the tree anyway).
@@ -393,7 +392,10 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
               return null;
             }
             if (!alive()) return null;
-            items.push(...(listed.items || []));
+            // Asset folders (images/, assets/, media/) reach the tree through
+            // their owning pack. Skipping the ~87% of keys that are images
+            // here halves both payload and the tree-builder work.
+            items.push(...(listed.items || []).filter(keepR2Item));
             if (!listed.cursor) break;
             cursor = listed.cursor;
           }
@@ -408,8 +410,6 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
           }
         });
         if (!alive()) return;
-        hydrationCompleted = true;
-        setHydrated(true);
         if (!background) setUnifiedLoading(false);
         // Pass 2 — staging scope (rarely populated) fills in right after.
         await pool(ordered, 2, async (cat) => {
@@ -432,7 +432,6 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
       }
       toast({ title: t("admin.toast.failedLoadContent"), variant: "destructive" });
     } finally {
-      if (hydrationCompleted) setHydrated(true);
       if (!background) setUnifiedLoading(false);
     }
   }, [canBulkStorage, toast, t]);
@@ -482,22 +481,38 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
       managedByCat.get(cat)!.push(obj);
     }
 
-    const hydratedTree = CATEGORIES.map((cat) => ({
-      id: `unified-root-${cat.folder}`,
-      name: t(cat.labelKey as any),
-      kind: "folder" as const,
-      items: buildUnifiedTree(
-        cat.folder,
-        cat.contentType,
-        unifiedR2ByCat[cat.folder] ?? [],
-        unifiedStagedByCat[cat.folder] ?? [],
-        managedByCat.get(cat.folder) ?? [],
-        statusFilter,
-        t(cat.labelKey as any),
-      ),
-    }));
-    return hydrated || manifestTree.length === 0 ? hydratedTree : manifestTree;
-  }, [hydrated, manifestTree, unifiedObjects, unifiedR2ByCat, unifiedStagedByCat, statusFilter, t]);
+    // Progressive swap: a category's unified tree replaces its manifest
+    // part the moment its own R2 walk resolves — the Studio paints
+    // manifests first, then per-category R2 state, instead of holding the
+    // whole tab on an all-or-nothing flip.
+    return CATEGORIES.map((cat) => {
+      const r2 = unifiedR2ByCat[cat.folder];
+      if (r2) {
+        return {
+          id: `unified-root-${cat.folder}`,
+          name: t(cat.labelKey as any),
+          kind: "folder" as const,
+          items: buildUnifiedTree(
+            cat.folder,
+            cat.contentType,
+            r2,
+            unifiedStagedByCat[cat.folder] ?? [],
+            managedByCat.get(cat.folder) ?? [],
+            statusFilter,
+            t(cat.labelKey as any),
+          ),
+        };
+      }
+      return (
+        manifestTree.find((n) => n.id === `unified-root-${cat.folder}`) ?? {
+          id: `unified-root-${cat.folder}`,
+          name: t(cat.labelKey as any),
+          kind: "folder" as const,
+          items: [] as ContentTreeNode[],
+        }
+      );
+    });
+  }, [manifestTree, unifiedObjects, unifiedR2ByCat, unifiedStagedByCat, statusFilter, t]);
 
   // ── Derived: current category + path ──────────────────────────────────
   const { currentCategory, currentPathWithinCat } = React.useMemo(() => {

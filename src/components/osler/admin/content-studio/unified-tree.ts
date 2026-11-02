@@ -86,6 +86,14 @@ export function buildUnifiedTree(
   // article editor's Metadata panel — never shown as a standalone file.
   const isMetaFile = (fileName: string): boolean => /\.meta\.json$/i.test(fileName);
 
+  // Pack asset folders (images/, assets/, media/) are reachable through
+  // their owning pack node. On big instances asset keys outnumber pack
+  // files 7:1; listing each as a leaf blew up the explorer tree and the
+  // hydration pass that builds it.
+  const ASSET_DIR_RE = /\/(images|assets|media)\//i;
+  const isPackDocKey = (fileName: string): boolean =>
+    /\.(json|md|html?|txt|epub|pdf)$/i.test(fileName);
+
   const isInCategory = (normalized: string): boolean => {
     return normalized.startsWith(catPrefix) || normalized === categoryFolder;
   };
@@ -140,6 +148,7 @@ export function buildUnifiedTree(
       continue;
     }
     if (isMetaFile(fileName)) continue;
+    if (ASSET_DIR_RE.test(rel) || !isPackDocKey(fileName)) continue;
     if (managed.some((o) => (o.published_r2_key && normalizeKey(o.published_r2_key) === normalized) && consumedObjectIds.has(o.id))) continue;
 
     const fileNode: ContentTreeNode = {
@@ -165,7 +174,7 @@ export function buildUnifiedTree(
     const fileName = parts.pop() ?? "";
     if (fileName === ".keep") continue;
     if (isMetaFile(fileName)) continue;
-
+    if (ASSET_DIR_RE.test(rel) || !isPackDocKey(fileName)) continue;
     const fileNode: ContentTreeNode = {
       id: `staged-file-${rel}`,
       name: fileName,
@@ -217,6 +226,20 @@ export function buildUnifiedTree(
     return nodes;
   }
   return sortTree(roots);
+}
+
+/** Keys that may become a loose leaf in the explorer: pack data documents
+ *  and their readable counts. Asset folders (images/, assets/, media/) are
+ *  skipped — they belong to their owning pack — along with stray binaries. */
+export function keepR2Item(item: { key: string }): boolean {
+  const normalized = item.key
+    .replace(/^content-files\//, "")
+    .replace(/^content-staging\//, "")
+    .replace(/^content\//, "")
+    .replace(/^\/+/, "");
+  const fileName = normalized.split("/").pop() ?? "";
+  if (fileName === ".keep" || /\.meta\.json$/i.test(fileName)) return true;
+  return !/\/(images|assets|media)\//i.test(normalized) && /\.(json|md|html?|txt|epub|pdf)$/i.test(fileName);
 }
 
 /** Count leaf nodes (files) in a tree. */
