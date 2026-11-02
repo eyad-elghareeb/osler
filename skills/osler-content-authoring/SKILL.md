@@ -393,9 +393,9 @@ This skill provides complete schemas, authoring patterns, MCP tool workflows, sa
 
 Osler renders TWO distinct markdown pipelines. Knowing which one a field uses is the difference between content that renders and content that shows raw pipes.
 
-### A. The inline subset (`renderRichText`) — Quiz / Bank / Written / Flashcard / EMQ / OSCE fields
+### A. The inline subset (`renderRichText`) — Quiz / Bank / Written / Flashcard / EMQ fields
 
-Question stems, options (non-MCQ contexts), explanations, passage `content`, prompt/prompts, card faces (`front`, `back`, cloze `text`, `extra`), and OSCE `task` use `src/lib/osler/richtext.ts` — **an intentionally narrow, safe markdown subset**, NOT a full markdown engine:
+Question stems, options (non-MCQ contexts), explanations, passage `content`, prompt/prompts, card faces (`front`, `back`, cloze `text`, `extra`) use `src/lib/osler/richtext.ts` — **an intentionally narrow, safe markdown subset**, NOT a full markdown engine. (OSCE station fields, including `task`, are rendered as PLAIN text — author them as plain sentences.)
 
 | Feature | Syntax | Supported |
 |---|---|---|
