@@ -99,7 +99,11 @@ const CATEGORY_PATHS: Record<string, string> = {
   video: "videos",
 };
 
-function categoryFolder(type: EngineType): string {
+/** Engine type → its category folder under `osler-content/`. All four
+ *  QBank-family engines share the `qbank` folder; exported for the pack
+ *  roster, which must namespace per folder (not per engine) to avoid
+ *  counting each QBank pack once per family member. */
+export function categoryFolder(type: EngineType): string {
   return CATEGORY_PATHS[type] ?? type;
 }
 

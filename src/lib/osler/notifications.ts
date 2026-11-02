@@ -22,11 +22,11 @@
 import { getConfig, enabledEngines } from "@/lib/osler/config";
 import { readCloudSession } from "@/lib/osler/cloud";
 import { currentContentVersion, onContentVersionChange } from "@/lib/osler/content-version";
-import { flattenTree, loadCategoryTree } from "@/lib/osler/content";
+import { categoryFolder, loadCategoryTree } from "@/lib/osler/content";
 import { loadArticleTree } from "@/lib/osler/articles";
 import { accountScopedKey, getAccountScopedSetting, settings } from "@/lib/osler/storage";
 import { groupTicketsIntoThreads, listMyTickets, ticketThreadId, type TicketStatus } from "@/lib/osler/support";
-import type { ContentTreeNode } from "@/lib/osler/types";
+import type { ContentTreeNode, EngineType } from "@/lib/osler/types";
 
 export type NotificationKind = "content" | "ticket" | "announcement";
 
@@ -52,9 +52,16 @@ export interface OslerNotification {
   titleAr?: string;
   body?: string;
   bodyAr?: string;
-  /** New-content alerts: where the packs landed (engine + leaf uid + title).
-   *  The panel deep-links each entry straight into its hub. */
+  /** New-content alerts: where the packs landed (folder + engine + leaf uid
+   *  + title). The panel deep-links each entry straight into its hub and
+   *  shows its parent-folder chain. */
   contentPacks?: ContentPackRef[];
+  /** New-content alerts: category folders that gained at least one pack
+   *  ("qbank", "flashcard", …), so the alert can say WHERE the content is
+   *  even when individual refs are capped (MAX_PACK_REFS). Absent on
+   *  alerts that predate this field — the panel falls back to the generic
+   *  body. */
+  contentEngines?: string[];
   /** Total new packs behind this alert (may exceed contentPacks.length). */
   contentTotal?: number;
   /** Single-user announcement target (exact username). Shown with a
@@ -70,6 +77,9 @@ export interface ContentPackRef {
   engine: string;
   uid: string;
   title: string;
+  /** Parent-folder title chain from the category root, e.g.
+   *  "Cardiology / ACS". Empty for root-level packs. */
+  folder?: string;
 }
 
 export interface Announcement {
@@ -288,10 +298,30 @@ export function invalidateNotificationSettings(): void {
   notifSettingsMissingUntil = 0;
 }
 
+/* ── Per-device mute for new-content alerts ──────────────────────────── */
+
+const CONTENT_MUTE_KEY = "osler-notif-content-muted";
+
+/** True when the student muted new-content alerts on THIS device (Settings
+ *  → Notifications). Independent of the instance-wide admin toggle — the
+ *  admin gate decides what gets broadcast, the mute decides what this
+ *  device surfaces. The roster keeps indexing while muted, so unmute
+ *  alerts only about content published since (never a backlog flood). */
+export async function isContentMuted(): Promise<boolean> {
+  return (await getAccountScopedSetting(CONTENT_MUTE_KEY)) === "true";
+}
+
+export async function setContentMuted(muted: boolean): Promise<void> {
+  await settings.set(accountScopedKey(CONTENT_MUTE_KEY), muted ? "true" : "false");
+}
+
 /** Per-device roster of known pack uids (localStorage, NOT synced — avoids
  *  bloating the settings sync payload; cross-device dedupe still holds
- *  because alert ids are deterministic and shared). */
-const PACK_UIDS_KEY = "osler-notif-pack-uids-v1";
+ *  because alert ids are deterministic and shared). v2: uids moved from
+ *  per-engine (`quiz:…`, `bank:…`) to per-category-folder namespacing
+ *  (`qbank:…`) — a fresh key seeds silently instead of re-alerting what
+ *  the old key already knew. */
+const PACK_UIDS_KEY = "osler-notif-pack-uids-v2";
 
 function readKnownUids(): Set<string> | null {
   try {
@@ -315,7 +345,15 @@ function writeKnownUids(uids: Set<string>): void {
 
 /**
  * Snapshot the current pack roster across every enabled engine (uids are
- * namespaced per engine/library so identically-named packs never collide).
+ * namespaced per CATEGORY FOLDER so identically-named packs never collide).
+ * All QBank-family engines (quiz/bank/written/mixed) read the SAME `qbank`
+ * manifest, so per-engine namespacing counted each pack once per family
+ * member — repeated titles and a 2-4× inflated alert count. One entry per
+ * distinct category folder: `qbank`, `flashcard`, `osce`, `videos`, `library`.
+ * A (folder, title) pair is recorded once — extra copies of the same-titled
+ * pack within a category (e.g. root-vs-nested republish duplicates) never
+ * re-alert. Each pack also carries its parent-folder chain (`folder.`) so
+ * the alert can say WHERE in the tree it landed.
  * Manifest-only fetches — no leaf content — and they warm the caches the
  * hubs read anyway. Returns null when nothing at all could be loaded
  * (offline): the caller must stamp nothing and retry later. A single
@@ -335,13 +373,21 @@ const MAX_PACK_REFS = 8;
 
 async function snapshotPackRoster(): Promise<PackRoster | null> {
   try {
-    const engines = enabledEngines().filter((t) => t !== "library");
+    // One entry per distinct CATEGORY folder — quiz/bank/written/mixed all
+    // read the same `qbank` manifest, and rostering per engine quadruple-
+    // counted every QBank pack.
+    const folderEngines = new Map<string, EngineType>();
+    for (const t of enabledEngines()) {
+      if (t === "library") continue;
+      const folder = categoryFolder(t);
+      if (!folderEngines.has(folder)) folderEngines.set(folder, t);
+    }
     const results = await Promise.all(
-      engines.map(async (t) => {
+      [...folderEngines.entries()].map(async ([folder, t]) => {
         try {
-          return { t, nodes: await loadCategoryTree(t) };
+          return { folder, nodes: await loadCategoryTree(t) };
         } catch {
-          return { t, nodes: null as ContentTreeNode[] | null };
+          return { folder, nodes: null as ContentTreeNode[] | null };
         }
       }),
     );
@@ -356,19 +402,32 @@ async function snapshotPackRoster(): Promise<PackRoster | null> {
     if (results.every((r) => r.nodes === null) && libraryNodes === null) return null;
     const uids = new Set<string>();
     const info = new Map<string, ContentPackRef>();
-    for (const { t, nodes } of results) {
-      if (!nodes) continue;
-      for (const leaf of flattenTree(nodes)) {
-        uids.add(`${t}:${leaf.uid}`);
-        info.set(`${t}:${leaf.uid}`, { engine: t, uid: leaf.uid, title: leaf.title });
+    const seen = new Set<string>();
+    const take = (key: string, engine: string, leaf: ContentTreeNode, chain: string[]) => {
+      const id = `${key}:${leaf.uid}`;
+      const titleKey = `${key}:${leaf.title.trim().toLowerCase()}`;
+      // Same-titled copy within this category (root-vs-nested publish
+      // duplicates): the first entry wins and no extra alert fires.
+      if (seen.has(titleKey)) return;
+      seen.add(titleKey);
+      uids.add(id);
+      const folder = chain.join(" / ");
+      info.set(id, { engine, uid: leaf.uid, title: leaf.title, ...(folder ? { folder } : {}) });
+    };
+    // Manual leaf walk (instead of flattenTree): need each leaf's parent
+    // TITLE chain for the folder label, and the asset-dir skip.
+    const walk = (key: string, engine: string, nodes: ContentTreeNode[], chain: string[]) => {
+      for (const node of nodes) {
+        const lastSeg = node.path.replace(/\/$/, "").split("/").pop() ?? "";
+        if (lastSeg === "images" || lastSeg === "assets") continue;
+        if (node.items.length === 0) take(key, engine, node, chain);
+        else walk(key, engine, node.items, [...chain, node.title]);
       }
+    };
+    for (const { folder, nodes } of results) {
+      if (nodes) walk(folder, folder, nodes, []);
     }
-    if (libraryNodes) {
-      for (const leaf of flattenTree(libraryNodes)) {
-        uids.add(`library:${leaf.uid}`);
-        info.set(`library:${leaf.uid}`, { engine: "library", uid: leaf.uid, title: leaf.title });
-      }
-    }
+    if (libraryNodes) walk("library", "library", libraryNodes, []);
     return { uids, info };
   } catch {
     return null;
@@ -446,8 +505,9 @@ async function runRefreshNotifications(): Promise<OslerNotification[]> {
   //    WHERE the packs landed and links straight to each one; the admin
   //    can disable these alerts in the notification admin panel (missing
   //    settings read as enabled, so publishing never goes silent by
-  //    accident). While disabled the roster still advances silently, so
-  //    re-enabling doesn't flood with everything published in between.
+  //    accident). While disabled (or device-muted) the roster still
+  //    advances silently, so re-enabling doesn't flood with everything
+  //    published in between.
   try {
     const version = currentContentVersion();
     const contentNotifId = `content-${version}`;
@@ -457,7 +517,7 @@ async function runRefreshNotifications(): Promise<OslerNotification[]> {
         const known = readKnownUids();
         if (known) {
           const added = [...roster.uids].filter((u) => !known.has(u));
-          if (added.length > 0) {
+          if (added.length > 0 && !(await isContentMuted())) {
             let settings: NotificationSettings = { contentAlertsEnabled: true };
             try {
               settings = await fetchNotificationSettings();
@@ -472,6 +532,10 @@ async function runRefreshNotifications(): Promise<OslerNotification[]> {
                   id: contentNotifId,
                   kind: "content",
                   contentPacks: packs,
+                  // Every CATEGORY folder that gained packs drives the
+                  // alert's "where does this live" line — including beyond
+                  // the 8 embedded refs.
+                  contentEngines: [...new Set(added.map((u) => u.split(":")[0]))],
                   contentTotal: added.length,
                   createdAt: Date.now(),
                 })

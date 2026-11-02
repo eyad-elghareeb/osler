@@ -1,7 +1,24 @@
 "use client";
 
 import * as React from "react";
-import { ArrowRight, Bell, CheckCheck, CheckCircle2, Clock, LifeBuoy, Megaphone, Sparkles, X } from "lucide-react";
+import {
+  ArrowRight,
+  Bell,
+  BellOff,
+  BookOpenText,
+  CheckCheck,
+  CheckCircle2,
+  ClipboardList,
+  Clock,
+  Layers,
+  LifeBuoy,
+  Megaphone,
+  PlayCircle,
+  Sparkles,
+  Stethoscope,
+  X,
+  type LucideIcon,
+} from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -11,6 +28,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Switch } from "@/components/ui/switch";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useOslerRouter, type OslerRouteParams } from "@/lib/osler/navigation";
 import type { OslerView } from "@/components/osler/app-shell";
@@ -19,6 +37,10 @@ import { cn } from "@/lib/utils";
 import { EmptyState } from "@/components/osler/ui-primitives";
 import { useNotifications } from "@/hooks/use-notifications";
 import { OPEN_SUPPORT_THREAD_EVENT, TICKET_STATUS_I18N } from "@/lib/osler/support";
+import { getEngineMeta } from "@/lib/osler/content";
+import type { EngineType } from "@/lib/osler/types";
+import type { StringKey } from "@/lib/osler/i18n";
+import { isContentMuted, setContentMuted } from "@/lib/osler/notifications";
 import type { ContentPackRef, OslerNotification } from "@/lib/osler/notifications";
 
 const STATUS_BADGE_CLASS: Record<string, string> = {
@@ -36,6 +58,43 @@ const KIND_ICON = {
   ticket: LifeBuoy,
   announcement: Megaphone,
 } as const;
+
+/* ── Studio (hub) labels for "where does this live" ─────────────────────
+ * quiz/bank/written/mixed all study in QBank (one shared manifest folder),
+ * so alert wording speaks per studio, not per engine. Colors come from
+ * getEngineMeta via the live engine ids — mirrors how tour-step.tsx pairs
+ * engines with icons. */
+
+const STUDIO_OF_ENGINE: Record<string, string> = {
+  quiz: "qbank",
+  bank: "qbank",
+  written: "qbank",
+  mixed: "qbank",
+  video: "videos",
+};
+
+const STUDIO_META_TYPE: Record<string, EngineType> = {
+  qbank: "quiz",
+  videos: "video",
+};
+
+const STUDIO_ICONS: Record<string, LucideIcon> = {
+  qbank: ClipboardList,
+  flashcard: Layers,
+  library: BookOpenText,
+  osce: Stethoscope,
+  videos: PlayCircle,
+};
+
+const STUDIO_LABEL_KEY: Record<string, StringKey> = {
+  qbank: "nav.qbank",
+  flashcard: "nav.flashcards",
+  library: "nav.library",
+  osce: "nav.osce",
+  videos: "nav.videos",
+};
+
+const STUDIO_ORDER = ["qbank", "flashcard", "library", "osce", "videos"];
 
 /** Where a new pack landed: quiz/bank/written/mixed packs open in QBank
  *  with the pack uid, everything else in its own hub. Videos have no
@@ -71,11 +130,15 @@ export function NotificationsPanel({
   const { t, lang } = useI18n();
   const { navigate } = useOslerRouter();
   const { items, markRead, markAllRead, markThreadRead, dismiss, reload } = useNotifications();
+  const [muted, setMuted] = React.useState(false);
 
   // The badge and the panel hold separate hook state — re-read the store on
   // every open so the panel never shows a stale list.
   React.useEffect(() => {
-    if (open) reload();
+    if (open) {
+      reload();
+      isContentMuted().then(setMuted);
+    }
   }, [open, reload]);
 
   const unread = items.filter((n) => !n.readAt).length;
@@ -140,6 +203,24 @@ export function NotificationsPanel({
           </div>
         </DialogHeader>
 
+        {/* Per-device mute for new-content alerts. Independent of the
+            instance-wide admin gate: the admin decides what broadcasts,
+            this decides what THIS device surfaces. The roster keeps
+            indexing while muted, so unmuting never floods a backlog. */}
+        <div className="mx-4 mb-1 flex items-center gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2">
+          <BellOff className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 flex-1 text-xs text-muted-foreground">{t("notif.contentMute")}</span>
+          <Switch
+            checked={muted}
+            onCheckedChange={(v) => {
+              haptic("selection");
+              setMuted(v);
+              setContentMuted(v);
+            }}
+            aria-label={t("notif.contentMute")}
+          />
+        </div>
+
         <div className="flex-1 min-h-0 overflow-y-auto px-3 pb-4">
           {items.length === 0 ? (
             <EmptyState
@@ -197,6 +278,13 @@ function NotificationRow({
   // the refs and fall back to the generic body).
   const contentPacks = item.kind === "content" ? (item.contentPacks ?? []) : [];
   const contentExtra = Math.max(0, (item.contentTotal ?? contentPacks.length) - contentPacks.length);
+  const hubChips = item.contentEngines
+    ? [...new Set(item.contentEngines)]
+        .map((e) => STUDIO_OF_ENGINE[e] ?? e)
+        .filter((s) => s in STUDIO_LABEL_KEY)
+        .sort((a, b) => STUDIO_ORDER.indexOf(a) - STUDIO_ORDER.indexOf(b))
+    : [];
+  const multiHub = hubChips.length > 1;
 
   const Icon = isResolved
     ? CheckCircle2
@@ -233,8 +321,11 @@ function NotificationRow({
 
   const body =
     item.kind === "content"
-      ? contentPacks.length > 0
-        ? t("notif.contentBodyWithCount", { n: item.contentTotal ?? contentPacks.length })
+      ? // The pack rows below carry the payload; a sentence would only
+        // repeat the title ("New content available") back to the reader.
+        // The generic one-liner just covers legacy alerts without refs.
+        contentPacks.length > 0
+        ? ""
         : t("notif.contentBody")
       : lang === "ar" && item.bodyAr
         ? item.bodyAr
@@ -282,6 +373,27 @@ function NotificationRow({
               )}
               {!item.readAt && <span className="size-2 rounded-full bg-primary shrink-0" aria-hidden />}
             </span>
+            {hubChips.length > 0 && (
+              <span className="mt-1 flex flex-wrap items-center gap-1.5">
+                {hubChips.map((studio) => {
+                  const meta = getEngineMeta((STUDIO_META_TYPE[studio] ?? studio) as EngineType);
+                  const StudioIcon = STUDIO_ICONS[studio];
+                  return (
+                    <span
+                      key={studio}
+                      className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium"
+                      style={{
+                        background: `color-mix(in oklch, ${meta.color} 15%, transparent)`,
+                        color: meta.color,
+                      }}
+                    >
+                      <StudioIcon className="size-3" />
+                      {t(STUDIO_LABEL_KEY[studio])}
+                    </span>
+                  );
+                })}
+              </span>
+            )}
             {body ? (
               <span className="mt-0.5 block text-sm text-muted-foreground whitespace-pre-wrap break-words">
                 {body}
@@ -309,22 +421,45 @@ function NotificationRow({
           <X className="size-3.5" />
         </Button>
       </div>
-      {/* Where the new packs landed — each entry deep-links into its hub. */}
+      {/* Where the new packs landed — each entry deep-links into its hub
+          and, when it has one, names the folder it sits in. */}
       {contentPacks.length > 0 && (
         <ul className="ms-11 flex flex-col gap-0.5">
-          {contentPacks.map((pack) => (
-            <li key={`${pack.engine}:${pack.uid}`}>
-              <button
-                onClick={() => onOpenPack(pack)}
-                title={t("notif.openPack")}
-                aria-label={`${t("notif.openPack")}: ${pack.title}`}
-                className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-start text-[13px] font-medium text-foreground hover:bg-muted transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-              >
-                <ArrowRight className="size-3.5 shrink-0 text-primary rtl-flip-x" />
-                <span className="min-w-0 flex-1 truncate">{pack.title}</span>
-              </button>
-            </li>
-          ))}
+          {contentPacks.map((pack) => {
+            const studio = STUDIO_OF_ENGINE[pack.engine] ?? pack.engine;
+            const meta = getEngineMeta((STUDIO_META_TYPE[studio] ?? studio) as EngineType);
+            const PackIcon = STUDIO_ICONS[studio] ?? ArrowRight;
+            return (
+              <li key={`${pack.engine}:${pack.uid}`}>
+                <button
+                  onClick={() => onOpenPack(pack)}
+                  title={t("notif.openPack")}
+                  aria-label={`${t("notif.openPack")}: ${pack.title}`}
+                  className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-start text-[13px] font-medium text-foreground hover:bg-muted transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                >
+                  <span
+                    className="size-5 rounded-md flex items-center justify-center shrink-0"
+                    style={{
+                      background: `color-mix(in oklch, ${meta.color} 15%, transparent)`,
+                      color: meta.color,
+                    }}
+                  >
+                    <PackIcon className="size-3" />
+                  </span>
+                  <span className="min-w-0 flex-1 truncate">{pack.title}</span>
+                  {pack.folder ? (
+                    <span className="shrink-0 text-xs font-normal text-muted-foreground" dir="auto">
+                      {pack.folder}
+                    </span>
+                  ) : multiHub ? (
+                    <span className="shrink-0 text-xs font-normal text-muted-foreground">
+                      {t(STUDIO_LABEL_KEY[studio])}
+                    </span>
+                  ) : null}
+                </button>
+              </li>
+            );
+          })}
           {contentExtra > 0 && (
             <li className="px-2 py-0.5 text-xs text-muted-foreground tabular-nums">
               {t("notif.contentMore", { n: contentExtra })}
