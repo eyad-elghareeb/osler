@@ -28,9 +28,40 @@ export interface OptInBlockProps {
   onAction: () => void;
 }
 
+/* ── Session-scoped auto-load routes ──────────────────────────────────── */
+
+const SESSION_ROUTES_KEY = "osler-admin-autoload-routes-v1";
+
+/** The admin route auto-loads for the rest of this browser session. */
+function currentRouteKey(): string {
+  return typeof window === "undefined" ? "" : window.location.pathname;
+}
+
+function readSessionRoutes(): Set<string> {
+  try {
+    const raw = sessionStorage.getItem(SESSION_ROUTES_KEY);
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(parsed) ? parsed.filter((r): r is string => typeof r === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+/** Record the current admin route as clicked: every deferred section on it
+ *  auto-opens until the browser tab is closed. sessionStorage, so relaunching
+ *  the browser returns to per-page confirmation — the persisted always-on
+ *  choice stays with the Admin → Settings → Behavior toggle only. */
+export function markSessionAutoLoad(): void {
+  if (typeof window === "undefined") return;
+  const routes = readSessionRoutes();
+  routes.add(currentRouteKey());
+  try {
+    sessionStorage.setItem(SESSION_ROUTES_KEY, JSON.stringify([...routes]));
+  } catch {}
+}
+
 export function OptInBlock({ icon, title, description, busy = false, failed = false, onAction }: OptInBlockProps) {
   const { t } = useI18n();
-  const { settings, update } = useAdminSettings();
   return (
     <EmptyState
       icon={icon}
@@ -44,11 +75,11 @@ export function OptInBlock({ icon, title, description, busy = false, failed = fa
           onClick={() => {
             if (busy) return;
             haptic("light");
-            // The first "Load data" click anywhere records the admin's
-            // choice: every deferred surface then fetches on arrival
-            // instead of asking again. A deliberate off (the toggle in
-            // Admin → Settings → Behavior) is never re-promoted here.
-            if (settings.autoLoadSections === undefined) update("autoLoadSections", true, undefined, { silent: true });
+            // The click opens this route now and remembers it for the
+            // browser session only — it never writes the persisted
+            // auto-load preference (that is the explicit toggle in
+            // Admin → Settings → Behavior).
+            markSessionAutoLoad();
             onAction();
           }}
         >
@@ -62,16 +93,17 @@ export function OptInBlock({ icon, title, description, busy = false, failed = fa
 
 /**
  * Auto-open hook for deferred gates. Each gated surface calls
- * `useAutoPrime(() => setPrimed(true))` right before its gate render; when
- * Admin → Settings → Behavior has auto-load on, the gate opens on arrival
- * and the surface's own load effect fetches as if the button had been
- * pressed. The effect is idempotent (it re-fires on no-op re-renders), and
- * the provider boots at the built-in default before hydrating, so a
- * persisted "on" reaches the gate as exactly one off→on flip.
+ * `useAutoPrime(() => setPrimed(true))` right before its gate render; the
+ * gate opens on arrival when the admin turned auto-load on in Admin →
+ * Settings → Behavior (persisted), or when they already clicked a "Load
+ * data" prompt on this route earlier in the current browser session.
+ * The effect is idempotent (it re-fires on no-op re-renders), and the
+ * provider boots at the built-in default before hydrating, so a persisted
+ * "on" reaches the gate as exactly one off→on flip.
  */
 export function useAutoPrime(prime: () => void) {
   const { settings } = useAdminSettings();
   React.useEffect(() => {
-    if (settings.autoLoadSections) prime();
+    if (settings.autoLoadSections || readSessionRoutes().has(currentRouteKey())) prime();
   }, [settings.autoLoadSections, prime]);
 }
