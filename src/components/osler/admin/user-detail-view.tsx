@@ -615,7 +615,7 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
               <tbody>
                 {user.content.slice(0, 20).map((item) => (
                   <tr key={item.id} className="border-b border-border last:border-0">
-                    <td className="px-3 py-2.5 font-medium">{item.title ?? "—"}</td>
+                    <td className="px-3 py-2.5 font-medium max-w-[16rem] truncate" title={item.title ?? undefined}>{item.title ?? "—"}</td>
                     <td className="px-3 py-2.5 text-muted-foreground hidden sm:table-cell">{item.contentType}</td>
                     <td className="px-3 py-2.5 hidden sm:table-cell">
                       <StatusBadge status={item.status} />

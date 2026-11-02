@@ -2336,7 +2336,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
                 className="font-mono text-xs"
               />
               <p className="mt-1 text-xs text-muted-foreground">
-                {t("admin.content.publishDialogAutoPath")} <code>{suggestedPath}</code>
+                {t("admin.content.publishDialogAutoPath")} <code className="break-all">{suggestedPath}</code>
               </p>
             </div>
           </div>

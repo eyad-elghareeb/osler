@@ -74,8 +74,8 @@ export function PublishDivergedDialog({
         </DialogHeader>
 
         <div className="space-y-3 py-2">
-          <p className="truncate text-xs font-semibold text-muted-foreground">{packTitle}</p>
-          <p className="rounded-md border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+          <p className="truncate text-xs font-semibold text-muted-foreground" title={packTitle}>{packTitle}</p>
+          <p className="break-words rounded-md border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
             {detail}
           </p>
           <div className="space-y-1.5 text-xs">

@@ -214,7 +214,7 @@ export function ReviewPreview({
                 type="button"
                 onClick={() => onSelectFile?.(group, f.key)}
                 className={cn(
-                  "rounded border px-1.5 py-0.5 font-mono text-[11px] transition-colors",
+                  "rounded border px-1.5 py-0.5 font-mono text-[11px] transition-colors break-all",
                   f.key === fileKey
                     ? "border-primary/30 bg-primary/10 text-primary"
                     : "border-border bg-muted/40 text-muted-foreground hover:text-foreground",

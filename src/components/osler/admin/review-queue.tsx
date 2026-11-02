@@ -691,7 +691,7 @@ export function ReviewQueue() {
                     className="min-w-0 flex-1 text-start"
                     aria-label={t("admin.review.previewItem", { title: item.title ?? item.id })}
                   >
-                    <div className="font-semibold text-sm">
+                    <div className="font-semibold text-sm break-words">
                       {item.title ?? <span className="italic text-muted-foreground">{t("admin.review.untitled")}</span>}
                     </div>
                     <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">

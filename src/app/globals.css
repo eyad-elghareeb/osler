@@ -744,7 +744,7 @@ button.osler-stat-tile--compact:hover {
   @apply text-base font-semibold;
 }
 .osler-empty__body {
-  @apply text-sm text-muted-foreground max-w-sm;
+  @apply text-sm text-muted-foreground max-w-sm break-words;
 }
 
 /* Loading state — centered spinner. */
