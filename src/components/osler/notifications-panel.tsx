@@ -108,6 +108,9 @@ function packTarget(pack: ContentPackRef): { view: OslerView; params?: OslerRout
       return { view: "flashcards", params: { uid: pack.uid } };
     case "osce":
       return { view: "osce", params: { uid: pack.uid } };
+    // Roster refs carry the category folder ("videos"); legacy alerts
+    // carry the engine id ("video"). Both land on the hub.
+    case "videos":
     case "video":
       return { view: "videos" };
     default:

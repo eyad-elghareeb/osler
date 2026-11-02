@@ -85,7 +85,7 @@ describe("contentToQuestions — mixed packs", () => {
     expect(countQuestions(mixedPack as never)).toBe(2);
   });
 
-  it("does not synthesize a rubric fallback into the explanation for object rubrics", () => {
+  it("synthesizes the rubric fallback in the explanation from normalized TEXT (never `[object Object]`)", () => {
     const pool = contentToQuestions(mixedPack, "uid-x", "Mixed test");
     const written = pool[1];
     expect(written.explanation?.startsWith("Self-grading rubric:")).toBe(true);

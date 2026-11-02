@@ -364,7 +364,6 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
     const alive = () => gen === loadGen.current;
     if (!background) setUnifiedLoading(true);
     setR2Missing(false);
-    let hydrationCompleted = false;
     try {
       const res = await adminApi.listAllContent("all");
       if (!alive()) return;
@@ -418,8 +417,6 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
             setUnifiedStagedByCat((prev) => ({ ...prev, [cat.folder]: items }));
           }
         });
-      } else {
-        hydrationCompleted = true;
       }
     } catch (err: any) {
       if (err?.status === 503) {
@@ -427,12 +424,12 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
         setUnifiedObjects([]);
         setUnifiedR2ByCat({});
         setUnifiedStagedByCat({});
-        hydrationCompleted = true;
         return;
       }
       toast({ title: t("admin.toast.failedLoadContent"), variant: "destructive" });
     } finally {
-      if (!background) setUnifiedLoading(false);
+      // A stale generation must never clear a newer run's spinner.
+      if (!background && alive()) setUnifiedLoading(false);
     }
   }, [canBulkStorage, toast, t]);
 

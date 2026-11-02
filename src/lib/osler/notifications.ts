@@ -352,7 +352,7 @@ function writeKnownUids(uids: Set<string>): void {
  * distinct category folder: `qbank`, `flashcard`, `osce`, `videos`, `library`.
  * A (folder, title) pair is recorded once — extra copies of the same-titled
  * pack within a category (e.g. root-vs-nested republish duplicates) never
- * re-alert. Each pack also carries its parent-folder chain (`folder.`) so
+ * re-alert. Each pack also carries its parent-folder chain (`folder`) so
  * the alert can say WHERE in the tree it landed.
  * Manifest-only fetches — no leaf content — and they warm the caches the
  * hubs read anyway. Returns null when nothing at all could be loaded
