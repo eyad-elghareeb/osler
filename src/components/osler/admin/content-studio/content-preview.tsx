@@ -39,6 +39,7 @@ import { AdminAssetImage } from "@/components/osler/admin/use-asset-url";
 import { Button } from "@/components/ui/button";
 import { resolveImageForPreview } from "@/components/osler/admin/editors/image-upload";
 import { PREVIEW_MARKDOWN_STYLES } from "@/components/osler/admin/editors/markdown-preview";
+import { rubricLabel } from "@/lib/osler/qbank-pool";
 import type { ContentTreeNode } from "@/components/osler/admin/content-tree-pane";
 import type { ContentType } from "@/components/osler/admin/admin-api";
 
@@ -395,8 +396,8 @@ function WrittenPreview({ data }: { data: any }) {
                 {t("admin.studio.preview.rubric")}
               </p>
               <ul className="list-inside list-disc space-y-px text-[11px] text-muted-foreground">
-                {p.rubric.slice(0, 4).map((r: string, ri: number) => (
-                  <li key={ri}>{r}</li>
+                {p.rubric.slice(0, 4).map((r: unknown, ri: number) => (
+                  <li key={ri}>{rubricLabel(r)}</li>
                 ))}
               </ul>
             </div>

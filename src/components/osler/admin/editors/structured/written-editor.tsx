@@ -11,6 +11,7 @@ import {
   rowKey, useListActions, useRowKeys, useListMutations,
 } from "./shared";
 import { freshId } from "@/components/osler/admin/editors/item-clipboard";
+import { rubricText } from "@/lib/osler/qbank-pool";
 
 /**
  * Structured content editors — full React port of
@@ -205,7 +206,7 @@ export const PromptRow = React.memo(function PromptRow({
         </Field>
         <Field label="Rubric" hint="One item per line">
           <Textarea
-            value={Array.isArray(p.rubric) ? p.rubric.join("\n") : ""}
+            value={rubricText(p.rubric)?.join("\n") ?? ""}
             onChange={(e) => onPatch(i, { rubric: e.target.value.split("\n").filter(Boolean) })}
             readOnly={readOnly}
             rows={3}
