@@ -266,7 +266,7 @@ export interface SessionQuestionChild {
   label?: string;
   question?: string;
   modelAnswer?: string;
-  rubric?: string;
+  rubric?: string[];
   explanation?: string;
 }
 

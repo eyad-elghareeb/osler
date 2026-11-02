@@ -1,0 +1,95 @@
+import { describe, it, expect } from "vitest";
+import {
+  rubricText,
+  rubricLabel,
+  contentToQuestions,
+  countQuestions,
+} from "../../../../src/lib/osler/qbank-pool";
+
+/**
+ * Object-shaped rubrics (`{ id, criterion, maxPoints }` — the published
+ * house schema) once reached renderers typed as string[] and crashed the
+ * written evaluation panel (`toLocaleLowerCase` on an object) and painted
+ * `[object Object]` rows in the admin preview. Everything that touches a
+ * rubric now normalizes through `rubricText` / `rubricLabel`.
+ */
+
+const mixedPack = {
+  type: "mixed",
+  questions: [
+    {
+      id: "m1",
+      question: "Most likely diagnosis?",
+      options: ["A", "B", "C", "D", "E"],
+      correct: 1,
+      explanation: "B.",
+    },
+  ],
+  prompts: [
+    {
+      id: "wp1",
+      prompt: "Outline the management of DKA.",
+      rubric: [
+        { id: "r1", criterion: "Two IV boluses of 0.9% saline", maxPoints: 2 },
+        "Potassium replacement before insulin",
+      ],
+      modelAnswer: "Fluids, potassium, insulin.",
+    },
+  ],
+};
+
+describe("rubricText", () => {
+  it("maps criterion objects and strings to display text", () => {
+    expect(rubricText([{ criterion: "Fluid boluses" }, "K replacement"])).toEqual([
+      "Fluid boluses",
+      "K replacement",
+    ]);
+  });
+
+  it("returns undefined for non-arrays and empty results", () => {
+    expect(rubricText(undefined)).toBeUndefined();
+    expect(rubricText("not an array")).toBeUndefined();
+    expect(rubricText([{ noLabel: true }])).toBeUndefined();
+  });
+
+  it("accepts label/text alias keys", () => {
+    expect(rubricText([{ label: "L" }, { text: "T" }])).toEqual(["L", "T"]);
+  });
+});
+
+describe("rubricLabel", () => {
+  it("extracts one item of either shape", () => {
+    expect(rubricLabel("plain")).toBe("plain");
+    expect(rubricLabel({ criterion: "c" })).toBe("c");
+    expect(rubricLabel(3)).toBe("3");
+  });
+});
+
+describe("contentToQuestions — mixed packs", () => {
+  it("normalizes object rubrics to strings for written prompts", () => {
+    const pool = contentToQuestions(mixedPack, "uid-x", "Mixed test");
+    const written = pool.filter((q) => q.rubric?.length);
+    expect(written).toHaveLength(1);
+    expect(written[0].rubric).toEqual([
+      "Two IV boluses of 0.9% saline",
+      "Potassium replacement before insulin",
+    ]);
+    // No item survives as an object — the crash culprit.
+    for (const item of written[0].rubric ?? []) expect(typeof item).toBe("string");
+  });
+
+  it("keeps MCQ items untouched alongside written ones", () => {
+    const pool = contentToQuestions(mixedPack, "uid-x", "Mixed test");
+    expect(pool).toHaveLength(2);
+    expect(pool[0].correct).toBe(1);
+    expect(countQuestions(mixedPack as never)).toBe(2);
+  });
+
+  it("does not synthesize a rubric fallback into the explanation for object rubrics", () => {
+    const pool = contentToQuestions(mixedPack, "uid-x", "Mixed test");
+    const written = pool[1];
+    expect(written.explanation?.startsWith("Self-grading rubric:")).toBe(true);
+    expect(written.explanation).toContain("Two IV boluses of 0.9% saline");
+    expect(written.explanation).not.toContain("[object Object]");
+  });
+});

@@ -70,7 +70,7 @@ export interface PoolQuestionChild {
   label?: string;
   question?: string;
   modelAnswer?: string;
-  rubric?: string;
+  rubric?: string[];
   explanation?: string;
 }
 
@@ -139,6 +139,38 @@ export type OnlyMode =
 export type OrderMode = "sequential" | "random";
 
 const PROGRESS_FILTER_ORDER: ProgressFilter[] = ["new", "wrong", "flagged"];
+
+/**
+ * Written prompts may carry their rubric as plain strings or as
+ * review objects (`{ id, criterion, maxPoints }` — the published house
+ * schema). Every renderer and grader wants the display text, and nothing
+ * wants `[object Object]` or a `toLocaleLowerCase` TypeError, so both
+ * shapes normalize here once.
+ */
+export function rubricText(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const items = raw
+    .map((r) => {
+      if (typeof r === "string") return r;
+      if (r && typeof r === "object") {
+        const o = r as { criterion?: unknown; label?: unknown; text?: unknown };
+        return String(o.criterion ?? o.label ?? o.text ?? "");
+      }
+      return "";
+    })
+    .filter(Boolean);
+  return items.length > 0 ? items : undefined;
+}
+
+/** Display label for one rubric item of either shape. */
+export function rubricLabel(item: unknown): string {
+  if (typeof item === "string") return item;
+  if (item && typeof item === "object") {
+    const o = item as { criterion?: unknown; label?: unknown; text?: unknown };
+    return String(o.criterion ?? o.label ?? o.text ?? "");
+  }
+  return String(item ?? "");
+}
 
 export function progressFiltersForMode(mode: OnlyMode): ProgressFilter[] {
   return mode === "all" ? [] : mode.split("+").filter(
@@ -393,11 +425,12 @@ export function contentToQuestions(
       label: c.label,
       question: c.question,
       modelAnswer: c.modelAnswer,
-      rubric: c.rubric,
+      rubric: rubricText(c.rubric),
       explanation: c.explanation,
     }));
     const rawImages = p.images ?? p.image;
     const rawExplImages = p.explanationImages ?? p.explanationImage;
+    const rubric = rubricText(p.rubric);
 
     out.push({
       id: p.id,
@@ -408,11 +441,11 @@ export function contentToQuestions(
       modelAnswer: p.modelAnswer,
       explanation:
         p.explanation ??
-        (Array.isArray(p.rubric) && p.rubric.length > 0
-          ? `Self-grading rubric:\n${p.rubric.map((r: string, i: number) => `${i + 1}. ${r}`).join("\n")}`
+        (rubric && rubric.length > 0
+          ? `Self-grading rubric:\n${rubric.map((r: string, i: number) => `${i + 1}. ${r}`).join("\n")}`
           : ""),
       explanationImages: normalizeContentImages(rawExplImages),
-      rubric: p.rubric,
+      rubric,
       tags: p.tags,
       difficulty: p.difficulty ? `${p.difficulty}/5` : undefined,
       children,

@@ -4,6 +4,7 @@
  */
 
 import type { WrittenEvaluation } from "./storage";
+import { rubricText } from "./qbank-pool";
 
 const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta";
 export const WRITTEN_PASSING_PERCENT = 50;
@@ -186,7 +187,7 @@ export async function gradeWithAI(options: GradeOptions): Promise<WrittenEvaluat
   const userPrompt = buildUserPrompt(
     options.question,
     options.modelAnswer || "",
-    options.rubric || [],
+    rubricText(options.rubric) ?? [],
     options.userAnswer,
   );
 

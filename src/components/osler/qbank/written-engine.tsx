@@ -19,6 +19,7 @@ import { Button } from "@/components/ui/button";
 import { gradeWithAI, transcribePhoto } from "@/lib/osler/grading";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { SessionQuestion } from "./shared";
+import { rubricLabel } from "@/lib/osler/qbank-pool";
 
 
 
@@ -1041,7 +1042,8 @@ export function WrittenEvaluationPanel({
   const normalizedExplanation = explanation.toLocaleLowerCase().replace(/\s+/g, " ");
   const repeatsRubric = /self[\s-]*grading rubric/i.test(explanation)
     || !!question.rubric?.length && question.rubric.every((item) =>
-      normalizedExplanation.includes(item.toLocaleLowerCase().replace(/\s+/g, " ")),
+      typeof item === "string"
+      && normalizedExplanation.includes(item.toLocaleLowerCase().replace(/\s+/g, " ")),
     );
   const scoreCount = useCountUp(draft.evaluation?.score ?? 0, { duration: 500 });
   if (!draft.evaluation) return null;
@@ -1147,7 +1149,7 @@ export function WrittenEvaluationPanel({
                     <Circle className="size-4 text-muted-foreground" />
                   )}
                 </motion.span>
-                <span>{item}</span>
+                <span>{rubricLabel(item)}</span>
               </motion.button>
             );
           })}
