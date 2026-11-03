@@ -307,9 +307,20 @@ export async function startBackgroundPrecaching(options?: { force?: boolean }): 
           // they are shared: a 4-core tablet that warms just the current route
           // leaves every other route a blank shell offline, which is the
           // reported bug. An explicit Data Saver choice still skips the sweep.
+          //
+          // Constrained tiers used to warm ONLY the current route's chunks —
+          // measured effect: the first dashboard→qbank tab tap on the target
+          // 4-core tablet paid the full /qbank/ route-exclusive chunk set
+          // (~111 KB gz, 57 KB studio chunk included) as a network round trip
+          // mid-transition, behind a crossfade that is already holding the
+          // frozen old view. The two study hubs the daily flow lands in are
+          // small as route-exclusive sets (qbank +111 KB, flashcards +~35 KB)
+          // and turn that first tap into a SW-cache hit, so they ride along.
           const chunkRoutes: readonly string[] = saveData
             ? [currentRoute.endsWith("/") || currentRoute.includes(".") ? currentRoute : `${currentRoute}/`]
-            : APP_ROUTES;
+            : constrained
+              ? [currentRoute.endsWith("/") || currentRoute.includes(".") ? currentRoute : `${currentRoute}/`, "/qbank/", "/flashcards/"]
+              : APP_ROUTES;
           {
             let budget = MAX_WARM_URLS;
             for (const route of chunkRoutes) {

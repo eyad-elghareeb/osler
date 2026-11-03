@@ -24,6 +24,7 @@ const args = Object.fromEntries(
 const BASE = args.base || "http://localhost:3001";
 const CPU = Number(args.cpu ?? 4);
 const ROUNDS = Number(args.rounds ?? 2);
+const TIER = args.tier === "constrained" ? "constrained" : "standard";
 const SESSION = "osler-local-session";
 
 const browser = await chromium.launch({ channel: "chrome", headless: true });
@@ -36,6 +37,12 @@ await page.addInitScript(`
   try { localStorage.setItem("${SESSION}", JSON.stringify({ id: "sess", deckKind: "local", name: "Perf" })); } catch {}
   for (const t of ["dashboard","qbank-hub","qbank-session","library","osce","flashcards"]) {
     try { localStorage.setItem("osler-walkthrough-v2-" + t, "1"); } catch {}
+  }
+  // Emulate the SM-T580-class target: 4 cores, 2 GB memory. applyPerformanceTier()
+  // reads these at boot and flips data-perf="low" + the constrained warm paths.
+  if ("${TIER}" === "constrained") {
+    Object.defineProperty(navigator, "hardwareConcurrency", { get: () => 4 });
+    Object.defineProperty(navigator, "deviceMemory", { get: () => 2 });
   }
 `);
 await page.addInitScript(`
@@ -178,5 +185,27 @@ const backStats = await measureWindow(
   1400,
 );
 console.log(`swipe -1  ${fmt(backStats)}`);
+
+// Slow-scroll a tall question to the bottom, then flick to the NEXT page
+// while scrolled: exercises the intra-question scroller momentum path AND
+// the crossing's promotion of a scrolled slot (the stable-key scroll reset).
+const scrolled = await measureWindow(async () => {
+  await flick(page, { x: snapRect.x, y: snapRect.y, dx: 2, dy: 620, steps: 40, msPerStep: 9 }); // slow downward scroll
+  await settle(250);
+  await flick(page, { x: snapRect.x, y: snapRect.y - 40, dx: 3, dy: -(snapRect.h * 1.2), steps: 16, msPerStep: 13 }); // cross
+}, 1700);
+const scrollTopNext = await page.evaluate(() => {
+  // after the crossing, the slot for the (now) previous page still holds its
+  // scroll position; the promoted current slot starts at 0. Current slots
+  // carry no aria-hidden, neighbours carry aria-hidden="true".
+  const slots = document.querySelectorAll('[data-vertical-snap="on"] > div > div');
+  for (const el of slots) {
+    if (el.getAttribute("aria-hidden")) continue;
+    const sc = el.querySelector(".osler-scroll");
+    return sc ? sc.scrollTop : null;
+  }
+  return null;
+});
+console.log(`scroll+cross ${fmt(scrolled)} currentScrollTop=${scrollTopNext}`);
 
 await browser.close();
