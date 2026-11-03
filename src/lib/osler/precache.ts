@@ -68,10 +68,6 @@ let isPrecaching = false;
 let isCompleted = false;
 const listeners = new Set<(completed: boolean) => void>();
 
-/** Route-exclusive chunk URLs already pre-evaluated this session (the script
- *  tag injection is idempotent, so repeat warm runs find their scripts and skip). */
-const preEvaluatedChunks = new Set<string>();
-
 /** Check if initial full precaching has finished in the current tab session. */
 export function isSitePrecached(): boolean {
   return isCompleted;
@@ -256,66 +252,6 @@ async function routeShellChunks(route: string, budget: number): Promise<string[]
 }
 
 /**
- * Pre-EVALUATE a destination route's exclusive client chunks at idle.
- *
- * The SW warm (above) only removes the network round trip: the chunk scripts
- * still parse + evaluate on the main thread mid-navigation, behind a
- * crossfade that is already holding the frozen previous view (~50-80 ms at
- * the 4x-throttled target for the /qbank/ route-exclusive set — the 57 KB
- * studio chunk included). Script-tag injection at idle evaluates the SAME
- * webpack registration the route would run on navigation (entries are pure
- * `self.webpackChunk.push` factories, order-independent), so the later tap
- * goes straight to the RSC apply + React commit.
- *
- * Only chunks the current page has NOT already executed (diffed against
- * performance resource entries) and only JS are injected; one script per
- * idle tick behind the gesture cooldown, because a 57 KB chunk evaluates in
- * one synchronous burst (same principle as warmLazySurfaces' heavy chain).
- */
-async function preEvaluateRouteChunks(routesToChunks: Map<string, string[]>): Promise<void> {
-  if (typeof document === "undefined") return;
-  // The precise executed set: everything this page already fetched from
-  // /_next/static (script tags, preloads, dynamic imports).
-  const executed = new Set<string>(activeRouteAssets());
-  // Warm-guard listeners without warmLazySurfaces: app-shell skips that
-  // chain on constrained tiers, so the pre-eval must own its cooldown
-  // (installWarmGestureGuard is an idempotent singleton).
-  const { installWarmGestureGuard, whenQuiet } = await import("./warm-guard");
-  installWarmGestureGuard();
-  const candidates: string[] = [];
-  for (const chunks of routesToChunks.values()) {
-    for (const chunk of chunks) {
-      if (!chunk.endsWith(".js") || preEvaluatedChunks.has(chunk) || executed.has(chunk)) continue;
-      candidates.push(chunk);
-      executed.add(chunk); // don't re-pick another route's same chunk
-    }
-  }
-  if (!candidates.length) return;
-  whenQuiet(() => {
-    const inject = (i: number) => {
-      if (i >= candidates.length) return;
-      const src = candidates[i];
-      preEvaluatedChunks.add(src);
-      if (!document.querySelector(`script[src="${src}"]`)) {
-        const s = document.createElement("script");
-        s.src = src;
-        s.async = true;
-        s.addEventListener("error", () => undefined, { once: true });
-        document.head.appendChild(s);
-      }
-      const next = (n: number) => {
-        const w = window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void };
-        if (typeof w.requestIdleCallback === "function") {
-          w.requestIdleCallback(() => whenQuiet(() => inject(n)), { timeout: 4000 });
-        } else window.setTimeout(() => whenQuiet(() => inject(n)), 200);
-      };
-      next(i + 1);
-    };
-    inject(0);
-  });
-}
-
-/**
  * Warm the app shell after it is already interactive: every route shell, the
  * chunks the active page already loaded, a bounded set of chunks referenced
  * by the other route shells, and the content manifests. The worker must be
@@ -371,28 +307,14 @@ export async function startBackgroundPrecaching(options?: { force?: boolean }): 
           // they are shared: a 4-core tablet that warms just the current route
           // leaves every other route a blank shell offline, which is the
           // reported bug. An explicit Data Saver choice still skips the sweep.
-          //
-          // Constrained tiers used to warm ONLY the current route's chunks —
-          // measured effect: the first dashboard→qbank tab tap on the target
-          // 4-core tablet paid the full /qbank/ route-exclusive chunk set
-          // (~111 KB gz, 57 KB studio chunk included) as a network round trip
-          // mid-transition, behind a crossfade that is already holding the
-          // frozen old view. The two study hubs the daily flow lands in are
-          // small as route-exclusive sets (qbank +111 KB, flashcards +~35 KB)
-          // and turn that first tap into a SW-cache hit, so they ride along.
           const chunkRoutes: readonly string[] = saveData
             ? [currentRoute.endsWith("/") || currentRoute.includes(".") ? currentRoute : `${currentRoute}/`]
-            : constrained
-              ? [currentRoute.endsWith("/") || currentRoute.includes(".") ? currentRoute : `${currentRoute}/`, "/qbank/", "/flashcards/"]
-              : APP_ROUTES;
-          const routeChunks = new Map<string, string[]>();
+            : APP_ROUTES;
           {
             let budget = MAX_WARM_URLS;
             for (const route of chunkRoutes) {
               if (budget <= 0) break;
-              const chunks = await routeShellChunks(route, Math.min(budget, PER_ROUTE_CHUNK_CAP));
-              routeChunks.set(route, chunks);
-              for (const chunk of chunks) {
+              for (const chunk of await routeShellChunks(route, Math.min(budget, PER_ROUTE_CHUNK_CAP))) {
                 // Charge the budget only for chunks that are actually NEW.
                 // Routes share the layout and vendor bundles, so charging
                 // duplicates exhausted the budget around the sixth route and
@@ -420,22 +342,6 @@ export async function startBackgroundPrecaching(options?: { force?: boolean }): 
           sendPrecacheMessageToSW([...urls]);
           isCompleted = true;
           notify(true);
-          // Pre-evaluate the study hub's route-exclusive chunks once the
-          // network warm has fetched them (the SW's CacheFirst handler then
-          // serves the script-tag injection from cache). Reuses the chunk
-          // lists the sweep above already discovered — no second shell fetch.
-          // Same route selection as the constrained chunk warm: the two
-          // routes the daily flow lands in; Data Saver stays on-demand.
-          if (!saveData) {
-            const warmTargets = new Map<string, string[]>();
-            const warmRoute = (r: string) => {
-              const chunks = routeChunks.get(r);
-              if (chunks?.length) warmTargets.set(r, chunks);
-            };
-            warmRoute("/qbank/");
-            warmRoute("/flashcards/");
-            if (warmTargets.size) void preEvaluateRouteChunks(warmTargets);
-          }
         } catch (err) {
           console.warn("[precache] active route warming encountered an issue:", err);
         } finally {

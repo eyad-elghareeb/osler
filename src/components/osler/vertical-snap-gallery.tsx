@@ -139,14 +139,6 @@ function projectMomentum(velocityPxPerSec: number, decelerationRate = 0.998) {
 
 /* ───────────────────────── Types ──────────────────────────────── */
 
-/**
- * Tailwind utility classes that mark scrollable page content. Used by the
- * scroll reset that keeps stable page keys at fresh-mount parity — see the
- * render-side layout effect.
- */
-const SCROLL_CANDIDATE_SELECTOR =
-  ".osler-scroll, .overflow-y-auto, .overflow-y-scroll, .overflow-auto, .overflow-scroll";
-
 export interface VerticalSnapGalleryProps<T> {
   /** The full list of items in the gallery. */
   items: T[];
@@ -1099,48 +1091,6 @@ export function VerticalSnapGallery<T>({
     movedRef.current = false;
   }, [movedRef]);
 
-  // ── Stable page keys ────────────────────────────────────────────
-  // Each slot renders a page keyed by its ITEM index, so a crossing
-  // swaps slot ROLES (which transform/interactivity a page wears) instead
-  // of remounting all three rendered React trees — free on clients where
-  // a full-page remount was the heaviest part of every page turn.
-  //
-  // Fresh-mount parity is preserved explicitly: see the useLayoutEffect
-  // below (scroll positions reset before paint) — the other fresh-mount
-  // guarantee (no stale reconciled choice-button DOM) never applied to
-  // page state, which is parent-owned, so preview→current upgrades flip
-  // only `interactive`-gated subtrees in.
-  const currentSlotRef = React.useRef<HTMLDivElement | null>(null);
-  const lastShownRef = React.useRef<number | null>(null);
-  React.useLayoutEffect(() => {
-    const changed = lastShownRef.current !== shown;
-    lastShownRef.current = shown;
-    if (!changed) return;
-    // A page entering the current slot had no pointer interaction while it
-    // was a preview (pointer-events: none), so only re-entries of a page
-    // that previously held the current slot can carry a non-zero scroll.
-    // Reset every scrollable back to top — exactly what a fresh mount did.
-    const root = currentSlotRef.current;
-    if (!root) return;
-    const reset = (el: HTMLElement) => {
-      if (el.scrollHeight > el.clientHeight + 1 && el.scrollTop !== 0) {
-        el.scrollTop = 0;
-      }
-    };
-    reset(root);
-    for (const el of root.querySelectorAll<HTMLElement>(SCROLL_CANDIDATE_SELECTOR)) {
-      reset(el);
-    }
-  }, [shown]);
-
-  // Pages announce themselves through three roles: only the current one
-  // takes the live transform, owns taps, or renders backdrop edges.
-  type Slot = { idx: number; role: -1 | 0 | 1 };
-  const slots: Slot[] = [];
-  if (hasPrev) slots.push({ idx: shown - 1, role: -1 });
-  slots.push({ idx: shown, role: 0 });
-  if (hasNext) slots.push({ idx: shown + 1, role: 1 });
-
   return (
     <div
       ref={containerRef}
@@ -1161,33 +1111,46 @@ export function VerticalSnapGallery<T>({
       aria-roledescription={disabled ? undefined : "carousel"}
     >
       <div ref={stageRef} className="relative w-full h-full">
-        {slots.map(({ idx, role }) => {
-          const isCurrent = role === 0;
-          return (
-            <motion.div
-              key={`vsg-${idx}`}
-              ref={isCurrent ? currentSlotRef : undefined}
-              style={
-                isCurrent
-                  ? { y: swipeY }
-                  : role === -1
-                    ? { y: prevCardY, visibility: prevVisible, pointerEvents: "none" as const }
-                    : { y: nextCardY, visibility: nextVisible, pointerEvents: "none" as const }
-              }
-              onClick={isCurrent ? () => { if (!movedRef.current) onTap?.(); } : undefined}
-              // Off-screen neighbours skip rendering until a drag brings them
-              // near (absolute inset-0 gives them size, so nothing collapses).
-              // Keeps full-page slides at 60fps on phones (Apple §11).
-              className={cn(
-                isCurrent ? "relative w-full h-full" : "absolute inset-0 [content-visibility:auto]",
-                cardClassName,
-              )}
-              aria-hidden={!isCurrent || undefined}
-            >
-              {renderItem(items[idx], idx, isCurrent)}
-            </motion.div>
-          );
-        })}
+        {hasPrev && (
+          <motion.div
+            key={`vsg-prev-${shown - 1}`}
+            style={{ y: prevCardY, visibility: prevVisible, pointerEvents: "none" as const }}
+            // Off-screen neighbours skip rendering until a drag brings them
+            // near (absolute inset-0 gives them size, so nothing collapses).
+            // Keeps full-page slides at 60fps on phones (Apple §11).
+            className={cn("absolute inset-0 [content-visibility:auto]", cardClassName)}
+            aria-hidden
+          >
+            {renderItem(items[shown - 1], shown - 1, false)}
+          </motion.div>
+        )}
+
+        {/* Keyed by index so each page mounts fresh: the incoming question
+            never inherits the previous page's scrollTop or reconciled
+            choice-button DOM (the split-second stale-status flash). */}
+        <motion.div
+          key={`vsg-current-${shown}`}
+          style={{ y: swipeY }}
+          onClick={() => {
+            if (movedRef.current) return;
+            onTap?.();
+          }}
+          className={cn("relative w-full h-full", cardClassName)}
+        >
+          {renderItem(items[shown], shown, true)}
+        </motion.div>
+
+        {hasNext && (
+          <motion.div
+            key={`vsg-next-${shown + 1}`}
+            style={{ y: nextCardY, visibility: nextVisible, pointerEvents: "none" as const }}
+            // See prev card above: skip off-screen render work.
+            className={cn("absolute inset-0 [content-visibility:auto]", cardClassName)}
+            aria-hidden
+          >
+            {renderItem(items[shown + 1], shown + 1, false)}
+          </motion.div>
+        )}
       </div>
     </div>
   );

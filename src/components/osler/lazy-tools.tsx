@@ -4,7 +4,6 @@ import * as React from "react";
 import dynamic from "next/dynamic";
 import { AlertCircle, Loader2 } from "lucide-react";
 import { resilientImport } from "@/lib/osler/dynamic-import";
-import { installWarmGestureGuard, whenQuiet } from "@/lib/osler/warm-guard";
 import { useI18n } from "@/components/osler/i18n-provider";
 
 /**
@@ -173,12 +172,6 @@ export const MarkdownPreview = withChunkBoundary(dynamic(
  * the single worst chunk's own size.
  */
 export function warmLazySurfaces(): void {
-  // Interaction-aware heavy chain: chunk evaluations must never share the
-  // main thread with a gesture — see warm-guard.ts for the cooldown mechanism
-  // and the measured fail that motivated it.
-  installWarmGestureGuard();
-  const runWhenQuiet = whenQuiet;
-
   void Promise.allSettled([
     import("@/components/osler/calculator"),
     import("@/components/osler/lab-values"),
@@ -203,14 +196,11 @@ export function warmLazySurfaces(): void {
     // The chain also starts 2 s in, not on the very first idle tick: a user's
     // first navigation lands in seconds 1-2 and must not share the main
     // thread with a chunk evaluation (measured 280 ms collision on QBank).
-    // On top of the idle gate, each step also waits out the gesture cooldown
-    // before its import() fetch/eval starts.
     const schedule = (timeout: number) => {
       window.setTimeout(
         () => {
-          if (typeof w.requestIdleCallback === "function") {
-            w.requestIdleCallback(() => runWhenQuiet(run), { timeout: 4000 });
-          } else window.setTimeout(() => runWhenQuiet(run), 200);
+          if (typeof w.requestIdleCallback === "function") w.requestIdleCallback(run, { timeout: 4000 });
+          else window.setTimeout(run, 200);
         },
         timeout,
       );
