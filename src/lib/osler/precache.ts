@@ -68,6 +68,10 @@ let isPrecaching = false;
 let isCompleted = false;
 const listeners = new Set<(completed: boolean) => void>();
 
+/** Route-exclusive chunk URLs already pre-evaluated this session (the script
+ *  tag injection is idempotent, so repeat warm runs find their scripts and skip). */
+const preEvaluatedChunks = new Set<string>();
+
 /** Check if initial full precaching has finished in the current tab session. */
 export function isSitePrecached(): boolean {
   return isCompleted;
@@ -252,6 +256,62 @@ async function routeShellChunks(route: string, budget: number): Promise<string[]
 }
 
 /**
+ * Pre-EVALUATE a destination route's exclusive client chunks at idle.
+ *
+ * The SW warm (above) only removes the network round trip: the chunk scripts
+ * still parse + evaluate on the main thread mid-navigation, behind a
+ * crossfade that is already holding the frozen previous view (~50-80 ms at
+ * the 4x-throttled target for the /qbank/ route-exclusive set — the 57 KB
+ * studio chunk included). Script-tag injection at idle evaluates the SAME
+ * webpack registration the route would run on navigation (entries are pure
+ * `self.webpackChunk.push` factories, order-independent), so the later tap
+ * goes straight to the RSC apply + React commit.
+ *
+ * Only chunks the current page has NOT already executed (diffed against
+ * performance resource entries) and only JS are injected; one script per
+ * idle tick behind the gesture cooldown, because a 57 KB chunk evaluates in
+ * one synchronous burst (same principle as warmLazySurfaces' heavy chain).
+ */
+async function preEvaluateRouteChunks(routes: readonly string[]): Promise<void> {
+  if (typeof document === "undefined") return;
+  // The precise executed set: everything this page already fetched from
+  // /_next/static (script tags, preloads, dynamic imports).
+  const executed = new Set<string>(activeRouteAssets());
+  const { whenQuiet } = await import("./warm-guard");
+  const candidates: string[] = [];
+  for (const route of routes) {
+    for (const chunk of await routeShellChunks(route, PER_ROUTE_CHUNK_CAP)) {
+      if (!chunk.endsWith(".js") || preEvaluatedChunks.has(chunk) || executed.has(chunk)) continue;
+      candidates.push(chunk);
+      executed.add(chunk); // don't re-pick another route's same chunk
+    }
+  }
+  if (!candidates.length) return;
+  whenQuiet(() => {
+    const inject = (i: number) => {
+      if (i >= candidates.length) return;
+      const src = candidates[i];
+      preEvaluatedChunks.add(src);
+      if (!document.querySelector(`script[src="${src}"]`)) {
+        const s = document.createElement("script");
+        s.src = src;
+        s.async = true;
+        s.addEventListener("error", () => undefined, { once: true });
+        document.head.appendChild(s);
+      }
+      const next = (n: number) => {
+        const w = window as Window & { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void };
+        if (typeof w.requestIdleCallback === "function") {
+          w.requestIdleCallback(() => whenQuiet(() => inject(n)), { timeout: 4000 });
+        } else window.setTimeout(() => whenQuiet(() => inject(n)), 200);
+      };
+      next(i + 1);
+    };
+    inject(0);
+  });
+}
+
+/**
  * Warm the app shell after it is already interactive: every route shell, the
  * chunks the active page already loaded, a bounded set of chunks referenced
  * by the other route shells, and the content manifests. The worker must be
@@ -353,6 +413,14 @@ export async function startBackgroundPrecaching(options?: { force?: boolean }): 
           sendPrecacheMessageToSW([...urls]);
           isCompleted = true;
           notify(true);
+          // Pre-evaluate the study hub's route-exclusive chunks once the
+          // network warm has fetched them (the SW's CacheFirst handler then
+          // serves the script-tag injection from cache). Same route selection
+          // as the constrained chunk warm: the two routes the daily flow
+          // lands in; Data Saver keeps everything on-demand.
+          if (!saveData) {
+            void preEvaluateRouteChunks(["/qbank/", "/flashcards/"]);
+          }
         } catch (err) {
           console.warn("[precache] active route warming encountered an issue:", err);
         } finally {

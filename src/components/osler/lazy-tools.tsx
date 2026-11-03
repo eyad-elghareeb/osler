@@ -4,6 +4,7 @@ import * as React from "react";
 import dynamic from "next/dynamic";
 import { AlertCircle, Loader2 } from "lucide-react";
 import { resilientImport } from "@/lib/osler/dynamic-import";
+import { installWarmGestureGuard, whenQuiet } from "@/lib/osler/warm-guard";
 import { useI18n } from "@/components/osler/i18n-provider";
 
 /**
@@ -173,28 +174,10 @@ export const MarkdownPreview = withChunkBoundary(dynamic(
  */
 export function warmLazySurfaces(): void {
   // Interaction-aware heavy chain: chunk evaluations must never share the
-  // main thread with a gesture. A pointerdown / wheel / key opens a cooldown
-  // window and the chain defers its next idle tick while the window is open
-  // (the chain still completes — at the first quiet slot). Measured fail:
-  // the notes-panel chunk's 304 ms evaluation landed mid-flick on the QBank
-  // content tab because requestIdleCallback cannot know a drag is running.
-  let gestureCooldownUntil = 0;
-  const markGesture = () => {
-    gestureCooldownUntil = performance.now() + 1500;
-  };
-  if (!(window as { __oslerWarmGuard?: boolean }).__oslerWarmGuard) {
-    (window as { __oslerWarmGuard?: boolean }).__oslerWarmGuard = true;
-    for (const t of ["pointerdown", "wheel", "keydown"] as const) {
-      window.addEventListener(t, markGesture, { capture: true, passive: true });
-    }
-  }
-  const runWhenQuiet = (run: () => void) => {
-    const tick = () => {
-      if (performance.now() >= gestureCooldownUntil) run();
-      else window.setTimeout(tick, 400);
-    };
-    tick();
-  };
+  // main thread with a gesture — see warm-guard.ts for the cooldown mechanism
+  // and the measured fail that motivated it.
+  installWarmGestureGuard();
+  const runWhenQuiet = whenQuiet;
 
   void Promise.allSettled([
     import("@/components/osler/calculator"),
