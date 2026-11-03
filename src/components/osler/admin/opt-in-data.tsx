@@ -97,13 +97,25 @@ export function OptInBlock({ icon, title, description, busy = false, failed = fa
  * gate opens on arrival when the admin turned auto-load on in Admin →
  * Settings → Behavior (persisted), or when they already clicked a "Load
  * data" prompt on this route earlier in the current browser session.
- * The effect is idempotent (it re-fires on no-op re-renders), and the
- * provider boots at the built-in default before hydrating, so a persisted
- * "on" reaches the gate as exactly one off→on flip.
+ *
+ * The effect re-fires on re-renders (the inline `prime` callback gets a
+ * fresh identity each render), and the provider boots at the built-in
+ * default before hydrating, so a persisted "on" is caught as exactly one
+ * off→on flip. That re-fire is only safe if no caller has yet primed, so a
+ * ref guards the call: prime() runs at most once per mount. A caller whose
+ * prime is non-idempotent (Content Studio re-arms its loading flag there)
+ * would otherwise be re-armed by every render of its own — validation
+ * badges streaming in was enough to flip the loading state back on after
+ * the load had cleared it, pinning the tab's loading overlay for good.
  */
 export function useAutoPrime(prime: () => void) {
   const { settings } = useAdminSettings();
+  const firedRef = React.useRef(false);
   React.useEffect(() => {
-    if (settings.autoLoadSections || readSessionRoutes().has(currentRouteKey())) prime();
+    if (firedRef.current) return;
+    if (settings.autoLoadSections || readSessionRoutes().has(currentRouteKey())) {
+      firedRef.current = true;
+      prime();
+    }
   }, [settings.autoLoadSections, prime]);
 }
