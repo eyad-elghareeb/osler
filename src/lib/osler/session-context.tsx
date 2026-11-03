@@ -29,7 +29,6 @@ import { flushPendingTickets } from "@/lib/osler/support";
 import { maybeReportGuestPresence } from "@/lib/osler/guest-presence";
 import { getConfig, isConfigCached } from "@/lib/osler/config";
 import { hasConflict, claimGuestScopedSettings, setActiveAccountScope, storage, type DataSummary } from "@/lib/osler/storage";
-import { isConstrainedDevice } from "@/lib/osler/performance";
 
 interface SessionContextType {
   username: string | null;
@@ -180,31 +179,12 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
     if (!mayRevive) setLoading(false);
   }, []);
 
-  // PDF fonts expand to several megabytes once decoded to base64. Do not do
-  // that work at startup on constrained Android devices: exports load them
-  // immediately before generating instead. Capable devices retain a delayed
-  // idle warm-up so their first export remains instant.
-  React.useEffect(() => {
-    if (isConstrainedDevice()) return;
-    let cancelled = false;
-    const warm = () => {
-      if (cancelled) return;
-      void import("@/lib/osler/pdf-fonts").then(({ loadPdfFonts }) => loadPdfFonts());
-    };
-    const host = window as Window & {
-      requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number;
-      cancelIdleCallback?: (handle: number) => void;
-    };
-    const canIdle = "requestIdleCallback" in host;
-    const handle = canIdle
-      ? host.requestIdleCallback!(warm, { timeout: 12_000 })
-      : window.setTimeout(warm, 8_000);
-    return () => {
-      cancelled = true;
-      if (canIdle) host.cancelIdleCallback?.(handle);
-      else window.clearTimeout(handle);
-    };
-  }, []);
+  // PDF fonts are no longer warmed at idle: eager work fetched 17 TTFs and
+  // base64-expanded several megabytes of strings into retained memory on
+  // every route boot, which dominated the boot window on capable devices.
+  // The PDF export barrel (`@/lib/osler/pdf`) awaits `loadPdfFonts()` itself,
+  // so the first export loads fonts on demand (network served from the SW
+  // precache once warmed).
 
   /**
    * Persist a local-mode username to sessionStorage (per-tab) + localStorage
