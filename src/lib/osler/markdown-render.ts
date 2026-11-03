@@ -114,17 +114,40 @@ function escapeBarePercent(span: string): string {
   return out;
 }
 
-/** …applied to the delimiters remark-math parses: $$…$$ blocks, \[…\] display
- * blocks and single-$ inline spans. */
+/** …applied to the delimiters remark-math parses: $$…$$ blocks (both authored
+ * and lifted from same-liners via blockifyInlineDisplayMath) and single-$
+ * inline spans left over after normalizeBracketDelimiters converts the bracket
+ * forms. */
 function escapePercentInMath(md: string): string {
   return md.replace(
-    /(\$\$[\s\S]*?\$\$|\\\[[\s\S]*?\\\]|(?:^|[^\n$])\$[^\n$]+?\$)/g,
-    (span: string) => {
-      // The inline single-$ alternative may include one leading non-$ char
-      // before the opener; escaping it is a no-op for non-percent chars.
-      return escapeBarePercent(span);
-    },
+    /(\$\$[\s\S]*?\$\$|\$[^\n$]+?\$)/g,
+    (span: string) => escapeBarePercent(span),
   );
+}
+
+/**
+ * LaTeX bracket delimiters get destroyed by markdown's escape stage before
+ * remark-math ever sees them (`\[x\]` becomes a bare `[x]` — brackets were
+ * already stripped on the pre-math renderer, the difference is now they can be
+ * *rendered* instead). remark-math only parses `$`/`$$` forms, so lift authored
+ * `\(…\)` and `\[…\]` to their dollar equivalents on the markdown side. Skips
+ * fenced and indented code, where both parenthesis forms are literal.
+ */
+function normalizeBracketDelimiters(md: string): string {
+  const lines = md.split("\n");
+  let fence = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^\s*(```|~~~)/.test(line)) {
+      fence = !fence;
+      continue;
+    }
+    if (fence || /^[ ]{4,}|\t/.test(line)) continue;
+    lines[i] = line
+      .replace(/\\\(((?:[^\\)]|\\.)+?)\\\)/g, (_m, tex: string) => `$${tex}$`)
+      .replace(/\\\[((?:[^\n\\]|\\.)+?)\\\]/g, (_m, tex: string) => `\n$$\n${tex}\n$$\n`);
+  }
+  return lines.join("\n");
 }
 
 /**
@@ -134,7 +157,7 @@ function escapePercentInMath(md: string): string {
  * line wraps on a phone. Content packs author formulas inline, so lift every
  * same-line $$…$$ to its own block: the label's remaining sentence starts a new
  * paragraph, which reads like the source document the pack was transcribed
- * from. Skips fenced code, where $$ is literal.
+ * from. Skips fenced and indented code, where $$ is literal.
  */
 function blockifyInlineDisplayMath(md: string): string {
   const lines = md.split("\n");
@@ -145,7 +168,7 @@ function blockifyInlineDisplayMath(md: string): string {
       fence = !fence;
       continue;
     }
-    if (fence) continue;
+    if (fence || /^[ ]{4,}|\t/.test(line)) continue;
     lines[i] = line.replace(/\$\$([^$]+?)\$\$/g, (_m, tex: string) => `\n$$\n${tex}\n$$\n`);
   }
   return lines.join("\n");
@@ -322,12 +345,18 @@ export async function renderFullMarkdown(
     // sanitizer never has to whitelist KaTeX's markup.
     const math = MATH_HINT.test(prepared) ? await loadMath() : null;
     if (math) {
+      prepared = normalizeBracketDelimiters(prepared);
       prepared = blockifyInlineDisplayMath(prepared);
       prepared = escapePercentInMath(prepared);
     }
     let chain = p.unified()
       .use(p.remarkParse as never)
       .use(p.remarkGfm as never);
+    // single-$ TEXT math stays on (the micromark default) because
+    // normalizeBracketDelimiters lifts authored \(…\) to $…$ and that inline
+    // form must parse. The trade-off: bare "$5 … $10" could parse as a
+    // formula — today's packs contain zero single-$ instances, and authors
+    // escape currency as \$ when it ever matters.
     if (math) chain = chain.use(math.remarkMath as never);
     chain = chain
       .use(p.remarkRehype as never, { allowDangerousHtml: true })
