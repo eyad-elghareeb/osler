@@ -204,6 +204,11 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
   const [unifiedStagedByCat, setUnifiedStagedByCat] = React.useState<Record<string, R2Item[]>>({});
   const [manifestTree, setManifestTree] = React.useState<ContentTreeNode[]>([]);
   const [unifiedLoading, setUnifiedLoading] = React.useState(false);
+  // Bumped by retry affordances to re-run the manifest pass: its base deps
+  // (loadUnified, t, studioPrimed) are stable for the life of the mount, so
+  // without this key a manifest failure could never be retried — the R2-only
+  // retry could not heal the half of the tree that comes from manifests.
+  const [manifestReloadKey, setManifestReloadKey] = React.useState(0);
   // Deferred: the studio's manifest pass + full R2 listing wait for an
   // explicit click (the workspace is unusable without the tree anyway).
   const [studioPrimed, setStudioPrimed] = React.useState(false);
@@ -462,7 +467,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
 
     void loadManifestFirst();
     return () => { cancelled = true; };
-  }, [loadUnified, t, studioPrimed]);
+  }, [loadUnified, t, studioPrimed, manifestReloadKey]);
 
   // ── Build the unified tree ────────────────────────────────────────────
   const unifiedTree = React.useMemo(() => {
@@ -995,14 +1000,26 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
   }
 
   // ── Render: R2 not configured ─────────────────────────────────────────
-  if (r2Missing && unifiedTree.length === 0) {
+  // Fires only when NOTHING can paint: manifests failed AND no managed/R2
+  // data exists. unifiedTree always carries the five category fallback
+  // roots, so gating on its length would make this branch unreachable —
+  // check the actual data sources instead.
+  if (r2Missing && manifestTree.length === 0 && unifiedObjects.length === 0) {
     return (
       <EmptyState
         icon={AlertCircle}
         title={t("admin.content.noR2")}
         description={t("admin.content.noR2Desc")}
         actions={
-          <Button size="sm" variant="outline" onClick={() => void loadUnified()} disabled={unifiedLoading}>
+          <Button
+            size="sm"
+            variant="outline"
+            // Same contract as the r2 banner above: bump the key only — the
+            // manifest effect owns the loadUnified call, so overlapping
+            // generations can never leave the loading flag armed.
+            onClick={() => setManifestReloadKey((k) => k + 1)}
+            disabled={unifiedLoading}
+          >
             {unifiedLoading ? <Loader2 className="me-1.5 size-3.5 animate-spin" /> : <RefreshCw className="me-1.5 size-3.5" />}
             {t("admin.studio.refresh")}
           </Button>
@@ -1031,6 +1048,28 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
           visible h1. Give screen readers the page identity without adding a
           visual header above the toolbar. */}
       <h1 className="sr-only">{t("admin.nav.content")}</h1>
+
+      {/* R2 listing is unreachable (503) but manifests still paint — say so
+          above the workspace instead of silently showing a reduced tree.
+          Retrying the strip re-runs the manifest pass too, so whichever half
+          failed is healed. */}
+      {r2Missing && (
+        <div className="flex shrink-0 items-center gap-2 border-b border-destructive/30 bg-destructive-soft px-3 sm:px-4 py-2 text-xs text-destructive">
+          <AlertCircle className="size-3.5 shrink-0" aria-hidden />
+          <span className="min-w-0 flex-1">{t("admin.content.noR2Desc")}</span>
+          {/* Retry bumps only the manifest-reload key — the manifest effect
+              owns the loadUnified call (with the right background flag), so
+              two overlapping generations can never arm the loading flag and
+              then skip clearing it. */}
+          <button
+            type="button"
+            onClick={() => { haptic("selection"); setManifestReloadKey((k) => k + 1); }}
+            className="shrink-0 font-medium underline underline-offset-2 hover:opacity-80"
+          >
+            {t("admin.studio.refresh")}
+          </button>
+        </div>
+      )}
 
       {/* Single toolbar - navigation, breadcrumbs, search/filters, and the
           Upload / New folder / New content actions all live in one row. */}
