@@ -2,16 +2,18 @@
  * Interaction-aware warm guard.
  *
  * Chunk evaluations and other idle maintenance must never share the main
- * thread with a user gesture. Three listener families open a cooldown
- * window and any deferred step waits for the window to close (the work
- * still completes — at the first quiet slot):
- *  - pointerdown/wheel/keydown: the discrete gesture start events.
- *  - pointermove: REQUIRED for drags. The round-3 regression: a swipe-back
- *    drag longer than WINDOW_MS outlived its pointerdown's window (one
- *    pointerdown, no move listener), an idle callback fired mid-drag and a
- *    57 KB route-chunk evaluation landed inside the gesture window. While
- *    the pointer is moving, the window stays open; work resumes only
- *    1.5 seconds after the LAST motion.
+ * thread with a user gesture. Listeners open a cooldown window and any
+ * deferred step waits for the window to close (the work still completes —
+ * at the first quiet slot):
+ *  - pointer events (down/move): the gesture family. pointerdown opens the
+ *    window; pointermove is REQUIRED for drags — a swipe-back drag longer
+ *    than WINDOW_MS outlives its pointerdown's window (one pointerdown, no
+ *    move listener), an idle callback fired mid-drag and a 57 KB route-chunk
+ *    evaluation landed inside the gesture window. While the pointer is
+ *    moving, the window stays open; work resumes only 1.5 seconds after
+ *    the LAST motion.
+ *  - wheel: scrolls likewise refresh the window.
+ *  - keydown: keyboard-driven activity.
  */
 
 const WINDOW_MS = 1500;
