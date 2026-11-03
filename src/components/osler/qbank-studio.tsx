@@ -191,8 +191,12 @@ export function QBankStudio({
   // ref so re-renders don't disturb it. When the answer is revealed, the
   // elapsed time (minus paused intervals and idle stretches) is stamped onto
   // session.questionTimes and passed through to storage.recordAnswer for the
-  // analytics layer.
-  const qTimersRef = React.useRef<Record<number, { start: number; pausedMs: number; idleMs: number }>>({});
+  // analytics layer. `freeze` pins the committed elapsed: tutor mode stamps
+  // at reveal, but a timed exam never reveals mid-attempt, so its timers are
+  // frozen when the answer is chosen (or the user leaves the question) —
+  // otherwise every earlier question's "time spent" would keep accruing the
+  // wall clock spent on later questions until the exam ends.
+  const qTimersRef = React.useRef<Record<number, { start: number; pausedMs: number; idleMs: number; freeze?: number }>>({});
   // Gaps longer than this with zero pointer/key input don't count toward
   // "active" study time — only the first minute of each gap does, so normal
   // quiet thinking still accrues but an abandoned tab doesn't.
@@ -238,6 +242,9 @@ export function QBankStudio({
   const getQuestionTimeMs = (idx: number): number | undefined => {
     const timer = qTimersRef.current[idx];
     if (!timer) return undefined;
+    // A frozen timer stays at its commit instant, however long the session
+    // runs afterwards.
+    if (timer.freeze != null) return timer.freeze > 0 ? timer.freeze : undefined;
     // Paused stretches and unattended gaps are not reading time. The idle
     // credit keeps the first minute of a quiet stretch (see above), so normal
     // thinking still accrues while an abandoned tab doesn't.
@@ -249,6 +256,23 @@ export function QBankStudio({
     const timeMs = getQuestionTimeMs(idx);
     if (timeMs == null) return undefined;
     setSession((s) => (s ? { ...s, questionTimes: { ...s.questionTimes, [q.id]: timeMs } } : s));
+    return timeMs;
+  };
+
+  // Timed-mode only (tutor mode stamps at reveal instead). First freeze wins:
+  // re-selecting an answer or re-visiting the question never rewinds it. The
+  // value is also stamped into session.questionTimes, so the 500ms/5s
+  // auto-saves carry committed times through a mid-exam hard refresh —
+  // qTimersRef is a ref and dies with the mount.
+  const freezeQuestionTime = (idx: number): number | undefined => {
+    const timer = qTimersRef.current[idx];
+    if (!timer || timer.freeze != null) return undefined;
+    timer.freeze = Math.max(0, Date.now() - timer.start - timer.pausedMs - timer.idleMs);
+    const timeMs = timer.freeze > 0 ? timer.freeze : undefined;
+    const q = sessionRef.current?.questions[idx];
+    if (q && timeMs != null) {
+      setSession((s) => (s ? { ...s, questionTimes: { ...s.questionTimes, [q.id]: timeMs } } : s));
+    }
     return timeMs;
   };
 
@@ -304,6 +328,35 @@ export function QBankStudio({
         : cur
     );
   }, []);
+
+  // Timed mode: freeze the question the user just LEFT. Selection freezes the
+  // current one when it's answered (onSelect below); this covers unanswered
+  // questions (and written drafts, which have no onSelect) so a question's
+  // "time spent" is the time spent on IT — never the rest-of-exam wall clock
+  // since first viewing it.
+  const timedPrevRef = React.useRef<number | null>(null);
+  React.useEffect(() => {
+    const s = sessionRef.current;
+    const prev = timedPrevRef.current;
+    timedPrevRef.current = s ? s.current : null;
+    if (prev == null || prev === s?.current) return;
+    if (!s || s.mode !== "timed" || s.isReview || s.completedAt) return;
+    freezeQuestionTime(prev);
+  }, [session]);
+
+  // A fresh sessionId (start, restart, tracker relaunch) starts its
+  // per-question timers from scratch — index-keyed timers for the OLD
+  // questions must never leak into the new pool, or its first question
+  // inherits the previous attempt's elapsed time.
+  const sessionIdRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    const id = session?.sessionId ?? null;
+    if (sessionIdRef.current === id) return;
+    sessionIdRef.current = id;
+    if (id == null) return;
+    qTimersRef.current = {};
+    timedPrevRef.current = null;
+  }, [session?.sessionId]);
 
   // Track whether this component instance has ever owned a live session.
   // The auto-save effect must NOT clear the active record on initial mount
@@ -946,7 +999,10 @@ export function QBankStudio({
         correct,
         flagged: !!s.flagged[i],
         dismissed: !!s.dismissAfterCorrect && correct,
-        timeMs: stampQuestionTime(i, q),
+        // Frozen committed time, else the ref-timer's live elapsed. The
+        // questionTimes fallback covers a mid-exam refresh: qTimersRef dies
+        // with the mount, but the commit-time stamps auto-saved before it.
+        timeMs: stampQuestionTime(i, q) ?? s.questionTimes?.[q.id],
         tags: q.tags,
         difficulty: q.difficulty,
       });
@@ -1288,6 +1344,10 @@ export function QBankStudio({
               }
               return next;
             });
+
+            // Timed exam: picking an answer commits the question — freeze its
+            // elapsed time here (tutor mode instead stamps at reveal / submit).
+            if (session.mode === "timed") freezeQuestionTime(session.current);
 
             if (willAutoSubmit && q && isMCQ) {
               // Record progress for the auto-submitted answer.
