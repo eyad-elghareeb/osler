@@ -135,7 +135,7 @@ export function ExplanationCard({
             <Lightbulb className="size-4 text-primary" />
             <h3 className="text-sm font-semibold text-foreground">{t("qbank.explanation.title")}</h3>
           </div>
-          <div className="osler-prose text-[14px]" style={{ whiteSpace: "pre-wrap" }} dir={dirForContent(lang)} lang={lang ?? undefined}>
+          <div className="osler-prose text-[14px]" dir={dirForContent(lang)} lang={lang ?? undefined}>
             <MarkdownContent
               markdown={q.explanation || t("qbank.explanation.noExplanation")}
               category={explanationBase.category}
@@ -203,7 +203,7 @@ export function ExplanationCard({
           <Lightbulb className="size-4 text-primary" />
           <h3 className="text-sm font-semibold text-foreground">{t("qbank.explanation.title")}</h3>
         </div>
-        <div className="osler-prose text-[14px]" style={{ whiteSpace: "pre-wrap" }} dir="auto">
+        <div className="osler-prose text-[14px]" dir="auto">
           <MarkdownContent
             markdown={q.explanation || t("qbank.explanation.noExplanation")}
             category={explanationBase.category}

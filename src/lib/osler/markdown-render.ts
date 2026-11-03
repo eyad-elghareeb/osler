@@ -126,10 +126,10 @@ function resolveImage(src: string, category: string, packPath: string): string |
  * Returns the synchronous subset's HTML unchanged when the pipeline fails, so a
  * missing plugin can never leave a question blank.
  *
- * Blank-line runs are collapsed to one. The explanation card renders inside a
- * `white-space: pre-wrap` container, where a run of newlines is VISIBLE as a
- * block of empty lines — and the serialize step can emit a dozen where the
- * source had one.
+ * The serialize step emits a `\n` after every block element; call sites must
+ * not render question HTML inside a `white-space: pre-wrap` container or those
+ * newlines show as extra empty lines between sections (the explanation card
+ * once did exactly that — double spacing on every paragraph boundary).
  */
 export async function renderFullMarkdown(
   markdown: string,
@@ -172,7 +172,7 @@ export async function renderFullMarkdown(
       .use(p.rehypeSanitize as never, schemaFor(p.defaultSchema))
       .use(p.rehypeStringify as never)
       .process(prepared);
-    const html = String(file).replace(/\n{3,}/g, "\n\n");
+    const html = String(file);
     cache.set(key, html);
     if (cache.size > CACHE_LIMIT) {
       const oldest = cache.keys().next().value;
