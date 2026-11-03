@@ -2,12 +2,16 @@
  * Interaction-aware warm guard.
  *
  * Chunk evaluations and other idle maintenance must never share the main
- * thread with a user gesture: a pointerdown / wheel / keydown opens a
- * cooldown window and any deferred step waits for the window to close
- * (the work still completes — at the first quiet slot). Measured fail it
- * protects against: a 304 ms notes-panel chunk evaluation landing mid-flick
- * on the QBank content tab, because requestIdleCallback cannot know a drag
- * is running.
+ * thread with a user gesture. Three listener families open a cooldown
+ * window and any deferred step waits for the window to close (the work
+ * still completes — at the first quiet slot):
+ *  - pointerdown/wheel/keydown: the discrete gesture start events.
+ *  - pointermove: REQUIRED for drags. The round-3 regression: a swipe-back
+ *    drag longer than WINDOW_MS outlived its pointerdown's window (one
+ *    pointerdown, no move listener), an idle callback fired mid-drag and a
+ *    57 KB route-chunk evaluation landed inside the gesture window. While
+ *    the pointer is moving, the window stays open; work resumes only
+ *    1.5 seconds after the LAST motion.
  */
 
 const WINDOW_MS = 1500;
@@ -22,7 +26,7 @@ function markGesture() {
 export function installWarmGestureGuard(): void {
   if (typeof window === "undefined" || guardInstalled) return;
   guardInstalled = true;
-  for (const t of ["pointerdown", "wheel", "keydown"] as const) {
+  for (const t of ["pointerdown", "pointermove", "wheel", "keydown"] as const) {
     window.addEventListener(t, markGesture, { capture: true, passive: true });
   }
 }

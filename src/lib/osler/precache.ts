@@ -272,15 +272,19 @@ async function routeShellChunks(route: string, budget: number): Promise<string[]
  * idle tick behind the gesture cooldown, because a 57 KB chunk evaluates in
  * one synchronous burst (same principle as warmLazySurfaces' heavy chain).
  */
-async function preEvaluateRouteChunks(routes: readonly string[]): Promise<void> {
+async function preEvaluateRouteChunks(routesToChunks: Map<string, string[]>): Promise<void> {
   if (typeof document === "undefined") return;
   // The precise executed set: everything this page already fetched from
   // /_next/static (script tags, preloads, dynamic imports).
   const executed = new Set<string>(activeRouteAssets());
-  const { whenQuiet } = await import("./warm-guard");
+  // Warm-guard listeners without warmLazySurfaces: app-shell skips that
+  // chain on constrained tiers, so the pre-eval must own its cooldown
+  // (installWarmGestureGuard is an idempotent singleton).
+  const { installWarmGestureGuard, whenQuiet } = await import("./warm-guard");
+  installWarmGestureGuard();
   const candidates: string[] = [];
-  for (const route of routes) {
-    for (const chunk of await routeShellChunks(route, PER_ROUTE_CHUNK_CAP)) {
+  for (const chunks of routesToChunks.values()) {
+    for (const chunk of chunks) {
       if (!chunk.endsWith(".js") || preEvaluatedChunks.has(chunk) || executed.has(chunk)) continue;
       candidates.push(chunk);
       executed.add(chunk); // don't re-pick another route's same chunk
@@ -381,11 +385,14 @@ export async function startBackgroundPrecaching(options?: { force?: boolean }): 
             : constrained
               ? [currentRoute.endsWith("/") || currentRoute.includes(".") ? currentRoute : `${currentRoute}/`, "/qbank/", "/flashcards/"]
               : APP_ROUTES;
+          const routeChunks = new Map<string, string[]>();
           {
             let budget = MAX_WARM_URLS;
             for (const route of chunkRoutes) {
               if (budget <= 0) break;
-              for (const chunk of await routeShellChunks(route, Math.min(budget, PER_ROUTE_CHUNK_CAP))) {
+              const chunks = await routeShellChunks(route, Math.min(budget, PER_ROUTE_CHUNK_CAP));
+              routeChunks.set(route, chunks);
+              for (const chunk of chunks) {
                 // Charge the budget only for chunks that are actually NEW.
                 // Routes share the layout and vendor bundles, so charging
                 // duplicates exhausted the budget around the sixth route and
@@ -415,11 +422,19 @@ export async function startBackgroundPrecaching(options?: { force?: boolean }): 
           notify(true);
           // Pre-evaluate the study hub's route-exclusive chunks once the
           // network warm has fetched them (the SW's CacheFirst handler then
-          // serves the script-tag injection from cache). Same route selection
-          // as the constrained chunk warm: the two routes the daily flow
-          // lands in; Data Saver keeps everything on-demand.
+          // serves the script-tag injection from cache). Reuses the chunk
+          // lists the sweep above already discovered — no second shell fetch.
+          // Same route selection as the constrained chunk warm: the two
+          // routes the daily flow lands in; Data Saver stays on-demand.
           if (!saveData) {
-            void preEvaluateRouteChunks(["/qbank/", "/flashcards/"]);
+            const warmTargets = new Map<string, string[]>();
+            const warmRoute = (r: string) => {
+              const chunks = routeChunks.get(r);
+              if (chunks?.length) warmTargets.set(r, chunks);
+            };
+            warmRoute("/qbank/");
+            warmRoute("/flashcards/");
+            if (warmTargets.size) void preEvaluateRouteChunks(warmTargets);
           }
         } catch (err) {
           console.warn("[precache] active route warming encountered an issue:", err);
