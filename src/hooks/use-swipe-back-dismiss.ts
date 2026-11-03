@@ -98,6 +98,10 @@ export type SwipeBackDismissProps = {
     e: unknown,
     info: { offset: { x: number; y: number }; velocity: { x: number; y: number } },
   ) => void;
+  /** Captures the trailing click a drag can leave behind (see CLICK_SUPPRESS_MS). */
+  onClickCapture?: (e: React.MouseEvent) => void;
+  onPointerDownCapture?: (e: React.PointerEvent) => void;
+  onPointerUpCapture?: (e: React.PointerEvent) => void;
   style?: React.CSSProperties;
 };
 
@@ -114,6 +118,16 @@ const MIN_OFFSET_PX = 24;
  * (whose secondary travel dwarfs the primary by 5–10×).
  */
 const AXIS_DOMINANCE = 0.6;
+/**
+ * Window in which a `click` following the end of a drag is swallowed. A
+ * touch/pen/mouse drag that ends over a tappable card still produces a
+ * click on that card (the browser's slop suppression only reliably covers
+ * touch drags) — on the QBank home content tab this fired the launch
+ * dialog for whatever leaf pack sat under the release point right after
+ * the layer popped. Only clicks trailing an actual drag are suppressed;
+ * taps (no drag start) open nothing here and keep their native click.
+ */
+const CLICK_SUPPRESS_MS = 250;
 
 /**
  * Returns motion.div props that add drag-to-dismiss behavior matching the
@@ -137,11 +151,16 @@ export function useSwipeBackDismiss(
     elasticity = 0.7,
   } = options;
 
-  // Keep the latest onDismiss in a ref so the returned motion handlers
-  // always call the freshest callback without forcing a re-render.
-  // MUST be called unconditionally to comply with the Rules of Hooks.
+  // Timestamps marking the current/last drag interaction:
+  //  - dragStartedAtRef: open while a drag is in progress (onDragStart).
+  //  - dragEndedAtRef: pointerup of that drag. IMPORTANT: framer-motion
+  //    fires onDragEnd ~10ms AFTER the trailing click dispatch, so onDragEnd
+  //    alone can never gate an immediate click — the pointerup capture
+  //    handler below is the anchor the suppression window runs from.
   const onDismissRef = React.useRef(onDismiss);
   onDismissRef.current = onDismiss;
+  const dragStartedAtRef = React.useRef(0);
+  const dragEndedAtRef = React.useRef(0);
 
   // Memoize the returned prop bag so it stays stable across renders when
   // the inputs don't change. Avoids needless motion.div re-renders.
@@ -158,7 +177,34 @@ export function useSwipeBackDismiss(
       dragMomentum: false as const,
       dragTransition: { ...MOTION_SPRING.push } as Transition,
       onDragStart: () => {
+        dragStartedAtRef.current = performance.now();
         if (hapticFeedback) haptic("selection");
+      },
+      // A new pointer interaction supersedes any pending trailing-click
+      // suppression (a fresh tap right after a drag must still tap) and
+      // starts from a clean gesture slate.
+      onPointerDownCapture: () => {
+        dragEndedAtRef.current = 0;
+        dragStartedAtRef.current = 0;
+      },
+      onPointerUpCapture: () => {
+        // Only the pointerup of an actual drag opens the window; a plain
+        // tap (never dragged) keeps its native click.
+        if (dragStartedAtRef.current) dragEndedAtRef.current = performance.now();
+      },
+      // A drag ending over a tappable child still emits a click on it —
+      // swallow clicks that trail a drag so the release point never acts as
+      // a tap (capture phase runs before any child handler).
+      onClickCapture: (e: React.MouseEvent) => {
+        if (
+          dragEndedAtRef.current > 0 &&
+          performance.now() - dragEndedAtRef.current < CLICK_SUPPRESS_MS
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+        dragEndedAtRef.current = 0;
+        dragStartedAtRef.current = 0;
       },
     };
 
@@ -171,6 +217,7 @@ export function useSwipeBackDismiss(
         dragElastic: { top: 0, bottom: elasticity },
         style: { touchAction: "pan-y" } as React.CSSProperties,
         onDragEnd: (_e, info) => {
+          dragEndedAtRef.current = performance.now();
           const oy = info.offset.y;
           const vy = info.velocity.y;
           // Downward-dominant with real downward travel: a fast horizontal
@@ -196,6 +243,7 @@ export function useSwipeBackDismiss(
       dragElastic: { left: rtl ? elasticity : 0, right: rtl ? 0 : elasticity },
       style: { touchAction: "pan-y" } as React.CSSProperties,
       onDragEnd: (_e, info) => {
+        dragEndedAtRef.current = performance.now();
         const ox = info.offset.x;
         const vx = info.velocity.x;
         // Horizontal-dominant with real horizontal travel: a quick vertical

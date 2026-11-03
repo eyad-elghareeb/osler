@@ -172,6 +172,30 @@ export const MarkdownPreview = withChunkBoundary(dynamic(
  * the single worst chunk's own size.
  */
 export function warmLazySurfaces(): void {
+  // Interaction-aware heavy chain: chunk evaluations must never share the
+  // main thread with a gesture. A pointerdown / wheel / key opens a cooldown
+  // window and the chain defers its next idle tick while the window is open
+  // (the chain still completes — at the first quiet slot). Measured fail:
+  // the notes-panel chunk's 304 ms evaluation landed mid-flick on the QBank
+  // content tab because requestIdleCallback cannot know a drag is running.
+  let gestureCooldownUntil = 0;
+  const markGesture = () => {
+    gestureCooldownUntil = performance.now() + 1500;
+  };
+  if (!(window as { __oslerWarmGuard?: boolean }).__oslerWarmGuard) {
+    (window as { __oslerWarmGuard?: boolean }).__oslerWarmGuard = true;
+    for (const t of ["pointerdown", "wheel", "keydown"] as const) {
+      window.addEventListener(t, markGesture, { capture: true, passive: true });
+    }
+  }
+  const runWhenQuiet = (run: () => void) => {
+    const tick = () => {
+      if (performance.now() >= gestureCooldownUntil) run();
+      else window.setTimeout(tick, 400);
+    };
+    tick();
+  };
+
   void Promise.allSettled([
     import("@/components/osler/calculator"),
     import("@/components/osler/lab-values"),
@@ -196,11 +220,14 @@ export function warmLazySurfaces(): void {
     // The chain also starts 2 s in, not on the very first idle tick: a user's
     // first navigation lands in seconds 1-2 and must not share the main
     // thread with a chunk evaluation (measured 280 ms collision on QBank).
+    // On top of the idle gate, each step also waits out the gesture cooldown
+    // before its import() fetch/eval starts.
     const schedule = (timeout: number) => {
       window.setTimeout(
         () => {
-          if (typeof w.requestIdleCallback === "function") w.requestIdleCallback(run, { timeout: 4000 });
-          else window.setTimeout(run, 200);
+          if (typeof w.requestIdleCallback === "function") {
+            w.requestIdleCallback(() => runWhenQuiet(run), { timeout: 4000 });
+          } else window.setTimeout(() => runWhenQuiet(run), 200);
         },
         timeout,
       );
