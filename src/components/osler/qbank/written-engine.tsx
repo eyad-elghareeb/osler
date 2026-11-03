@@ -13,12 +13,15 @@ import { FadeIn, Stagger, StaggerItem } from "@/components/osler/motion-primitiv
 import { haptic } from "@/lib/osler/native";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { useCountUp } from "@/hooks/use-count-up";
-import { type WrittenDraft, type WrittenEvaluation } from "@/lib/osler/storage";
+import { type WrittenDraft, type WrittenEvaluation, type HighlightItem } from "@/lib/osler/storage";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { gradeWithAI, transcribePhoto } from "@/lib/osler/grading";
+import type { ContentTreeNode } from "@/lib/osler/types";
 import { useI18n } from "@/components/osler/i18n-provider";
-import { SessionQuestion } from "./shared";
+import { questionAssetBase, SessionQuestion } from "./shared";
+import { MarkdownContent } from "./markdown-content";
+import { dirForContent } from "@/lib/osler/i18n";
 import { rubricLabel } from "@/lib/osler/qbank-pool";
 
 
@@ -1027,6 +1030,9 @@ export function WrittenEvaluationPanel({
   onRubricToggle,
   onPassFail,
   onChildPassFail,
+  item,
+  lang,
+  highlights: questionHighlights,
 }: {
   draft: WrittenDraft;
   question: SessionQuestion;
@@ -1034,11 +1040,15 @@ export function WrittenEvaluationPanel({
   onRubricToggle: (idx: number) => void;
   onPassFail?: (v: "pass" | "fail") => void;
   onChildPassFail?: (childIdx: number, v: "pass" | "fail") => void;
+  item?: ContentTreeNode;
+  lang?: string;
+  highlights?: HighlightItem[];
 }) {
   const { t } = useI18n();
   const children = question.children ?? [];
   const isManualGrade = draft.evaluation?.source === "Manual grade";
   const explanation = question.explanation ?? "";
+  const explanationBase = questionAssetBase(question, item);
   const normalizedExplanation = explanation.toLocaleLowerCase().replace(/\s+/g, " ");
   const repeatsRubric = /self[\s-]*grading rubric/i.test(explanation)
     || !!question.rubric?.length && question.rubric.every((item) =>
@@ -1170,8 +1180,14 @@ export function WrittenEvaluationPanel({
             <Sparkles className="size-4 text-primary" />
             <h3 className="text-sm font-semibold text-foreground">{t("qbank.explanation.title")}</h3>
           </div>
-          <div className="osler-prose text-[14px] whitespace-pre-wrap leading-relaxed text-foreground">
-            {question.explanation}
+          <div className="osler-prose text-[14px]" dir={dirForContent(lang)} lang={lang ?? undefined}>
+            <MarkdownContent
+              markdown={question.explanation}
+              category={explanationBase.category}
+              packPath={explanationBase.path}
+              highlights={questionHighlights ?? []}
+              target="explanation"
+            />
           </div>
         </div>
       )}

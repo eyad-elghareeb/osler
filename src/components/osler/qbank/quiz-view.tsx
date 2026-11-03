@@ -1085,6 +1085,9 @@ export function QuizView({
                   draft={qWrittenDraft}
                   question={question}
                   rubricState={qRubricState}
+                  item={activeItem}
+                  lang={activeItem.lang ?? "en"}
+                  highlights={qHighlights}
                   onRubricToggle={(idx) => onRubricToggle(question.id, idx)}
                   onPassFail={(v) => {
                     const ev = qWrittenDraft.evaluation;
@@ -1130,6 +1133,9 @@ export function QuizView({
                   draft={qWrittenDraft}
                   question={question}
                   rubricState={qRubricState}
+                  item={activeItem}
+                  lang={activeItem.lang ?? "en"}
+                  highlights={qHighlights}
                   onRubricToggle={(idx) => onRubricToggle(question.id, idx)}
                   onPassFail={(v) => {
                     const ev = qWrittenDraft.evaluation;
@@ -1949,6 +1955,9 @@ export function QuizView({
                                         draft={eqDraft}
                                         question={eq}
                                         rubricState={session.rubricState[eq.id] ?? (eq.rubric ? eq.rubric.map(() => false) : [])}
+                                        item={activeItem}
+                                        lang={activeItem.lang ?? "en"}
+                                        highlights={eqHighlights}
                                         onRubricToggle={() => {}}
                                         onPassFail={() => {}}
                                         onChildPassFail={() => {}}
@@ -1977,6 +1986,9 @@ export function QuizView({
                                 draft={writtenDraft}
                                 question={q}
                                 rubricState={rubricState}
+                                item={activeItem}
+                                lang={activeItem.lang ?? "en"}
+                                highlights={currentHighlights}
                                 onRubricToggle={(idx) => onRubricToggle(q.id, idx)}
                                 onPassFail={(v) => {
                                   const ev = writtenDraft.evaluation;
