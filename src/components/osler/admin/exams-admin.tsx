@@ -866,6 +866,13 @@ function GradingQueuePanel({ onBack }: { onBack: () => void }) {
       inlineIcon={ClipboardCheck}
       actions={
         <div className="flex flex-wrap items-center gap-2">
+          <Button variant="ghost" size="sm" onClick={onBack} className="gap-1.5">
+            <ArrowLeft className={cn("size-3.5", rtl && "rotate-180")} />
+            <span className="hidden sm:inline">{t("admin.exams.backToList")}</span>
+          </Button>
+          <Button variant="ghost" size="icon" aria-label={t("admin.exams.refresh")} onClick={() => { haptic("light"); void load(); }}>
+            <RefreshCw className={cn("size-4", loading && "animate-spin")} />
+          </Button>
           <Button
             variant="outline"
             size="sm"
@@ -903,13 +910,6 @@ function GradingQueuePanel({ onBack }: { onBack: () => void }) {
           <Button variant="outline" size="sm" className="gap-1.5" onClick={() => { haptic("selection"); setImportOpen(true); }}>
             <Upload className="size-3.5" />
             <span className="hidden md:inline">{t("admin.exams.gradingImport")}</span>
-          </Button>
-          <Button variant="ghost" size="icon" aria-label={t("admin.exams.refresh")} onClick={() => { haptic("light"); void load(); }}>
-            <RefreshCw className={cn("size-4", loading && "animate-spin")} />
-          </Button>
-          <Button variant="ghost" size="sm" onClick={onBack} className="gap-1.5">
-            <ArrowLeft className={cn("size-3.5", rtl && "rotate-180")} />
-            <span className="hidden sm:inline">{t("admin.exams.backToList")}</span>
           </Button>
         </div>
       }
@@ -1220,6 +1220,7 @@ function WrittenItemGrader({
           <button
             type="button"
             onClick={() => setShowKey((v) => !v)}
+            aria-expanded={showKey}
             className="flex w-full items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-success"
           >
             <ChevronRight className={cn("size-3 transition-transform", showKey && "rotate-90")} />
@@ -1329,6 +1330,15 @@ export function ExamScoresPanel({ exam, onBack }: { exam: AdminExam; onBack: () 
           <Button
             variant="ghost"
             size="icon"
+            aria-label={t("admin.exams.backToList")}
+            title={t("admin.exams.backToList")}
+            onClick={() => { haptic("selection"); onBack(); }}
+          >
+            <ArrowLeft className={cn("size-4", rtl && "rotate-180")} />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
             aria-label={t("admin.exams.refresh")}
             title={t("admin.exams.refresh")}
             onClick={() => { haptic("light"); void load(); }}
@@ -1400,15 +1410,6 @@ export function ExamScoresPanel({ exam, onBack }: { exam: AdminExam; onBack: () 
               </Button>
             </>
           )}
-          <Button
-            variant="ghost"
-            size="icon"
-            aria-label={t("admin.exams.backToList")}
-            title={t("admin.exams.backToList")}
-            onClick={onBack}
-          >
-            <ArrowLeft className={cn("size-4", rtl && "rotate-180")} />
-          </Button>
         </div>
       }
     >
