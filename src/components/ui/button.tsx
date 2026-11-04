@@ -66,13 +66,16 @@ function Button({
   // When `loading` is set, inject a spinner as the leading icon and
   // force-disable the button so the click handler can't fire twice.
   // If the button already has leading svg children, we still prepend the
-  // spinner — the existing `[&_svg]:size-4` rule keeps sizing consistent.
-  const content = (
+  // spinner - the existing `[&_svg]:size-4` rule keeps sizing consistent.
+  // Only wrap in a Fragment when the spinner is present: with `asChild`,
+  // Slot merges props (data-slot) onto the child, and a Fragment child
+  // can't legally receive them (React 19 runtime error).
+  const content = loading ? (
     <>
-      {loading && <Loader2 className="size-4 animate-spin" />}
+      <Loader2 className="size-4 animate-spin" />
       {children}
     </>
-  )
+  ) : children;
 
   return (
     <Comp
