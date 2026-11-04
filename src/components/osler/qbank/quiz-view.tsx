@@ -1358,12 +1358,13 @@ export function QuizView({
     const handler = (e: KeyboardEvent) => {
       if (isTextInput(e.target)) return;
       const actionId = matchSingleChordBinding(e, bindings, "qbank");
-      // Navigation + help are the only shortcuts in readonly (review) mode.
+      // Navigation, help and flagging shortcuts in readonly (review) mode.
       if (readonly) {
         if (actionId === "qbank.prev") { e.preventDefault(); goPrev(); }
         else if (actionId === "qbank.next") { e.preventDefault(); goNext(); }
         else if (actionId === "qbank.shortcutsHelp") { e.preventDefault(); setShowShortcuts((s) => !s); }
         else if (actionId === "qbank.goHome") { e.preventDefault(); onExitRequest(); }
+        else if (actionId === "qbank.flag") { e.preventDefault(); flagWithHaptic(); }
         return;
       }
       // A paused session is a modal state — the overlay owns the screen, so
@@ -2100,28 +2101,32 @@ export function QuizView({
                 </div>
 
                 <div className="h-5 w-px bg-border mx-1 hidden sm:block" aria-hidden="true" />
+              </>
+            )}
 
-                <Button
-                  variant="outline" size="sm" onClick={flagWithHaptic}
-                  data-walkthrough="qbank-flag"
-                  className={`h-9 rounded-lg ${session.flagged[session.current] ? "border-warning bg-warning-soft text-warning hover:bg-warning-soft hover:text-warning hover:border-warning" : ""}`}
-                  title={session.flagged[session.current] ? t("qbank.session.unflagQuestion") : t("qbank.session.flagForReview")}
-                >
-                  <Flag className={`size-4 ${session.flagged[session.current] ? "fill-warning text-warning" : ""}`} />
-                  <span className="hidden sm:inline ms-1">{session.flagged[session.current] ? t("qbank.session.flagged") : t("qbank.session.flag")}</span>
-                </Button>
+            <Button
+              variant="outline" size="sm" onClick={flagWithHaptic}
+              data-walkthrough="qbank-flag"
+              className={`h-9 rounded-lg ${session.flagged[session.current] ? "border-warning bg-warning-soft text-warning hover:bg-warning-soft hover:text-warning hover:border-warning" : ""}`}
+              title={session.flagged[session.current] ? t("qbank.session.unflagQuestion") : t("qbank.session.flagForReview")}
+            >
+              <Flag className={`size-4 ${session.flagged[session.current] ? "fill-warning text-warning" : ""}`} />
+              <span className="hidden sm:inline ms-1">{session.flagged[session.current] ? t("qbank.session.flagged") : t("qbank.session.flag")}</span>
+            </Button>
 
-                <Button
-                  variant="outline" size="sm"
-                  data-walkthrough="qbank-reporting"
-                  onClick={() => { haptic("light"); setReportOpen(true); }}
-                  className="h-9 rounded-lg"
-                  title={t("support.reportQuestion")}
-                >
-                  <MessageSquareWarning className="size-4" />
-                  <span className="hidden lg:inline ms-1">{t("support.reportShort")}</span>
-                </Button>
+            <Button
+              variant="outline" size="sm"
+              data-walkthrough="qbank-reporting"
+              onClick={() => { haptic("light"); setReportOpen(true); }}
+              className="h-9 rounded-lg"
+              title={t("support.reportQuestion")}
+            >
+              <MessageSquareWarning className="size-4" />
+              <span className="hidden lg:inline ms-1">{t("support.reportShort")}</span>
+            </Button>
 
+            {!readonly && (
+              <>
                 <div className="h-5 w-px bg-border mx-1 hidden sm:block" aria-hidden="true" />
 
                 {!isExamMode && !submitted && isMCQ && !(quizSettingsState.autoSubmit && session.mode === "tutor") && (
@@ -2175,29 +2180,29 @@ export function QuizView({
               <ChevronLeft className="size-4" />
             </Button>
 
+            <Button
+              variant="outline" size="icon"
+              onClick={flagWithHaptic}
+              data-walkthrough="qbank-flag"
+              className={`size-10 rounded-lg shrink-0 osler-touch-target ${session.flagged[session.current] ? "border-warning bg-warning-soft text-warning hover:bg-warning-soft hover:text-warning hover:border-warning" : ""}`}
+              title={session.flagged[session.current] ? t("qbank.session.unflagShort") : t("qbank.session.flag")}
+            >
+              <Flag className={`size-4 ${session.flagged[session.current] ? "fill-warning text-warning" : ""}`} />
+            </Button>
+
+            <Button
+              variant="outline" size="icon"
+              onClick={() => { haptic("light"); setReportOpen(true); }}
+              data-walkthrough="qbank-reporting"
+              className="size-10 rounded-lg shrink-0 osler-touch-target"
+              title={t("support.reportQuestion")}
+              aria-label={t("support.reportQuestion")}
+            >
+              <MessageSquareWarning className="size-4" />
+            </Button>
+
             {!readonly && (
               <>
-                <Button
-                  variant="outline" size="icon"
-                  onClick={flagWithHaptic}
-                  data-walkthrough="qbank-flag"
-                  className={`size-10 rounded-lg shrink-0 osler-touch-target ${session.flagged[session.current] ? "border-warning bg-warning-soft text-warning hover:bg-warning-soft hover:text-warning hover:border-warning" : ""}`}
-                  title={session.flagged[session.current] ? t("qbank.session.unflagShort") : t("qbank.session.flag")}
-                >
-                  <Flag className={`size-4 ${session.flagged[session.current] ? "fill-warning text-warning" : ""}`} />
-                </Button>
-
-                <Button
-                  variant="outline" size="icon"
-                  onClick={() => { haptic("light"); setReportOpen(true); }}
-                  data-walkthrough="qbank-reporting"
-                  className="size-10 rounded-lg shrink-0 osler-touch-target"
-                  title={t("support.reportQuestion")}
-                  aria-label={t("support.reportQuestion")}
-                >
-                  <MessageSquareWarning className="size-4" />
-                </Button>
-
                 {/* Tools menu for mobile - bottom sheet with tool shortcuts
                     + inline article picker. A sheet (not a popover) so it
                     slides up natively, respects safe areas, and never clips

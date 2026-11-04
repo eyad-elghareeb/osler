@@ -1599,19 +1599,17 @@ export function QBankStudio({
             force();
           }}
           onToggleFlag={() => {
-            if (session.isReview) return;
             const nextFlagged = !session.flagged[session.current];
-            setSession((s) =>
-              s
-                ? {
-                    ...s,
-                    flagged: {
-                      ...s.flagged,
-                      [s.current]: nextFlagged,
-                    },
-                  }
-                : s
-            );
+            const updated = session
+              ? {
+                  ...session,
+                  flagged: {
+                    ...session.flagged,
+                    [session.current]: nextFlagged,
+                  },
+                }
+              : session;
+            setSession(updated);
             // Persist flag change to storage immediately so that
             // "flagged only" sessions can find this question later.
             const q = session.questions[session.current];
@@ -1625,6 +1623,9 @@ export function QBankStudio({
                 });
                 force();
               }
+            }
+            if (updated && !updated.examAttempt && (updated.isReview || updated.completedAt)) {
+              saveSession(updated);
             }
           }}
           onTogglePause={() => setExamPaused(!session.examPaused)}
