@@ -680,6 +680,14 @@ function attemptPublic(row: any) {
   };
 }
 
+/** Student-facing attempt view with release gating enforced: a manual or
+ *  scheduled release policy exists so the whole class sees scores at once —
+ *  an individual submit must not betray its own score early. */
+function attemptPublicScoped(row: any, released: boolean) {
+  const pub = attemptPublic(row);
+  return released ? pub : { ...pub, scorePercent: null, correctCount: null, totalQuestions: null };
+}
+
 /* ── Database routing (dedicated exams DB ONLY) ────────────────────────── */
 
 /**
@@ -929,7 +937,10 @@ async function sendReleaseEmails(ctx: ExamRouteCtx, exam: any): Promise<void> {
 async function releaseExamInternal(ctx: ExamRouteCtx, exam: any): Promise<boolean> {
   if (exam.released_at != null) return false;
   const t = ctx.now();
-  await examDb(ctx.env).prepare("UPDATE exams SET released_at = ?, updated_at = ? WHERE id = ? AND released_at IS NULL").bind(t, t, exam.id).run();
+  const flip = await examDb(ctx.env).prepare("UPDATE exams SET released_at = ?, updated_at = ? WHERE id = ? AND released_at IS NULL").bind(t, t, exam.id).run<any>();
+  // Only the release that won the flip proceeds: a manual release racing the
+  // scheduled sweep (or another admin) must not double-send the email burst.
+  if (Number((flip as any)?.meta?.changes ?? 0) === 0) return false;
   await pokeExamUsers(ctx, exam.id);
   const emails = sendReleaseEmails(ctx, exam);
   if (ctx.waitUntil) ctx.waitUntil(emails);
@@ -1219,7 +1230,8 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
     if (attempt.status === "submitted" || attempt.status === "expired") {
       // Idempotent re-submit: return the current verdict (score only if released).
       const exam = await getExam(ctx, attempt.exam_id);
-      return json({ ok: true, attempt: attemptPublic(attempt), released: exam?.released_at != null }, 200, origin, log);
+      const released = exam?.released_at != null;
+      return json({ ok: true, attempt: attemptPublicScoped(attempt, released), released }, 200, origin, log);
     }
     if (attempt.status !== "in_progress") return json({ error: "Attempt is not submittable", code: "not_in_progress" }, 409, origin, log);
     const late = ctx.now() > Number(attempt.deadline_at) + SUBMIT_GRACE_MS;
@@ -1237,7 +1249,7 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
     await ctx.auditLog(ctx.env, session.user.id, "exam_attempt_submit", attempt.exam_id, { attemptId: attempt.id, scorePercent: verdict.scorePercent, auto: false, gradingStatus: verdict.writtenPending > 0 ? "pending" : "auto" }, log);
     return json({
       ok: true,
-      attempt: attemptPublic(verdict.row),
+      attempt: attemptPublicScoped(verdict.row, released),
       released,
       ...(released
         ? { scorePercent: verdict.scorePercent, correctCount: verdict.points, totalQuestions: verdict.total }
@@ -1255,13 +1267,14 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
     if (!attempt) return json({ error: "Attempt not found" }, 404, origin, log);
     if (attempt.status === "in_progress") return json({ error: "Attempt is still in progress", code: "in_progress" }, 409, origin, log);
     const gradingStatus = attempt.grading_status ?? "auto";
+    const released = exam.released_at != null;
     const base = {
-      attempt: attemptPublic(attempt),
+      attempt: attemptPublicScoped(attempt, released),
       exam: examPublic(exam, null),
-      released: exam.released_at != null,
+      released,
       serverTime: ctx.now(),
     };
-    if (exam.released_at == null) return json({ ...base, resultsPending: true }, 200, origin, log);
+    if (!released) return json({ ...base, resultsPending: true }, 200, origin, log);
     const results = (await decodeBlob(attempt.question_results, attempt.question_results_compressed)) ?? [];
     const out: any = {
       ...base,
@@ -1339,10 +1352,10 @@ async function gradeAndStore(
   const t = ctx.now();
   const answersBlob = await encodeBlob(answers);
   const resultsBlob = await encodeBlob(verdict.results);
-  await examDb(ctx.env).prepare(
+  const upd = await examDb(ctx.env).prepare(
     `UPDATE exam_attempts SET status = ?, submitted_at = ?, time_spent_ms = ?, answers = ?, answers_compressed = ?,
      question_results = ?, question_results_compressed = ?, score_percent = ?, correct_count = ?, total_questions = ?, auto_submitted = ?, grading_status = ?
-     WHERE id = ?`
+     WHERE id = ? AND status = 'in_progress'`
   ).bind(
     auto ? "expired" : "submitted",
     t,
@@ -1353,7 +1366,21 @@ async function gradeAndStore(
     auto ? 1 : 0,
     gradingStatus,
     attempt.id,
-  ).run();
+  ).run<any>();
+  // The status guard lost a race: a concurrent submit (or the sweep) settled
+  // this attempt first — its row stands, and analytics/release are already
+  // handled by the winner. Return the stored row; settle nothing here.
+  if (Number((upd as any)?.meta?.changes ?? 0) === 0) {
+    const stored = await examDb(ctx.env).prepare("SELECT * FROM exam_attempts WHERE id = ?").bind(attempt.id).first<any>();
+    const row = stored ?? attempt;
+    return {
+      scorePercent: row.score_percent == null ? 0 : Number(row.score_percent),
+      points: row.correct_count == null ? 0 : Number(row.correct_count),
+      total: row.total_questions == null ? 0 : Number(row.total_questions),
+      writtenPending: (row.grading_status ?? "auto") === "pending" ? 1 : 0,
+      row,
+    };
+  }
   // Incremental analytics: every settled (non-pending) item counts now; the
   // written items still pending settle when an admin grades them.
   await applyQuestionStats(ctx.env, attempt.exam_id, verdict.results, {});
@@ -2451,10 +2478,16 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     const { verdict, gradedIds } = await persistWrittenGrades(ctx, examId, attempt, results, grades, session.user.id);
     if (gradedIds.length === 0) return json({ error: "None of those question ids are written items" }, 400, origin, log);
     await ctx.auditLog(env, session.user.id, "exam_attempt_grade", examId, { attemptId: attempt.id, graded: gradedIds.length, scorePercent: verdict.scorePercent, stillPending: verdict.writtenPending }, log);
-    // Immediate policy: the release fires when the LAST written item settles.
+    // Immediate policy: the release fires when the LAST pending written item
+    // across the WHOLE exam settles — the same whole-exam check the bulk
+    // import uses. Grading one student must not leak the class's scores
+    // while other attempts still await a grade.
     const fresh = await getExam(ctx, examId);
     if (fresh && fresh.released_at == null && fresh.release_policy === "immediate" && verdict.writtenPending === 0) {
-      await releaseExamInternal(ctx, fresh);
+      const pending = await examDb(env).prepare(
+        "SELECT COUNT(*) AS n FROM exam_attempts WHERE exam_id = ? AND grading_status = 'pending'"
+      ).bind(examId).first<any>();
+      if (Number(pending?.n ?? 0) === 0) await releaseExamInternal(ctx, fresh);
     }
     return json({ ok: true, attempt: attemptPublic({ ...attempt, score_percent: verdict.scorePercent, correct_count: Math.round(verdict.points * 100) / 100, grading_status: verdict.writtenPending > 0 ? "pending" : "graded", graded_at: ctx.now(), graded_by: session.user.id }), scorePercent: verdict.scorePercent, points: verdict.points, total: verdict.total, stillPending: verdict.writtenPending }, 200, origin, log);
   }
