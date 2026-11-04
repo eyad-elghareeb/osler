@@ -362,6 +362,7 @@ export const en = {
     "qbank.home.tabContent": "Content",
     "qbank.home.tabCreate": "Custom",
     "qbank.home.tabTracker": "Tracker",
+    "qbank.home.tabExams": "Exams",
     "qbank.home.empty": "No content packs available yet.",
     "qbank.home.start": "Start",
     "qbank.home.offlinePackTitle": "Not downloaded yet",

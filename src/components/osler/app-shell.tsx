@@ -18,7 +18,6 @@ import {
   GraduationCap,
   Cloud,
   ShieldCheck,
-  FileBadge,
 } from "lucide-react";
 import Link from "next/link";
 import { OslerMark } from "@/components/osler/osler-mark";
@@ -388,8 +387,9 @@ export function AppShell({ children }: AppShellProps) {
   const searchPlaceholder = t((VIEW_PLACEHOLDER_KEY[view] ?? "search.globalPlaceholder") as StringKey);
 
   const isDashboard = view === "dashboard";
-  const isQbank = view === "qbank";
-  const isExams = view === "exams";
+  // The Exams route lives inside the QBank hub now (4th tab) — QBank stays
+  // highlighted there so the nav reflects the new grouping.
+  const isQbank = view === "qbank" || view === "exams";
   // Admins (and content admins) get a topbar shortcut to /admin. The role
   // comes from the local cloud session — the admin APIs re-verify it on
   // every request, so this is purely an entrance affordance.
@@ -457,14 +457,6 @@ export function AppShell({ children }: AppShellProps) {
                 onPrefetch={() => prefetch("qbank")}
                 icon={ListChecks}
                 label={t("nav.qbank")}
-                layoutId="nav-active"
-              />
-              <NavButton
-                active={isExams}
-                onClick={() => handleViewChange("exams")}
-                onPrefetch={() => prefetch("exams")}
-                icon={FileBadge}
-                label={t("nav.exams")}
                 layoutId="nav-active"
               />
               <NavButton

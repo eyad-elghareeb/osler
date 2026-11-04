@@ -363,6 +363,7 @@ export const ar = {
     "qbank.home.tabContent": "المحتوى",
     "qbank.home.tabCreate": "مخصص",
     "qbank.home.tabTracker": "التتبّع",
+    "qbank.home.tabExams": "الاختبارات",
     "qbank.home.empty": "لا توجد حزم محتوى بعد.",
     "qbank.home.start": "ابدأ",
     "qbank.home.offlinePackTitle": "غير منزّلة بعد",

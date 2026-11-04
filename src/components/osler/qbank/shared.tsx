@@ -212,7 +212,7 @@ export function nodeFromPack(uid: string, content: AnyContent): ContentTreeNode 
 }
 export type QuizMode = "home" | "quiz" | "results" | "review";
 export type TestMode = SessionMode;
-export type HomeTab = "content" | "create" | "tracker";
+export type HomeTab = "content" | "create" | "tracker" | "exams";
 
 export interface SessionData {
   itemId: string;

@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { motion, animate } from "framer-motion";
-import { ClipboardCheck, Plus, Activity, Grid3x3 } from "lucide-react";
+import { ClipboardCheck, Plus, Activity, Grid3x3, FileBadge } from "lucide-react";
 import { loadCategoryTree, getCachedCategoryTree, loadContentByUid, flattenTree } from "@/lib/osler/content";
 import { type PoolQuestion, type OnlyMode } from "@/lib/osler/qbank-pool";
 import type { AnyContent, EngineType, ContentTreeNode } from "@/lib/osler/types";
@@ -19,6 +19,7 @@ import { TestMode, HomeTab, PackEntry } from "./shared";
 import { ContentTab } from "./content-tab";
 import { CreateTestTab } from "./create-test-tab";
 import { TrackerTab } from "./tracker-tab";
+import { ExamsView } from "@/components/osler/exams/exams-view";
 import { PackExportDialog } from "./pack-export-dialog";
 
 
@@ -279,6 +280,7 @@ export function HomeView({
                 { id: "content" as const, label: t("qbank.home.tabContent"), icon: Grid3x3 },
                 { id: "create" as const, label: t("qbank.home.tabCreate"), icon: Plus },
                 { id: "tracker" as const, label: t("qbank.home.tabTracker"), icon: Activity },
+                { id: "exams" as const, label: t("qbank.home.tabExams"), icon: FileBadge },
               ].map((tab) => {
                 const Icon = tab.icon;
                 const active = homeTab === tab.id;
@@ -357,6 +359,13 @@ export function HomeView({
                       onResume={onResumeActive}
                       onLoadPack={loadPack}
                     />
+                  </div>
+                </div>
+              )}
+              {homeTab === "exams" && (
+                <div className="osler-page flex-1 min-h-0" data-walkthrough="qbank-exams">
+                  <div className="osler-page__inner osler-page__inner--wide">
+                    <ExamsView embedded />
                   </div>
                 </div>
               )}

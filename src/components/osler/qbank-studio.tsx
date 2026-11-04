@@ -160,7 +160,7 @@ export function QBankStudio({
   const [homeTab, setHomeTab] = React.useState<HomeTab>(() => {
     try {
       const stored = sessionStorage.getItem("osler_qbank_initial_tab");
-      if (stored === "create" || stored === "tracker" || stored === "content") {
+      if (stored === "create" || stored === "tracker" || stored === "exams" || stored === "content") {
         sessionStorage.removeItem("osler_qbank_initial_tab");
         return stored as HomeTab;
       }

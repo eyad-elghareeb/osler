@@ -66,6 +66,9 @@ export interface ExamsViewProps {
   /** Deep-link params: ?exam=<examId>&attempt=<attemptId> → result mode. */
   focusExamId?: string | null;
   focusAttemptId?: string | null;
+  /** Rendered inside the QBank hub's Exams tab: skip page-level padding and
+   *  the full PageHeader subtitle (the hub header already labels the page). */
+  embedded?: boolean;
 }
 
 function formatWindow(from: number | null, until: number | null, locale: string): string {
@@ -73,7 +76,7 @@ function formatWindow(from: number | null, until: number | null, locale: string)
   return `${fmt(from)} → ${fmt(until)}`;
 }
 
-export function ExamsView({ focusExamId, focusAttemptId }: ExamsViewProps) {
+export function ExamsView({ focusExamId, focusAttemptId, embedded }: ExamsViewProps) {
   const { t, lang, rtl } = useI18n();
   const session = readCloudSession();
   const [mode, setMode] = React.useState<ViewMode>(focusExamId && focusAttemptId ? "result" : "list");
@@ -190,13 +193,8 @@ export function ExamsView({ focusExamId, focusAttemptId }: ExamsViewProps) {
   /* ── Render: not signed in ── */
   if (!cloudOn && mode === "list") {
     return (
-      <div className="px-4 pt-6 safe-pb">
-        <PageHeader
-          inline
-          inlineIcon={FileBadge}
-          title={t("exam.hub.title")}
-          subtitle={t("exam.hub.subtitle")}
-        />
+      <div className={cn(embedded ? "" : "px-4 pt-6 safe-pb")}>
+        <PageHeader inline inlineIcon={FileBadge} title={t("exam.hub.title")} subtitle={!embedded ? t("exam.hub.subtitle") : undefined} />
         <div className="mt-8 flex justify-center">
           <EmptyState
             icon={LogIn}
@@ -264,12 +262,12 @@ export function ExamsView({ focusExamId, focusAttemptId }: ExamsViewProps) {
   };
 
   return (
-    <div className="px-4 pt-6 safe-pb" dir={rtl ? "rtl" : "ltr"}>
+    <div className={cn(embedded ? "pb-2" : "px-4 pt-6 safe-pb")} dir={rtl ? "rtl" : "ltr"}>
       <PageHeader
         inline
         inlineIcon={FileBadge}
         title={t("exam.hub.title")}
-        subtitle={t("exam.hub.subtitle")}
+        subtitle={!embedded ? t("exam.hub.subtitle") : undefined}
         actions={
           <Button variant="ghost" size="icon" aria-label={t("exam.hub.refresh")} onClick={() => { haptic("light"); void pull(); }}>
             <RefreshCw className={cn("size-4", loading && "animate-spin")} />

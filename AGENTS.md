@@ -297,7 +297,7 @@ Always use `<Button>` from `@/components/ui/button` — never hand-roll a `<butt
 
 Osler uses two tab styles:
 
-1. **Underline tabs** (nav-style) — `border-b-2 border-primary text-primary` for active, `border-b-2 border-transparent text-muted-foreground hover:text-foreground` for inactive. Use for: QBank hub tabs (Content / Create / Previous), Lab Values category tabs.
+1. **Underline tabs** (nav-style) — `border-b-2 border-primary text-primary` for active, `border-b-2 border-transparent text-muted-foreground hover:text-foreground` for inactive. Use for: QBank hub tabs (Content / Custom / Tracker / Exams), Lab Values category tabs.
 2. **Pill tabs** (filter-style) — `bg-primary text-primary-foreground` for active, `bg-muted/60 text-muted-foreground hover:text-foreground` for inactive. Use for: content-language filter pills, mobile folder chips, library TOC/Bookmarks toggle.
 
 **Rules:**
@@ -825,6 +825,8 @@ Route gating is enforced **client-side** by `RouteGuard` (`src/components/osler/
 Available views: `dashboard`, `learn`, `library`, `qbank`, `flashcards`, `osce`, `videos`, `profile`, `settings`.
 
 Library, Flashcards, OSCE, and Videos are sub-views under the **Learn** hub. They keep their own `OslerView` values but no longer appear in the nav bars. The Learn tab stays highlighted while inside any sub-view via `LEARN_SUBVIEWS` in `app-shell.tsx`.
+
+Scheduled exams are a **4th tab inside the QBank hub** (`HomeTab = "content" | "create" | "tracker" | "exams"`), rendered by the embedded variant of `ExamsView` (`src/components/osler/exams/exams-view.tsx`). Exams keep their own `OslerView` value and `/exams/` route as a deep-link landing for notification-center alerts, tracker result cards, and the global search — no desktop nav entry and no mobile tab bar; the QBank tab stays highlighted on `/exams/` instead.
 
 ### Studio components
 
