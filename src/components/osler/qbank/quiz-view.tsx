@@ -1404,8 +1404,8 @@ export function QuizView({
         case "qbank.notes": if (!isExamMode) { e.preventDefault(); onToggleNotes(); } break;
         case "qbank.notesNew": if (!isExamMode) { e.preventDefault(); onNewNote(); } break;
         case "qbank.quizSettings": if (!isExamMode) { e.preventDefault(); onToggleQuizSettings(); } break;
-        case "qbank.calculator": if (!isExamMode) { e.preventDefault(); onToggleCalculator(); } break;
-        case "qbank.labValues": if (!isExamMode) { e.preventDefault(); onToggleLabValues(); } break;
+        case "qbank.calculator": { e.preventDefault(); onToggleCalculator(); } break;
+        case "qbank.labValues": { e.preventDefault(); onToggleLabValues(); } break;
         case "qbank.retry":
           // Gated like the button: a hidden retry must not stay triggerable
           // from the keyboard, or the setting is theater.
@@ -2064,14 +2064,10 @@ export function QuizView({
                 <div className="flex items-center gap-1" data-walkthrough="qbank-tools">
                   {/* Tooltips carry the live key, so the binding is visible
                       where the tool is used instead of only in a help modal.
-                      Calculator + lab values are inhibited in exam mode —
-                      same restriction set as the AI assistant. */}
-                  {!isExamMode && (
-                    <ToolButton onClick={onToggleCalculator} icon={CalcIcon} active={calculatorOpen} title={withKey(t("qbank.session.calculator"), bindings["qbank.calculator"])} />
-                  )}
-                  {!isExamMode && (
-                    <ToolButton onClick={onToggleLabValues} icon={FlaskConical} active={labValuesOpen} title={withKey(t("qbank.session.labValues"), bindings["qbank.labValues"])} />
-                  )}
+                      Exam mode inhibits AI, notes and article search —
+                      calculator and lab values stay available. */}
+                  <ToolButton onClick={onToggleCalculator} icon={CalcIcon} active={calculatorOpen} title={withKey(t("qbank.session.calculator"), bindings["qbank.calculator"])} />
+                  <ToolButton onClick={onToggleLabValues} icon={FlaskConical} active={labValuesOpen} title={withKey(t("qbank.session.labValues"), bindings["qbank.labValues"])} />
                   {!isExamMode && (
                     <ToolButton onClick={onToggleAiAssistant} icon={Sparkles} active={aiAssistantOpen} title={withKey(t("qbank.session.aiAssistant"), bindings["qbank.aiAssistant"])} />
                   )}
@@ -2205,9 +2201,8 @@ export function QuizView({
                 {/* Tools menu for mobile - bottom sheet with tool shortcuts
                     + inline article picker. A sheet (not a popover) so it
                     slides up natively, respects safe areas, and never clips
-                    against the viewport edge. Hidden in exam mode — every
-                    tool it hosts is inhibited there. */}
-                {!isExamMode && (
+                    against the viewport edge. In exam mode it hosts only the
+                    allowed tools (calculator, lab values). */}
                 <Sheet open={toolsOpen} onOpenChange={setToolsOpen}>
                   <SheetTrigger asChild>
                     <Button
@@ -2234,22 +2229,18 @@ export function QuizView({
                       </SheetTitle>
                     </SheetHeader>
                     <div className="px-2">
-                      {!isExamMode && (
-                        <SessionToolRow
-                          icon={CalcIcon}
-                          label={t("qbank.session.calculator")}
-                          active={calculatorOpen}
-                          onClick={() => { haptic("light"); setToolsOpen(false); onToggleCalculator(); }}
-                        />
-                      )}
-                      {!isExamMode && (
-                        <SessionToolRow
-                          icon={FlaskConical}
-                          label={t("qbank.session.labValues")}
-                          active={labValuesOpen}
-                          onClick={() => { haptic("light"); setToolsOpen(false); onToggleLabValues(); }}
-                        />
-                      )}
+                      <SessionToolRow
+                        icon={CalcIcon}
+                        label={t("qbank.session.calculator")}
+                        active={calculatorOpen}
+                        onClick={() => { haptic("light"); setToolsOpen(false); onToggleCalculator(); }}
+                      />
+                      <SessionToolRow
+                        icon={FlaskConical}
+                        label={t("qbank.session.labValues")}
+                        active={labValuesOpen}
+                        onClick={() => { haptic("light"); setToolsOpen(false); onToggleLabValues(); }}
+                      />
                       {!isExamMode && (
                         <SessionToolRow
                           icon={Sparkles}
@@ -2297,7 +2288,6 @@ export function QuizView({
                     </div>
                   </SwipeableSheetContent>
                 </Sheet>
-                )}
               </>
             )}
 

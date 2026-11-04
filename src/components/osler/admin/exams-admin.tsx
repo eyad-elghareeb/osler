@@ -21,7 +21,6 @@
  */
 
 import * as React from "react";
-import { motion } from "framer-motion";
 import {
   ArrowLeft,
   BarChart3,
@@ -49,12 +48,24 @@ import {
   Trophy,
   Upload,
   Users,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   Dialog,
@@ -76,6 +87,7 @@ import {
   SectionHeading,
   StatTile,
 } from "@/components/osler/ui-primitives";
+import { Stagger, StaggerItem } from "@/components/osler/motion-primitives";
 import { AdminTable } from "@/components/osler/admin/admin-table";
 import { AdminPageFrame } from "@/components/osler/admin/admin-page-frame";
 import {
@@ -311,9 +323,12 @@ export function ExamsAdmin() {
                 label: t("admin.exams.colAttempts"),
                 hideOnMobile: true,
                 render: (e) => (
-                  <div className="text-sm tabular-nums">
+                  <div className="flex items-center gap-1 text-sm tabular-nums">
                     {e.attempts}
-                    <span className="text-muted-foreground"> / {e.attemptUsers} 👤</span>
+                    <span className="flex items-center gap-1 text-muted-foreground">
+                      / {e.attemptUsers}
+                      <Users className="size-3" aria-hidden />
+                    </span>
                     {e.inProgressAttempts > 0 && (
                       <Badge variant="outline" className="ms-2 text-warning">{e.inProgressAttempts}</Badge>
                     )}
@@ -592,7 +607,6 @@ function ExamFormFields({
         </div>
         <Switch checked={form.shuffleQuestions} onCheckedChange={(v) => setForm((d) => ({ ...d, shuffleQuestions: v }))} />
       </div>
-      {num(form.passingPercent) == null && null}
     </div>
   );
 }
@@ -845,9 +859,13 @@ function GradingQueuePanel({ onBack }: { onBack: () => void }) {
             description={t("admin.exams.gradingEmptyBody")}
           />
         ) : (
-          queue.map((entry) => (
-            <GradingCard key={entry.attempt.id} entry={entry} locale={locale} onGraded={load} />
-          ))
+          <Stagger className="flex flex-col gap-4">
+            {queue.map((entry) => (
+              <StaggerItem key={entry.attempt.id} variant="listItem">
+                <GradingCard entry={entry} locale={locale} onGraded={load} />
+              </StaggerItem>
+            ))}
+          </Stagger>
         )}
         <p className="text-[11px] leading-relaxed text-muted-foreground">{t("admin.exams.gradingLlmHint")}</p>
       </div>
@@ -1082,7 +1100,7 @@ function WrittenItemGrader({
       </div>
 
       {(item.modelAnswer || (item.rubric && item.rubric.length > 0)) && (
-        <div className="rounded-lg border border-success/30 bg-success/5 p-3">
+        <div className="rounded-lg border border-success/30 bg-success-soft p-3">
           <button
             type="button"
             onClick={() => setShowKey((v) => !v)}
@@ -1147,6 +1165,7 @@ export function ExamScoresPanel({ exam, onBack }: { exam: AdminExam; onBack: () 
   const [convertOpen, setConvertOpen] = React.useState(false);
   const [attemptDetail, setAttemptDetail] = React.useState<AdminExamAttemptRow | null>(null);
   const [exporting, setExporting] = React.useState(false);
+  const [deleteOpen, setDeleteOpen] = React.useState(false);
 
   const load = React.useCallback(async () => {
     try {
@@ -1190,13 +1209,20 @@ export function ExamScoresPanel({ exam, onBack }: { exam: AdminExam; onBack: () 
       inlineIcon={FileBadge}
       actions={
         <div className="flex flex-wrap items-center gap-1.5">
-          <Button variant="ghost" size="icon" aria-label={t("admin.exams.refresh")} onClick={() => { haptic("light"); void load(); }}>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={t("admin.exams.refresh")}
+            title={t("admin.exams.refresh")}
+            onClick={() => { haptic("light"); void load(); }}
+          >
             <RefreshCw className={cn("size-4", loading && "animate-spin")} />
           </Button>
           <Button
-            variant="outline"
-            size="sm"
-            className="gap-1.5"
+            variant="ghost"
+            size="icon"
+            aria-label={t("admin.exams.exportCsv")}
+            title={t("admin.exams.exportCsv")}
             disabled={!data || exporting}
             onClick={async () => {
               haptic("light");
@@ -1209,8 +1235,7 @@ export function ExamScoresPanel({ exam, onBack }: { exam: AdminExam; onBack: () 
               setExporting(false);
             }}
           >
-            <Download className="size-3.5" />
-            <span className="hidden sm:inline">{t("admin.exams.exportCsv")}</span>
+            <Download className="size-4" />
           </Button>
           {!converted && (
             <>
@@ -1227,36 +1252,45 @@ export function ExamScoresPanel({ exam, onBack }: { exam: AdminExam; onBack: () 
                 </Button>
               )}
               <Button
-                size="sm"
-                variant="outline"
-                className="gap-1.5"
+                variant="ghost"
+                size="icon"
+                aria-label={exam.status === "closed" ? t("admin.exams.closedBadge") : t("admin.exams.close")}
+                title={exam.status === "closed" ? t("admin.exams.closedBadge") : t("admin.exams.close")}
                 disabled={busyAction != null || exam.status === "active"}
                 onClick={() => void runAction("close", () => adminApi.closeExam(exam.id), t("admin.exams.closedToast"))}
               >
-                <Lock className="size-3.5" />
-                {exam.status === "closed" ? t("admin.exams.closedBadge") : t("admin.exams.close")}
+                <Lock className="size-4" />
               </Button>
-              <Button size="sm" variant="outline" className="gap-1.5" disabled={busyAction != null} onClick={() => setConvertOpen(true)}>
-                <RotateCcw className="size-3.5" />
-                <span className="hidden md:inline">{t("admin.exams.convert")}</span>
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label={t("admin.exams.convert")}
+                title={t("admin.exams.convert")}
+                disabled={busyAction != null}
+                onClick={() => setConvertOpen(true)}
+              >
+                <RotateCcw className="size-4" />
               </Button>
               <Button
                 size="sm"
                 variant="ghost"
                 className="gap-1.5 text-destructive hover:text-destructive"
+                aria-label={t("admin.exams.delete")}
                 disabled={busyAction != null}
-                onClick={() => {
-                  if (!window.confirm(t("admin.exams.confirmDelete", { title: exam.title }))) return;
-                  void runAction("delete", () => adminApi.deleteExam(exam.id), t("admin.exams.deletedToast")).then(() => onBack());
-                }}
+                onClick={() => { haptic("light"); setDeleteOpen(true); }}
               >
                 <Trash2 className="size-3.5" />
               </Button>
             </>
           )}
-          <Button variant="ghost" size="sm" onClick={onBack} className="gap-1.5">
-            <ArrowLeft className={cn("size-3.5", rtl && "rotate-180")} />
-            <span className="hidden sm:inline">{t("admin.exams.backToList")}</span>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={t("admin.exams.backToList")}
+            title={t("admin.exams.backToList")}
+            onClick={onBack}
+          >
+            <ArrowLeft className={cn("size-4", rtl && "rotate-180")} />
           </Button>
         </div>
       }
@@ -1481,6 +1515,30 @@ export function ExamScoresPanel({ exam, onBack }: { exam: AdminExam; onBack: () 
         }}
       />
 
+      {/* ── Delete confirmation — destructive sheet, cancel is the safe default ── */}
+      <AlertDialog open={deleteOpen} onOpenChange={setDeleteOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t("admin.exams.deleteTitle")}</AlertDialogTitle>
+            <AlertDialogDescription>{t("admin.exams.confirmDelete", { title: exam.title })}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-destructive-foreground hover:bg-destructive-hover"
+              onClick={(e) => {
+                e.preventDefault();
+                setDeleteOpen(false);
+                void runAction("delete", () => adminApi.deleteExam(exam.id), t("admin.exams.deletedToast")).then(() => onBack());
+              }}
+            >
+              <Trash2 className="size-3.5" />
+              {t("admin.exams.delete")}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       {/* ── Attempt detail dialog ── */}
       {attemptDetail && (
         <AttemptDetailDialog exam={exam} attempt={attemptDetail} onClose={() => setAttemptDetail(null)} onGraded={load} />
@@ -1683,7 +1741,7 @@ function AttemptDetailDialog({
             {attempt.gradingStatus === "pending" && ` · ${t("admin.exams.gradingNeeded")}`}
           </DialogDescription>
         </DialogHeader>
-        {error && <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">{error}</div>}
+        {error && <div className="rounded-lg border border-destructive/30 bg-destructive-soft p-3 text-xs text-destructive">{error}</div>}
         {detail && (
           <div className="flex flex-col gap-4">
             {/* Auto-graded items: compact verdict rows */}
@@ -1696,7 +1754,7 @@ function AttemptDetailDialog({
                       key={item.id}
                       className={cn(
                         "flex items-center gap-3 rounded-lg border px-3 py-2 text-xs",
-                        item.correct ? "border-success/30 bg-success/5" : item.chosen == null ? "border-border bg-muted/20" : "border-destructive/30 bg-destructive/5",
+                        item.correct ? "border-success/30 bg-success-soft" : item.chosen == null ? "border-border bg-muted/20" : "border-destructive/30 bg-destructive-soft",
                       )}
                     >
                       <span className="w-6 shrink-0 tabular-nums text-muted-foreground">{i + 1}</span>
@@ -1721,7 +1779,7 @@ function AttemptDetailDialog({
                         ) : item.chosen == null ? (
                           <Hourglass className="size-4 text-muted-foreground" />
                         ) : (
-                          <span className="font-bold text-destructive">✗</span>
+                          <X className="size-4 font-bold text-destructive" aria-label={t("admin.exams.wrong")} />
                         )}
                       </span>
                     </li>
@@ -1735,7 +1793,7 @@ function AttemptDetailDialog({
                     key={r.id}
                     className={cn(
                       "flex items-center gap-3 rounded-lg border px-3 py-2 text-xs",
-                      r.correct ? "border-success/30 bg-success/5" : r.chosen == null ? "border-border bg-muted/20" : "border-destructive/30 bg-destructive/5",
+                      r.correct ? "border-success/30 bg-success-soft" : r.chosen == null ? "border-border bg-muted/20" : "border-destructive/30 bg-destructive-soft",
                     )}
                   >
                     <span className="w-6 shrink-0 tabular-nums text-muted-foreground">{i + 1}</span>
@@ -1754,7 +1812,7 @@ function AttemptDetailDialog({
                       ) : r.chosen == null ? (
                         <Hourglass className="size-4 text-muted-foreground" />
                       ) : (
-                        <span className="font-bold text-destructive">✗</span>
+                        <X className="size-4 font-bold text-destructive" aria-label={t("admin.exams.wrong")} />
                       )}
                     </span>
                   </li>
