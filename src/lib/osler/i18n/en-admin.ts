@@ -1830,6 +1830,8 @@ export const enAdmin = {
     "admin.exams.questionsUnavailable": "Question data unavailable",
     "admin.exams.questionsUnavailableBody": "The pack draft could not be read; the per-question table needs it.",
 
+    "admin.exams.statScheduled": "Scheduled",
+    "admin.exams.statActive": "Active",
     "admin.exams.statAttemptedUsers": "Students",
     "admin.exams.statSubmitted": "Submitted",
     "admin.exams.statInProgress": "{n} still writing",

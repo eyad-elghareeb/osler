@@ -1830,6 +1830,8 @@ export const arAdmin = {
     "admin.exams.questionsUnavailable": "بيانات الأسئلة غير متاحة",
     "admin.exams.questionsUnavailableBody": "تعذّر قراءة مسودة الحزمة؛ جدول الأسئلة يحتاجها.",
 
+    "admin.exams.statScheduled": "مُجدولة",
+    "admin.exams.statActive": "نشطة",
     "admin.exams.statAttemptedUsers": "الطلاب",
     "admin.exams.statSubmitted": "أُرسلت",
     "admin.exams.statInProgress": "{n} يكتبون الآن",

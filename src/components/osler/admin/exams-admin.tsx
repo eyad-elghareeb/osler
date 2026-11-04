@@ -41,6 +41,7 @@ import {
   LockOpen,
   Mail,
   Megaphone,
+  PlayCircle,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -158,6 +159,7 @@ export function ExamsAdmin() {
   const [createOpen, setCreateOpen] = React.useState(false);
   const [editing, setEditing] = React.useState<AdminExam | null>(null);
   const [showGrading, setShowGrading] = React.useState(false);
+  const [importOpen, setImportOpen] = React.useState(false);
   const [exporting, setExporting] = React.useState(false);
   const [notConfigured, setNotConfigured] = React.useState(false);
 
@@ -180,6 +182,15 @@ export function ExamsAdmin() {
   }, [load]);
 
   const pendingGradingTotal = exams.reduce((n, e) => n + (e.pendingGradingAttempts ?? 0), 0);
+  const studentTotal = exams.reduce((n, e) => n + e.attemptUsers, 0);
+  // Attempt-weighted mean over the exams that already have scores, so one
+  // tiny early exam doesn't drag the whole console's average.
+  const scored = exams.filter((e) => e.avgScorePercent != null && e.attemptUsers > 0);
+  const avgAll = scored.length > 0
+    ? scored.reduce((n, e) => n + (e.avgScorePercent as number) * e.attemptUsers, 0)
+      / scored.reduce((n, e) => n + e.attemptUsers, 0)
+    : null;
+  const activeCount = exams.filter((e) => e.status === "active").length;
 
   const byId = exams.find((e) => e.id === scoresId);
   if (scoresId && byId) {
@@ -207,6 +218,10 @@ export function ExamsAdmin() {
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="ghost" size="icon" aria-label={t("admin.exams.refresh")} onClick={() => { haptic("light"); void load(); }}>
             <RefreshCw className={cn("size-4", loading && "animate-spin")} />
+          </Button>
+          <Button variant="outline" size="sm" className="gap-1.5" onClick={() => { haptic("selection"); setImportOpen(true); }}>
+            <Upload className="size-3.5" />
+            <span className="hidden md:inline">{t("admin.exams.gradingImport")}</span>
           </Button>
           <Button
             variant="outline"
@@ -238,6 +253,15 @@ export function ExamsAdmin() {
       }
     >
       <div className="p-4 lg:p-6">
+        {!loading && exams.length > 0 && (
+          <div className="mb-6 grid grid-cols-2 gap-3 md:flex">
+            <StatTile compact label={t("admin.exams.statScheduled")} value={exams.length} icon={FileBadge} />
+            <StatTile compact label={t("admin.exams.statActive")} value={activeCount} icon={PlayCircle} />
+            <StatTile compact label={t("admin.exams.statAttemptedUsers")} value={studentTotal} icon={Users} />
+            <StatTile compact label={t("admin.exams.statAvg")} value={avgAll != null ? `${Math.round(avgAll * 10) / 10}%` : "—"} icon={BarChart3} />
+            <StatTile compact label={t("admin.exams.statPendingGrading")} value={pendingGradingTotal} icon={ClipboardCheck} color={pendingGradingTotal > 0 ? "warning" : "primary"} onClick={() => pendingGradingTotal > 0 && setShowGrading(true)} />
+          </div>
+        )}
         {loading ? (
           <LoadingState className="min-h-[40dvh]" label={t("admin.exams.loading")} />
         ) : notConfigured && exams.length === 0 ? (
@@ -285,28 +309,24 @@ export function ExamsAdmin() {
                     <Badge variant={e.status === "active" ? "default" : "outline"} className="capitalize">
                       {t(`admin.exams.status.${e.status}` as StringKey)}
                     </Badge>
-                    {e.releasedAt != null ? (
-                      <Badge variant="outline" className="gap-1 text-success">
-                        <Megaphone className="size-3" />
-                        {t("admin.exams.released")}
-                      </Badge>
-                    ) : e.releaseAt != null ? (
-                      <Badge variant="outline" className="gap-1">
-                        <CalendarClock className="size-3" />
-                        {t("admin.exams.scheduledRelease", { date: fmtDate(e.releaseAt, locale) })}
-                      </Badge>
-                    ) : (
-                      <Badge variant="outline" className="gap-1 text-muted-foreground">
-                        <Hourglass className="size-3" />
-                        {t("admin.exams.notReleased")}
-                      </Badge>
-                    )}
-                    {(e.pendingGradingAttempts ?? 0) > 0 && (
-                      <Badge variant="outline" className="gap-1 text-warning">
-                        <ClipboardCheck className="size-3" />
-                        {t("admin.exams.pendingGradingBadge", { n: String(e.pendingGradingAttempts) })}
-                      </Badge>
-                    )}
+                    <span className={cn("flex items-center gap-1 text-xs", e.releasedAt != null ? "text-success" : "text-muted-foreground")}>
+                      {e.releasedAt != null ? (
+                        <>
+                          <Megaphone className="size-3" />
+                          {t("admin.exams.released")}
+                        </>
+                      ) : e.releaseAt != null ? (
+                        <>
+                          <CalendarClock className="size-3" />
+                          {t("admin.exams.scheduledRelease", { date: fmtDate(e.releaseAt, locale) })}
+                        </>
+                      ) : (
+                        <>
+                          <Hourglass className="size-3" />
+                          {t("admin.exams.notReleased")}
+                        </>
+                      )}
+                    </span>
                   </div>
                 ),
               },
@@ -344,7 +364,22 @@ export function ExamsAdmin() {
                 label: t("admin.exams.colAvg"),
                 hideOnMobile: true,
                 render: (e) => (
-                  <span className="tabular-nums">{e.avgScorePercent != null ? `${Math.round(e.avgScorePercent * 10) / 10}%` : "—"}</span>
+                  <div className="min-w-[110px]">
+                    {(e.pendingGradingAttempts ?? 0) > 0 ? (
+                      <Badge variant="outline" className="gap-1 text-warning">
+                        <ClipboardCheck className="size-3" />
+                        {t("admin.exams.pendingGradingBadge", { n: String(e.pendingGradingAttempts) })}
+                      </Badge>
+                    ) : e.avgScorePercent != null ? (
+                      <MetricBar
+                        label={`${Math.round(e.avgScorePercent * 10) / 10}%`}
+                        value={e.avgScorePercent}
+                        color={e.passingPercent != null && e.avgScorePercent < e.passingPercent ? "warning" : "success"}
+                      />
+                    ) : (
+                      <span className="text-muted-foreground">—</span>
+                    )}
+                  </div>
                 ),
               },
               {
@@ -402,6 +437,14 @@ export function ExamsAdmin() {
           }}
         />
       )}
+      <GradingImportDialog
+        open={importOpen}
+        onOpenChange={setImportOpen}
+        onImported={() => {
+          setImportOpen(false);
+          void load();
+        }}
+      />
     </AdminPageFrame>
   );
 }
