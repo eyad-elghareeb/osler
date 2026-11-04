@@ -15,6 +15,10 @@ const ADMIN_ROLES = new Set(["admin", "content_admin"]);
 /** Structural subset of the worker Env that the MCP module touches. */
 export interface McpEnv {
   DB: D1Database;
+  /** Dedicated exams database — optional: every exams MCP tool answers
+   *  exams_not_configured when the binding is absent (mirrors the HTTP
+   *  routes' strict dedicated-DB contract). */
+  EXAMS_DB?: D1Database;
   CONTENT?: R2Bucket;
   /** Realtime poke hub (realtime-hub.ts). Optional: an instance without the
    *  binding still resolves every tool — the ticket update just skips the
