@@ -971,7 +971,11 @@ export function QBankStudio({
   // needs to know the session is an exam.
   const examLaunchFiredRef = React.useRef(false);
   React.useEffect(() => {
-    if (!examLaunch || examLaunchFiredRef.current) return;
+    if (!examLaunch) {
+      examLaunchFiredRef.current = false;
+      return;
+    }
+    if (examLaunchFiredRef.current) return;
     examLaunchFiredRef.current = true;
     void loadActiveExam().then((state) => {
       if (!state || state.questions.length === 0) {
@@ -1214,9 +1218,11 @@ export function QBankStudio({
       // resumable from the Exams tab until the deadline sweep force-submits.
       pushExamProgress(true);
       keepProgressOnExitRef.current = true;
+      setHomeTab("exams");
       setMode("home");
       setSession(null);
-      onExit();
+      setExitConfirmOpen(false);
+      navigate("qbank");
       return;
     }
     sessions.clearActive();
@@ -1260,9 +1266,11 @@ export function QBankStudio({
         // resumable from the QBank Exams tab.
         pushExamProgress(true);
         keepProgressOnExitRef.current = true;
+        setHomeTab("exams");
         setMode("home");
         setSession(null);
-        onExit();
+        setExitConfirmOpen(false);
+        navigate("qbank");
         return;
       }
       sessions.saveActive(s);
@@ -1753,7 +1761,7 @@ export function QBankStudio({
             <AlertDialogHeader>
               <AlertDialogTitle>{t("qbank.exit.title")}</AlertDialogTitle>
               <AlertDialogDescription>
-                {t("qbank.exit.bodyResumable")}
+                {session?.examAttempt ? t("qbank.exit.examBody") : t("qbank.exit.bodyResumable")}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter className="flex-col-reverse gap-2 sm:flex-row sm:justify-end">

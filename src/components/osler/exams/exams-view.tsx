@@ -78,8 +78,11 @@ export interface ExamsViewProps {
   onStartExam?: (state: ActiveExamState) => void;
 }
 
-function formatWindow(from: number | null, until: number | null, locale: string): string {
+function formatWindow(from: number | null, until: number | null, locale: string, alwaysLabel: string): string {
+  if (!from && !until) return alwaysLabel;
   const fmt = (ts: number | null) => (ts ? new Date(ts).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" }) : "—");
+  if (from && !until) return `${fmt(from)} →`;
+  if (!from && until) return `→ ${fmt(until)}`;
   return `${fmt(from)} → ${fmt(until)}`;
 }
 
@@ -122,7 +125,13 @@ export function ExamsView({ focusExamId, focusAttemptId, embedded, onStartExam }
       setNotConfigured(!!fresh.notConfigured);
     }
     const activeState = await loadActiveExam();
-    if (activeState) setActive(activeState);
+    if (activeState) {
+      if (activeState.deadlineAt + 120_000 > Date.now() + activeState.clockSkewMs) {
+        setActive(activeState);
+      } else {
+        void clearActiveExam().then(() => setActive(null));
+      }
+    }
     setLoading(false);
   }, [cloudOn]);
 
@@ -145,9 +154,7 @@ export function ExamsView({ focusExamId, focusAttemptId, embedded, onStartExam }
 
   /* ── Entering an attempt ── */
   // Any live local attempt hands off to the quiz engine: embedded via the
-  // studio callback, standalone via /qbank?examLaunch=1. A stale local record
-  // (the sweep already graded it server-side) is cleared so the list reflects
-  // the server truth.
+  // studio callback, standalone via /qbank?examLaunch=1.
   const enterAttempt = React.useCallback(
     (state: ActiveExamState) => {
       if (onStartExam) {
@@ -158,15 +165,6 @@ export function ExamsView({ focusExamId, focusAttemptId, embedded, onStartExam }
     },
     [onStartExam, navigate],
   );
-
-  React.useEffect(() => {
-    if (!active) return;
-    if (active.deadlineAt + 120_000 > Date.now() + active.clockSkewMs) {
-      enterAttempt(active);
-    } else {
-      void clearActiveExam().then(() => setActive(null));
-    }
-  }, [active, enterAttempt]);
 
   /* ── Start flow ── */
   const beginStart = (exam: ExamSummary) => {
@@ -195,6 +193,7 @@ export function ExamsView({ focusExamId, focusAttemptId, embedded, onStartExam }
       const state = activeExamFromPayload(payload, null);
       await saveActiveExam(state);
       setActive(state);
+      enterAttempt(state);
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
       toast({ title: t("exam.errors.startFailedTitle"), description: message, variant: "destructive" });
@@ -215,6 +214,7 @@ export function ExamsView({ focusExamId, focusAttemptId, embedded, onStartExam }
       setActive(state);
       setStartTarget(null);
       haptic("success");
+      enterAttempt(state);
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
       toast({ title: t("exam.errors.startFailedTitle"), description: message, variant: "destructive" });
@@ -352,7 +352,7 @@ export function ExamsView({ focusExamId, focusAttemptId, embedded, onStartExam }
                         </Badge>
                       ) : undefined
                     }
-                    meta={formatWindow(e.availableFrom, e.availableUntil, lang === "ar" ? "ar" : "en")}
+                    meta={formatWindow(e.availableFrom, e.availableUntil, lang === "ar" ? "ar" : "en", t("exam.hub.windowAlways"))}
                     attemptsLabel={
                       e.attemptsPolicy === "single"
                         ? t("exam.hub.singleAttempt")
