@@ -1,11 +1,13 @@
 "use client";
 
 /**
- * ExamResultView — the released verdict for one attempt.
+ * ExamResultView — the released verdict for one attempt, mirroring the
+ * QBank post-session results screen (hero verdict surface + distribution +
+ * stat tiles, then the per-question review).
  *
  * Three shapes, decided by the server:
- *  - pending    (admin has not released yet) → "awaiting results" state;
- *  - score_only (showAnswers)                 → score + counts, no questions;
+ *  - pending    (admin has not released yet) → "awaiting results" hero;
+ *  - score_only (showAnswers false)          → score + counts, no questions;
  *  - full                                      → score + per-question review
  *    (chosen vs. correct, explanation, images) rendered like the QBank
  *    review, with the correct answer highlighted.
@@ -22,8 +24,10 @@ import {
   FileText,
   Hourglass,
   Layers,
+  ListChecks,
   RotateCcw,
   Target,
+  Trophy,
   XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -35,7 +39,9 @@ import { LANGUAGES, type UiLang } from "@/lib/osler/i18n/languages";
 import { fetchExamAttemptResult, type ExamAttemptResult, type ExamResultQuestion } from "@/lib/osler/cloud";
 import { examAssetUrl } from "@/lib/osler/exams";
 import { MarkdownContent } from "@/components/osler/qbank/markdown-content";
-import { LoadingState } from "@/components/osler/ui-primitives";
+import { LoadingState, PageHeader, SectionHeading, StatTile } from "@/components/osler/ui-primitives";
+import { Stagger, StaggerItem } from "@/components/osler/motion-primitives";
+import { useCountUp } from "@/hooks/use-count-up";
 import type { ContentImage } from "@/lib/osler/types";
 
 function normalizeImages(raw: unknown): ContentImage[] {
@@ -46,40 +52,6 @@ function normalizeImages(raw: unknown): ContentImage[] {
     .filter((item) => !!item?.src);
 }
 
-function ScoreRing({ percent, passed }: { percent: number; passed: boolean | null }) {
-  const radius = 52;
-  const circumference = 2 * Math.PI * radius;
-  const filled = Math.max(0, Math.min(100, percent)) / 100;
-  const colorClass = passed === false ? "text-destructive" : passed === true ? "text-success" : "text-primary";
-  return (
-    <div className="relative size-[132px] shrink-0">
-      <svg viewBox="0 0 132 132" className="size-full -rotate-90">
-        <circle cx="66" cy="66" r={radius} fill="none" strokeWidth="10" className="stroke-muted" />
-        <motion.circle
-          cx="66"
-          cy="66"
-          r={radius}
-          fill="none"
-          strokeWidth="10"
-          strokeLinecap="round"
-          className={cn("transition-colors", passed === false ? "stroke-destructive" : "stroke-primary")}
-          strokeDasharray={circumference}
-          initial={{ strokeDashoffset: circumference }}
-          animate={{ strokeDashoffset: circumference * (1 - filled) }}
-          transition={{ duration: 0.7, ease: "easeOut" }}
-        />
-      </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <span className={cn("text-3xl font-bold tabular-nums", colorClass)}>{Math.round(percent * 10) / 10}%</span>
-        <span className="text-[11px] text-muted-foreground">
-          <Clock className="me-1 inline size-3" />
-          {/* time spent filled by the parent via children */}
-        </span>
-      </div>
-    </div>
-  );
-}
-
 export interface ExamResultViewProps {
   examId: string;
   attemptId: string;
@@ -88,7 +60,6 @@ export interface ExamResultViewProps {
 
 export function ExamResultView({ examId, attemptId, onBack }: ExamResultViewProps) {
   const { t, rtl } = useI18n();
-  const { openLightbox } = useLightbox();
   const [data, setData] = React.useState<ExamAttemptResult | null>(null);
   const [error, setError] = React.useState<string | null>(null);
 
@@ -107,15 +78,32 @@ export function ExamResultView({ examId, attemptId, onBack }: ExamResultViewProp
     };
   }, [examId, attemptId]);
 
+  // One outcome haptic on the reveal moment, fired once per attempt —
+  // matches the verdict the student is reading. Safe before the early
+  // returns: pending stays false while data is null, so nothing fires.
+  const celebratedRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (celebratedRef.current === attemptId) return;
+    celebratedRef.current = attemptId;
+    if (data && !data.resultsPending) {
+      haptic(data.gradingPending ? "warning" : data.passed === false ? "error" : "success");
+    }
+  }, [attemptId, data]);
+
+  // Count-up animation for the hero score (reduced-motion safe).
+  const scoreCount = useCountUp(data ? Math.round(((data.correctCount ?? 0) / Math.max(1, data.totalQuestions ?? 0)) * 100) : 0, { suffix: "%" });
+
   if (error) {
     return (
-      <div className="mx-auto flex w-full max-w-3xl flex-col gap-4 px-4 pt-6 safe-pb" dir={rtl ? "rtl" : "ltr"}>
-        <Button variant="ghost" size="sm" onClick={onBack} className="w-fit gap-1.5">
-          <ChevronLeft className="size-4" />
-          {t("exam.result.back")}
-        </Button>
-        <div className="rounded-xl border border-destructive/30 bg-destructive/10 p-4 text-sm text-destructive">
-          {t("exam.result.loadError", { message: error })}
+      <div className="osler-page">
+        <div className="osler-page__inner">
+          <Button variant="ghost" size="sm" onClick={onBack} className="w-fit gap-1.5">
+            <ChevronLeft className={cn("size-4", rtl && "rotate-180")} />
+            {t("exam.result.back")}
+          </Button>
+          <div className="rounded-xl border border-destructive/30 bg-destructive-soft p-4 text-sm text-destructive">
+            {t("exam.result.loadError", { message: error })}
+          </div>
         </div>
       </div>
     );
@@ -129,110 +117,168 @@ export function ExamResultView({ examId, attemptId, onBack }: ExamResultViewProp
   const passed = data.passed;
   const timeSpentMin = data.attempt.timeSpentMs ? Math.round(data.attempt.timeSpentMs / 60000) : null;
   const gradingPending = !!data.gradingPending;
+  const total = data.totalQuestions ?? 0;
+  const correct = data.correctCount ?? 0;
+  const incorrect = Math.max(0, total - correct);
+  const pct = total > 0 ? Math.round((correct / total) * 100) : 0;
+  const tone = gradingPending ? "warning" : passed === false ? "destructive" : passed === true ? "success" : "primary";
+  const verdictKey = gradingPending
+    ? "exam.result.gradingPendingTitle"
+    : passed === true
+      ? "exam.result.passed"
+      : passed === false
+        ? "exam.result.failed"
+        : "exam.result.score";
+  const VerdictIcon = gradingPending ? Hourglass : passed === false ? RotateCcw : Trophy;
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-5 px-4 pt-4 safe-pb" dir={rtl ? "rtl" : "ltr"}>
-      <div className="flex items-center gap-2">
-        <Button variant="ghost" size="sm" onClick={() => { haptic("selection"); onBack(); }} className="gap-1.5">
-          <ChevronLeft className="size-4" />
+    <div className="osler-page">
+      <div className="osler-page__inner space-y-4">
+        <Button variant="ghost" size="sm" onClick={() => { haptic("selection"); onBack(); }} className="w-fit gap-1.5">
+          <ChevronLeft className={cn("size-4", rtl && "rotate-180")} />
           {t("exam.result.back")}
         </Button>
-        <div className="min-w-0 flex-1 truncate text-sm font-semibold">{t("exam.result.title")}</div>
-      </div>
 
-      {pending ? (
-        <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          className="flex flex-col items-center gap-3 rounded-xl border border-border bg-muted/20 px-6 py-10 text-center"
-        >
-          <Hourglass className="size-8 text-muted-foreground" />
-          <p className="text-base font-semibold">{t("exam.result.pendingTitle")}</p>
-          <p className="max-w-sm text-sm text-muted-foreground">{t("exam.result.pendingBody")}</p>
-          <p className="text-xs text-muted-foreground">
-            {t("exam.result.submittedAt", {
-              time: data.attempt.submittedAt ? new Date(data.attempt.submittedAt).toLocaleString() : "—",
-            })}
-          </p>
-        </motion.div>
-      ) : (
-        <>
-          {/* ── Score header ── */}
-          <motion.section
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="flex flex-wrap items-center gap-5 rounded-xl border border-border bg-muted/20 p-5"
-          >
-            <ScoreRing percent={data.scorePercent ?? 0} passed={gradingPending ? null : passed ?? null} />
-            <div className="min-w-0 flex-1">
-              <div className="text-lg font-bold">
-                {gradingPending
-                  ? t("exam.result.gradingPendingTitle")
-                  : passed === true && t("exam.result.passed")}
-                {passed === false && !gradingPending && <span className="text-destructive">{t("exam.result.failed")}</span>}
-                {passed == null && !gradingPending && t("exam.result.score")}
-              </div>
-              <div className="mt-1 text-sm text-muted-foreground">
-                {t("exam.result.counts", {
-                  correct: String(data.correctCount ?? 0),
-                  total: String(data.totalQuestions ?? 0),
-                })}
-              </div>
-              <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
-                {gradingPending && (
-                  <span className="inline-flex items-center gap-1 text-warning">
-                    <Hourglass className="size-3" />
-                    {t("exam.result.gradingPendingNote")}
-                  </span>
-                )}
-                {data.passingPercent != null && (
-                  <span className="inline-flex items-center gap-1">
-                    <Target className="size-3" />
-                    {t("exam.result.passMark", { mark: String(data.passingPercent) })}
-                  </span>
-                )}
-                {timeSpentMin != null && (
-                  <span className="inline-flex items-center gap-1">
-                    <Clock className="size-3" />
-                    {t("exam.result.timeSpent", { minutes: String(timeSpentMin) })}
-                  </span>
-                )}
-                {data.attempt.autoSubmitted && (
-                  <span className="inline-flex items-center gap-1 text-warning">
-                    <Hourglass className="size-3" />
-                    {t("exam.result.autoSubmitted")}
-                  </span>
-                )}
-                <span className="inline-flex items-center gap-1">
-                  <FileBadge className="size-3" />
-                  {t("exam.result.attemptNumber", { n: String(data.attempt.attemptNumber) })}
-                </span>
-              </div>
-            </div>
-          </motion.section>
+        <PageHeader
+          inline
+          inlineIcon={FileBadge}
+          eyebrow={t(verdictKey)}
+          title={data.exam?.title ?? t("exam.result.title")}
+          subtitle={`${t("qbank.home.questions", { n: total })} · ${t("qbank.session.timedMode")}${
+            timeSpentMin != null ? ` · ${t("exam.result.timeSpent", { minutes: String(timeSpentMin) })}` : ""
+          }`}
+        />
 
-          {scoreOnly ? (
-            <div className="rounded-xl border border-border bg-muted/20 p-5 text-sm text-muted-foreground">
-              {t("exam.result.scoreOnlyNote")}
-            </div>
-          ) : (
-            /* ── Per-question review ── */
-            <section className="flex flex-col gap-4">
-              {(data.questions ?? []).map((q, i) => (
-                <ResultQuestionCard
-                  key={q.id}
-                  q={q}
-                  index={i}
-                  total={(data.questions ?? []).length}
-                  contentDir={contentDir}
-                  assetBase={data.assetBase}
-                  assetTicket={data.assetTicket}
-                />
-              ))}
-            </section>
+        <Stagger slow className="space-y-6">
+          <StaggerItem variant="fadeUp">
+            {pending ? (
+              <div className="flex flex-col items-center gap-3 rounded-xl border border-border bg-muted/20 px-6 py-10 text-center">
+                <Hourglass className="size-8 text-muted-foreground" />
+                <p className="text-base font-semibold">{t("exam.result.pendingTitle")}</p>
+                <p className="max-w-sm text-sm text-muted-foreground">{t("exam.result.pendingBody")}</p>
+                <p className="text-xs text-muted-foreground">
+                  {t("exam.result.submittedAt", {
+                    time: data.attempt.submittedAt ? new Date(data.attempt.submittedAt).toLocaleString() : "—",
+                  })}
+                </p>
+              </div>
+            ) : (
+              <div className="osler-surface-hero osler-card--roomy shadow-e2">
+                <div className="flex flex-col items-center text-center">
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold",
+                      tone === "success" && "border-success/30 bg-success-soft text-success",
+                      tone === "warning" && "border-warning/30 bg-warning-soft text-warning",
+                      tone === "destructive" && "border-destructive/30 bg-destructive-soft text-destructive",
+                      tone === "primary" && "border-primary/30 bg-primary-soft text-primary",
+                    )}
+                  >
+                    <VerdictIcon className="size-3.5" />
+                    {t(verdictKey)}
+                  </span>
+                  <span
+                    className={cn(
+                      "mt-2 text-5xl font-bold tracking-tight tabular-nums",
+                      tone === "success" && "text-success",
+                      tone === "warning" && "text-warning",
+                      tone === "destructive" && "text-destructive",
+                    )}
+                  >
+                    {scoreCount.display}
+                  </span>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {t("exam.result.counts", { correct: String(correct), total: String(total) })}
+                  </p>
+                  <div className="mt-3 flex items-center justify-center gap-x-4 gap-y-1 text-xs text-muted-foreground flex-wrap">
+                    {gradingPending && (
+                      <span className="inline-flex items-center gap-1 text-warning">
+                        <Hourglass className="size-3" />
+                        {t("exam.result.gradingPendingNote")}
+                      </span>
+                    )}
+                    {data.passingPercent != null && (
+                      <span className="inline-flex items-center gap-1">
+                        <Target className="size-3" />
+                        {t("exam.result.passMark", { mark: String(data.passingPercent) })}
+                      </span>
+                    )}
+                    {data.attempt.autoSubmitted && (
+                      <span className="inline-flex items-center gap-1 text-warning">
+                        <Hourglass className="size-3" />
+                        {t("exam.result.autoSubmitted")}
+                      </span>
+                    )}
+                    <span className="inline-flex items-center gap-1">
+                      <FileBadge className="size-3" />
+                      {t("exam.result.attemptNumber", { n: String(data.attempt.attemptNumber) })}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="mt-5">
+                  <div
+                    className="flex h-2.5 rounded-full overflow-hidden bg-muted"
+                    role="img"
+                    aria-label={t("qbank.home.scoreDistribution")}
+                  >
+                    <div className="bg-success" style={{ width: `${total ? (correct / total) * 100 : 0}%` }} />
+                    <div className="bg-destructive" style={{ width: `${total ? (incorrect / total) * 100 : 0}%` }} />
+                  </div>
+                  <div className="mt-2 flex items-center gap-4 text-xs text-muted-foreground flex-wrap">
+                    <span className="flex items-center gap-1.5">
+                      <span className="size-2.5 rounded-full bg-success" /> {t("qbank.home.correct")} · {correct}
+                    </span>
+                    <span className="flex items-center gap-1.5">
+                      <span className="size-2.5 rounded-full bg-destructive" /> {t("qbank.home.incorrect")} · {incorrect}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="mt-5 grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <StatTile compact label={t("qbank.home.answeredLabel")} value={`${total}/${total}`} icon={ListChecks} color="primary" />
+                  <StatTile compact label={t("exam.result.attemptLabel")} value={`#${data.attempt.attemptNumber}`} icon={FileBadge} color="info" />
+                  <StatTile compact label={t("qbank.home.totalTime")} value={timeSpentMin != null ? `${timeSpentMin}m` : "—"} icon={Clock} color="info" />
+                  <StatTile
+                    compact
+                    label={t("exam.result.passMarkLabel")}
+                    value={data.passingPercent != null ? `${data.passingPercent}%` : "—"}
+                    icon={Target}
+                    color="warning"
+                  />
+                </div>
+              </div>
+            )}
+          </StaggerItem>
+
+          {!pending && !scoreOnly && (
+            <StaggerItem variant="fadeUp">
+              <section className="flex flex-col gap-4">
+                <SectionHeading icon={BookOpen}>{t("qbank.review.title")}</SectionHeading>
+                {(data.questions ?? []).map((q, i) => (
+                  <ResultQuestionCard
+                    key={q.id}
+                    q={q}
+                    index={i}
+                    total={(data.questions ?? []).length}
+                    contentDir={contentDir}
+                    assetBase={data.assetBase}
+                    assetTicket={data.assetTicket}
+                  />
+                ))}
+              </section>
+            </StaggerItem>
           )}
-        </>
-      )}
+
+          {scoreOnly && (
+            <StaggerItem variant="fadeUp">
+              <div className="rounded-xl border border-border bg-muted/20 p-5 text-sm text-muted-foreground">
+                {t("exam.result.scoreOnlyNote")}
+              </div>
+            </StaggerItem>
+          )}
+        </Stagger>
+      </div>
     </div>
   );
 }
@@ -296,8 +342,8 @@ function ResultQuestionCard({
         isWritten
           ? "border-border bg-muted/10"
           : q.correct
-            ? "border-success/30 bg-success/5"
-            : "border-destructive/30 bg-destructive/5",
+            ? "border-success/30 bg-success-soft"
+            : "border-destructive/30 bg-destructive-soft",
       )}
       dir={contentDir}
     >
@@ -373,14 +419,14 @@ function ResultQuestionCard({
           </div>
           {/* Teacher feedback + awarded points */}
           {q.feedback && (
-            <div className="rounded-lg border border-primary/30 bg-primary/5 p-3">
+            <div className="rounded-lg border border-primary/30 bg-primary-soft p-3">
               <div className="mb-1 text-xs font-semibold text-primary">{t("exam.result.teacherFeedback")}</div>
               <div dir={contentDir} className="whitespace-pre-wrap text-sm leading-relaxed">{q.feedback}</div>
             </div>
           )}
           {/* Model answer + rubric — the key is public after release */}
           {q.modelAnswer && (
-            <div className="rounded-lg border border-success/30 bg-success/5 p-3">
+            <div className="rounded-lg border border-success/30 bg-success-soft p-3">
               <div className="mb-1 text-xs font-semibold text-success">{t("exam.result.modelAnswer")}</div>
               <MarkdownContent
                 markdown={q.modelAnswer}
@@ -416,9 +462,9 @@ function ResultQuestionCard({
                 className={cn(
                   "flex items-start gap-2.5 rounded-lg border px-3 py-2 text-sm",
                   isAnswer
-                    ? "border-success/50 bg-success/10"
+                    ? "border-success/50 bg-success-soft"
                     : isChosen
-                      ? "border-destructive/50 bg-destructive/10"
+                      ? "border-destructive/50 bg-destructive-soft"
                       : "border-border bg-muted/20",
                 )}
               >
