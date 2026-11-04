@@ -1196,6 +1196,10 @@ function pruneRateLimitBuckets(t: number): void {
 // identifier+IP in D1 (shared across all isolates); after MAX_LOGIN_FAILURES
 // consecutive failures the pair is locked for LOGIN_LOCKOUT_MS even if every
 // subsequent password guess is correct. A successful login clears the count.
+// When a lockout EXPIRES the failure window resets: the next failure starts a
+// fresh count instead of re-locking immediately (failures never decay on
+// their own, so without the reset the pair would stay 1-failure-from-locked
+// forever).
 
 const MAX_LOGIN_FAILURES = 8;
 const LOGIN_LOCKOUT_MS = 15 * 60 * 1000;
@@ -1213,13 +1217,18 @@ async function loginFailureRecord(env: Env, identifier: string, ip: string): Pro
     INSERT INTO login_failures (identifier, ip, failures, updated_at)
     VALUES (?, ?, 1, ?)
     ON CONFLICT (identifier, ip) DO UPDATE SET
-      failures = CASE WHEN locked_until IS NOT NULL AND locked_until > ? THEN failures ELSE failures + 1 END,
+      failures = CASE
+        WHEN locked_until IS NOT NULL AND locked_until > ? THEN failures
+        WHEN locked_until IS NOT NULL AND locked_until <= ? THEN 1
+        ELSE failures + 1 END,
       locked_until = CASE
         WHEN locked_until IS NOT NULL AND locked_until > ? THEN locked_until
-        WHEN failures + 1 >= ? THEN ?
-        ELSE NULL END,
+        ELSE CASE
+          WHEN locked_until IS NOT NULL AND locked_until <= ? THEN NULL
+          WHEN failures + 1 >= ? THEN ?
+          ELSE NULL END END,
       updated_at = ?
-  `).bind(key, ip, t, t, t, MAX_LOGIN_FAILURES, t + LOGIN_LOCKOUT_MS, t).run();
+  `).bind(key, ip, t, t, t, t, t, MAX_LOGIN_FAILURES, t + LOGIN_LOCKOUT_MS, t).run();
 }
 
 async function loginFailureClear(env: Env, identifier: string, ip: string): Promise<void> {
