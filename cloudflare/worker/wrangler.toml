@@ -9,6 +9,25 @@ binding = "DB"
 database_name = "osler-cloud"
 database_id = "REPLACE_WITH_D1_DATABASE_ID"
 
+# ── Dedicated exams database (RECOMMENDED for exam mode) ──
+# Exams, attempts and per-question stats live in their OWN database: exam
+# traffic (hall-burst autosaves, deadline sweeps, scores panels) never
+# touches the core database's quota or latency path, and exam data gets its
+# own 500 MB free-tier storage ceiling. Setup:
+#   npx wrangler d1 create osler-exams        # paste the id below
+#   npm run db:migrate:exams                  # applies migrations-exams/
+# The worker self-heals an unmigrated exams DB on first request, and falls
+# back to the core DB above when this binding is absent — so commenting
+# this block out is always safe (core migrations 0017–0019 provide the
+# tables there). Moving existing core-DB exam rows over after adding the
+# binding: Admin → Exams → “Move to exams database” (POST
+# /v1/admin/exams/migrate-db), idempotent and audited.
+[[d1_databases]]
+binding = "EXAMS_DB"
+database_name = "osler-exams"
+database_id = "REPLACE_WITH_EXAMS_D1_DATABASE_ID"
+migrations_dir = "migrations-exams"
+
 # ── BEGIN optional D1 shards (managed by `npm run db:shard`) ──
 # progress_documents is partitioned USER-BY-USER across a pool of numbered
 # sync databases — every kind of a user's sync data lives in exactly one

@@ -48,6 +48,7 @@ import { planShed, type ShedCandidate } from "./analytics-shed";
 import { parseHttpRange } from "./http-range";
 import { getObjectMeta, setObjectMeta } from "./media-meta";
 import { buildAdminUsersListQuery } from "./admin-users";
+import { handleExamRoutes, handleExamAdminRoutes, handleExamAssetRequest, sweepExpiredExamAttempts, examAdminStats, examAttemptsForUser, type ExamRouteCtx } from "./exams";
 import { supportThreadsWithMessages } from "./support-threads";
 import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-head";
 import { aggregateClsRoutes, aggregateMetrics, aggregateShiftSources, type VitalRow } from "./web-vitals";
@@ -175,6 +176,11 @@ const RATE_LIMIT_MAX: Record<string, number> = {
   // it needs to even try is what got refused). 600/min covers a full-room
   // simultaneous reconnect storm with headroom and still caps a connect loop.
   "realtime": 600,
+  // Exam mode student traffic: list pulls (~2/min while the exams hub is
+  // open), a progress autosave every ~20s during an attempt, and one
+  // start/submit per attempt. 240/min is sized for an exam hall sharing one
+  // isolate — the per-USER key means one student can never crowd out another.
+  "exam_user": 240,
   "search": 30,
   // Per-MCP-token budget, checked in addition to the shared per-IP "admin"
   // bucket below. The IP bucket alone means every agent token that happens
@@ -322,6 +328,12 @@ let googleKeys: { expiresAt: number; keys: JsonWebKey[] } = { expiresAt: 0, keys
 
 interface Env {
   DB: D1Database;
+  /** Optional dedicated exams database — holds exams, exam_attempts and
+   *  exam_question_stats (see src/exams.ts examDb). Absent ⇒ exam tables
+   *  stay in DB (single-database mode, core migrations 0017–0019). Gives
+   *  exams their own 500 MB free-tier storage ceiling and keeps hall-burst
+   *  autosave/grading traffic out of the core database's path. */
+  EXAMS_DB?: D1Database;
   /** Optional sync shard pool — progress_documents is partitioned user-by-user
    *  across up to SYNC_SHARD_COUNT databases; users.sync_shard (core) names the
    *  owner. All six absent ⇒ progress_documents stays in DB (single-database
@@ -456,11 +468,11 @@ function telemetryDb(env: Env): D1Database {
 /** Free-tier storage ceiling per D1 database. */
 const D1_FREE_TIER_DB_BYTES = 500 * 1024 * 1024;
 
-/** Number of D1 databases this deployment binds (1 unsharded, up to 8
- *  fully sharded: core + 6 sync + telemetry). Only the STORAGE quota
- *  scales with this. */
+/** Number of D1 databases this deployment binds (1 unsharded, up to 9
+ *  fully sharded: core + exams + 6 sync + telemetry). Only the STORAGE
+ *  quota scales with this. */
 function d1ShardCount(env: Env): number {
-  return 1 + boundSyncDbs(env).length + (env.DB_TELEMETRY ? 1 : 0);
+  return 1 + (env.EXAMS_DB ? 1 : 0) + boundSyncDbs(env).length + (env.DB_TELEMETRY ? 1 : 0);
 }
 
 // ── Shard schema bootstrap ───────────────────────────────────────────────────
@@ -6057,6 +6069,21 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
     return json({ error: "Too many requests" }, 429, origin, log);
   }
 
+  /* ── Exam mode (admin only): /v1/admin/exams* ── */
+  if (path.startsWith("/v1/admin/exams")) {
+    const examCtx: ExamRouteCtx = {
+      request, env, session, url, origin, log,
+      isAdmin: isAdmin(session),
+      json, readJson, r2Get, r2Put, auditLog, id, now,
+      rateLimitUser,
+      // Release emails outlive the HTTP response (bounded, best-effort).
+      waitUntil: (p) => ctx.waitUntil(p),
+    };
+    const examResponse = await handleExamAdminRoutes(examCtx);
+    if (examResponse) return examResponse;
+    return json({ error: "Not found" }, 404, origin, log);
+  }
+
   /* ── Analytics (admin only) ── */
   if (path.startsWith("/v1/admin/analytics/")) {
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
@@ -6207,7 +6234,10 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       env.DB.prepare("SELECT COUNT(*) as n FROM support_tickets WHERE deleted_at IS NULL AND status IN ('open', 'in_progress')").first<{ n: number }>(),
       env.DB.prepare("SELECT COUNT(*) as n FROM support_tickets WHERE deleted_at IS NULL").first<{ n: number }>(),
     ]);
-    return json({ userCount: (userCount as any)?.n ?? 0, sessionCount: (sessionCount as any)?.n ?? 0, contentCount: (contentCount as any)?.n ?? 0, pendingCount: (pendingCount as any)?.n ?? 0, publishedCount: (publishedCount as any)?.n ?? 0, draftCount: (draftCount as any)?.n ?? 0, guestCount, ticketCount: (ticketCount as any)?.n ?? 0, ticketTotalCount: (ticketTotalCount as any)?.n ?? 0 }, 200, origin, log);
+    // Exam counters come from the exams DB (or core fallback) and degrade
+    // to zero when the tables are absent — an older Worker keeps working.
+    const exams = await examAdminStats(env);
+    return json({ userCount: (userCount as any)?.n ?? 0, sessionCount: (sessionCount as any)?.n ?? 0, contentCount: (contentCount as any)?.n ?? 0, pendingCount: (pendingCount as any)?.n ?? 0, publishedCount: (publishedCount as any)?.n ?? 0, draftCount: (draftCount as any)?.n ?? 0, guestCount, ticketCount: (ticketCount as any)?.n ?? 0, ticketTotalCount: (ticketTotalCount as any)?.n ?? 0, activeExams: exams.activeExams, pendingGrading: exams.pendingGrading }, 200, origin, log);
   }
 
   /* ── Audit log ── */
@@ -6460,7 +6490,10 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
           env.DB.prepare("SELECT COUNT(*) as n FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?").bind(targetId, now()).first(),
           env.DB.prepare("SELECT id, title, status, content_type, updated_at FROM content_objects WHERE created_by = ? ORDER BY updated_at DESC LIMIT 25").bind(targetId).all(),
         ]);
-        return json({ ...adminPublicUser(user), hasPassword: !!user.has_password, hasGeminiKey: !!user.gemini_api_key, geminiModel: user.gemini_model ?? null, geminiMaxWait: user.gemini_max_wait ?? null, emailVerified: !!user.email_verified_at && user.email_verified_at > 0, activeSessionCount: (sessions as any)?.n ?? 0, content: (content.results || []).map((c: any) => ({ id: c.id, title: c.title, status: c.status, contentType: c.content_type, updatedAt: c.updated_at })) }, 200, origin, log);
+        // Latest exam attempts (exams DB; empty list on older Workers or
+        // missing tables — never a 500 on the user detail view).
+        const examAttempts = await examAttemptsForUser(env, targetId, 10);
+        return json({ ...adminPublicUser(user), hasPassword: !!user.has_password, hasGeminiKey: !!user.gemini_api_key, geminiModel: user.gemini_model ?? null, geminiMaxWait: user.gemini_max_wait ?? null, emailVerified: !!user.email_verified_at && user.email_verified_at > 0, activeSessionCount: (sessions as any)?.n ?? 0, content: (content.results || []).map((c: any) => ({ id: c.id, title: c.title, status: c.status, contentType: c.content_type, updatedAt: c.updated_at })), examAttempts }, 200, origin, log);
       }
       if (request.method === "PATCH") {
         const body = await readBodyOrNull(request);
@@ -7320,7 +7353,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       const gcLedger: OpLedger = ledgerFrom(env);
       const gcReserve = opReserve(gcLedger.cap);
       const MAX_ORPHAN_DELETES = Math.min(30, Math.max(0, gcLedger.cap - gcReserve - 10));
-      const prefixes = ["content/quiz/", "content/bank/", "content/written/", "content/mixed/", "content/flashcard/", "content/osce/", "content/library/", "content/video/"];
+      const prefixes = ["content/quiz/", "content/bank/", "content/written/", "content/mixed/", "content/flashcard/", "content/osce/", "content/library/", "content/video/", "content/exam/"];
       let scanned = 0;
       let deleted = 0;
       let remaining = 0;
@@ -7673,7 +7706,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         return json({ errors: ["Invalid JSON body"] }, 200, origin, log);
       }
       const ct = typeof body.contentType === "string" ? body.contentType : "";
-      if (!["quiz","bank","flashcard","written","mixed","osce","library","video"].includes(ct)) return json({ error: "Invalid content type" }, 400, origin, log);
+      if (!["quiz","bank","flashcard","written","mixed","osce","library","video","exam"].includes(ct)) return json({ error: "Invalid content type" }, 400, origin, log);
       // Library articles are markdown/html/pdf, not JSON — validating them
       // here reported every article as "Invalid JSON". Nothing structural
       // to check server-side yet; treat them as valid.
@@ -7720,7 +7753,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         }
         return json({ error: "Invalid JSON body" }, 400, origin, log);
       }
-      if (!body.contentType || !["quiz","bank","flashcard","written","mixed","osce","library","video"].includes(body.contentType)) return json({ error: "Invalid content type" }, 400, origin, log);
+      if (!body.contentType || !["quiz","bank","flashcard","written","mixed","osce","library","video","exam"].includes(body.contentType)) return json({ error: "Invalid content type" }, 400, origin, log);
       const objectId = id();
       const r2Base = "content/" + body.contentType + "/" + objectId;
       const title = typeof body.title === "string" ? body.title.trim().slice(0, 200) : null;
@@ -7788,7 +7821,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
           }
           if (obj && !isAdmin(session) && obj.created_by !== session.user.id) throw new Error("Forbidden");
           const contentType = obj ? obj.content_type : String(spec.contentType ?? "");
-          if (!["quiz", "bank", "flashcard", "written", "mixed", "osce", "library", "video"].includes(contentType)) throw new Error("Invalid content type");
+          if (!["quiz", "bank", "flashcard", "written", "mixed", "osce", "library", "video", "exam"].includes(contentType)) throw new Error("Invalid content type");
           let validationErrors: string[] = [];
           if (validateFirst && contentType !== "library") {
             let parsed: unknown;
@@ -8030,7 +8063,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         const byCat = CATEGORY_TO_DEFAULT_TYPE[category];
         contentType = byCat;
       }
-      if (!contentType || !["quiz","bank","flashcard","written","mixed","osce","library","video"].includes(contentType)) {
+      if (!contentType || !["quiz","bank","flashcard","written","mixed","osce","library","video","exam"].includes(contentType)) {
         return json({ error: "Could not infer contentType; pass it explicitly" }, 400, origin, log);
       }
 
@@ -8299,6 +8332,10 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       }
       if (request.method === "POST" && action === "publish") {
         if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+        // Exam packs carry the answer key and are served to students ONLY
+        // through the sanitized /v1/exams endpoints. Publishing one to
+        // content-files/ would leak `correct` + explanations to anyone.
+        if (obj.content_type === "exam") return json({ error: "Exam packs are never published directly — students get them through the Exams panel with the answer key stripped. Convert the exam to a quiz/bank first (Admin → Exams → Convert)." }, 400, origin, log);
         if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
         const draft = await r2Get(env, r2Draft(obj.r2_key_base));
         if (!draft) return json({ error: "Draft is empty" }, 400, origin, log);
@@ -8332,6 +8369,8 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       }
       if (request.method === "POST" && action === "approve") {
         if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
+        // Same answer-key guard as direct publish — see the publish branch.
+        if (obj.content_type === "exam") return json({ error: "Exam packs are served through the Exams panel, not the public content routes. Convert the exam to a quiz/bank first." }, 400, origin, log);
         if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
         const pending = await r2Get(env, r2Pending(obj.r2_key_base));
         if (!pending) return json({ error: "No pending snapshot found" }, 400, origin, log);
@@ -8516,6 +8555,9 @@ export default {
     if (env.DB) {
       ctx.waitUntil(cleanupStale(env));
       ctx.waitUntil(processScheduledContent(env));
+      // Exam mode: grade in-progress attempts whose deadline passed without
+      // an explicit submit (their last autosaved answers become the verdict).
+      ctx.waitUntil(sweepExpiredExamAttempts(env));
     }
   },
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -9713,6 +9755,15 @@ export default {
         return stub.fetch(new Request(`https://user-sync-hub.ws/upgrade?conn=${encodeURIComponent(url.searchParams.get("conn") ?? "")}`, { headers: { upgrade: "websocket" } }));
       }
 
+      // ── Exam pack assets (ticket-authed, no bearer) ──
+      // <img> tags cannot send Authorization headers, so exam start/resume
+      // mints a short-lived HMAC ticket (?t=…) bound to the student AND the
+      // exam. Only attempt-holders can read (answer-free) pack assets.
+      {
+        const examAssetResponse = await handleExamAssetRequest(env, request, url, origin, rateLimit, clientIp);
+        if (examAssetResponse) return examAssetResponse;
+      }
+
       // ── From here on: authenticated routes ──
       const session = await requireUser(request, env, ctx);
       if (!session) return json({ error: "Authentication required" }, 401, origin, log);
@@ -9725,6 +9776,20 @@ export default {
         if (!rateLimit(ip, "realtime")) return json({ error: "Too many requests" }, 429, origin, log);
         const { ticket, expiresAt } = await mintRealtimeTicket(env, session.sessionId, session.user.id);
         return json({ ticket, expiresAt, ttlMs: REALTIME_TICKET_TTL_MS }, 200, origin, log);
+      }
+
+      // ── Exam mode: student routes (/v1/exams*) ──
+      // All scoring is server-side (see src/exams.ts); the bearer session
+      // identifies the attempt owner.
+      if (url.pathname.startsWith("/v1/exams")) {
+        const examCtx: ExamRouteCtx = {
+          request, env, session, url, origin, log,
+          isAdmin: isAdmin(session),
+          json, readJson, r2Get, r2Put, auditLog, id, now,
+          rateLimitUser,
+          waitUntil: (p) => ctx.waitUntil(p),
+        };
+        return (await handleExamRoutes(examCtx)) ?? json({ error: "Not found" }, 404, origin, log);
       }
 
       // Admin namespace

@@ -223,16 +223,33 @@ function ensureD1(dbName) {
   if (!toml.includes(placeholder)) {
     const m = toml.match(/database_id\s*=\s*"([0-9a-fA-F-]{32,})"/);
     console.log(`  ✓ already configured (${m ? m[1] : "unknown id"})`);
-    return;
+  } else {
+    const stdout = runFail(`npx wrangler d1 create ${dbName}`, { cwd: WORKER_DIR, allowFail: true }).stdout;
+    const id = parseD1Id(stdout);
+    if (!id) {
+      console.error(`  ✗ Could not parse database_id from:\n${stdout}`);
+      process.exit(1);
+    }
+    patchFile(WRANGLER_TOML, [[placeholder, `database_id = "${id}"`]]);
+    console.log(`  ✓ created database ${dbName} → ${id}`);
   }
-  const stdout = runFail(`npx wrangler d1 create ${dbName}`, { cwd: WORKER_DIR, allowFail: true }).stdout;
-  const id = parseD1Id(stdout);
-  if (!id) {
-    console.error(`  ✗ Could not parse database_id from:\n${stdout}`);
-    process.exit(1);
+  // Dedicated exams database (exam mode). The binding ships in
+  // wrangler.toml; provisioning it here keeps `wrangler deploy` working
+  // out of the box. An operator who prefers exams in the core DB can
+  // comment the EXAMS_DB block out — the worker falls back gracefully.
+  const examsPlaceholder = 'database_id = "REPLACE_WITH_EXAMS_D1_DATABASE_ID"';
+  if (toml.includes(examsPlaceholder)) {
+    const stdout = runFail("npx wrangler d1 create osler-exams", { cwd: WORKER_DIR, allowFail: true }).stdout;
+    const id = parseD1Id(stdout);
+    if (!id) {
+      console.error(`  ✗ Could not parse exams database_id from:\n${stdout}`);
+      process.exit(1);
+    }
+    patchFile(WRANGLER_TOML, [[examsPlaceholder, `database_id = "${id}"`]]);
+    console.log(`  ✓ created database osler-exams → ${id}`);
+  } else {
+    console.log("  ✓ exams database already configured (or binding removed)");
   }
-  patchFile(WRANGLER_TOML, [[placeholder, `database_id = "${id}"`]]);
-  console.log(`  ✓ created database ${dbName} → ${id}`);
 }
 
 function parseD1Id(stdout) {
@@ -330,6 +347,12 @@ function patchVars(origin, workerUrl) {
 function runMigrations(dbName) {
   step("Applying D1 migrations");
   runFail(`npx wrangler d1 migrations apply ${dbName} --remote`, { cwd: WORKER_DIR });
+  // The exams database has its own migration directory (migrations-exams).
+  // Only applied when the EXAMS_DB binding is present in wrangler.toml.
+  const toml = readFile(WRANGLER_TOML);
+  if (/binding\s*=\s*"EXAMS_DB"/.test(toml)) {
+    runFail("npx wrangler d1 migrations apply osler-exams --remote --migrations-path migrations-exams", { cwd: WORKER_DIR });
+  }
 }
 
 function patchWorkerName(workerName) {

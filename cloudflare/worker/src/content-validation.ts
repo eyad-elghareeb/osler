@@ -66,6 +66,36 @@ export function validateContent(contentType: string, parsed: any): string[] {
     if (qs.length === 0 && emqs.length === 0) return ["quiz: at least one of `questions` or `emqs` is required"];
     validateMcqList(qs, "questions", errors, vid);
     if (parsed.emqs !== undefined) validateEmqSets(parsed.emqs, "emqs", errors, vid);
+  } else if (contentType === "exam") {
+    // Exam packs are mixed-shape: MCQ `questions`, passage-backed `passages`,
+    // `emqs` sets, and written `prompts` may all appear. Every auto-graded
+    // item (MCQ / EMQ stem / passage question) MUST carry a valid answer
+    // index because grading is server-side; written prompts are graded
+    // manually by an admin after submit.
+    const qs = Array.isArray(parsed.questions) ? parsed.questions : [];
+    const ps = Array.isArray(parsed.passages) ? parsed.passages : [];
+    const es = Array.isArray(parsed.emqs) ? parsed.emqs : [];
+    const ws = Array.isArray(parsed.prompts) ? parsed.prompts : [];
+    if (qs.length === 0 && ps.length === 0 && es.length === 0 && ws.length === 0) {
+      return ["exam: at least one of `questions`, `passages`, `emqs`, or `prompts` is required"];
+    }
+    validateMcqList(qs, "questions", errors, vid);
+    qs.forEach((q: any, i: number) => {
+      if (typeof q.correct !== "number" || q.correct < 0) errors.push(`questions[${i}]: correct answer index required (server-side grading)`);
+    });
+    ps.forEach((p: any, i: number) => {
+      const prefix = `passages[${i}]`;
+      if (!vid(p.id)) errors.push(`${prefix}: id required`);
+      if (typeof p.content !== "string" || !p.content.trim()) errors.push(`${prefix}: content required`);
+      if (!Array.isArray(p.questions)) errors.push(`${prefix}: questions array required`);
+      else validateMcqList(p.questions, `${prefix}.questions`, errors, vid);
+    });
+    if (parsed.emqs !== undefined) validateEmqSets(parsed.emqs, "emqs", errors, vid);
+    ws.forEach((p: any, i: number) => {
+      const prefix = `prompts[${i}]`;
+      if (!vid(p.id)) errors.push(`${prefix}: id required`);
+      if (typeof p.prompt !== "string" || !p.prompt.trim()) errors.push(`${prefix}: prompt required`);
+    });
   } else if (contentType === "bank") {
     const ps = Array.isArray(parsed.passages) ? parsed.passages : [];
     const qs = Array.isArray(parsed.questions) ? parsed.questions : [];

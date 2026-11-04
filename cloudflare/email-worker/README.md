@@ -126,6 +126,7 @@ Then in the app: request a password reset for an existing account — the brande
 | --- | --- | --- |
 | `GET /health` | none | Liveness + sender address (no secrets) |
 | `POST /send` | `Bearer EMAIL_TOKEN` | `{ to, subject, text, html? }` → `{ sent: true }` |
+| `POST /batch` | `Bearer EMAIL_TOKEN` | `{ messages: [{to, subject, text, html?}] }` (max 50) → `{ sent, total, results: [{to, sent, error?}] }` — up to 50 messages over ONE SMTP session (one socket, one AUTH). Built for the main worker's exam-release fan-out: one batch call = one subrequest instead of 50. A message that fails mid-session is RSET; if the session is wedged it is transparently replaced before the next message. Per-recipient rate limits still apply; the per-minute global cap does not (a release is a legitimate burst — the per-recipient guard is what bounds a leaked token's blast radius). |
 
 Implementation notes (`src/index.ts`): SMTP over `cloudflare:sockets` with STARTTLS to `smtp.gmail.com:587`; replies are read until a complete terminator line (handles multiline `250-…` EHLO responses and packet fragmentation); the reader/writer pair is re-bound to the socket returned by `startTls()`; message parts are base64-encoded per RFC 2045/2047 so Arabic subjects and bodies survive every relay (and base64 lines can never start with a bare `.`, which sidesteps SMTP dot-stuffing); `AUTH PLAIN` uses `\x00user\x00app-password`; every reply code is asserted and failures close the socket and surface as a `502`.
 

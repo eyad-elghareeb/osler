@@ -1,0 +1,2505 @@
+// Osler Cloud Worker — Exam mode (v2).
+//
+// Exams are scheduled events around a content_object with
+// content_type='exam'. The pack lives in the object's DRAFT slot under
+// `content/<type>/<uuid>/draft.json` — a key the public /v1/content/ route
+// never serves — so the answer key never reaches a student's browser. All
+// scoring happens here, server-side, at submit time (or at sweep time, from
+// the last autosaved progress, when the deadline passes without an explicit
+// submit).
+//
+// v3 adds:
+//   * DEDICATED EXAMS DATABASE — every exams / exam_attempts /
+//     exam_question_stats query routes through examDb(env): the optional
+//     EXAMS_DB binding (wrangler.toml, migrations-exams/) when present, else
+//     the core DB. Exam traffic (hall-burst autosaves, grading sweeps, scores
+//     panels) therefore spends none of the core database's read/write row
+//     budget, and an empty exams DB self-heals its schema per isolate
+//     (ensureExamSchema) instead of 500ing. Usernames/emails resolve through
+//     the core users table via chunked IN() lookups (usersById), never a
+//     cross-database JOIN (D1 cannot join across databases).
+//   * EFFICIENCY — the autosave hot path is a single conditional UPDATE
+//     (no read first), attempt start no longer touches the exams row, and
+//     submit/grading build their response rows in memory instead of
+//     re-reading the attempt. The admin list aggregates in one GROUP BY pass
+//     over exam_attempts instead of six correlated subqueries per exam row.
+//   * BATCHED RELEASE EMAILS — sendEmailBatch fans a release out in
+//     provider batches (50 per relay call over ONE SMTP session, 100 per
+//     Resend batch call), so a 200-student release costs 4 subrequests, not
+//     200 — inside Workers Free's ~50-subrequest-per-invocation cap.
+//   * WRITTEN GRADING EXPORT / IMPORT — server-side JSON export of every
+//     pending written answer (with model answer + rubric) and a validating
+//     import endpoint, so written exams can be batch-graded offline (LLM or
+//     teaching assistant) and the grades re-imported through the exact same
+//     scoring path as the manual queue.
+//   * DB MIGRATION — POST /v1/admin/exams/migrate-db moves pre-v3 exam rows
+//     from the core database into EXAMS_DB (idempotent, chunked, audited).
+//
+// v2 adds:
+//   * MIXED PACKS — an exam pack may combine flat MCQ `questions`,
+//     passage-backed `passages`, `emqs` sets and written `prompts`. The
+//     student runner renders them through the same interface patterns as the
+//     QBank QuizView; every auto-graded item (MCQ / EMQ stem / passage
+//     question) is scored server-side against the draft answer key, and
+//     written answers are held server-side for MANUAL admin grading
+//     (Admin → Exams → Grading queue).
+//   * SANITIZATION — the start/resume payload strips `correct`,
+//     `explanation`, `modelAnswer` and `rubric` (the rubric IS the answer
+//     key for written items). Nothing gradeable is ever serialized to the
+//     client before release.
+//   * SCHEDULES — `release_at` schedules the grade release; the hourly cron
+//     sweep flips it, pokes the realtime hub and (optionally) emails every
+//     participant.
+//   * EMAIL ON RELEASE — `notify_email` (default on) sends a branded
+//     "results are out" email through the configured provider; delivery is
+//     logged to email_log, best-effort, never blocking the release itself.
+//   * GRADEBOOK CSV — server-side, bearer-authed CSV exports: per-exam
+//     scores (`/v1/admin/exams/:id/scores.csv`) and the cross-exam gradebook
+//     (`/v1/admin/exams/gradebook.csv`).
+//   * RESOURCE EFFICIENCY — parsed packs are cached per isolate (TTL 60s) so
+//     an exam hall of starts/resumes/autosaves stops re-reading R2 + JSON
+//     per request; per-question analytics are maintained INCREMENTALLY in
+//     `exam_question_stats` (one D1 batch per graded attempt) so the scores
+//     panel no longer inflates every attempt blob.
+//
+// Handlers are wired from index.ts:
+//   - handleExamAssetRequest  → public (ticket-authed) GET /v1/exams/:id/assets/*
+//   - handleExamRoutes        → session-authed student routes under /v1/exams
+//   - handleExamAdminRoutes   → admin routes under /v1/admin/exams
+//   - sweepExpiredExamAttempts → cron: grade abandoned in_progress attempts
+//                                + flip scheduled releases
+//
+// The module is intentionally self-contained: shared helpers (json, readJson,
+// r2Get, r2Put, auditLog, id, now) are injected through the route context so
+// this file never imports index.ts (which would be circular). The pure gzip
+// codec comes from sync-docs and the email templates/provider from email.ts.
+
+import { gzipString, gunzipString } from "./sync-docs";
+import { sendEmailBatch, emailProviderReady, examResultsReleasedEmail, type EmailEnv } from "./email";
+import type { UserSyncHub } from "./realtime-hub";
+
+/* ── Types ─────────────────────────────────────────────────────────────── */
+
+/** Structural slice of the worker Env that exams actually use. */
+export interface ExamEnv extends EmailEnv {
+  DB: D1Database;
+  /** Optional dedicated exams database (wrangler.toml EXAMS_DB binding,
+   *  migrations-exams/). Absent ⇒ exam tables stay in DB (single-database
+   *  mode, migrations 0017–0019). */
+  EXAMS_DB?: D1Database;
+  CONTENT?: R2Bucket;
+  USER_SYNC_HUB?: DurableObjectNamespace<UserSyncHub>;
+  JWT_SECRET: string;
+  /** Always set on the worker — used for cron-path email links where no
+   *  request origin exists. */
+  ALLOWED_ORIGIN?: string;
+}
+
+/** Structural slice of an authenticated session (see requireUser in index.ts). */
+export interface ExamSession {
+  user: { id: string; role: string };
+  sessionId: string;
+}
+
+export interface ExamLogger {
+  requestId: string;
+}
+
+/** Everything a handler needs, injected by index.ts. `json` and `auditLog`
+ *  are the index.ts helpers — typed loosely here so this module never needs
+ *  index.ts's private types. */
+export interface ExamRouteCtx {
+  request: Request;
+  env: ExamEnv;
+  session: ExamSession;
+  url: URL;
+  origin: string;
+  log: ExamLogger;
+  isAdmin: boolean;
+  json: (body: unknown, status?: number, origin?: string, options?: any) => Response;
+  readJson: (request: Request) => Promise<any>;
+  r2Get: (env: any, key: string) => Promise<string | null>;
+  r2Put: (env: any, key: string, text: string, contentType?: string) => Promise<void>;
+  auditLog: (env: any, actorId: string, action: string, targetId: string | null, detail: Record<string, unknown> | null, log?: any) => Promise<void>;
+  id: () => string;
+  now: () => number;
+  rateLimitUser: (userId: string, bucket: string) => boolean;
+  /** Keeps post-response work (release emails) alive past the response.
+   *  Absent on the cron path — there the outer waitUntil(sweep) owns it. */
+  waitUntil?: (promise: Promise<unknown>) => void;
+}
+
+/* ── Small helpers ─────────────────────────────────────────────────────── */
+
+/** Accept-after-deadline grace. A submit racing the countdown (or a flaky
+ *  upload) must not lose a student's exam; a real late submit minutes after
+ *  the bell is capped by the sweep instead. */
+const SUBMIT_GRACE_MS = 120_000;
+/** How long the asset ticket lives. Minted at start/resume; the exam itself
+ *  cannot outlast it by much (duration + 10 min headroom). */
+export const EXAM_ASSET_TICKET_MS = 6 * 60 * 60 * 1000;
+/** Exam progress autosave + list pulls: burst-tolerant, hall-tolerant. */
+export const EXAM_RATE_BUCKET = "exam_user";
+/** Written answers are free text: hard server-side cap per answer. */
+export const EXAM_WRITTEN_MAX_CHARS = 20_000;
+/** Choice indexes (MCQ / EMQ stem / passage question). EMQ sets can carry
+ *  long shared option lists, so the cap sits well above the usual 5. */
+const EXAM_OPTION_MAX = 64;
+/** Parsed-pack cache: per-isolate, short TTL, small. An exam hall of
+ *  starts/resumes/autosaves would otherwise re-read + re-parse the draft
+ *  from R2 on every request. */
+const PACK_CACHE_TTL_MS = 60_000;
+const PACK_CACHE_MAX = 24;
+/** Release emails: bounded per exam; the provider batch sends them in
+ * chunks of RELAY_BATCH (one SMTP session each) or RESEND_BATCH (one API
+ * call each) — see email.ts sendEmailBatch. */
+const RELEASE_EMAIL_MAX = 500;
+/** Written grading export: hard caps so one download stays sane. */
+const GRADING_EXPORT_MAX_ATTEMPTS = 500;
+/** Written grading import: hard caps per call (split larger files). */
+const GRADING_IMPORT_MAX_ATTEMPTS = 200;
+const GRADING_IMPORT_MAX_GRADES = 5000;
+/** Rows moved per D1 batch by the exams-DB migration. */
+const MIGRATE_CHUNK = 100;
+
+async function hmacHex(value: string, secret: string): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(value));
+  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Length-safe string compare (no early return on first differing byte). */
+function safeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+function b64urlEncode(text: string): string {
+  return btoa(String.fromCharCode(...new TextEncoder().encode(text))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function b64urlDecode(text: string): string {
+  const padded = text.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (text.length % 4)) % 4);
+  return new TextDecoder().decode(Uint8Array.from(atob(padded), (c) => c.charCodeAt(0)));
+}
+
+/* ── Asset tickets (img tags cannot send Authorization headers) ────────── */
+
+export async function mintExamAssetTicket(env: ExamEnv, examId: string, userId: string, expiresAt: number): Promise<string> {
+  const payload = b64urlEncode(JSON.stringify({ sub: userId, exam: examId, exp: expiresAt }));
+  return `${payload}.${await hmacHex(payload, env.JWT_SECRET)}`;
+}
+
+export function verifyExamAssetTicket(env: ExamEnv, ticket: string, examId: string): Promise<{ userId: string } | null> {
+  return (async () => {
+    const dot = ticket.lastIndexOf(".");
+    if (dot <= 0) return null;
+    const payload = ticket.slice(0, dot);
+    const sig = ticket.slice(dot + 1);
+    if (!safeEqual(sig, await hmacHex(payload, env.JWT_SECRET))) return null;
+    let claims: { sub?: unknown; exam?: unknown; exp?: unknown };
+    try {
+      claims = JSON.parse(b64urlDecode(payload));
+    } catch {
+      return null;
+    }
+    if (typeof claims.sub !== "string" || claims.exam !== examId || typeof claims.exp !== "number") return null;
+    if (claims.exp < Date.now()) return null;
+    return { userId: claims.sub };
+  })();
+}
+
+/* ── Pack model: flatten every item kind into one exam pool ─────────────── */
+
+export type ExamItemType = "mcq" | "emq" | "passage" | "written";
+
+/**
+ * One scored item of an exam. Flat MCQ questions, EMQ stems, passage
+ * sub-questions and written prompts all normalize to this shape; `type`
+ * drives rendering, sanitization and grading.
+ */
+export interface ExamItem {
+  id: string;
+  type: ExamItemType;
+  /** Stem (MCQ/EMQ/passage) or prompt (written) text. */
+  question: string;
+  /** ContentImage | ContentImage[] | string | string[] — kept opaque. */
+  images?: unknown;
+  /** Choice list: the question's own (MCQ/passage) or the EMQ set's shared list. */
+  options?: string[];
+  /** Answer key for auto-graded types. NEVER serialized to students pre-release. */
+  correct?: number;
+  explanation?: string;
+  explanationImages?: unknown;
+  /* Written-only — the manual grading answer key. */
+  modelAnswer?: string;
+  rubric?: string[];
+  wordLimit?: number;
+  /* EMQ linkage (stems of one set share an option list). */
+  emq?: { setId: string; theme: string; instruction?: string; index: number; total: number };
+  /* Passage context for passage-backed questions. */
+  passage?: { content: string; images?: unknown };
+}
+
+/** Normalize the two rubric shapes (plain strings or review objects) to
+ *  display strings — mirrors rubricText in the app's qbank-pool. */
+function rubricTextOf(raw: unknown): string[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const items = raw
+    .map((r) => {
+      if (typeof r === "string") return r;
+      if (r && typeof r === "object") {
+        const o = r as { criterion?: unknown; label?: unknown; text?: unknown };
+        return String(o.criterion ?? o.label ?? o.text ?? "");
+      }
+      return "";
+    })
+    .filter(Boolean);
+  return items.length > 0 ? items : undefined;
+}
+
+function validImages(v: unknown): unknown {
+  if (v == null) return undefined;
+  const list = Array.isArray(v) ? v : [v];
+  const shaped = list
+    .map((item) => (typeof item === "string" ? (item.trim() ? { src: item } : null) : item && typeof item === "object" && typeof (item as any).src === "string" ? item : null))
+    .filter(Boolean);
+  return shaped.length > 0 ? shaped : undefined;
+}
+
+function validString(v: unknown): string | undefined {
+  return typeof v === "string" && v.trim().length > 0 ? v : undefined;
+}
+
+/**
+ * Parse + shape-check an exam pack draft body. Flattens `questions` (MCQ),
+ * `emqs` (each stem is a scored item answering from the set's shared option
+ * list), `passages` (each sub-question carries its passage) and `prompts`
+ * (written, manually graded). Item ids must be unique across all kinds — a
+ * duplicate id would corrupt answer keys, so later duplicates are dropped.
+ * Returns null when the body has no usable item at all.
+ */
+export function parseExamPack(body: string | null): ExamItem[] | null {
+  if (!body) return null;
+  let parsed: any;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== "object") return null;
+  const items: ExamItem[] = [];
+  const seen = new Set<string>();
+  const push = (item: ExamItem | null) => {
+    if (!item || seen.has(item.id)) return;
+    seen.add(item.id);
+    items.push(item);
+  };
+
+  /* Flat MCQ questions. */
+  for (const q of Array.isArray(parsed.questions) ? parsed.questions : []) {
+    if (!q || typeof q !== "object" || typeof q.id !== "string") continue;
+    if (!Array.isArray(q.options) || q.options.length < 2) continue;
+    if (typeof q.correct !== "number" || q.correct < 0 || q.correct >= q.options.length) continue;
+    const question = validString(q.question) ?? validString(q.stem) ?? "";
+    if (!question) continue;
+    push({
+      id: q.id,
+      type: "mcq",
+      question,
+      ...(validImages(q.images) ? { images: validImages(q.images) } : {}),
+      options: q.options,
+      correct: q.correct,
+      ...(validString(q.explanation) ? { explanation: q.explanation } : {}),
+      ...(validImages(q.explanationImages) ? { explanationImages: validImages(q.explanationImages) } : {}),
+    });
+  }
+
+  /* EMQ sets → per-stem items sharing the set's option list. */
+  for (const set of Array.isArray(parsed.emqs) ? parsed.emqs : []) {
+    if (!set || typeof set !== "object" || typeof set.id !== "string") continue;
+    const options = Array.isArray(set.options) ? set.options.filter((o: unknown) => typeof o === "string") : [];
+    const stems = Array.isArray(set.stems) ? set.stems : [];
+    if (options.length < 2 || stems.length === 0) continue;
+    const theme = validString(set.theme) ?? "";
+    const instruction = validString(set.instruction);
+    const setImages = validImages(set.images);
+    stems.forEach((s: any, si: number) => {
+      if (!s || typeof s !== "object" || typeof s.id !== "string") return;
+      if (typeof s.correct !== "number" || s.correct < 0 || s.correct >= options.length) return;
+      const question = validString(s.question) ?? validString(s.stem) ?? "";
+      if (!question) return;
+      push({
+        id: s.id,
+        type: "emq",
+        question,
+        ...(validImages(s.images) ?? setImages ? { images: validImages(s.images) ?? setImages } : {}),
+        options,
+        correct: s.correct,
+        ...(validString(s.explanation) ? { explanation: s.explanation } : {}),
+        ...(validImages(s.explanationImages) ? { explanationImages: validImages(s.explanationImages) } : {}),
+        emq: { setId: set.id, theme, ...(instruction ? { instruction } : {}), index: si, total: stems.length },
+      });
+    });
+  }
+
+  /* Passage-backed questions: each sub-question carries the passage text. */
+  for (const passage of Array.isArray(parsed.passages) ? parsed.passages : []) {
+    if (!passage || typeof passage !== "object" || typeof passage.id !== "string") continue;
+    const content = validString(passage.content) ?? validString(passage.stem) ?? "";
+    if (!content || !Array.isArray(passage.questions)) continue;
+    const passageImages = validImages(passage.images);
+    for (const q of passage.questions) {
+      if (!q || typeof q !== "object" || typeof q.id !== "string") continue;
+      if (!Array.isArray(q.options) || q.options.length < 2) continue;
+      if (typeof q.correct !== "number" || q.correct < 0 || q.correct >= q.options.length) continue;
+      const question = validString(q.question) ?? validString(q.stem) ?? "";
+      if (!question) continue;
+      push({
+        id: q.id,
+        type: "passage",
+        question,
+        ...(validImages(q.images) ?? passageImages ? { images: validImages(q.images) ?? passageImages } : {}),
+        options: q.options,
+        correct: q.correct,
+        ...(validString(q.explanation) ? { explanation: q.explanation } : {}),
+        ...(validImages(q.explanationImages) ? { explanationImages: validImages(q.explanationImages) } : {}),
+        passage: { content, ...(passageImages ? { images: passageImages } : {}) },
+      });
+    }
+  }
+
+  /* Written prompts — manually graded, so no answer index; the model answer
+   * + rubric stay server-side and only ever reach the admin grading queue. */
+  for (const p of Array.isArray(parsed.prompts) ? parsed.prompts : []) {
+    if (!p || typeof p !== "object" || typeof p.id !== "string") continue;
+    const question = validString(p.prompt) ?? validString(p.question) ?? "";
+    if (!question) continue;
+    const rubric = rubricTextOf(p.rubric);
+    push({
+      id: p.id,
+      type: "written",
+      question,
+      ...(validImages(p.images) ? { images: validImages(p.images) } : {}),
+      ...(validString(p.modelAnswer) ? { modelAnswer: p.modelAnswer } : {}),
+      ...(rubric ? { rubric } : {}),
+      ...(typeof p.wordLimit === "number" && p.wordLimit > 0 && p.wordLimit <= 5000 ? { wordLimit: Math.round(p.wordLimit) } : {}),
+      ...(validString(p.explanation) ? { explanation: p.explanation } : {}),
+    });
+  }
+
+  return items.length > 0 ? items : null;
+}
+
+/* ── Pack cache (per isolate) ──────────────────────────────────────────── */
+
+const packCache = new Map<string, { at: number; items: ExamItem[] }>();
+
+/** Drop the cached parse for one draft key (called after convert rewrites
+ *  the draft, and useful for tests). */
+export function invalidateExamPackCache(r2Key?: string): void {
+  if (r2Key) packCache.delete(r2Key);
+  else packCache.clear();
+}
+
+/* ── Deterministic shuffle ─────────────────────────────────────────────── */
+
+/** Deterministic per-attempt shuffle so a resumed attempt (and its grading)
+ *  always sees the same order. Seed is derived from the attempt id. Exported
+ *  for the unit tests (pure). */
+export function seededOrder(ids: string[], seed: string): string[] {
+  let h = 1779033703 ^ seed.length;
+  for (let i = 0; i < seed.length; i++) {
+    h = Math.imul(h ^ seed.charCodeAt(i), 3432918353);
+    h = (h << 13) | (h >>> 19);
+  }
+  const rand = () => {
+    h = Math.imul(h ^ (h >>> 16), 2246822507);
+    h = Math.imul(h ^ (h >>> 13), 3266489909);
+    h ^= h >>> 16;
+    return (h >>> 0) / 4294967296;
+  };
+  const arr = [...ids];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+/* ── Sanitization: what a student may see BEFORE release ───────────────── */
+
+/**
+ * The stem, options, images and (for EMQ) the set linkage — never the answer
+ * key (`correct`), never `explanation`(+images), and for written items never
+ * `modelAnswer`/`rubric` (they ARE the answer key) nor `wordLimit` leaks
+ * nothing but is safe and useful, so it stays.
+ */
+function sanitizeItem(item: ExamItem): Record<string, unknown> {
+  const out: Record<string, unknown> = {
+    id: item.id,
+    type: item.type,
+    question: item.question,
+  };
+  if (item.images != null) out.images = item.images;
+  if (item.type !== "written" && item.options) out.options = item.options;
+  if (item.type === "emq" && item.emq) out.emq = item.emq;
+  if (item.type === "passage" && item.passage) out.passage = item.passage;
+  if (item.type === "written" && item.wordLimit != null) out.wordLimit = item.wordLimit;
+  return out;
+}
+
+function sanitizeForOrder(pack: ExamItem[], order: string[]): Record<string, unknown>[] {
+  const byId = new Map(pack.map((q) => [q.id, q]));
+  const seen = new Set<string>();
+  const out: Record<string, unknown>[] = [];
+  for (const id of order) {
+    const q = byId.get(id);
+    if (!q || seen.has(id)) continue;
+    seen.add(id);
+    out.push(sanitizeItem(q));
+  }
+  // Items added to the draft after the attempt started still appear
+  // (appended in authored order) so total > order.length never breaks the UI.
+  for (const q of pack) {
+    if (!seen.has(q.id)) out.push(sanitizeItem(q));
+  }
+  return out;
+}
+
+/* ── Grading (pure) ────────────────────────────────────────────────────── */
+
+/** Per-item verdict persisted in exam_attempts.question_results. */
+export interface ExamVerdictItem {
+  id: string;
+  type: ExamItemType;
+  /** number (choice index) | string (written answer) | null (skipped). */
+  chosen: number | string | null;
+  /** Correct choice index for auto-graded types; null for written. */
+  answer: number | null;
+  /** true/false for auto-graded; null while a written item awaits grading. */
+  correct: boolean | null;
+  /** Item score 0..1 — fractional for written; null while pending. */
+  score: number | null;
+  /** True while a written answer awaits admin grading. */
+  pending: boolean;
+  /** Free-text teacher feedback on written items (post-release). */
+  feedback: string | null;
+}
+
+export interface ExamVerdict {
+  scorePercent: number;
+  /** Earned points (written pending items contribute 0 until graded). */
+  points: number;
+  total: number;
+  autoPoints: number;
+  writtenTotal: number;
+  writtenPending: number;
+  results: ExamVerdictItem[];
+}
+
+/**
+ * Grade an attempt against the pack's answer key. `answers` is
+ * {questionId: chosenIndex | writtenText}; unanswered questions score 0.
+ * Written answers become PENDING verdicts — an admin settles them through
+ * the grading queue (applyWrittenGrades). Exported for the unit tests (pure).
+ */
+export function gradeAttempt(pack: ExamItem[], answers: Record<string, number | string>): ExamVerdict {
+  let autoPoints = 0;
+  let writtenTotal = 0;
+  let writtenPending = 0;
+  const results: ExamVerdictItem[] = [];
+  for (const item of pack) {
+    const chosenRaw = answers[item.id];
+    if (item.type === "written") {
+      writtenTotal += 1;
+      const text = typeof chosenRaw === "string" ? chosenRaw : null;
+      const answered = !!text && text.trim().length > 0;
+      if (!answered) {
+        // An empty written answer settles itself: zero, no admin needed.
+        results.push({ id: item.id, type: "written", chosen: text, answer: null, correct: false, score: 0, pending: false, feedback: null });
+      } else {
+        writtenPending += 1;
+        results.push({ id: item.id, type: "written", chosen: text, answer: null, correct: null, score: null, pending: true, feedback: null });
+      }
+      continue;
+    }
+    const chosen = typeof chosenRaw === "number" && Number.isInteger(chosenRaw) ? chosenRaw : null;
+    const correct = chosen !== null && chosen === item.correct;
+    if (correct) autoPoints += 1;
+    results.push({ id: item.id, type: item.type, chosen, answer: Number(item.correct), correct, score: correct ? 1 : 0, pending: false, feedback: null });
+  }
+  const total = pack.length;
+  const points = autoPoints;
+  const scorePercent = total > 0 ? Math.round((points / total) * 1000) / 10 : 0;
+  return { scorePercent, points, total, autoPoints, writtenTotal, writtenPending, results };
+}
+
+/**
+ * Apply admin grades to a verdict's written items. `grades` is
+ * {questionId: {score: 0..100, feedback?}}. Pure — returns the new verdict
+ * (points + percent recomputed) and which items were graded. Scores outside
+ * 0..100 are clamped; grades for unknown/non-written ids are ignored. A
+ * pending item with no grade stays pending, so an admin can grade one part
+ * at a time.
+ */
+export function applyWrittenGrades(
+  results: ExamVerdictItem[],
+  grades: Record<string, { score: number; feedback?: string }>,
+): { verdict: ExamVerdict; changed: number; gradedIds: string[] } {
+  const next = results.map((r) => ({ ...r }));
+  let changed = 0;
+  const gradedIds: string[] = [];
+  for (const r of next) {
+    if (r.type !== "written") continue;
+    const g = grades[r.id];
+    if (!g || typeof g.score !== "number" || !Number.isFinite(g.score)) continue;
+    const score100 = Math.max(0, Math.min(100, g.score));
+    const score = Math.round(score100) / 100;
+    const feedback = typeof g.feedback === "string" ? g.feedback.slice(0, 2000) : r.feedback;
+    const wasPending = r.pending;
+    const prevScore = r.score;
+    r.score = score;
+    r.correct = score >= 0.5;
+    r.pending = false;
+    r.feedback = feedback ?? null;
+    if (wasPending || prevScore !== score) changed += 1;
+    gradedIds.push(r.id);
+  }
+  let autoPoints = 0;
+  let writtenPoints = 0;
+  let writtenTotal = 0;
+  let writtenPending = 0;
+  for (const r of next) {
+    if (r.type === "written") {
+      writtenTotal += 1;
+      if (r.pending) writtenPending += 1;
+      else writtenPoints += r.score ?? 0;
+    } else if (r.correct) {
+      autoPoints += 1;
+    }
+  }
+  const total = next.length;
+  const points = autoPoints + writtenPoints;
+  const scorePercent = total > 0 ? Math.round((points / total) * 1000) / 10 : 0;
+  return { verdict: { scorePercent, points, total, autoPoints, writtenTotal, writtenPending, results: next }, changed, gradedIds };
+}
+
+/* ── Answer blob codec (BLOB column, base64 gzip via sync-docs codec) ──── */
+
+async function encodeBlob(value: unknown): Promise<{ data: string; compressed: number }> {
+  const text = JSON.stringify(value);
+  try {
+    return { data: await gzipString(text), compressed: 1 };
+  } catch {
+    return { data: text, compressed: 0 };
+  }
+}
+
+async function decodeBlob(data: unknown, compressed: unknown): Promise<any | null> {
+  if (data == null) return null;
+  try {
+    if (data instanceof ArrayBuffer) {
+      const bytes = new Uint8Array(data);
+      const text = new TextDecoder().decode(bytes);
+      return JSON.parse(Number(compressed) === 1 ? await gunzipString(text) : text);
+    }
+    const text = String(data);
+    return JSON.parse(Number(compressed) === 1 ? await gunzipString(text) : text);
+  } catch {
+    return null;
+  }
+}
+
+/** Validate + normalize a client-supplied answer map: choice indexes for
+ *  auto-graded items, capped strings for written items. Unknown keys and
+ *  bad shapes are dropped — a hostile payload must never reach grading. */
+function normalizeAnswerMap(raw: unknown): Record<string, number | string> {
+  const out: Record<string, number | string> = {};
+  if (!raw || typeof raw !== "object") return out;
+  for (const [qid, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof qid !== "string" || qid.length === 0 || qid.length > 200) continue;
+    if (typeof value === "number" && Number.isInteger(value) && value >= 0 && value < EXAM_OPTION_MAX) {
+      out[qid] = value;
+    } else if (typeof value === "string") {
+      const text = value.length > EXAM_WRITTEN_MAX_CHARS ? value.slice(0, EXAM_WRITTEN_MAX_CHARS) : value;
+      if (text.length > 0) out[qid] = text;
+    }
+  }
+  return out;
+}
+
+/* ── Row shaping ───────────────────────────────────────────────────────── */
+
+function examPublic(row: any, my: { attempts: number; active: any | null; best: any | null } | null) {
+  return {
+    id: row.id,
+    title: row.title,
+    status: row.status,
+    language: row.language ?? "en",
+    durationMinutes: Number(row.duration_minutes),
+    attemptsPolicy: row.attempts_policy,
+    maxAttempts: row.max_attempts == null ? null : Number(row.max_attempts),
+    availableFrom: row.available_from == null ? null : Number(row.available_from),
+    availableUntil: row.available_until == null ? null : Number(row.available_until),
+    releasePolicy: row.release_policy,
+    showAnswers: row.show_answers,
+    passingPercent: row.passing_percent == null ? null : Number(row.passing_percent),
+    shuffleQuestions: !!Number(row.shuffle_questions),
+    questionCount: Number(row.question_count ?? 0),
+    releasedAt: row.released_at == null ? null : Number(row.released_at),
+    /** Scheduled release instant, when the admin set one and it has not
+     *  fired yet — lets the hub show "results on <date>". */
+    releaseAt: row.release_at == null ? null : Number(row.release_at),
+    released: row.released_at != null,
+    createdAt: Number(row.created_at),
+    ...(my
+      ? { myAttempts: my.attempts, myActiveAttempt: my.active, myBestResult: my.best }
+      : { myAttempts: 0, myActiveAttempt: null, myBestResult: null }),
+  };
+}
+
+function attemptPublic(row: any) {
+  return {
+    id: row.id,
+    examId: row.exam_id,
+    attemptNumber: Number(row.attempt_number),
+    status: row.status,
+    startedAt: Number(row.started_at),
+    deadlineAt: Number(row.deadline_at),
+    submittedAt: row.submitted_at == null ? null : Number(row.submitted_at),
+    timeSpentMs: row.time_spent_ms == null ? null : Number(row.time_spent_ms),
+    scorePercent: row.score_percent == null ? null : Number(row.score_percent),
+    correctCount: row.correct_count == null ? null : Number(row.correct_count),
+    totalQuestions: row.total_questions == null ? null : Number(row.total_questions),
+    autoSubmitted: !!Number(row.auto_submitted),
+    /** 'auto' | 'pending' | 'graded' — pending means written answers are
+     *  still awaiting an admin's manual grade, so the score is provisional. */
+    gradingStatus: row.grading_status ?? "auto",
+  };
+}
+
+/* ── Database routing (dedicated exams DB, core fallback) ──────────────── */
+
+/**
+ * The database that owns the exam tables: EXAMS_DB when the deployment
+ * binds one (wrangler.toml), else the core DB. Read/write row quotas are
+ * ACCOUNT-WIDE on D1's free tier, but isolating exams still (a) keeps
+ * hall-burst autosaves and sweep grading out of the core database's
+ * latency path, (b) gives exams their own 500 MB storage ceiling, and
+ * (c) lets a broken/huge exam dataset be snapshot or wiped without ever
+ * touching auth/content/sync tables.
+ */
+export function examDb(env: ExamEnv): D1Database {
+  return env.EXAMS_DB ?? env.DB;
+}
+
+/** Full exam schema, byte-compatible with migrations-exams/0001 (which is
+ *  itself the union of core migrations 0017 + 0018 + the 0019 sweep index).
+ *  Used ONLY to self-heal a dedicated EXAMS_DB whose migrations have not
+ *  been applied yet — the core fallback DB is migration-managed and never
+ *  bootstrapped here. */
+const EXAM_SCHEMA_SQL = [
+  `CREATE TABLE IF NOT EXISTS exams (
+  id                 TEXT NOT NULL PRIMARY KEY,
+  content_id         TEXT NOT NULL,
+  title              TEXT NOT NULL,
+  duration_minutes   INTEGER NOT NULL CHECK (duration_minutes >= 1 AND duration_minutes <= 600),
+  attempts_policy    TEXT NOT NULL DEFAULT 'single' CHECK (attempts_policy IN ('single','multiple')),
+  max_attempts       INTEGER,
+  available_from     INTEGER,
+  available_until    INTEGER,
+  release_policy     TEXT NOT NULL DEFAULT 'manual' CHECK (release_policy IN ('immediate','manual')),
+  release_at         INTEGER,
+  notify_email       INTEGER NOT NULL DEFAULT 1,
+  show_answers       TEXT NOT NULL DEFAULT 'full' CHECK (show_answers IN ('full','score_only')),
+  passing_percent    REAL,
+  shuffle_questions  INTEGER NOT NULL DEFAULT 0,
+  question_count     INTEGER NOT NULL DEFAULT 0,
+  language           TEXT NOT NULL DEFAULT 'en',
+  status             TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','closed','converted')),
+  released_at        INTEGER,
+  closed_at          INTEGER,
+  converted_at       INTEGER,
+  created_by         TEXT NOT NULL,
+  created_at         INTEGER NOT NULL,
+  updated_at         INTEGER NOT NULL
+)`,
+  `CREATE TABLE IF NOT EXISTS exam_attempts (
+  id                        TEXT NOT NULL PRIMARY KEY,
+  exam_id                   TEXT NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
+  user_id                   TEXT NOT NULL,
+  attempt_number            INTEGER NOT NULL,
+  status                    TEXT NOT NULL DEFAULT 'in_progress' CHECK (status IN ('in_progress','submitted','expired','abandoned')),
+  started_at                INTEGER NOT NULL,
+  deadline_at               INTEGER NOT NULL,
+  submitted_at              INTEGER,
+  time_spent_ms             INTEGER,
+  question_order            TEXT,
+  answers                   BLOB,
+  answers_compressed        INTEGER,
+  question_results          BLOB,
+  question_results_compressed INTEGER,
+  score_percent             REAL,
+  correct_count             REAL,
+  total_questions           INTEGER,
+  auto_submitted            INTEGER NOT NULL DEFAULT 0,
+  grading_status            TEXT NOT NULL DEFAULT 'auto' CHECK (grading_status IN ('auto','pending','graded')),
+  graded_at                 INTEGER,
+  graded_by                 TEXT
+)`,
+  `CREATE TABLE IF NOT EXISTS exam_question_stats (
+  exam_id      TEXT NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
+  question_id  TEXT NOT NULL,
+  attempts     INTEGER NOT NULL DEFAULT 0,
+  correct      INTEGER NOT NULL DEFAULT 0,
+  wrong        INTEGER NOT NULL DEFAULT 0,
+  skipped      INTEGER NOT NULL DEFAULT 0,
+  score_sum    REAL NOT NULL DEFAULT 0,
+  PRIMARY KEY (exam_id, question_id)
+)`,
+  `CREATE INDEX IF NOT EXISTS exams_status ON exams(status)`,
+  `CREATE INDEX IF NOT EXISTS exams_content ON exams(content_id)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_exam_attempts_user_active ON exam_attempts(exam_id, user_id) WHERE status = 'in_progress'`,
+  `CREATE INDEX IF NOT EXISTS idx_exam_attempts_user ON exam_attempts(user_id, started_at)`,
+  `CREATE INDEX IF NOT EXISTS exams_scheduled_release ON exams(release_at) WHERE release_at IS NOT NULL AND released_at IS NULL`,
+  `CREATE INDEX IF NOT EXISTS exam_attempts_grading ON exam_attempts(grading_status, submitted_at) WHERE grading_status = 'pending'`,
+  `CREATE INDEX IF NOT EXISTS exam_attempts_exam_status ON exam_attempts(exam_id, status)`,
+  `CREATE INDEX IF NOT EXISTS exam_attempts_sweep ON exam_attempts(deadline_at) WHERE status = 'in_progress'`,
+];
+
+let examSchemaReady: Promise<void> | null = null;
+
+/** Idempotently create the exam tables on a DEDICATED exams database (once
+ *  per isolate — mirrors the shard-schema bootstrap in index.ts). No-op
+ *  when EXAMS_DB is not bound; a failed bootstrap is never cached so the
+ *  next request retries instead of wedging the isolate. */
+export function ensureExamSchema(env: ExamEnv): Promise<void> {
+  if (!env.EXAMS_DB) return Promise.resolve();
+  if (!examSchemaReady) {
+    const db = env.EXAMS_DB;
+    examSchemaReady = db.batch(EXAM_SCHEMA_SQL.map((sql) => db.prepare(sql))).then(() => undefined);
+    examSchemaReady.catch(() => {
+      examSchemaReady = null;
+    });
+  }
+  return examSchemaReady;
+}
+
+/** Core-DB identity lookup for admin panels and release emails. D1 cannot
+ *  JOIN across databases, so exam tables reference user ids and the display
+ *  fields resolve here in chunked IN() batches. Returns an id → row map;
+ *  unknown ids (deleted users) are simply absent. */
+async function usersById(
+  env: ExamEnv,
+  ids: string[],
+  fields: "names" | "with_email" = "names",
+): Promise<Map<string, { username: string; display_name: string | null; email: string | null }>> {
+  const out = new Map<string, { username: string; display_name: string | null; email: string | null }>();
+  const unique = [...new Set(ids.filter((id) => typeof id === "string" && id.length > 0))];
+  const cols = fields === "with_email" ? "id, username, display_name, email" : "id, username, display_name";
+  for (let i = 0; i < unique.length; i += 40) {
+    const chunk = unique.slice(i, i + 40);
+    try {
+      const rows = await env.DB.prepare(`SELECT ${cols} FROM users WHERE id IN (${chunk.map(() => "?").join(",")})`)
+        .bind(...chunk)
+        .all<any>();
+      for (const r of rows.results ?? []) {
+        out.set(r.id, { username: r.username, display_name: r.display_name ?? null, email: r.email ?? null });
+      }
+    } catch {
+      /* a missing user is skipped, not fatal */
+    }
+  }
+  return out;
+}
+
+/* ── Shared queries ────────────────────────────────────────────────────── */
+
+async function getExam(ctx: ExamRouteCtx, examId: string): Promise<any | null> {
+  return examDb(ctx.env).prepare("SELECT * FROM exams WHERE id = ?").bind(examId).first<any>();
+}
+
+async function getContentObject(ctx: ExamRouteCtx, contentId: string): Promise<any | null> {
+  // content_objects lives in the CORE database (content management tables
+  // stay with the content pipeline even when exams are isolated).
+  return ctx.env.DB.prepare("SELECT * FROM content_objects WHERE id = ?").bind(contentId).first<any>();
+}
+
+/**
+ * Load + parse the exam pack draft, through the per-isolate cache. The same
+ * draft is read on start, resume, autosave-grace submits, sweeps and admin
+ * panels — caching the parse removes an R2 GET + JSON.parse from each of
+ * those requests during exam-hall bursts.
+ */
+async function loadExamPack(ctx: ExamRouteCtx, exam: any): Promise<{ pack: ExamItem[]; obj: any } | null> {
+  const obj = await getContentObject(ctx, exam.content_id);
+  if (!obj) return null;
+  const draftKey = `${obj.r2_key_base}/draft.json`;
+  const cached = packCache.get(draftKey);
+  if (cached && Date.now() - cached.at < PACK_CACHE_TTL_MS) {
+    return { pack: cached.items, obj };
+  }
+  const draft = await ctx.r2Get(ctx.env, draftKey);
+  const pack = parseExamPack(draft);
+  if (!pack) return null;
+  if (packCache.size >= PACK_CACHE_MAX) {
+    // Simple eviction: drop the oldest entry.
+    const oldest = packCache.keys().next().value;
+    if (oldest) packCache.delete(oldest);
+  }
+  packCache.set(draftKey, { at: Date.now(), items: pack });
+  return { pack, obj };
+}
+
+/** Poke every user with an attempt on this exam (grade released / exam
+ *  converted). Best-effort: a missed poke is backstopped by the client's
+ *  notification poll. */
+async function pokeExamUsers(ctx: ExamRouteCtx, examId: string): Promise<void> {
+  if (!ctx.env.USER_SYNC_HUB) return;
+  try {
+    const rows = await examDb(ctx.env).prepare("SELECT DISTINCT user_id FROM exam_attempts WHERE exam_id = ?").bind(examId).all<any>();
+    for (const row of rows.results ?? []) {
+      try {
+        void ctx.env.USER_SYNC_HUB.getByName(row.user_id).notifyExam("", examId).catch(() => {});
+      } catch {}
+    }
+  } catch {}
+}
+
+/* ── Release (manual / scheduled / immediate) + release emails ──────────── */
+
+/** App origin for email links: the request's verified origin when there is
+ *  one, else the worker's ALLOWED_ORIGIN (cron path). */
+function appOriginOf(ctx: ExamRouteCtx): string {
+  return (ctx.origin || ctx.env.ALLOWED_ORIGIN || "").replace(/\/$/, "");
+}
+
+/** Send the "results are out" email to every participant with an address.
+ *  Recipient ids come from the exams DB, addresses from the core users table
+ *  (usersById — D1 cannot join across databases). One sendEmailBatch call
+ *  fans the list out in provider batches (one subrequest per 50 relay
+ *  messages / per 100 Resend messages), so even a 500-student release stays
+ *  inside the Workers Free ~50-subrequest-per-invocation cap. Best-effort:
+ *  failures land in email_log and never fail the release. Skipped entirely
+ *  when no provider is configured or the exam opted out. */
+async function sendReleaseEmails(ctx: ExamRouteCtx, exam: any): Promise<void> {
+  if (Number(exam.notify_email ?? 1) !== 1) return;
+  if (!emailProviderReady(ctx.env)) return;
+  const origin = appOriginOf(ctx);
+  if (!origin) return;
+  let userIds: string[] = [];
+  try {
+    const res = await examDb(ctx.env).prepare(
+      "SELECT DISTINCT user_id FROM exam_attempts WHERE exam_id = ? LIMIT ?"
+    ).bind(exam.id, RELEASE_EMAIL_MAX + 1).all<any>();
+    userIds = (res.results ?? []).map((r) => String(r.user_id));
+  } catch {
+    return;
+  }
+  if (userIds.length === 0) return;
+  const users = await usersById(ctx.env, userIds, "with_email");
+  const emails = [...new Set(userIds.map((id) => users.get(id)?.email).filter((e): e is string => !!e && e.includes("@")))].slice(0, RELEASE_EMAIL_MAX);
+  if (emails.length === 0) return;
+  const { html, text } = examResultsReleasedEmail(origin, String(exam.title ?? ""));
+  const subject = exam.title ? `Your Osler exam results are out: ${exam.title}` : "Your Osler exam results are out";
+  try {
+    await sendEmailBatch(
+      ctx.env,
+      ctx.env.DB,
+      emails.map((to) => ({ to, subject, text, html })),
+    );
+  } catch {
+    /* best-effort — per-message outcomes are already in email_log */
+  }
+}
+
+/**
+ * Flip released_at (once), poke participants, and queue release emails.
+ * Idempotent: an already-released exam is a no-op. Shared by the manual
+ * admin release, the scheduled-release sweep, and the immediate policy.
+ */
+async function releaseExamInternal(ctx: ExamRouteCtx, exam: any): Promise<boolean> {
+  if (exam.released_at != null) return false;
+  const t = ctx.now();
+  await examDb(ctx.env).prepare("UPDATE exams SET released_at = ?, updated_at = ? WHERE id = ? AND released_at IS NULL").bind(t, t, exam.id).run();
+  await pokeExamUsers(ctx, exam.id);
+  const emails = sendReleaseEmails(ctx, exam);
+  if (ctx.waitUntil) ctx.waitUntil(emails);
+  else await emails;
+  return true;
+}
+
+/** Build the student-facing start/resume payload. Sanitizes the pack in the
+ *  attempt's pinned order and mints a fresh asset ticket. */
+async function attemptStartPayload(ctx: ExamRouteCtx, exam: any, obj: any, pack: ExamItem[], attempt: any) {
+  let order: string[] = [];
+  try {
+    order = attempt.question_order ? JSON.parse(attempt.question_order) : [];
+  } catch {}
+  if (!Array.isArray(order) || order.length === 0) order = pack.map((q) => q.id);
+  const savedAnswers = (await decodeBlob(attempt.answers, attempt.answers_compressed)) ?? {};
+  return {
+    attempt: attemptPublic(attempt),
+    exam: examPublic(exam, null),
+    questions: sanitizeForOrder(pack, order),
+    savedAnswers,
+    assetBase: `/v1/exams/${exam.id}/assets/`,
+    // Ticket outlives the exam deadline + submit grace by an hour, so a
+    // resume payload minted seconds before the bell still renders its images.
+    assetTicket: await mintExamAssetTicket(ctx.env, exam.id, ctx.session.user.id, Number(attempt.deadline_at) + SUBMIT_GRACE_MS + 3_600_000),
+    serverTime: ctx.now(),
+  };
+}
+
+/* ── Per-question stats (incremental, one batch per graded attempt) ────── */
+
+/**
+ * Merge one attempt's item verdicts into exam_question_stats.
+ *  - `settleIds`: count these items now (attempts +1, buckets + score_sum).
+ *  - `adjust`: written items being re-graded — attempts stays, score_sum
+ *    shifts by (new − old).
+ * Auto-graded items always settle exactly once (at grading time); written
+ * items settle either at grading time (empty answer) or the first time an
+ * admin grades them, then only adjust on re-grade. One D1 batch per call.
+ */
+async function applyQuestionStats(
+  env: ExamEnv,
+  examId: string,
+  results: ExamVerdictItem[],
+  opts: { settleIds?: Set<string>; adjust?: Array<{ id: string; prevScore: number | null; nextScore: number }> },
+): Promise<void> {
+  const stmts: D1PreparedStatement[] = [];
+  const settle = opts.settleIds;
+  for (const r of results) {
+    if (settle && !settle.has(r.id)) continue;
+    if (r.pending) continue;
+    const isWritten = r.type === "written";
+    const score100 = isWritten ? Math.round((r.score ?? 0) * 1000) / 10 : r.correct ? 100 : 0;
+    const correct = isWritten ? 0 : r.correct ? 1 : 0;
+    const wrong = isWritten ? 0 : !r.correct && r.chosen != null ? 1 : 0;
+    const skipped = isWritten ? 0 : r.chosen == null ? 1 : 0;
+    stmts.push(
+      examDb(env).prepare(
+        `INSERT INTO exam_question_stats (exam_id, question_id, attempts, correct, wrong, skipped, score_sum)
+         VALUES (?, ?, 1, ?, ?, ?, ?)
+         ON CONFLICT(exam_id, question_id) DO UPDATE SET
+           attempts = attempts + 1, correct = correct + excluded.correct, wrong = wrong + excluded.wrong,
+           skipped = skipped + excluded.skipped, score_sum = score_sum + excluded.score_sum`
+      ).bind(examId, r.id, correct, wrong, skipped, score100),
+    );
+  }
+  for (const adj of opts.adjust ?? []) {
+    const delta = Math.round((adj.nextScore - (adj.prevScore ?? 0)) * 1000) / 10;
+    if (delta === 0) continue;
+    stmts.push(
+      examDb(env).prepare(
+        `INSERT INTO exam_question_stats (exam_id, question_id, attempts, correct, wrong, skipped, score_sum)
+         VALUES (?, ?, 0, 0, 0, 0, ?)
+         ON CONFLICT(exam_id, question_id) DO UPDATE SET score_sum = score_sum + excluded.score_sum`
+      ).bind(examId, adj.id, delta),
+    );
+  }
+  if (stmts.length === 0) return;
+  try {
+    await examDb(env).batch(stmts);
+  } catch (e) {
+    console.error("exam stats upsert failed", examId, e);
+  }
+}
+
+/* ── Student routes ────────────────────────────────────────────────────── */
+
+/** Handles session-authed /v1/exams* routes. Returns null when the path is
+ *  not an exams route (the caller falls through). */
+export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | null> {
+  const { request, env, session, url, origin, log, json } = ctx;
+  const path = url.pathname;
+  if (!path.startsWith("/v1/exams")) return null;
+  if (!ctx.rateLimitUser(session.user.id, EXAM_RATE_BUCKET)) {
+    return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: 60 });
+  }
+  await ensureExamSchema(env);
+
+  /* GET /v1/exams — every exam visible to this student. */
+  if (request.method === "GET" && path === "/v1/exams") {
+    const rows = await examDb(env).prepare("SELECT * FROM exams ORDER BY created_at DESC LIMIT 200").all<any>();
+    const exams = rows.results ?? [];
+    let mine: any[] = [];
+    if (exams.length > 0) {
+      const attemptRows = await examDb(env).prepare(
+        "SELECT * FROM exam_attempts WHERE user_id = ? ORDER BY started_at ASC"
+      ).bind(session.user.id).all<any>();
+      mine = attemptRows.results ?? [];
+    }
+    const byExam = new Map<string, any[]>();
+    for (const a of mine) {
+      const list = byExam.get(a.exam_id) ?? [];
+      list.push(a);
+      byExam.set(a.exam_id, list);
+    }
+    const out = exams.map((row) => {
+      const mineAttempts = byExam.get(row.id) ?? [];
+      const active = mineAttempts.find((a) => a.status === "in_progress") ?? null;
+      const scored = mineAttempts
+        .filter((a) => (a.status === "submitted" || a.status === "expired") && a.score_percent != null)
+        .sort((a, b) => Number(b.score_percent) - Number(a.score_percent));
+      const best = scored.length > 0
+        ? {
+            attemptId: scored[0].id,
+            scorePercent: Number(scored[0].score_percent),
+            correctCount: Number(scored[0].correct_count),
+            totalQuestions: Number(scored[0].total_questions),
+            submittedAt: Number(scored[0].submitted_at ?? scored[0].started_at),
+            passingPercent: row.passing_percent == null ? null : Number(row.passing_percent),
+            gradingStatus: scored[0].grading_status ?? "auto",
+          }
+        : null;
+      return examPublic(row, { attempts: mineAttempts.length, active: active ? { id: active.id, deadlineAt: Number(active.deadline_at), startedAt: Number(active.started_at), attemptNumber: Number(active.attempt_number) } : null, best });
+    });
+    return json({ exams: out, serverTime: ctx.now() }, 200, origin, log);
+  }
+
+  /* GET /v1/exams/results — every released result of mine (tracker panel). */
+  if (request.method === "GET" && path === "/v1/exams/results") {
+    const rows = await examDb(env).prepare(
+      `SELECT a.*, e.title AS exam_title, e.passing_percent AS exam_passing, e.released_at AS exam_released, e.show_answers AS exam_show_answers
+       FROM exam_attempts a JOIN exams e ON e.id = a.exam_id
+       WHERE a.user_id = ? AND e.released_at IS NOT NULL AND a.status IN ('submitted','expired')
+       ORDER BY a.submitted_at DESC LIMIT 200`
+    ).bind(session.user.id).all<any>();
+    const results = (rows.results ?? []).map((r) => ({
+      attemptId: r.id,
+      examId: r.exam_id,
+      title: r.exam_title,
+      scorePercent: r.score_percent == null ? null : Number(r.score_percent),
+      correctCount: r.correct_count == null ? null : Number(r.correct_count),
+      totalQuestions: r.total_questions == null ? null : Number(r.total_questions),
+      passingPercent: r.exam_passing == null ? null : Number(r.exam_passing),
+      showAnswers: r.exam_show_answers,
+      submittedAt: r.submitted_at == null ? null : Number(r.submitted_at),
+      timeSpentMs: r.time_spent_ms == null ? null : Number(r.time_spent_ms),
+      autoSubmitted: !!Number(r.auto_submitted),
+      attemptNumber: Number(r.attempt_number),
+      gradingStatus: r.grading_status ?? "auto",
+    }));
+    return json({ results, serverTime: ctx.now() }, 200, origin, log);
+  }
+
+  /* POST /v1/exams/:id/start — begin (or resume) an attempt. */
+  const startMatch = path.match(/^\/v1\/exams\/([^/]+)\/start$/);
+  if (request.method === "POST" && startMatch) {
+    const exam = await getExam(ctx, startMatch[1]);
+    if (!exam) return json({ error: "Exam not found" }, 404, origin, log);
+    const t = ctx.now();
+    const loaded = await loadExamPack(ctx, exam);
+    if (!loaded) return json({ error: "The exam pack is unavailable or invalid" }, 503, origin, log);
+    const { pack, obj } = loaded;
+
+    // RESUME first: closing the exam (or the window) must never strand an
+    // attempt that is already in flight — the deadline still governs it, and
+    // the sweep grades whatever was autosaved when it passes.
+    const active = await examDb(env).prepare(
+      "SELECT * FROM exam_attempts WHERE exam_id = ? AND user_id = ? AND status = 'in_progress' ORDER BY started_at DESC LIMIT 1"
+    ).bind(exam.id, session.user.id).first<any>();
+    if (active) {
+      // A stale in-progress attempt past its deadline is graded by the sweep;
+      // starting again must not strand it.
+      if (Number(active.deadline_at) + SUBMIT_GRACE_MS < t) {
+        await finalizeAttemptFromProgress(ctx, exam, active, true);
+      } else {
+        return json(await attemptStartPayload(ctx, exam, obj, pack, active), 200, origin, log);
+      }
+    }
+
+    // Only NEW attempts are gated on the exam's state and window.
+    if (exam.status !== "active") return json({ error: "This exam is not accepting attempts", code: "exam_closed" }, 403, origin, log);
+    if (exam.available_from != null && t < Number(exam.available_from)) return json({ error: "This exam has not opened yet", code: "exam_not_open" }, 403, origin, log);
+    if (exam.available_until != null && t > Number(exam.available_until)) return json({ error: "This exam window has closed", code: "exam_window_closed" }, 403, origin, log);
+
+    const prior = await examDb(env).prepare(
+      "SELECT COUNT(*) AS n FROM exam_attempts WHERE exam_id = ? AND user_id = ? AND status != 'abandoned'"
+    ).bind(exam.id, session.user.id).first<any>();
+    const priorCount = Number(prior?.n ?? 0);
+    if (exam.attempts_policy === "single" && priorCount > 0) {
+      return json({ error: "This exam allows only one attempt", code: "single_attempt_used" }, 403, origin, log);
+    }
+    const maxAttempts = exam.max_attempts == null ? null : Number(exam.max_attempts);
+    if (exam.attempts_policy === "multiple" && maxAttempts != null && priorCount >= maxAttempts) {
+      return json({ error: "You have used all attempts for this exam", code: "attempts_exhausted", attemptsUsed: priorCount, maxAttempts }, 403, origin, log);
+    }
+
+    const attemptId = ctx.id();
+    const deadline = t + Number(exam.duration_minutes) * 60_000;
+    const order = Number(exam.shuffle_questions) === 1 ? seededOrder(pack.map((q) => q.id), attemptId) : pack.map((q) => q.id);
+    await examDb(env).prepare(
+      "INSERT INTO exam_attempts (id, exam_id, user_id, attempt_number, status, started_at, deadline_at, question_order) VALUES (?, ?, ?, ?, 'in_progress', ?, ?, ?)"
+    ).bind(attemptId, exam.id, session.user.id, priorCount + 1, t, deadline, JSON.stringify(order)).run();
+    await ctx.auditLog(ctx.env, session.user.id, "exam_attempt_start", exam.id, { attemptId, attemptNumber: priorCount + 1 }, log);
+    // The response row is built from the values just written — a hall-full of
+    // simultaneous starts must not also pay one re-SELECT (or an exams-row
+    // UPDATE) each on the database.
+    const attempt = {
+      id: attemptId, exam_id: exam.id, user_id: session.user.id, attempt_number: priorCount + 1,
+      status: "in_progress", started_at: t, deadline_at: deadline, question_order: JSON.stringify(order),
+      answers: null, answers_compressed: null, question_results: null, question_results_compressed: null,
+      score_percent: null, correct_count: null, total_questions: null, time_spent_ms: null,
+      submitted_at: null, auto_submitted: 0, grading_status: "auto", graded_at: null, graded_by: null,
+    };
+    return json(await attemptStartPayload(ctx, exam, obj, pack, attempt), 201, origin, log);
+  }
+
+  /* GET /v1/exams/:id/attempts/:attemptId — resume state after a reload. */
+  const attemptMatch = path.match(/^\/v1\/exams\/([^/]+)\/attempts\/([^/]+)$/);
+  if (request.method === "GET" && attemptMatch && !path.endsWith("/result")) {
+    const exam = await getExam(ctx, attemptMatch[1]);
+    if (!exam) return json({ error: "Exam not found" }, 404, origin, log);
+    const attempt = await examDb(env).prepare("SELECT * FROM exam_attempts WHERE id = ? AND user_id = ? AND exam_id = ?")
+      .bind(attemptMatch[2], session.user.id, exam.id).first<any>();
+    if (!attempt) return json({ error: "Attempt not found" }, 404, origin, log);
+    const loaded = await loadExamPack(ctx, exam);
+    if (!loaded) return json({ error: "The exam pack is unavailable" }, 503, origin, log);
+    return json(await attemptStartPayload(ctx, exam, loaded.obj, loaded.pack, attempt), 200, origin, log);
+  }
+
+  /* PUT /v1/exams/:id/attempts/:attemptId/progress — autosave answers.
+   *  HOT PATH: one conditional UPDATE, no preceding read. Ownership, status
+   *  and the deadline all live in the WHERE clause; only when zero rows
+   *  matched does the handler fall back to a read to produce the precise
+   *  error (404 / 409 / 410). A 200-student hall autosaving every 20 s costs
+   *  exactly one write row per save. */
+  const progressMatch = path.match(/^\/v1\/exams\/([^/]+)\/attempts\/([^/]+)\/progress$/);
+  if (request.method === "PUT" && progressMatch) {
+    const body = await ctx.readJson(request).catch(() => null);
+    if (!body || typeof body !== "object") return json({ error: "Malformed request body" }, 400, origin, log);
+    // Answers are {questionId: chosenIndex | writtenText}. Bind-typed
+    // defensively — a bad payload must never reach the grading path.
+    const answers = normalizeAnswerMap(body.answers);
+    const blob = await encodeBlob(answers);
+    const saved = await examDb(env).prepare(
+      `UPDATE exam_attempts SET answers = ?, answers_compressed = ?
+       WHERE id = ? AND user_id = ? AND exam_id = ? AND status = 'in_progress' AND deadline_at + ? >= ?`
+    ).bind(blob.data, blob.compressed, progressMatch[2], session.user.id, progressMatch[1], SUBMIT_GRACE_MS, ctx.now()).run<any>();
+    if (Number((saved as any)?.meta?.changes ?? 0) === 1) {
+      return json({ ok: true, savedAt: ctx.now() }, 200, origin, log);
+    }
+    // Nothing matched — read the attempt back to say precisely why.
+    const attempt = await examDb(env).prepare("SELECT * FROM exam_attempts WHERE id = ? AND user_id = ? AND exam_id = ?")
+      .bind(progressMatch[2], session.user.id, progressMatch[1]).first<any>();
+    if (!attempt) return json({ error: "Attempt not found" }, 404, origin, log);
+    if (attempt.status !== "in_progress") return json({ error: "Attempt is no longer in progress", code: "not_in_progress" }, 409, origin, log);
+    return json({ error: "Attempt deadline has passed", code: "deadline_passed" }, 410, origin, log);
+  }
+
+  /* POST /v1/exams/:id/attempts/:attemptId/submit — final submit + grading. */
+  const submitMatch = path.match(/^\/v1\/exams\/([^/]+)\/attempts\/([^/]+)\/submit$/);
+  if (request.method === "POST" && submitMatch) {
+    const body = await ctx.readJson(request).catch(() => ({}));
+    const attempt = await examDb(env).prepare("SELECT * FROM exam_attempts WHERE id = ? AND user_id = ? AND exam_id = ?")
+      .bind(submitMatch[2], session.user.id, submitMatch[1]).first<any>();
+    if (!attempt) return json({ error: "Attempt not found" }, 404, origin, log);
+    if (attempt.status === "submitted" || attempt.status === "expired") {
+      // Idempotent re-submit: return the current verdict (score only if released).
+      const exam = await getExam(ctx, attempt.exam_id);
+      return json({ ok: true, attempt: attemptPublic(attempt), released: exam?.released_at != null }, 200, origin, log);
+    }
+    if (attempt.status !== "in_progress") return json({ error: "Attempt is not submittable", code: "not_in_progress" }, 409, origin, log);
+    const late = ctx.now() > Number(attempt.deadline_at) + SUBMIT_GRACE_MS;
+    if (late) {
+      await finalizeAttemptFromProgress(ctx, await getExam(ctx, attempt.exam_id), attempt, true);
+      return json({ error: "Attempt deadline has passed — your last saved answers were submitted", code: "deadline_passed" }, 410, origin, log);
+    }
+    // Explicit submit answers win; anything missing falls back to autosaved.
+    const incoming = normalizeAnswerMap((body as any)?.answers);
+    const saved = (await decodeBlob(attempt.answers, attempt.answers_compressed)) ?? {};
+    const merged = { ...saved, ...incoming };
+    const verdict = await gradeAndStore(ctx, attempt, merged, false);
+    const exam = await getExam(ctx, attempt.exam_id);
+    const released = exam?.released_at != null;
+    await ctx.auditLog(ctx.env, session.user.id, "exam_attempt_submit", attempt.exam_id, { attemptId: attempt.id, scorePercent: verdict.scorePercent, auto: false, gradingStatus: verdict.writtenPending > 0 ? "pending" : "auto" }, log);
+    return json({
+      ok: true,
+      attempt: attemptPublic(verdict.row),
+      released,
+      ...(released
+        ? { scorePercent: verdict.scorePercent, correctCount: verdict.points, totalQuestions: verdict.total }
+        : {}),
+    }, 200, origin, log);
+  }
+
+  /* GET /v1/exams/:id/attempts/:attemptId/result — released verdict. */
+  const resultMatch = path.match(/^\/v1\/exams\/([^/]+)\/attempts\/([^/]+)\/result$/);
+  if (request.method === "GET" && resultMatch) {
+    const exam = await getExam(ctx, resultMatch[1]);
+    if (!exam) return json({ error: "Exam not found" }, 404, origin, log);
+    const attempt = await examDb(env).prepare("SELECT * FROM exam_attempts WHERE id = ? AND user_id = ? AND exam_id = ?")
+      .bind(resultMatch[2], session.user.id, exam.id).first<any>();
+    if (!attempt) return json({ error: "Attempt not found" }, 404, origin, log);
+    if (attempt.status === "in_progress") return json({ error: "Attempt is still in progress", code: "in_progress" }, 409, origin, log);
+    const gradingStatus = attempt.grading_status ?? "auto";
+    const base = {
+      attempt: attemptPublic(attempt),
+      exam: examPublic(exam, null),
+      released: exam.released_at != null,
+      serverTime: ctx.now(),
+    };
+    if (exam.released_at == null) return json({ ...base, resultsPending: true }, 200, origin, log);
+    const results = (await decodeBlob(attempt.question_results, attempt.question_results_compressed)) ?? [];
+    const out: any = {
+      ...base,
+      scorePercent: attempt.score_percent == null ? null : Number(attempt.score_percent),
+      correctCount: attempt.correct_count == null ? null : Number(attempt.correct_count),
+      totalQuestions: attempt.total_questions == null ? null : Number(attempt.total_questions),
+      passingPercent: exam.passing_percent == null ? null : Number(exam.passing_percent),
+      passed: exam.passing_percent == null ? null : (attempt.score_percent ?? 0) >= Number(exam.passing_percent),
+      gradingStatus,
+      // Provisional while written answers await the teacher's grade.
+      ...(gradingStatus === "pending" ? { gradingPending: true } : {}),
+    };
+    if (exam.show_answers === "full") {
+      const loaded = await loadExamPack(ctx, exam);
+      if (loaded) {
+        const verdictById = new Map<string, any>((results as any[]).map((r) => [r.id, r]));
+        out.questions = loaded.pack.map((item) => {
+          const v = verdictById.get(item.id);
+          const common = {
+            id: item.id,
+            type: item.type,
+            question: item.question,
+            ...(item.images != null ? { images: item.images } : {}),
+            ...(item.passage ? { passage: item.passage } : {}),
+            ...(item.emq ? { emq: item.emq } : {}),
+            chosen: v?.chosen ?? null,
+            correct: v?.correct ?? null,
+            score: v?.score ?? null,
+            feedback: v?.feedback ?? null,
+          };
+          if (item.type === "written") {
+            // After release the written item shows the model answer + rubric
+            // (the student's own answer is `chosen`) — the key is out anyway.
+            return {
+              ...common,
+              ...(v?.pending != null ? { pending: !!v.pending } : {}),
+              ...(item.modelAnswer ? { modelAnswer: item.modelAnswer } : {}),
+              ...(item.rubric ? { rubric: item.rubric } : {}),
+              ...(item.wordLimit != null ? { wordLimit: item.wordLimit } : {}),
+            };
+          }
+          return {
+            ...common,
+            options: item.options,
+            answer: Number(item.correct),
+            explanation: typeof item.explanation === "string" ? item.explanation : "",
+            ...(item.explanationImages != null ? { explanationImages: item.explanationImages } : {}),
+          };
+        });
+      }
+      out.assetBase = `/v1/exams/${exam.id}/assets/`;
+      out.assetTicket = await mintExamAssetTicket(ctx.env, exam.id, session.user.id, ctx.now() + EXAM_ASSET_TICKET_MS);
+    }
+    return json(out, 200, origin, log);
+  }
+
+  return json({ error: "Not found" }, 404, origin, log);
+}
+
+/* ── Grading core (shared by submit + sweep) ───────────────────────────── */
+
+async function gradeAndStore(
+  ctx: ExamRouteCtx,
+  attempt: any,
+  answers: Record<string, number | string>,
+  auto: boolean,
+): Promise<{ scorePercent: number; points: number; total: number; writtenPending: number; row: any }> {
+  const exam = await getExam(ctx, attempt.exam_id);
+  const loaded = exam ? await loadExamPack(ctx, exam) : null;
+  const pack = loaded?.pack ?? [];
+  // A pack that vanished or broke after attempts started grades as 0 rather
+  // than stranding the attempt forever.
+  const verdict = gradeAttempt(pack, answers);
+  const gradingStatus = verdict.writtenPending > 0 ? "pending" : "auto";
+  const t = ctx.now();
+  const answersBlob = await encodeBlob(answers);
+  const resultsBlob = await encodeBlob(verdict.results);
+  await examDb(ctx.env).prepare(
+    `UPDATE exam_attempts SET status = ?, submitted_at = ?, time_spent_ms = ?, answers = ?, answers_compressed = ?,
+     question_results = ?, question_results_compressed = ?, score_percent = ?, correct_count = ?, total_questions = ?, auto_submitted = ?, grading_status = ?
+     WHERE id = ?`
+  ).bind(
+    auto ? "expired" : "submitted",
+    t,
+    Math.max(0, t - Number(attempt.started_at)),
+    answersBlob.data, answersBlob.compressed,
+    resultsBlob.data, resultsBlob.compressed,
+    verdict.scorePercent, Math.round(verdict.points * 100) / 100, verdict.total,
+    auto ? 1 : 0,
+    gradingStatus,
+    attempt.id,
+  ).run();
+  // Incremental analytics: every settled (non-pending) item counts now; the
+  // written items still pending settle when an admin grades them.
+  await applyQuestionStats(ctx.env, attempt.exam_id, verdict.results, {});
+  // The response row is exactly what the UPDATE just persisted — no re-read.
+  const row = {
+    ...attempt,
+    status: auto ? "expired" : "submitted",
+    submitted_at: t,
+    time_spent_ms: Math.max(0, t - Number(attempt.started_at)),
+    score_percent: verdict.scorePercent,
+    correct_count: Math.round(verdict.points * 100) / 100,
+    total_questions: verdict.total,
+    auto_submitted: auto ? 1 : 0,
+    grading_status: gradingStatus,
+  };
+  // Immediate-release policy: results open the moment the attempt is fully
+  // graded — at submit for auto-graded packs, at final written grade for
+  // mixed packs (see the admin grade route).
+  if (exam && exam.released_at == null && exam.release_policy === "immediate" && gradingStatus === "auto") {
+    await releaseExamInternal(ctx, exam);
+  }
+  return { ...verdict, row };
+}
+
+/** Grade an in-progress attempt from its last autosaved answers (deadline
+ *  passed with no explicit submit). */
+async function finalizeAttemptFromProgress(ctx: ExamRouteCtx, exam: any, attempt: any, _auto: boolean): Promise<void> {
+  if (!attempt || attempt.status !== "in_progress") return;
+  void exam;
+  const saved = (await decodeBlob(attempt.answers, attempt.answers_compressed)) ?? {};
+  await gradeAndStore(ctx, attempt, saved, true);
+}
+
+/** Synthetic route context for the cron sweep paths (no live request). */
+function cronCtx(env: ExamEnv): ExamRouteCtx {
+  return {
+    env, session: { user: { id: "system", role: "admin" }, sessionId: "cron" },
+    request: new Request("https://cron.invalid/"), url: new URL("https://cron.invalid/"),
+    origin: "", log: { requestId: "cron" }, isAdmin: true,
+    json: () => new Response(), readJson: async () => ({}),
+    r2Get: async (_e, key) => {
+      if (!_e.CONTENT) return null;
+      const obj = await _e.CONTENT.get(key);
+      return obj ? await obj.text() : null;
+    },
+    r2Put: async () => {},
+    auditLog: async () => {},
+    id: () => crypto.randomUUID(),
+    now: () => Date.now(),
+    rateLimitUser: () => true,
+  };
+}
+
+/** Cron: flip every exam whose scheduled release instant passed. Manual
+ *  release (admin button) and the immediate policy both win if they fired
+ *  first — released_at IS NULL guards the double flip. */
+async function sweepScheduledReleases(env: ExamEnv): Promise<void> {
+  if (!env?.DB) return;
+  try {
+    const rows = await examDb(env).prepare(
+      `SELECT * FROM exams
+       WHERE release_at IS NOT NULL AND release_at <= ? AND released_at IS NULL
+         AND release_policy = 'manual' AND status != 'converted'
+       LIMIT 20`
+    ).bind(Date.now()).all<any>();
+    for (const exam of rows.results ?? []) {
+      try {
+        await releaseExamInternal(cronCtx(env), exam);
+      } catch (e) {
+        console.error("exam scheduled release failed", exam.id, e);
+      }
+    }
+  } catch (e) {
+    console.error("exam release sweep failed", e);
+  }
+}
+
+/** Cron sweep: (1) release exams whose schedule arrived, (2) grade every
+ *  in_progress attempt whose deadline+grace passed. Bounded to one pass of
+ *  100 attempts per invocation. */
+export async function sweepExpiredExamAttempts(env: ExamEnv): Promise<void> {
+  if (!env?.DB) return;
+  await ensureExamSchema(env);
+  await sweepScheduledReleases(env);
+  try {
+    const rows = await examDb(env).prepare(
+      "SELECT * FROM exam_attempts WHERE status = 'in_progress' AND deadline_at < ? LIMIT 100"
+    ).bind(Date.now() - SUBMIT_GRACE_MS).all<any>();
+    for (const attempt of rows.results ?? []) {
+      try {
+        const saved = (await decodeBlob(attempt.answers, attempt.answers_compressed)) ?? {};
+        await gradeAndStore(cronCtx(env), attempt, saved, true);
+      } catch (e) {
+        console.error("exam sweep failed for attempt", attempt.id, e);
+      }
+    }
+  } catch (e) {
+    console.error("exam sweep failed", e);
+  }
+}
+
+/* ── CSV export (server-side, bearer-authed) ───────────────────────────── */
+
+/** RFC-4180 cell escaping: quote everything, double the quotes. */
+export function csvEscape(value: unknown): string {
+  return `"${String(value ?? "").replaceAll('"', '""').replaceAll("\r\n", "\n").replaceAll("\r", "\n")}"`;
+}
+
+function csvRow(cells: unknown[]): string {
+  return cells.map(csvEscape).join(",");
+}
+
+function csvResponse(origin: string, log: ExamLogger, filename: string, body: string, nowMs: number): Response {
+  // BOM keeps Excel happy with UTF-8 (student names are often non-ASCII).
+  const text = `\uFEFF${body}`;
+  return new Response(text, {
+    status: 200,
+    headers: {
+      "content-type": "text/csv; charset=utf-8",
+      "content-disposition": `attachment; filename="${filename}"`,
+      "cache-control": "no-store",
+      "access-control-allow-origin": origin || "*",
+      "x-request-id": log.requestId,
+      "x-generated-at": String(nowMs),
+    },
+  });
+}
+
+/** ISO timestamp or empty — CSV-friendly. */
+function iso(ts: number | null | undefined): string {
+  return ts != null && Number.isFinite(ts) ? new Date(ts).toISOString() : "";
+}
+
+/** GET /v1/admin/exams/gradebook.csv — one row per student × exam: attempts,
+ *  best score, pass state, grading state. Built from one grouped SQL pass on
+ *  the exams DB (no attempt blobs are read); usernames/emails resolve from
+ *  the core users table via one chunked IN() round-trip per 40 students. */
+async function gradebookCsv(ctx: ExamRouteCtx): Promise<Response> {
+  const db = examDb(ctx.env);
+  const [aggRows, examRows] = await Promise.all([
+    db.prepare(
+      `SELECT exam_id, user_id,
+              COUNT(*) AS attempts,
+              MAX(score_percent) AS best_score,
+              MIN(started_at) AS first_attempt_at,
+              MAX(COALESCE(submitted_at, started_at)) AS last_activity_at,
+              SUM(CASE WHEN grading_status = 'pending' THEN 1 ELSE 0 END) AS pending_count
+       FROM exam_attempts
+       WHERE status IN ('submitted','expired')
+       GROUP BY exam_id, user_id
+       LIMIT 10000`
+    ).all<any>(),
+    db.prepare("SELECT id, title, status, passing_percent, released_at, release_at, created_at FROM exams LIMIT 2000").all<any>(),
+  ]);
+  const aggs = aggRows.results ?? [];
+  const examById = new Map((examRows.results ?? []).map((e: any) => [e.id, e]));
+  const users = await usersById(ctx.env, aggs.map((r: any) => r.user_id), "with_email");
+  // Same ordering the JOINed version used: newest exam first, then username.
+  const examOrder = new Map((examRows.results ?? []).map((e: any, i: number) => [e.id, i]));
+  aggs.sort((a: any, b: any) => {
+    const ea = examOrder.get(a.exam_id) ?? 0;
+    const eb = examOrder.get(b.exam_id) ?? 0;
+    if (ea !== eb) return ea - eb;
+    return String(users.get(a.user_id)?.username ?? "").localeCompare(String(users.get(b.user_id)?.username ?? ""));
+  });
+  const lines: string[] = [];
+  lines.push(csvRow([
+    "exam", "exam_status", "released_at", "scheduled_release_at", "student", "display_name", "email",
+    "attempts", "attempts_pending_grading", "best_score_percent", "pass_mark", "passed",
+    "first_attempt_at", "last_activity_at",
+  ]));
+  for (const r of aggs) {
+    const exam = examById.get(r.exam_id);
+    const user = users.get(r.user_id);
+    const passMark = exam?.passing_percent == null ? null : Number(exam.passing_percent);
+    const best = r.best_score == null ? null : Number(r.best_score);
+    lines.push(csvRow([
+      exam?.title ?? r.exam_id, exam?.status ?? "", iso(exam?.released_at ?? null), iso(exam?.release_at ?? null),
+      user?.username ?? r.user_id, user?.display_name ?? "", user?.email ?? "",
+      Number(r.attempts), Number(r.pending_count ?? 0),
+      best == null ? "" : Math.round(best * 10) / 10,
+      passMark ?? "",
+      passMark == null || best == null ? "" : best >= passMark ? "yes" : "no",
+      iso(r.first_attempt_at), iso(r.last_activity_at),
+    ]));
+  }
+  return csvResponse(ctx.origin, ctx.log, "osler-gradebook.csv", lines.join("\n"), ctx.now());
+}
+
+/** GET /v1/admin/exams/:id/scores.csv — the full per-exam scores sheet:
+ *  one row per attempt, then a per-question analytics section (from the
+ *  precomputed stats table). */
+async function examScoresCsv(ctx: ExamRouteCtx, exam: any): Promise<Response> {
+  const db = examDb(ctx.env);
+  const [attemptRows, statsRows] = await Promise.all([
+    db.prepare(
+      "SELECT * FROM exam_attempts WHERE exam_id = ? ORDER BY attempt_number ASC LIMIT 5000"
+    ).bind(exam.id).all<any>(),
+    db.prepare("SELECT * FROM exam_question_stats WHERE exam_id = ? LIMIT 2000").bind(exam.id).all<any>(),
+  ]);
+  const attempts = attemptRows.results ?? [];
+  const users = await usersById(ctx.env, attempts.map((a: any) => a.user_id), "with_email");
+  const statsById = new Map((statsRows.results ?? []).map((r: any) => [r.question_id, r]));
+
+  const lines: string[] = [];
+  lines.push(csvRow([
+    "exam", "attempt", "attempt_number", "user", "display_name", "email", "status", "grading_status",
+    "started_at", "submitted_at", "minutes_spent", "score_percent", "points", "total_questions", "auto_submitted",
+  ]));
+  // Same ordering the JOIN produced: username A→Z, then attempt number.
+  attempts.sort((a: any, b: any) => {
+    const ua = String(users.get(a.user_id)?.username ?? "");
+    const ub = String(users.get(b.user_id)?.username ?? "");
+    if (ua !== ub) return ua.localeCompare(ub);
+    return Number(a.attempt_number) - Number(b.attempt_number);
+  });
+  for (const a of attempts) {
+    const user = users.get(a.user_id);
+    lines.push(csvRow([
+      exam.title, a.id, Number(a.attempt_number), user?.username ?? a.user_id, user?.display_name ?? "", user?.email ?? "", a.status,
+      a.grading_status ?? "auto",
+      iso(a.started_at), iso(a.submitted_at),
+      a.time_spent_ms != null ? Math.round(Number(a.time_spent_ms) / 60000) : "",
+      a.score_percent == null ? "" : Math.round(Number(a.score_percent) * 10) / 10,
+      a.correct_count == null ? "" : Number(a.correct_count),
+      a.total_questions == null ? "" : Number(a.total_questions),
+      Number(a.auto_submitted) === 1 ? "yes" : "no",
+    ]));
+  }
+  lines.push("");
+  // Per-question analytics section. `answer` is the correct option index
+  // (1-based) for auto-graded items; written items show the awarded-score
+  // average instead.
+  const loaded = await loadExamPack(ctx, exam);
+  const orderById = new Map<string, number>();
+  try {
+    const order = attempts[0]?.question_order ? JSON.parse(attempts[0].question_order) : [];
+    order.forEach((qid: string, i: number) => orderById.set(qid, i));
+  } catch {}
+  lines.push(csvRow([
+    "question_index", "question_id", "type", "answer", "attempts", "correct", "wrong", "skipped", "avg_score_percent",
+  ]));
+  const questions = loaded?.pack ?? [];
+  const indexed = questions.map((q, i) => ({ q, index: orderById.has(q.id) ? orderById.get(q.id)! : i }));
+  for (const { q, index } of indexed) {
+    const s = statsById.get(q.id);
+    const attempts = Number(s?.attempts ?? 0);
+    const avg = attempts > 0 && s?.score_sum != null ? Math.round((Number(s.score_sum) / attempts) * 10) / 10 : null;
+    lines.push(csvRow([
+      index + 1, q.id, q.type,
+      q.type === "written" ? "" : Number(q.correct) + 1,
+      attempts, Number(s?.correct ?? 0), Number(s?.wrong ?? 0), Number(s?.skipped ?? 0),
+      avg ?? "",
+    ]));
+  }
+  const safeName = String(exam.title ?? "exam").replace(/[^a-z0-9]+/gi, "-").toLowerCase();
+  return csvResponse(ctx.origin, ctx.log, `exam-${safeName}-scores.csv`, lines.join("\n"), ctx.now());
+}
+
+/* ── Written grading import/export (LLM-assisted patch grading) ─────────── */
+
+export interface GradingImportItem {
+  attemptId: string;
+  questionId: string;
+  score: number;
+  feedback?: string;
+}
+
+/**
+ * Validate + normalize a grading-import payload. Accepts either
+ * {grades: [...]} or a bare array; each entry needs string attemptId +
+ * questionId and a finite score (clamped to 0–100 by applyWrittenGrades at
+ * apply time — this pass only rejects non-numbers). Feedback is capped at
+ * 2000 chars (same as the manual queue). Duplicates keep the LAST
+ * occurrence (an LLM re-writing an entry is the common case). Entries past
+ * GRADING_IMPORT_MAX_GRADES are dropped and counted as invalid. Pure —
+ * exported for the unit tests.
+ */
+export function normalizeGradingImport(raw: unknown): { grades: GradingImportItem[]; invalid: number } {
+  const list = Array.isArray(raw)
+    ? raw
+    : raw && typeof raw === "object" && Array.isArray((raw as any).grades)
+      ? (raw as any).grades
+      : null;
+  if (!list) return { grades: [], invalid: 0 };
+  const byKey = new Map<string, GradingImportItem>();
+  let invalid = 0;
+  for (const entry of list) {
+    if (!entry || typeof entry !== "object") {
+      invalid += 1;
+      continue;
+    }
+    const { attemptId, questionId, score, feedback } = entry as Record<string, unknown>;
+    if (typeof attemptId !== "string" || attemptId.length === 0 || attemptId.length > 200) {
+      invalid += 1;
+      continue;
+    }
+    if (typeof questionId !== "string" || questionId.length === 0 || questionId.length > 200) {
+      invalid += 1;
+      continue;
+    }
+    if (typeof score !== "number" || !Number.isFinite(score)) {
+      invalid += 1;
+      continue;
+    }
+    const item: GradingImportItem = {
+      attemptId,
+      questionId,
+      score,
+      ...(typeof feedback === "string" && feedback.trim().length > 0 ? { feedback: feedback.slice(0, 2000) } : {}),
+    };
+    byKey.set(`${attemptId}\u0000${questionId}`, item);
+  }
+  const grades = [...byKey.values()];
+  if (grades.length > GRADING_IMPORT_MAX_GRADES) {
+    invalid += grades.length - GRADING_IMPORT_MAX_GRADES;
+    return { grades: grades.slice(0, GRADING_IMPORT_MAX_GRADES), invalid };
+  }
+  return { grades, invalid };
+}
+
+/** Persist one round of written grades for a submitted attempt: recompute
+ *  the verdict, store it, and settle the incremental per-question stats.
+ *  Shared by the manual grading route and the bulk import so both paths
+ *  produce byte-identical attempts. */
+async function persistWrittenGrades(
+  ctx: ExamRouteCtx,
+  examId: string,
+  attempt: any,
+  results: ExamVerdictItem[],
+  grades: Record<string, { score: number; feedback?: string }>,
+  gradedBy: string,
+): Promise<{ verdict: ExamVerdict; gradedIds: string[] }> {
+  const { verdict, gradedIds } = applyWrittenGrades(results ?? [], grades);
+  if (gradedIds.length === 0) return { verdict, gradedIds };
+  const t = ctx.now();
+  const resultsBlob = await encodeBlob(verdict.results);
+  await examDb(ctx.env).prepare(
+    `UPDATE exam_attempts SET question_results = ?, question_results_compressed = ?, score_percent = ?, correct_count = ?,
+     grading_status = ?, graded_at = ?, graded_by = ? WHERE id = ?`
+  ).bind(
+    resultsBlob.data, resultsBlob.compressed,
+    verdict.scorePercent, Math.round(verdict.points * 100) / 100,
+    verdict.writtenPending > 0 ? "pending" : "graded",
+    t, gradedBy, attempt.id,
+  ).run();
+  // Incremental analytics: first-time grades settle (attempts +1), regrades
+  // only shift the score delta.
+  const prevById = new Map<string, any>((results as any[]).map((r) => [r.id, r]));
+  const settleIds = new Set<string>();
+  const adjust: Array<{ id: string; prevScore: number | null; nextScore: number }> = [];
+  for (const id of gradedIds) {
+    const prev = prevById.get(id);
+    if (!prev || prev.pending) settleIds.add(id);
+    else adjust.push({ id, prevScore: prev.score ?? 0, nextScore: verdict.results.find((r) => r.id === id)?.score ?? 0 });
+  }
+  await applyQuestionStats(ctx.env, examId, verdict.results, { settleIds, adjust });
+  return { verdict, gradedIds };
+}
+
+/** GET /v1/admin/exams/grading/export?examId=… — server-side JSON export of
+ *  every still-pending written answer, with the model answer + rubric beside
+ *  it: everything a teacher (or an LLM pipeline) needs to grade offline.
+ *  The file documents its own import contract so the graded file can be
+ *  posted straight back to /grading/import. */
+async function gradingExport(ctx: ExamRouteCtx, examIdFilter: string | null): Promise<Response> {
+  const db = examDb(ctx.env);
+  const rows = await (
+    examIdFilter
+      ? db.prepare(
+          `SELECT a.*, e.title AS exam_title FROM exam_attempts a JOIN exams e ON e.id = a.exam_id
+           WHERE a.grading_status = 'pending' AND a.status IN ('submitted','expired') AND a.exam_id = ?
+           ORDER BY a.submitted_at ASC LIMIT ${GRADING_EXPORT_MAX_ATTEMPTS}`
+        ).bind(examIdFilter)
+      : db.prepare(
+          `SELECT a.*, e.title AS exam_title FROM exam_attempts a JOIN exams e ON e.id = a.exam_id
+           WHERE a.grading_status = 'pending' AND a.status IN ('submitted','expired')
+           ORDER BY a.submitted_at ASC LIMIT ${GRADING_EXPORT_MAX_ATTEMPTS}`
+        )
+  ).all<any>();
+  const attempts = rows.results ?? [];
+  const users = await usersById(ctx.env, attempts.map((a: any) => a.user_id));
+  const packByExam = new Map<string, ExamItem[]>();
+  const items: any[] = [];
+  for (const a of attempts) {
+    let pack = packByExam.get(a.exam_id);
+    if (pack === undefined) {
+      const exam = await getExam(ctx, a.exam_id);
+      const loaded = exam ? await loadExamPack(ctx, exam) : null;
+      pack = loaded?.pack ?? [];
+      packByExam.set(a.exam_id, pack);
+    }
+    const answers = (await decodeBlob(a.answers, a.answers_compressed)) ?? {};
+    const results = (await decodeBlob(a.question_results, a.question_results_compressed)) ?? [];
+    const verdictById = new Map<string, any>((results as any[]).map((r) => [r.id, r]));
+    for (const item of pack) {
+      if (item.type !== "written") continue;
+      const v = verdictById.get(item.id);
+      if (v && !v.pending) continue; // already graded — export only what awaits a grade
+      items.push({
+        attemptId: a.id,
+        examId: a.exam_id,
+        examTitle: a.exam_title,
+        student: users.get(a.user_id)?.username ?? a.user_id,
+        questionId: item.id,
+        prompt: item.question,
+        ...(item.wordLimit != null ? { wordLimit: item.wordLimit } : {}),
+        ...(item.modelAnswer ? { modelAnswer: item.modelAnswer } : {}),
+        ...(item.rubric ? { rubric: item.rubric } : {}),
+        studentAnswer: typeof answers[item.id] === "string" ? answers[item.id] : "",
+      });
+    }
+  }
+  const payload = {
+    schema: "osler-exam-written-grading/1",
+    generatedAt: new Date(ctx.now()).toISOString(),
+    instructions:
+      "Grade each item's studentAnswer against modelAnswer and rubric. Score is 0-100 (percent of full credit for the item). " +
+      "feedback is optional, shown to the student after release (max 2000 chars). Keep attemptId and questionId EXACTLY as given, " +
+      "then POST {\"grades\": [{\"attemptId\": …, \"questionId\": …, \"score\": …, \"feedback\": …}]} back to /v1/admin/exams/grading/import.",
+    expectedImportShape: { grades: [{ attemptId: "string", questionId: "string", score: 0, feedback: "optional string" }] },
+    count: items.length,
+    items,
+  };
+  return new Response(JSON.stringify(payload, null, 2), {
+    status: 200,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "content-disposition": `attachment; filename="osler-written-grading.json"`,
+      "cache-control": "no-store",
+      "access-control-allow-origin": ctx.origin || "*",
+      "x-request-id": ctx.log.requestId,
+    },
+  });
+}
+
+/** Cheap exam counters for the admin dashboard stats endpoint. Each query
+ *  is an indexed COUNT on the exams DB and degrades to zero on an older
+ *  worker or missing tables. */
+export async function examAdminStats(env: ExamEnv): Promise<{ activeExams: number; pendingGrading: number }> {
+  try {
+    const db = examDb(env);
+    const [active, pending] = await Promise.all([
+      db.prepare("SELECT COUNT(*) AS n FROM exams WHERE status = 'active'").first<{ n: number }>(),
+      db.prepare("SELECT COUNT(*) AS n FROM exam_attempts WHERE grading_status = 'pending' AND status IN ('submitted','expired')").first<{ n: number }>(),
+    ]);
+    return { activeExams: Number(active?.n ?? 0), pendingGrading: Number(pending?.n ?? 0) };
+  } catch {
+    return { activeExams: 0, pendingGrading: 0 };
+  }
+}
+
+/** A student's latest exam attempts for the admin user-detail view. Both
+ *  tables live in the exams DB, so this stays a single-database JOIN. */
+export async function examAttemptsForUser(env: ExamEnv, userId: string, limit = 10): Promise<Array<Record<string, unknown>>> {
+  try {
+    const rows = await examDb(env).prepare(
+      `SELECT a.id, a.exam_id, a.attempt_number, a.status, a.grading_status, a.score_percent, a.started_at, a.submitted_at,
+              e.title AS exam_title, e.released_at AS exam_released
+       FROM exam_attempts a JOIN exams e ON e.id = a.exam_id
+       WHERE a.user_id = ? ORDER BY a.started_at DESC LIMIT ?`
+    ).bind(userId, limit).all<any>();
+    return (rows.results ?? []).map((r) => ({
+      attemptId: r.id,
+      examId: r.exam_id,
+      title: r.exam_title,
+      attemptNumber: Number(r.attempt_number),
+      status: r.status,
+      gradingStatus: r.grading_status ?? "auto",
+      scorePercent: r.score_percent == null ? null : Number(r.score_percent),
+      released: r.exam_released != null,
+      startedAt: Number(r.started_at),
+      submittedAt: r.submitted_at == null ? null : Number(r.submitted_at),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+/* ── Admin routes ──────────────────────────────────────────────────────── */
+
+function adminExamPublic(row: any, agg: any) {
+  return {
+    id: row.id,
+    contentId: row.content_id,
+    title: row.title,
+    status: row.status,
+    language: row.language ?? "en",
+    durationMinutes: Number(row.duration_minutes),
+    attemptsPolicy: row.attempts_policy,
+    maxAttempts: row.max_attempts == null ? null : Number(row.max_attempts),
+    availableFrom: row.available_from == null ? null : Number(row.available_from),
+    availableUntil: row.available_until == null ? null : Number(row.available_until),
+    releasePolicy: row.release_policy,
+    showAnswers: row.show_answers,
+    passingPercent: row.passing_percent == null ? null : Number(row.passing_percent),
+    shuffleQuestions: !!Number(row.shuffle_questions),
+    questionCount: Number(row.question_count ?? 0),
+    releasedAt: row.released_at == null ? null : Number(row.released_at),
+    releaseAt: row.release_at == null ? null : Number(row.release_at),
+    notifyEmail: Number(row.notify_email ?? 1) === 1,
+    closedAt: row.closed_at == null ? null : Number(row.closed_at),
+    convertedAt: row.converted_at == null ? null : Number(row.converted_at),
+    createdAt: Number(row.created_at),
+    createdBy: row.created_by,
+    attempts: Number(agg?.attempts ?? 0),
+    attemptUsers: Number(agg?.users ?? 0),
+    submittedAttempts: Number(agg?.submitted ?? 0),
+    inProgressAttempts: Number(agg?.in_progress ?? 0),
+    pendingGradingAttempts: Number(agg?.pending_grading ?? 0),
+    avgScorePercent: agg?.avg_score == null ? null : Number(agg.avg_score),
+  };
+}
+
+function parseExamConfig(body: any): { ok: true; values: Record<string, unknown> } | { ok: false; error: string } {
+  const durationMinutes = Number(body.durationMinutes);
+  if (!Number.isInteger(durationMinutes) || durationMinutes < 1 || durationMinutes > 600) return { ok: false, error: "durationMinutes must be 1–600" };
+  const attemptsPolicy = body.attemptsPolicy === "multiple" ? "multiple" : body.attemptsPolicy === "single" ? "single" : null;
+  if (!attemptsPolicy) return { ok: false, error: "attemptsPolicy must be 'single' or 'multiple'" };
+  let maxAttempts: number | null = null;
+  if (body.maxAttempts != null) {
+    maxAttempts = Number(body.maxAttempts);
+    if (!Number.isInteger(maxAttempts) || maxAttempts < 1 || maxAttempts > 50) return { ok: false, error: "maxAttempts must be 1–50" };
+    if (attemptsPolicy !== "multiple") maxAttempts = 1;
+  }
+  let availableFrom: number | null = null;
+  let availableUntil: number | null = null;
+  if (body.availableFrom != null) {
+    availableFrom = Number(body.availableFrom);
+    if (!Number.isFinite(availableFrom) || availableFrom < 0) return { ok: false, error: "availableFrom must be an epoch-ms number" };
+  }
+  if (body.availableUntil != null) {
+    availableUntil = Number(body.availableUntil);
+    if (!Number.isFinite(availableUntil) || availableUntil < 0) return { ok: false, error: "availableUntil must be an epoch-ms number" };
+  }
+  if (availableFrom != null && availableUntil != null && availableUntil <= availableFrom) return { ok: false, error: "availableUntil must be after availableFrom" };
+  const releasePolicy = body.releasePolicy === "immediate" ? "immediate" : body.releasePolicy === "manual" ? "manual" : null;
+  if (!releasePolicy) return { ok: false, error: "releasePolicy must be 'immediate' or 'manual'" };
+  // Scheduled release: only meaningful alongside the manual policy — an
+  // immediate exam releases itself the moment grading finishes.
+  let releaseAt: number | null = null;
+  if (body.releaseAt != null) {
+    releaseAt = Number(body.releaseAt);
+    if (!Number.isFinite(releaseAt) || releaseAt < 0) return { ok: false, error: "releaseAt must be an epoch-ms number" };
+    if (releasePolicy === "immediate") releaseAt = null;
+  }
+  const showAnswers = body.showAnswers === "score_only" ? "score_only" : "full";
+  let passingPercent: number | null = null;
+  if (body.passingPercent != null) {
+    passingPercent = Number(body.passingPercent);
+    if (!Number.isFinite(passingPercent) || passingPercent < 0 || passingPercent > 100) return { ok: false, error: "passingPercent must be 0–100" };
+  }
+  const shuffleQuestions = body.shuffleQuestions === true || body.shuffleQuestions === 1 ? 1 : 0;
+  const notifyEmail = body.notifyEmail === false || body.notifyEmail === 0 ? 0 : 1;
+  return {
+    ok: true,
+    values: { durationMinutes, attemptsPolicy, maxAttempts, availableFrom, availableUntil, releasePolicy, releaseAt, showAnswers, passingPercent, shuffleQuestions, notifyEmail },
+  };
+}
+
+/** Handles admin /v1/admin/exams* routes. Returns null when not an exams
+ *  route. Callers must already have verified the bearer is an admin. */
+export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response | null> {
+  const { request, env, session, url, origin, log, json } = ctx;
+  const path = url.pathname;
+  if (!path.startsWith("/v1/admin/exams")) return null;
+  if (!ctx.isAdmin) return json({ error: "Forbidden" }, 403, origin, log);
+  await ensureExamSchema(env);
+
+  /* GET /v1/admin/exams — list with aggregate attempt stats. One GROUP BY
+   *  pass over exam_attempts (indexed by exam_id) replaces the six
+   *  correlated subqueries per exam row the v2 list ran — the panel's cost
+   *  now scales with total attempts, once, instead of exams × 6 scans. */
+  if (request.method === "GET" && path === "/v1/admin/exams") {
+    const db = examDb(env);
+    const rows = await db.prepare("SELECT * FROM exams ORDER BY created_at DESC LIMIT 500").all<any>();
+    const exams = rows.results ?? [];
+    const aggByExam = new Map<string, any>();
+    if (exams.length > 0) {
+      const aggs = await db.prepare(
+        `SELECT exam_id,
+           SUM(CASE WHEN status != 'abandoned' THEN 1 ELSE 0 END) AS attempts,
+           COUNT(DISTINCT CASE WHEN status != 'abandoned' THEN user_id END) AS users,
+           SUM(CASE WHEN status IN ('submitted','expired') THEN 1 ELSE 0 END) AS submitted,
+           SUM(CASE WHEN status = 'in_progress' THEN 1 ELSE 0 END) AS in_progress,
+           SUM(CASE WHEN grading_status = 'pending' THEN 1 ELSE 0 END) AS pending_grading,
+           AVG(CASE WHEN status IN ('submitted','expired') THEN score_percent END) AS avg_score
+         FROM exam_attempts GROUP BY exam_id`
+      ).all<any>();
+      for (const r of aggs.results ?? []) aggByExam.set(r.exam_id, r);
+    }
+    return json({ exams: exams.map((r) => adminExamPublic(r, aggByExam.get(r.id))) }, 200, origin, log);
+  }
+
+  /* GET /v1/admin/exams/gradebook.csv — the cross-exam gradebook. MUST be
+   *  matched before the /:id routes ("gradebook.csv" is a valid :id). */
+  if (request.method === "GET" && path === "/v1/admin/exams/gradebook.csv") {
+    return gradebookCsv(ctx);
+  }
+
+  /* POST /v1/admin/exams — schedule an exam around an exam-type pack. */
+  if (request.method === "POST" && path === "/v1/admin/exams") {
+    const body = await ctx.readJson(request).catch(() => null);
+    if (!body || typeof body !== "object") return json({ error: "Malformed request body" }, 400, origin, log);
+    const contentId = typeof body.contentId === "string" ? body.contentId.trim() : "";
+    if (!contentId) return json({ error: "contentId is required" }, 400, origin, log);
+    const obj = await getContentObject(ctx, contentId);
+    if (!obj) return json({ error: "Content object not found" }, 404, origin, log);
+    if (obj.content_type !== "exam") return json({ error: "That content object is not an exam pack — create it with the Exam type in Content" }, 400, origin, log);
+    const draft = await ctx.r2Get(env, `${obj.r2_key_base}/draft.json`);
+    const pack = parseExamPack(draft);
+    if (!pack) return json({ error: "The exam pack draft has no valid items (MCQs need id, 2+ options and a correct index; written prompts need a prompt; EMQ sets need valid stems)" }, 400, origin, log);
+    const config = parseExamConfig(body);
+    if (!config.ok) return json({ error: config.error }, 400, origin, log);
+    const title = (typeof body.title === "string" && body.title.trim()) ? body.title.trim().slice(0, 200) : (obj.title ?? "Untitled exam").slice(0, 200);
+    const t = ctx.now();
+    const examId = ctx.id();
+    await examDb(env).prepare(
+      `INSERT INTO exams (id, content_id, title, duration_minutes, attempts_policy, max_attempts, available_from, available_until,
+        release_policy, release_at, notify_email, show_answers, passing_percent, shuffle_questions, question_count, language, status, created_by, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)`
+    ).bind(
+      examId, contentId, title,
+      config.values.durationMinutes, config.values.attemptsPolicy, config.values.maxAttempts,
+      config.values.availableFrom, config.values.availableUntil,
+      config.values.releasePolicy, config.values.releaseAt, config.values.notifyEmail,
+      config.values.showAnswers, config.values.passingPercent,
+      config.values.shuffleQuestions, pack.length, obj.language ?? "en",
+      session.user.id, t, t,
+    ).run();
+    await ctx.auditLog(env, session.user.id, "exam_create", examId, { title, contentId, attemptsPolicy: config.values.attemptsPolicy, durationMinutes: config.values.durationMinutes, releaseAt: config.values.releaseAt }, log);
+    const exam = await getExam(ctx, examId);
+    return json({ exam: adminExamPublic(exam, { attempts: 0, users: 0, submitted: 0, in_progress: 0, pending_grading: 0, avg_score: null }) }, 201, origin, log);
+  }
+
+  /* GET /v1/admin/exams/grading — the manual grading queue: every submitted
+   *  attempt with written answers still awaiting a grade. Packs load through
+   *  the shared cache, so a full queue costs one parse per distinct exam.
+   *  Usernames resolve from the core users table (chunked IN(), one round
+   *  trip per 40 students — no cross-database JOIN). */
+  const gradingMatch = path === "/v1/admin/exams/grading";
+  if (request.method === "GET" && gradingMatch) {
+    const rows = await examDb(env).prepare(
+      `SELECT a.*, e.title AS exam_title
+       FROM exam_attempts a JOIN exams e ON e.id = a.exam_id
+       WHERE a.grading_status = 'pending' AND a.status IN ('submitted','expired')
+       ORDER BY a.submitted_at ASC LIMIT 100`
+    ).all<any>();
+    const attempts = rows.results ?? [];
+    const users = await usersById(ctx.env, attempts.map((a: any) => a.user_id));
+    const packByExam = new Map<string, ExamItem[]>();
+    const out: any[] = [];
+    for (const a of attempts) {
+      let pack = packByExam.get(a.exam_id);
+      if (pack === undefined) {
+        const exam = await getExam(ctx, a.exam_id);
+        const loaded = exam ? await loadExamPack(ctx, exam) : null;
+        pack = loaded?.pack ?? [];
+        packByExam.set(a.exam_id, pack);
+      }
+      const answers = (await decodeBlob(a.answers, a.answers_compressed)) ?? {};
+      const results = (await decodeBlob(a.question_results, a.question_results_compressed)) ?? [];
+      const verdictById = new Map<string, any>((results as any[]).map((r) => [r.id, r]));
+      const user = users.get(a.user_id);
+      const written = pack
+        .filter((item) => item.type === "written")
+        .map((item) => {
+          const v = verdictById.get(item.id);
+          return {
+            id: item.id,
+            prompt: item.question,
+            ...(item.images != null ? { images: item.images } : {}),
+            ...(item.wordLimit != null ? { wordLimit: item.wordLimit } : {}),
+            ...(item.modelAnswer ? { modelAnswer: item.modelAnswer } : {}),
+            ...(item.rubric ? { rubric: item.rubric } : {}),
+            studentAnswer: typeof answers[item.id] === "string" ? answers[item.id] : "",
+            graded: v ? !v.pending : false,
+            score: v?.score != null ? Math.round(v.score * 1000) / 10 : null,
+            feedback: v?.feedback ?? null,
+          };
+        });
+      out.push({
+        attempt: { ...attemptPublic(a), userId: a.user_id, username: user?.username ?? a.user_id, displayName: user?.display_name ?? "" },
+        exam: { id: a.exam_id, title: a.exam_title },
+        written,
+      });
+    }
+    return json({ queue: out, serverTime: ctx.now() }, 200, origin, log);
+  }
+
+  /* GET /v1/admin/exams/grading/export[?examId=…] — pending written answers
+   *  as a self-documenting JSON file for offline / LLM-assisted grading.
+   *  MUST be matched before the /:id routes (a bare "grading" would be a
+   *  valid exam id). */
+  if (request.method === "GET" && path === "/v1/admin/exams/grading/export") {
+    return gradingExport(ctx, (url.searchParams.get("examId") || "").trim() || null);
+  }
+
+  /* POST /v1/admin/exams/grading/import — apply graded written answers in
+   *  bulk ({grades: [{attemptId, questionId, score 0–100, feedback?}]}).
+   *  Each attempt runs through the SAME scoring path as the manual queue
+   *  (recomputed verdict + incremental stats); grades on attempts that are
+   *  not pending submission are reported per-entry, never fail the batch. */
+  if (request.method === "POST" && path === "/v1/admin/exams/grading/import") {
+    const body = await ctx.readJson(request).catch(() => null);
+    const { grades, invalid } = normalizeGradingImport(body);
+    if (grades.length === 0) {
+      return json({ error: "No valid grades in the request — expected {grades: [{attemptId, questionId, score, feedback?}]}" }, 400, origin, log);
+    }
+    const byAttempt = new Map<string, Record<string, { score: number; feedback?: string }>>();
+    for (const g of grades) {
+      const map = byAttempt.get(g.attemptId) ?? {};
+      map[g.questionId] = { score: g.score, ...(g.feedback ? { feedback: g.feedback } : {}) };
+      byAttempt.set(g.attemptId, map);
+    }
+    const attemptIds = [...byAttempt.keys()].slice(0, GRADING_IMPORT_MAX_ATTEMPTS);
+    const truncatedAttempts = byAttempt.size - attemptIds.length;
+    let applied = 0;
+    let stillPendingTotal = 0;
+    const touchedExams = new Set<string>();
+    const errors: Array<{ attemptId: string; error: string }> = [];
+    const db = examDb(env);
+    for (const attemptId of attemptIds) {
+      const attempt = await db.prepare("SELECT * FROM exam_attempts WHERE id = ?").bind(attemptId).first<any>();
+      if (!attempt) {
+        errors.push({ attemptId, error: "not_found" });
+        continue;
+      }
+      if (attempt.status !== "submitted" && attempt.status !== "expired") {
+        errors.push({ attemptId, error: "not_submitted" });
+        continue;
+      }
+      const exam = await getExam(ctx, attempt.exam_id);
+      if (!exam) {
+        errors.push({ attemptId, error: "exam_unavailable" });
+        continue;
+      }
+      const loaded = await loadExamPack(ctx, exam);
+      if (!loaded) {
+        errors.push({ attemptId, error: "pack_unavailable" });
+        continue;
+      }
+      const results = (await decodeBlob(attempt.question_results, attempt.question_results_compressed)) ?? [];
+      const { verdict, gradedIds } = await persistWrittenGrades(ctx, exam.id, attempt, results, byAttempt.get(attemptId)!, session.user.id);
+      if (gradedIds.length === 0) {
+        errors.push({ attemptId, error: "no_written_items_matched" });
+        continue;
+      }
+      applied += gradedIds.length;
+      stillPendingTotal += verdict.writtenPending;
+      touchedExams.add(exam.id);
+    }
+    // Immediate-release exams fire when their LAST written item settles —
+    // checked across the whole exam, not just the imported attempts.
+    for (const examId of touchedExams) {
+      const fresh = await getExam(ctx, examId);
+      if (!fresh || fresh.released_at != null || fresh.release_policy !== "immediate") continue;
+      const pending = await db.prepare("SELECT COUNT(*) AS n FROM exam_attempts WHERE exam_id = ? AND grading_status = 'pending'").bind(examId).first<any>();
+      if (Number(pending?.n ?? 0) === 0) await releaseExamInternal(ctx, fresh);
+    }
+    await ctx.auditLog(env, session.user.id, "exam_grading_import", null, { applied, attempts: attemptIds.length, invalid, errors: errors.length, stillPending: stillPendingTotal }, log);
+    return json({
+      ok: true,
+      applied,
+      invalid,
+      attemptsTouched: attemptIds.length - errors.length,
+      stillPending: stillPendingTotal,
+      ...(truncatedAttempts > 0 ? { truncatedAttempts } : {}),
+      ...(errors.length > 0 ? { errors: errors.slice(0, 50) } : {}),
+    }, 200, origin, log);
+  }
+
+  /* POST /v1/admin/exams/migrate-db — move pre-v3 exam rows from the core
+   *  database into the dedicated EXAMS_DB (idempotent, chunked, audited).
+   *  Run once after adding the binding; re-running is a no-op. */
+  if (request.method === "POST" && path === "/v1/admin/exams/migrate-db") {
+    if (!env.EXAMS_DB) {
+      return json({ error: "The EXAMS_DB binding is not configured — create the exams database and add its binding in wrangler.toml first", code: "no_exams_db" }, 400, origin, log);
+    }
+    await ensureExamSchema(env);
+    const tables: Array<{ table: string; cap: number }> = [
+      { table: "exams", cap: 1000 },
+      { table: "exam_attempts", cap: 10000 },
+      { table: "exam_question_stats", cap: 10000 },
+    ];
+    const core = env.DB;
+    const exams = env.EXAMS_DB;
+    const moved: Record<string, number> = {};
+    let more = false;
+    for (const { table, cap } of tables) {
+      // Core DB may not have the exam tables at all (fresh v3 deploy).
+      const hasTable = await core.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").bind(table).first<any>();
+      if (!hasTable) {
+        moved[table] = 0;
+        continue;
+      }
+      let copied = 0;
+      for (;;) {
+        const rows = await core.prepare(`SELECT * FROM ${table} LIMIT ${MIGRATE_CHUNK} OFFSET ${copied}`).all<any>();
+        const batch = rows.results ?? [];
+        if (batch.length === 0) break;
+        await exams.batch(
+          batch.map((row: any) => {
+            const cols = Object.keys(row);
+            return exams
+              .prepare(`INSERT OR REPLACE INTO ${table} (${cols.map((c) => `"${c}"`).join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`)
+              .bind(...cols.map((c) => row[c]));
+          }),
+        );
+        copied += batch.length;
+        if (copied >= cap) {
+          more = true;
+          break;
+        }
+        if (batch.length < MIGRATE_CHUNK) break;
+      }
+      moved[table] = copied;
+    }
+    // Only after EVERY table copied without error does the core copy go.
+    for (const { table } of tables) {
+      await core.prepare(`DELETE FROM ${table}`).run().catch(() => undefined);
+    }
+    await ctx.auditLog(env, session.user.id, "exam_db_migrate", null, { moved, more }, log);
+    return json({ ok: true, moved, deletedFromCore: true, ...(more ? { note: "Caps reached — run again to move the remainder" } : {}) }, 200, origin, log);
+  }
+
+  /* Per-exam routes. The CSV route must be matched before the generic
+   *  action matcher — "scores.csv" is not in its alternation. */
+  const scoresCsvMatch = path.match(/^\/v1\/admin\/exams\/([^/]+)\/scores\.csv$/);
+  if (request.method === "GET" && scoresCsvMatch) {
+    const exam = await getExam(ctx, scoresCsvMatch[1]);
+    if (!exam) return json({ error: "Exam not found" }, 404, origin, log);
+    return examScoresCsv(ctx, exam);
+  }
+
+  const idMatch = path.match(/^\/v1\/admin\/exams\/([^/]+)(?:\/(close|release|scores|convert))?$/);
+  const attemptMatch = path.match(/^\/v1\/admin\/exams\/([^/]+)\/attempts\/([^/]+)(?:\/(grade))?$/);
+  if (!idMatch && !attemptMatch) return json({ error: "Not found" }, 404, origin, log);
+  const examId = idMatch ? idMatch[1] : attemptMatch![1];
+  const action = idMatch ? idMatch[2] : undefined;
+  const exam = await getExam(ctx, examId);
+  if (!exam) return json({ error: "Exam not found" }, 404, origin, log);
+
+  /* PATCH /v1/admin/exams/:id — config edits (affect NEW attempts only). */
+  if (request.method === "PATCH" && !action) {
+    const body = await ctx.readJson(request).catch(() => null);
+    if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
+    const config = parseExamConfig({ ...examConfigFromRow(exam), ...body });
+    if (!config.ok) return json({ error: config.error }, 400, origin, log);
+    const title = (typeof body.title === "string" && body.title.trim()) ? body.title.trim().slice(0, 200) : exam.title;
+    let questionCount = Number(exam.question_count ?? 0);
+    if (body.refreshQuestionCount === true) {
+      const loaded = await loadExamPack(ctx, exam);
+      if (!loaded) return json({ error: "The exam pack draft has no valid items" }, 400, origin, log);
+      questionCount = loaded.pack.length;
+    }
+    await examDb(env).prepare(
+      `UPDATE exams SET title = ?, duration_minutes = ?, attempts_policy = ?, max_attempts = ?, available_from = ?, available_until = ?,
+       release_policy = ?, release_at = ?, notify_email = ?, show_answers = ?, passing_percent = ?, shuffle_questions = ?, question_count = ?, updated_at = ? WHERE id = ?`
+    ).bind(
+      title, config.values.durationMinutes, config.values.attemptsPolicy, config.values.maxAttempts,
+      config.values.availableFrom, config.values.availableUntil, config.values.releasePolicy,
+      config.values.releaseAt, config.values.notifyEmail, config.values.showAnswers,
+      config.values.passingPercent, config.values.shuffleQuestions,
+      questionCount, ctx.now(), examId,
+    ).run();
+    await ctx.auditLog(env, session.user.id, "exam_update", examId, { title, releaseAt: config.values.releaseAt, notifyEmail: config.values.notifyEmail }, log);
+    const updated = await getExam(ctx, examId);
+    return json({ exam: adminExamPublic(updated, null) }, 200, origin, log);
+  }
+
+  /* POST /v1/admin/exams/:id/close — stop accepting new attempts. */
+  if (request.method === "POST" && action === "close") {
+    await examDb(env).prepare("UPDATE exams SET status = 'closed', closed_at = ?, updated_at = ? WHERE id = ?").bind(ctx.now(), ctx.now(), examId).run();
+    await ctx.auditLog(env, session.user.id, "exam_close", examId, { title: exam.title }, log);
+    return json({ ok: true }, 200, origin, log);
+  }
+
+  /* POST /v1/admin/exams/:id/release — publish grades to students (+ email). */
+  if (request.method === "POST" && action === "release") {
+    const released = await releaseExamInternal(ctx, exam);
+    await ctx.auditLog(env, session.user.id, "exam_release", examId, { title: exam.title, changed: released, notifyEmail: Number(exam.notify_email ?? 1) === 1 }, log);
+    return json({ ok: true, changed: released }, 200, origin, log);
+  }
+
+  /* GET /v1/admin/exams/:id/scores — the scores panel payload. Per-question
+   *  analytics come from the precomputed stats table (no blob inflation). */
+  if (request.method === "GET" && action === "scores") {
+    const db = examDb(env);
+    const attemptRows = await db.prepare(
+      "SELECT * FROM exam_attempts WHERE exam_id = ? ORDER BY attempt_number ASC LIMIT 2000"
+    ).bind(examId).all<any>();
+    const attempts = attemptRows.results ?? [];
+    const users = await usersById(ctx.env, attempts.map((a: any) => a.user_id));
+    const statsRows = await db.prepare(
+      "SELECT * FROM exam_question_stats WHERE exam_id = ? LIMIT 2000"
+    ).bind(examId).all<any>();
+    const statsById = new Map((statsRows.results ?? []).map((r: any) => [r.question_id, r]));
+    // Question metadata (stem preview + type + correct answer) from the draft.
+    let questions: any[] = [];
+    const loaded = await loadExamPack(ctx, exam);
+    if (loaded) {
+      const orderById = new Map<string, number>();
+      try {
+        const order = attempts[0]?.question_order ? JSON.parse(attempts[0].question_order) : [];
+        order.forEach((qid: string, i: number) => orderById.set(qid, i));
+      } catch {}
+      questions = loaded.pack.map((item, i) => {
+        const s = statsById.get(item.id);
+        const attemptsN = Number(s?.attempts ?? 0);
+        const scoreSum = Number(s?.score_sum ?? 0);
+        return {
+          id: item.id,
+          type: item.type,
+          index: orderById.has(item.id) ? orderById.get(item.id)! : i,
+          stem: item.question.slice(0, 220),
+          answer: item.type === "written" ? null : Number(item.correct),
+          optionsCount: item.options?.length ?? 0,
+          ...(item.type === "written" ? { modelAnswer: item.modelAnswer ?? "", rubric: item.rubric ?? [] } : {}),
+          attempts: attemptsN,
+          correct: Number(s?.correct ?? 0),
+          wrong: Number(s?.wrong ?? 0),
+          skipped: Number(s?.skipped ?? 0),
+          avgScorePercent: attemptsN > 0 ? Math.round((scoreSum / attemptsN) * 10) / 10 : null,
+        };
+      });
+      questions.sort((a, b) => a.index - b.index);
+    }
+    const scored = attempts.filter((a) => a.score_percent != null);
+    const avgScore = scored.length > 0 ? scored.reduce((sum, a) => sum + Number(a.score_percent), 0) / scored.length : null;
+    const bestByUser = new Map<string, number>();
+    for (const a of scored) {
+      const prev = bestByUser.get(a.user_id);
+      if (prev == null || Number(a.score_percent) > prev) bestByUser.set(a.user_id, Number(a.score_percent));
+    }
+    const passMark = exam.passing_percent == null ? null : Number(exam.passing_percent);
+    const passedUsers = passMark == null ? null : [...bestByUser.values()].filter((s) => s >= passMark).length;
+    const fullyGraded = attempts.filter((a) => (a.grading_status ?? "auto") !== "pending");
+    return json({
+      exam: adminExamPublic(exam, {
+        attempts: attempts.filter((a) => a.status !== "abandoned").length,
+        users: new Set(attempts.filter((a) => a.status !== "abandoned").map((a) => a.user_id)).size,
+        submitted: attempts.filter((a) => a.status === "submitted" || a.status === "expired").length,
+        in_progress: attempts.filter((a) => a.status === "in_progress").length,
+        pending_grading: attempts.filter((a) => a.grading_status === "pending").length,
+        avg_score: fullyGraded.length > 0
+          ? fullyGraded.reduce((sum, a) => sum + Number(a.score_percent ?? 0), 0) / fullyGraded.length
+          : avgScore,
+      }),
+      attempts: attempts.map((a) => ({
+        ...attemptPublic(a),
+        userId: a.user_id,
+        username: users.get(a.user_id)?.username ?? a.user_id,
+        displayName: users.get(a.user_id)?.display_name ?? "",
+      })),
+      questions,
+      summary: {
+        attemptedUsers: new Set(attempts.filter((a) => a.status !== "abandoned").map((a) => a.user_id)).size,
+        totalAttempts: attempts.filter((a) => a.status !== "abandoned").length,
+        submittedAttempts: attempts.filter((a) => a.status === "submitted" || a.status === "expired").length,
+        inProgressAttempts: attempts.filter((a) => a.status === "in_progress").length,
+        pendingGradingAttempts: attempts.filter((a) => a.grading_status === "pending").length,
+        avgScorePercent: avgScore == null ? null : Math.round(avgScore * 10) / 10,
+        passMark,
+        passedUsers,
+      },
+    }, 200, origin, log);
+  }
+
+  /* GET /v1/admin/exams/:id/attempts/:attemptId — one attempt in full,
+   *  including the student's written answers and the answer key. */
+  if (request.method === "GET" && attemptMatch && !attemptMatch[3]) {
+    const attempt = await examDb(env).prepare("SELECT * FROM exam_attempts WHERE id = ? AND exam_id = ?")
+      .bind(attemptMatch[2], examId).first<any>();
+    if (!attempt) return json({ error: "Attempt not found" }, 404, origin, log);
+    const user = (await usersById(ctx.env, [attempt.user_id])).get(attempt.user_id);
+    const answers = (await decodeBlob(attempt.answers, attempt.answers_compressed)) ?? {};
+    const results = (await decodeBlob(attempt.question_results, attempt.question_results_compressed)) ?? [];
+    const loaded = await loadExamPack(ctx, exam);
+    const items = (loaded?.pack ?? []).map((item) => {
+      const v = (results as any[]).find((r) => r?.id === item.id);
+      return {
+        id: item.id,
+        type: item.type,
+        question: item.question,
+        ...(item.images != null ? { images: item.images } : {}),
+        ...(item.passage ? { passage: item.passage } : {}),
+        ...(item.emq ? { emq: item.emq } : {}),
+        ...(item.type !== "written" ? { options: item.options, answer: Number(item.correct), explanation: item.explanation ?? "" } : { modelAnswer: item.modelAnswer ?? "", rubric: item.rubric ?? [], wordLimit: item.wordLimit ?? null }),
+        chosen: v?.chosen ?? (answers[item.id] ?? null),
+        correct: v?.correct ?? null,
+        score: v?.score ?? null,
+        pending: v?.pending ?? false,
+        feedback: v?.feedback ?? null,
+      };
+    });
+    return json({
+      attempt: { ...attemptPublic(attempt), userId: attempt.user_id, username: user?.username ?? attempt.user_id, displayName: user?.display_name ?? "" },
+      answers,
+      questionResults: results,
+      items,
+    }, 200, origin, log);
+  }
+
+  /* POST /v1/admin/exams/:id/attempts/:attemptId/grade — grade the written
+   *  parts of a submitted attempt. Body: {written: {questionId: {score:
+   *  0–100, feedback?}}}. Scores can be revised any time before release. */
+  if (request.method === "POST" && attemptMatch && attemptMatch[3] === "grade") {
+    const attempt = await examDb(env).prepare(
+      "SELECT * FROM exam_attempts WHERE id = ? AND exam_id = ?"
+    ).bind(attemptMatch[2], examId).first<any>();
+    if (!attempt) return json({ error: "Attempt not found" }, 404, origin, log);
+    if (attempt.status !== "submitted" && attempt.status !== "expired") {
+      return json({ error: "Only submitted attempts can be graded", code: "not_submitted" }, 409, origin, log);
+    }
+    const body = await ctx.readJson(request).catch(() => null);
+    const rawGrades = body && typeof body === "object" && typeof (body as any).written === "object" ? (body as any).written : null;
+    if (!rawGrades) return json({ error: "Malformed request body — expected {written: {questionId: {score, feedback?}}}" }, 400, origin, log);
+    const grades: Record<string, { score: number; feedback?: string }> = {};
+    for (const [qid, g] of Object.entries(rawGrades)) {
+      if (!g || typeof g !== "object") continue;
+      const { score, feedback } = g as { score?: unknown; feedback?: unknown };
+      if (typeof score !== "number" || !Number.isFinite(score)) continue;
+      if (typeof qid !== "string" || qid.length === 0 || qid.length > 200) continue;
+      grades[qid] = { score, ...(typeof feedback === "string" && feedback.length > 0 ? { feedback } : {}) };
+    }
+    if (Object.keys(grades).length === 0) return json({ error: "No valid grades in the request" }, 400, origin, log);
+    const loaded = await loadExamPack(ctx, exam);
+    if (!loaded) return json({ error: "The exam pack is unavailable" }, 503, origin, log);
+    const results = (await decodeBlob(attempt.question_results, attempt.question_results_compressed)) ?? [];
+    const { verdict, gradedIds } = await persistWrittenGrades(ctx, examId, attempt, results, grades, session.user.id);
+    if (gradedIds.length === 0) return json({ error: "None of those question ids are written items" }, 400, origin, log);
+    await ctx.auditLog(env, session.user.id, "exam_attempt_grade", examId, { attemptId: attempt.id, graded: gradedIds.length, scorePercent: verdict.scorePercent, stillPending: verdict.writtenPending }, log);
+    // Immediate policy: the release fires when the LAST written item settles.
+    const fresh = await getExam(ctx, examId);
+    if (fresh && fresh.released_at == null && fresh.release_policy === "immediate" && verdict.writtenPending === 0) {
+      await releaseExamInternal(ctx, fresh);
+    }
+    return json({ ok: true, attempt: attemptPublic({ ...attempt, score_percent: verdict.scorePercent, correct_count: Math.round(verdict.points * 100) / 100, grading_status: verdict.writtenPending > 0 ? "pending" : "graded", graded_at: ctx.now(), graded_by: session.user.id }), scorePercent: verdict.scorePercent, points: verdict.points, total: verdict.total, stillPending: verdict.writtenPending }, 200, origin, log);
+  }
+
+  /* POST /v1/admin/exams/:id/convert — turn the exam pack into a normal
+   * quiz/bank draft, ready for the standard publish flow. The exam stops
+   * being startable immediately; released results stay readable. */
+  if (request.method === "POST" && action === "convert") {
+    if (exam.status === "converted") return json({ error: "This exam was already converted" }, 409, origin, log);
+    const body = await ctx.readJson(request).catch(() => ({}));
+    const targetType = body?.targetType === "bank" ? "bank" : "quiz";
+    const obj = await getContentObject(ctx, exam.content_id);
+    if (!obj) return json({ error: "The exam pack no longer exists" }, 404, origin, log);
+    const draftKey = `${obj.r2_key_base}/draft.json`;
+    const draft = await ctx.r2Get(env, draftKey);
+    let parsed: any = null;
+    try {
+      parsed = draft ? JSON.parse(draft) : null;
+    } catch {}
+    if (!parsed || typeof parsed !== "object") return json({ error: "The exam pack draft is empty or invalid" }, 400, origin, log);
+    const inProgress = await examDb(env).prepare(
+      "SELECT COUNT(*) AS n FROM exam_attempts WHERE exam_id = ? AND status = 'in_progress'"
+    ).bind(examId).first<any>();
+    if (Number(inProgress?.n ?? 0) > 0) {
+      return json({ error: "Students still have this exam in progress — close it and wait for attempts to finish (or let the deadline pass) first", code: "attempts_in_progress" }, 409, origin, log);
+    }
+    // Rewrite the body as the target type and persist it back to the draft
+    // slot; the pack keeps its questions, prompts, EMQ sets, passages,
+    // images, chapters and meta as-is.
+    const converted = { ...parsed, type: targetType };
+    delete (converted as any).examConfig;
+    await ctx.r2Put(env, draftKey, JSON.stringify(converted, null, 2));
+    invalidateExamPackCache(draftKey);
+    await env.DB.prepare("UPDATE content_objects SET content_type = ?, updated_at = ? WHERE id = ?").bind(targetType, ctx.now(), obj.id).run();
+    await examDb(env).prepare("UPDATE exams SET status = 'converted', converted_at = ?, updated_at = ? WHERE id = ?").bind(ctx.now(), ctx.now(), examId).run();
+    await pokeExamUsers(ctx, examId);
+    await ctx.auditLog(env, session.user.id, "exam_convert", examId, { title: exam.title, contentType: targetType, contentId: obj.id }, log);
+    return json({ ok: true, contentId: obj.id, contentType: targetType, nextStep: "publish" }, 200, origin, log);
+  }
+
+  /* DELETE /v1/admin/exams/:id — remove the exam (and its attempts). */
+  if (request.method === "DELETE" && !action) {
+    const db = examDb(env);
+    await db.prepare("DELETE FROM exam_attempts WHERE exam_id = ?").bind(examId).run();
+    await db.prepare("DELETE FROM exam_question_stats WHERE exam_id = ?").bind(examId).run();
+    await db.prepare("DELETE FROM exams WHERE id = ?").bind(examId).run();
+    await ctx.auditLog(env, session.user.id, "exam_delete", examId, { title: exam.title }, log);
+    return json({ ok: true }, 200, origin, log);
+  }
+
+  return json({ error: "Not found" }, 404, origin, log);
+}
+
+function examConfigFromRow(row: any) {
+  return {
+    title: row.title,
+    durationMinutes: Number(row.duration_minutes),
+    attemptsPolicy: row.attempts_policy,
+    maxAttempts: row.max_attempts == null ? null : Number(row.max_attempts),
+    availableFrom: row.available_from == null ? null : Number(row.available_from),
+    availableUntil: row.available_until == null ? null : Number(row.available_until),
+    releasePolicy: row.release_policy,
+    releaseAt: row.release_at == null ? null : Number(row.release_at),
+    notifyEmail: Number(row.notify_email ?? 1) === 1,
+    showAnswers: row.show_answers,
+    passingPercent: row.passing_percent == null ? null : Number(row.passing_percent),
+    shuffleQuestions: !!Number(row.shuffle_questions),
+  };
+}
+
+/* ── Asset route (public path, ticket-authed) ──────────────────────────── */
+
+const MIME_BY_EXT: Record<string, string> = {
+  svg: "image/svg+xml", png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg",
+  gif: "image/gif", webp: "image/webp", avif: "image/avif", mp3: "audio/mpeg", mp4: "video/mp4",
+};
+
+/** GET /v1/exams/:examId/assets/<name>?t=<ticket> — serves a pack image (or
+ *  media file) from the DRAFT key space. Tickets are minted per student per
+ *  exam at start/resume/result time, so only attempt-holders can read the
+ *  (answer-free) assets. Returns null when the path is not an asset path. */
+export async function handleExamAssetRequest(
+  env: ExamEnv,
+  request: Request,
+  url: URL,
+  origin: string,
+  rateLimit: (ip: string, bucket: string) => boolean,
+  clientIpOf: (request: Request) => string,
+): Promise<Response | null> {
+  const match = url.pathname.match(/^\/v1\/exams\/([^/]+)\/assets\/(.+)$/);
+  if (!match || request.method !== "GET") return null;
+  if (!rateLimit(clientIpOf(request), "content")) {
+    return new Response(JSON.stringify({ error: "Too many requests" }), {
+      status: 429,
+      headers: { "content-type": "application/json", "retry-after": "60", "access-control-allow-origin": origin || "*" },
+    });
+  }
+  const badRequest = (msg: string, status: number) =>
+    new Response(JSON.stringify({ error: msg }), { status, headers: { "content-type": "application/json", "access-control-allow-origin": origin || "*" } });
+  const name = decodeURIComponent(match[2]);
+  if (!name || name.includes("..") || name.includes("\\") || name.startsWith("/") || /[\u0000-\u001f]/.test(name)) {
+    return badRequest("Not found", 404);
+  }
+  if (!env.DB || !env.JWT_SECRET) return badRequest("Worker is not configured", 503);
+  if (!env.CONTENT) return badRequest("Content storage not configured", 503);
+  await ensureExamSchema(env);
+  const ticket = url.searchParams.get("t") ?? "";
+  const verified = await verifyExamAssetTicket(env, ticket, match[1]);
+  if (!verified) return badRequest("Invalid or expired asset ticket", 401);
+  // Two single-table reads (exams DB, then core content_objects) instead of
+  // one cross-database JOIN, which D1 cannot do.
+  const exam = await examDb(env).prepare("SELECT id, content_id FROM exams WHERE id = ?").bind(match[1]).first<any>();
+  if (!exam?.content_id) return badRequest("Not found", 404);
+  const contentObj = await env.DB.prepare("SELECT r2_key_base FROM content_objects WHERE id = ?").bind(exam.content_id).first<any>();
+  if (!contentObj?.r2_key_base) return badRequest("Not found", 404);
+  const r2Key = `${contentObj.r2_key_base}/${name.startsWith("images/") || name.startsWith("media/") ? name : `images/${name}`}`;
+  const obj = await env.CONTENT.get(r2Key);
+  if (!obj) return badRequest("Not found", 404);
+  const ext = r2Key.split(".").pop()?.toLowerCase() ?? "";
+  const headers = new Headers({
+    "content-type": obj.httpMetadata?.contentType ?? MIME_BY_EXT[ext] ?? "application/octet-stream",
+    "cache-control": "private, max-age=600",
+    "cross-origin-resource-policy": "cross-origin",
+    "access-control-allow-origin": origin || "*",
+  });
+  obj.writeHttpMetadata(headers);
+  return new Response(obj.body, { status: 200, headers });
+}

@@ -62,7 +62,7 @@ export interface McpCtx {
 /** Tool-logic failure surfaced to the agent as an isError tool result. */
 export class ToolError extends Error {}
 
-const CONTENT_TYPES = ["quiz", "bank", "written", "mixed", "flashcard", "osce", "library", "video"] as const;
+const CONTENT_TYPES = ["quiz", "bank", "written", "mixed", "flashcard", "osce", "library", "video", "exam"] as const;
 
 // Draft/pack bodies are capped at 2 MB inline (create_content_draft,
 // update_draft_body, create_content_pack). update_published_content and
@@ -882,6 +882,7 @@ function summarizeContent(contentType: string, parsed: any): Record<string, numb
   const emqStems = emqSets.reduce((n: number, s: any) => n + len(s?.stems), 0);
   switch (contentType) {
     case "quiz": return { questions: len(parsed.questions), emqSets: emqSets.length, emqStems };
+    case "exam": return { questions: len(parsed.questions) };
     case "bank": {
       const passages = Array.isArray(parsed.passages) ? parsed.passages : [];
       return { passages: passages.length, questions: passages.reduce((n: number, p: any) => n + len(p?.questions), 0), emqSets: emqSets.length, emqStems };

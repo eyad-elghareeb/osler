@@ -76,6 +76,31 @@ function rateLimited(to: string): boolean {
   return false;
 }
 
+/** Batch variant of the rate limiter: a release fan-out is a LEGITIMATE
+ *  burst (an admin released grades), so the per-minute global cap must not
+ *  throttle message 31 of a 50-student batch — but the per-recipient guard
+ *  stays, which is what actually bounds a leaked token's blast radius per
+ *  address. Global counts still accumulate, so single sends after a batch
+ *  respect the remaining per-minute budget. */
+function rateLimitedBatch(to: string): boolean {
+  const nowMs = Date.now();
+  if (nowMs - rateState.windowStart >= 60_000) {
+    rateState.windowStart = nowMs;
+    rateState.globalCount = 0;
+  }
+  const list = (rateState.perTo.get(to) ?? []).filter((t) => nowMs - t < 600_000);
+  if (list.length >= PER_RECIPIENT_LIMIT_PER_10MIN) return true;
+  rateState.globalCount += 1;
+  list.push(nowMs);
+  rateState.perTo.set(to, list);
+  if (rateState.perTo.size > 1000) {
+    for (const [addr, ts] of rateState.perTo) {
+      if (ts.every((t) => nowMs - t >= 600_000)) rateState.perTo.delete(addr);
+    }
+  }
+  return false;
+}
+
 interface SmtpConn {
   reader: ReadableStreamDefaultReader<Uint8Array>;
   writer: WritableStreamDefaultWriter<Uint8Array>;
@@ -234,55 +259,10 @@ async function handleSend(request: Request, env: Env): Promise<Response> {
 
   let conn: SmtpConn | null = null;
   try {
-    conn = makeConn(
-      connect({ hostname: SMTP_HOST, port: SMTP_PORT }, { secureTransport: "starttls", allowHalfOpen: false }),
-    );
-    let readReply = makeReplyReader(conn);
-
-    await readReply(); // 220 greeting
-    await command(conn, readReply, "EHLO osler", [250], "EHLO");
-    await command(conn, readReply, "STARTTLS", [220], "STARTTLS");
-
-    // startTls() upgrades the connection: release our locks on the plaintext
-    // streams first (the upgraded socket may share the same stream objects,
-    // and a second getWriter()/getReader() on locked streams throws
-    // "WritableStream is currently locked"), then re-bind every
-    // reader/writer to the TLS socket afterwards.
-    conn.reader.releaseLock();
-    conn.writer.releaseLock();
-    conn = makeConn(conn.socket.startTls());
-    readReply = makeReplyReader(conn);
-
-    await command(conn, readReply, "EHLO osler", [250], "EHLO (TLS)");
-
-    const authBlob = btoa(`\x00${env.GMAIL_USER}\x00${env.GMAIL_APP_PASSWORD}`);
-    await command(conn, readReply, `AUTH PLAIN ${authBlob}`, [235], "AUTH");
-
-    await command(conn, readReply, `MAIL FROM:<${env.GMAIL_USER}> BODY=8BITMIME`, [250], "MAIL FROM");
-    await command(conn, readReply, `RCPT TO:<${to}>`, [250, 251], "RCPT TO");
-    await command(conn, readReply, "DATA", [354], "DATA");
-
-    // Dot-stuffing at the string level (RFC 5321 §4.5.2): a data line starting
-    // with "." becomes ".." so the terminating "\r\n.\r\n" can't appear early.
-    // Header and base64 lines never start with "." — this guard is purely
-    // defensive.
-    const stuffedMessage = message.replace(/\r\n\./g, "\r\n..");
-    const dataBytes = encoder.encode(stuffedMessage + "\r\n.\r\n");
-    await conn.writer.write(dataBytes);
-    const sentReply = await readReply();
-    if (!sentReply.startsWith("250")) {
-      throw new Error(`Message rejected (${sentReply.slice(0, 200)})`);
-    }
-
-    await writeCmd(conn, "QUIT").catch(() => {});
-    try {
-      await conn.reader.cancel();
-      conn.socket.close();
-    } catch {
-      /* socket already closing */
-    }
-    conn = null;
-
+    const session = await openSession(env);
+    conn = session.conn;
+    await sendOneMessage(session, env, to, message);
+    await closeSession(session);
     return Response.json({ sent: true });
   } catch (error) {
     try {
@@ -294,6 +274,162 @@ async function handleSend(request: Request, env: Env): Promise<Response> {
   }
 }
 
+/* ── Batch sending (exam-release fan-out over ONE SMTP session) ───────── */
+
+/** Upper bound per /batch call — matches the main worker's RELAY_BATCH_SIZE
+ *  and stays far below Gmail's tolerance for one SMTP session. */
+const MAX_BATCH = 50;
+
+interface Session {
+  conn: SmtpConn;
+  readReply: () => Promise<string>;
+}
+
+/** Open + authenticate one SMTP session (connect → EHLO → STARTTLS → EHLO →
+ *  AUTH). Shared by /send and every (re)connect inside /batch. */
+async function openSession(env: Env): Promise<Session> {
+  let conn = makeConn(
+    connect({ hostname: SMTP_HOST, port: SMTP_PORT }, { secureTransport: "starttls", allowHalfOpen: false }),
+  );
+  let readReply = makeReplyReader(conn);
+
+  await readReply(); // 220 greeting
+  await command(conn, readReply, "EHLO osler", [250], "EHLO");
+  await command(conn, readReply, "STARTTLS", [220], "STARTTLS");
+
+  // startTls() upgrades the connection: release our locks on the plaintext
+  // streams first (the upgraded socket may share the same stream objects,
+  // and a second getWriter()/getReader() on locked streams throws
+  // "WritableStream is currently locked"), then re-bind every
+  // reader/writer to the TLS socket afterwards.
+  conn.reader.releaseLock();
+  conn.writer.releaseLock();
+  conn = makeConn(conn.socket.startTls());
+  readReply = makeReplyReader(conn);
+
+  await command(conn, readReply, "EHLO osler", [250], "EHLO (TLS)");
+
+  const authBlob = btoa(`\x00${env.GMAIL_USER}\x00${env.GMAIL_APP_PASSWORD}`);
+  await command(conn, readReply, `AUTH PLAIN ${authBlob}`, [235], "AUTH");
+  return { conn, readReply };
+}
+
+/** Send exactly one message over an OPEN, authenticated session: one
+ *  MAIL FROM / RCPT TO / DATA transaction. After a completed DATA the
+ *  session returns to its initial state, ready for the next message. */
+async function sendOneMessage(session: Session, env: Env, to: string, message: string): Promise<void> {
+  const { conn, readReply } = session;
+  await command(conn, readReply, `MAIL FROM:<${env.GMAIL_USER}> BODY=8BITMIME`, [250], "MAIL FROM");
+  await command(conn, readReply, `RCPT TO:<${to}>`, [250, 251], "RCPT TO");
+  await command(conn, readReply, "DATA", [354], "DATA");
+  // Dot-stuffing at the string level (RFC 5321 §4.5.2): a data line starting
+  // with "." becomes ".." so the terminating "\r\n.\r\n" can't appear early.
+  // Header and base64 lines never start with "." — this guard is purely
+  // defensive.
+  const stuffedMessage = message.replace(/\r\n\./g, "\r\n..");
+  const dataBytes = encoder.encode(stuffedMessage + "\r\n.\r\n");
+  await conn.writer.write(dataBytes);
+  const sentReply = await readReply();
+  if (!sentReply.startsWith("250")) {
+    throw new Error(`Message rejected (${sentReply.slice(0, 200)})`);
+  }
+}
+
+async function closeSession(session: Session): Promise<void> {
+  try {
+    await writeCmd(session.conn, "QUIT").catch(() => {});
+    await session.conn.reader.cancel();
+    session.conn.socket.close();
+  } catch {
+    /* socket already closing */
+  }
+}
+
+/** POST /batch — up to MAX_BATCH messages over ONE SMTP session (one TCP
+ *  socket, one AUTH), so a 50-student exam release costs the caller ONE
+ *  subrequest and Gmail ONE connection instead of fifty. Per-message
+ *  outcomes come back in input order: {results: [{to, sent, error?}]}.
+ *  A message that fails mid-session gets RSET; if RSET itself fails the
+ *  session is replaced before the next message. Rate-limited or invalid
+ *  entries are reported, never fail the whole call. */
+async function handleBatch(request: Request, env: Env): Promise<Response> {
+  const auth = request.headers.get("authorization") ?? "";
+  const expected = `Bearer ${env.EMAIL_TOKEN}`;
+  if (!tokenMatches(auth, expected)) {
+    return Response.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  let payload: { messages?: unknown };
+  try {
+    payload = await request.json();
+  } catch {
+    return Response.json({ error: "Invalid JSON" }, { status: 400 });
+  }
+  const list = Array.isArray(payload.messages) ? payload.messages : null;
+  if (!list || list.length === 0) {
+    return Response.json({ error: "Missing or invalid field: messages" }, { status: 400 });
+  }
+  if (list.length > MAX_BATCH) {
+    return Response.json({ error: `Too many messages — max ${MAX_BATCH} per call, split the batch` }, { status: 413 });
+  }
+
+  interface Planned {
+    index: number;
+    to: string | null;
+    message: string | null;
+    error: string | null;
+  }
+  const planned: Planned[] = list.map((raw, index) => {
+    const m = (raw ?? {}) as { to?: unknown; subject?: unknown; text?: unknown; html?: unknown };
+    const to = cleanAddress(m.to);
+    const subject = typeof m.subject === "string" ? m.subject.slice(0, 500) : "";
+    const text = typeof m.text === "string" ? m.text.slice(0, MAX_BODY_BYTES) : "";
+    const html = typeof m.html === "string" ? m.html.slice(0, MAX_BODY_BYTES) : undefined;
+    if (!to || !subject || (!text && !html)) {
+      return { index, to: null, message: null, error: "invalid fields" };
+    }
+    if (rateLimitedBatch(to)) {
+      return { index, to: null, message: null, error: "rate limited" };
+    }
+    const message = buildMessage(env, to, subject, text || html!.replace(/<[^>]+>/g, " "), html);
+    if (encoder.encode(message).length > 25_000_000) {
+      return { index, to: null, message: null, error: "message too large" };
+    }
+    return { index, to, message, error: null };
+  });
+
+  const results: Array<{ to: string | null; sent: boolean; error?: string }> = list.map(() => ({ to: null, sent: false, error: "not attempted" }));
+  let session: Session | null = null;
+  for (const p of planned) {
+    if (!p.to || !p.message) {
+      results[p.index] = { to: p.to, sent: false, error: p.error ?? "invalid" };
+      continue;
+    }
+    try {
+      if (!session) session = await openSession(env);
+      await sendOneMessage(session, env, p.to, p.message);
+      results[p.index] = { to: p.to, sent: true };
+    } catch (error) {
+      results[p.index] = { to: p.to, sent: false, error: String(error).slice(0, 300) };
+      // Try to salvage the session; a failed RSET (connection wedged)
+      // discards it and the next message opens a fresh one.
+      try {
+        if (session) await command(session.conn, session.readReply, "RSET", [250], "RSET");
+      } catch {
+        try {
+          session?.conn.socket.close();
+        } catch {
+          /* already closed */
+        }
+        session = null;
+      }
+    }
+  }
+  if (session) await closeSession(session);
+  const sentCount = results.filter((r) => r.sent).length;
+  return Response.json({ sent: sentCount, total: results.length, results });
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -302,6 +438,9 @@ export default {
     }
     if (request.method === "POST" && url.pathname === "/send") {
       return handleSend(request, env);
+    }
+    if (request.method === "POST" && url.pathname === "/batch") {
+      return handleBatch(request, env);
     }
     return new Response("Not found", { status: 404 });
   },

@@ -171,6 +171,14 @@ export class UserSyncHub extends DurableObject<Record<string, unknown>> {
     await this.broadcast(origin, { t: "support", threadId });
   }
 
+  /** Notify a user's devices that an exam changed state — grades released, or
+   *  the exam was converted to a normal pack. The client treats it as a cue
+   *  to re-pull /v1/exams and refresh notifications; a missed frame is
+   *  backstopped by the notification poll. */
+  async notifyExam(origin: string, examId: string): Promise<void> {
+    await this.broadcast(origin, { t: "exam", examId });
+  }
+
   private async broadcast(origin: string, frame: unknown): Promise<void> {
     const encoded = JSON.stringify(frame);
     for (const ws of this.ctx.getWebSockets()) {

@@ -173,6 +173,43 @@ export function testEmail(appOrigin: string): RenderedEmail {
   return { html, text };
 }
 
+/** Exam results released — sent to every participant (with a verified
+ *  address) when an admin releases grades, or when the scheduled release
+ *  instant passes. Score details are kept out of the email body on purpose
+ *  (inboxes get forwarded); the button deep-links to the student's own
+ *  results page behind their session. */
+export function examResultsReleasedEmail(appOrigin: string, examTitle: string): RenderedEmail {
+  const resultsUrl = `${appOrigin.replace(/\/$/, "")}/exams/`;
+  const heading = examTitle ? `Results are out: ${escapeHtml(examTitle)}` : "Your exam results are out";
+  const html = renderShell({
+    preheader: "Your exam results have been released — open Osler to see your score and review.",
+    heading,
+    bodyHtml: `<p style="margin:0 0 24px;font-size:15px;line-height:1.6;color:${MUTED};">Your attempt on <strong style="color:${TEXT};">${escapeHtml(examTitle)}</strong> has been graded and released. Open Osler to see your score and, when your teacher allowed it, the per-question review with explanations.</p>`,
+    buttonLabel: "View my results",
+    buttonUrl: resultsUrl,
+    noteHtml: `<p style="margin:0;font-size:13px;line-height:1.6;color:${FAINT};">You can also find all of your released exam results under <strong style="color:${TEXT};">Exams → My results</strong> in the app.</p>`,
+  });
+  const text = [
+    examTitle ? `Results are out: ${examTitle}` : "Your exam results are out",
+    "",
+    "Your attempt has been graded and released. Open the link below to see your score:",
+    "",
+    resultsUrl,
+    "",
+    "- Osler",
+  ].join("\n");
+  return { html, text };
+}
+
+/** Minimal HTML escaping for user-authored exam titles. */
+function escapeHtml(value: string): string {
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
 export async function sendEmail(
   env: EmailEnv,
   db: D1Database | null,
@@ -185,6 +222,110 @@ export async function sendEmail(
   } catch (error) {
     await logDelivery(db, env, opts, "failed", String(error).slice(0, 300));
     throw error;
+  }
+}
+
+/* ── Batch sending (exam release fan-out and other multi-recipient mail) ── */
+
+export interface EmailMessage {
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+}
+
+/** Max messages per relay /batch call (one SMTP session) and per Resend
+ *  batch API call. Kept in sync with the relay worker's MAX_BATCH. */
+const RELAY_BATCH_SIZE = 50;
+const RESEND_BATCH_SIZE = 100;
+
+/** Per-message relay outcome, in the exact order of the submitted chunk. */
+interface RelayBatchOutcome {
+  results?: Array<{ to?: unknown; sent?: unknown; error?: unknown }>;
+}
+
+/**
+ * Send many same-template transactional emails as efficiently as the
+ * provider allows — built for exam-release fan-out. Workers Free caps a
+ * request at ~50 subrequests, and the previous one-fetch-per-recipient loop
+ * would silently die past ~50 students; batching collapses the fan-out to
+ * one subrequest per 50 relay messages (each relay call sends its whole
+ * chunk over ONE SMTP session) or per 100 Resend messages (one batch API
+ * call). Every message is logged to email_log individually, one D1 batch
+ * per chunk. Never throws — per-chunk failures are logged and skipped.
+ */
+export async function sendEmailBatch(env: EmailEnv, db: D1Database | null, messages: EmailMessage[]): Promise<void> {
+  if (messages.length === 0 || !emailProviderReady(env)) return;
+
+  if (env.EMAIL || (env.EMAIL_WORKER_URL && env.EMAIL_WORKER_TOKEN)) {
+    const headers = { "content-type": "application/json", authorization: `Bearer ${env.EMAIL_WORKER_TOKEN ?? ""}` };
+    const base = env.EMAIL_WORKER_URL ? env.EMAIL_WORKER_URL.replace(/\/$/, "") : null;
+    for (let i = 0; i < messages.length; i += RELAY_BATCH_SIZE) {
+      const chunk = messages.slice(i, i + RELAY_BATCH_SIZE);
+      try {
+        const res = env.EMAIL
+          ? await env.EMAIL.fetch("https://osler-email/batch", { method: "POST", headers, body: JSON.stringify({ messages: chunk }) })
+          : await fetch(`${base}/batch`, { method: "POST", headers, body: JSON.stringify({ messages: chunk }) });
+        let outcomes: RelayBatchOutcome | null = null;
+        if (res.ok) outcomes = (await res.json().catch(() => null)) as RelayBatchOutcome | null;
+        const results = outcomes?.results;
+        await logDeliveryBatch(
+          db,
+          env,
+          chunk,
+          (idx, to) =>
+            results && results[idx]
+              ? { status: results[idx].sent === true ? "sent" : "failed", error: typeof results[idx].error === "string" ? results[idx].error!.slice(0, 300) : null }
+              : res.ok
+                ? { status: "sent" as const, error: null }
+                : { status: "failed" as const, error: `HTTP ${res.status}` },
+        );
+      } catch (error) {
+        await logDeliveryBatch(db, env, chunk, () => ({ status: "failed" as const, error: String(error).slice(0, 300) }));
+      }
+    }
+    return;
+  }
+
+  // Resend batch API: up to 100 messages per call.
+  for (let i = 0; i < messages.length; i += RESEND_BATCH_SIZE) {
+    const chunk = messages.slice(i, i + RESEND_BATCH_SIZE);
+    try {
+      const res = await fetch("https://api.resend.com/emails/batch", {
+        method: "POST",
+        headers: { authorization: `Bearer ${env.RESEND_API_KEY}`, "content-type": "application/json" },
+        body: JSON.stringify(chunk.map((m) => ({ from: env.EMAIL_FROM, to: [m.to], subject: m.subject, text: m.text, html: m.html }))),
+      });
+      await logDeliveryBatch(db, env, chunk, () => (res.ok ? { status: "sent" as const, error: null } : { status: "failed" as const, error: `HTTP ${res.status}` }));
+    } catch (error) {
+      await logDeliveryBatch(db, env, chunk, () => ({ status: "failed" as const, error: String(error).slice(0, 300) }));
+    }
+  }
+}
+
+/** email_log rows for a batch chunk, written as ONE D1 batch. `outcomeOf`
+ *  receives each message's index + address so callers can map provider
+ *  per-item results (or apply a chunk-wide outcome). */
+async function logDeliveryBatch(
+  db: D1Database | null,
+  env: EmailEnv,
+  messages: EmailMessage[],
+  outcomeOf: (index: number, to: string) => { status: "sent" | "failed"; error: string | null },
+): Promise<void> {
+  if (!db || messages.length === 0) return;
+  const provider = emailProviderName(env);
+  const t = Date.now();
+  try {
+    await db.batch(
+      messages.map((m, idx) => {
+        const { status, error } = outcomeOf(idx, m.to);
+        return db
+          .prepare("INSERT INTO email_log (id, to_address, subject, provider, status, error, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+          .bind(crypto.randomUUID(), m.to, m.subject, provider, status, error, t);
+      }),
+    );
+  } catch {
+    /* logging must never break the send path */
   }
 }
 
