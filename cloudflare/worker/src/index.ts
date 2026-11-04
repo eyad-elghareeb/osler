@@ -1216,7 +1216,7 @@ async function loginFailureRecord(env: Env, identifier: string, ip: string): Pro
       failures = CASE WHEN locked_until IS NOT NULL AND locked_until > ? THEN failures ELSE failures + 1 END,
       locked_until = CASE
         WHEN locked_until IS NOT NULL AND locked_until > ? THEN locked_until
-        WHEN failures + 1 >= ? THEN ? + ?
+        WHEN failures + 1 >= ? THEN ?
         ELSE NULL END,
       updated_at = ?
   `).bind(key, ip, t, t, t, MAX_LOGIN_FAILURES, t + LOGIN_LOCKOUT_MS, t).run();
@@ -8806,11 +8806,14 @@ export default {
         if (!obj) {
           const nf = json({ error: "Not found" }, 404, origin, log);
           try {
-            const neg = new Response(nf.body, {
+            // nf.clone() first: new Response(body) MOVES the stream, and
+            // re-wrapping an already-read body in stampServerTiming throws
+            // "ReadableStream is disturbed" (500 instead of the 404).
+            const neg = new Response(nf.clone().body, {
               status: 404,
               headers: { ...Object.fromEntries(nf.headers.entries()), "cache-control": `public, max-age=${CONTENT_NOT_FOUND_EDGE_TTL_S}` } as any,
             });
-            ctx.waitUntil(caches.default.put(contentCacheKey, neg.clone()).catch(() => {}));
+            ctx.waitUntil(caches.default.put(contentCacheKey, neg).catch(() => {}));
           } catch {}
           return stampServerTiming(nf, log.startedAt, "MISS", origin);
         }
@@ -8959,11 +8962,13 @@ export default {
         if (!obj) {
           const nf = json({ error: "Not found" }, 404, origin, log);
           try {
-            const neg = new Response(nf.body, {
+            // Same disturbed-stream trap as the content route below: clone
+            // before moving the body, or the re-wrap 500s the 404.
+            const neg = new Response(nf.clone().body, {
               status: 404,
               headers: { ...Object.fromEntries(nf.headers.entries()), "cache-control": `public, max-age=${CONTENT_NOT_FOUND_EDGE_TTL_S}` } as any,
             });
-            ctx.waitUntil(caches.default.put(manifestCacheKey, neg.clone()).catch(() => {}));
+            ctx.waitUntil(caches.default.put(manifestCacheKey, neg).catch(() => {}));
           } catch {}
           return stampServerTiming(nf, log.startedAt, "MISS", origin);
         }
