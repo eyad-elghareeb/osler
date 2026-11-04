@@ -269,7 +269,7 @@ export function QuizView({
   const submitted = readonly || (!isExamMode && session.revealed[session.current]) || false;
   const selected = session.answers[session.current];
   const isMCQ = q ? q.correct >= 0 : false;
-  const qIsWritten = q ? (q.correct == null || q.correct < 0) && (!!q.rubric?.length || !!q.modelAnswer) : false;
+  const qIsWritten = q ? (q.correct == null || q.correct < 0) && (!!q.rubric?.length || !!q.modelAnswer || !!q.examWritten) : false;
   const isPausedOrLocked = session.examPaused;
   const { t, rtl } = useI18n();
   const hasMCQ = session.questions.some((q) => q.correct >= 0);
@@ -542,10 +542,13 @@ export function QuizView({
   const goPrev = React.useCallback(() => { onPrev(); }, [onPrev]);
   // Pause/resume is the hinge of the whole session clock — always give it a
   // tap haptic (button and Space shortcut share this one entry point).
+  // Exam attempts never pause: the server clock keeps running, so the
+  // control is hidden and the shortcut is a no-op.
   const togglePause = React.useCallback(() => {
+    if (session.examAttempt) return;
     haptic("light");
     onTogglePause();
-  }, [onTogglePause]);
+  }, [onTogglePause, session.examAttempt]);
   // Same shared-entry-point treatment for the three highest-frequency
   // session actions: tap and keyboard shortcut must feel identical.
   const selectWithHaptic = React.useCallback((idx: number) => {
@@ -712,10 +715,13 @@ export function QuizView({
     if (!question) return null;
     const qSubmitted = readonly || (!isExamMode && session.revealed[qIdx]) || false;
     const qSelected = session.answers[qIdx];
-    const qIsMCQ = question.correct >= 0;
+    // Exam payloads are sanitized: `correct` is always -1 (the key never
+    // reaches the client), so MCQ-ness falls back to "has choices" — written
+    // exam items carry an empty choices array.
+    const qIsMCQ = question.correct >= 0 || (!!session.examAttempt && question.choices.length > 0);
     // Per-question written detection: non-MCQ with rubric or modelAnswer
     // (handles mixed sessions where both quiz and written coexist).
-    const qIsWritten = !qIsMCQ && (!!question.rubric?.length || !!question.modelAnswer);
+    const qIsWritten = !qIsMCQ && (!!question.rubric?.length || !!question.modelAnswer || !!question.examWritten);
     const qStrikethroughs = session.strikethroughs[qIdx] ?? [];
     const qHighlights = session.highlights?.[qIdx] ?? [];
     // Every option (and the stem) renders through `MarkdownContent`, which owns
@@ -1393,13 +1399,13 @@ export function QuizView({
             onToggleAiAssistant();
           }
           break;
-        case "qbank.highlight": e.preventDefault(); setTool((t) => (t && t !== ERASER_TOOL ? null : color)); break;
-        case "qbank.eraser": e.preventDefault(); setTool((t) => (t === ERASER_TOOL ? null : ERASER_TOOL)); break;
-        case "qbank.notes": e.preventDefault(); onToggleNotes(); break;
-        case "qbank.notesNew": e.preventDefault(); onNewNote(); break;
-        case "qbank.quizSettings": e.preventDefault(); onToggleQuizSettings(); break;
-        case "qbank.calculator": e.preventDefault(); onToggleCalculator(); break;
-        case "qbank.labValues": e.preventDefault(); onToggleLabValues(); break;
+        case "qbank.highlight": if (!isExamMode) { e.preventDefault(); setTool((t) => (t && t !== ERASER_TOOL ? null : color)); } break;
+        case "qbank.eraser": if (!isExamMode) { e.preventDefault(); setTool((t) => (t === ERASER_TOOL ? null : ERASER_TOOL)); } break;
+        case "qbank.notes": if (!isExamMode) { e.preventDefault(); onToggleNotes(); } break;
+        case "qbank.notesNew": if (!isExamMode) { e.preventDefault(); onNewNote(); } break;
+        case "qbank.quizSettings": if (!isExamMode) { e.preventDefault(); onToggleQuizSettings(); } break;
+        case "qbank.calculator": if (!isExamMode) { e.preventDefault(); onToggleCalculator(); } break;
+        case "qbank.labValues": if (!isExamMode) { e.preventDefault(); onToggleLabValues(); } break;
         case "qbank.retry":
           // Gated like the button: a hidden retry must not stay triggerable
           // from the keyboard, or the setting is theater.
@@ -1560,40 +1566,47 @@ export function QuizView({
           </div>
         </div>
 
-        {/* Quiz settings button — opens full settings panel */}
-        <button
-          data-walkthrough="qbank-settings"
-          onClick={onToggleQuizSettings}
-          className={`size-7 rounded-lg flex items-center justify-center transition-colors shrink-0 ${
-            readonly ? "me-1.5 sm:me-2" : ""
-          } ${
-            quizSettingsOpen
-              ? "bg-primary-foreground/30 ring-1 ring-inset ring-primary-foreground/40"
-              : "bg-primary-foreground/15 hover:bg-primary-foreground/25"
-          }`}
-          title={t("qbank.settings.title")}
-          aria-label={t("qbank.settings.title")}
-          aria-pressed={quizSettingsOpen}
-        >
-          <Sliders className="size-3.5" />
-        </button>
+        {/* Quiz settings button — opens full settings panel. Hidden in exam
+            mode: timer/shuffle/pacing must not change mid-attempt. */}
+        {!isExamMode && (
+          <button
+            data-walkthrough="qbank-settings"
+            onClick={onToggleQuizSettings}
+            className={`size-7 rounded-lg flex items-center justify-center transition-colors shrink-0 ${
+              readonly ? "me-1.5 sm:me-2" : ""
+            } ${
+              quizSettingsOpen
+                ? "bg-primary-foreground/30 ring-1 ring-inset ring-primary-foreground/40"
+                : "bg-primary-foreground/15 hover:bg-primary-foreground/25"
+            }`}
+            title={t("qbank.settings.title")}
+            aria-label={t("qbank.settings.title")}
+            aria-pressed={quizSettingsOpen}
+          >
+            <Sliders className="size-3.5" />
+          </button>
+        )}
 
         {!readonly && (
           <div className="flex items-center gap-1">
             <QBankTimer key={session.startedAt} session={session} onExpire={onTimeUp} />
-            <button
-              onClick={togglePause}
-              aria-pressed={isPausedOrLocked}
-              className="size-7 rounded-lg bg-primary-foreground/15 hover:bg-primary-foreground/25 flex items-center justify-center transition-colors shrink-0"
-              title={isPausedOrLocked ? t("qbank.session.resume") : t("qbank.session.pause")}
-              aria-label={isPausedOrLocked ? t("qbank.session.resume") : t("qbank.session.pause")}
-            >
-              {isPausedOrLocked ? <Play className="size-3.5" /> : <Pause className="size-3.5" />}
-            </button>
+            {!session.examAttempt && (
+              <button
+                onClick={togglePause}
+                aria-pressed={isPausedOrLocked}
+                className="size-7 rounded-lg bg-primary-foreground/15 hover:bg-primary-foreground/25 flex items-center justify-center transition-colors shrink-0"
+                title={isPausedOrLocked ? t("qbank.session.resume") : t("qbank.session.pause")}
+                aria-label={isPausedOrLocked ? t("qbank.session.resume") : t("qbank.session.pause")}
+              >
+                {isPausedOrLocked ? <Play className="size-3.5" /> : <Pause className="size-3.5" />}
+              </button>
+            )}
           </div>
         )}
 
-        {!readonly && (
+        {/* Annotation tools (highlighter + notes) — inhibited in exam mode:
+            no study aids during a proctored attempt. */}
+        {!readonly && !isExamMode && (
           <div className="flex items-center gap-1.5 sm:gap-2" data-walkthrough="qbank-annotate">
             {/* Unified highlighter: colors + eraser tool */}
             <HighlighterToolbar
@@ -1934,7 +1947,7 @@ export function QuizView({
                               const eqSubmitted = readonly || (!isExamMode && session.revealed[idx]) || false;
                               const eqSelected = session.answers[idx];
                               const eqIsMCQ = eq.correct >= 0;
-                              const eqIsWritten = !eqIsMCQ && (!!eq.rubric?.length || !!eq.modelAnswer);
+                              const eqIsWritten = !eqIsMCQ && (!!eq.rubric?.length || !!eq.modelAnswer || !!eq.examWritten);
                               const eqHighlights = session.highlights?.[idx] ?? [];
                               // Per-question draft verdict so preview cards
                               // match the committed card (no content pop on
@@ -2050,9 +2063,15 @@ export function QuizView({
               <>
                 <div className="flex items-center gap-1" data-walkthrough="qbank-tools">
                   {/* Tooltips carry the live key, so the binding is visible
-                      where the tool is used instead of only in a help modal. */}
-                  <ToolButton onClick={onToggleCalculator} icon={CalcIcon} active={calculatorOpen} title={withKey(t("qbank.session.calculator"), bindings["qbank.calculator"])} />
-                  <ToolButton onClick={onToggleLabValues} icon={FlaskConical} active={labValuesOpen} title={withKey(t("qbank.session.labValues"), bindings["qbank.labValues"])} />
+                      where the tool is used instead of only in a help modal.
+                      Calculator + lab values are inhibited in exam mode —
+                      same restriction set as the AI assistant. */}
+                  {!isExamMode && (
+                    <ToolButton onClick={onToggleCalculator} icon={CalcIcon} active={calculatorOpen} title={withKey(t("qbank.session.calculator"), bindings["qbank.calculator"])} />
+                  )}
+                  {!isExamMode && (
+                    <ToolButton onClick={onToggleLabValues} icon={FlaskConical} active={labValuesOpen} title={withKey(t("qbank.session.labValues"), bindings["qbank.labValues"])} />
+                  )}
                   {!isExamMode && (
                     <ToolButton onClick={onToggleAiAssistant} icon={Sparkles} active={aiAssistantOpen} title={withKey(t("qbank.session.aiAssistant"), bindings["qbank.aiAssistant"])} />
                   )}
@@ -2186,7 +2205,9 @@ export function QuizView({
                 {/* Tools menu for mobile - bottom sheet with tool shortcuts
                     + inline article picker. A sheet (not a popover) so it
                     slides up natively, respects safe areas, and never clips
-                    against the viewport edge. */}
+                    against the viewport edge. Hidden in exam mode — every
+                    tool it hosts is inhibited there. */}
+                {!isExamMode && (
                 <Sheet open={toolsOpen} onOpenChange={setToolsOpen}>
                   <SheetTrigger asChild>
                     <Button
@@ -2213,18 +2234,22 @@ export function QuizView({
                       </SheetTitle>
                     </SheetHeader>
                     <div className="px-2">
-                      <SessionToolRow
-                        icon={CalcIcon}
-                        label={t("qbank.session.calculator")}
-                        active={calculatorOpen}
-                        onClick={() => { haptic("light"); setToolsOpen(false); onToggleCalculator(); }}
-                      />
-                      <SessionToolRow
-                        icon={FlaskConical}
-                        label={t("qbank.session.labValues")}
-                        active={labValuesOpen}
-                        onClick={() => { haptic("light"); setToolsOpen(false); onToggleLabValues(); }}
-                      />
+                      {!isExamMode && (
+                        <SessionToolRow
+                          icon={CalcIcon}
+                          label={t("qbank.session.calculator")}
+                          active={calculatorOpen}
+                          onClick={() => { haptic("light"); setToolsOpen(false); onToggleCalculator(); }}
+                        />
+                      )}
+                      {!isExamMode && (
+                        <SessionToolRow
+                          icon={FlaskConical}
+                          label={t("qbank.session.labValues")}
+                          active={labValuesOpen}
+                          onClick={() => { haptic("light"); setToolsOpen(false); onToggleLabValues(); }}
+                        />
+                      )}
                       {!isExamMode && (
                         <SessionToolRow
                           icon={Sparkles}
@@ -2233,12 +2258,14 @@ export function QuizView({
                           onClick={() => { haptic("light"); setToolsOpen(false); onToggleAiAssistant(); }}
                         />
                       )}
-                      <SessionToolRow
-                        icon={NotebookPen}
-                        label={t("qbank.notes.title")}
-                        active={notesOpen}
-                        onClick={() => { haptic("light"); setToolsOpen(false); onToggleNotes(); }}
-                      />
+                      {!isExamMode && (
+                        <SessionToolRow
+                          icon={NotebookPen}
+                          label={t("qbank.notes.title")}
+                          active={notesOpen}
+                          onClick={() => { haptic("light"); setToolsOpen(false); onToggleNotes(); }}
+                        />
+                      )}
                       {submitted && session.mode === "tutor" && quizSettingsState.allowRetry && (
                         <SessionToolRow
                           icon={RotateCcw}
@@ -2270,6 +2297,7 @@ export function QuizView({
                     </div>
                   </SwipeableSheetContent>
                 </Sheet>
+                )}
               </>
             )}
 

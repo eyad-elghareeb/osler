@@ -22,7 +22,9 @@ import {
   fetchExamResults,
 } from "@/lib/osler/cloud";
 import { resolvedCloudApiUrlSync } from "@/lib/osler/cloud";
-import { accountScopedKey, getAccountScopedSetting, settings } from "@/lib/osler/storage";
+import { accountScopedKey, getAccountScopedSetting, settings, type WrittenDraft, type HighlightItem } from "@/lib/osler/storage";
+import type { ContentImage } from "@/lib/osler/types";
+import type { SessionData, SessionQuestion } from "@/components/osler/qbank/shared";
 
 /* ── Types ─────────────────────────────────────────────────────────────── */
 
@@ -49,6 +51,10 @@ export interface ActiveExamState {
   flagged: Record<string, boolean>;
   /** 0-based index the student last viewed. */
   currentIndex: number;
+  /** Elimination marks: question index → choice indices struck through. */
+  strikethroughs?: Record<number, number[]>;
+  /** Session-bound highlights: question index → HighlightItem[]. */
+  highlights?: Record<number, HighlightItem[]>;
 }
 
 /* ── Change event ──────────────────────────────────────────────────────── */
@@ -109,6 +115,129 @@ export function activeExamFromPayload(payload: ExamStartPayload, previous?: Acti
     flagged: sameAttempt && previous ? { ...previous.flagged } : {},
     currentIndex: sameAttempt && previous ? Math.min(previous.currentIndex ?? 0, Math.max(0, payload.questions.length - 1)) : 0,
   };
+}
+
+/* ── Session bridge ──────────────────────────────────────────────────────
+ * Exam attempts run inside the standard QBank quiz engine (QuizView) — the
+ * converters below map the sanitized attempt payload into SessionData and
+ * back, so the exam UX is byte-identical to a timed quiz session.
+ * ─────────────────────────────────────────────────────────────────────── */
+
+/** Normalize the sanitized `images` field (object | array | string) to a list. */
+function examImagesOf(raw: unknown): ContentImage[] {
+  if (raw == null) return [];
+  const list = Array.isArray(raw) ? raw : [raw];
+  return list
+    .map((item) => (typeof item === "string" ? { src: item } : (item as ContentImage)))
+    .filter((item) => !!item?.src);
+}
+
+/** Map a sanitized attempt payload into the standard session question shape.
+ *  Correct answers stay -1 (never known client-side); written items are
+ *  marked `examWritten` since sanitized payloads carry no rubric/model answer. */
+export function examSessionQuestions(questions: ExamStartPayload["questions"]): SessionQuestion[] {
+  return questions.map((q) => {
+    const images = examImagesOf(q.images);
+    const base: SessionQuestion = {
+      id: q.id,
+      stem: q.question,
+      images: images.length ? images : undefined,
+      choices: q.options ?? [],
+      correct: -1,
+      explanation: "",
+    };
+    if (q.type === "written") return { ...base, choices: [], examWritten: true };
+    if (q.type === "emq" && q.emq) {
+      return {
+        ...base,
+        emqSetId: q.emq.setId,
+        emqTheme: q.emq.theme,
+        emqInstruction: q.emq.instruction,
+        emqIndex: q.emq.index,
+        emqTotal: q.emq.total,
+      };
+    }
+    if (q.type === "passage" && q.passage) {
+      return {
+        ...base,
+        stem: `${q.passage.content}\n\n${q.question}`,
+        images: examImagesOf(q.passage.images).length ? examImagesOf(q.passage.images) : base.images,
+      };
+    }
+    return base;
+  });
+}
+
+/** Build the live quiz session for an exam attempt. */
+export function examSessionFromState(state: ActiveExamState): SessionData {
+  return {
+    itemId: state.examId,
+    itemTitle: state.title,
+    packLang: state.language,
+    engine: "quiz",
+    mode: "timed",
+    questions: examSessionQuestions(state.questions),
+    answers: Object.fromEntries(
+      state.questions.map((q, i) => [i, typeof state.answers[q.id] === "number" ? (state.answers[q.id] as number) : -1]),
+    ),
+    revealed: {},
+    flagged: Object.fromEntries(state.questions.map((q, i) => [i, !!state.flagged[q.id]])),
+    current: Math.min(state.currentIndex ?? 0, Math.max(0, state.questions.length - 1)),
+    startedAt: state.startedAt,
+    examTimeRemaining: 0,
+    examPaused: false,
+    timeEndsAt: state.deadlineAt + state.clockSkewMs,
+    sessionId: `exam-${state.attemptId}`,
+    writtenDrafts: Object.fromEntries(
+      state.questions
+        .filter((q) => q.type === "written" && typeof state.answers[q.id] === "string")
+        .map((q) => [q.id, { text: state.answers[q.id] as string, rubricChecked: [], submitted: false } as WrittenDraft]),
+    ),
+    rubricState: {},
+    ratings: {},
+    strikethroughs: state.strikethroughs ?? {},
+    highlights: state.highlights ?? {},
+    examAttempt: { examId: state.examId, attemptId: state.attemptId, deadlineAt: state.deadlineAt, clockSkewMs: state.clockSkewMs },
+  };
+}
+
+/** Mirror the live session back into the persisted attempt state (autosave). */
+export function examSessionToState(session: SessionData, base: ActiveExamState): ActiveExamState {
+  const answers: Record<string, ExamAnswerValue> = {};
+  const flagged: Record<string, boolean> = {};
+  session.questions.forEach((q, i) => {
+    if (q.examWritten) {
+      const draft = session.writtenDrafts[q.id];
+      if (draft?.text) answers[q.id] = draft.text;
+    } else {
+      const picked = session.answers[i];
+      if (typeof picked === "number" && picked >= 0) answers[q.id] = picked;
+    }
+    if (session.flagged[i]) flagged[q.id] = true;
+  });
+  return {
+    ...base,
+    answers,
+    flagged,
+    currentIndex: session.current,
+    strikethroughs: session.strikethroughs ?? {},
+    highlights: session.highlights ?? {},
+  };
+}
+
+/** Answers payload for the worker's progress/submit endpoints. */
+export function examAnswersFromSession(session: SessionData): Record<string, ExamAnswerValue> {
+  const out: Record<string, ExamAnswerValue> = {};
+  session.questions.forEach((q, i) => {
+    if (q.examWritten) {
+      const draft = session.writtenDrafts[q.id];
+      if (draft?.text?.trim()) out[q.id] = draft.text;
+    } else {
+      const picked = session.answers[i];
+      if (typeof picked === "number" && picked >= 0) out[q.id] = picked;
+    }
+  });
+  return out;
 }
 
 /* ── Exam list + results cache ─────────────────────────────────────────── */

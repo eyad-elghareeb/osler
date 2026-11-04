@@ -37,6 +37,7 @@ function QBankView() {
   const resume = params.get("resume") === "1";
   const reviewSessionId = params.get("review");
   const retakeSessionId = params.get("retake");
+  const examLaunch = params.get("examLaunch") === "1";
   return (
     <QBankStudio
       uid={uid ?? null}
@@ -44,6 +45,7 @@ function QBankView() {
       forceResume={resume}
       reviewSessionId={reviewSessionId ?? null}
       retakeSessionId={retakeSessionId ?? null}
+      examLaunch={examLaunch}
     />
   );
 }

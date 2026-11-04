@@ -261,6 +261,21 @@ export interface SessionData {
   questionTimes?: Record<string, number>;
   /** Session-bound highlights per question index. */
   highlights?: Record<number, HighlightItem[]>;
+  /** Present when this session IS a scheduled exam attempt (exam mode).
+   *  Exam sessions never touch the local sessions store — their persistence
+   *  lives in ActiveExamState (exams.ts) and the worker's autosave. */
+  examAttempt?: ExamAttemptRef;
+}
+
+/** Exam-mode marker carried on a live session. */
+export interface ExamAttemptRef {
+  examId: string;
+  attemptId: string;
+  /** Server-issued absolute deadline (ms epoch, server clock). */
+  deadlineAt: number;
+  /** serverTime − Date.now() captured at attempt start; added to the local
+   *  clock so the countdown matches the server's grading clock. */
+  clockSkewMs: number;
 }
 
 export interface SessionQuestionChild {
@@ -305,6 +320,9 @@ export interface SessionQuestion {
   emqIndex?: number;
   /** Number of stems in the set. */
   emqTotal?: number;
+  /** Exam-only marker: a sanitized written item (no rubric/model answer is
+   *  ever sent to the browser during an attempt). */
+  examWritten?: boolean;
 }
 export type PackEntry = { node: ContentTreeNode; content: AnyContent | null };
 /* ─────────────────────────────────────────────────────────────────────────

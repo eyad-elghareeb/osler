@@ -21,6 +21,7 @@ import { CreateTestTab } from "./create-test-tab";
 import { TrackerTab } from "./tracker-tab";
 import { ExamsView } from "@/components/osler/exams/exams-view";
 import { isEngineEnabled } from "@/lib/osler/config";
+import type { ActiveExamState } from "@/lib/osler/exams";
 import { PackExportDialog } from "./pack-export-dialog";
 
 
@@ -35,6 +36,7 @@ export function HomeView({
   onPickForCreateTest,
   onClearPendingCreateTestSource,
   onStartCustomSession,
+  onStartExam,
   onResumeActive,
   folderUid,
 }: {
@@ -73,6 +75,8 @@ export function HomeView({
   ) => void;
   /** Resume the active in-progress session in place (Tracker / in-session). */
   onResumeActive?: () => boolean;
+  /** Launch a restored exam attempt through the studio's quiz engine. */
+  onStartExam?: (state: ActiveExamState) => void;
   /** Deep-linked folder (?folder=<uid>) — passed straight to the Content tab. */
   folderUid?: string | null;
 }) {
@@ -372,7 +376,7 @@ export function HomeView({
               {activeTab === "exams" && (
                 <div className="osler-page flex-1 min-h-0" data-walkthrough="qbank-exams">
                   <div className="osler-page__inner osler-page__inner--wide">
-                    <ExamsView embedded />
+                    <ExamsView embedded onStartExam={onStartExam} />
                   </div>
                 </div>
               )}

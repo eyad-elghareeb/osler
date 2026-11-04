@@ -95,6 +95,8 @@ export interface OslerRouteParams {
   attempt?: string;
   /** Force-resume the active Q-Bank session on arrival (adds ?resume=1). */
   resume?: boolean;
+  /** Launch the locally persisted exam attempt on arrival (adds ?examLaunch=1). */
+  examLaunch?: boolean;
 }
 
 export function routeFor(
@@ -113,6 +115,7 @@ export function routeFor(
       if (params?.uid) q.set("uid", params.uid);
       if (params?.folder) q.set("folder", params.folder);
       if (params?.resume) q.set("resume", "1");
+      if (params?.examLaunch) q.set("examLaunch", "1");
       return q.size > 0 ? `/qbank/?${q.toString()}` : "/qbank/";
     }
     case "exams": {

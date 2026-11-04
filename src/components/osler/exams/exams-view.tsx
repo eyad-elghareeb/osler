@@ -1,15 +1,18 @@
 "use client";
 
 /**
- * ExamsView — the student exams hub (/exams).
+ * ExamsView — the student exams hub (/exams and the QBank hub's Exams tab).
  *
- * Three render modes driven by local state + URL params (?exam=&attempt=):
+ * Two render modes driven by local state + URL params (?exam=&attempt=):
  *   list   → every exam visible to me, grouped: in-progress / available /
  *            awaiting-results / released results
- *   runner → ExamRunner while an attempt is live (entered from this device or
- *            resumed after a reload — the server returns the same attempt)
  *   result → ExamResultView for a released attempt (deep-linkable from the
  *            notification center and the QBank tracker)
+ *
+ * Starting or resuming an attempt hands the ActiveExamState to the standard
+ * QBank quiz engine: embedded (QBank tab) via the onStartExam prop, standalone
+ * (/exams) via a /qbank?examLaunch=1 navigation. The attempt itself is
+ * persisted in ActiveExamState either way.
  */
 
 import * as React from "react";
@@ -57,10 +60,10 @@ import {
   type ActiveExamState,
 } from "@/lib/osler/exams";
 import { EmptyState, PageHeader, SectionHeading, LoadingState } from "@/components/osler/ui-primitives";
-import { ExamRunner } from "@/components/osler/exams/exam-runner";
 import { ExamResultView } from "@/components/osler/exams/exam-result-view";
+import { useOslerRouter } from "@/lib/osler/navigation";
 
-type ViewMode = "list" | "runner" | "result";
+type ViewMode = "list" | "result";
 
 export interface ExamsViewProps {
   /** Deep-link params: ?exam=<examId>&attempt=<attemptId> → result mode. */
@@ -69,6 +72,10 @@ export interface ExamsViewProps {
   /** Rendered inside the QBank hub's Exams tab: skip page-level padding and
    *  the full PageHeader subtitle (the hub header already labels the page). */
   embedded?: boolean;
+  /** Hand a started/resumed attempt to the host studio's quiz engine (the
+   *  QBank hub embed). When absent, the standalone page routes to
+   *  /qbank?examLaunch=1 instead. */
+  onStartExam?: (state: ActiveExamState) => void;
 }
 
 function formatWindow(from: number | null, until: number | null, locale: string): string {
@@ -76,8 +83,9 @@ function formatWindow(from: number | null, until: number | null, locale: string)
   return `${fmt(from)} → ${fmt(until)}`;
 }
 
-export function ExamsView({ focusExamId, focusAttemptId, embedded }: ExamsViewProps) {
+export function ExamsView({ focusExamId, focusAttemptId, embedded, onStartExam }: ExamsViewProps) {
   const { t, lang, rtl } = useI18n();
+  const { navigate } = useOslerRouter();
   const session = readCloudSession();
   const [mode, setMode] = React.useState<ViewMode>(focusExamId && focusAttemptId ? "result" : "list");
   const [loading, setLoading] = React.useState(true);
@@ -135,21 +143,30 @@ export function ExamsView({ focusExamId, focusAttemptId, embedded }: ExamsViewPr
     return () => window.removeEventListener(EXAMS_EVENT, onChanged);
   }, []);
 
-  /* ── Entering the runner when an active attempt exists ── */
+  /* ── Entering an attempt ── */
+  // Any live local attempt hands off to the quiz engine: embedded via the
+  // studio callback, standalone via /qbank?examLaunch=1. A stale local record
+  // (the sweep already graded it server-side) is cleared so the list reflects
+  // the server truth.
+  const enterAttempt = React.useCallback(
+    (state: ActiveExamState) => {
+      if (onStartExam) {
+        onStartExam(state);
+        return;
+      }
+      navigate("qbank", { examLaunch: true });
+    },
+    [onStartExam, navigate],
+  );
+
   React.useEffect(() => {
-    // Only arbitrate while on the list: once mode is "runner" this effect
-    // must stand down, otherwise its else-branch clears the attempt the
-    // moment the runner mounts (runner flashes and unmounts).
-    if (mode !== "list" || !active) return;
+    if (!active) return;
     if (active.deadlineAt + 120_000 > Date.now() + active.clockSkewMs) {
-      // Deadline still ahead (with the submit grace behind it) → resume.
-      setMode("runner");
+      enterAttempt(active);
     } else {
-      // Stale local record: the sweep has graded it server-side. Clear and
-      // let the list reflect the server truth.
       void clearActiveExam().then(() => setActive(null));
     }
-  }, [active, mode]);
+  }, [active, enterAttempt]);
 
   /* ── Start flow ── */
   const beginStart = (exam: ExamSummary) => {
@@ -167,7 +184,7 @@ export function ExamsView({ focusExamId, focusAttemptId, embedded }: ExamsViewPr
   const resumeExam = async (exam: ExamSummary) => {
     haptic("selection");
     if (active && active.examId === exam.id) {
-      setMode("runner");
+      enterAttempt(active);
       return;
     }
     const attemptId = exam.myActiveAttempt?.id;
@@ -178,7 +195,6 @@ export function ExamsView({ focusExamId, focusAttemptId, embedded }: ExamsViewPr
       const state = activeExamFromPayload(payload, null);
       await saveActiveExam(state);
       setActive(state);
-      setMode("runner");
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
       toast({ title: t("exam.errors.startFailedTitle"), description: message, variant: "destructive" });
@@ -199,7 +215,6 @@ export function ExamsView({ focusExamId, focusAttemptId, embedded }: ExamsViewPr
       setActive(state);
       setStartTarget(null);
       haptic("success");
-      setMode("runner");
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : String(error);
       toast({ title: t("exam.errors.startFailedTitle"), description: message, variant: "destructive" });
@@ -209,24 +224,8 @@ export function ExamsView({ focusExamId, focusAttemptId, embedded }: ExamsViewPr
     }
   };
 
-  /* ── Runner finished ── */
-  const onRunnerFinish = React.useCallback(
-    (outcome: { auto: boolean; error?: string }) => {
-      void clearActiveExam();
-      setActive(null);
-      setMode("list");
-      void refreshExamsCache();
-      toast({
-        title: outcome.auto ? t("exam.submitted.autoTitle") : t("exam.submitted.title"),
-        description: outcome.error ? t("exam.submitted.bodyError", { message: outcome.error }) : t("exam.submitted.body"),
-      });
-    },
-    [t],
-  );
-
   /* ── Render: not signed in ── */
-  if (!cloudOn && mode === "list") {
-    return (
+  if (!cloudOn && mode === "list") {    return (
       <div className={cn(embedded ? "" : "px-4 pt-6 safe-pb")}>
         <PageHeader inline inlineIcon={FileBadge} title={t("exam.hub.title")} subtitle={!embedded ? t("exam.hub.subtitle") : undefined} />
         <div className="mt-8 flex justify-center">
@@ -243,11 +242,6 @@ export function ExamsView({ focusExamId, focusAttemptId, embedded }: ExamsViewPr
         </div>
       </div>
     );
-  }
-
-  /* ── Render: runner ── */
-  if (mode === "runner" && active) {
-    return <ExamRunner state={active} onFinish={onRunnerFinish} />;
   }
 
   /* ── Render: one result ── */

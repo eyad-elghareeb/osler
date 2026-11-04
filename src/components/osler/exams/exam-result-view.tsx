@@ -311,7 +311,7 @@ function ResultQuestionCard({
           {t(`exam.runner.type.${q.type}`)}
         </span>
         <span className="text-muted-foreground">
-          {t("exam.runner.questionOf", { n: String(index + 1), total: String(total) })}
+          {t("qbank.session.question", { n: String(index + 1), total: String(total) })}
         </span>
         {q.type === "emq" && q.emq?.theme && <span className="text-muted-foreground">· {q.emq.theme}</span>}
       </div>

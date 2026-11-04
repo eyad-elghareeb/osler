@@ -34,6 +34,8 @@ import { routeFor, useOslerRouter } from "@/lib/osler/navigation";
 import { markSessionDismissed, isSessionDismissed, clearSessionDismissed } from "@/components/osler/resume-session-dialog";
 import { queueChoiceStat, flushQuestionStats, type QuestionChoiceStats } from "@/lib/osler/question-stats";
 import { useQuestionStats } from "@/hooks/use-question-stats";
+import { loadActiveExam, saveActiveExam, clearActiveExam, examSessionFromState, examSessionToState, examAnswersFromSession, type ActiveExamState } from "@/lib/osler/exams";
+import { saveExamProgress, submitExamAttempt } from "@/lib/osler/cloud";
 import { HomeView } from "./qbank/home-view";
 import { ResultsView } from "./qbank/results-view";
 import { QuizView } from "./qbank/quiz-view";
@@ -64,12 +66,19 @@ interface QBankStudioProps {
    *  only its previously-wrong questions. Same rebuild path as `reviewSessionId`
    *  but with `onlyMode: "wrong"` and no `isReview` flag. */
   retakeSessionId?: string | null;
+  /** Arrived via /qbank?examLaunch=1 — restore the locally persisted exam
+   *  attempt and run it through the standard quiz engine. */
+  examLaunch?: boolean;
 }
 
 /** URL params that tie the current URL to a QBank session. When an
  * in-progress quiz is running and a navigation drops ALL of them, the user
  * is leaving the session — typically the hardware/browser back button. */
 const SESSION_URL_PARAMS = ["uid", "resume", "review", "retake", "session"];
+
+/** Exam autosave cadence — answers push to the worker at most every 20s
+ *  (immediately on tab-hide/unmount via force). Mirrors the old runner. */
+const EXAM_PUSH_INTERVAL_MS = 20_000;
 
 export function QBankStudio({
   activeItem: activeItemProp,
@@ -81,6 +90,7 @@ export function QBankStudio({
   folder,
   reviewSessionId,
   retakeSessionId,
+  examLaunch = false,
 }: QBankStudioProps = {}) {
   const { navigate } = useOslerRouter();
   const router = useRouter();
@@ -366,6 +376,33 @@ export function QBankStudio({
   // out of a session we owned (endSession / exitToHome / discard).
   const hadSessionRef = React.useRef(false);
 
+  // ── Exam autosave bridge ──────────────────────────────────────────────
+  // Exam sessions never touch the local sessions store — their persistence
+  // lives in ActiveExamState (exams.ts, survives refresh) plus the worker's
+  // autosave endpoint (server-side truth). pushExamProgress mirrors the live
+  // session into both; persistLiveSession routes each save site to the right
+  // store. The 20s throttle keeps the worker's autosave row-write cost low.
+  const examStateRef = React.useRef<ActiveExamState | null>(null);
+  const examPushAtRef = React.useRef(0);
+  const pushExamProgress = React.useCallback((force = false) => {
+    const s = sessionRef.current;
+    const base = examStateRef.current;
+    if (!s?.examAttempt || !base) return;
+    const state = examSessionToState(s, base);
+    examStateRef.current = state;
+    void saveActiveExam(state);
+    const now = Date.now();
+    if (!force && now - examPushAtRef.current < EXAM_PUSH_INTERVAL_MS) return;
+    examPushAtRef.current = now;
+    void saveExamProgress(s.examAttempt.examId, s.examAttempt.attemptId, examAnswersFromSession(s)).catch(() => {});
+  }, []);
+
+  const persistLiveSession = React.useCallback((s: SessionData | null, force = false) => {
+    if (!s || s.isReview || s.completedAt) return;
+    if (s.examAttempt) pushExamProgress(force);
+    else sessions.saveActive(s);
+  }, [pushExamProgress]);
+
   // Debounced save on state change
   React.useEffect(() => {
     if (session) {
@@ -392,62 +429,50 @@ export function QBankStudio({
     }
     if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
     autoSaveTimerRef.current = setTimeout(() => {
-      sessions.saveActive(session);
+      persistLiveSession(session);
     }, 500);
     return () => {
       if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
     };
-  }, [session]);
+  }, [session, persistLiveSession]);
 
   // Periodic backup save every 5 seconds
   React.useEffect(() => {
     const id = setInterval(() => {
-      const s = sessionRef.current;
-      if (s && !s.isReview && !s.completedAt) {
-        sessions.saveActive(s);
-      }
+      persistLiveSession(sessionRef.current);
     }, 5000);
     return () => clearInterval(id);
-  }, []);
+  }, [persistLiveSession]);
 
   // Force-save on tab close / browser refresh
   React.useEffect(() => {
     const handleBeforeUnload = () => {
-      const s = sessionRef.current;
-      if (s && !s.isReview && !s.completedAt) {
-        sessions.saveActive(s);
-      }
+      persistLiveSession(sessionRef.current, true);
     };
     window.addEventListener("beforeunload", handleBeforeUnload);
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
-  }, []);
+  }, [persistLiveSession]);
 
   // Force-save on pagehide too — fires on iOS Safari and bfcache round-trips
   // where `beforeunload` is unreliable or suppressed entirely.
   React.useEffect(() => {
     const handlePageHide = () => {
-      const s = sessionRef.current;
-      if (s && !s.isReview && !s.completedAt) {
-        sessions.saveActive(s);
-      }
+      persistLiveSession(sessionRef.current, true);
     };
     window.addEventListener("pagehide", handlePageHide);
     return () => window.removeEventListener("pagehide", handlePageHide);
-  }, []);
+  }, [persistLiveSession]);
 
   // Save when tab goes hidden (app switch, tab switch, screen lock)
   React.useEffect(() => {
     const handleVisibility = () => {
       if (document.hidden) {
-        const s = sessionRef.current;
-        if (s && !s.isReview && !s.completedAt) {
-          sessions.saveActive(s);
-        }
+        persistLiveSession(sessionRef.current, true);
       }
     };
     document.addEventListener("visibilitychange", handleVisibility);
     return () => document.removeEventListener("visibilitychange", handleVisibility);
-  }, []);
+  }, [persistLiveSession]);
 
   // Save on unmount (client-side navigation away from /qbank). The handlers
   // above cover page unload and tab switching, but NONE of them fire on a
@@ -457,12 +482,9 @@ export function QBankStudio({
   // the cleanup runs only on true unmount, not on every session state change.
   React.useEffect(() => {
     return () => {
-      const s = sessionRef.current;
-      if (s && !s.isReview && !s.completedAt) {
-        sessions.saveActive(s);
-      }
+      persistLiveSession(sessionRef.current, true);
     };
-  }, []);
+  }, [persistLiveSession]);
 
   // ── Restore active session from IndexedDB on mount ─────────────────
   // Only restores when no pack is selected via URL (activeItem is null),
@@ -941,6 +963,34 @@ export function QBankStudio({
     }
   }, [activeItem?.uid, activeContent?.meta.uid, activeContent?.type, startPromptUid, startSession]);
 
+  // ── Exam launch ───────────────────────────────────────────────────────
+  // /qbank?examLaunch=1 — restore the locally persisted exam attempt and run
+  // it through the standard quiz engine. Runs once per mount (firedRef), so
+  // re-renders can't re-launch. The attempt's server clock, autosave, and
+  // submit all ride on the exam bridge above; nothing else in the studio
+  // needs to know the session is an exam.
+  const examLaunchFiredRef = React.useRef(false);
+  React.useEffect(() => {
+    if (!examLaunch || examLaunchFiredRef.current) return;
+    examLaunchFiredRef.current = true;
+    void loadActiveExam().then((state) => {
+      if (!state || state.questions.length === 0) {
+        navigate("exams");
+        return;
+      }
+      examStateRef.current = state;
+      setSession(examSessionFromState(state));
+      setMode("quiz");
+    });
+  }, [examLaunch, navigate]);
+
+  const startExamSession = React.useCallback((state: ActiveExamState) => {
+    examStateRef.current = state;
+    examLaunchFiredRef.current = true;
+    setSession(examSessionFromState(state));
+    setMode("quiz");
+  }, []);
+
   const handleStartPrompt = React.useCallback((options: SessionStartOptions) => {
     if (!activeItem || !activeContent) return;
     setTestMode(options.mode);
@@ -1013,8 +1063,34 @@ export function QBankStudio({
     force();
   };
 
-  const endSession = React.useCallback(() => {
+  // ── Exam submit ────────────────────────────────────────────────────────
+  // Exam sessions bypass the local endSession machinery entirely: the worker
+  // grades, the attempt state is cleared, and the student lands on the exam's
+  // result page. On a network failure the session stays live — the student can
+  // retry End test, and the deadline sweep force-submits the saved answers.
+  const finishExamAttempt = React.useCallback(async (s: SessionData, auto: boolean) => {
+    const ref = s.examAttempt!;
+    try {
+      await submitExamAttempt(ref.examId, ref.attemptId, examAnswersFromSession(s));
+      examStateRef.current = null;
+      void clearActiveExam();
+      sessions.clearActive();
+      hadSessionRef.current = false;
+      if (auto) toast({ title: t("exam.submitted.autoTitle"), description: t("exam.submitted.body") });
+      setSession(null);
+      setMode("home");
+      navigate("exams", { exam: ref.examId, attempt: ref.attemptId });
+    } catch {
+      toast({ title: t("exam.runner.submitErrorTitle"), variant: "destructive" });
+    }
+  }, [navigate, t]);
+
+  const endSession = React.useCallback((auto = false) => {
     const preFinish = sessionRef.current;
+    if (preFinish?.examAttempt) {
+      void finishExamAttempt(preFinish, auto);
+      return;
+    }
     if (preFinish && preFinish.mode === "timed" && !preFinish.isReview && !preFinish.completedAt) {
       recordTimedAnswers(preFinish);
     }
@@ -1056,7 +1132,7 @@ export function QBankStudio({
       return;
     }
     setMode("results");
-  }, [session?.isReview]);
+  }, [session?.isReview, finishExamAttempt]);
 
   // End-of-test confirmation — honors the quiz setting so a stray tap on
   // the last question can't finish the session. Time-up expiry bypasses it.
@@ -1133,6 +1209,16 @@ export function QBankStudio({
   }, []);
 
   const exitToHome = React.useCallback(() => {
+    if (sessionRef.current?.examAttempt) {
+      // Exam "Discard" cannot delete the server attempt — it stays live and
+      // resumable from the Exams tab until the deadline sweep force-submits.
+      pushExamProgress(true);
+      keepProgressOnExitRef.current = true;
+      setMode("home");
+      setSession(null);
+      onExit();
+      return;
+    }
     sessions.clearActive();
     setMode("home");
     setSession(null);
@@ -1168,6 +1254,17 @@ export function QBankStudio({
   const saveAndExit = () => {
     const s = sessionRef.current;
     if (s && !s.isReview && !s.completedAt) {
+      if (s.examAttempt) {
+        // Exam attempts persist through ActiveExamState + the worker's
+        // autosave, never the local sessions store — the attempt stays
+        // resumable from the QBank Exams tab.
+        pushExamProgress(true);
+        keepProgressOnExitRef.current = true;
+        setMode("home");
+        setSession(null);
+        onExit();
+        return;
+      }
       sessions.saveActive(s);
       // Suppress the auto-pop resume dialog on the immediately-following
       // /qbank navigation — the user just chose to leave, so prompting
@@ -1255,6 +1352,9 @@ export function QBankStudio({
     if (!session) return;
     // P3-1: read-only review mode — no progress writes.
     if (session.isReview) return;
+    // Exam attempts are server-authoritative — no local progress record, no
+    // peer choice stats (exam content never touches the qbank stats tables).
+    if (session.examAttempt) return;
     // P2-5: route progress through the question's real sourceUid, not the
     // synthetic session id. Fall back to activeItem.uid (single-pack path)
     // and finally session.itemId (legacy compat).
@@ -1287,10 +1387,11 @@ export function QBankStudio({
 
   // Peer choice stats — resolve once per session across the questions'
   // distinct source packs, then flatten to a `${uid}::${qid}` map for
-  // QuizView's choice rows.
+  // QuizView's choice rows. Exam questions carry no source packs and the
+  // qstats table must stay exam-free, so skip the lookup entirely.
   const statsUids = React.useMemo(
     () =>
-      session
+      session && !session.examAttempt
         ? [...new Set(session.questions.map((q) => q.sourceUid ?? activeItem?.uid ?? session.itemId))]
         : [],
     [session, activeItem?.uid]
@@ -1519,7 +1620,7 @@ export function QBankStudio({
             }
           }}
           onTogglePause={() => setExamPaused(!session.examPaused)}
-          onTimeUp={endSession}
+          onTimeUp={() => endSession(true)}
           onPrev={() =>
             setSession((s) =>
               s ? { ...s, current: Math.max(0, s.current - 1) } : s
@@ -1765,9 +1866,9 @@ export function QBankStudio({
         onPickForCreateTest={handlePickForCreateTest}
         onClearPendingCreateTestSource={() => setPendingCreateTestSourceUid(null)}
         onStartCustomSession={startCustomSession}
+        onStartExam={startExamSession}
         onResumeActive={resumeActiveSession}
-        folderUid={folder}
-      />
+        folderUid={folder}      />
       {startDialogOpen && activeItem && activeContent && (activeContent.type === "quiz" || activeContent.type === "bank" || activeContent.type === "written") && (
         <SessionStartDialog
           open={startDialogOpen}
