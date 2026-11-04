@@ -800,6 +800,7 @@ export const en = {
     "qbank.create.autoSplitDesc": "Split the filtered pool into back-to-back sessions — finish one and the results screen offers the next. No question repeats.",
     "qbank.create.autoSessions": "Sessions",
     "qbank.create.autoSplitPreview": "{n} sessions × up to {size} questions each · {total} questions in the run, no repeats.",
+    "qbank.create.autoSplitTimer": "{min} min per session",
     "qbank.create.autoBlockTitle": "Auto Session {n}",
 
     "qbank.chapters.title": "Chapters",

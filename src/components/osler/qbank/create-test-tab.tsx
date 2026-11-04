@@ -1000,9 +1000,16 @@ export function CreateTestTab({
             {autoSplit && plannedSessions > 0 && (
               <div className="flex basis-full items-start gap-2 rounded-xl border border-primary/20 bg-primary/[0.03] px-3 py-2.5">
                 <Sparkles className="mt-0.5 size-3.5 shrink-0 text-primary" />
-                <p className="text-xs leading-relaxed text-muted-foreground">
-                  {t("qbank.create.autoSplitPreview", { n: plannedSessions, size: sessionSize, total: totalAvailable })}
-                </p>
+                <div className="min-w-0">
+                  <p className="text-xs leading-relaxed text-muted-foreground">
+                    {t("qbank.create.autoSplitPreview", { n: plannedSessions, size: sessionSize, total: totalAvailable })}
+                  </p>
+                  {testMode === "timed" && (
+                    <p className="mt-1 text-xs font-medium tabular-nums text-foreground">
+                      {t("qbank.create.autoSplitTimer", { min: Math.max(1, parseInt(timerMinutes, 10) || sessionSize) })}
+                    </p>
+                  )}
+                </div>
               </div>
             )}
           </div>

@@ -801,6 +801,7 @@ export const ar = {
     "qbank.create.autoSplitDesc": "قسّم الأسئلة المُختارة إلى جلسات متتالية — أنهِ واحدة فتعرض شاشة النتائج التالية، ولا يتكرر أي سؤال.",
     "qbank.create.autoSessions": "الجلسات",
     "qbank.create.autoSplitPreview": "{n} جلسات × حتى {size} سؤالًا لكل جلسة · {total} سؤالًا في التشغيل، بلا تكرار.",
+    "qbank.create.autoSplitTimer": "{min} دقيقة لكل جلسة",
     "qbank.create.autoBlockTitle": "جلسة تلقائية {n}",
 
     "qbank.chapters.title": "الفصول",
