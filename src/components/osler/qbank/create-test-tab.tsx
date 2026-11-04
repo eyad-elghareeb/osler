@@ -434,7 +434,10 @@ export function CreateTestTab({
         questionType,
         difficulty,
         timerMinutes: timerFor(),
-        customBlockIds: blockPools.map((block) => block.map((q) => q.id)),
+        // Composite `<sourceUid>|<qid>` keys — bare ids collide across packs
+        // (every pack numbers its questions q1, q2, …), and the rebuild in
+        // startNextAutoBlock selects blocks by these exact keys.
+        customBlockKeys: blockPools.map((block) => block.map((q) => `${q.sourceUid}|${q.id ?? ""}`)),
         customSourceUids: selectedSourceUids,
         customTags: selectedTags.length > 0 ? selectedTags : undefined,
       };

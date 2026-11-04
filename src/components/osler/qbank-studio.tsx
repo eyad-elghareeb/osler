@@ -902,6 +902,10 @@ export function QBankStudio({
                 onlyMode: options.onlyMode,
                 questionType: options.questionType,
                 difficulty: options.difficulty,
+                // Every block in the run plays under the same timer the entry
+                // block committed — without it a next block would silently
+                // recompute the default (question-count minutes).
+                timerMinutes: sessionMode === "timed" ? (options.timerMinutes ?? questions.length) : undefined,
               };
             })()
           : undefined,
@@ -1170,34 +1174,59 @@ export function QBankStudio({
       title: s.itemTitle,
       engine: s.engine,
       mode: s.mode,
+      // examTimeRemaining holds the full committed duration (it never
+      // decrements), so restarting resets the countdown to it — not the
+      // pool-sized default.
+      timerMinutes: s.mode === "timed" ? Math.max(1, Math.round(s.examTimeRemaining / 60)) : undefined,
       tagsFilter: s.tagsFilter,
       onlyMode: s.onlyMode,
       dismissAfterCorrect: s.dismissAfterCorrect,
+      // Keep a block run attached: restarting block 2 then finishing still
+      // offers block 3, exactly as a fresh launch would.
+      autoBlocks: s.autoBlocks,
     });
   }, [startCustomSession]);
 
   // Auto-block run: launch the next block of the same run with the run's
   // stored mode/order/filters. Chapter runs (launch dialog's Auto button)
-  // re-filter the active pack's chapters; custom runs (Create tab auto-split)
-  // reload the stored source packs and serve the precomputed id block — so a
-  // multi-pack, randomized split keeps running session-by-session with no
-  // repeats. Each results screen offers the following block until the run ends.
+  // re-resolve the active pack's chapters; custom runs (Create tab
+  // auto-split) reload the stored source packs and serve the frozen block —
+  // a multi-pack, randomized split keeps running session-by-session with no
+  // repeats. Each results screen offers the next block until the run ends.
   const startNextAutoBlock = React.useCallback(() => {
     const s = sessionRef.current;
     const run = s?.autoBlocks;
     if (!run || s.isReview) return;
-    const next = run.index + 1;
-    if (next >= autoBlockCount(run)) return;
+    const startIndex = run.index + 1;
+    if (startIndex >= autoBlockCount(run)) return;
     haptic("selection");
     setStartDialogOpen(false);
-    const blockIds = run.customBlockIds;
-    if (!blockIds) {
+    const customBlockKeys = run.customBlockKeys;
+    if (!customBlockKeys) {
       if (!activeItem || !activeContent) return;
+      // Progress filters are resolved live per block, so a chapter may have
+      // gone empty since the run started (after a "wrong only" block 1,
+      // chapter 2 can hold no wrong questions). Skip past empties — and end
+      // the run in the UI when none remain — instead of stalling on a toast.
+      let chapterPool = poolContentToQuestions(activeContent, activeItem.uid, activeItem.title, activeItem) as PoolQuestion[];
+      if (run.questionType && run.questionType !== "all") chapterPool = filterPoolByQuestionType(chapterPool, run.questionType);
+      if (run.difficulty && run.difficulty !== "all") chapterPool = filterPoolByDifficulty(chapterPool, run.difficulty);
+      if (run.onlyMode && run.onlyMode !== "all") chapterPool = filterPoolByProgress(chapterPool, run.onlyMode, activeItem.uid);
+      const chapterIds = run.chapterIds;
+      let next = startIndex;
+      while (next < chapterIds.length && filterPoolByChapters(chapterPool, [chapterIds[next]]).length === 0) next++;
+      if (next >= chapterIds.length) {
+        // Advancing the index past the last block flips the results screen to
+        // its "run complete" line — nothing further is offered.
+        setSession((cur) => (cur?.autoBlocks ? { ...cur, autoBlocks: { ...cur.autoBlocks, index: autoBlockCount(cur.autoBlocks) } } : cur));
+        return;
+      }
       void startSession(activeItem, activeContent, {
         order: run.order,
         mode: run.mode,
+        timerMinutes: run.timerMinutes,
         onlyMode: run.onlyMode ?? "all",
-        chapters: [run.chapterIds[next]],
+        chapters: [chapterIds[next]],
         questionType: run.questionType,
         difficulty: run.difficulty,
         autoBlocks: true,
@@ -1206,10 +1235,18 @@ export function QBankStudio({
     }
     void (async () => {
       try {
-        // Rebuild the merged pool from the run's stored sources, re-apply the
-        // stored filters, then serve exactly the block's ids. Blocks are
-        // disjoint at plan time, so this is what makes the run non-repeating.
-        const ids = new Set(blockIds[next]);
+        // Blocks are FROZEN at plan time: their composite keys
+        // (`<sourceUid>|<qid>`) already encode every filter that built the
+        // pool, so the rebuild only reloads the sources and selects by key —
+        // no re-filtering. Re-applying a time-varying progress filter here
+        // would drop the block's own untouched questions (they are neither
+        // wrong nor flagged yet), and bare qids collide across packs (every
+        // pack numbers its questions q1, q2, …). The final sort restores the
+        // exact question order the planner dealt for this block.
+        const next = startIndex;
+        const keys = customBlockKeys[next];
+        const keyOrder = new Map(keys.map((key, i) => [key, i]));
+        const keyOf = (q: PoolQuestion) => `${q.sourceUid}|${q.id ?? ""}`;
         let pool: PoolQuestion[] = [];
         let firstType: EngineType | undefined;
         for (const uid of run.customSourceUids ?? []) {
@@ -1226,11 +1263,9 @@ export function QBankStudio({
             console.warn(`[auto-block] Failed to load source ${uid}:`, e);
           }
         }
-        if (run.customTags?.length) pool = filterPoolByTags(pool, run.customTags);
-        if (run.questionType && run.questionType !== "all") pool = filterPoolByQuestionType(pool, run.questionType);
-        if (run.difficulty && run.difficulty !== "all") pool = filterPoolByDifficulty(pool, run.difficulty);
-        if (run.onlyMode && run.onlyMode !== "all") pool = filterPoolByProgress(pool, run.onlyMode);
-        pool = pool.filter((q) => ids.has(q.id));
+        pool = pool
+          .filter((q) => keyOrder.has(keyOf(q)))
+          .sort((a, b) => (keyOrder.get(keyOf(a)) ?? 0) - (keyOrder.get(keyOf(b)) ?? 0));
         if (pool.length === 0) {
           toast({ title: t("qbank.review.noQuestions") });
           return;

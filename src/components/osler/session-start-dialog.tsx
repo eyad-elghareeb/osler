@@ -245,7 +245,16 @@ export function SessionStartDialog({
         order,
         onlyMode,
         chapters: [autoStartChapter.chapter.id],
-        timerMinutes: mode === "timed" ? Math.max(1, Math.min(720, timerMinutes || 1)) : undefined,
+        // While the auto relay is armed, an untouched timer field still holds
+        // the manual-session default (the stepper count), not this block's
+        // size — so the unedited value must follow the block: every block in
+        // the run then plays under the same minutes it was sized for.
+        timerMinutes: mode === "timed"
+          ? Math.max(1, Math.min(
+              720,
+              timerEditedRef.current ? timerMinutes || 1 : autoStartChapter.chapter.count ?? totalQuestions,
+            ))
+          : undefined,
         questionType: undefined,
         autoBlocks: true,
       });

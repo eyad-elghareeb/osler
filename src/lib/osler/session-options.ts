@@ -32,16 +32,18 @@ export interface AutoBlockRun {
   timerMinutes?: number;
   /**
    * Custom multi-pack run (Create tab auto-split): the filtered pool was
-   * split into explicit per-session id blocks instead of the pack's own
-   * chapters. When present, chapterIds stays empty and startNextAutoBlock
-   * rebuilds each block from these sources instead of a single activeItem.
+   * split into explicit per-session blocks instead of the pack's own
+   * chapters. Keys are composite `<sourceUid>|<qid>` — bare ids collide
+   * across packs (every pack numbers its questions q1, q2, …). When
+   * present, chapterIds stays empty and startNextAutoBlock rebuilds each
+   * block from these sources instead of a single activeItem.
    */
-  customBlockIds?: string[][];
+  customBlockKeys?: string[][];
   customSourceUids?: string[];
   customTags?: string[];
 }
 
-/** Total blocks in a run — chapter runs use chapterIds, custom runs use customBlockIds. */
+/** Total blocks in a run — chapter runs use chapterIds, custom runs use customBlockKeys. */
 export function autoBlockCount(run: AutoBlockRun): number {
-  return run.customBlockIds?.length ?? run.chapterIds.length;
+  return run.customBlockKeys?.length ?? run.chapterIds.length;
 }
