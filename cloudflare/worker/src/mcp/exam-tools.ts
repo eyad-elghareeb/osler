@@ -50,13 +50,14 @@ function examRouteCtx(ctx: McpCtx, request: Request): ExamRouteCtx {
 
 /** Dispatches one fabricated admin-exams request and unwraps the response.
  *  JSON bodies come back parsed; CSV endpoints come back as { csv: string }. */
-async function examAdmin(ctx: McpCtx, path: string, init?: { method?: string; body?: unknown }): Promise<unknown> {
+async function examAdmin(ctx: McpCtx, path: string, init?: { method?: string; body?: unknown; contentType?: string; bodyText?: string }): Promise<unknown> {
   const method = init?.method ?? "GET";
   const base = ctx.origin ?? "https://osler.local";
+  const bodyText = init?.bodyText != null ? init.bodyText : init?.body != null ? JSON.stringify(init.body) : undefined;
   const request = new Request(`${base}${path}`, {
     method,
-    headers: init?.body != null ? { "content-type": "application/json" } : undefined,
-    body: init?.body != null ? JSON.stringify(init.body) : undefined,
+    headers: bodyText != null ? { "content-type": init?.contentType ?? "application/json" } : undefined,
+    body: bodyText,
   });
   const response = await handleExamAdminRoutes(examRouteCtx(ctx, request));
   if (!response) throw new ToolError(`No exam route matched ${method} ${path}`);
@@ -215,20 +216,25 @@ export const EXAM_TOOLS: ToolDef[] = [
   {
     name: "export_grading_queue",
     description:
-      "Server-side JSON export of pending written answers for offline / LLM-assisted grading. Feed the payload to a model, then POST the graded entries back with import_grades. Optionally scoped to one exam.",
+      "Export pending written answers for offline / LLM-assisted grading. format:'json' (default) returns a self-documenting payload to feed a model, then POST the graded entries back with import_grades. " +
+      "format:'csv' returns the Excel round-trip spreadsheet (columns attemptId, questionId, examTitle, student, score, feedback, prompt, studentAnswer, modelAnswer, rubric) — fill score/feedback in any spreadsheet app and post the CSV text back with import_grades.",
     inputSchema: {
       type: "object",
-      properties: { examId: { type: "string", description: "Scope the export to one exam. Omit for every exam with pending written answers." } },
+      properties: {
+        examId: { type: "string", description: "Scope the export to one exam. Omit for every exam with pending written answers." },
+        format: { type: "string", enum: ["json", "csv"], description: "json (default) or the CSV grading round-trip." },
+      },
     },
     run: async (ctx, args) => {
       const id = String(args?.examId ?? "").trim();
-      return examAdmin(ctx, `/v1/admin/exams/grading/export${id ? `?examId=${encodeURIComponent(id)}` : ""}`);
+      const csv = args?.format === "csv";
+      return examAdmin(ctx, `/v1/admin/exams/grading/export${csv ? ".csv" : ""}${id ? `?examId=${encodeURIComponent(id)}` : ""}`);
     },
   },
   {
     name: "import_grades",
     description:
-      "Apply graded written answers in bulk — the return path for export_grading_queue. Body: { grades: [{ attemptId, questionId, score (0–100), feedback }] }. " +
+      "Apply graded written answers in bulk — the return path for export_grading_queue. Pass either `grades` ({ attemptId, questionId, score (0–100), feedback }[]) or `csv` (the raw text of an export_grading_queue CSV with score/feedback filled in; columns matched by header name). " +
       "Scores recompute immediately; affected attempts re-release automatically when the exam's release policy allows. Requires the admin scope.",
     inputSchema: {
       type: "object",
@@ -247,12 +253,16 @@ export const EXAM_TOOLS: ToolDef[] = [
             required: ["attemptId", "questionId", "score"],
           },
         },
+        csv: { type: "string", description: "Raw CSV text from export_grading_queue format:'csv' with score (and optionally feedback) filled in — alternative to `grades`." },
       },
-      required: ["grades"],
     },
     run: async (ctx, args) => {
+      const csv = typeof args?.csv === "string" ? args.csv : "";
+      if (csv.trim()) {
+        return examAdmin(ctx, "/v1/admin/exams/grading/import", { method: "POST", contentType: "text/csv", bodyText: csv });
+      }
       const grades = args?.grades;
-      if (!Array.isArray(grades) || grades.length === 0) throw new ToolError("grades must be a non-empty array");
+      if (!Array.isArray(grades) || grades.length === 0) throw new ToolError("grades must be a non-empty array, or pass csv text");
       return examAdmin(ctx, "/v1/admin/exams/grading/import", { method: "POST", body: { grades } });
     },
   },

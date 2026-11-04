@@ -404,26 +404,26 @@ async function getApiBase(): Promise<string> {
  *  the same URL. Mutations and bodied requests bypass it. */
 const inflightGets = new Map<string, Promise<unknown>>();
 
-async function req<T>(path: string, method: string = "GET", body?: unknown): Promise<T> {
+async function req<T>(path: string, method: string = "GET", body?: unknown, contentType?: string): Promise<T> {
   const enabled = await cloudEnabled();
   if (!enabled) throw new AdminApiError(503, "Cloud features are disabled");
 
   if (method === "GET" && body === undefined) {
     const pending = inflightGets.get(path);
     if (pending) return pending as Promise<T>;
-    const run = reqInner<T>(path, method, body).finally(() => {
+    const run = reqInner<T>(path, method, body, contentType).finally(() => {
       if (inflightGets.get(path) === run) inflightGets.delete(path);
     });
     inflightGets.set(path, run);
     return run;
   }
-  return reqInner<T>(path, method, body);
+  return reqInner<T>(path, method, body, contentType);
 }
 
-async function reqInner<T>(path: string, method: string = "GET", body?: unknown): Promise<T> {
+async function reqInner<T>(path: string, method: string = "GET", body?: unknown, contentType?: string): Promise<T> {
   const base = await getApiBase();
   const session = readCloudSession();
-  const headers: Record<string, string> = { "content-type": "application/json" };
+  const headers: Record<string, string> = { "content-type": contentType ?? "application/json" };
   if (session?.token) headers["authorization"] = `Bearer ${session.token}`;
 
   const init: RequestInit = { method, headers };
@@ -1140,10 +1140,18 @@ export const adminApi = {
    *   grading). Optional examId filter. */
   examWrittenExport: (examId?: string) =>
                                                    reqBinary(examId ? `/v1/admin/exams/grading/export?examId=${encodeURIComponent(examId)}` : "/v1/admin/exams/grading/export"),
+  /** Pending written answers as the Excel grading round-trip CSV — fill
+   *   score/feedback in any spreadsheet and re-import the file. */
+  examWrittenExportCsv: (examId?: string) =>
+                                                   reqBinary(examId ? `/v1/admin/exams/grading/export.csv?examId=${encodeURIComponent(examId)}` : "/v1/admin/exams/grading/export.csv"),
   /** Apply graded written answers in bulk ({grades: [{attemptId,
    *   questionId, score 0–100, feedback?}]}). */
   examGradingImport: (grades: Array<{ attemptId: string; questionId: string; score: number; feedback?: string }>) =>
                                                    req<{ ok: boolean; applied: number; invalid: number; attemptsTouched: number; stillPending: number; truncatedAttempts?: number; errors?: Array<{ attemptId: string; error: string }> }>("/v1/admin/exams/grading/import", "POST", { grades }),
+  /** Re-import a filled-in grading CSV (the /grading/export.csv round-trip).
+   *   The worker parses the file authoritatively. */
+  examGradingImportCsv: (csv: string) =>
+                                                   req<{ ok: boolean; applied: number; invalid: number; attemptsTouched: number; stillPending: number; truncatedAttempts?: number; errors?: Array<{ attemptId: string; error: string }> }>("/v1/admin/exams/grading/import", "POST", csv, "text/csv"),
   /** Move pre-v3 exam rows from the core DB into the dedicated exams DB. */
   convertExam:    (id: string, targetType: "quiz" | "bank") =>
                                                    req<{ ok: boolean; contentId: string; contentType: string; nextStep: string }>(`/v1/admin/exams/${id}/convert`, "POST", { targetType }),

@@ -31,6 +31,8 @@ import {
   Clock,
   Database,
   Download,
+  FileSpreadsheet,
+  FileJson,
   Eye,
   FileBadge,
   FileText,
@@ -314,7 +316,9 @@ export function ExamsAdmin() {
                 hideOnMobile: true,
                 render: (e) => (
                   <div className="text-xs text-muted-foreground">
-                    {fmtDate(e.availableFrom, locale)} → {fmtDate(e.availableUntil, locale)}
+                    {!e.availableFrom && !e.availableUntil
+                      ? t("admin.exams.windowAlways")
+                      : <>{fmtDate(e.availableFrom, locale)} → {fmtDate(e.availableUntil, locale)}</>}
                   </div>
                 ),
               },
@@ -827,13 +831,31 @@ function GradingQueuePanel({ onBack }: { onBack: () => void }) {
             onClick={async () => {
               haptic("light");
               setExporting(true);
+              await downloadCsv(() => adminApi.examWrittenExportCsv(), "osler-written-grading.csv", (message) =>
+                toast({ title: t("admin.exams.exportFailed"), description: message, variant: "destructive" }));
+              setExporting(false);
+            }}
+          >
+            <FileSpreadsheet className={cn("size-3.5", exporting && "animate-pulse")} />
+            <span className="hidden md:inline">{t("admin.exams.gradingExportCsv")}</span>
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            className="gap-1.5"
+            disabled={exporting}
+            aria-label={t("admin.exams.gradingExportJson")}
+            title={t("admin.exams.gradingExportJson")}
+            onClick={async () => {
+              haptic("light");
+              setExporting(true);
               await downloadCsv(() => adminApi.examWrittenExport(), "osler-written-grading.json", (message) =>
                 toast({ title: t("admin.exams.exportFailed"), description: message, variant: "destructive" }));
               setExporting(false);
             }}
           >
-            <Download className={cn("size-3.5", exporting && "animate-pulse")} />
-            <span className="hidden md:inline">{t("admin.exams.gradingExport")}</span>
+            <FileJson className={cn("size-3.5", exporting && "animate-pulse")} />
+            <span className="hidden lg:inline">{t("admin.exams.gradingExportJson")}</span>
           </Button>
           <Button variant="outline" size="sm" className="gap-1.5" onClick={() => { haptic("selection"); setImportOpen(true); }}>
             <Upload className="size-3.5" />
@@ -882,32 +904,81 @@ function GradingQueuePanel({ onBack }: { onBack: () => void }) {
 }
 
 /**
- * GradingImportDialog — upload a graded written-grading file (the JSON the
- * export produces, with `score`/`feedback` filled in per item) and apply it
- * in bulk. The file is parsed and validated on the WORKER too; this dialog
- * only previews what it found so the admin sees the shape before sending.
+ * GradingImportDialog — upload a graded written-grading file and apply it in
+ * bulk. Accepts both round-trip formats: the CSV the export produces (fill
+ * score/feedback in any spreadsheet) and the JSON export (LLM pipelines).
+ * The file is parsed and validated on the WORKER too; this dialog only
+ * previews what it found so the admin sees the shape before sending.
  */
+type GradingImportPayload =
+  | { kind: "json"; grades: Array<{ attemptId: string; questionId: string; score: number; feedback?: string }> }
+  | { kind: "csv"; text: string; count: number };
+
+/** Count gradable rows in a grading CSV — mirrors the worker's header-name
+ *  matching (attemptId/questionId/score) so the preview matches what the
+ *  server will apply. Minimal RFC-4180 split (quotes, "" escapes). */
+function countCsvGradeRows(text: string): number {
+  const rows: string[][] = [];
+  let row: string[] = [], field = "", quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === '"' && text[i + 1] === '"') { field += '"'; i++; }
+      else if (ch === '"') quoted = false;
+      else field += ch;
+    } else if (ch === '"' && field === "") quoted = true;
+    else if (ch === ",") { row.push(field); field = ""; }
+    else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      row.push(field); field = "";
+      if (row.length > 1 || row[0] !== "") rows.push(row);
+      row = [];
+    } else field += ch;
+  }
+  if (field !== "" || row.length > 0) { row.push(field); if (row.length > 1 || row[0] !== "") rows.push(row); }
+  if (rows.length < 2) return 0;
+  const header = rows[0].map((h) => h.trim().toLowerCase());
+  const ai = header.indexOf("attemptid"), qi = header.indexOf("questionid"), si = header.indexOf("score");
+  if (ai < 0 || qi < 0 || si < 0) return 0;
+  let n = 0;
+  for (const r of rows.slice(1)) {
+    if ((r[ai] ?? "").trim() && (r[qi] ?? "").trim() && Number.isFinite(Number((r[si] ?? "").trim()))) n++;
+  }
+  return n;
+}
+
 function GradingImportDialog({ open, onOpenChange, onImported }: { open: boolean; onOpenChange: (open: boolean) => void; onImported: () => void }) {
   const { t } = useI18n();
-  const [grades, setGrades] = React.useState<Array<{ attemptId: string; questionId: string; score: number; feedback?: string }> | null>(null);
+  const [payload, setPayload] = React.useState<GradingImportPayload | null>(null);
   const [fileName, setFileName] = React.useState("");
   const [busy, setBusy] = React.useState(false);
 
   const reset = () => {
-    setGrades(null);
+    setPayload(null);
     setFileName("");
   };
 
   const pickFile = async (file: File | undefined) => {
     if (!file) return;
     try {
+      if (/\.csv$/i.test(file.name) || file.type === "text/csv") {
+        const text = await file.text();
+        const count = countCsvGradeRows(text);
+        if (count === 0) {
+          toast({ title: t("admin.exams.gradingImportInvalid"), variant: "destructive" });
+          return;
+        }
+        setPayload({ kind: "csv", text, count });
+        setFileName(file.name);
+        return;
+      }
       const parsed = JSON.parse(await file.text()) as { grades?: unknown } | unknown[];
       const list = Array.isArray(parsed) ? parsed : Array.isArray((parsed as { grades?: unknown }).grades) ? (parsed as { grades: unknown[] }).grades : null;
       if (!list || list.length === 0) {
         toast({ title: t("admin.exams.gradingImportInvalid"), variant: "destructive" });
         return;
       }
-      setGrades(list as Array<{ attemptId: string; questionId: string; score: number; feedback?: string }>);
+      setPayload({ kind: "json", grades: list as Array<{ attemptId: string; questionId: string; score: number; feedback?: string }> });
       setFileName(file.name);
     } catch (err) {
       toast({ title: t("admin.exams.gradingImportInvalid"), description: errText(err), variant: "destructive" });
@@ -915,10 +986,12 @@ function GradingImportDialog({ open, onOpenChange, onImported }: { open: boolean
   };
 
   const apply = async () => {
-    if (!grades) return;
+    if (!payload) return;
     setBusy(true);
     try {
-      const res = await adminApi.examGradingImport(grades);
+      const res = payload.kind === "csv"
+        ? await adminApi.examGradingImportCsv(payload.text)
+        : await adminApi.examGradingImport(payload.grades);
       toast({
         title: t("admin.exams.gradingImportDone"),
         description: t("admin.exams.gradingImportSummary", { applied: String(res.applied), attempts: String(res.attemptsTouched), pending: String(res.stillPending) }),
@@ -946,22 +1019,22 @@ function GradingImportDialog({ open, onOpenChange, onImported }: { open: boolean
             <span>{fileName || t("admin.exams.gradingImportPick")}</span>
             <input
               type="file"
-              accept="application/json,.json"
+              accept=".csv,.json,application/json,text/csv"
               className="hidden"
               onChange={(e) => { haptic("selection"); void pickFile(e.target.files?.[0]); }}
             />
           </label>
-          {grades && (
+          {payload && (
             <p className="text-xs text-muted-foreground">
-              {t("admin.exams.gradingImportFound", { n: String(grades.length) })}
+              {t("admin.exams.gradingImportFound", { n: String(payload.kind === "csv" ? payload.count : payload.grades.length) })}
             </p>
           )}
         </div>
         <DialogFooter>
           <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>{t("admin.exams.backToList")}</Button>
-          <Button size="sm" disabled={!grades || busy} onClick={() => { haptic("medium"); void apply(); }}>
+          <Button size="sm" disabled={!payload || busy} onClick={() => { haptic("medium"); void apply(); }}>
             {busy ? <RefreshCw className="me-1.5 size-3.5 animate-spin" /> : <ClipboardCheck className="me-1.5 size-3.5" />}
-            {grades ? t("admin.exams.gradingImportApply", { n: String(grades.length) }) : t("admin.exams.gradingImportApply", { n: "0" })}
+            {t("admin.exams.gradingImportApply", { n: String(payload ? (payload.kind === "csv" ? payload.count : payload.grades.length) : 0) })}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -1142,11 +1215,12 @@ function WrittenItemGrader({
         </div>
         <div className="grid gap-1">
           <Label className="text-[11px]">{t("admin.exams.gradingFeedback")}</Label>
-          <Input
+          <Textarea
+            rows={2}
             value={feedback}
             onChange={(e) => onFeedback(e.target.value)}
             placeholder={t("admin.exams.gradingFeedbackPlaceholder")}
-            className="text-xs"
+            className="min-h-16 resize-y text-xs"
           />
         </div>
       </div>

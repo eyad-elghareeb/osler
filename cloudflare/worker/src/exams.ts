@@ -1714,12 +1714,10 @@ async function persistWrittenGrades(
   return { verdict, gradedIds };
 }
 
-/** GET /v1/admin/exams/grading/export?examId=… — server-side JSON export of
- *  every still-pending written answer, with the model answer + rubric beside
- *  it: everything a teacher (or an LLM pipeline) needs to grade offline.
- *  The file documents its own import contract so the graded file can be
- *  posted straight back to /grading/import. */
-async function gradingExport(ctx: ExamRouteCtx, examIdFilter: string | null): Promise<Response> {
+/** Shared item collection for the written-grading exporters (JSON + CSV):
+ *  every still-pending written answer across pending attempts, with the
+ *  model answer + rubric beside it. */
+async function collectWrittenGradingItems(ctx: ExamRouteCtx, examIdFilter: string | null): Promise<any[]> {
   const db = examDb(ctx.env);
   const rows = await (
     examIdFilter
@@ -1767,6 +1765,16 @@ async function gradingExport(ctx: ExamRouteCtx, examIdFilter: string | null): Pr
       });
     }
   }
+  return items;
+}
+
+/** GET /v1/admin/exams/grading/export?examId=… — server-side JSON export of
+ *  every still-pending written answer, with the model answer + rubric beside
+ *  it: everything a teacher (or an LLM pipeline) needs to grade offline.
+ *  The file documents its own import contract so the graded file can be
+ *  posted straight back to /grading/import. */
+async function gradingExport(ctx: ExamRouteCtx, examIdFilter: string | null): Promise<Response> {
+  const items = await collectWrittenGradingItems(ctx, examIdFilter);
   const payload = {
     schema: "osler-exam-written-grading/1",
     generatedAt: new Date(ctx.now()).toISOString(),
@@ -1788,6 +1796,88 @@ async function gradingExport(ctx: ExamRouteCtx, examIdFilter: string | null): Pr
       "x-request-id": ctx.log.requestId,
     },
   });
+}
+
+/** GET /v1/admin/exams/grading/export.csv?examId=… — the same pending written
+ *  answers as an Excel-friendly CSV round-trip: fill the `score` (0–100) and
+ *  optional `feedback` columns in any spreadsheet, save as CSV, and post the
+ *  file back to /grading/import (text/csv). attemptId + questionId are the
+ *  import keys and must stay untouched. */
+async function gradingExportCsv(ctx: ExamRouteCtx, examIdFilter: string | null): Promise<Response> {
+  const items = await collectWrittenGradingItems(ctx, examIdFilter);
+  const lines = [csvRow(["attemptId", "questionId", "examTitle", "student", "score", "feedback", "prompt", "studentAnswer", "modelAnswer", "rubric"])];
+  for (const it of items) {
+    lines.push(csvRow([
+      it.attemptId,
+      it.questionId,
+      it.examTitle,
+      it.student,
+      "", // score — filled by the grader
+      "", // feedback — optional
+      it.prompt,
+      it.studentAnswer,
+      it.modelAnswer ?? "",
+      Array.isArray(it.rubric) ? it.rubric.join(" | ") : "",
+    ]));
+  }
+  return csvResponse(ctx.origin, ctx.log, "osler-written-grading.csv", "\uFEFF" + lines.join("\r\n"), ctx.now());
+}
+
+/** Minimal RFC-4180-style CSV row parser: quoted fields, "" escapes, CR/LF/
+ *  CRLF rows. Good enough for the grading round-trip (spreadsheet exports). */
+export function parseCsvRows(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = "";
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') { field += '"'; i++; }
+        else quoted = false;
+      } else field += ch;
+    } else if (ch === '"' && field === "") {
+      quoted = true;
+    } else if (ch === ",") {
+      row.push(field); field = "";
+    } else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      row.push(field); field = "";
+      if (row.length > 1 || row[0] !== "") rows.push(row);
+      row = [];
+    } else field += ch;
+  }
+  if (field !== "" || row.length > 0) {
+    row.push(field);
+    if (row.length > 1 || row[0] !== "") rows.push(row);
+  }
+  return rows;
+}
+
+/** CSV → grading entries for /grading/import. Columns are matched by HEADER
+ *  NAME (attemptId, questionId, score, feedback) so column order is free;
+ *  rows missing a key or a finite score are counted invalid. */
+export function normalizeGradingCsv(text: string): { grades: Array<{ attemptId: string; questionId: string; score: number; feedback?: string }>; invalid: number } {
+  const rows = parseCsvRows(text.replace(/^\uFEFF/, ""));
+  if (rows.length < 2) return { grades: [], invalid: 0 };
+  const header = rows[0].map((h) => h.trim().toLowerCase());
+  const ai = header.indexOf("attemptid");
+  const qi = header.indexOf("questionid");
+  const si = header.indexOf("score");
+  const fi = header.indexOf("feedback");
+  if (ai < 0 || qi < 0 || si < 0) return { grades: [], invalid: Math.max(0, rows.length - 1) };
+  const grades: Array<{ attemptId: string; questionId: string; score: number; feedback?: string }> = [];
+  let invalid = 0;
+  for (const row of rows.slice(1)) {
+    const attemptId = (row[ai] ?? "").trim();
+    const questionId = (row[qi] ?? "").trim();
+    const score = Number((row[si] ?? "").trim());
+    if (!attemptId || !questionId || !Number.isFinite(score)) { invalid++; continue; }
+    const feedback = fi >= 0 ? (row[fi] ?? "").trim() : "";
+    grades.push({ attemptId, questionId, score, ...(feedback ? { feedback: feedback.slice(0, 2000) } : {}) });
+  }
+  return { grades, invalid };
 }
 
 /** Cheap exam counters for the admin dashboard stats endpoint. Each query
@@ -2057,24 +2147,39 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     return json({ queue: out, serverTime: ctx.now() }, 200, origin, log);
   }
 
-  /* GET /v1/admin/exams/grading/export[?examId=…] — pending written answers
-   *  as a self-documenting JSON file for offline / LLM-assisted grading.
-   *  MUST be matched before the /:id routes (a bare "grading" would be a
-   *  valid exam id). */
+  /* GET /v1/admin/exams/grading/export[.csv][?examId=…] — pending written
+   *  answers for offline grading: JSON for LLM pipelines, CSV for spreadsheets
+   *  (Excel/Sheets round-trip). MUST be matched before the /:id routes (a
+   *  bare "grading" would be a valid exam id). */
+  if (request.method === "GET" && path === "/v1/admin/exams/grading/export.csv") {
+    return gradingExportCsv(ctx, (url.searchParams.get("examId") || "").trim() || null);
+  }
   if (request.method === "GET" && path === "/v1/admin/exams/grading/export") {
     return gradingExport(ctx, (url.searchParams.get("examId") || "").trim() || null);
   }
 
   /* POST /v1/admin/exams/grading/import — apply graded written answers in
-   *  bulk ({grades: [{attemptId, questionId, score 0–100, feedback?}]}).
-   *  Each attempt runs through the SAME scoring path as the manual queue
-   *  (recomputed verdict + incremental stats); grades on attempts that are
-   *  not pending submission are reported per-entry, never fail the batch. */
+   *  bulk. Body is either JSON ({grades: [{attemptId, questionId, score 0–100,
+   *  feedback?}]}) or the CSV the /grading/export.csv round-trip produces
+   *  (content-type text/csv; columns matched by header name). Each attempt
+   *  runs through the SAME scoring path as the manual queue (recomputed
+   *  verdict + incremental stats); grades on attempts that are not pending
+   *  submission are reported per-entry, never fail the batch. */
   if (request.method === "POST" && path === "/v1/admin/exams/grading/import") {
-    const body = await ctx.readJson(request).catch(() => null);
+    const contentType = (request.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+    let body: unknown = null;
+    let csvInvalid = 0;
+    if (contentType === "text/csv") {
+      const text = await request.text().catch(() => "");
+      const parsed = normalizeGradingCsv(text);
+      body = { grades: parsed.grades };
+      csvInvalid = parsed.invalid;
+    } else {
+      body = await ctx.readJson(request).catch(() => null);
+    }
     const { grades, invalid } = normalizeGradingImport(body);
     if (grades.length === 0) {
-      return json({ error: "No valid grades in the request — expected {grades: [{attemptId, questionId, score, feedback?}]}" }, 400, origin, log);
+      return json({ error: "No valid grades in the request — expected {grades: [{attemptId, questionId, score, feedback?}]} or a CSV from /grading/export.csv" }, 400, origin, log);
     }
     const byAttempt = new Map<string, Record<string, { score: number; feedback?: string }>>();
     for (const g of grades) {
@@ -2127,11 +2232,11 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
       const pending = await db.prepare("SELECT COUNT(*) AS n FROM exam_attempts WHERE exam_id = ? AND grading_status = 'pending'").bind(examId).first<any>();
       if (Number(pending?.n ?? 0) === 0) await releaseExamInternal(ctx, fresh);
     }
-    await ctx.auditLog(env, session.user.id, "exam_grading_import", null, { applied, attempts: attemptIds.length, invalid, errors: errors.length, stillPending: stillPendingTotal }, log);
+    await ctx.auditLog(env, session.user.id, "exam_grading_import", null, { applied, attempts: attemptIds.length, invalid: invalid + csvInvalid, errors: errors.length, stillPending: stillPendingTotal }, log);
     return json({
       ok: true,
       applied,
-      invalid,
+      invalid: invalid + csvInvalid,
       attemptsTouched: attemptIds.length - errors.length,
       stillPending: stillPendingTotal,
       ...(truncatedAttempts > 0 ? { truncatedAttempts } : {}),
