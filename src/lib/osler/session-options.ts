@@ -27,4 +27,21 @@ export interface AutoBlockRun {
   onlyMode?: import("./qbank-pool").OnlyMode;
   questionType?: "all" | "mcq" | "written";
   difficulty?: "all" | "easy" | "medium" | "hard";
+  /** Custom runs only: per-session timer. Chapter runs leave it unset so the
+   *  next block recomputes the default (question-count minutes). */
+  timerMinutes?: number;
+  /**
+   * Custom multi-pack run (Create tab auto-split): the filtered pool was
+   * split into explicit per-session id blocks instead of the pack's own
+   * chapters. When present, chapterIds stays empty and startNextAutoBlock
+   * rebuilds each block from these sources instead of a single activeItem.
+   */
+  customBlockIds?: string[][];
+  customSourceUids?: string[];
+  customTags?: string[];
+}
+
+/** Total blocks in a run — chapter runs use chapterIds, custom runs use customBlockIds. */
+export function autoBlockCount(run: AutoBlockRun): number {
+  return run.customBlockIds?.length ?? run.chapterIds.length;
 }

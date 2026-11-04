@@ -796,6 +796,11 @@ export const en = {
     "qbank.create.quickCount": "Quick count",
     "qbank.create.selectFolder": "Select folder",
     "qbank.create.deselectFolder": "Deselect folder",
+    "qbank.create.autoSplit": "Auto sessions",
+    "qbank.create.autoSplitDesc": "Split the filtered pool into back-to-back sessions — finish one and the results screen offers the next. No question repeats.",
+    "qbank.create.autoSessions": "Sessions",
+    "qbank.create.autoSplitPreview": "{n} sessions × up to {size} questions each · {total} questions in the run, no repeats.",
+    "qbank.create.autoBlockTitle": "Auto Session {n}",
 
     "qbank.chapters.title": "Chapters",
     "qbank.chapters.selectAll": "Select all",

@@ -16,6 +16,8 @@ import { SectionHeading, HubSkeleton, OslerCard, SelectableCard, Pill } from "@/
 import { Checkbox } from "@/components/ui/checkbox";
 import { Progress } from "@/components/ui/progress";
 import { TestMode, PackEntry, ENGINE_ICONS, findNodeByUid, Lightbulb, SummaryRow, countQuestions } from "./shared";
+import type { AutoBlockRun } from "@/lib/osler/session-options";
+import { Switch } from "@/components/ui/switch";
 
 
 
@@ -115,6 +117,7 @@ export function CreateTestTab({
       timerMinutes?: number;
       tagsFilter?: string[];
       onlyMode?: OnlyMode;
+      autoBlocks?: AutoBlockRun;
       savedDrafts?: Record<string, WrittenDraft>;
       savedRubricState?: Record<string, boolean[]>;
     }
@@ -151,6 +154,10 @@ export function CreateTestTab({
   const [questionType, setQuestionType] = React.useState<"all" | "mcq" | "written">("all");
   // Difficulty filter.
   const [difficulty, setDifficulty] = React.useState<"all" | "easy" | "medium" | "hard">("all");
+  // Auto sessions (armed toggle, mirrors the launch dialog's Auto): when on,
+  // Start splits the filtered pool into back-to-back blocks of `countInput`
+  // questions — session-by-session, no repeats — instead of one session.
+  const [autoSplit, setAutoSplit] = React.useState(false);
   // Ref for scrolling a pre-selected source into view.
   const preselectScrollRef = React.useRef<HTMLElement | null>(null);
 
@@ -328,6 +335,10 @@ export function CreateTestTab({
   React.useEffect(() => {
     if (!timerEditedRef.current) setTimerMinutes(String(desiredCount));
   }, [desiredCount]);
+  // Auto sessions: with the toggle armed, the count stepper is the
+  // per-session size and the pool becomes that many back-to-back blocks.
+  const sessionSize = desiredCount;
+  const plannedSessions = totalAvailable > 0 ? Math.ceil(totalAvailable / sessionSize) : 0;
   // Clamp the stepper value if it overshoots the new pool size.
   React.useEffect(() => {
     const parsed = parseInt(countInput) || 0;
@@ -391,6 +402,54 @@ export function CreateTestTab({
     }
     const workingPool = filteredPool;
     const effectiveCount = Math.max(1, Math.min(parseInt(countInput) || workingPool.length, workingPool.length));
+    const title =
+      selectedEntries.length === 1
+        ? selectedEntries[0].node.title
+        : `${selectedEntries.length} ${t("qbank.create.sources")}`;
+    const timerFor = () => (testMode === "timed" ? Math.max(1, Math.min(720, parseInt(timerMinutes, 10) || effectiveCount)) : undefined);
+
+    // Auto sessions (armed): split the whole filtered pool into back-to-back
+    // blocks of `effectiveCount` questions (order applied first), start block
+    // 1 now, and hand the run plan to the session so the results screen
+    // chains the next block exactly like the packaged chapters Auto run.
+    if (autoSplit && workingPool.length > effectiveCount) {
+      const ordered = pickQuestions(workingPool, workingPool.length, order);
+      const blockPools: PoolQuestion[][] = [];
+      for (let i = 0; i < ordered.length; i += effectiveCount) {
+        blockPools.push(ordered.slice(i, i + effectiveCount));
+      }
+      const first = blockPools[0];
+      const poolHasMcq = first.some((q) => q.correct >= 0);
+      const poolHasWritten = first.some((q) => q.correct < 0);
+      const engine: EngineType = poolHasMcq && poolHasWritten
+        ? "mixed"
+        : sharedFamily === "written" ? "written" : (selectedEntries[0]?.node.type as EngineType) ?? "quiz";
+      const run: AutoBlockRun = {
+        chapterIds: [],
+        titles: blockPools.map((_, i) => t("qbank.create.autoBlockTitle", { n: i + 1 })),
+        index: 0,
+        mode: testMode,
+        order,
+        onlyMode,
+        questionType,
+        difficulty,
+        timerMinutes: timerFor(),
+        customBlockIds: blockPools.map((block) => block.map((q) => q.id)),
+        customSourceUids: selectedSourceUids,
+        customTags: selectedTags.length > 0 ? selectedTags : undefined,
+      };
+      onStartCustomSession(first, {
+        title,
+        engine,
+        mode: testMode,
+        timerMinutes: timerFor(),
+        tagsFilter: selectedTags,
+        onlyMode,
+        autoBlocks: run,
+      });
+      return;
+    }
+
     const finalPool = pickQuestions(workingPool, effectiveCount, order);
     if (finalPool.length === 0) return;
     // The session's engine — derived from the final pool's composition so
@@ -401,17 +460,11 @@ export function CreateTestTab({
     const engine: EngineType = poolHasMcq && poolHasWritten
       ? "mixed"
       : sharedFamily === "written" ? "written" : (selectedEntries[0]?.node.type as EngineType) ?? "quiz";
-    const title =
-      selectedEntries.length === 1
-        ? selectedEntries[0].node.title
-        : `${selectedEntries.length} ${t("qbank.create.sources")}`;
     onStartCustomSession(finalPool, {
       title,
       engine,
       mode: testMode,
-      timerMinutes: testMode === "timed"
-        ? Math.max(1, Math.min(720, parseInt(timerMinutes, 10) || effectiveCount))
-        : undefined,
+      timerMinutes: timerFor(),
       tagsFilter: selectedTags,
       onlyMode,
     });
@@ -926,6 +979,29 @@ export function CreateTestTab({
                 <span className="text-xs text-muted-foreground">{t("qbank.launch.minutes")}</span>
               </div>
             )}
+
+            {/* Auto sessions toggle — the Create tab's version of the launch
+                dialog's chapter Auto run. When armed, the count above becomes
+                the per-session size and Start splits the whole pool into
+                back-to-back blocks; results offer the next one each time. */}
+            <div className="flex basis-full items-center gap-3 border-t border-border pt-3">
+              <div className="min-w-0 flex-1">
+                <p className="text-sm font-medium text-foreground">{t("qbank.create.autoSplit")}</p>
+                <p className="text-xs text-muted-foreground mt-0.5">{t("qbank.create.autoSplitDesc")}</p>
+              </div>
+              <Switch
+                checked={autoSplit}
+                onCheckedChange={(v) => { haptic("selection"); setAutoSplit(v); }}
+              />
+            </div>
+            {autoSplit && plannedSessions > 0 && (
+              <div className="flex basis-full items-start gap-2 rounded-xl border border-primary/20 bg-primary/[0.03] px-3 py-2.5">
+                <Sparkles className="mt-0.5 size-3.5 shrink-0 text-primary" />
+                <p className="text-xs leading-relaxed text-muted-foreground">
+                  {t("qbank.create.autoSplitPreview", { n: plannedSessions, size: sessionSize, total: totalAvailable })}
+                </p>
+              </div>
+            )}
           </div>
         </OslerCard>
       </div>
@@ -944,6 +1020,12 @@ export function CreateTestTab({
                 label={t("qbank.home.questionsLabel")}
                 value={totalAvailable > 0 ? String(desiredCount) : "—"}
               />
+              {autoSplit && (
+                <SummaryRow
+                  label={t("qbank.create.autoSessions")}
+                  value={totalAvailable > 0 ? `${plannedSessions} × ${sessionSize}` : "0"}
+                />
+              )}
               {testMode === "timed" && (
                 <SummaryRow
                   label={t("qbank.launch.timerMinutes")}

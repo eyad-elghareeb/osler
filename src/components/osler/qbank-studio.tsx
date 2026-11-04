@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { X, Home, ListChecks } from "lucide-react";
 import { loadContentByUid, loadNodeByUid, nodeUrls } from "@/lib/osler/content";
 import { toast } from "@/hooks/use-toast";
-import { contentToQuestions as poolContentToQuestions, filterPoolByProgress, filterPoolByChapters, filterPoolByQuestionType, filterPoolByDifficulty, pickQuestions, getChapters, type PoolQuestion, type OnlyMode } from "@/lib/osler/qbank-pool";
+import { contentToQuestions as poolContentToQuestions, filterPoolByProgress, filterPoolByTags, filterPoolByChapters, filterPoolByQuestionType, filterPoolByDifficulty, pickQuestions, getChapters, type PoolQuestion, type OnlyMode } from "@/lib/osler/qbank-pool";
 import type { AnyContent, EngineType, ContentTreeNode } from "@/lib/osler/types";
 import { storage, sessions, quizSettings as quizSettingsStore, type SavedSession, type WrittenDraft, type HighlightItem } from "@/lib/osler/storage";
 import { buildArticleDisplayTree, listAllArticles, loadArticleTree } from "@/lib/osler/articles";
@@ -29,7 +29,7 @@ import { haptic } from "@/lib/osler/native";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
 import { EmptyState } from "@/components/osler/ui-primitives";
-import type { SessionMode, SessionOrder, SessionStartOptions } from "@/lib/osler/session-options";
+import { autoBlockCount, type AutoBlockRun, type SessionMode, type SessionOrder, type SessionStartOptions } from "@/lib/osler/session-options";
 import { routeFor, useOslerRouter } from "@/lib/osler/navigation";
 import { markSessionDismissed, isSessionDismissed, clearSessionDismissed } from "@/components/osler/resume-session-dialog";
 import { queueChoiceStat, flushQuestionStats, type QuestionChoiceStats } from "@/lib/osler/question-stats";
@@ -605,7 +605,7 @@ export function QBankStudio({
   );
 
   const startCustomSession = React.useCallback(
-    async (pool: PoolQuestion[], meta: { title: string; engine: EngineType; mode?: TestMode; timerMinutes?: number; dismissAfterCorrect?: boolean; tagsFilter?: string[]; onlyMode?: OnlyMode; isReview?: boolean; savedDrafts?: Record<string, WrittenDraft>; savedRubricState?: Record<string, boolean[]>; savedAnswers?: Record<number, number>; savedRevealed?: Record<number, boolean>; savedFlagged?: Record<number, boolean>; savedRatings?: Record<string, "easy" | "hard" | "unknown">; savedQuestionTimes?: Record<string, number>; savedHighlights?: Record<number, HighlightItem[]> }) => {
+    async (pool: PoolQuestion[], meta: { title: string; engine: EngineType; mode?: TestMode; timerMinutes?: number; dismissAfterCorrect?: boolean; tagsFilter?: string[]; onlyMode?: OnlyMode; autoBlocks?: AutoBlockRun; isReview?: boolean; savedDrafts?: Record<string, WrittenDraft>; savedRubricState?: Record<string, boolean[]>; savedAnswers?: Record<number, number>; savedRevealed?: Record<number, boolean>; savedFlagged?: Record<number, boolean>; savedRatings?: Record<string, "easy" | "hard" | "unknown">; savedQuestionTimes?: Record<string, number>; savedHighlights?: Record<number, HighlightItem[]> }) => {
       if (pool.length === 0) return;
       const sessionId = `custom-${Date.now()}`;
       const totalTime = (meta.timerMinutes ?? pool.length) * 60;
@@ -635,6 +635,7 @@ export function QBankStudio({
         tagsFilter: meta.tagsFilter,
         onlyMode: meta.onlyMode,
         dismissAfterCorrect: meta.dismissAfterCorrect,
+        autoBlocks: meta.autoBlocks,
         isReview: meta.isReview,
       });
       setMode(meta.isReview ? "review" : "quiz");
@@ -1175,27 +1176,82 @@ export function QBankStudio({
     });
   }, [startCustomSession]);
 
-  // Auto-block run: launch the next chapter of the same run with the run's
-  // stored mode/order/filters. The dialog's Auto button starts index 0; each
-  // results screen offers the following block until the chapters run out.
+  // Auto-block run: launch the next block of the same run with the run's
+  // stored mode/order/filters. Chapter runs (launch dialog's Auto button)
+  // re-filter the active pack's chapters; custom runs (Create tab auto-split)
+  // reload the stored source packs and serve the precomputed id block — so a
+  // multi-pack, randomized split keeps running session-by-session with no
+  // repeats. Each results screen offers the following block until the run ends.
   const startNextAutoBlock = React.useCallback(() => {
     const s = sessionRef.current;
-    if (!s?.autoBlocks || s.isReview) return;
-    const next = s.autoBlocks.index + 1;
-    if (next >= s.autoBlocks.chapterIds.length) return;
-    if (!activeItem || !activeContent) return;
+    const run = s?.autoBlocks;
+    if (!run || s.isReview) return;
+    const next = run.index + 1;
+    if (next >= autoBlockCount(run)) return;
     haptic("selection");
     setStartDialogOpen(false);
-    void startSession(activeItem, activeContent, {
-      order: s.autoBlocks.order,
-      mode: s.autoBlocks.mode,
-      onlyMode: s.autoBlocks.onlyMode ?? "all",
-      chapters: [s.autoBlocks.chapterIds[next]],
-      questionType: s.autoBlocks.questionType,
-      difficulty: s.autoBlocks.difficulty,
-      autoBlocks: true,
-    });
-  }, [activeContent, activeItem, startSession]);
+    const blockIds = run.customBlockIds;
+    if (!blockIds) {
+      if (!activeItem || !activeContent) return;
+      void startSession(activeItem, activeContent, {
+        order: run.order,
+        mode: run.mode,
+        onlyMode: run.onlyMode ?? "all",
+        chapters: [run.chapterIds[next]],
+        questionType: run.questionType,
+        difficulty: run.difficulty,
+        autoBlocks: true,
+      });
+      return;
+    }
+    void (async () => {
+      try {
+        // Rebuild the merged pool from the run's stored sources, re-apply the
+        // stored filters, then serve exactly the block's ids. Blocks are
+        // disjoint at plan time, so this is what makes the run non-repeating.
+        const ids = new Set(blockIds[next]);
+        let pool: PoolQuestion[] = [];
+        let firstType: EngineType | undefined;
+        for (const uid of run.customSourceUids ?? []) {
+          try {
+            const content = await loadContentByUid(uid);
+            if (!content) continue;
+            firstType ??= content.type as EngineType;
+            let node: ContentTreeNode | undefined;
+            try {
+              node = await loadNodeByUid(uid, content.type as EngineType);
+            } catch {}
+            pool.push(...poolContentToQuestions(content, uid, content.meta.title, node) as PoolQuestion[]);
+          } catch (e) {
+            console.warn(`[auto-block] Failed to load source ${uid}:`, e);
+          }
+        }
+        if (run.customTags?.length) pool = filterPoolByTags(pool, run.customTags);
+        if (run.questionType && run.questionType !== "all") pool = filterPoolByQuestionType(pool, run.questionType);
+        if (run.difficulty && run.difficulty !== "all") pool = filterPoolByDifficulty(pool, run.difficulty);
+        if (run.onlyMode && run.onlyMode !== "all") pool = filterPoolByProgress(pool, run.onlyMode);
+        pool = pool.filter((q) => ids.has(q.id));
+        if (pool.length === 0) {
+          toast({ title: t("qbank.review.noQuestions") });
+          return;
+        }
+        const hasMcq = pool.some((q) => q.correct >= 0);
+        const hasWritten = pool.some((q) => q.correct < 0);
+        const engine: EngineType = hasMcq && hasWritten ? "mixed" : firstType ?? "quiz";
+        await startCustomSession(pool, {
+          title: run.titles[next] ? `${s.itemTitle} — ${run.titles[next]}` : s.itemTitle,
+          engine,
+          mode: run.mode,
+          timerMinutes: run.timerMinutes,
+          onlyMode: run.onlyMode,
+          autoBlocks: { ...run, index: next },
+        });
+      } catch (e) {
+        console.error("[auto-block] Failed to start the next block:", e);
+        toast({ title: t("qbank.review.noQuestions") });
+      }
+    })();
+  }, [activeContent, activeItem, startSession, startCustomSession, t]);
 
   // Enter read-only review for the just-finished session, reusing the
   // in-memory questions/answers — no pool rebuild, no tracker write. In

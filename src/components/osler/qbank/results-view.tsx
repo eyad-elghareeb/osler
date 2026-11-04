@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { generateResultsPdf, downloadPdf } from "@/lib/osler/pdf";
 import { WRITTEN_PASSING_PERCENT } from "@/lib/osler/grading";
+import { autoBlockCount } from "@/lib/osler/session-options";
 import { type PdfExportOptions } from "@/components/osler/pdf-export-dialog";
 import { PdfExportDialog } from "@/components/osler/lazy-tools";
 import { PageHeader, SectionHeading, SegmentedControl, StatTile } from "@/components/osler/ui-primitives";
@@ -439,6 +440,16 @@ export function ResultsView({
     }
   };
 
+  // Auto-block run summary — chapter runs count blocks via chapterIds,
+  // custom (Create tab auto-split) runs via customBlockIds.
+  const autoRun = session.autoBlocks
+    ? {
+        next: session.autoBlocks.index + 1,
+        total: autoBlockCount(session.autoBlocks),
+        nextTitle: session.autoBlocks.titles[session.autoBlocks.index + 1] ?? "",
+      }
+    : null;
+
   return (
     // WEBKIT-FLEX-HEIGHT FIX: `flex-1 min-h-0`, not the `h-full` that
     // `.osler-page` carries — this root mounts directly under the
@@ -546,14 +557,14 @@ export function ResultsView({
                 <Button size="lg" onClick={() => onReview()} className="w-full">
                   <BookOpen className="size-4 me-1.5" /> {t("qbank.review.title")}
                 </Button>
-                {session.autoBlocks && onNextBlock && (
-                  session.autoBlocks.index + 1 < session.autoBlocks.chapterIds.length ? (
+                {autoRun && onNextBlock && (
+                  autoRun.next < autoRun.total ? (
                     <Button size="lg" variant="outline" onClick={onNextBlock} className="w-full border-primary/40 text-primary-bright">
                       <Layers className="size-4 me-1.5" />{" "}
                       {t("qbank.results.nextBlock", {
-                        title: session.autoBlocks.titles[session.autoBlocks.index + 1] ?? "",
-                        done: session.autoBlocks.index + 1,
-                        total: session.autoBlocks.chapterIds.length,
+                        title: autoRun.nextTitle,
+                        done: autoRun.next,
+                        total: autoRun.total,
                       })}
                     </Button>
                   ) : (
