@@ -1,0 +1,303 @@
+/**
+ * Exam-mode MCP tools.
+ *
+ * Every tool dispatches a fabricated Request through handleExamAdminRoutes —
+ * the exact code path the web admin panel uses — so validation, audit
+ * logging, release emails, per-user rate limits and the strict dedicated-DB
+ * contract are identical across interfaces (the same "one adopt core" rule
+ * the content tools follow). Nothing here re-implements exam business logic.
+ *
+ * All exam tools require the `admin` scope: handleExamAdminRoutes answers 403
+ * for content_admin tokens, and this module surfaces that as a ToolError.
+ */
+import { handleExamAdminRoutes, type ExamRouteCtx } from "../exams";
+import { ToolError, type McpCtx, type ToolDef } from "./tools";
+
+const str = (description: string) => ({ type: "string", description });
+
+/** Builds a minimal ExamRouteCtx around an MCP context. The fabricated
+ *  request carries the MCP request's real origin so asset tickets and
+ *  release emails embed URLs the student app can actually open. */
+function examRouteCtx(ctx: McpCtx, request: Request): ExamRouteCtx {
+  if (!ctx.env.EXAMS_DB) {
+    throw new ToolError(
+      "Exams are not configured on this instance: the dedicated EXAMS_DB binding is missing. " +
+        "Provision it with `npm run cloudflare-init` — the admin Exams console shows the same state."
+    );
+  }
+  const url = new URL(request.url);
+  return {
+    request,
+    env: ctx.env as unknown as ExamRouteCtx["env"],
+    session: { user: { id: ctx.userId, role: "admin" }, sessionId: `mcp:${ctx.tokenId}` },
+    url,
+    origin: ctx.origin ?? url.origin,
+    log: { requestId: ctx.tokenId },
+    isAdmin: ctx.scope === "admin",
+    json: (body, status = 200) => Response.json(body, { status }),
+    readJson: (req) => req.json(),
+    r2Get: (_env, key) => ctx.r2Get(key),
+    r2Put: (_env, key, text, contentType) => ctx.r2Put(key, text, contentType),
+    auditLog: (_env, _actorId, action, targetId, detail) => ctx.audit(action, targetId, detail),
+    id: () => ctx.uuid(),
+    now: () => Date.now(),
+    // MCP calls are already rate-limited per token by the host; the exam
+    // routes' per-user limiter would only double-count the same caller.
+    rateLimitUser: () => true,
+    waitUntil: (promise) => ctx.waitUntil?.(promise),
+  };
+}
+
+/** Dispatches one fabricated admin-exams request and unwraps the response.
+ *  JSON bodies come back parsed; CSV endpoints come back as { csv: string }. */
+async function examAdmin(ctx: McpCtx, path: string, init?: { method?: string; body?: unknown }): Promise<unknown> {
+  const method = init?.method ?? "GET";
+  const base = ctx.origin ?? "https://osler.local";
+  const request = new Request(`${base}${path}`, {
+    method,
+    headers: init?.body != null ? { "content-type": "application/json" } : undefined,
+    body: init?.body != null ? JSON.stringify(init.body) : undefined,
+  });
+  const response = await handleExamAdminRoutes(examRouteCtx(ctx, request));
+  if (!response) throw new ToolError(`No exam route matched ${method} ${path}`);
+  const text = await response.text();
+  let parsed: unknown = null;
+  try {
+    parsed = text ? JSON.parse(text) : null;
+  } catch {
+    parsed = null; // CSV / non-JSON
+  }
+  if (!response.ok) {
+    const err = parsed as { error?: string; code?: string } | null;
+    const msg = err?.error ?? text.slice(0, 300) ?? `HTTP ${response.status}`;
+    throw new ToolError(`Exam API ${response.status}${err?.code ? ` (${err.code})` : ""}: ${msg}`);
+  }
+  const contentType = response.headers.get("content-type") ?? "";
+  if (!contentType.includes("application/json")) return { csv: text };
+  return parsed;
+}
+
+/** Shared config schema for create_exam / update_exam — mirrors parseExamConfig. */
+const examConfigProps = {
+  durationMinutes: { type: "number", description: "Exam length in minutes (1–600). The server clock enforces it; it never pauses." },
+  attemptsPolicy: { type: "string", enum: ["single", "multiple"], description: "Whether students may retake the exam." },
+  maxAttempts: { type: "number", description: "With attemptsPolicy=multiple: attempts allowed per student (1–50). Defaults to unlimited." },
+  availableFrom: { type: "number", description: "Epoch-ms when the exam opens. Omit = open immediately." },
+  availableUntil: { type: "number", description: "Epoch-ms when the exam closes. Omit = open-ended." },
+  releasePolicy: { type: "string", enum: ["immediate", "manual"], description: "immediate = grades publish the moment grading finishes; manual = admin (or releaseAt schedule) publishes." },
+  releaseAt: { type: "number", description: "Epoch-ms scheduled release (only with releasePolicy=manual). The hourly cron publishes when due." },
+  showAnswers: { type: "string", enum: ["full", "score_only"], description: "full = students see the key, explanations and written feedback; score_only = score ring only." },
+  passingPercent: { type: "number", description: "Pass mark 0–100. Omit = no pass/fail split." },
+  shuffleQuestions: { type: "boolean", description: "Shuffle question order per attempt." },
+  notifyEmail: { type: "boolean", description: "Email students when grades release (requires the email relay). Default true." },
+};
+
+export const EXAM_TOOLS: ToolDef[] = [
+  {
+    name: "list_exams",
+    description:
+      "List every scheduled exam with aggregate attempt stats (attempts, distinct students, submitted, in-progress, pending grading, average score). " +
+      "Answers { notConfigured: true } when the instance has no dedicated exams database.",
+    inputSchema: { type: "object", properties: {} },
+    run: async (ctx) => examAdmin(ctx, "/v1/admin/exams"),
+  },
+  {
+    name: "get_exam",
+    description:
+      "Full detail for one exam: schedule config, pack summary (item types and counts), per-question difficulty stats and the attempts list. " +
+      "Pass include=\"scores\" for the full scores panel (every attempt with verdicts and the answer key) or include=\"attempts\" for the attempts list only.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        examId: str("Exam id (from list_exams)."),
+        include: { type: "string", enum: ["scores", "attempts"], description: "scores = full scores payload including the answer key; attempts = attempt list only. Omit for config + pack summary + per-question stats." },
+      },
+      required: ["examId"],
+    },
+    run: async (ctx, args) => {
+      const id = String(args?.examId ?? "").trim();
+      if (!id) throw new ToolError("examId is required");
+      const include = args?.include === "scores" ? "?include=scores" : args?.include === "attempts" ? "?include=attempts" : "";
+      return examAdmin(ctx, `/v1/admin/exams/${encodeURIComponent(id)}${include}`);
+    },
+  },
+  {
+    name: "create_exam",
+    description:
+      "Schedule an exam around an EXISTING exam-type content pack (create the pack first with create_content_draft/content_pack using contentType \"exam\" — validate_content supports it). " +
+      "Returns the created exam. Requires the admin scope.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        contentId: str("Content object id of the exam-type pack."),
+        title: { type: "string", description: "Display title. Defaults to the pack's title." },
+        ...examConfigProps,
+      },
+      required: ["contentId", "durationMinutes", "attemptsPolicy", "releasePolicy"],
+    },
+    run: async (ctx, args) => {
+      const body: Record<string, unknown> = { contentId: String(args?.contentId ?? "").trim() };
+      if (!body.contentId) throw new ToolError("contentId is required");
+      for (const key of ["title", "durationMinutes", "attemptsPolicy", "maxAttempts", "availableFrom", "availableUntil", "releasePolicy", "releaseAt", "showAnswers", "passingPercent", "shuffleQuestions", "notifyEmail"]) {
+        if (args?.[key] !== undefined) body[key] = args[key];
+      }
+      return examAdmin(ctx, "/v1/admin/exams", { method: "POST", body });
+    },
+  },
+  {
+    name: "update_exam",
+    description:
+      "Edit an exam's schedule config (window, attempts, duration, pass mark, release policy, answer visibility). Affects NEW attempts only — in-flight attempts keep their original contract. Requires the admin scope.",
+    inputSchema: {
+      type: "object",
+      properties: { examId: str("Exam id."), ...examConfigProps },
+      required: ["examId"],
+    },
+    run: async (ctx, args) => {
+      const id = String(args?.examId ?? "").trim();
+      if (!id) throw new ToolError("examId is required");
+      const body: Record<string, unknown> = {};
+      for (const key of ["durationMinutes", "attemptsPolicy", "maxAttempts", "availableFrom", "availableUntil", "releasePolicy", "releaseAt", "showAnswers", "passingPercent", "shuffleQuestions", "notifyEmail"]) {
+        if (args?.[key] !== undefined) body[key] = args[key];
+      }
+      if (Object.keys(body).length === 0) throw new ToolError("Provide at least one config field to update");
+      return examAdmin(ctx, `/v1/admin/exams/${encodeURIComponent(id)}`, { method: "PATCH", body });
+    },
+  },
+  {
+    name: "exam_action",
+    description:
+      "Lifecycle actions on a scheduled exam. close = stop accepting new attempts (in-flight attempts finish normally). " +
+      "release = publish grades to students now (notification + optional email). convert = turn the exam pack into a normal quiz/bank draft for reuse. " +
+      "delete = remove the exam AND every attempt — irreversible, admin scope only.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        examId: str("Exam id."),
+        action: { type: "string", enum: ["close", "release", "convert", "delete"], description: "Lifecycle action." },
+      },
+      required: ["examId", "action"],
+    },
+    run: async (ctx, args) => {
+      const id = encodeURIComponent(String(args?.examId ?? "").trim());
+      const action = String(args?.action ?? "");
+      if (!id) throw new ToolError("examId is required");
+      if (action === "close") return examAdmin(ctx, `/v1/admin/exams/${id}/close`, { method: "POST" });
+      if (action === "release") return examAdmin(ctx, `/v1/admin/exams/${id}/release`, { method: "POST" });
+      if (action === "convert") return examAdmin(ctx, `/v1/admin/exams/${id}/convert`, { method: "POST" });
+      if (action === "delete") return examAdmin(ctx, `/v1/admin/exams/${id}`, { method: "DELETE" });
+      throw new ToolError("action must be close, release, convert or delete");
+    },
+  },
+  {
+    name: "get_exam_attempt",
+    description:
+      "One attempt in full: every answer, per-question verdict, the answer key (admin-only view), written answers with any grader feedback, timing and flags. Use it to investigate a disputed result or to grade manually.",
+    inputSchema: {
+      type: "object",
+      properties: { examId: str("Exam id."), attemptId: str("Attempt id (from get_exam include=attempts or list_grading_queue).") },
+      required: ["examId", "attemptId"],
+    },
+    run: async (ctx, args) => {
+      const id = encodeURIComponent(String(args?.examId ?? "").trim());
+      const attemptId = encodeURIComponent(String(args?.attemptId ?? "").trim());
+      if (!id || !attemptId) throw new ToolError("examId and attemptId are required");
+      return examAdmin(ctx, `/v1/admin/exams/${id}/attempts/${attemptId}`);
+    },
+  },
+  {
+    name: "list_grading_queue",
+    description:
+      "Every submitted attempt with written answers still awaiting a grade — the student's answer alongside the model answer and rubric, plus any partial grades already applied. Oldest first, capped at 100.",
+    inputSchema: { type: "object", properties: {} },
+    run: async (ctx) => examAdmin(ctx, "/v1/admin/exams/grading"),
+  },
+  {
+    name: "export_grading_queue",
+    description:
+      "Server-side JSON export of pending written answers for offline / LLM-assisted grading. Feed the payload to a model, then POST the graded entries back with import_grades. Optionally scoped to one exam.",
+    inputSchema: {
+      type: "object",
+      properties: { examId: { type: "string", description: "Scope the export to one exam. Omit for every exam with pending written answers." } },
+    },
+    run: async (ctx, args) => {
+      const id = String(args?.examId ?? "").trim();
+      return examAdmin(ctx, `/v1/admin/exams/grading/export${id ? `?examId=${encodeURIComponent(id)}` : ""}`);
+    },
+  },
+  {
+    name: "import_grades",
+    description:
+      "Apply graded written answers in bulk — the return path for export_grading_queue. Body: { grades: [{ attemptId, questionId, score (0–100), feedback }] }. " +
+      "Scores recompute immediately; affected attempts re-release automatically when the exam's release policy allows. Requires the admin scope.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        grades: {
+          type: "array",
+          description: "Graded entries: { attemptId, questionId, score, feedback }.",
+          items: {
+            type: "object",
+            properties: {
+              attemptId: str("Attempt id."),
+              questionId: str("Written question id."),
+              score: { type: "number", description: "0–100." },
+              feedback: { type: "string", description: "Feedback shown to the student." },
+            },
+            required: ["attemptId", "questionId", "score"],
+          },
+        },
+      },
+      required: ["grades"],
+    },
+    run: async (ctx, args) => {
+      const grades = args?.grades;
+      if (!Array.isArray(grades) || grades.length === 0) throw new ToolError("grades must be a non-empty array");
+      return examAdmin(ctx, "/v1/admin/exams/grading/import", { method: "POST", body: { grades } });
+    },
+  },
+  {
+    name: "grade_attempt",
+    description:
+      "Grade the written answers of ONE attempt: { written: { [questionId]: { score (0–100), feedback } } }. Scores recompute immediately; the attempt re-releases per the exam's release policy. Requires the admin scope.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        examId: str("Exam id."),
+        attemptId: str("Attempt id."),
+        written: {
+          type: "object",
+          description: "Map of written question id → { score, feedback }.",
+          additionalProperties: {
+            type: "object",
+            properties: { score: { type: "number", description: "0–100." }, feedback: { type: "string" } },
+            required: ["score"],
+          },
+        },
+      },
+      required: ["examId", "attemptId", "written"],
+    },
+    run: async (ctx, args) => {
+      const id = encodeURIComponent(String(args?.examId ?? "").trim());
+      const attemptId = encodeURIComponent(String(args?.attemptId ?? "").trim());
+      const written = args?.written;
+      if (!id || !attemptId) throw new ToolError("examId and attemptId are required");
+      if (!written || typeof written !== "object" || Object.keys(written).length === 0) throw new ToolError("written must map at least one question id to a score");
+      return examAdmin(ctx, `/v1/admin/exams/${id}/attempts/${attemptId}/grade`, { method: "POST", body: { written } });
+    },
+  },
+  {
+    name: "export_exam_csv",
+    description:
+      "Export scores as CSV text. With examId: the full per-exam scores sheet (one row per attempt: student, started/submitted, score, per-question verdicts, written feedback). " +
+      "Without examId: the cross-exam gradebook (one row per student × exam).",
+    inputSchema: {
+      type: "object",
+      properties: { examId: { type: "string", description: "Omit for the cross-exam gradebook." } },
+    },
+    run: async (ctx, args) => {
+      const id = String(args?.examId ?? "").trim();
+      return examAdmin(ctx, id ? `/v1/admin/exams/${encodeURIComponent(id)}/scores.csv` : "/v1/admin/exams/gradebook.csv");
+    },
+  },
+];

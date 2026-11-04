@@ -200,6 +200,8 @@ export async function handleMcpRequest(request: Request, env: any & McpEnv, orig
     getAnalyticsOverview: host.getAnalyticsOverview ? (days) => host.getAnalyticsOverview!(env, days) : undefined,
     getJsErrors: host.getJsErrors ? (opts) => host.getJsErrors!(env, opts) : undefined,
     uuid: () => crypto.randomUUID(),
+    origin,
+    waitUntil: host.waitUntil ? (promise) => host.waitUntil!(promise) : undefined,
   };
 
   log.info("mcp_request", { tokenId: auth.tokenId, username: auth.username, scope: auth.scope });

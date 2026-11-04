@@ -14,6 +14,7 @@ import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT } from "../backfill-adopt";
 import { clampInt, r2KeyTooLong, bytesToDataUri, MAX_DRAFT_BODY_BYTES, ROUNDTRIP_MAX_ASSETS, ROUNDTRIP_ASSET_FILE_BYTES, assertImportAssetShape } from "../r2-keys";
 import { escapeLike, ledgerFrom, listingPageCap, copyPageSize, opReserve, isBackfillCategory, BACKFILL_CATEGORIES, parseBackfillScope, parseCopyPrefix, type OpLedger } from "../backfill-scope";
 import { sha1Hex, syncDraftFromLive } from "../publish-guard";
+import { EXAM_TOOLS } from "./exam-tools";
 
 export interface McpLog {
   info(msg: string, extra?: Record<string, unknown>): void;
@@ -57,6 +58,12 @@ export interface McpCtx {
   getConfig?(): Promise<any>;
   putConfig?(config: any): Promise<void>;
   uuid(): string;
+  /** The MCP request's own origin — exam asset tickets and release emails
+   *  embed it so student-facing URLs resolve. Absent = tools fabricate URLs
+   *  from their own request base. */
+  origin?: string;
+  /** Host waitUntil — keeps post-response exam work (release emails) alive. */
+  waitUntil?(promise: Promise<unknown>): void;
 }
 
 /** Tool-logic failure surfaced to the agent as an isError tool result. */
@@ -91,7 +98,6 @@ function requireEnv(ctx: McpCtx) {
   if (!ctx.env.CONTENT) throw new ToolError("Content storage not configured on this instance");
   return ctx.env.CONTENT;
 }
-
 function requireAdmin(ctx: McpCtx, actionName: string = "This action") {
   if (ctx.scope !== "admin") {
     throw new ToolError(`${actionName} requires an API token with 'admin' privilege (current scope: '${ctx.scope}'). Mint an admin token from Settings → AI Agents.`);
@@ -3091,5 +3097,8 @@ export const TOOLS: ToolDef[] = [
 ];
 
 export function findTool(name: string): ToolDef | undefined {
-  return TOOLS.find((t) => t.name === name);
+  return TOOLS.find((t) => t.name === name) ?? EXAM_TOOLS.find((t) => t.name === name);
 }
+
+/** The full catalog: content/sync/admin tools plus the exam-mode suite. */
+export const ALL_TOOLS: ToolDef[] = [...TOOLS, ...EXAM_TOOLS];

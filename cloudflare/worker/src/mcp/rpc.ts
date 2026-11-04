@@ -5,7 +5,7 @@
  */
 
 import { PROTOCOL_VERSION, PROMPTS, SERVER_INSTRUCTIONS, SERVER_NAME, SERVER_VERSION } from "./instructions";
-import { findTool, TOOLS, ToolError, type McpCtx } from "./tools";
+import { findTool, TOOLS, ALL_TOOLS, ToolError, type McpCtx } from "./tools";
 
 const JSON_RPC_VERSION = "2.0";
 
@@ -112,7 +112,7 @@ async function dispatch(ctx: McpCtx, req: JsonRpcRequest): Promise<unknown> {
     case "tools/list":
       // Handlers are not serializable — advertise name/description/schema only.
       return {
-        tools: TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
+        tools: ALL_TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
       };
     case "tools/call": {
       const name = typeof req.params?.name === "string" ? req.params.name : "";
