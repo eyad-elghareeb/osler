@@ -1928,10 +1928,7 @@ export const enAdmin = {
     "admin.exams.gradingImportSummary": "{applied} grades applied across {attempts} attempts · {pending} still awaiting grading",
     "admin.exams.gradingImportInvalid": "That file is not a valid grading file — expected the exported JSON with score and feedback per item",
     "admin.exams.gradingLlmHint": "Patch-grading with an AI assistant: export the pending answers, have the model fill score + feedback per item against the model answer and rubric, then import the result back here.",
-    "admin.exams.migrateHint": "Advanced — moving this instance to the dedicated exams database? Copy existing exam rows over (idempotent, audited).",
-    "admin.exams.migrateAction": "Move to exams database",
-    "admin.exams.migrateDone": "Exam data moved",
-    "admin.exams.migrateSummary": "{exams} exams · {attempts} attempts · {stats} question stats",
-    "admin.exams.migrateFailed": "Could not move the exam data",
+    "admin.exams.notConfiguredTitle": "Exams database not configured",
+    "admin.exams.notConfiguredBody": "Exam mode runs on the dedicated exams database (the worker's EXAMS_DB binding). Run `npm run cloudflare-init` to provision it and apply the exams migrations — until then, scheduled exams cannot be created.",
 
 } as const;

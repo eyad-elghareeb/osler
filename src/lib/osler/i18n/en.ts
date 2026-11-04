@@ -2734,6 +2734,8 @@ export const en = {
     "exam.hub.unlimitedAttempts": "Unlimited attempts",
     "exam.hub.emptyTitle": "No exams yet",
     "exam.hub.emptyBody": "Nothing is scheduled right now. When your teacher schedules an exam it appears here, and your released results stay available.",
+    "exam.hub.notConfiguredTitle": "Exams are not set up on this instance",
+    "exam.hub.notConfiguredBody": "Exam mode needs the platform's dedicated exams database. Ask your administrator to enable it — once configured, scheduled exams appear here.",
     "exam.hub.rowDuration": "{minutes} min",
     "exam.hub.rowQuestions": "{n} questions",
     "exam.hub.resultsOn": "Results on {date}",

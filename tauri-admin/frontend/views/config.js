@@ -28,6 +28,7 @@
     { id: "osce",      label: "OSCE",           defaultLabel: "OSCE",           defaultColor: "oklch(0.7 0.2 16)",    defaultIcon: "activity" },
     { id: "library",   label: "Library",        defaultLabel: "Library",        defaultColor: "oklch(0.65 0.15 280)", defaultIcon: "book-open" },
     { id: "video",     label: "Videos",         defaultLabel: "Videos",         defaultColor: "oklch(0.68 0.18 195)", defaultIcon: "video" },
+    { id: "exam",      label: "Exams",          defaultLabel: "Exams",          defaultColor: "oklch(0.62 0.2 25)",   defaultIcon: "file-badge" },
   ];
 
   const VIEW_OPTIONS = [

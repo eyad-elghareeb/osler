@@ -9,6 +9,8 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { haptic } from "@/lib/osler/native";
 import { adminApi, type AdminStats } from "@/components/osler/admin/admin-api";
+import { isEngineEnabled } from "@/lib/osler/config";
+import { cn } from "@/lib/utils";
 import { OptInBlock, useAutoPrime } from "@/components/osler/admin/opt-in-data";
 
 /**
@@ -110,8 +112,7 @@ export function StatsOverview() {
     color: "primary" | "success" | "warning" | "destructive" | "info";
     footerNote?: string;
     href: string;
-  }> = [
-    {
+  }> = [    {
       label: t("admin.stats.users"),
       value: stats.userCount,
       icon: Users,
@@ -152,22 +153,26 @@ export function StatsOverview() {
         : undefined,
       href: "/admin/tickets",
     },
-    {
-      label: t("admin.stats.exams"),
-      value: stats.activeExams ?? 0,
-      icon: GraduationCap,
-      color: (stats.pendingGrading ?? 0) > 0 ? "warning" : "primary",
-      // Written answers still awaiting a grade — the number an admin
-      // actually needs to act on next.
-      footerNote: (stats.pendingGrading ?? 0) > 0
-        ? t("admin.stats.examsGrading", { n: String(stats.pendingGrading ?? 0) })
-        : undefined,
-      href: "/admin/exams",
-    },
+    // Exams tile only when the exam plugin is on (engines.exam) — the grid
+    // below adapts its column count so the row never shows a gap.
+    ...(isEngineEnabled("exam")
+      ? [{
+          label: t("admin.stats.exams"),
+          value: stats.activeExams ?? 0,
+          icon: GraduationCap,
+          color: ((stats.pendingGrading ?? 0) > 0 ? "warning" : "primary") as "warning" | "primary",
+          // Written answers still awaiting a grade — the number an admin
+          // actually needs to act on next.
+          footerNote: (stats.pendingGrading ?? 0) > 0
+            ? t("admin.stats.examsGrading", { n: String(stats.pendingGrading ?? 0) })
+            : undefined,
+          href: "/admin/exams",
+        }]
+      : []),
   ];
 
   return (
-    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
+    <div className={cn("grid grid-cols-2 gap-3 md:grid-cols-3", isEngineEnabled("exam") ? "lg:grid-cols-6" : "lg:grid-cols-5")}>
       {tiles.map((tile) => (
         <StatTile
           key={tile.label}

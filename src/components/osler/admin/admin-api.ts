@@ -1118,7 +1118,7 @@ export const adminApi = {
   deleteTicket:    (id: string)                  => req<{ ok: boolean }>(`/v1/admin/tickets/${encodeURIComponent(id)}`, "DELETE"),
 
   // Exams (admin only) — see cloudflare/worker/src/exams.ts
-  listExams:      ()                            => req<{ exams: AdminExam[] }>("/v1/admin/exams"),
+  listExams:      ()                            => req<{ exams: AdminExam[]; notConfigured?: boolean }>("/v1/admin/exams"),
   createExam:     (payload: AdminExamConfig)    => req<{ exam: AdminExam }>("/v1/admin/exams", "POST", payload),
   updateExam:     (id: string, patch: Partial<AdminExamConfig> & { title?: string; refreshQuestionCount?: boolean }) =>
                                                    req<{ exam: AdminExam }>(`/v1/admin/exams/${id}`, "PATCH", patch),
@@ -1145,7 +1145,6 @@ export const adminApi = {
   examGradingImport: (grades: Array<{ attemptId: string; questionId: string; score: number; feedback?: string }>) =>
                                                    req<{ ok: boolean; applied: number; invalid: number; attemptsTouched: number; stillPending: number; truncatedAttempts?: number; errors?: Array<{ attemptId: string; error: string }> }>("/v1/admin/exams/grading/import", "POST", { grades }),
   /** Move pre-v3 exam rows from the core DB into the dedicated exams DB. */
-  examMigrateDb:  ()                              => req<{ ok: boolean; moved: Record<string, number>; deletedFromCore: boolean; note?: string }>("/v1/admin/exams/migrate-db", "POST"),
   convertExam:    (id: string, targetType: "quiz" | "bank") =>
                                                    req<{ ok: boolean; contentId: string; contentType: string; nextStep: string }>(`/v1/admin/exams/${id}/convert`, "POST", { targetType }),
   deleteExam:     (id: string)                  => req<{ ok: boolean }>(`/v1/admin/exams/${id}`, "DELETE"),

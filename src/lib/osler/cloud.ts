@@ -1116,8 +1116,9 @@ export interface ExamAttemptResult {
   serverTime: number;
 }
 
-/** List exams visible to the signed-in student. Null when cloud is off. */
-export async function listExams(): Promise<{ exams: ExamSummary[]; serverTime: number } | null> {
+/** List exams visible to the signed-in student. Null when cloud is off.
+ *  notConfigured: the instance's dedicated exams DB is not bound. */
+export async function listExams(): Promise<{ exams: ExamSummary[]; serverTime: number; notConfigured?: boolean } | null> {
   const session = readCloudSession();
   if (!session) return null;
   try {

@@ -120,6 +120,9 @@ export interface ExamCache {
   results: ExamResultSummary[];
   serverTime: number;
   fetchedAt: number;
+  /** True when the worker reports the dedicated exams DB as unbound — the
+   *  hub renders a "not configured" state instead of the empty-exams one. */
+  notConfigured?: boolean;
 }
 
 let memoryCache: ExamCache | null = null;
@@ -143,6 +146,7 @@ export async function refreshExamsCache(): Promise<ExamCache | null> {
         results: results?.results ?? [],
         serverTime: Math.max(list?.serverTime ?? 0, results?.serverTime ?? 0, Date.now()),
         fetchedAt: Date.now(),
+        notConfigured: !!(list as { notConfigured?: boolean } | null)?.notConfigured,
       };
       memoryCache = cache;
       try {

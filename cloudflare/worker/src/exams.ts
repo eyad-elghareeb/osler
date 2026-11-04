@@ -9,11 +9,14 @@
 // submit).
 //
 // v3 adds:
-//   * DEDICATED EXAMS DATABASE — every exams / exam_attempts /
-//     exam_question_stats query routes through examDb(env): the optional
-//     EXAMS_DB binding (wrangler.toml, migrations-exams/) when present, else
-//     the core DB. Exam traffic (hall-burst autosaves, grading sweeps, scores
-//     panels) therefore spends none of the core database's read/write row
+//   * DEDICATED EXAMS DATABASE (REQUIRED) — every exams / exam_attempts /
+//     exam_question_stats query routes through examDb(env), which resolves to
+//     the EXAMS_DB binding (wrangler.toml, migrations-exams/) — the ONLY
+//     supported location. There is deliberately no core-DB fallback: without
+//     the binding every route answers 503 {code:"exams_not_configured"} and
+//     the frontend surfaces hide exams behind the engines.exam config flag.
+//     Exam traffic (hall-burst autosaves, grading sweeps, scores panels)
+//     therefore spends none of the core database's read/write row
 //     budget, and an empty exams DB self-heals its schema per isolate
 //     (ensureExamSchema) instead of 500ing. Usernames/emails resolve through
 //     the core users table via chunked IN() lookups (usersById), never a
@@ -32,8 +35,6 @@
 //     import endpoint, so written exams can be batch-graded offline (LLM or
 //     teaching assistant) and the grades re-imported through the exact same
 //     scoring path as the manual queue.
-//   * DB MIGRATION — POST /v1/admin/exams/migrate-db moves pre-v3 exam rows
-//     from the core database into EXAMS_DB (idempotent, chunked, audited).
 //
 // v2 adds:
 //   * MIXED PACKS — an exam pack may combine flat MCQ `questions`,
@@ -83,9 +84,9 @@ import type { UserSyncHub } from "./realtime-hub";
 /** Structural slice of the worker Env that exams actually use. */
 export interface ExamEnv extends EmailEnv {
   DB: D1Database;
-  /** Optional dedicated exams database (wrangler.toml EXAMS_DB binding,
-   *  migrations-exams/). Absent ⇒ exam tables stay in DB (single-database
-   *  mode, migrations 0017–0019). */
+  /** REQUIRED dedicated exams database (wrangler.toml EXAMS_DB binding,
+   *  migrations-exams/). The single supported location for the exam tables —
+   *  when it is not bound, exam routes answer 503 exams_not_configured. */
   EXAMS_DB?: D1Database;
   CONTENT?: R2Bucket;
   USER_SYNC_HUB?: DurableObjectNamespace<UserSyncHub>;
@@ -159,8 +160,6 @@ const GRADING_EXPORT_MAX_ATTEMPTS = 500;
 /** Written grading import: hard caps per call (split larger files). */
 const GRADING_IMPORT_MAX_ATTEMPTS = 200;
 const GRADING_IMPORT_MAX_GRADES = 5000;
-/** Rows moved per D1 batch by the exams-DB migration. */
-const MIGRATE_CHUNK = 100;
 
 async function hmacHex(value: string, secret: string): Promise<string> {
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
@@ -681,26 +680,31 @@ function attemptPublic(row: any) {
   };
 }
 
-/* ── Database routing (dedicated exams DB, core fallback) ──────────────── */
+/* ── Database routing (dedicated exams DB ONLY) ────────────────────────── */
 
 /**
- * The database that owns the exam tables: EXAMS_DB when the deployment
- * binds one (wrangler.toml), else the core DB. Read/write row quotas are
- * ACCOUNT-WIDE on D1's free tier, but isolating exams still (a) keeps
- * hall-burst autosaves and sweep grading out of the core database's
- * latency path, (b) gives exams their own 500 MB storage ceiling, and
- * (c) lets a broken/huge exam dataset be snapshot or wiped without ever
- * touching auth/content/sync tables.
+ * The REQUIRED dedicated exams database (wrangler.toml EXAMS_DB binding).
+ * Read/write row quotas are ACCOUNT-WIDE on D1's free tier, but isolating
+ * exams still (a) keeps hall-burst autosaves and sweep grading out of the
+ * core database's latency path, (b) gives exams their own 500 MB storage
+ * ceiling, and (c) lets a broken/huge exam dataset be snapshot or wiped
+ * without ever touching auth/content/sync tables. Every route entry checks
+ * examsAvailable first, so the null case below is defensively unreachable.
  */
-export function examDb(env: ExamEnv): D1Database {
-  return env.EXAMS_DB ?? env.DB;
+export function examsAvailable(env: ExamEnv): boolean {
+  return env.EXAMS_DB != null;
 }
 
-/** Full exam schema, byte-compatible with migrations-exams/0001 (which is
- *  itself the union of core migrations 0017 + 0018 + the 0019 sweep index).
- *  Used ONLY to self-heal a dedicated EXAMS_DB whose migrations have not
- *  been applied yet — the core fallback DB is migration-managed and never
- *  bootstrapped here. */
+export function examDb(env: ExamEnv): D1Database {
+  if (!env.EXAMS_DB) {
+    throw new Error("EXAMS_DB binding is not configured — see examsAvailable()");
+  }
+  return env.EXAMS_DB;
+}
+
+/** Full exam schema, byte-compatible with migrations-exams/0001. Used ONLY
+ *  to self-heal the dedicated EXAMS_DB when its migrations have not
+ *  been applied yet. */
 const EXAM_SCHEMA_SQL = [
   `CREATE TABLE IF NOT EXISTS exams (
   id                 TEXT NOT NULL PRIMARY KEY,
@@ -772,10 +776,11 @@ const EXAM_SCHEMA_SQL = [
 
 let examSchemaReady: Promise<void> | null = null;
 
-/** Idempotently create the exam tables on a DEDICATED exams database (once
+/** Idempotently create the exam tables on the DEDICATED exams database (once
  *  per isolate — mirrors the shard-schema bootstrap in index.ts). No-op
- *  when EXAMS_DB is not bound; a failed bootstrap is never cached so the
- *  next request retries instead of wedging the isolate. */
+ *  when EXAMS_DB is not bound (route guards answer 503 first); a failed
+ *  bootstrap is never cached so the next request retries instead of wedging
+ *  the isolate. */
 export function ensureExamSchema(env: ExamEnv): Promise<void> {
   if (!env.EXAMS_DB) return Promise.resolve();
   if (!examSchemaReady) {
@@ -1018,6 +1023,17 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
   const { request, env, session, url, origin, log, json } = ctx;
   const path = url.pathname;
   if (!path.startsWith("/v1/exams")) return null;
+  if (!examsAvailable(env)) {
+    /* List routes answer 200 with the flag (the hub paints a calm "not
+     * configured" state); action routes 503 below. */
+    if (request.method === "GET" && path === "/v1/exams") {
+      return json({ exams: [], serverTime: ctx.now(), notConfigured: true }, 200, origin, log);
+    }
+    if (request.method === "GET" && path === "/v1/exams/results") {
+      return json({ results: [], serverTime: ctx.now(), notConfigured: true }, 200, origin, log);
+    }
+    return json({ error: "Exams are not configured on this instance (dedicated EXAMS_DB binding missing)", code: "exams_not_configured" }, 503, origin, log);
+  }
   if (!ctx.rateLimitUser(session.user.id, EXAM_RATE_BUCKET)) {
     return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: 60 });
   }
@@ -1417,9 +1433,9 @@ async function sweepScheduledReleases(env: ExamEnv): Promise<void> {
 
 /** Cron sweep: (1) release exams whose schedule arrived, (2) grade every
  *  in_progress attempt whose deadline+grace passed. Bounded to one pass of
- *  100 attempts per invocation. */
+ *  100 attempts per invocation. Silently skips when EXAMS_DB is not bound. */
 export async function sweepExpiredExamAttempts(env: ExamEnv): Promise<void> {
-  if (!env?.DB) return;
+  if (!env?.DB || !examsAvailable(env)) return;
   await ensureExamSchema(env);
   await sweepScheduledReleases(env);
   try {
@@ -1779,6 +1795,7 @@ async function gradingExport(ctx: ExamRouteCtx, examIdFilter: string | null): Pr
  *  worker or missing tables. */
 export async function examAdminStats(env: ExamEnv): Promise<{ activeExams: number; pendingGrading: number }> {
   try {
+    if (!examsAvailable(env)) return { activeExams: 0, pendingGrading: 0 };
     const db = examDb(env);
     const [active, pending] = await Promise.all([
       db.prepare("SELECT COUNT(*) AS n FROM exams WHERE status = 'active'").first<{ n: number }>(),
@@ -1794,6 +1811,7 @@ export async function examAdminStats(env: ExamEnv): Promise<{ activeExams: numbe
  *  tables live in the exams DB, so this stays a single-database JOIN. */
 export async function examAttemptsForUser(env: ExamEnv, userId: string, limit = 10): Promise<Array<Record<string, unknown>>> {
   try {
+    if (!examsAvailable(env)) return [];
     const rows = await examDb(env).prepare(
       `SELECT a.id, a.exam_id, a.attempt_number, a.status, a.grading_status, a.score_percent, a.started_at, a.submitted_at,
               e.title AS exam_title, e.released_at AS exam_released
@@ -1905,6 +1923,17 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
   const path = url.pathname;
   if (!path.startsWith("/v1/admin/exams")) return null;
   if (!ctx.isAdmin) return json({ error: "Forbidden" }, 403, origin, log);
+  if (!examsAvailable(env)) {
+    /* List routes answer 200 with the flag (the console paints a "not
+     * configured" state); action routes 503 below. */
+    if (request.method === "GET" && path === "/v1/admin/exams") {
+      return json({ exams: [], notConfigured: true }, 200, origin, log);
+    }
+    if (request.method === "GET" && path === "/v1/admin/exams/grading") {
+      return json({ queue: [], serverTime: ctx.now(), notConfigured: true }, 200, origin, log);
+    }
+    return json({ error: "Exams are not configured on this instance (dedicated EXAMS_DB binding missing)", code: "exams_not_configured" }, 503, origin, log);
+  }
   await ensureExamSchema(env);
 
   /* GET /v1/admin/exams — list with aggregate attempt stats. One GROUP BY
@@ -2108,60 +2137,6 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
       ...(truncatedAttempts > 0 ? { truncatedAttempts } : {}),
       ...(errors.length > 0 ? { errors: errors.slice(0, 50) } : {}),
     }, 200, origin, log);
-  }
-
-  /* POST /v1/admin/exams/migrate-db — move pre-v3 exam rows from the core
-   *  database into the dedicated EXAMS_DB (idempotent, chunked, audited).
-   *  Run once after adding the binding; re-running is a no-op. */
-  if (request.method === "POST" && path === "/v1/admin/exams/migrate-db") {
-    if (!env.EXAMS_DB) {
-      return json({ error: "The EXAMS_DB binding is not configured — create the exams database and add its binding in wrangler.toml first", code: "no_exams_db" }, 400, origin, log);
-    }
-    await ensureExamSchema(env);
-    const tables: Array<{ table: string; cap: number }> = [
-      { table: "exams", cap: 1000 },
-      { table: "exam_attempts", cap: 10000 },
-      { table: "exam_question_stats", cap: 10000 },
-    ];
-    const core = env.DB;
-    const exams = env.EXAMS_DB;
-    const moved: Record<string, number> = {};
-    let more = false;
-    for (const { table, cap } of tables) {
-      // Core DB may not have the exam tables at all (fresh v3 deploy).
-      const hasTable = await core.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?").bind(table).first<any>();
-      if (!hasTable) {
-        moved[table] = 0;
-        continue;
-      }
-      let copied = 0;
-      for (;;) {
-        const rows = await core.prepare(`SELECT * FROM ${table} LIMIT ${MIGRATE_CHUNK} OFFSET ${copied}`).all<any>();
-        const batch = rows.results ?? [];
-        if (batch.length === 0) break;
-        await exams.batch(
-          batch.map((row: any) => {
-            const cols = Object.keys(row);
-            return exams
-              .prepare(`INSERT OR REPLACE INTO ${table} (${cols.map((c) => `"${c}"`).join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`)
-              .bind(...cols.map((c) => row[c]));
-          }),
-        );
-        copied += batch.length;
-        if (copied >= cap) {
-          more = true;
-          break;
-        }
-        if (batch.length < MIGRATE_CHUNK) break;
-      }
-      moved[table] = copied;
-    }
-    // Only after EVERY table copied without error does the core copy go.
-    for (const { table } of tables) {
-      await core.prepare(`DELETE FROM ${table}`).run().catch(() => undefined);
-    }
-    await ctx.auditLog(env, session.user.id, "exam_db_migrate", null, { moved, more }, log);
-    return json({ ok: true, moved, deletedFromCore: true, ...(more ? { note: "Caps reached — run again to move the remainder" } : {}) }, 200, origin, log);
   }
 
   /* Per-exam routes. The CSV route must be matched before the generic
@@ -2466,6 +2441,9 @@ export async function handleExamAssetRequest(
 ): Promise<Response | null> {
   const match = url.pathname.match(/^\/v1\/exams\/([^/]+)\/assets\/(.+)$/);
   if (!match || request.method !== "GET") return null;
+  if (!env.EXAMS_DB) {
+    return new Response(JSON.stringify({ error: "Exams are not configured on this instance" }), { status: 503, headers: { "content-type": "application/json", "access-control-allow-origin": origin || "*" } });
+  }
   if (!rateLimit(clientIpOf(request), "content")) {
     return new Response(JSON.stringify({ error: "Too many requests" }), {
       status: 429,

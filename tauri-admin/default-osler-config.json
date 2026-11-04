@@ -15,7 +15,8 @@
     "flashcard": { "enabled": true,  "label": "Flashcards",     "singular": "Deck",     "color": "oklch(0.7 0.18 145)",  "icon": "layers" },
     "osce":      { "enabled": true,  "label": "OSCE",           "singular": "OSCE",     "color": "oklch(0.7 0.2 16)",    "icon": "activity" },
     "library":   { "enabled": true,  "label": "Library",        "singular": "Article",  "color": "oklch(0.65 0.15 280)", "icon": "book-open" },
-    "video":     { "enabled": true,  "label": "Videos",         "singular": "Video",    "color": "oklch(0.68 0.18 195)", "icon": "video" }
+    "video":     { "enabled": true,  "label": "Videos",         "singular": "Video",    "color": "oklch(0.68 0.18 195)", "icon": "video" },
+    "exam":      { "enabled": false, "label": "Exams",          "singular": "Exam",     "color": "oklch(0.62 0.2 25)",   "icon": "file-badge" }
   },
   "themes": {
     "default": "dark"

@@ -328,11 +328,13 @@ let googleKeys: { expiresAt: number; keys: JsonWebKey[] } = { expiresAt: 0, keys
 
 interface Env {
   DB: D1Database;
-  /** Optional dedicated exams database — holds exams, exam_attempts and
-   *  exam_question_stats (see src/exams.ts examDb). Absent ⇒ exam tables
-   *  stay in DB (single-database mode, core migrations 0017–0019). Gives
-   *  exams their own 500 MB free-tier storage ceiling and keeps hall-burst
-   *  autosave/grading traffic out of the core database's path. */
+  /** REQUIRED for exam mode — dedicated exams database holding exams,
+   *  exam_attempts and exam_question_stats (see src/exams.ts examDb). When
+   *  it is not bound, every /v1/exams* route answers 503
+   *  exams_not_configured and the frontend hides exams behind the
+   *  engines.exam config flag. Gives exams their own 500 MB free-tier
+   *  storage ceiling and keeps hall-burst autosave/grading traffic out of
+   *  the core database's path. */
   EXAMS_DB?: D1Database;
   /** Optional sync shard pool — progress_documents is partitioned user-by-user
    *  across up to SYNC_SHARD_COUNT databases; users.sync_shard (core) names the

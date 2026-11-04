@@ -50,6 +50,7 @@ import {
   useAdminSettings,
 } from "@/components/osler/admin/admin-settings-context";
 import { adminApi, type AdminIdentity } from "@/components/osler/admin/admin-api";
+import { isEngineEnabled } from "@/lib/osler/config";
 import { AdminCommandPalette } from "@/components/osler/admin/admin-command-palette";
 import { describeBinding } from "@/lib/osler/shortcuts";
 import { useShortcutBindings } from "@/hooks/use-shortcuts";
@@ -288,8 +289,9 @@ function AdminShellInner({ children }: AdminShellProps) {
         ] satisfies NavItemDef[])
       : []),
     // Exams are admin-only in the worker (content_admin gets 403 there),
-    // so the entrance is hidden for content_admin too.
-    ...(isAdmin
+    // so the entrance is hidden for content_admin too. Also a plugin:
+    // engines.exam (default off) hides the whole console.
+    ...(isAdmin && isEngineEnabled("exam")
       ? ([{ href: "/admin/exams", icon: FileBadge, labelKey: "admin.nav.exams" }] satisfies NavItemDef[])
       : []),
     ...(isAdmin

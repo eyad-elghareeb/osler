@@ -20,6 +20,7 @@ import { ContentTab } from "./content-tab";
 import { CreateTestTab } from "./create-test-tab";
 import { TrackerTab } from "./tracker-tab";
 import { ExamsView } from "@/components/osler/exams/exams-view";
+import { isEngineEnabled } from "@/lib/osler/config";
 import { PackExportDialog } from "./pack-export-dialog";
 
 
@@ -134,6 +135,12 @@ export function HomeView({
   const isMobileHome = useIsMobile();
   const scrolledDown = useHideOnScroll(homeTab, { reservePx: 150 });
   const headerCollapsed = isMobileHome && scrolledDown;
+
+  // Exams tab is a plugin (engines.exam, default off) that additionally
+  // needs the worker's dedicated EXAMS_DB — without it the view itself
+  // shows a "not configured" state (see ExamsView).
+  const examsEnabled = isEngineEnabled("exam");
+  const activeTab: HomeTab = homeTab === "exams" && !examsEnabled ? "content" : homeTab;
 
   const loadTreeData = React.useCallback(() => {
     setTreeError(false);
@@ -280,10 +287,10 @@ export function HomeView({
                 { id: "content" as const, label: t("qbank.home.tabContent"), icon: Grid3x3 },
                 { id: "create" as const, label: t("qbank.home.tabCreate"), icon: Plus },
                 { id: "tracker" as const, label: t("qbank.home.tabTracker"), icon: Activity },
-                { id: "exams" as const, label: t("qbank.home.tabExams"), icon: FileBadge },
+                ...(examsEnabled ? [{ id: "exams" as const, label: t("qbank.home.tabExams"), icon: FileBadge }] : []),
               ].map((tab) => {
                 const Icon = tab.icon;
-                const active = homeTab === tab.id;
+                const active = activeTab === tab.id;
                 return (
                   <button
                     key={tab.id}
@@ -314,13 +321,13 @@ export function HomeView({
               down to the tab content — older WebKit treats flexed heights as
               indefinite for percentage children, collapsing the pane. */}
           <motion.div
-            key={homeTab}
+            key={activeTab}
             initial={{ opacity: 0, y: 4 }}
             animate={{ opacity: 1, y: 0 }}
             transition={MOTION_TRANSITION.quick}
             className="flex-1 min-h-0 flex flex-col"
           >
-              {homeTab === "content" && (
+              {activeTab === "content" && (
                 <div data-walkthrough="qbank-packs" className="flex-1 min-h-0 flex flex-col">
                   <ContentTab
                     data={data}
@@ -331,7 +338,7 @@ export function HomeView({
                   />
                 </div>
               )}
-              {homeTab === "create" && (
+              {activeTab === "create" && (
                 <div className="osler-page flex-1 min-h-0" data-walkthrough="qbank-create">
                   <div className="osler-page__inner">
                     <CreateTestTab
@@ -348,7 +355,7 @@ export function HomeView({
                   </div>
                 </div>
               )}
-              {homeTab === "tracker" && (
+              {activeTab === "tracker" && (
                 <div className="osler-page flex-1 min-h-0" data-walkthrough="qbank-tracker">
                   <div className="osler-page__inner">
                     <TrackerTab
@@ -362,7 +369,7 @@ export function HomeView({
                   </div>
                 </div>
               )}
-              {homeTab === "exams" && (
+              {activeTab === "exams" && (
                 <div className="osler-page flex-1 min-h-0" data-walkthrough="qbank-exams">
                   <div className="osler-page__inner osler-page__inner--wide">
                     <ExamsView embedded />

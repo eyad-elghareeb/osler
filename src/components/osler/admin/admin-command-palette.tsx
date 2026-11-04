@@ -33,6 +33,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
 import { adminApi, type AdminUser } from "@/components/osler/admin/admin-api";
+import { isEngineEnabled } from "@/lib/osler/config";
 
 interface AdminPage {
   href: string;
@@ -88,9 +89,13 @@ export function AdminCommandPalette({
   const q = query.trim().toLowerCase();
   const pages = React.useMemo(
     () =>
-      ADMIN_PAGES.filter((p) => isAdmin || !p.adminOnly).filter(
-        (p) => q.length === 0 || t(p.labelKey as never).toLowerCase().includes(q) || p.href.includes(q),
-      ),
+      ADMIN_PAGES
+        // Exam console hidden when the exam plugin is off (engines.exam).
+        .filter((p) => p.href !== "/admin/exams" || isEngineEnabled("exam"))
+        .filter((p) => isAdmin || !p.adminOnly)
+        .filter(
+          (p) => q.length === 0 || t(p.labelKey as never).toLowerCase().includes(q) || p.href.includes(q),
+        ),
     [isAdmin, q, t],
   );
 

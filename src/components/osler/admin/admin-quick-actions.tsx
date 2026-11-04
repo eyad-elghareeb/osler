@@ -20,6 +20,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { SectionHeading } from "@/components/osler/ui-primitives";
 import { Stagger } from "@/components/osler/motion-primitives";
 import { haptic } from "@/lib/osler/native";
+import { isEngineEnabled } from "@/lib/osler/config";
 import { cn } from "@/lib/utils";
 import { listItemEnter } from "@/lib/osler/motion";
 
@@ -55,6 +56,8 @@ const ACTIONS: QuickActionDef[] = [
 
 export function AdminQuickActions() {
   const { t, rtl } = useI18n();
+  // Exams console appears only when the exam plugin is on (engines.exam).
+  const actions = ACTIONS.filter((a) => a.href !== "/admin/exams" || isEngineEnabled("exam"));
 
   return (
     <section>
@@ -62,7 +65,7 @@ export function AdminQuickActions() {
       {/* Stagger container drives the entrance; variants live on each card
           div so the grid children keep their sizing (see dashboard precedent). */}
       <Stagger className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
-        {ACTIONS.map((a) => {
+        {actions.map((a) => {
           const Icon = a.icon;
           return (
             <motion.div

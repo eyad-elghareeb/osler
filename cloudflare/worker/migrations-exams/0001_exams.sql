@@ -1,15 +1,14 @@
 -- 0001 — Exam mode schema (dedicated exams database).
 --
--- This database owns the exam tables when the worker binds EXAMS_DB
--- (wrangler.toml). It is the v3 union of core migrations 0017_exams +
--- 0018_exams_v2 + 0019_exams_sweep_index, with one deliberate difference:
--- NO foreign keys to users — the users table lives in the CORE database and
--- D1 cannot reference across databases. Attempt rows store user ids; the
--- admin panels resolve usernames/emails through chunked core-DB lookups
--- (usersById in src/exams.ts).
---
--- Deployments that keep exam tables in the CORE database apply 0017–0019
--- there instead and never run this file.
+-- Canonical migration for the dedicated exams database the worker binds as
+-- EXAMS_DB (wrangler.toml). Exam mode has NO core-DB fallback: when the
+-- binding is absent every /v1/exams* route answers 503 and the frontend
+-- hides exams behind the engines.exam config flag. Note the deliberate
+-- difference from the core schema: NO foreign keys to users — the users
+-- table lives in the CORE database and D1 cannot reference across
+-- databases. Attempt rows store user ids; the admin panels resolve
+-- usernames/emails through chunked core-DB lookups (usersById in
+-- src/exams.ts).
 --
 -- The worker also self-heals this schema per isolate (ensureExamSchema in
 -- src/exams.ts): a freshly created database whose migrations were not yet

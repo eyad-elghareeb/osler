@@ -1928,10 +1928,7 @@ export const arAdmin = {
     "admin.exams.gradingImportSummary": "طُبِّقت {applied} درجة عبر {attempts} محاولة · تبقّى {pending} بانتظار التصحيح",
     "admin.exams.gradingImportInvalid": "هذا الملف ليس ملف تصحيح صالحًا — المتوقع هو ملف JSON المُصدَّر مع الدرجة والملاحظة لكل بند",
     "admin.exams.gradingLlmHint": "التصحيح المجمّع بمساعدة الذكاء الاصطناعي: صدّر الإجابات المعلّقة، واطلب من النموذج تعبئة الدرجة والملاحظة لكل بند وفق الإجابة النموذجية والمعايير، ثم استورد النتيجة هنا.",
-    "admin.exams.migrateHint": "متقدم — تنقل هذه النسخة إلى قاعدة بيانات الاختبارات المخصصة؟ انقل صفوف الاختبارات الحالية (عملية آمنة قابلة للتكرار ومُوثَّقة).",
-    "admin.exams.migrateAction": "النقل إلى قاعدة الاختبارات",
-    "admin.exams.migrateDone": "تم نقل بيانات الاختبارات",
-    "admin.exams.migrateSummary": "{exams} اختبارًا · {attempts} محاولة · {stats} إحصائية سؤال",
-    "admin.exams.migrateFailed": "تعذّر نقل بيانات الاختبارات",
+    "admin.exams.notConfiguredTitle": "قاعدة بيانات الاختبارات غير مهيأة",
+    "admin.exams.notConfiguredBody": "يعمل وضع الاختبارات على قاعدة بيانات الاختبارات المخصصة (ربط EXAMS_DB في الـworker). شغّل `npm run cloudflare-init` لإنشائها وتطبيق ترحيلات الاختبارات — ولا يمكن إنشاء اختبارات مجدولة قبل ذلك.",
 
 } as const;

@@ -145,12 +145,15 @@ export function ExamsAdmin() {
   const [editing, setEditing] = React.useState<AdminExam | null>(null);
   const [showGrading, setShowGrading] = React.useState(false);
   const [exporting, setExporting] = React.useState(false);
-  const [migrating, setMigrating] = React.useState(false);
+  const [notConfigured, setNotConfigured] = React.useState(false);
 
   const load = React.useCallback(async () => {
     try {
       const res = await adminApi.listExams();
       setExams(res.exams ?? []);
+      // The worker flags list responses when the dedicated exams DB is not
+      // bound — the console paints that instead of an empty table.
+      setNotConfigured(!!res.notConfigured);
     } catch (err) {
       toast({ title: t("admin.exams.loadFailed"), description: errText(err), variant: "destructive" });
     } finally {
@@ -223,6 +226,12 @@ export function ExamsAdmin() {
       <div className="p-4 lg:p-6">
         {loading ? (
           <LoadingState className="min-h-[40dvh]" label={t("admin.exams.loading")} />
+        ) : notConfigured && exams.length === 0 ? (
+          <EmptyState
+            icon={FileBadge}
+            title={t("admin.exams.notConfiguredTitle")}
+            description={t("admin.exams.notConfiguredBody")}
+          />
         ) : exams.length === 0 ? (
           <EmptyState
             icon={FileBadge}
@@ -374,45 +383,6 @@ export function ExamsAdmin() {
           }}
         />
       )}
-
-      {/* Advanced: one-time move of pre-v3 exam rows from the core database
-          into the dedicated exams database. Hidden once it succeeds — the
-          endpoint reports exactly what moved. */}
-      <div className="mx-4 mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-border px-3 py-2.5 lg:mx-6">
-        <div className="flex items-start gap-2 text-[11px] leading-relaxed text-muted-foreground">
-          <Database className="mt-0.5 size-3.5 shrink-0" />
-          <span>{t("admin.exams.migrateHint")}</span>
-        </div>
-        <Button
-          variant="ghost"
-          size="sm"
-          className="shrink-0 gap-1.5 text-xs"
-          disabled={migrating}
-          onClick={async () => {
-            haptic("medium");
-            setMigrating(true);
-            try {
-              const res = await adminApi.examMigrateDb();
-              toast({
-                title: t("admin.exams.migrateDone"),
-                description: t("admin.exams.migrateSummary", {
-                  exams: String(res.moved?.exams ?? 0),
-                  attempts: String(res.moved?.exam_attempts ?? 0),
-                  stats: String(res.moved?.exam_question_stats ?? 0),
-                }) + (res.note ? ` · ${res.note}` : ""),
-              });
-              void load();
-            } catch (err) {
-              toast({ title: t("admin.exams.migrateFailed"), description: errText(err), variant: "destructive" });
-            } finally {
-              setMigrating(false);
-            }
-          }}
-        >
-          {migrating ? <RefreshCw className="size-3.5 animate-spin" /> : <Database className="size-3.5" />}
-          <span className="hidden sm:inline">{t("admin.exams.migrateAction")}</span>
-        </Button>
-      </div>
     </AdminPageFrame>
   );
 }
@@ -1835,6 +1805,20 @@ function AttemptDetailDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** Shown on /admin/exams when the exam plugin is off for this instance
+ *  (engines.exam, default off). The sidebar/quick-actions entries hide
+ *  themselves — this covers direct navigation. */
+export function ExamsAdminNotConfigured() {
+  const { t } = useI18n();
+  return (
+    <AdminPageFrame title={t("admin.exams.title")} subtitle={t("admin.exams.subtitle")}>
+      <div className="p-4 lg:p-6">
+        <EmptyState icon={FileBadge} title={t("admin.exams.notConfiguredTitle")} description={t("admin.exams.notConfiguredBody")} />
+      </div>
+    </AdminPageFrame>
   );
 }
 

@@ -83,6 +83,7 @@ export function ExamsView({ focusExamId, focusAttemptId, embedded }: ExamsViewPr
   const [loading, setLoading] = React.useState(true);
   const [exams, setExams] = React.useState<ExamSummary[]>([]);
   const [results, setResults] = React.useState<ExamResultSummary[]>([]);
+  const [notConfigured, setNotConfigured] = React.useState(false);
   const [active, setActive] = React.useState<ActiveExamState | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [startTarget, setStartTarget] = React.useState<ExamSummary | null>(null);
@@ -103,12 +104,14 @@ export function ExamsView({ focusExamId, focusAttemptId, embedded }: ExamsViewPr
     if (cache) {
       setExams(cache.exams);
       setResults(cache.results);
+      setNotConfigured(!!cache.notConfigured);
       setLoading(false);
     }
     const fresh = await refreshExamsCache();
     if (fresh) {
       setExams(fresh.exams);
       setResults(fresh.results);
+      setNotConfigured(!!fresh.notConfigured);
     }
     const activeState = await loadActiveExam();
     if (activeState) setActive(activeState);
@@ -417,11 +420,11 @@ export function ExamsView({ focusExamId, focusAttemptId, embedded }: ExamsViewPr
 
           {exams.length === 0 && releasedResults.length === 0 && (
             <div className="mt-6 flex justify-center">
-              <EmptyState
-                icon={FileBadge}
-                title={t("exam.hub.emptyTitle")}
-                description={t("exam.hub.emptyBody")}
-              />
+              {notConfigured ? (
+                <EmptyState icon={FileBadge} title={t("exam.hub.notConfiguredTitle")} description={t("exam.hub.notConfiguredBody")} />
+              ) : (
+                <EmptyState icon={FileBadge} title={t("exam.hub.emptyTitle")} description={t("exam.hub.emptyBody")} />
+              )}
             </div>
           )}
         </div>
@@ -552,5 +555,19 @@ function ExamRow(props: ({ exam: ExamSummary } | { result: ExamResultSummary }) 
         </Button>
       )}
     </motion.div>
+  );
+}
+
+/** Shown when exams are switched off for this instance (engines.exam) —
+ *  used by the /exams deep-link landing; the QBank hub simply hides the tab. */
+export function ExamsNotConfigured({ standalone = false }: { standalone?: boolean }) {
+  const { t } = useI18n();
+  return (
+    <div className={cn(standalone ? "px-4 pt-6 safe-pb" : "")}>
+      {standalone && <PageHeader inline inlineIcon={FileBadge} title={t("exam.hub.title")} />}
+      <div className="mt-8 flex justify-center">
+        <EmptyState icon={FileBadge} title={t("exam.hub.notConfiguredTitle")} description={t("exam.hub.notConfiguredBody")} />
+      </div>
+    </div>
   );
 }

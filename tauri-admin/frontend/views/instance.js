@@ -22,6 +22,7 @@
     { id: "osce", label: "OSCE" },
     { id: "library", label: "Library" },
     { id: "video", label: "Videos" },
+    { id: "exam", label: "Exams" },
   ];
   const FALLBACK_THEMES = [
     { id: "dark", name: "Dark", variant: "dark" },

@@ -2727,6 +2727,8 @@ export const ar = {
     "exam.hub.unlimitedAttempts": "محاولات غير محدودة",
     "exam.hub.emptyTitle": "لا اختبارات بعد",
     "exam.hub.emptyBody": "لا شيء مجدول حاليًا. حين يجدول معلمك اختبارًا يظهر هنا، وتبقى نتائجك المعلنة متاحة.",
+    "exam.hub.notConfiguredTitle": "الاختبارات غير مهيأة على هذه النسخة",
+    "exam.hub.notConfiguredBody": "يتطلب وضع الاختبارات قاعدة بيانات الاختبارات المخصصة للمنصة. اطلب من المسؤول تفعيلها — وبعد الإعداد تظهر الاختبارات المجدولة هنا.",
     "exam.hub.rowDuration": "{minutes} دقيقة",
     "exam.hub.rowQuestions": "{n} سؤال",
     "exam.hub.resultsOn": "النتائج في {date}",

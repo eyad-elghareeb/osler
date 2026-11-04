@@ -310,6 +310,13 @@ export const DEFAULT_CONFIG: OslerConfig = {
     osce: { enabled: true },
     library: { enabled: true },
     video: { enabled: true },
+    /* Opt-in: exams need the dedicated EXAMS_DB binding on the worker (no
+     * core-DB fallback — see cloudflare/worker/src/exams.ts). When enabled,
+     * students get the Exams tab in the QBank hub and admins the Exams
+     * console; when the DB is missing the surfaces show a "not configured"
+     * state instead of errors. Not in ENGINE_PLUGIN_IDS: exams are
+     * cloud-scheduled, never folder content, so no content loader walks it. */
+    exam: { enabled: false },
   },
   themes: {
     default: "dark",

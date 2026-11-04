@@ -29,6 +29,7 @@
     { id: "osce",      label: "OSCE",           desc: "Clinical exam simulator with AI voice",         icon: "M22 12h-4l-3 9L9 3l-3 9H2" },
     { id: "library",   label: "Library",        desc: "Markdown article reader with highlighting",     icon: "M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2zM22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" },
     { id: "video",     label: "Videos",         desc: "Video library with YouTube / mp4 / HLS",        icon: "m22 8-6 4 6 4V8zM2 6h12v12H2z" },
+    { id: "exam",      label: "Exams",          desc: "Proctored, scheduled exams on a dedicated database (opt-in)", icon: "M4 22h14a2 2 0 0 0 2-2V7.5L14.5 3H6a2 2 0 0 0-2 2v15a2 2 0 0 0 2 2zM14 3v5h5" },
   ];
 
   // Built-in + preset theme options. The user can add more in the Config
