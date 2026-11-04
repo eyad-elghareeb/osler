@@ -22,7 +22,7 @@
     "test:properties": "node scripts/fuzz-helpers.mjs",
     "test:watch": "vitest",
     "db:migrate:exams": "wrangler d1 migrations apply osler-exams --remote",
-    "db:migrate:exams:local": "wrangler d1 migrations apply osler-exams --local --migrations-path migrations-exams"
+    "db:migrate:exams:local": "wrangler d1 migrations apply osler-exams --local"
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "^0.22.0",
