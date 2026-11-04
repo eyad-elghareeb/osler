@@ -29,6 +29,7 @@ import {
   Bookmark,
   MonitorPlay,
   Trophy,
+  GraduationCap,
   Settings2,
   type LucideIcon,
 } from "lucide-react";
@@ -107,6 +108,7 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
   const [sessionsLoaded, setSessionsLoaded] = React.useState(false);
   const [sessionsOpen, setSessionsOpen] = React.useState(false);
   const [contentOpen, setContentOpen] = React.useState(false);
+  const [examsOpen, setExamsOpen] = React.useState(false);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
   const [clearKeyOpen, setClearKeyOpen] = React.useState(false);
@@ -622,6 +624,67 @@ export function UserDetailView({ userId }: UserDetailViewProps) {
                     </td>
                     <td className="px-3 py-2.5 text-muted-foreground hidden sm:table-cell">
                       {new Date(item.updatedAt).toLocaleDateString()}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </AnimatedDisclosure>
+      )}
+
+      {/* Exams — latest attempts across every scheduled exam (exams DB;
+          absent entirely on older Workers, so the section simply hides). */}
+      {(user.examAttempts?.length ?? 0) > 0 && (
+        <AnimatedDisclosure
+          icon={GraduationCap}
+          label={t("admin.userDetail.exams.title", { count: String(user.examAttempts!.length) })}
+          open={examsOpen}
+          onOpenChange={(open) => {
+            haptic("selection");
+            setExamsOpen(open);
+          }}
+        >
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead>
+                <tr className="border-b border-border">
+                  <th className="px-3 py-2 text-start text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    {t("admin.userDetail.exams.col.exam")}
+                  </th>
+                  <th className="px-3 py-2 text-start text-xs font-semibold uppercase tracking-wider text-muted-foreground hidden sm:table-cell">
+                    {t("admin.userDetail.exams.col.attempt")}
+                  </th>
+                  <th className="px-3 py-2 text-start text-xs font-semibold uppercase tracking-wider text-muted-foreground hidden sm:table-cell">
+                    {t("admin.userDetail.exams.col.status")}
+                  </th>
+                  <th className="px-3 py-2 text-start text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                    {t("admin.userDetail.exams.col.score")}
+                  </th>
+                  <th className="px-3 py-2 text-start text-xs font-semibold uppercase tracking-wider text-muted-foreground hidden sm:table-cell">
+                    {t("admin.userDetail.exams.col.submitted")}
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {user.examAttempts!.map((a) => (
+                  <tr key={a.attemptId} className="border-b border-border last:border-0">
+                    <td className="px-3 py-2.5 font-medium max-w-[14rem] truncate" title={a.title}>{a.title}</td>
+                    <td className="px-3 py-2.5 text-muted-foreground hidden sm:table-cell">#{a.attemptNumber}</td>
+                    <td className="px-3 py-2.5 hidden sm:table-cell">
+                      <div className="flex flex-wrap items-center gap-1">
+                        <Badge variant="outline" className="capitalize">{t(`admin.exams.attemptStatus.${a.status}` as never)}</Badge>
+                        {a.gradingStatus === "pending" && <Badge variant="outline" className="text-warning">{t("admin.exams.gradingNeeded")}</Badge>}
+                        {a.released && a.status !== "in_progress" && <Badge variant="outline" className="text-success">{t("admin.exams.released")}</Badge>}
+                      </div>
+                    </td>
+                    <td className="px-3 py-2.5 tabular-nums">
+                      {a.status === "in_progress" || a.scorePercent == null
+                        ? "—"
+                        : `${Math.round(a.scorePercent * 10) / 10}%`}
+                    </td>
+                    <td className="px-3 py-2.5 text-muted-foreground hidden sm:table-cell">
+                      {a.submittedAt == null ? "—" : new Date(a.submittedAt).toLocaleDateString()}
                     </td>
                   </tr>
                 ))}

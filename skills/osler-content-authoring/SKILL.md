@@ -1,6 +1,6 @@
 ---
 name: osler-content-authoring
-description: Comprehensive authoring and management manual for Osler medical content packs (Quiz, QBank, Flashcards, OSCE stations, Written prompts, Mixed MCQ+Written packs with chapters, Videos, Library articles) — schemas, the exact markdown subset every field renders, image pipelines and pack assets, MCP tool suite (incl. bulk + round-trip), safety safeguards, agent workflows, and manifest synchronization.
+description: Comprehensive authoring and management manual for Osler medical content packs (Quiz, QBank, Flashcards, OSCE stations, Written prompts, Mixed MCQ+Written packs with chapters, Videos, Library articles, Exam packs) — schemas, the exact markdown subset every field renders, image pipelines and pack assets, MCP tool suite (incl. bulk + round-trip), safety safeguards, agent workflows, and manifest synchronization.
 ---
 
 # Osler Content Authoring & Management Guide
@@ -314,6 +314,47 @@ This skill provides complete schemas, authoring patterns, MCP tool workflows, sa
    - Reference simply as `![Cardiac Remodeling](images/remodeling.png)` or `<img src="images/remodeling.png" alt="Remodeling">`.
 
 ---
+
+---
+
+### I. Exam Packs (`exam`) — proctored, server-graded exams
+
+- **Canonical File**: `questions.json` (draft slot only — exam packs are NEVER
+  published to the public content routes; the answer key must not leak)
+- **Location**: `content-files/qbank/<category>/<deck-name>/questions.json`
+  with `"type": "exam"` — scheduled through **Admin → Exams**, not the QBank.
+- **Schema** — all four item kinds may be mixed freely in one pack:
+```json
+{
+  "title": "Cardiology Midterm",
+  "type": "exam",
+  "questions": [                                   // MCQ — auto-graded
+    { "id": "q1", "question": "Stem…", "options": ["A", "B", "C"], "correct": 1, "explanation": "…", "images": [{ "src": "images/ecg.svg" }] }
+  ],
+  "emqs": [                                        // Extended matching — each stem auto-graded against the shared options
+    { "id": "set-1", "theme": "Causes of chest pain", "instruction": "Each option may be used once, more than once, or not at all.",
+      "options": ["MI", "PE", "Pericarditis"],
+      "stems": [ { "id": "e1", "question": "Stem…", "correct": 0 } ] }
+  ],
+  "passages": [                                    // Case vignette — each sub-question carries the passage
+    { "id": "p1", "content": "A 58-year-old man…", "images": [{ "src": "images/cxr.svg" }],
+      "questions": [ { "id": "pq1", "question": "Next best step?", "options": ["ECG", "CXR"], "correct": 0 } ] }
+  ],
+  "prompts": [                                     // Written — manually graded; model answer + rubric NEVER leave the server
+    { "id": "w1", "prompt": "Explain the pathophysiology…", "modelAnswer": "…", "rubric": ["mentions plaque rupture"], "wordLimit": 200 }
+  ]
+}
+```
+- **Rules**: every item `id` unique across all kinds; MCQ/EMQ/passage items
+  need `correct` (0-based option index); written prompts have no key — they
+  are graded by an admin (or the grading export/import pipeline) against
+  `modelAnswer` + `rubric`; images resolve exactly like quiz packs
+  (`images/<name>` beside the JSON).
+- **Lifecycle**: author draft → Admin → Exams → *New exam* (duration, tries,
+  window, release policy/schedule, email-on-release, review visibility,
+  pass mark, shuffle) → students run it under a server-issued deadline →
+  grading (auto + written queue) → release → optionally *Convert & publish*
+  back to a normal quiz/bank pack.
 
 ## 2. MCP Server Tool Suite & Privilege Model
 

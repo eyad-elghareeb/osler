@@ -90,6 +90,7 @@ const APP_SHELL_ROUTES = [
   "/library/",
   "/qbank/",
   "/qbank/history/",
+  "/exams/",
   "/flashcards/",
   "/osce/",
   "/videos/",

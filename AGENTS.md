@@ -10,7 +10,7 @@
 
 4. **Use `cn()` for className merging.** Import from `@/lib/utils`. Never write raw template literal class strings.
 
-5. **All content schemas live in `@/lib/osler/types.ts`.** Never define content types elsewhere. The 7 engine types are `quiz | bank | flashcard | written | osce | library | video`.
+5. **All content schemas live in `@/lib/osler/types.ts`.** Never define content types elsewhere. The engine types are `quiz | bank | flashcard | written | osce | library | video | mixed`, plus `exam` — the proctored, cloud-scheduled content type whose packs never publish to the student content routes (they are served through `/v1/exams/*` with the answer key stripped; see `cloudflare/worker/src/exams.ts`).
 
 6. **Engine metadata comes from `ENGINE_META` in `@/lib/osler/content.ts`.** Never hardcode engine labels, colors, or icons.
 

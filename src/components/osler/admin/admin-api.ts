@@ -33,6 +33,22 @@ export interface AdminUserDetail extends AdminUser {
     contentType: ContentType;
     updatedAt: number;
   }>;
+  /** Latest exam attempts (exams DB; empty list on older Workers). */
+  examAttempts?: AdminUserExamAttempt[];
+}
+
+/** One exam attempt row on the admin user-detail view. */
+export interface AdminUserExamAttempt {
+  attemptId: string;
+  examId: string;
+  title: string;
+  attemptNumber: number;
+  status: "in_progress" | "submitted" | "expired" | "abandoned";
+  gradingStatus: "auto" | "pending" | "graded";
+  scorePercent: number | null;
+  released: boolean;
+  startedAt: number;
+  submittedAt: number | null;
 }
 
 /** Per-sync-kind record counts + last-write timestamps from
@@ -84,6 +100,10 @@ export interface AdminStats {
   ticketCount?: number;
   /** All non-deleted support tickets. Absent (older Workers) — treat as 0. */
   ticketTotalCount?: number;
+  /** Active (startable) exams. Absent (older Workers) — treat as 0. */
+  activeExams?: number;
+  /** Submitted attempts still awaiting written grading. Absent — 0. */
+  pendingGrading?: number;
 }
 
 /** A local-only guest session reported via /v1/guest/presence — no account,
@@ -204,7 +224,7 @@ export interface AdminSession {
   revoked_at: number | null;
 }
 
-export type ContentType = "quiz" | "bank" | "flashcard" | "written" | "mixed" | "osce" | "library" | "video";
+export type ContentType = "quiz" | "bank" | "flashcard" | "written" | "mixed" | "osce" | "library" | "video" | "exam";
 export type ContentStatus = "draft" | "pending" | "published" | "rejected";
 
 export interface ContentObject {
@@ -1096,6 +1116,39 @@ export const adminApi = {
   updateTicket:    (id: string, patch: { status?: AdminSupportTicket["status"]; reply?: string | null; expectedVersion?: number }) =>
                                                    req<{ ticket: AdminSupportTicket | null }>(`/v1/admin/tickets/${encodeURIComponent(id)}`, "PATCH", patch),
   deleteTicket:    (id: string)                  => req<{ ok: boolean }>(`/v1/admin/tickets/${encodeURIComponent(id)}`, "DELETE"),
+
+  // Exams (admin only) — see cloudflare/worker/src/exams.ts
+  listExams:      ()                            => req<{ exams: AdminExam[] }>("/v1/admin/exams"),
+  createExam:     (payload: AdminExamConfig)    => req<{ exam: AdminExam }>("/v1/admin/exams", "POST", payload),
+  updateExam:     (id: string, patch: Partial<AdminExamConfig> & { title?: string; refreshQuestionCount?: boolean }) =>
+                                                   req<{ exam: AdminExam }>(`/v1/admin/exams/${id}`, "PATCH", patch),
+  closeExam:      (id: string)                  => req<{ ok: boolean }>(`/v1/admin/exams/${id}/close`, "POST"),
+  releaseExam:    (id: string)                  => req<{ ok: boolean; changed: boolean }>(`/v1/admin/exams/${id}/release`, "POST"),
+  examScores:     (id: string)                  => req<AdminExamScores>(`/v1/admin/exams/${id}/scores`),
+  examAttempt:    (examId: string, attemptId: string) =>
+                                                   req<AdminExamAttemptDetail>(`/v1/admin/exams/${examId}/attempts/${attemptId}`),
+  /** Manual grading queue: submitted attempts with written answers pending. */
+  examGradingQueue: ()                            => req<{ queue: AdminExamGradingEntry[]; serverTime: number }>("/v1/admin/exams/grading"),
+  /** Grade the written parts of one attempt (scores 0–100 + feedback). */
+  gradeExamAttempt: (examId: string, attemptId: string, written: Record<string, { score: number; feedback?: string }>) =>
+                                                   req<{ ok: boolean; attempt: AdminExamAttemptRow; scorePercent: number; points: number; total: number; stillPending: number }>(`/v1/admin/exams/${examId}/attempts/${attemptId}/grade`, "POST", { written }),
+  /** Per-exam scores CSV (server-generated, bearer-authed). */
+  examScoresCsv:  (id: string)                  => reqBinary(`/v1/admin/exams/${id}/scores.csv`),
+  /** Cross-exam gradebook CSV: one row per student × exam. */
+  examGradebookCsv: ()                           => reqBinary("/v1/admin/exams/gradebook.csv"),
+  /** Pending written answers as a self-documenting JSON file (offline / LLM
+   *   grading). Optional examId filter. */
+  examWrittenExport: (examId?: string) =>
+                                                   reqBinary(examId ? `/v1/admin/exams/grading/export?examId=${encodeURIComponent(examId)}` : "/v1/admin/exams/grading/export"),
+  /** Apply graded written answers in bulk ({grades: [{attemptId,
+   *   questionId, score 0–100, feedback?}]}). */
+  examGradingImport: (grades: Array<{ attemptId: string; questionId: string; score: number; feedback?: string }>) =>
+                                                   req<{ ok: boolean; applied: number; invalid: number; attemptsTouched: number; stillPending: number; truncatedAttempts?: number; errors?: Array<{ attemptId: string; error: string }> }>("/v1/admin/exams/grading/import", "POST", { grades }),
+  /** Move pre-v3 exam rows from the core DB into the dedicated exams DB. */
+  examMigrateDb:  ()                              => req<{ ok: boolean; moved: Record<string, number>; deletedFromCore: boolean; note?: string }>("/v1/admin/exams/migrate-db", "POST"),
+  convertExam:    (id: string, targetType: "quiz" | "bank") =>
+                                                   req<{ ok: boolean; contentId: string; contentType: string; nextStep: string }>(`/v1/admin/exams/${id}/convert`, "POST", { targetType }),
+  deleteExam:     (id: string)                  => req<{ ok: boolean }>(`/v1/admin/exams/${id}`, "DELETE"),
 };
 
 // ── Analytics API (admin only) ──────────────────────────────────────────────
@@ -1578,6 +1631,162 @@ export const apiTokens = {
     req<AdminApiToken & { token: string }>("/v1/admin/tokens", "POST", { name, expiresInDays: expiresInDays ?? null, scope: scope ?? "content_admin" }),
   revoke: (id: string) => req<{ ok: boolean }>(`/v1/admin/tokens/${id}`, "DELETE"),
 };
+
+/* ── Exams (admin) ───────────────────────────────────────────────────────────── */
+
+export interface AdminExam {
+  id: string;
+  contentId: string;
+  title: string;
+  status: "active" | "closed" | "converted";
+  language: string;
+  durationMinutes: number;
+  attemptsPolicy: "single" | "multiple";
+  maxAttempts: number | null;
+  availableFrom: number | null;
+  availableUntil: number | null;
+  releasePolicy: "immediate" | "manual";
+  /** Scheduled release instant (manual policy); null = no schedule. */
+  releaseAt: number | null;
+  /** Send a "results are out" email to participants on release. */
+  notifyEmail: boolean;
+  showAnswers: "full" | "score_only";
+  passingPercent: number | null;
+  shuffleQuestions: boolean;
+  questionCount: number;
+  releasedAt: number | null;
+  closedAt: number | null;
+  convertedAt: number | null;
+  createdAt: number;
+  createdBy: string;
+  attempts: number;
+  attemptUsers: number;
+  submittedAttempts: number;
+  inProgressAttempts: number;
+  /** Attempts with written answers awaiting manual grading. */
+  pendingGradingAttempts: number;
+  avgScorePercent: number | null;
+}
+
+export interface AdminExamConfig {
+  contentId: string;
+  title?: string;
+  durationMinutes: number;
+  attemptsPolicy: "single" | "multiple";
+  maxAttempts?: number | null;
+  availableFrom?: number | null;
+  availableUntil?: number | null;
+  releasePolicy: "immediate" | "manual";
+  releaseAt?: number | null;
+  notifyEmail?: boolean;
+  showAnswers?: "full" | "score_only";
+  passingPercent?: number | null;
+  shuffleQuestions?: boolean;
+}
+
+export interface AdminExamAttemptRow {
+  id: string;
+  examId: string;
+  attemptNumber: number;
+  status: "in_progress" | "submitted" | "expired" | "abandoned";
+  startedAt: number;
+  deadlineAt: number;
+  submittedAt: number | null;
+  timeSpentMs: number | null;
+  scorePercent: number | null;
+  correctCount: number | null;
+  totalQuestions: number | null;
+  autoSubmitted: boolean;
+  gradingStatus?: "auto" | "pending" | "graded";
+  userId: string;
+  username: string;
+  displayName: string;
+}
+
+export type AdminExamItemType = "mcq" | "emq" | "passage" | "written";
+
+export interface AdminExamQuestionStats {
+  id: string;
+  type: AdminExamItemType;
+  index: number;
+  stem: string;
+  /** Correct option index (null for written items). */
+  answer: number | null;
+  optionsCount: number;
+  attempts: number;
+  correct: number;
+  wrong: number;
+  skipped: number;
+  /** Average awarded score across graded attempts (0–100). */
+  avgScorePercent: number | null;
+  /** Written items: model answer + rubric for context while grading. */
+  modelAnswer?: string;
+  rubric?: string[];
+}
+
+export interface AdminExamScores {
+  exam: AdminExam;
+  attempts: AdminExamAttemptRow[];
+  questions: AdminExamQuestionStats[];
+  summary: {
+    attemptedUsers: number;
+    totalAttempts: number;
+    submittedAttempts: number;
+    inProgressAttempts: number;
+    pendingGradingAttempts: number;
+    avgScorePercent: number | null;
+    passMark: number | null;
+    passedUsers: number | null;
+  };
+}
+
+/** One written item inside the grading queue, with the answer key. */
+export interface AdminGradingWrittenItem {
+  id: string;
+  prompt: string;
+  images?: unknown;
+  wordLimit?: number;
+  modelAnswer?: string;
+  rubric?: string[];
+  studentAnswer: string;
+  graded: boolean;
+  /** Already-awarded score (0–100) when re-grading. */
+  score: number | null;
+  feedback: string | null;
+}
+
+/** One queue entry: a submitted attempt with written answers pending. */
+export interface AdminExamGradingEntry {
+  attempt: AdminExamAttemptRow;
+  exam: { id: string; title: string };
+  written: AdminGradingWrittenItem[];
+}
+
+/** Full per-item detail of one attempt (admin sees the answer key). */
+export interface AdminExamAttemptDetail {
+  attempt: AdminExamAttemptRow;
+  answers: Record<string, number | string>;
+  questionResults: Array<{ id: string; type?: string; chosen: number | string | null; answer: number | null; correct: boolean | null; score: number | null; pending?: boolean; feedback?: string | null }>;
+  items?: Array<{
+    id: string;
+    type: AdminExamItemType;
+    question: string;
+    images?: unknown;
+    passage?: { content: string; images?: unknown };
+    emq?: { setId: string; theme: string; instruction?: string; index: number; total: number };
+    options?: string[];
+    answer?: number;
+    explanation?: string;
+    modelAnswer?: string;
+    rubric?: string[];
+    wordLimit?: number | null;
+    chosen: number | string | null;
+    correct: boolean | null;
+    score: number | null;
+    pending: boolean;
+    feedback: string | null;
+  }>;
+}
 
 /** Full URL agents should connect to (shown in the admin tokens UI). */
 export async function getMcpEndpoint(): Promise<string> {

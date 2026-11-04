@@ -29,6 +29,11 @@ const ACTION_COLORS: Record<string, string> = {
   publish_direct:   "bg-success-soft text-success border-success/30",
   unpublish:        "bg-muted text-muted-foreground border-border",
   delete_content:   "bg-destructive-soft text-destructive border-destructive/30",
+  exam_create:      "bg-primary-soft text-primary border-primary/30",
+  exam_release:     "bg-success-soft text-success border-success/30",
+  exam_delete:      "bg-destructive-soft text-destructive border-destructive/30",
+  exam_convert:     "bg-muted text-muted-foreground border-border",
+  exam_grading_import: "bg-success-soft text-success border-success/30",
 };
 
 const ACTION_FILTERS: { value: string; labelKey: string }[] = [
@@ -44,6 +49,11 @@ const ACTION_FILTERS: { value: string; labelKey: string }[] = [
   { value: "publish_direct",   labelKey: "admin.audit.filter.publish_direct" },
   { value: "unpublish",        labelKey: "admin.audit.filter.unpublish" },
   { value: "delete_content",   labelKey: "admin.audit.filter.delete_content" },
+  { value: "exam_create",      labelKey: "admin.audit.filter.exam_create" },
+  { value: "exam_release",     labelKey: "admin.audit.filter.exam_release" },
+  { value: "exam_attempt_grade", labelKey: "admin.audit.filter.exam_attempt_grade" },
+  { value: "exam_grading_import", labelKey: "admin.audit.filter.exam_grading_import" },
+  { value: "exam_delete",      labelKey: "admin.audit.filter.exam_delete" },
 ];
 
 /** Human label for an audit action, falling back to the raw enum so a new

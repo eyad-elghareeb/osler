@@ -17,6 +17,7 @@ import { isConstrainedDevice } from "@/lib/osler/performance";
 export const VIEW_ORDER: OslerView[] = [
   "dashboard",
   "qbank",
+  "exams",
   "learn",
   "library",
   "flashcards",
@@ -50,6 +51,8 @@ export function useCurrentView(): OslerView {
   switch (segment) {
     case "qbank":
       return "qbank";
+    case "exams":
+      return "exams";
     case "learn":
       return "learn";
     case "library":
@@ -87,6 +90,9 @@ export interface OslerRouteParams {
   section?: string;
   thread?: string;
   ticket?: string;
+  /** Exam deep link: exam id + attempt id (results / review). */
+  exam?: string;
+  attempt?: string;
   /** Force-resume the active Q-Bank session on arrival (adds ?resume=1). */
   resume?: boolean;
 }
@@ -108,6 +114,12 @@ export function routeFor(
       if (params?.folder) q.set("folder", params.folder);
       if (params?.resume) q.set("resume", "1");
       return q.size > 0 ? `/qbank/?${q.toString()}` : "/qbank/";
+    }
+    case "exams": {
+      const q = new URLSearchParams();
+      if (params?.exam) q.set("exam", params.exam);
+      if (params?.attempt) q.set("attempt", params.attempt);
+      return q.size > 0 ? `/exams/?${q.toString()}` : "/exams/";
     }
     case "flashcards":
       return params?.uid ? `/flashcards/?uid=${encodeURIComponent(params.uid)}` : "/flashcards/";

@@ -1,0 +1,558 @@
+"use client";
+
+/**
+ * ExamsView — the student exams hub (/exams).
+ *
+ * Three render modes driven by local state + URL params (?exam=&attempt=):
+ *   list   → every exam visible to me, grouped: in-progress / available /
+ *            awaiting-results / released results
+ *   runner → ExamRunner while an attempt is live (entered from this device or
+ *            resumed after a reload — the server returns the same attempt)
+ *   result → ExamResultView for a released attempt (deep-linkable from the
+ *            notification center and the QBank tracker)
+ */
+
+import * as React from "react";
+import { motion, AnimatePresence } from "framer-motion";
+import {
+  CalendarClock,
+  CheckCircle2,
+  ChevronRight,
+  FileBadge,
+  Flag,
+  Hourglass,
+  Info,
+  Lock,
+  LogIn,
+  PlayCircle,
+  RefreshCw,
+  RotateCcw,
+  Trophy,
+  Users,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { cn } from "@/lib/utils";
+import { useI18n } from "@/components/osler/i18n-provider";
+import { haptic } from "@/lib/osler/native";
+import { toast } from "@/hooks/use-toast";
+import { readCloudSession, cloudEnabled, startExamAttempt, type ExamSummary, type ExamResultSummary, CloudApiError } from "@/lib/osler/cloud";
+import {
+  activeExamFromPayload,
+  clearActiveExam,
+  hydrateExamCache,
+  loadActiveExam,
+  refreshExamsCache,
+  saveActiveExam,
+  getCachedExamsSync,
+  EXAMS_EVENT,
+  type ActiveExamState,
+} from "@/lib/osler/exams";
+import { EmptyState, PageHeader, SectionHeading, LoadingState } from "@/components/osler/ui-primitives";
+import { ExamRunner } from "@/components/osler/exams/exam-runner";
+import { ExamResultView } from "@/components/osler/exams/exam-result-view";
+
+type ViewMode = "list" | "runner" | "result";
+
+export interface ExamsViewProps {
+  /** Deep-link params: ?exam=<examId>&attempt=<attemptId> → result mode. */
+  focusExamId?: string | null;
+  focusAttemptId?: string | null;
+}
+
+function formatWindow(from: number | null, until: number | null, locale: string): string {
+  const fmt = (ts: number | null) => (ts ? new Date(ts).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" }) : "—");
+  return `${fmt(from)} → ${fmt(until)}`;
+}
+
+export function ExamsView({ focusExamId, focusAttemptId }: ExamsViewProps) {
+  const { t, lang, rtl } = useI18n();
+  const session = readCloudSession();
+  const [mode, setMode] = React.useState<ViewMode>(focusExamId && focusAttemptId ? "result" : "list");
+  const [loading, setLoading] = React.useState(true);
+  const [exams, setExams] = React.useState<ExamSummary[]>([]);
+  const [results, setResults] = React.useState<ExamResultSummary[]>([]);
+  const [active, setActive] = React.useState<ActiveExamState | null>(null);
+  const [busy, setBusy] = React.useState(false);
+  const [startTarget, setStartTarget] = React.useState<ExamSummary | null>(null);
+  const [resultTarget, setResultTarget] = React.useState<{ examId: string; attemptId: string } | null>(
+    focusExamId && focusAttemptId ? { examId: focusExamId, attemptId: focusAttemptId } : null,
+  );
+
+  const cloudOn = session != null;
+
+  /* ── Load: cache first (instant paint), then a network refresh ── */
+  const pull = React.useCallback(async () => {
+    if (!cloudOn) {
+      setLoading(false);
+      return;
+    }
+    await hydrateExamCache();
+    const cache = getCachedExamsSync();
+    if (cache) {
+      setExams(cache.exams);
+      setResults(cache.results);
+      setLoading(false);
+    }
+    const fresh = await refreshExamsCache();
+    if (fresh) {
+      setExams(fresh.exams);
+      setResults(fresh.results);
+    }
+    const activeState = await loadActiveExam();
+    if (activeState) setActive(activeState);
+    setLoading(false);
+  }, [cloudOn]);
+
+  React.useEffect(() => {
+    void pull();
+  }, [pull]);
+
+  /* ── Live refresh (realtime poke / other tabs) ── */
+  React.useEffect(() => {
+    const onChanged = () => {
+      const fresh = getCachedExamsSync();
+      if (fresh) {
+        setExams(fresh.exams);
+        setResults(fresh.results);
+      }
+    };
+    window.addEventListener(EXAMS_EVENT, onChanged);
+    return () => window.removeEventListener(EXAMS_EVENT, onChanged);
+  }, []);
+
+  /* ── Entering the runner when an active attempt exists ── */
+  React.useEffect(() => {
+    if (mode === "list" && active && active.deadlineAt + 120_000 > Date.now() + active.clockSkewMs) {
+      // Deadline still ahead (with the submit grace behind it) → resume.
+      setMode("runner");
+    } else if (active) {
+      // Stale local record: the sweep has graded it server-side. Clear and
+      // let the list reflect the server truth.
+      void clearActiveExam().then(() => setActive(null));
+    }
+  }, [active, mode]);
+
+  /* ── Start flow ── */
+  const beginStart = (exam: ExamSummary) => {
+    haptic("selection");
+    if (exam.myActiveAttempt) {
+      toast({ title: t("exam.errors.inProgressTitle"), description: t("exam.errors.inProgressBody") });
+      return;
+    }
+    setStartTarget(exam);
+  };
+
+  const confirmStart = async () => {
+    const exam = startTarget;
+    if (!exam) return;
+    setBusy(true);
+    try {
+      const payload = await startExamAttempt(exam.id);
+      const state = activeExamFromPayload(payload, active);
+      await saveActiveExam(state);
+      setActive(state);
+      setStartTarget(null);
+      haptic("success");
+      setMode("runner");
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      toast({ title: t("exam.errors.startFailedTitle"), description: message, variant: "destructive" });
+      haptic("error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /* ── Runner finished ── */
+  const onRunnerFinish = React.useCallback(
+    (outcome: { auto: boolean; error?: string }) => {
+      void clearActiveExam();
+      setActive(null);
+      setMode("list");
+      void refreshExamsCache();
+      toast({
+        title: outcome.auto ? t("exam.submitted.autoTitle") : t("exam.submitted.title"),
+        description: outcome.error ? t("exam.submitted.bodyError", { message: outcome.error }) : t("exam.submitted.body"),
+      });
+    },
+    [t],
+  );
+
+  /* ── Render: not signed in ── */
+  if (!cloudOn && mode === "list") {
+    return (
+      <div className="px-4 pt-6 safe-pb">
+        <PageHeader
+          inline
+          inlineIcon={FileBadge}
+          title={t("exam.hub.title")}
+          subtitle={t("exam.hub.subtitle")}
+        />
+        <div className="mt-8 flex justify-center">
+          <EmptyState
+            icon={LogIn}
+            title={t("exam.hub.signInTitle")}
+            description={t("exam.hub.signInBody")}
+            actions={
+              <Button asChild size="sm">
+                <a href="/login/">{t("exam.hub.signInAction")}</a>
+              </Button>
+            }
+          />
+        </div>
+      </div>
+    );
+  }
+
+  /* ── Render: runner ── */
+  if (mode === "runner" && active) {
+    return <ExamRunner state={active} onFinish={onRunnerFinish} />;
+  }
+
+  /* ── Render: one result ── */
+  if (mode === "result" && resultTarget) {
+    return (
+      <ExamResultView
+        examId={resultTarget.examId}
+        attemptId={resultTarget.attemptId}
+        onBack={() => {
+          setMode("list");
+          setResultTarget(null);
+        }}
+      />
+    );
+  }
+
+  /* ── Render: list ── */
+  const now = Date.now();
+  // In-progress: regardless of exam state (closing the exam never strands a
+  // running attempt — the server resumes it); "converted" can't happen with
+  // an attempt in flight (convert refuses while attempts are in progress).
+  const inProgress = exams.filter((e) => e.myActiveAttempt && e.status !== "converted");
+  // Available: active AND startable. Released ≠ finished: an exam whose
+  // grades were already released can still be re-takeable while its window
+  // is open, so "released" does NOT exclude it here.
+  const openExams = exams.filter((e) => !e.myActiveAttempt && e.status === "active");
+  const awaiting = exams.filter(
+    (e) => e.myAttempts > 0 && !e.myActiveAttempt && !e.released && (e.status === "active" || e.status === "closed"),
+  );
+  const releasedResults = results;
+
+  const canStart = (e: ExamSummary): boolean => {
+    if (e.myActiveAttempt) return false;
+    if (e.status !== "active") return false;
+    if (e.availableFrom != null && now < e.availableFrom) return false;
+    if (e.availableUntil != null && now > e.availableUntil) return false;
+    if (e.attemptsPolicy === "single") return e.myAttempts === 0;
+    if (e.maxAttempts != null) return e.myAttempts < e.maxAttempts;
+    return true;
+  };
+
+  const windowState = (e: ExamSummary): "not-open" | "open" | "closed-window" => {
+    if (e.availableFrom != null && now < e.availableFrom) return "not-open";
+    if (e.availableUntil != null && now > e.availableUntil) return "closed-window";
+    return "open";
+  };
+
+  return (
+    <div className="px-4 pt-6 safe-pb" dir={rtl ? "rtl" : "ltr"}>
+      <PageHeader
+        inline
+        inlineIcon={FileBadge}
+        title={t("exam.hub.title")}
+        subtitle={t("exam.hub.subtitle")}
+        actions={
+          <Button variant="ghost" size="icon" aria-label={t("exam.hub.refresh")} onClick={() => { haptic("light"); void pull(); }}>
+            <RefreshCw className={cn("size-4", loading && "animate-spin")} />
+          </Button>
+        }
+      />
+
+      {loading ? (
+        <LoadingState className="min-h-[40dvh]" label={t("exam.hub.loading")} />
+      ) : (
+        <div className="mt-4 flex flex-col gap-6">
+          {/* ── In progress ── */}
+          {inProgress.length > 0 && (
+            <section className="flex flex-col gap-2.5">
+              <SectionHeading icon={Hourglass}>{t("exam.hub.inProgress")}</SectionHeading>
+              {inProgress.map((e) => (
+                <ExamRow
+                  key={e.id}
+                  exam={e}
+                  t={t}
+                  lang={lang}
+                  primaryLabel={t("exam.hub.resume")}
+                  primaryIcon={PlayCircle}
+                  tone="progress"
+                  onPrimary={() => {
+                    haptic("selection");
+                    setMode("runner");
+                  }}
+                />
+              ))}
+            </section>
+          )}
+
+          {/* ── Available ── */}
+          {openExams.length > 0 && (
+            <section className="flex flex-col gap-2.5">
+              <SectionHeading icon={Lock}>{t("exam.hub.available")}</SectionHeading>
+              {openExams.map((e) => {
+                const startable = canStart(e);
+                const ws = windowState(e);
+                return (
+                  <ExamRow
+                    key={e.id}
+                    exam={e}
+                    t={t}
+                    lang={lang}
+                    tone="available"
+                    badge={
+                      ws === "not-open" ? (
+                        <Badge variant="outline" className="gap-1">
+                          <CalendarClock className="size-3" />
+                          {t("exam.hub.notOpenYet")}
+                        </Badge>
+                      ) : ws === "closed-window" ? (
+                        <Badge variant="outline" className="gap-1 text-muted-foreground">
+                          {t("exam.hub.windowClosed")}
+                        </Badge>
+                      ) : undefined
+                    }
+                    meta={formatWindow(e.availableFrom, e.availableUntil, lang === "ar" ? "ar" : "en")}
+                    attemptsLabel={
+                      e.attemptsPolicy === "single"
+                        ? t("exam.hub.singleAttempt")
+                        : e.maxAttempts != null
+                          ? t("exam.hub.multiAttempt", { max: String(e.maxAttempts), used: String(e.myAttempts) })
+                          : t("exam.hub.unlimitedAttempts")
+                    }
+                    primaryDisabled={!startable}
+                    primaryLabel={t("exam.hub.start")}
+                    primaryIcon={PlayCircle}
+                    onPrimary={() => beginStart(e)}
+                  />
+                );
+              })}
+            </section>
+          )}
+
+          {/* ── Submitted, awaiting results ── */}
+          {awaiting.length > 0 && (
+            <section className="flex flex-col gap-2.5">
+              <SectionHeading icon={Hourglass}>{t("exam.hub.awaiting")}</SectionHeading>
+              {awaiting.map((e) => (
+                <ExamRow
+                  key={e.id}
+                  exam={e}
+                  t={t}
+                  lang={lang}
+                  tone="muted"
+                  badge={
+                    e.releaseAt != null && e.releaseAt > now ? (
+                      <Badge variant="outline" className="gap-1">
+                        <CalendarClock className="size-3" />
+                        {t("exam.hub.resultsOn", { date: new Date(e.releaseAt).toLocaleString(lang === "ar" ? "ar" : "en", { dateStyle: "medium", timeStyle: "short" }) })}
+                      </Badge>
+                    ) : (
+                      <Badge variant="outline" className="gap-1"><Hourglass className="size-3" />{t("exam.hub.awaitingBadge")}</Badge>
+                    )
+                  }
+                />
+              ))}
+              <p className="px-1 text-xs text-muted-foreground">{t("exam.hub.awaitingNote")}</p>
+            </section>
+          )}
+
+          {/* ── My results ── */}
+          {releasedResults.length > 0 && (
+            <section className="flex flex-col gap-2.5">
+              <SectionHeading icon={Trophy}>{t("exam.hub.results")}</SectionHeading>
+              {releasedResults.map((r) => {
+                const passed = r.passingPercent == null ? null : (r.scorePercent ?? 0) >= r.passingPercent;
+                const provisional = r.gradingStatus === "pending";
+                return (
+                  <ExamRow
+                    key={r.attemptId}
+                    result={r}
+                    t={t}
+                    lang={lang}
+                    tone="result"
+                    badge={
+                      <>
+                        {provisional && (
+                          <Badge variant="outline" className="gap-1 text-warning">
+                            <Hourglass className="size-3" />
+                            {t("exam.hub.gradingInProgress")}
+                          </Badge>
+                        )}
+                        <Badge variant="outline" className={cn("gap-1", !provisional && passed === true ? "text-success" : !provisional && passed === false ? "text-destructive" : undefined)}>
+                          <CheckCircle2 className="size-3" />
+                          {r.scorePercent != null ? `${Math.round(r.scorePercent * 10) / 10}%` : "—"}
+                          {!provisional && passed === true && ` · ${t("exam.hub.passed")}`}
+                          {!provisional && passed === false && ` · ${t("exam.hub.failed")}`}
+                        </Badge>
+                      </>
+                    }
+                    primaryLabel={t("exam.hub.viewResult")}
+                    primaryIcon={RotateCcw}
+                    onPrimary={() => {
+                      haptic("selection");
+                      setResultTarget({ examId: r.examId, attemptId: r.attemptId });
+                      setMode("result");
+                    }}
+                  />
+                );
+              })}
+            </section>
+          )}
+
+          {exams.length === 0 && releasedResults.length === 0 && (
+            <div className="mt-6 flex justify-center">
+              <EmptyState
+                icon={FileBadge}
+                title={t("exam.hub.emptyTitle")}
+                description={t("exam.hub.emptyBody")}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ── Start confirmation ── */}
+      <Dialog open={startTarget != null} onOpenChange={(o) => !o && setStartTarget(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>{startTarget ? t("exam.start.title", { title: startTarget.title }) : ""}</DialogTitle>
+            <DialogDescription>{t("exam.start.body")}</DialogDescription>
+          </DialogHeader>
+          {startTarget && (
+            <ul className="flex flex-col gap-2 rounded-lg bg-muted/40 p-3 text-sm">
+              <li className="flex items-center gap-2">
+                <Info className="size-3.5 text-primary shrink-0" />
+                {t("exam.start.ruleQuestions", { n: String(startTarget.questionCount) })}
+              </li>
+              <li className="flex items-center gap-2">
+                <Hourglass className="size-3.5 text-primary shrink-0" />
+                {t("exam.start.ruleDuration", { minutes: String(startTarget.durationMinutes) })}
+              </li>
+              <li className="flex items-center gap-2">
+                <Users className="size-3.5 text-primary shrink-0" />
+                {startTarget.attemptsPolicy === "single"
+                  ? t("exam.start.ruleSingle")
+                  : startTarget.maxAttempts != null
+                    ? t("exam.start.ruleMulti", { max: String(startTarget.maxAttempts) })
+                    : t("exam.start.ruleMultiUnlimited")}
+              </li>
+              {startTarget.passingPercent != null && (
+                <li className="flex items-center gap-2">
+                  <Trophy className="size-3.5 text-primary shrink-0" />
+                  {t("exam.start.rulePassMark", { mark: String(startTarget.passingPercent) })}
+                </li>
+              )}
+              <li className="flex items-start gap-2 text-muted-foreground">
+                <Flag className="mt-0.5 size-3.5 shrink-0" />
+                {t("exam.start.rulesFinePrint")}
+              </li>
+            </ul>
+          )}
+          <DialogFooter>
+            <Button variant="outline" size="sm" onClick={() => setStartTarget(null)} disabled={busy}>
+              {t("common.cancel")}
+            </Button>
+            <Button size="sm" onClick={() => void confirmStart()} disabled={busy} className="gap-1.5">
+              <PlayCircle className="size-3.5" />
+              {t("exam.start.confirm")}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
+/* ── One row in every list section (exam or released result) ───────────── */
+
+interface ExamRowCommonProps {
+  t: ReturnType<typeof useI18n>["t"];
+  lang: string;
+  tone: "progress" | "available" | "muted" | "result";
+  badge?: React.ReactNode;
+  meta?: string;
+  attemptsLabel?: string;
+  primaryLabel?: string;
+  primaryIcon?: React.ComponentType<{ className?: string }>;
+  primaryDisabled?: boolean;
+  onPrimary?: () => void;
+}
+
+function ExamRow(props: ({ exam: ExamSummary } | { result: ExamResultSummary }) & ExamRowCommonProps) {
+  const { t } = props;
+  const isResult = "result" in props;
+  const title = isResult ? props.result.title : props.exam.title;
+  const duration = isResult ? null : props.exam.durationMinutes;
+  const questionCount = isResult ? props.result.totalQuestions : props.exam.questionCount;
+  const submittedAt = isResult ? props.result.submittedAt : null;
+  const auto = isResult ? props.result.autoSubmitted : false;
+
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0 }}
+      className={cn(
+        "flex flex-wrap items-center gap-3 rounded-xl border p-4",
+        props.tone === "progress" && "border-primary/40 bg-primary/5",
+        props.tone === "available" && "border-border bg-muted/20",
+        props.tone === "muted" && "border-border bg-muted/10",
+        props.tone === "result" && "border-border bg-muted/20",
+      )}
+    >
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="truncate text-sm font-semibold">{title}</span>
+          {props.badge}
+          {auto && <Badge variant="outline" className="text-warning">{t("exam.hub.autoSubmitted")}</Badge>}
+        </div>
+        <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+          {duration != null && (
+            <span className="inline-flex items-center gap-1">
+              <Hourglass className="size-3" />
+              {t("exam.hub.rowDuration", { minutes: String(duration) })}
+            </span>
+          )}
+          {questionCount != null && questionCount > 0 && (
+            <span>{t("exam.hub.rowQuestions", { n: String(questionCount) })}</span>
+          )}
+          {submittedAt != null && (
+            <span>{new Date(submittedAt).toLocaleDateString(props.lang === "ar" ? "ar" : "en")}</span>
+          )}
+          {props.attemptsLabel && <span>{props.attemptsLabel}</span>}
+        </div>
+        {props.meta && <div className="mt-1 text-[11px] text-muted-foreground">{props.meta}</div>}
+      </div>
+      {props.onPrimary && props.primaryLabel && (
+        <Button
+          size="sm"
+          variant={props.tone === "progress" ? "default" : "outline"}
+          onClick={props.onPrimary}
+          disabled={props.primaryDisabled}
+          className="gap-1.5"
+        >
+          {props.primaryIcon && <props.primaryIcon className="size-3.5" />}
+          {props.primaryLabel}
+          <ChevronRight className="size-3.5 opacity-60" />
+        </Button>
+      )}
+    </motion.div>
+  );
+}

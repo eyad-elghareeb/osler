@@ -10,6 +10,7 @@ import {
   Users,
   FileText,
   ClipboardList,
+  FileBadge,
   LifeBuoy,
   Megaphone,
   ScrollText,
@@ -285,6 +286,11 @@ function AdminShellInner({ children }: AdminShellProps) {
             badgeTone: "warning" as const,
           },
         ] satisfies NavItemDef[])
+      : []),
+    // Exams are admin-only in the worker (content_admin gets 403 there),
+    // so the entrance is hidden for content_admin too.
+    ...(isAdmin
+      ? ([{ href: "/admin/exams", icon: FileBadge, labelKey: "admin.nav.exams" }] satisfies NavItemDef[])
       : []),
     ...(isAdmin
       ? ([{ href: "/admin/tickets", icon: LifeBuoy, labelKey: "admin.nav.tickets", badge: openTicketCount, badgeTone: "info" as const }] satisfies NavItemDef[])

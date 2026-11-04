@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   ClipboardList,
   Clock,
+  FileBadge,
   Layers,
   LifeBuoy,
   Megaphone,
@@ -57,6 +58,7 @@ const KIND_ICON = {
   content: Sparkles,
   ticket: LifeBuoy,
   announcement: Megaphone,
+  exam: FileBadge,
 } as const;
 
 /* ── Studio (hub) labels for "where does this live" ─────────────────────
@@ -175,6 +177,18 @@ export function NotificationsPanel({
     navigate(view, params);
   };
 
+  const openExam = (n: OslerNotification) => {
+    haptic("light");
+    markRead(n.id);
+    onOpenChange(false);
+    const exam = n.link?.exam;
+    if (exam) {
+      navigate("exams", { exam: exam.examId, attempt: exam.attemptId });
+    } else {
+      navigate("exams");
+    }
+  };
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md max-h-[85dvh] flex flex-col p-0 overflow-hidden">
@@ -240,6 +254,7 @@ export function NotificationsPanel({
                   lang={lang}
                   onOpen={() => {
                     if (n.kind === "ticket") openTicket(n);
+                    else if (n.kind === "exam") openExam(n);
                     else {
                       haptic("light");
                       markRead(n.id);
@@ -304,23 +319,25 @@ function NotificationRow({
   const title =
     item.kind === "content"
       ? t("notif.contentTitle")
-      : lang === "ar" && item.titleAr
-        ? item.titleAr
-        : item.title
-          ? item.title
-          : isTicket
-            ? isResolved
-              ? item.ticketSubject
-                ? t("notif.ticketResolvedTitleWithSubject", { subject: item.ticketSubject })
-                : t("notif.ticketResolvedTitle")
-              : isInProgress
+      : item.kind === "exam"
+        ? t("notif.examTitle")
+        : lang === "ar" && item.titleAr
+          ? item.titleAr
+          : item.title
+            ? item.title
+            : isTicket
+              ? isResolved
                 ? item.ticketSubject
-                  ? t("notif.ticketInProgressTitleWithSubject", { subject: item.ticketSubject })
-                  : t("notif.ticketInProgressTitle")
-                : item.ticketSubject
-                  ? t("notif.ticketUpdatedTitleWithSubject", { subject: item.ticketSubject })
-                  : t("notif.ticketUpdatedTitle")
-            : "";
+                  ? t("notif.ticketResolvedTitleWithSubject", { subject: item.ticketSubject })
+                  : t("notif.ticketResolvedTitle")
+                : isInProgress
+                  ? item.ticketSubject
+                    ? t("notif.ticketInProgressTitleWithSubject", { subject: item.ticketSubject })
+                    : t("notif.ticketInProgressTitle")
+                  : item.ticketSubject
+                    ? t("notif.ticketUpdatedTitleWithSubject", { subject: item.ticketSubject })
+                    : t("notif.ticketUpdatedTitle")
+              : "";
 
   const body =
     item.kind === "content"
@@ -330,17 +347,22 @@ function NotificationRow({
         contentPacks.length > 0
         ? ""
         : t("notif.contentBody")
-      : lang === "ar" && item.bodyAr
-        ? item.bodyAr
-        : item.body
-          ? item.body
-          : isTicket
-            ? isResolved
-              ? t("notif.ticketResolvedBody")
-              : isInProgress
-                ? t("notif.ticketInProgressBody")
-                : t("notif.ticketUpdatedBody")
-            : "";
+      : item.kind === "exam"
+        ? t("notif.examBody", {
+            exam: item.examTitle ?? item.title ?? "",
+            score: item.examScorePercent != null ? `${Math.round(item.examScorePercent * 10) / 10}%` : "—",
+          })
+        : lang === "ar" && item.bodyAr
+          ? item.bodyAr
+          : item.body
+            ? item.body
+            : isTicket
+              ? isResolved
+                ? t("notif.ticketResolvedBody")
+                : isInProgress
+                  ? t("notif.ticketInProgressBody")
+                  : t("notif.ticketUpdatedBody")
+              : "";
 
   return (
     <li

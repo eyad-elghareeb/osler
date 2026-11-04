@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Users, Activity, FileText, ClipboardList, RefreshCw, Ticket, type LucideIcon } from "lucide-react";
+import { Users, Activity, FileText, ClipboardList, RefreshCw, Ticket, GraduationCap, type LucideIcon } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { EmptyState, StatTile, MetricBar } from "@/components/osler/ui-primitives";
 import { Button } from "@/components/ui/button";
@@ -72,11 +72,11 @@ export function StatsOverview() {
     );
   }
 
-  // Loading skeleton — 5 placeholder tiles mirroring the real layout.
+  // Loading skeleton — 6 placeholder tiles mirroring the real layout.
   if (!stats) {
     return (
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-5">
-        {[0, 1, 2, 3, 4].map((i) => (
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
+        {[0, 1, 2, 3, 4, 5].map((i) => (
           <div key={i} className="osler-stat-tile">
             <div className="flex items-center justify-between mb-2">
               <Skeleton className="h-3 w-20" />
@@ -90,8 +90,8 @@ export function StatsOverview() {
     );
   }
 
-  // Compute the max numeric value across the five stats so each tile's
-  // MetricBar shows relative scale (0..max). All five stats are counts,
+  // Compute the max numeric value across the six stats so each tile's
+  // MetricBar shows relative scale (0..max). All six stats are counts,
   // so the comparison is meaningful.
   const values = [
     stats.userCount,
@@ -99,6 +99,7 @@ export function StatsOverview() {
     stats.contentCount,
     stats.pendingCount,
     stats.ticketCount ?? 0,
+    stats.activeExams ?? 0,
   ];
   const max = Math.max(...values, 1);
 
@@ -151,10 +152,22 @@ export function StatsOverview() {
         : undefined,
       href: "/admin/tickets",
     },
+    {
+      label: t("admin.stats.exams"),
+      value: stats.activeExams ?? 0,
+      icon: GraduationCap,
+      color: (stats.pendingGrading ?? 0) > 0 ? "warning" : "primary",
+      // Written answers still awaiting a grade — the number an admin
+      // actually needs to act on next.
+      footerNote: (stats.pendingGrading ?? 0) > 0
+        ? t("admin.stats.examsGrading", { n: String(stats.pendingGrading ?? 0) })
+        : undefined,
+      href: "/admin/exams",
+    },
   ];
 
   return (
-    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-5">
+    <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
       {tiles.map((tile) => (
         <StatTile
           key={tile.label}

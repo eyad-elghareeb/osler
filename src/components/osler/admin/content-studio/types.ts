@@ -101,6 +101,9 @@ export function contentTypeToFolder(ct: ContentType): string {
     case "flashcard": return "flashcard";
     case "osce": return "osce";
     case "video": return "videos";
+    // Exam packs are draft-only until converted; they live in the managed
+    // drafts rail, not a student-facing category folder.
+    case "exam": return "exam";
   }
 }
 

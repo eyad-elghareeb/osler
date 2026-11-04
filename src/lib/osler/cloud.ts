@@ -950,6 +950,237 @@ export async function fetchQuestionStats(uid: string): Promise<Record<string, Qu
   return result.stats;
 }
 
+/* ── Exam mode ──
+ * Proctored, server-graded exams (see cloudflare/worker/src/exams.ts).
+ * The answer key never reaches this device: `start` returns sanitized
+ * items (no `correct`, no `explanation`, no `modelAnswer`/`rubric`, no
+ * tags) and a short-lived asset ticket for pack images. Exams mix MCQ,
+ * EMQ stems, passage-backed questions and written prompts — each rendered
+ * with the same interface patterns as the QBank QuizView. Scores are only
+ * disclosed after the admin releases them (or immediately, when the exam's
+ * release policy says so); written answers are graded manually by an
+ * admin, so a released score can still be provisional (gradingPending).
+ */
+
+export type ExamItemType = "mcq" | "emq" | "passage" | "written";
+
+/** One answer value: a choice index for MCQ/EMQ/passage items, free text
+ *  for written items. */
+export type ExamAnswerValue = number | string;
+
+export interface ExamSummary {
+  id: string;
+  title: string;
+  status: "active" | "closed" | "converted";
+  language: string;
+  durationMinutes: number;
+  attemptsPolicy: "single" | "multiple";
+  maxAttempts: number | null;
+  availableFrom: number | null;
+  availableUntil: number | null;
+  releasePolicy: "immediate" | "manual";
+  /** Scheduled release instant (manual policy only) — set until it fires. */
+  releaseAt: number | null;
+  showAnswers: "full" | "score_only";
+  passingPercent: number | null;
+  shuffleQuestions: boolean;
+  questionCount: number;
+  releasedAt: number | null;
+  released: boolean;
+  createdAt: number;
+  myAttempts: number;
+  myActiveAttempt: { id: string; deadlineAt: number; startedAt: number; attemptNumber: number } | null;
+  myBestResult: { attemptId: string; scorePercent: number; correctCount: number; totalQuestions: number; submittedAt: number; passingPercent: number | null; gradingStatus?: ExamGradingStatus } | null;
+}
+
+export type ExamGradingStatus = "auto" | "pending" | "graded";
+
+export interface ExamAttemptInfo {
+  id: string;
+  examId: string;
+  attemptNumber: number;
+  status: "in_progress" | "submitted" | "expired" | "abandoned";
+  startedAt: number;
+  deadlineAt: number;
+  submittedAt: number | null;
+  timeSpentMs: number | null;
+  scorePercent: number | null;
+  correctCount: number | null;
+  totalQuestions: number | null;
+  autoSubmitted: boolean;
+  /** 'pending' = written answers await the teacher's grade (score provisional). */
+  gradingStatus?: ExamGradingStatus;
+}
+
+/** EMQ linkage: stems of one set share an option list, the theme banner
+ *  stays visible above every stem (mirrors the QBank session renderer). */
+export interface ExamEmqLinkage {
+  setId: string;
+  theme: string;
+  instruction?: string;
+  index: number;
+  total: number;
+}
+
+/** Passage context attached to passage-backed questions. */
+export interface ExamPassageContext {
+  content: string;
+  images?: unknown;
+}
+
+/** An item as served during an attempt: stem + options + images only —
+ *  never the answer key, explanation, model answer or rubric. */
+export interface ExamQuestionSanitized {
+  id: string;
+  type: ExamItemType;
+  question: string;
+  images?: unknown;
+  /** Absent on written items. */
+  options?: string[];
+  /** EMQ items only. */
+  emq?: ExamEmqLinkage;
+  /** Passage items only. */
+  passage?: ExamPassageContext;
+  /** Written items only. */
+  wordLimit?: number;
+}
+
+export interface ExamStartPayload {
+  attempt: ExamAttemptInfo;
+  exam: ExamSummary;
+  questions: ExamQuestionSanitized[];
+  /** Autosaved answers for a resumed attempt (questionId → choice | text). */
+  savedAnswers: Record<string, ExamAnswerValue>;
+  assetBase: string;
+  assetTicket: string;
+  serverTime: number;
+}
+
+export interface ExamResultSummary {
+  attemptId: string;
+  examId: string;
+  title: string;
+  scorePercent: number | null;
+  correctCount: number | null;
+  totalQuestions: number | null;
+  passingPercent: number | null;
+  showAnswers: "full" | "score_only";
+  submittedAt: number | null;
+  timeSpentMs: number | null;
+  autoSubmitted: boolean;
+  attemptNumber: number;
+  gradingStatus?: ExamGradingStatus;
+}
+
+/** Per-item review, only when the exam releases full answers. Written items
+ *  additionally carry the student's own text, the model answer, the rubric,
+ *  the awarded score and the teacher's feedback. */
+export interface ExamResultQuestion {
+  id: string;
+  type: ExamItemType;
+  question: string;
+  images?: unknown;
+  passage?: ExamPassageContext;
+  emq?: ExamEmqLinkage;
+  chosen: number | string | null;
+  correct: boolean | null;
+  score: number | null;
+  feedback: string | null;
+  /** Written items: true while the teacher's grade is still pending. */
+  pending?: boolean;
+  options?: string[];
+  answer?: number;
+  explanation?: string;
+  explanationImages?: unknown;
+  modelAnswer?: string;
+  rubric?: string[];
+  wordLimit?: number;
+}
+
+export interface ExamAttemptResult {
+  attempt: ExamAttemptInfo;
+  exam?: { id: string; title: string; language?: string } | null;
+  released: boolean;
+  resultsPending?: boolean;
+  scorePercent?: number | null;
+  correctCount?: number | null;
+  totalQuestions?: number | null;
+  passingPercent?: number | null;
+  passed?: boolean | null;
+  gradingStatus?: ExamGradingStatus;
+  /** True while written answers still await the teacher's grade. */
+  gradingPending?: boolean;
+  questions?: ExamResultQuestion[];
+  assetBase?: string;
+  assetTicket?: string;
+  serverTime: number;
+}
+
+/** List exams visible to the signed-in student. Null when cloud is off. */
+export async function listExams(): Promise<{ exams: ExamSummary[]; serverTime: number } | null> {
+  const session = readCloudSession();
+  if (!session) return null;
+  try {
+    return await request<{ exams: ExamSummary[]; serverTime: number }>("/v1/exams", { method: "GET" }, session.token);
+  } catch (error) {
+    if (error instanceof CloudApiError && error.status === 404) return { exams: [], serverTime: Date.now() };
+    throw error;
+  }
+}
+
+/** Every released result of mine (drives the tracker card + notifications). */
+export async function fetchExamResults(): Promise<{ results: ExamResultSummary[]; serverTime: number } | null> {
+  const session = readCloudSession();
+  if (!session) return null;
+  try {
+    return await request<{ results: ExamResultSummary[]; serverTime: number }>("/v1/exams/results", { method: "GET" }, session.token);
+  } catch (error) {
+    if (error instanceof CloudApiError && error.status === 404) return { results: [], serverTime: Date.now() };
+    throw error;
+  }
+}
+
+/** Start a new attempt (or resume an in-progress one — the worker decides). */
+export async function startExamAttempt(examId: string): Promise<ExamStartPayload> {
+  const session = readCloudSession();
+  return request<ExamStartPayload>(`/v1/exams/${encodeURIComponent(examId)}/start`, { method: "POST" }, session?.token);
+}
+
+/** Re-fetch an attempt's runtime state (used after a reload). */
+export async function fetchExamAttempt(examId: string, attemptId: string): Promise<ExamStartPayload> {
+  const session = readCloudSession();
+  return request<ExamStartPayload>(`/v1/exams/${encodeURIComponent(examId)}/attempts/${encodeURIComponent(attemptId)}`, { method: "GET" }, session?.token);
+}
+
+/** Autosave in-progress answers (throttled by the caller; ~20s). Choice
+ *  indexes for MCQ/EMQ/passage items, free text for written items. */
+export async function saveExamProgress(examId: string, attemptId: string, answers: Record<string, ExamAnswerValue>): Promise<{ ok: boolean; savedAt: number }> {
+  const session = readCloudSession();
+  return request<{ ok: boolean; savedAt: number }>(`/v1/exams/${encodeURIComponent(examId)}/attempts/${encodeURIComponent(attemptId)}/progress`, {
+    method: "PUT",
+    body: JSON.stringify({ answers }),
+  }, session?.token);
+}
+
+/** Final submit. Server grades; the score is only returned when released. */
+export async function submitExamAttempt(
+  examId: string,
+  attemptId: string,
+  answers: Record<string, ExamAnswerValue>,
+): Promise<{ ok: boolean; attempt: ExamAttemptInfo; released: boolean; scorePercent?: number; correctCount?: number; totalQuestions?: number }> {
+  const session = readCloudSession();
+  return request(`/v1/exams/${encodeURIComponent(examId)}/attempts/${encodeURIComponent(attemptId)}/submit`, {
+    method: "POST",
+    body: JSON.stringify({ answers }),
+  }, session?.token);
+}
+
+/** The released verdict for one attempt (score + optional per-question review). */
+export async function fetchExamAttemptResult(examId: string, attemptId: string): Promise<ExamAttemptResult> {
+  const session = readCloudSession();
+  return request<ExamAttemptResult>(`/v1/exams/${encodeURIComponent(examId)}/attempts/${encodeURIComponent(attemptId)}/result`, { method: "GET" }, session?.token);
+}
+
 /* ── Guest presence ──
  * Local-only guests have no account row, so the admin panel can't count
  * them from the users table. Guests report {aid, displayName} (throttled
@@ -1505,6 +1736,15 @@ export function startCloudSync(session: CloudSession): () => void {
     getAccessToken: () => currentSession?.token ?? null,
     onSupportPoke: (threadId) => {
       window.dispatchEvent(new CustomEvent("osler-support-poke", { detail: { threadId } }));
+    },
+    onExamPoke: (examId) => {
+      // Exam state lives outside the sync kinds: the poke just tells the
+      // exams store + notification poller to re-pull. Best-effort dynamic
+      // import avoids a static cycle (exams.ts imports cloud.ts).
+      window.dispatchEvent(new CustomEvent("osler-exam-poke", { detail: { examId } }));
+      void import("@/lib/osler/exams").then((m) => {
+        void m.refreshExamsCache();
+      }).catch(() => {});
     },
     onSyncPoke: (kinds) => {
       for (const kind of kinds) {

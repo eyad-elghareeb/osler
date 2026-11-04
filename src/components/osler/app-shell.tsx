@@ -18,6 +18,7 @@ import {
   GraduationCap,
   Cloud,
   ShieldCheck,
+  FileBadge,
 } from "lucide-react";
 import Link from "next/link";
 import { OslerMark } from "@/components/osler/osler-mark";
@@ -76,6 +77,7 @@ export type OslerView =
   | "learn"
   | "library"
   | "qbank"
+  | "exams"
   | "flashcards"
   | "osce"
   | "videos"
@@ -104,6 +106,7 @@ export const LEARN_SUBVIEWS: ReadonlySet<OslerView> = new Set([
 const VIEW_ORDER: OslerView[] = [
   "dashboard",
   "qbank",
+  "exams",
   "learn",
   "library",
   "flashcards",
@@ -386,6 +389,7 @@ export function AppShell({ children }: AppShellProps) {
 
   const isDashboard = view === "dashboard";
   const isQbank = view === "qbank";
+  const isExams = view === "exams";
   // Admins (and content admins) get a topbar shortcut to /admin. The role
   // comes from the local cloud session — the admin APIs re-verify it on
   // every request, so this is purely an entrance affordance.
@@ -453,6 +457,14 @@ export function AppShell({ children }: AppShellProps) {
                 onPrefetch={() => prefetch("qbank")}
                 icon={ListChecks}
                 label={t("nav.qbank")}
+                layoutId="nav-active"
+              />
+              <NavButton
+                active={isExams}
+                onClick={() => handleViewChange("exams")}
+                onPrefetch={() => prefetch("exams")}
+                icon={FileBadge}
+                label={t("nav.exams")}
                 layoutId="nav-active"
               />
               <NavButton

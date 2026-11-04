@@ -22,6 +22,7 @@ import { generateResultsPdf, generateDashboardPdf, downloadPdf, type FullQuestio
 import { type PdfExportOptions } from "@/components/osler/pdf-export-dialog";
 import { PdfExportDialog } from "@/components/osler/lazy-tools";
 import { Checkbox } from "@/components/ui/checkbox";
+import { TrackerExamResults } from "@/components/osler/exams/tracker-exam-results";
 import { useOslerSession } from "@/lib/osler/session-context";
 import { RECENT_SESSION_PREVIEW_COUNT, TestMode, SessionData, PackEntry, formatTime, formatMs, sessionDurationSec, remapSessionIndexMaps } from "./shared";
 
@@ -933,6 +934,11 @@ export function TrackerTab({
           </div>
         </div>
       )}
+
+      {/* Exam results — released grades from the proctored exams hub.
+          Server-authoritative (not a SavedSession); deep-links into the
+          attempt review on /exams. Hidden entirely when there are none. */}
+      <TrackerExamResults />
 
       {/* Recent sessions — merged from the old Previous Tests tab.
           Only the last 5 are shown here; the full history lives on the

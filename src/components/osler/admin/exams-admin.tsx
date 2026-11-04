@@ -1,0 +1,1841 @@
+"use client";
+
+/**
+ * ExamsAdmin — the /admin/exams panel.
+ *
+ * Surfaces in one route:
+ *  1. the exam list (schedule state, attempts, avg score, release state,
+ *     pending-grading badge, gradebook CSV export)
+ *  2. the create/edit dialogs (attempts policy, window, release policy,
+ *     scheduled release, release emails)
+ *  3. the manual GRADING QUEUE — every submitted attempt with written
+ *     answers awaiting a teacher's score (+ feedback), gradable inline
+ *  4. the per-exam scores drill-in: who tried, per-question analytics (from
+ *     the precomputed stats table), one-attempt detail with the answer key,
+ *     per-exam CSV export
+ *
+ * Conversion ("make this a normal quiz/bank pack") is a two-call chain:
+ * convertExam() rewrites the pack + flips its content type, then the standard
+ * publishDirect() flow lands it in the student QBank — the same publish the
+ * Content Studio uses.
+ */
+
+import * as React from "react";
+import { motion } from "framer-motion";
+import {
+  ArrowLeft,
+  BarChart3,
+  CalendarClock,
+  CheckCircle2,
+  ChevronRight,
+  ClipboardCheck,
+  Clock,
+  Database,
+  Download,
+  Eye,
+  FileBadge,
+  FileText,
+  Hourglass,
+  Lock,
+  LockOpen,
+  Mail,
+  Megaphone,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Settings2,
+  Sparkles,
+  Trash2,
+  Trophy,
+  Upload,
+  Users,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { cn } from "@/lib/utils";
+import { useI18n } from "@/components/osler/i18n-provider";
+import { haptic } from "@/lib/osler/native";
+import { toast } from "@/hooks/use-toast";
+import type { StringKey } from "@/lib/osler/i18n";
+import {
+  EmptyState,
+  LoadingState,
+  MetricBar,
+  SectionHeading,
+  StatTile,
+} from "@/components/osler/ui-primitives";
+import { AdminTable } from "@/components/osler/admin/admin-table";
+import { AdminPageFrame } from "@/components/osler/admin/admin-page-frame";
+import {
+  adminApi,
+  errText,
+  type AdminExam,
+  type AdminExamConfig,
+  type AdminExamScores,
+  type AdminExamAttemptRow,
+  type AdminExamGradingEntry,
+  type AdminGradingWrittenItem,
+  type ContentObject,
+} from "@/components/osler/admin/admin-api";
+
+const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+
+function fmtDate(ts: number | null, locale: string): string {
+  if (ts == null) return "—";
+  return new Date(ts).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" });
+}
+
+function fmtMinutes(ms: number | null): string {
+  if (ms == null) return "—";
+  const m = Math.round(ms / 60000);
+  return `${m}m`;
+}
+
+/** datetime-local input value ⇄ epoch ms. */
+function toLocalInput(ts: number | null): string {
+  if (ts == null) return "";
+  const d = new Date(ts);
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+function fromLocalInput(value: string): number | null {
+  if (!value) return null;
+  const ms = new Date(value).getTime();
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/** Trigger a browser download for a bearer-authed CSV fetched as a Blob. */
+async function downloadCsv(fetchBlob: () => Promise<Blob>, filename: string, onError: (message: string) => void): Promise<void> {
+  try {
+    const blob = await fetchBlob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  } catch (err) {
+    onError(errText(err));
+  }
+}
+
+/* ═════════════════════════════ Root ═════════════════════════════════════ */
+
+export function ExamsAdmin() {
+  const { t, lang } = useI18n();
+  const locale = lang === "ar" ? "ar" : "en";
+  const [loading, setLoading] = React.useState(true);
+  const [exams, setExams] = React.useState<AdminExam[]>([]);
+  const [scoresId, setScoresId] = React.useState<string | null>(null);
+  const [createOpen, setCreateOpen] = React.useState(false);
+  const [editing, setEditing] = React.useState<AdminExam | null>(null);
+  const [showGrading, setShowGrading] = React.useState(false);
+  const [exporting, setExporting] = React.useState(false);
+  const [migrating, setMigrating] = React.useState(false);
+
+  const load = React.useCallback(async () => {
+    try {
+      const res = await adminApi.listExams();
+      setExams(res.exams ?? []);
+    } catch (err) {
+      toast({ title: t("admin.exams.loadFailed"), description: errText(err), variant: "destructive" });
+    } finally {
+      setLoading(false);
+    }
+  }, [t, toast]);
+
+  React.useEffect(() => {
+    void load();
+  }, [load]);
+
+  const pendingGradingTotal = exams.reduce((n, e) => n + (e.pendingGradingAttempts ?? 0), 0);
+
+  const byId = exams.find((e) => e.id === scoresId);
+  if (scoresId && byId) {
+    return (
+      <ExamScoresPanel
+        exam={byId}
+        onBack={() => {
+          setScoresId(null);
+          void load();
+        }}
+      />
+    );
+  }
+
+  if (showGrading) {
+    return <GradingQueuePanel onBack={() => { setShowGrading(false); void load(); }} />;
+  }
+
+  return (
+    <AdminPageFrame
+      title={t("admin.exams.title")}
+      subtitle={t("admin.exams.subtitle")}
+      inlineIcon={FileBadge}
+      actions={
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="ghost" size="icon" aria-label={t("admin.exams.refresh")} onClick={() => { haptic("light"); void load(); }}>
+            <RefreshCw className={cn("size-4", loading && "animate-spin")} />
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="gap-1.5"
+            disabled={exporting}
+            onClick={async () => {
+              haptic("light");
+              setExporting(true);
+              await downloadCsv(() => adminApi.examGradebookCsv(), "osler-gradebook.csv", (message) =>
+                toast({ title: t("admin.exams.exportFailed"), description: message, variant: "destructive" }));
+              setExporting(false);
+            }}
+          >
+            <Download className="size-3.5" />
+            <span className="hidden md:inline">{t("admin.exams.exportGradebook")}</span>
+          </Button>
+          {pendingGradingTotal > 0 && (
+            <Button variant="outline" size="sm" className="gap-1.5 border-warning/40 text-warning" onClick={() => { haptic("selection"); setShowGrading(true); }}>
+              <ClipboardCheck className="size-3.5" />
+              {t("admin.exams.gradingQueue", { n: String(pendingGradingTotal) })}
+            </Button>
+          )}
+          <Button size="sm" className="gap-1.5" onClick={() => { haptic("selection"); setCreateOpen(true); }}>
+            <Plus className="size-3.5" />
+            {t("admin.exams.new")}
+          </Button>
+        </div>
+      }
+    >
+      <div className="p-4 lg:p-6">
+        {loading ? (
+          <LoadingState className="min-h-[40dvh]" label={t("admin.exams.loading")} />
+        ) : exams.length === 0 ? (
+          <EmptyState
+            icon={FileBadge}
+            title={t("admin.exams.emptyTitle")}
+            description={t("admin.exams.emptyBody")}
+            actions={
+              <Button size="sm" className="gap-1.5" onClick={() => setCreateOpen(true)}>
+                <Plus className="size-3.5" />
+                {t("admin.exams.new")}
+              </Button>
+            }
+          />
+        ) : (
+          <AdminTable<AdminExam>
+            columns={[
+              {
+                key: "title",
+                label: t("admin.exams.colTitle"),
+                render: (e) => (
+                  <div className="min-w-0">
+                    <div className="truncate font-medium">{e.title}</div>
+                    <div className="text-xs text-muted-foreground">
+                      {t("admin.exams.rowQuestions", { n: String(e.questionCount) })} ·{" "}
+                      {e.attemptsPolicy === "single"
+                        ? t("admin.exams.policySingle")
+                        : t("admin.exams.policyMulti", { max: e.maxAttempts != null ? String(e.maxAttempts) : "∞" })}{" "}
+                      · {t("admin.exams.rowDuration", { minutes: String(e.durationMinutes) })}
+                    </div>
+                  </div>
+                ),
+              },
+              {
+                key: "status",
+                label: t("admin.exams.colStatus"),
+                render: (e) => (
+                  <div className="flex flex-col items-start gap-1">
+                    <Badge variant={e.status === "active" ? "default" : "outline"} className="capitalize">
+                      {t(`admin.exams.status.${e.status}` as StringKey)}
+                    </Badge>
+                    {e.releasedAt != null ? (
+                      <Badge variant="outline" className="gap-1 text-success">
+                        <Megaphone className="size-3" />
+                        {t("admin.exams.released")}
+                      </Badge>
+                    ) : e.releaseAt != null ? (
+                      <Badge variant="outline" className="gap-1">
+                        <CalendarClock className="size-3" />
+                        {t("admin.exams.scheduledRelease", { date: fmtDate(e.releaseAt, locale) })}
+                      </Badge>
+                    ) : (
+                      <Badge variant="outline" className="gap-1 text-muted-foreground">
+                        <Hourglass className="size-3" />
+                        {t("admin.exams.notReleased")}
+                      </Badge>
+                    )}
+                    {(e.pendingGradingAttempts ?? 0) > 0 && (
+                      <Badge variant="outline" className="gap-1 text-warning">
+                        <ClipboardCheck className="size-3" />
+                        {t("admin.exams.pendingGradingBadge", { n: String(e.pendingGradingAttempts) })}
+                      </Badge>
+                    )}
+                  </div>
+                ),
+              },
+              {
+                key: "window",
+                label: t("admin.exams.colWindow"),
+                hideOnMobile: true,
+                render: (e) => (
+                  <div className="text-xs text-muted-foreground">
+                    {fmtDate(e.availableFrom, locale)} → {fmtDate(e.availableUntil, locale)}
+                  </div>
+                ),
+              },
+              {
+                key: "attempts",
+                label: t("admin.exams.colAttempts"),
+                hideOnMobile: true,
+                render: (e) => (
+                  <div className="text-sm tabular-nums">
+                    {e.attempts}
+                    <span className="text-muted-foreground"> / {e.attemptUsers} 👤</span>
+                    {e.inProgressAttempts > 0 && (
+                      <Badge variant="outline" className="ms-2 text-warning">{e.inProgressAttempts}</Badge>
+                    )}
+                  </div>
+                ),
+              },
+              {
+                key: "avg",
+                label: t("admin.exams.colAvg"),
+                hideOnMobile: true,
+                render: (e) => (
+                  <span className="tabular-nums">{e.avgScorePercent != null ? `${Math.round(e.avgScorePercent * 10) / 10}%` : "—"}</span>
+                ),
+              },
+              {
+                key: "actions",
+                label: "",
+                className: "w-0",
+                render: (e) => (
+                  <div className="flex items-center justify-end gap-1">
+                    <Button
+                      variant="ghost"
+                      size="iconSm"
+                      title={t("admin.exams.actionScores")}
+                      aria-label={t("admin.exams.actionScores")}
+                      onClick={() => { haptic("selection"); setScoresId(e.id); }}
+                    >
+                      <BarChart3 className="size-4" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="iconSm"
+                      title={t("admin.exams.actionEdit")}
+                      aria-label={t("admin.exams.actionEdit")}
+                      onClick={() => { haptic("selection"); setEditing(e); }}
+                    >
+                      <Settings2 className="size-4" />
+                    </Button>
+                  </div>
+                ),
+              },
+            ]}
+            data={exams}
+            total={exams.length}
+            page={1}
+            pageSize={exams.length || 1}
+            rowKey={(e) => e.id}
+          />
+        )}
+      </div>
+
+      <CreateExamDialog
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        onCreated={() => {
+          setCreateOpen(false);
+          void load();
+        }}
+      />
+      {editing && (
+        <EditExamDialog
+          exam={editing}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            void load();
+          }}
+        />
+      )}
+
+      {/* Advanced: one-time move of pre-v3 exam rows from the core database
+          into the dedicated exams database. Hidden once it succeeds — the
+          endpoint reports exactly what moved. */}
+      <div className="mx-4 mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-dashed border-border px-3 py-2.5 lg:mx-6">
+        <div className="flex items-start gap-2 text-[11px] leading-relaxed text-muted-foreground">
+          <Database className="mt-0.5 size-3.5 shrink-0" />
+          <span>{t("admin.exams.migrateHint")}</span>
+        </div>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="shrink-0 gap-1.5 text-xs"
+          disabled={migrating}
+          onClick={async () => {
+            haptic("medium");
+            setMigrating(true);
+            try {
+              const res = await adminApi.examMigrateDb();
+              toast({
+                title: t("admin.exams.migrateDone"),
+                description: t("admin.exams.migrateSummary", {
+                  exams: String(res.moved?.exams ?? 0),
+                  attempts: String(res.moved?.exam_attempts ?? 0),
+                  stats: String(res.moved?.exam_question_stats ?? 0),
+                }) + (res.note ? ` · ${res.note}` : ""),
+              });
+              void load();
+            } catch (err) {
+              toast({ title: t("admin.exams.migrateFailed"), description: errText(err), variant: "destructive" });
+            } finally {
+              setMigrating(false);
+            }
+          }}
+        >
+          {migrating ? <RefreshCw className="size-3.5 animate-spin" /> : <Database className="size-3.5" />}
+          <span className="hidden sm:inline">{t("admin.exams.migrateAction")}</span>
+        </Button>
+      </div>
+    </AdminPageFrame>
+  );
+}
+
+/* ═════════════════════════ Create / edit dialogs ════════════════════════ */
+
+interface ExamFormState {
+  contentId: string;
+  title: string;
+  durationMinutes: string;
+  attemptsPolicy: "single" | "multiple";
+  maxAttempts: string;
+  availableFrom: string;
+  availableUntil: string;
+  releasePolicy: "immediate" | "manual";
+  releaseAt: string;
+  notifyEmail: boolean;
+  showAnswers: "full" | "score_only";
+  passingPercent: string;
+  shuffleQuestions: boolean;
+}
+
+function formFromExam(e: AdminExam): ExamFormState {
+  return {
+    contentId: e.contentId,
+    title: e.title,
+    durationMinutes: String(e.durationMinutes),
+    attemptsPolicy: e.attemptsPolicy,
+    maxAttempts: e.maxAttempts != null ? String(e.maxAttempts) : "",
+    availableFrom: toLocalInput(e.availableFrom),
+    availableUntil: toLocalInput(e.availableUntil),
+    releasePolicy: e.releasePolicy,
+    releaseAt: toLocalInput(e.releaseAt),
+    notifyEmail: e.notifyEmail ?? true,
+    showAnswers: e.showAnswers,
+    passingPercent: e.passingPercent != null ? String(e.passingPercent) : "",
+    shuffleQuestions: e.shuffleQuestions,
+  };
+}
+
+/** Shared field rows for create + edit (identical semantics on both). */
+function ExamFormFields({
+  form,
+  setForm,
+  showContentPicker,
+  examPacks,
+  loadingPacks,
+}: {
+  form: ExamFormState;
+  setForm: (mutate: (draft: ExamFormState) => ExamFormState) => void;
+  showContentPicker: boolean;
+  examPacks: ContentObject[];
+  loadingPacks: boolean;
+}) {
+  const { t } = useI18n();
+  const num = (v: string): number | null => (v.trim() === "" ? null : Number(v));
+  return (
+    <div className="flex flex-col gap-3">
+      {showContentPicker && (
+        <div className="grid gap-1.5">
+          <Label className="text-xs">{t("admin.exams.fieldPack")}</Label>
+          <Select value={form.contentId} onValueChange={(v) => setForm((d) => ({ ...d, contentId: v }))}>
+            <SelectTrigger className="text-xs">
+              <SelectValue placeholder={loadingPacks ? t("admin.exams.packsLoading") : t("admin.exams.fieldPackPlaceholder")} />
+            </SelectTrigger>
+            <SelectContent>
+              {examPacks.map((p) => (
+                <SelectItem key={p.id} value={p.id} className="text-xs">
+                  {p.title ?? p.id}
+                </SelectItem>
+              ))}
+              {!loadingPacks && examPacks.length === 0 && (
+                <div className="px-2 py-1.5 text-xs text-muted-foreground">{t("admin.exams.noPacks")}</div>
+              )}
+            </SelectContent>
+          </Select>
+          <p className="text-[11px] leading-relaxed text-muted-foreground">{t("admin.exams.fieldPackHint")}</p>
+        </div>
+      )}
+
+      <div className="grid grid-cols-2 gap-3">
+        <div className="grid gap-1.5">
+          <Label className="text-xs">{t("admin.exams.fieldDuration")}</Label>
+          <Input
+            type="number"
+            min={1}
+            max={600}
+            inputMode="numeric"
+            value={form.durationMinutes}
+            onChange={(e) => setForm((d) => ({ ...d, durationMinutes: e.target.value }))}
+            className="text-xs"
+          />
+        </div>
+        <div className="grid gap-1.5">
+          <Label className="text-xs">{t("admin.exams.fieldPassMark")}</Label>
+          <Input
+            type="number"
+            min={0}
+            max={100}
+            inputMode="numeric"
+            placeholder="—"
+            value={form.passingPercent}
+            onChange={(e) => setForm((d) => ({ ...d, passingPercent: e.target.value }))}
+            className="text-xs"
+          />
+        </div>
+      </div>
+
+      <div className="grid gap-1.5">
+        <Label className="text-xs">{t("admin.exams.fieldPolicy")}</Label>
+        <Select value={form.attemptsPolicy} onValueChange={(v) => setForm((d) => ({ ...d, attemptsPolicy: v as ExamFormState["attemptsPolicy"] }))}>
+          <SelectTrigger className="text-xs"><SelectValue /></SelectTrigger>
+          <SelectContent>
+            <SelectItem value="single" className="text-xs">{t("admin.exams.policySingleOption")}</SelectItem>
+            <SelectItem value="multiple" className="text-xs">{t("admin.exams.policyMultiOption")}</SelectItem>
+          </SelectContent>
+        </Select>
+        {form.attemptsPolicy === "multiple" && (
+          <div className="grid gap-1.5 pt-1">
+            <Label className="text-xs">{t("admin.exams.fieldMaxAttempts")}</Label>
+            <Input
+              type="number"
+              min={1}
+              max={50}
+              inputMode="numeric"
+              placeholder={t("admin.exams.unlimited")}
+              value={form.maxAttempts}
+              onChange={(e) => setForm((d) => ({ ...d, maxAttempts: e.target.value }))}
+              className="text-xs"
+            />
+          </div>
+        )}
+      </div>
+
+      <div className="grid grid-cols-2 gap-3">
+        <div className="grid gap-1.5">
+          <Label className="text-xs">{t("admin.exams.fieldFrom")}</Label>
+          <Input
+            type="datetime-local"
+            value={form.availableFrom}
+            onChange={(e) => setForm((d) => ({ ...d, availableFrom: e.target.value }))}
+            className="text-xs"
+          />
+        </div>
+        <div className="grid gap-1.5">
+          <Label className="text-xs">{t("admin.exams.fieldUntil")}</Label>
+          <Input
+            type="datetime-local"
+            value={form.availableUntil}
+            onChange={(e) => setForm((d) => ({ ...d, availableUntil: e.target.value }))}
+            className="text-xs"
+          />
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3">
+        <div className="grid gap-1.5">
+          <Label className="text-xs">{t("admin.exams.fieldRelease")}</Label>
+          <Select value={form.releasePolicy} onValueChange={(v) => setForm((d) => ({ ...d, releasePolicy: v as ExamFormState["releasePolicy"] }))}>
+            <SelectTrigger className="text-xs"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="manual" className="text-xs">{t("admin.exams.releaseManualOption")}</SelectItem>
+              <SelectItem value="immediate" className="text-xs">{t("admin.exams.releaseImmediateOption")}</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <div className="grid gap-1.5">
+          <Label className="text-xs">{t("admin.exams.fieldShowAnswers")}</Label>
+          <Select value={form.showAnswers} onValueChange={(v) => setForm((d) => ({ ...d, showAnswers: v as ExamFormState["showAnswers"] }))}>
+            <SelectTrigger className="text-xs"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="full" className="text-xs">{t("admin.exams.showFullOption")}</SelectItem>
+              <SelectItem value="score_only" className="text-xs">{t("admin.exams.showScoreOnlyOption")}</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+
+      {form.releasePolicy === "manual" && (
+        <div className="grid gap-1.5">
+          <Label className="text-xs">{t("admin.exams.fieldReleaseAt")}</Label>
+          <Input
+            type="datetime-local"
+            value={form.releaseAt}
+            onChange={(e) => setForm((d) => ({ ...d, releaseAt: e.target.value }))}
+            className="text-xs"
+          />
+          <p className="text-[11px] leading-relaxed text-muted-foreground">{t("admin.exams.fieldReleaseAtHint")}</p>
+        </div>
+      )}
+
+      <div className="flex items-center justify-between rounded-lg border border-border bg-muted/20 px-3 py-2.5">
+        <div className="flex items-start gap-2">
+          <Mail className="mt-0.5 size-3.5 shrink-0 text-muted-foreground" />
+          <div>
+            <div className="text-xs font-medium">{t("admin.exams.fieldNotifyEmail")}</div>
+            <div className="text-[11px] text-muted-foreground">{t("admin.exams.fieldNotifyEmailHint")}</div>
+          </div>
+        </div>
+        <Switch checked={form.notifyEmail} onCheckedChange={(v) => setForm((d) => ({ ...d, notifyEmail: v }))} />
+      </div>
+
+      <div className="flex items-center justify-between rounded-lg border border-border bg-muted/20 px-3 py-2.5">
+        <div>
+          <div className="text-xs font-medium">{t("admin.exams.fieldShuffle")}</div>
+          <div className="text-[11px] text-muted-foreground">{t("admin.exams.fieldShuffleHint")}</div>
+        </div>
+        <Switch checked={form.shuffleQuestions} onCheckedChange={(v) => setForm((d) => ({ ...d, shuffleQuestions: v }))} />
+      </div>
+      {num(form.passingPercent) == null && null}
+    </div>
+  );
+}
+
+function formToConfig(form: ExamFormState): AdminExamConfig {
+  const num = (v: string): number | null => (v.trim() === "" ? null : Number(v));
+  return {
+    contentId: form.contentId,
+    title: form.title.trim() || undefined,
+    durationMinutes: Math.max(1, Math.min(600, Math.round(num(form.durationMinutes) ?? 60))),
+    attemptsPolicy: form.attemptsPolicy,
+    maxAttempts: form.attemptsPolicy === "multiple" ? (num(form.maxAttempts) != null ? Math.max(1, Math.min(50, Math.round(num(form.maxAttempts)!))) : null) : null,
+    availableFrom: fromLocalInput(form.availableFrom),
+    availableUntil: fromLocalInput(form.availableUntil),
+    releasePolicy: form.releasePolicy,
+    releaseAt: form.releasePolicy === "manual" ? fromLocalInput(form.releaseAt) : null,
+    notifyEmail: form.notifyEmail,
+    showAnswers: form.showAnswers,
+    passingPercent: num(form.passingPercent) != null ? Math.max(0, Math.min(100, Math.round(num(form.passingPercent)!))) : null,
+    shuffleQuestions: form.shuffleQuestions,
+  };
+}
+
+function CreateExamDialog({
+  open,
+  onClose,
+  onCreated,
+}: {
+  open: boolean;
+  onClose: () => void;
+  onCreated: () => void;
+}) {
+  const { t } = useI18n();
+  const [busy, setBusy] = React.useState(false);
+  const [packs, setPacks] = React.useState<ContentObject[]>([]);
+  const [loadingPacks, setLoadingPacks] = React.useState(false);
+  const [form, setForm] = React.useState<ExamFormState>({
+    contentId: "",
+    title: "",
+    durationMinutes: "60",
+    attemptsPolicy: "single",
+    maxAttempts: "",
+    availableFrom: "",
+    availableUntil: "",
+    releasePolicy: "manual",
+    releaseAt: "",
+    notifyEmail: true,
+    showAnswers: "full",
+    passingPercent: "",
+    shuffleQuestions: false,
+  });
+
+  React.useEffect(() => {
+    if (!open) return;
+    setLoadingPacks(true);
+    adminApi
+      .listAllContent("all")
+      .then((all) => setPacks(all.filter((c) => c.content_type === "exam")))
+      .catch(() => setPacks([]))
+      .finally(() => setLoadingPacks(false));
+  }, [open]);
+
+  const selected = packs.find((p) => p.id === form.contentId);
+  const patch = (mutate: (d: ExamFormState) => ExamFormState) => setForm(mutate);
+
+  const create = async () => {
+    if (!form.contentId) {
+      toast({ title: t("admin.exams.needPack"), variant: "destructive" });
+      return;
+    }
+    const minutes = Number(form.durationMinutes);
+    if (!Number.isFinite(minutes) || minutes < 1) {
+      toast({ title: t("admin.exams.needDuration"), variant: "destructive" });
+      return;
+    }
+    setBusy(true);
+    try {
+      await adminApi.createExam(formToConfig(form));
+      haptic("success");
+      toast({ title: t("admin.exams.created") });
+      onCreated();
+    } catch (err) {
+      toast({ title: t("admin.exams.createFailed"), description: errText(err), variant: "destructive" });
+      haptic("error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-lg max-h-[85dvh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>{t("admin.exams.newTitle")}</DialogTitle>
+          <DialogDescription>{t("admin.exams.newBody")}</DialogDescription>
+        </DialogHeader>
+        <ExamFormFields form={form} setForm={patch} showContentPicker examPacks={packs} loadingPacks={loadingPacks} />
+        {selected && (
+          <p className="text-[11px] text-muted-foreground">
+            {t("admin.exams.packIsDraft", { status: t(`admin.exams.packStatus.${selected.status ?? "draft"}` as StringKey) })}
+          </p>
+        )}
+        <DialogFooter>
+          <Button variant="outline" size="sm" onClick={onClose} disabled={busy}>{t("common.cancel")}</Button>
+          <Button size="sm" onClick={() => void create()} disabled={busy || !form.contentId} className="gap-1.5">
+            {busy ? <RefreshCw className="size-3.5 animate-spin" /> : <Plus className="size-3.5" />}
+            {t("admin.exams.create")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function EditExamDialog({
+  exam,
+  onClose,
+  onSaved,
+}: {
+  exam: AdminExam;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const { t } = useI18n();
+  const [busy, setBusy] = React.useState(false);
+  const [form, setForm] = React.useState<ExamFormState>(() => formFromExam(exam));
+  const patch = (mutate: (d: ExamFormState) => ExamFormState) => setForm(mutate);
+
+  const save = async () => {
+    setBusy(true);
+    try {
+      await adminApi.updateExam(exam.id, {
+        ...formToConfig(form),
+        contentId: undefined,
+        title: form.title.trim() || exam.title,
+        refreshQuestionCount: true,
+      });
+      haptic("success");
+      toast({ title: t("admin.exams.saved") });
+      onSaved();
+    } catch (err) {
+      toast({ title: t("admin.exams.saveFailed"), description: errText(err), variant: "destructive" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-lg max-h-[85dvh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>{t("admin.exams.editTitle", { title: exam.title })}</DialogTitle>
+          <DialogDescription>{t("admin.exams.editBody")}</DialogDescription>
+        </DialogHeader>
+        <Input
+          value={form.title}
+          onChange={(e) => patch((d) => ({ ...d, title: e.target.value }))}
+          placeholder={exam.title}
+          className="text-sm"
+          aria-label={t("admin.exams.fieldTitle")}
+        />
+        <ExamFormFields form={form} setForm={patch} showContentPicker={false} examPacks={[]} loadingPacks={false} />
+        <DialogFooter>
+          <Button variant="outline" size="sm" onClick={onClose} disabled={busy}>{t("common.cancel")}</Button>
+          <Button size="sm" onClick={() => void save()} disabled={busy} className="gap-1.5">
+            {busy && <RefreshCw className="size-3.5 animate-spin" />}
+            {t("common.save")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/* ═════════════════════════ Manual grading queue ════════════════════════ */
+
+/**
+ * The cross-exam grading queue: every submitted attempt with written answers
+ * still pending. Each card grades inline (score 0–100 + feedback per item);
+ * saving recomputes the attempt's score server-side.
+ */
+function GradingQueuePanel({ onBack }: { onBack: () => void }) {
+  const { t, lang, rtl } = useI18n();
+  const locale = lang === "ar" ? "ar" : "en";
+  const [queue, setQueue] = React.useState<AdminExamGradingEntry[] | null>(null);
+  const [loading, setLoading] = React.useState(true);
+  const [exporting, setExporting] = React.useState(false);
+  const [importOpen, setImportOpen] = React.useState(false);
+
+  const load = React.useCallback(async () => {
+    try {
+      const res = await adminApi.examGradingQueue();
+      setQueue(res.queue ?? []);
+    } catch (err) {
+      toast({ title: t("admin.exams.gradingLoadFailed"), description: errText(err), variant: "destructive" });
+    } finally {
+      setLoading(false);
+    }
+  }, [t, toast]);
+
+  React.useEffect(() => {
+    void load();
+  }, [load]);
+
+  return (
+    <AdminPageFrame
+      title={t("admin.exams.gradingTitle")}
+      subtitle={t("admin.exams.gradingSubtitle")}
+      breadcrumbs={[{ label: t("admin.exams.title"), href: "/admin/exams" }, { label: t("admin.exams.gradingTitle") }]}
+      inlineIcon={ClipboardCheck}
+      actions={
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            className="gap-1.5"
+            disabled={exporting}
+            onClick={async () => {
+              haptic("light");
+              setExporting(true);
+              await downloadCsv(() => adminApi.examWrittenExport(), "osler-written-grading.json", (message) =>
+                toast({ title: t("admin.exams.exportFailed"), description: message, variant: "destructive" }));
+              setExporting(false);
+            }}
+          >
+            <Download className={cn("size-3.5", exporting && "animate-pulse")} />
+            <span className="hidden md:inline">{t("admin.exams.gradingExport")}</span>
+          </Button>
+          <Button variant="outline" size="sm" className="gap-1.5" onClick={() => { haptic("selection"); setImportOpen(true); }}>
+            <Upload className="size-3.5" />
+            <span className="hidden md:inline">{t("admin.exams.gradingImport")}</span>
+          </Button>
+          <Button variant="ghost" size="icon" aria-label={t("admin.exams.refresh")} onClick={() => { haptic("light"); void load(); }}>
+            <RefreshCw className={cn("size-4", loading && "animate-spin")} />
+          </Button>
+          <Button variant="ghost" size="sm" onClick={onBack} className="gap-1.5">
+            <ArrowLeft className={cn("size-3.5", rtl && "rotate-180")} />
+            <span className="hidden sm:inline">{t("admin.exams.backToList")}</span>
+          </Button>
+        </div>
+      }
+    >
+      <div className="flex flex-col gap-4 p-4 lg:p-6">
+        {loading ? (
+          <LoadingState className="min-h-[40dvh]" label={t("admin.exams.loading")} />
+        ) : !queue || queue.length === 0 ? (
+          <EmptyState
+            icon={CheckCircle2}
+            title={t("admin.exams.gradingEmptyTitle")}
+            description={t("admin.exams.gradingEmptyBody")}
+          />
+        ) : (
+          queue.map((entry) => (
+            <GradingCard key={entry.attempt.id} entry={entry} locale={locale} onGraded={load} />
+          ))
+        )}
+        <p className="text-[11px] leading-relaxed text-muted-foreground">{t("admin.exams.gradingLlmHint")}</p>
+      </div>
+      <GradingImportDialog
+        open={importOpen}
+        onOpenChange={setImportOpen}
+        onImported={() => {
+          void load();
+          onBack();
+        }}
+      />
+    </AdminPageFrame>
+  );
+}
+
+/**
+ * GradingImportDialog — upload a graded written-grading file (the JSON the
+ * export produces, with `score`/`feedback` filled in per item) and apply it
+ * in bulk. The file is parsed and validated on the WORKER too; this dialog
+ * only previews what it found so the admin sees the shape before sending.
+ */
+function GradingImportDialog({ open, onOpenChange, onImported }: { open: boolean; onOpenChange: (open: boolean) => void; onImported: () => void }) {
+  const { t } = useI18n();
+  const [grades, setGrades] = React.useState<Array<{ attemptId: string; questionId: string; score: number; feedback?: string }> | null>(null);
+  const [fileName, setFileName] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+
+  const reset = () => {
+    setGrades(null);
+    setFileName("");
+  };
+
+  const pickFile = async (file: File | undefined) => {
+    if (!file) return;
+    try {
+      const parsed = JSON.parse(await file.text()) as { grades?: unknown } | unknown[];
+      const list = Array.isArray(parsed) ? parsed : Array.isArray((parsed as { grades?: unknown }).grades) ? (parsed as { grades: unknown[] }).grades : null;
+      if (!list || list.length === 0) {
+        toast({ title: t("admin.exams.gradingImportInvalid"), variant: "destructive" });
+        return;
+      }
+      setGrades(list as Array<{ attemptId: string; questionId: string; score: number; feedback?: string }>);
+      setFileName(file.name);
+    } catch (err) {
+      toast({ title: t("admin.exams.gradingImportInvalid"), description: errText(err), variant: "destructive" });
+    }
+  };
+
+  const apply = async () => {
+    if (!grades) return;
+    setBusy(true);
+    try {
+      const res = await adminApi.examGradingImport(grades);
+      toast({
+        title: t("admin.exams.gradingImportDone"),
+        description: t("admin.exams.gradingImportSummary", { applied: String(res.applied), attempts: String(res.attemptsTouched), pending: String(res.stillPending) }),
+      });
+      onOpenChange(false);
+      reset();
+      onImported();
+    } catch (err) {
+      toast({ title: t("admin.exams.gradingFailed"), description: errText(err), variant: "destructive" });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => { onOpenChange(next); if (!next) reset(); }}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle className="flex items-center gap-2"><Sparkles className="size-4 text-primary" />{t("admin.exams.gradingImport")}</DialogTitle>
+          <DialogDescription>{t("admin.exams.gradingImportBody")}</DialogDescription>
+        </DialogHeader>
+        <div className="flex flex-col gap-3">
+          <label className="flex cursor-pointer flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-border bg-muted/20 px-4 py-6 text-center text-xs text-muted-foreground transition-colors hover:border-primary/40">
+            <Upload className="size-4" />
+            <span>{fileName || t("admin.exams.gradingImportPick")}</span>
+            <input
+              type="file"
+              accept="application/json,.json"
+              className="hidden"
+              onChange={(e) => { haptic("selection"); void pickFile(e.target.files?.[0]); }}
+            />
+          </label>
+          {grades && (
+            <p className="text-xs text-muted-foreground">
+              {t("admin.exams.gradingImportFound", { n: String(grades.length) })}
+            </p>
+          )}
+        </div>
+        <DialogFooter>
+          <Button variant="outline" size="sm" onClick={() => onOpenChange(false)}>{t("admin.exams.backToList")}</Button>
+          <Button size="sm" disabled={!grades || busy} onClick={() => { haptic("medium"); void apply(); }}>
+            {busy ? <RefreshCw className="me-1.5 size-3.5 animate-spin" /> : <ClipboardCheck className="me-1.5 size-3.5" />}
+            {grades ? t("admin.exams.gradingImportApply", { n: String(grades.length) }) : t("admin.exams.gradingImportApply", { n: "0" })}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** One attempt in the queue: header + every written item with grading inputs. */
+function GradingCard({ entry, locale, onGraded }: { entry: AdminExamGradingEntry; locale: string; onGraded: () => void }) {
+  const { t } = useI18n();
+  const [scores, setScores] = React.useState<Record<string, string>>(() => {
+    const out: Record<string, string> = {};
+    for (const w of entry.written) {
+      if (w.graded && w.score != null) out[w.id] = String(w.score);
+    }
+    return out;
+  });
+  const [feedback, setFeedback] = React.useState<Record<string, string>>(() => {
+    const out: Record<string, string> = {};
+    for (const w of entry.written) {
+      if (w.feedback) out[w.id] = w.feedback;
+    }
+    return out;
+  });
+  const [busy, setBusy] = React.useState(false);
+
+  const pendingCount = entry.written.filter((w) => !w.graded).length;
+
+  const save = async () => {
+    const written: Record<string, { score: number; feedback?: string }> = {};
+    for (const [qid, raw] of Object.entries(scores)) {
+      const score = Number(raw);
+      if (!Number.isFinite(score) || raw.trim() === "") continue;
+      written[qid] = { score, ...(feedback[qid]?.trim() ? { feedback: feedback[qid].trim() } : {}) };
+    }
+    if (Object.keys(written).length === 0) {
+      toast({ title: t("admin.exams.gradingNeedScore"), variant: "destructive" });
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await adminApi.gradeExamAttempt(entry.exam.id, entry.attempt.id, written);
+      haptic("success");
+      toast({
+        title: t("admin.exams.gradingSaved"),
+        description: res.stillPending > 0
+          ? t("admin.exams.gradingSavedPending", { n: String(res.stillPending), score: `${Math.round(res.scorePercent * 10) / 10}%` })
+          : t("admin.exams.gradingSavedDone", { score: `${Math.round(res.scorePercent * 10) / 10}%` }),
+      });
+      onGraded();
+    } catch (err) {
+      toast({ title: t("admin.exams.gradingFailed"), description: errText(err), variant: "destructive" });
+      haptic("error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="rounded-xl border border-border">
+      <header className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-3">
+        <ClipboardCheck className="size-4 shrink-0 text-primary" />
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-semibold">
+            {entry.attempt.displayName || entry.attempt.username || entry.attempt.userId}
+            <span className="text-muted-foreground"> · {entry.exam.title}</span>
+          </div>
+          <div className="text-[11px] text-muted-foreground">
+            #{entry.attempt.attemptNumber} · {fmtDate(entry.attempt.submittedAt ?? entry.attempt.startedAt, locale)}
+            {entry.attempt.autoSubmitted && ` · ${t("admin.exams.autoSubmitted")}`}
+          </div>
+        </div>
+        {pendingCount > 0 && (
+          <Badge variant="outline" className="gap-1 text-warning">
+            <Hourglass className="size-3" />
+            {t("admin.exams.gradingPendingItems", { n: String(pendingCount) })}
+          </Badge>
+        )}
+      </header>
+      <div className="flex flex-col gap-4 px-4 py-3">
+        {entry.written.map((w) => (
+          <WrittenItemGrader
+            key={w.id}
+            item={w}
+            score={scores[w.id] ?? ""}
+            feedback={feedback[w.id] ?? ""}
+            onScore={(v) => setScores((prev) => ({ ...prev, [w.id]: v }))}
+            onFeedback={(v) => setFeedback((prev) => ({ ...prev, [w.id]: v }))}
+          />
+        ))}
+      </div>
+      <footer className="flex items-center justify-end gap-2 border-t border-border px-4 py-3">
+        <Button size="sm" onClick={() => void save()} disabled={busy} className="gap-1.5">
+          {busy ? <RefreshCw className="size-3.5 animate-spin" /> : <CheckCircle2 className="size-3.5" />}
+          {t("admin.exams.gradingSave")}
+        </Button>
+      </footer>
+    </section>
+  );
+}
+
+/** One written item: prompt, student answer, answer key, score + feedback. */
+function WrittenItemGrader({
+  item,
+  score,
+  feedback,
+  onScore,
+  onFeedback,
+}: {
+  item: AdminGradingWrittenItem;
+  score: string;
+  feedback: string;
+  onScore: (value: string) => void;
+  onFeedback: (value: string) => void;
+}) {
+  const { t } = useI18n();
+  const [showKey, setShowKey] = React.useState(true);
+  return (
+    <div className="flex flex-col gap-2.5 rounded-lg border border-border bg-muted/10 p-3">
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0 flex-1 whitespace-pre-wrap text-sm font-medium leading-relaxed">{item.prompt}</div>
+        {item.graded ? (
+          <Badge variant="outline" className="shrink-0 text-success">
+            {t("admin.exams.gradingGraded", { score: String(item.score ?? 0) })}
+          </Badge>
+        ) : (
+          <Badge variant="outline" className="shrink-0 text-warning">{t("admin.exams.gradingPendingShort")}</Badge>
+        )}
+      </div>
+
+      <div className="rounded-lg border border-border bg-background p-3">
+        <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{t("admin.exams.gradingStudentAnswer")}</div>
+        <div className="max-h-60 overflow-y-auto whitespace-pre-wrap text-sm leading-relaxed">
+          {item.studentAnswer?.trim() ? item.studentAnswer : <span className="text-muted-foreground">{t("admin.exams.gradingNoAnswer")}</span>}
+        </div>
+      </div>
+
+      {(item.modelAnswer || (item.rubric && item.rubric.length > 0)) && (
+        <div className="rounded-lg border border-success/30 bg-success/5 p-3">
+          <button
+            type="button"
+            onClick={() => setShowKey((v) => !v)}
+            className="flex w-full items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-success"
+          >
+            <ChevronRight className={cn("size-3 transition-transform", showKey && "rotate-90")} />
+            {t("admin.exams.gradingAnswerKey")}
+          </button>
+          {showKey && (
+            <div className="mt-2 flex flex-col gap-2">
+              {item.modelAnswer && (
+                <div className="whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground">{item.modelAnswer}</div>
+              )}
+              {item.rubric && item.rubric.length > 0 && (
+                <ul className="ms-4 list-disc text-xs leading-relaxed text-muted-foreground">
+                  {item.rubric.map((r, i) => (
+                    <li key={`${item.id}-rubric-${i}`}>{r}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      <div className="grid gap-2 sm:grid-cols-[120px_1fr]">
+        <div className="grid gap-1">
+          <Label className="text-[11px]">{t("admin.exams.gradingScore")}</Label>
+          <Input
+            type="number"
+            min={0}
+            max={100}
+            inputMode="numeric"
+            placeholder="0–100"
+            value={score}
+            onChange={(e) => onScore(e.target.value)}
+            className="text-xs"
+          />
+        </div>
+        <div className="grid gap-1">
+          <Label className="text-[11px]">{t("admin.exams.gradingFeedback")}</Label>
+          <Input
+            value={feedback}
+            onChange={(e) => onFeedback(e.target.value)}
+            placeholder={t("admin.exams.gradingFeedbackPlaceholder")}
+            className="text-xs"
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ═════════════════════════ Scores drill-in ═════════════════════════════ */
+
+export function ExamScoresPanel({ exam, onBack }: { exam: AdminExam; onBack: () => void }) {
+  const { t, lang, rtl } = useI18n();
+  const locale = lang === "ar" ? "ar" : "en";
+  const [data, setData] = React.useState<AdminExamScores | null>(null);
+  const [loading, setLoading] = React.useState(true);
+  const [busyAction, setBusyAction] = React.useState<string | null>(null);
+  const [convertOpen, setConvertOpen] = React.useState(false);
+  const [attemptDetail, setAttemptDetail] = React.useState<AdminExamAttemptRow | null>(null);
+  const [exporting, setExporting] = React.useState(false);
+
+  const load = React.useCallback(async () => {
+    try {
+      const res = await adminApi.examScores(exam.id);
+      setData(res);
+    } catch (err) {
+      toast({ title: t("admin.exams.scoresLoadFailed"), description: errText(err), variant: "destructive" });
+    } finally {
+      setLoading(false);
+    }
+  }, [exam.id, t, toast]);
+
+  React.useEffect(() => {
+    void load();
+  }, [load]);
+
+  const runAction = async (key: string, fn: () => Promise<unknown>, successKey: string) => {
+    setBusyAction(key);
+    try {
+      await fn();
+      haptic("success");
+      toast({ title: successKey });
+      await load();
+    } catch (err) {
+      toast({ title: t("admin.exams.actionFailed"), description: errText(err), variant: "destructive" });
+      haptic("error");
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const released = exam.releasedAt != null;
+  const converted = exam.status === "converted";
+  const pendingGrading = data?.summary.pendingGradingAttempts ?? exam.pendingGradingAttempts ?? 0;
+
+  return (
+    <AdminPageFrame
+      title={exam.title}
+      subtitle={t("admin.exams.scoresSubtitle")}
+      breadcrumbs={[{ label: t("admin.exams.title"), href: "/admin/exams" }, { label: exam.title }]}
+      inlineIcon={FileBadge}
+      actions={
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Button variant="ghost" size="icon" aria-label={t("admin.exams.refresh")} onClick={() => { haptic("light"); void load(); }}>
+            <RefreshCw className={cn("size-4", loading && "animate-spin")} />
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="gap-1.5"
+            disabled={!data || exporting}
+            onClick={async () => {
+              haptic("light");
+              setExporting(true);
+              await downloadCsv(
+                () => adminApi.examScoresCsv(exam.id),
+                `exam-${exam.title.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}-scores.csv`,
+                (message) => toast({ title: t("admin.exams.exportFailed"), description: message, variant: "destructive" }),
+              );
+              setExporting(false);
+            }}
+          >
+            <Download className="size-3.5" />
+            <span className="hidden sm:inline">{t("admin.exams.exportCsv")}</span>
+          </Button>
+          {!converted && (
+            <>
+              {!released && (
+                <Button
+                  size="sm"
+                  variant="default"
+                  className="gap-1.5"
+                  disabled={busyAction != null}
+                  onClick={() => void runAction("release", () => adminApi.releaseExam(exam.id), t("admin.exams.releasedToast"))}
+                >
+                  <Megaphone className="size-3.5" />
+                  {t("admin.exams.release")}
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="outline"
+                className="gap-1.5"
+                disabled={busyAction != null || exam.status === "active"}
+                onClick={() => void runAction("close", () => adminApi.closeExam(exam.id), t("admin.exams.closedToast"))}
+              >
+                <Lock className="size-3.5" />
+                {exam.status === "closed" ? t("admin.exams.closedBadge") : t("admin.exams.close")}
+              </Button>
+              <Button size="sm" variant="outline" className="gap-1.5" disabled={busyAction != null} onClick={() => setConvertOpen(true)}>
+                <RotateCcw className="size-3.5" />
+                <span className="hidden md:inline">{t("admin.exams.convert")}</span>
+              </Button>
+              <Button
+                size="sm"
+                variant="ghost"
+                className="gap-1.5 text-destructive hover:text-destructive"
+                disabled={busyAction != null}
+                onClick={() => {
+                  if (!window.confirm(t("admin.exams.confirmDelete", { title: exam.title }))) return;
+                  void runAction("delete", () => adminApi.deleteExam(exam.id), t("admin.exams.deletedToast")).then(() => onBack());
+                }}
+              >
+                <Trash2 className="size-3.5" />
+              </Button>
+            </>
+          )}
+          <Button variant="ghost" size="sm" onClick={onBack} className="gap-1.5">
+            <ArrowLeft className={cn("size-3.5", rtl && "rotate-180")} />
+            <span className="hidden sm:inline">{t("admin.exams.backToList")}</span>
+          </Button>
+        </div>
+      }
+    >
+      <div className="flex flex-col gap-5 p-4 lg:p-6">
+        {loading || !data ? (
+          <LoadingState className="min-h-[40dvh]" label={t("admin.exams.loading")} />
+        ) : (
+          <>
+            {/* ── Summary tiles ── */}
+            <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+              <StatTile
+                label={t("admin.exams.statAttemptedUsers")}
+                value={String(data.summary.attemptedUsers)}
+                icon={Users}
+                color="primary"
+                compact
+              />
+              <StatTile
+                label={t("admin.exams.statSubmitted")}
+                value={String(data.summary.submittedAttempts)}
+                icon={CheckCircle2}
+                color="success"
+                footer={data.summary.inProgressAttempts > 0 ? t("admin.exams.statInProgress", { n: String(data.summary.inProgressAttempts) }) : undefined}
+                compact
+              />
+              <StatTile
+                label={t("admin.exams.statPendingGrading")}
+                value={String(pendingGrading)}
+                icon={ClipboardCheck}
+                color={pendingGrading > 0 ? "warning" : "primary"}
+                compact
+              />
+              <StatTile
+                label={t("admin.exams.statAvg")}
+                value={data.summary.avgScorePercent != null ? `${Math.round(data.summary.avgScorePercent * 10) / 10}%` : "—"}
+                icon={BarChart3}
+                color="info"
+                compact
+              />
+              <StatTile
+                label={t("admin.exams.statPassed")}
+                value={data.summary.passedUsers != null ? `${data.summary.passedUsers}/${data.summary.attemptedUsers}` : "—"}
+                icon={Trophy}
+                color={data.summary.passMark != null ? "success" : "primary"}
+                footer={data.summary.passMark != null ? t("admin.exams.statPassMark", { mark: String(data.summary.passMark) }) : undefined}
+                compact
+              />
+            </div>
+
+            {/* ── Who tried / per-attempt table ── */}
+            <section className="flex flex-col gap-3">
+              <SectionHeading icon={Users}>{t("admin.exams.attemptsHeading")}</SectionHeading>
+              {data.attempts.length === 0 ? (
+                <EmptyState icon={Users} title={t("admin.exams.noAttemptsTitle")} description={t("admin.exams.noAttemptsBody")} />
+              ) : (
+                <AdminTable<AdminExamAttemptRow>
+                  columns={[
+                    {
+                      key: "user",
+                      label: t("admin.exams.colUser"),
+                      render: (a) => (
+                        <div className="min-w-0">
+                          <div className="truncate text-sm font-medium">{a.displayName || a.username || a.userId}</div>
+                          <div className="text-[11px] text-muted-foreground">@{a.username ?? "—"} · #{a.attemptNumber}</div>
+                        </div>
+                      ),
+                    },
+                    {
+                      key: "status",
+                      label: t("admin.exams.colAttemptStatus"),
+                      render: (a) => (
+                        <div className="flex flex-col items-start gap-1">
+                          <Badge variant={a.status === "submitted" ? "default" : "outline"} className="capitalize">
+                            {t(`admin.exams.attemptStatus.${a.status}` as StringKey)}
+                          </Badge>
+                          {a.autoSubmitted && <Badge variant="outline" className="text-warning">{t("admin.exams.autoSubmitted")}</Badge>}
+                          {a.gradingStatus === "pending" && (
+                            <Badge variant="outline" className="gap-1 text-warning">
+                              <ClipboardCheck className="size-3" />
+                              {t("admin.exams.gradingNeeded")}
+                            </Badge>
+                          )}
+                        </div>
+                      ),
+                    },
+                    {
+                      key: "score",
+                      label: t("admin.exams.colScore"),
+                      render: (a) =>
+                        a.scorePercent != null ? (
+                          <div className="min-w-[120px]">
+                            <div className="mb-1 flex items-center justify-between text-xs tabular-nums">
+                              <span className="font-semibold">{Math.round(a.scorePercent * 10) / 10}%</span>
+                              <span className="text-muted-foreground">
+                                {a.correctCount ?? "—"}/{a.totalQuestions ?? "—"}
+                              </span>
+                            </div>
+                            <MetricBar
+                              value={Math.round(a.scorePercent)}
+                              color={a.gradingStatus === "pending" ? "warning" : (data.summary.passMark == null || a.scorePercent >= data.summary.passMark) ? "success" : "destructive"}
+                            />
+                          </div>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">{t("admin.exams.pendingGrading")}</span>
+                        ),
+                    },
+                    {
+                      key: "when",
+                      label: t("admin.exams.colSubmitted"),
+                      hideOnMobile: true,
+                      render: (a) => (
+                        <div className="text-xs text-muted-foreground">
+                          <div>{fmtDate(a.submittedAt ?? a.startedAt, locale)}</div>
+                          <div className="flex items-center gap-1">
+                            <Clock className="size-3" />
+                            {fmtMinutes(a.timeSpentMs)}
+                          </div>
+                        </div>
+                      ),
+                    },
+                    {
+                      key: "actions",
+                      label: "",
+                      className: "w-0",
+                      render: (a) => (
+                        <div className="flex justify-end">
+                          <Button
+                            variant="ghost"
+                            size="iconSm"
+                            title={t("admin.exams.actionAttemptDetail")}
+                            aria-label={t("admin.exams.actionAttemptDetail")}
+                            disabled={a.status === "in_progress"}
+                            onClick={() => {
+                              haptic("selection");
+                              setAttemptDetail(a);
+                            }}
+                          >
+                            <Eye className="size-4" />
+                          </Button>
+                        </div>
+                      ),
+                    },
+                  ]}
+                  data={data.attempts}
+                  total={data.attempts.length}
+                  page={1}
+                  pageSize={data.attempts.length || 1}
+                  rowKey={(a) => a.id}
+                />
+              )}
+            </section>
+
+            {/* ── Per-question analytics (precomputed stats) ── */}
+            <section className="flex flex-col gap-3">
+              <SectionHeading icon={BarChart3}>{t("admin.exams.questionsHeading")}</SectionHeading>
+              {(data.questions ?? []).length === 0 ? (
+                <EmptyState icon={FileBadge} title={t("admin.exams.questionsUnavailable")} description={t("admin.exams.questionsUnavailableBody")} />
+              ) : (
+                <div className="overflow-x-auto rounded-xl border border-border">
+                  <table className="w-full text-xs">
+                    <thead className="bg-muted/40 text-muted-foreground">
+                      <tr>
+                        <th className="px-3 py-2 text-start font-medium">#</th>
+                        <th className="px-3 py-2 text-start font-medium">{t("admin.exams.colType")}</th>
+                        <th className="px-3 py-2 text-start font-medium">{t("admin.exams.colQuestion")}</th>
+                        <th className="px-3 py-2 text-start font-medium">{t("admin.exams.colAnswer")}</th>
+                        <th className="px-3 py-2 text-end font-medium">{t("admin.exams.colTries")}</th>
+                        <th className="px-3 py-2 text-end font-medium text-success">{t("admin.exams.colRight")}</th>
+                        <th className="px-3 py-2 text-end font-medium text-destructive">{t("admin.exams.colWrong")}</th>
+                        <th className="px-3 py-2 text-end font-medium">{t("admin.exams.colSkipped")}</th>
+                        <th className="px-3 py-2 text-start font-medium min-w-[120px]">{t("admin.exams.colSuccessRate")}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {data.questions.map((q) => {
+                        const rate = q.attempts > 0 && q.avgScorePercent != null ? Math.round(q.avgScorePercent) : 0;
+                        return (
+                          <tr key={q.id} className="border-t border-border align-top">
+                            <td className="px-3 py-2.5 tabular-nums text-muted-foreground">{q.index + 1}</td>
+                            <td className="px-3 py-2.5">
+                              <Badge variant="outline" className="capitalize">
+                                {t(`admin.exams.itemType.${q.type}` as StringKey)}
+                              </Badge>
+                            </td>
+                            <td className="max-w-[280px] px-3 py-2.5">
+                              <div className="line-clamp-2 leading-relaxed">{q.stem || q.id}</div>
+                            </td>
+                            <td className="px-3 py-2.5 font-semibold text-success">
+                              {q.type === "written" ? "—" : LETTERS[q.answer ?? 0] ?? (q.answer ?? 0) + 1}
+                            </td>
+                            <td className="px-3 py-2.5 text-end tabular-nums">{q.attempts}</td>
+                            <td className="px-3 py-2.5 text-end tabular-nums text-success">{q.correct}</td>
+                            <td className="px-3 py-2.5 text-end tabular-nums text-destructive">{q.wrong}</td>
+                            <td className="px-3 py-2.5 text-end tabular-nums text-muted-foreground">{q.skipped}</td>
+                            <td className="px-3 py-2.5">
+                              <div className="flex items-center gap-2">
+                                <MetricBar value={rate} color={rate >= 60 ? "success" : rate >= 40 ? "warning" : "destructive"} className="flex-1" />
+                                <span className="w-9 text-end tabular-nums text-muted-foreground">{q.avgScorePercent != null ? `${rate}%` : "—"}</span>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </section>
+          </>
+        )}
+      </div>
+
+      {/* ── Convert dialog ── */}
+      <ConvertExamDialog
+        open={convertOpen}
+        exam={exam}
+        onClose={() => setConvertOpen(false)}
+        onConverted={() => {
+          setConvertOpen(false);
+          onBack();
+        }}
+      />
+
+      {/* ── Attempt detail dialog ── */}
+      {attemptDetail && (
+        <AttemptDetailDialog exam={exam} attempt={attemptDetail} onClose={() => setAttemptDetail(null)} onGraded={load} />
+      )}
+    </AdminPageFrame>
+  );
+}
+
+/* ═════════════════════════ Convert + attempt detail ═════════════════════ */
+
+function ConvertExamDialog({
+  open,
+  exam,
+  onClose,
+  onConverted,
+}: {
+  open: boolean;
+  exam: AdminExam;
+  onClose: () => void;
+  onConverted: () => void;
+}) {
+  const { t } = useI18n();
+  const [targetType, setTargetType] = React.useState<"quiz" | "bank">("quiz");
+  const [targetPath, setTargetPath] = React.useState("");
+  const [busy, setBusy] = React.useState(false);
+
+  const convert = async () => {
+    setBusy(true);
+    try {
+      // 1) rewrite the pack + flip its content type (worker convert route)
+      const res = await adminApi.convertExam(exam.id, targetType);
+      haptic("success");
+      // 2) land it in the student QBank through the standard publish flow —
+      //    the same one the Content Studio uses, manifest + version bump
+      //    included. Optional targetPath keeps the folder tidy.
+      try {
+        await adminApi.publishDirect(res.contentId, targetPath.trim() ? { targetPath: targetPath.trim() } : undefined);
+        toast({ title: t("admin.exams.convertedPublished") });
+      } catch (err) {
+        // The conversion itself succeeded; publishing can be retried from
+        // the Content Studio (the object is now a normal quiz/bank draft).
+        toast({
+          title: t("admin.exams.convertedPublishFailed"),
+          description: errText(err),
+          variant: "destructive",
+        });
+      }
+      onConverted();
+    } catch (err) {
+      toast({ title: t("admin.exams.convertFailed"), description: errText(err), variant: "destructive" });
+      haptic("error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>{t("admin.exams.convertTitle", { title: exam.title })}</DialogTitle>
+          <DialogDescription>{t("admin.exams.convertBody")}</DialogDescription>
+        </DialogHeader>
+        <div className="flex flex-col gap-3">
+          <div className="grid gap-1.5">
+            <Label className="text-xs">{t("admin.exams.convertTarget")}</Label>
+            <Select value={targetType} onValueChange={(v) => setTargetType(v as "quiz" | "bank")}>
+              <SelectTrigger className="text-xs"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="quiz" className="text-xs">{t("admin.exams.convertToQuiz")}</SelectItem>
+                <SelectItem value="bank" className="text-xs">{t("admin.exams.convertToBank")}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="grid gap-1.5">
+            <Label className="text-xs">{t("admin.exams.convertPath")}</Label>
+            <Input
+              value={targetPath}
+              onChange={(e) => setTargetPath(e.target.value)}
+              placeholder="exams/cardiology-midterm"
+              className="font-mono text-xs"
+            />
+            <p className="text-[11px] text-muted-foreground">{t("admin.exams.convertPathHint")}</p>
+          </div>
+          <div className="rounded-lg bg-muted/40 px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
+            {t("admin.exams.convertNote")}
+          </div>
+        </div>
+        <DialogFooter>
+          <Button variant="outline" size="sm" onClick={onClose} disabled={busy}>{t("common.cancel")}</Button>
+          <Button size="sm" onClick={() => void convert()} disabled={busy} className="gap-1.5">
+            {busy ? <RefreshCw className="size-3.5 animate-spin" /> : <LockOpen className="size-3.5" />}
+            {t("admin.exams.convertConfirm")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * One attempt in full. MCQ / EMQ / passage items render compact verdict rows
+ * (chosen vs. the answer key); written items render the full grading form —
+ * student answer, model answer + rubric, score and feedback — so a teacher
+ * can grade straight from the drill-in without visiting the queue.
+ */
+function AttemptDetailDialog({
+  exam,
+  attempt,
+  onClose,
+  onGraded,
+}: {
+  exam: AdminExam;
+  attempt: AdminExamAttemptRow;
+  onClose: () => void;
+  onGraded: () => void;
+}) {
+  const { t } = useI18n();
+  const [detail, setDetail] = React.useState<Awaited<ReturnType<typeof adminApi.examAttempt>> | null>(null);
+  const [error, setError] = React.useState<string | null>(null);
+  const [scores, setScores] = React.useState<Record<string, string>>({});
+  const [feedback, setFeedback] = React.useState<Record<string, string>>({});
+  const [busy, setBusy] = React.useState(false);
+
+  const reload = React.useCallback(() => {
+    adminApi
+      .examAttempt(exam.id, attempt.id)
+      .then((d) => {
+        setDetail(d);
+        setScores(() => {
+          const out: Record<string, string> = {};
+          for (const item of d.items ?? []) {
+            if (item.type === "written" && !item.pending && item.score != null) out[item.id] = String(Math.round(item.score * 100));
+          }
+          return out;
+        });
+        setFeedback(() => {
+          const out: Record<string, string> = {};
+          for (const item of d.items ?? []) {
+            if (item.type === "written" && item.feedback) out[item.id] = item.feedback;
+          }
+          return out;
+        });
+      })
+      .catch((err) => setError(errText(err)));
+  }, [exam.id, attempt.id]);
+
+  React.useEffect(() => {
+    reload();
+  }, [reload]);
+
+  const writtenItems = (detail?.items ?? []).filter((i) => i.type === "written");
+  const hasPendingWritten = writtenItems.some((i) => i.pending);
+
+  const saveGrades = async () => {
+    const written: Record<string, { score: number; feedback?: string }> = {};
+    for (const [qid, raw] of Object.entries(scores)) {
+      const score = Number(raw);
+      if (!Number.isFinite(score) || raw.trim() === "") continue;
+      written[qid] = { score, ...(feedback[qid]?.trim() ? { feedback: feedback[qid].trim() } : {}) };
+    }
+    if (Object.keys(written).length === 0) {
+      toast({ title: t("admin.exams.gradingNeedScore"), variant: "destructive" });
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await adminApi.gradeExamAttempt(exam.id, attempt.id, written);
+      haptic("success");
+      toast({
+        title: t("admin.exams.gradingSaved"),
+        description: res.stillPending > 0
+          ? t("admin.exams.gradingSavedPending", { n: String(res.stillPending), score: `${Math.round(res.scorePercent * 10) / 10}%` })
+          : t("admin.exams.gradingSavedDone", { score: `${Math.round(res.scorePercent * 10) / 10}%` }),
+      });
+      reload();
+      onGraded();
+    } catch (err) {
+      toast({ title: t("admin.exams.gradingFailed"), description: errText(err), variant: "destructive" });
+      haptic("error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-2xl max-h-[85dvh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>
+            {t("admin.exams.attemptDetailTitle", {
+              user: attempt.displayName || attempt.username || attempt.userId,
+              n: String(attempt.attemptNumber),
+            })}
+          </DialogTitle>
+          <DialogDescription>
+            {attempt.scorePercent != null
+              ? t("admin.exams.attemptDetailScore", { score: `${Math.round(attempt.scorePercent * 10) / 10}%` })
+              : t("admin.exams.pendingGrading")}
+            {attempt.gradingStatus === "pending" && ` · ${t("admin.exams.gradingNeeded")}`}
+          </DialogDescription>
+        </DialogHeader>
+        {error && <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-xs text-destructive">{error}</div>}
+        {detail && (
+          <div className="flex flex-col gap-4">
+            {/* Auto-graded items: compact verdict rows */}
+            {(detail.items ?? []).length > 0 ? (
+              <ol className="flex flex-col gap-2">
+                {(detail.items ?? [])
+                  .filter((item) => item.type !== "written")
+                  .map((item, i) => (
+                    <li
+                      key={item.id}
+                      className={cn(
+                        "flex items-center gap-3 rounded-lg border px-3 py-2 text-xs",
+                        item.correct ? "border-success/30 bg-success/5" : item.chosen == null ? "border-border bg-muted/20" : "border-destructive/30 bg-destructive/5",
+                      )}
+                    >
+                      <span className="w-6 shrink-0 tabular-nums text-muted-foreground">{i + 1}</span>
+                      <Badge variant="outline" className="shrink-0 capitalize">
+                        {t(`admin.exams.itemType.${item.type}` as StringKey)}
+                      </Badge>
+                      <span className="min-w-0 flex-1 truncate">{item.question || item.id}</span>
+                      <Badge variant="outline" className="shrink-0 tabular-nums">
+                        {t("admin.exams.chosen")}:{" "}
+                        {typeof item.chosen === "number"
+                          ? LETTERS[item.chosen] ?? item.chosen
+                          : item.chosen == null
+                            ? "—"
+                            : t("admin.exams.writtenChoice")}
+                      </Badge>
+                      <Badge variant="outline" className="shrink-0 tabular-nums text-success">
+                        {t("admin.exams.answerShort")}: {LETTERS[item.answer ?? 0] ?? item.answer}
+                      </Badge>
+                      <span className="shrink-0">
+                        {item.correct ? (
+                          <CheckCircle2 className="size-4 text-success" />
+                        ) : item.chosen == null ? (
+                          <Hourglass className="size-4 text-muted-foreground" />
+                        ) : (
+                          <span className="font-bold text-destructive">✗</span>
+                        )}
+                      </span>
+                    </li>
+                  ))}
+              </ol>
+            ) : (
+              /* Legacy packs without `items`: fall back to raw question results. */
+              <ol className="flex flex-col gap-2">
+                {(detail.questionResults ?? []).map((r, i) => (
+                  <li
+                    key={r.id}
+                    className={cn(
+                      "flex items-center gap-3 rounded-lg border px-3 py-2 text-xs",
+                      r.correct ? "border-success/30 bg-success/5" : r.chosen == null ? "border-border bg-muted/20" : "border-destructive/30 bg-destructive/5",
+                    )}
+                  >
+                    <span className="w-6 shrink-0 tabular-nums text-muted-foreground">{i + 1}</span>
+                    <span className="min-w-0 flex-1 truncate font-mono">{r.id}</span>
+                    <Badge variant="outline" className="shrink-0 tabular-nums">
+                      {t("admin.exams.chosen")}: {typeof r.chosen === "number" ? LETTERS[r.chosen] ?? r.chosen : r.chosen == null ? "—" : t("admin.exams.writtenChoice")}
+                    </Badge>
+                    <Badge variant="outline" className="shrink-0 tabular-nums text-success">
+                      {t("admin.exams.answerShort")}: {r.answer != null ? LETTERS[r.answer] ?? r.answer : "—"}
+                    </Badge>
+                    <span className="shrink-0">
+                      {r.correct ? (
+                        <CheckCircle2 className="size-4 text-success" />
+                      ) : r.pending ? (
+                        <Hourglass className="size-4 text-warning" />
+                      ) : r.chosen == null ? (
+                        <Hourglass className="size-4 text-muted-foreground" />
+                      ) : (
+                        <span className="font-bold text-destructive">✗</span>
+                      )}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            )}
+
+            {/* Written items: full grading form */}
+            {writtenItems.length > 0 && (
+              <div className="flex flex-col gap-3 border-t border-border pt-3">
+                <SectionHeading icon={ClipboardCheck}>{t("admin.exams.gradingWrittenHeading")}</SectionHeading>
+                {writtenItems.map((item) => (
+                  <WrittenItemGrader
+                    key={item.id}
+                    item={{
+                      id: item.id,
+                      prompt: item.question,
+                      images: item.images,
+                      modelAnswer: item.modelAnswer,
+                      rubric: item.rubric,
+                      wordLimit: item.wordLimit ?? undefined,
+                      studentAnswer: typeof item.chosen === "string" ? item.chosen : "",
+                      graded: !item.pending,
+                      score: item.score != null ? Math.round(item.score * 100) : null,
+                      feedback: item.feedback,
+                    }}
+                    score={scores[item.id] ?? ""}
+                    feedback={feedback[item.id] ?? ""}
+                    onScore={(v) => setScores((prev) => ({ ...prev, [item.id]: v }))}
+                    onFeedback={(v) => setFeedback((prev) => ({ ...prev, [item.id]: v }))}
+                  />
+                ))}
+                <div className="flex items-center justify-end gap-2">
+                  {hasPendingWritten && (
+                    <span className="me-auto text-[11px] text-warning">{t("admin.exams.gradingPendingHint")}</span>
+                  )}
+                  <Button size="sm" onClick={() => void saveGrades()} disabled={busy} className="gap-1.5">
+                    {busy ? <RefreshCw className="size-3.5 animate-spin" /> : <CheckCircle2 className="size-3.5" />}
+                    {t("admin.exams.gradingSave")}
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+        <DialogFooter>
+          <Button variant="outline" size="sm" onClick={onClose}>{t("common.cancel")}</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+

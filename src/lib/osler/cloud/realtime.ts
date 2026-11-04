@@ -46,6 +46,9 @@ interface RealtimeOptions {
   onSyncPoke: (kinds: string[]) => void;
   /** Called when an admin changes one of the user's support threads. */
   onSupportPoke: (threadId: string) => void;
+  /** Called when an exam changed server-side (grades released, exam
+   *  converted). The listener re-pulls the exam list + notifications. */
+  onExamPoke?: (examId: string) => void;
 }
 
 let opts: RealtimeOptions | null = null;
@@ -196,12 +199,14 @@ async function connect(): Promise<void> {
       lastPongAt = Date.now();
       if (typeof event.data !== "string") return;
       try {
-        const frame = JSON.parse(event.data) as { t?: unknown; kinds?: unknown; threadId?: unknown };
+        const frame = JSON.parse(event.data) as { t?: unknown; kinds?: unknown; threadId?: unknown; examId?: unknown };
         if (frame?.t === "sync" && Array.isArray(frame.kinds)) {
           const kinds = frame.kinds.filter((k): k is string => typeof k === "string").slice(0, MAX_POKE_KINDS);
           if (kinds.length > 0) o.onSyncPoke(kinds);
         } else if (frame?.t === "support" && typeof frame.threadId === "string" && frame.threadId) {
           o.onSupportPoke(frame.threadId);
+        } else if (frame?.t === "exam" && typeof frame.examId === "string" && frame.examId) {
+          o.onExamPoke?.(frame.examId);
         }
       } catch { /* non-JSON frame ("pong" heartbeat or junk) */ }
     };

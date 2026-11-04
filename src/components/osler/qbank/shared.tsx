@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { ClipboardCheck, Check, Pause, Sparkles, BookOpen, PenTool, Activity, Keyboard, Layers, Video as VideoIcon } from "lucide-react";
+import { ClipboardCheck, Check, Pause, Sparkles, BookOpen, PenTool, Activity, Keyboard, Layers, Video as VideoIcon, FileBadge } from "lucide-react";
 import { contentToQuestions as poolContentToQuestions, countQuestions as poolCountQuestions, buildQuestionPool, type OnlyMode, type PoolQuestion } from "@/lib/osler/qbank-pool";
 import type { AnyContent, ContentImage, EngineType, ContentTreeNode } from "@/lib/osler/types";
 import { sessions, type SavedSession, type WrittenDraft, type HighlightItem } from "@/lib/osler/storage";
@@ -129,7 +129,9 @@ export function questionAssetBase(q: SessionQuestion, item?: ContentTreeNode): {
         ? "osce"
         : item.type === "library"
           ? "library"
-          : "qbank";
+          : item.type === "exam"
+            ? "exam"
+            : "qbank";
   return { category, path: item.path };
 }
 
@@ -320,6 +322,7 @@ export const ENGINE_ICONS: Record<
   library: BookOpen,
   video: VideoIcon,
   mixed: Layers,
+  exam: FileBadge,
 };
 
 /** Single tool row inside the mobile session tools sheet. */

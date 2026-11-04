@@ -5,6 +5,7 @@ import {
   BookOpen,
   BookOpenText,
   ClipboardList,
+  FileBadge,
   FileDown,
   Flame,
   Layers,
@@ -32,6 +33,7 @@ const ENGINE_ICONS: Record<EngineType, LucideIcon> = {
   library: BookOpenText,
   video: PlayCircle,
   mixed: Layers,
+  exam: FileBadge,
 };
 
 const EXTRAS = [

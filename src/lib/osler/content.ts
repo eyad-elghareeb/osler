@@ -24,6 +24,7 @@ import type {
   Flashcard,
   FlashcardSubdeck,
   VideoContent,
+  ExamContent,
 } from "./types";
 import { isEngineEnabled, getEngineOverride, enabledEngines, loadConfig } from "./config";
 import { onContentVersionChange, currentContentVersion } from "./content-version";
@@ -97,6 +98,10 @@ const CATEGORY_PATHS: Record<string, string> = {
   osce: "osce",
   library: "library",
   video: "videos",
+  // Exam packs never appear in student manifests (they are served through
+  // the cloud /v1/exams endpoints); the mapping exists so admin-side
+  // resolution and questionAssetBase degrade sensibly for converted packs.
+  exam: "exam",
 };
 
 /** Engine type → its category folder under `osler-content/`. All four
@@ -472,6 +477,16 @@ function buildContent(node: ContentTreeNode, data: Record<string, unknown[]>, ef
       return { meta, type: "osce", stations: data.stations ?? [] } as OsceContent;
     case "video":
       return { meta, type: "video", videos: data.videos ?? [] } as VideoContent;
+    case "exam":
+      // Exam packs are quiz-shaped; an "exam" body that somehow reaches the
+      // local loader (e.g. a converted pack with a leftover type field)
+      // degrades to a studyable exam-shaped pack instead of throwing.
+      return {
+        meta,
+        type: "exam",
+        chapters,
+        questions: data.questions ?? [],
+      } as ExamContent;
     default:
       throw new Error(`Unknown content type: ${nodeType}`);
   }
@@ -758,6 +773,9 @@ export function isVideo(c: AnyContent): c is VideoContent {
 export function isMixed(c: AnyContent): c is MixedContent {
   return c.type === "mixed";
 }
+export function isExam(c: AnyContent): c is ExamContent {
+  return c.type === "exam";
+}
 
 /* ── Engine metadata helpers ────────────────────────────────────────── */
 
@@ -803,6 +821,12 @@ export const ENGINE_META: Record<
     singular: "Mixed",
     color: "oklch(0.65 0.16 260)",
     icon: "layers",
+  },
+  exam: {
+    label: "Exam",
+    singular: "Exam",
+    color: "oklch(0.62 0.19 30)",
+    icon: "file-badge",
   },
 };
 

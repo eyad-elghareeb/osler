@@ -8,6 +8,7 @@ import {
   GraduationCap,
   User as UserIcon,
   Cog,
+  FileBadge,
 } from "lucide-react";
 import { type OslerView, LEARN_SUBVIEWS } from "./app-shell";
 import { useI18n } from "./i18n-provider";
@@ -27,6 +28,7 @@ interface TabItem {
   labelKey:
     | "nav.dashboard"
     | "nav.qbank"
+    | "nav.exams"
     | "nav.learn"
     | "nav.profile";
   icon: React.ComponentType<{ className?: string }>;
@@ -36,6 +38,7 @@ interface TabItem {
 const TABS: TabItem[] = [
   { id: "dashboard", labelKey: "nav.dashboard", icon: LayoutDashboard },
   { id: "qbank", labelKey: "nav.qbank", icon: ListChecks },
+  { id: "exams", labelKey: "nav.exams", icon: FileBadge },
   {
     id: "learn",
     labelKey: "nav.learn",

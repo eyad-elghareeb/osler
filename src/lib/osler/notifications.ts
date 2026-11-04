@@ -28,17 +28,19 @@ import { accountScopedKey, getAccountScopedSetting, settings } from "@/lib/osler
 import { groupTicketsIntoThreads, listMyTickets, ticketThreadId, type TicketStatus } from "@/lib/osler/support";
 import type { ContentTreeNode, EngineType } from "@/lib/osler/types";
 
-export type NotificationKind = "content" | "ticket" | "announcement";
+export type NotificationKind = "content" | "ticket" | "announcement" | "exam";
 
 export interface NotificationLink {
   /** Settings section to open (ticket alerts use "support"). */
   section?: string;
   /** Support thread to open after navigating (see support.ts). */
   threadId?: string;
+  /** Exam result deep link: /exams/?exam=<id>&attempt=<id>. */
+  exam?: { examId: string; attemptId: string };
 }
 
 export interface OslerNotification {
-  /** Deterministic per event (content-<version>, ticket-<threadId>-<status>-<version>, ann-<id>). */
+  /** Deterministic per event (content-<version>, ticket-<threadId>-<status>-<version>, ann-<id>, examres-<attemptId>). */
   id: string;
   kind: NotificationKind;
   /** Ticket id for ticket alerts (drives the thread deep-link). */
@@ -67,6 +69,10 @@ export interface OslerNotification {
   /** Single-user announcement target (exact username). Shown with a
    *  "Just for you" badge; only ever set when it matched this user. */
   targetUsername?: string;
+  /** Exam alerts: which attempt's results were released, and the score at
+   *  release time (null while the server had not graded yet). */
+  examTitle?: string;
+  examScorePercent?: number | null;
   createdAt: number;
   readAt: number | null;
   link?: NotificationLink;
@@ -116,6 +122,9 @@ interface NotificationsMeta {
   lastContentVersion: string | null;
   ticketSnap: Record<string, { status: string; reply: string | null; updatedAt?: number; version?: number }>;
   seenAnnouncementIds: string[];
+  /** Released exam attempts already alerted (attempt ids). Mirrors the
+   *  announcements pattern: deterministic ids, capped, unioned on merge. */
+  seenExamResults: string[];
   dismissedIds: string[];
 }
 
@@ -142,6 +151,7 @@ async function readMeta(): Promise<NotificationsMeta> {
     lastContentVersion: null,
     ticketSnap: {},
     seenAnnouncementIds: [],
+    seenExamResults: [],
     dismissedIds: [],
   };
   try {
@@ -152,6 +162,7 @@ async function readMeta(): Promise<NotificationsMeta> {
       lastContentVersion: parsed.lastContentVersion ?? null,
       ticketSnap: parsed.ticketSnap && typeof parsed.ticketSnap === "object" ? parsed.ticketSnap : {},
       seenAnnouncementIds: Array.isArray(parsed.seenAnnouncementIds) ? parsed.seenAnnouncementIds : [],
+      seenExamResults: Array.isArray(parsed.seenExamResults) ? parsed.seenExamResults : [],
       dismissedIds: Array.isArray(parsed.dismissedIds) ? parsed.dismissedIds : [],
     };
   } catch {
@@ -662,6 +673,42 @@ async function runRefreshNotifications(): Promise<OslerNotification[]> {
     if (announcementsChanged) changed = true;
   } catch {}
 
+  // 4. Exam results released — diff /v1/exams/results against the last poll.
+  //    One alert per attempt; the deep link opens the attempt's review. The
+  //    exam cache refresh rides along so the hub + tracker stay fresh.
+  try {
+    const { fetchExamResults } = await import("@/lib/osler/cloud");
+    const fresh = await fetchExamResults();
+    if (fresh) {
+      const seen = new Set(meta.seenExamResults);
+      const isFirstExamRun = meta.seenExamResults.length === 0;
+      let examChanged = false;
+      for (const r of fresh.results) {
+        const notifId = `examres-${r.attemptId}`;
+        if (seen.has(r.attemptId) || seen.has(notifId) || meta.dismissedIds.includes(notifId)) continue;
+        seen.add(r.attemptId);
+        if (isFirstExamRun) continue;
+        examChanged = true;
+        await pushNotification({
+          id: notifId,
+          kind: "exam",
+          examTitle: r.title,
+          examScorePercent: r.scorePercent ?? null,
+          title: r.title,
+          body: r.scorePercent != null ? `${Math.round(r.scorePercent * 10) / 10}%` : "",
+          createdAt: r.submittedAt ?? Date.now(),
+          link: { exam: { examId: r.examId, attemptId: r.attemptId } },
+        });
+      }
+      meta.seenExamResults = [...seen].slice(-200);
+      if (examChanged) changed = true;
+      // Keep the hub/tracker cache in step with what the poll just saw.
+      void import("@/lib/osler/exams").then((m) => {
+        void m.refreshExamsCache().catch(() => {});
+      }).catch(() => {});
+    }
+  } catch {}
+
   if (changed) {
     try {
       // Merge with the freshly stored meta instead of blindly overwriting:
@@ -674,6 +721,7 @@ async function runRefreshNotifications(): Promise<OslerNotification[]> {
       const union = (a: string[], b: string[]): string[] => [...new Set([...a, ...b])].slice(-200);
       meta.dismissedIds = union(stored.dismissedIds, meta.dismissedIds);
       meta.seenAnnouncementIds = union(stored.seenAnnouncementIds, meta.seenAnnouncementIds);
+      meta.seenExamResults = union(stored.seenExamResults, meta.seenExamResults);
       // ticketSnap: this refresh just derived its entries from live tickets,
       // so local wins per ticket; keep stored entries for tickets absent here.
       for (const [id, snap] of Object.entries(stored.ticketSnap)) {

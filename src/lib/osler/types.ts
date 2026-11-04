@@ -9,7 +9,8 @@
   | "osce"
   | "library"
   | "video"
-  | "mixed";
+  | "mixed"
+  | "exam";
 
 /** Content language. `en` is the default when omitted. */
 export type ContentLang = "en" | "ar";
@@ -502,6 +503,30 @@ export interface VideoContent {
   videos: VideoResource[];
 }
 
+/* ── Exam (proctored, cloud-scheduled) ───────────────────────────────── */
+
+/**
+ * An exam pack. Authored like a quiz pack (flat MCQ questions, same image
+ * conventions) but NEVER published to the student content routes — the
+ * worker serves it through /v1/exams/* with the answer key stripped, and
+ * grades it server-side (see cloudflare/worker/src/exams.ts).
+ *
+ * `examConfig` is advisory pack-level metadata only; the authoritative
+ * schedule (duration, attempts, window, release policy) lives on the exam
+ * row the admin creates, not in the pack.
+ */
+export interface ExamContent {
+  meta: ContentMeta;
+  type: "exam";
+  chapters?: ContentChapter[];
+  questions: QuizQuestion[];
+  /** Optional pack-level hints for the admin when scheduling an exam. */
+  examConfig?: {
+    suggestedDurationMinutes?: number;
+    suggestedPassingPercent?: number;
+  };
+}
+
 export type AnyContent =
   | QuizContent
   | BankContent
@@ -509,4 +534,5 @@ export type AnyContent =
   | WrittenContent
   | OsceContent
   | VideoContent
-  | MixedContent;
+  | MixedContent
+  | ExamContent;

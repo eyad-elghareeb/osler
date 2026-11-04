@@ -7,6 +7,7 @@ import {
   BarChart3,
   ClipboardList,
   FileText,
+  GraduationCap,
   LifeBuoy,
   Mail,
   Megaphone,
@@ -42,6 +43,7 @@ interface QuickActionDef {
 const ACTIONS: QuickActionDef[] = [
   { href: "/admin/content",    icon: FileText,      titleKey: "admin.nav.content",     descKey: "admin.dashboard.shortcut.content" },
   { href: "/admin/review",     icon: ClipboardList, titleKey: "admin.nav.review",      descKey: "admin.dashboard.shortcut.review" },
+  { href: "/admin/exams",      icon: GraduationCap, titleKey: "admin.nav.exams",       descKey: "admin.dashboard.shortcut.exams" },
   { href: "/admin/tickets",    icon: LifeBuoy,      titleKey: "admin.nav.tickets",     descKey: "admin.dashboard.shortcut.tickets" },
   { href: "/admin/notifications", icon: Megaphone,  titleKey: "admin.nav.notifications", descKey: "admin.dashboard.shortcut.notifications" },
   { href: "/admin/users",      icon: Users,         titleKey: "admin.nav.users",       descKey: "admin.dashboard.shortcut.users" },

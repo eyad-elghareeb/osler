@@ -73,7 +73,7 @@ import { parseContentPrefix } from "./folder-prefix";
 import type { DialogState } from "./use-content-actions";
 import type { ContentTreeNode } from "@/components/osler/admin/content-tree-pane";
 
-const CONTENT_TYPES: ContentType[] = ["quiz", "bank", "flashcard", "written", "mixed", "osce", "library", "video"];
+const CONTENT_TYPES: ContentType[] = ["quiz", "bank", "flashcard", "written", "mixed", "osce", "library", "video", "exam"];
 
 // ── PathInputDialog (New file / New folder / Rename) ────────────────────────
 
