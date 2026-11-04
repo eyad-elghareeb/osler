@@ -855,14 +855,23 @@ function mergeConfig(user: unknown): OslerConfig {
     out.site = { ...out.site, ...u.site };
   }
 
-  // engines — merge per-engine
+  // engines - merge per-engine
   if (u.engines && typeof u.engines === "object") {
+    const uEngines = u.engines as Record<string, unknown>;
     for (const id of ENGINE_PLUGIN_IDS) {
-      const incoming = (u.engines as Record<string, unknown>)[id];
+      const incoming = uEngines[id];
       if (incoming && typeof incoming === "object") {
         const base = out.engines[id] ?? { enabled: true };
         out.engines[id] = { ...base, ...(incoming as EnginePluginConfig) };
       }
+    }
+    // `exam` is config-gated but deliberately NOT in ENGINE_PLUGIN_IDS (it is
+    // cloud-scheduled, never folder content) — merge it explicitly or the
+    // instance's `engines.exam.enabled` is silently dropped and the plugin
+    // stays off.
+    const exam = uEngines.exam;
+    if (exam && typeof exam === "object") {
+      out.engines.exam = { ...(out.engines.exam ?? { enabled: false }), ...(exam as EnginePluginConfig) };
     }
   }
 
@@ -1009,13 +1018,14 @@ export async function loadConfig(): Promise<OslerConfig> {
 export function getConfig(): OslerConfig {
   if (cached) return cached;
   // Try localStorage cache (synchronous) so first paint matches last boot.
+  // Deliberately NOT assigned to `cached`: assigning here would make the
+  // subsequent loadConfig() short-circuit on the stale copy and never fetch
+  // /osler.config.json, so newly added config keys (e.g. a newly enabled
+  // engine plugin) would never reach clients that booted before the change.
   if (typeof window !== "undefined") {
     try {
       const stored = localStorage.getItem(STORAGE_KEY);
-      if (stored) {
-        cached = mergeConfig(JSON.parse(stored));
-        return cached;
-      }
+      if (stored) return mergeConfig(JSON.parse(stored));
     } catch {
       // ignore
     }

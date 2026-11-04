@@ -44,7 +44,7 @@ import { cn } from "@/lib/utils";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { toast } from "@/hooks/use-toast";
-import { readCloudSession, cloudEnabled, startExamAttempt, type ExamSummary, type ExamResultSummary, CloudApiError } from "@/lib/osler/cloud";
+import { readCloudSession, cloudEnabled, startExamAttempt, fetchExamAttempt, type ExamSummary, type ExamResultSummary, CloudApiError } from "@/lib/osler/cloud";
 import {
   activeExamFromPayload,
   clearActiveExam,
@@ -137,10 +137,14 @@ export function ExamsView({ focusExamId, focusAttemptId, embedded }: ExamsViewPr
 
   /* ── Entering the runner when an active attempt exists ── */
   React.useEffect(() => {
-    if (mode === "list" && active && active.deadlineAt + 120_000 > Date.now() + active.clockSkewMs) {
+    // Only arbitrate while on the list: once mode is "runner" this effect
+    // must stand down, otherwise its else-branch clears the attempt the
+    // moment the runner mounts (runner flashes and unmounts).
+    if (mode !== "list" || !active) return;
+    if (active.deadlineAt + 120_000 > Date.now() + active.clockSkewMs) {
       // Deadline still ahead (with the submit grace behind it) → resume.
       setMode("runner");
-    } else if (active) {
+    } else {
       // Stale local record: the sweep has graded it server-side. Clear and
       // let the list reflect the server truth.
       void clearActiveExam().then(() => setActive(null));
@@ -155,6 +159,33 @@ export function ExamsView({ focusExamId, focusAttemptId, embedded }: ExamsViewPr
       return;
     }
     setStartTarget(exam);
+  };
+
+  /* Resume an in-progress attempt. Local state covers the same-device case;
+   * otherwise rebuild from the server (started on another device / storage
+   * cleared) — without this the button silently no-ops. */
+  const resumeExam = async (exam: ExamSummary) => {
+    haptic("selection");
+    if (active && active.examId === exam.id) {
+      setMode("runner");
+      return;
+    }
+    const attemptId = exam.myActiveAttempt?.id;
+    if (!attemptId) return;
+    setBusy(true);
+    try {
+      const payload = await fetchExamAttempt(exam.id, attemptId);
+      const state = activeExamFromPayload(payload, null);
+      await saveActiveExam(state);
+      setActive(state);
+      setMode("runner");
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      toast({ title: t("exam.errors.startFailedTitle"), description: message, variant: "destructive" });
+      haptic("error");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const confirmStart = async () => {
@@ -295,10 +326,7 @@ export function ExamsView({ focusExamId, focusAttemptId, embedded }: ExamsViewPr
                   primaryLabel={t("exam.hub.resume")}
                   primaryIcon={PlayCircle}
                   tone="progress"
-                  onPrimary={() => {
-                    haptic("selection");
-                    setMode("runner");
-                  }}
+                  onPrimary={() => void resumeExam(e)}
                 />
               ))}
             </section>
