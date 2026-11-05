@@ -103,6 +103,10 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
   /** Breadcrumb path of exam folders, Content-tab style: the home layer is
    *  the root level and each entry pushes one slide-in subpage. */
   const [selFolders, setSelFolders] = React.useState<ExamFolderInfo[]>([]);
+  /** My-results submenu (a NavigationStack layer on top of the stack):
+   *  the results list lives off the exam pages, opened via the top-right
+   *  button, dismissed by swipe-back or its back row. */
+  const [resultsOpen, setResultsOpen] = React.useState(false);
   const [notConfigured, setNotConfigured] = React.useState(false);
   const [active, setActive] = React.useState<ActiveExamState | null>(null);
   const [busy, setBusy] = React.useState(false);
@@ -346,6 +350,21 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
     return "open";
   };
 
+  /* ── The top-right opener — hidden entirely when there is nothing to
+   *  show. Declared before the shared sections that reference it. ── */
+  const resultsButton = (
+    <Button
+      variant="ghost"
+      size="icon"
+      aria-label={t("exam.hub.results")}
+      title={t("exam.hub.results")}
+      onClick={() => { haptic("selection"); setResultsOpen(true); }}
+      className="text-muted-foreground hover:text-foreground"
+    >
+      <Trophy className="size-4" />
+    </Button>
+  );
+
   /* ── Shared exam sections: the home layer and every folder page render
    *  the same state-grouped rows, scoped to their own subtree. ── */
   const examSections = (
@@ -372,7 +391,7 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
           {/* ── Available ── */}
           {openExams.length > 0 && (
             <section className="flex flex-col gap-2.5">
-              <SectionHeading icon={Lock}>{t("exam.hub.available")}</SectionHeading>
+              <SectionHeading icon={Lock} actions={releasedResults.length > 0 ? resultsButton : undefined}>{t("exam.hub.available")}</SectionHeading>
               {openExams.map((e) => {
                 const startable = canStart(e);
                 const ws = windowState(e);
@@ -440,50 +459,13 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
             </section>
           )}
 
-          {/* ── My results ── */}
-          {releasedResults.length > 0 && (
-            <section className="flex flex-col gap-2.5">
-              <SectionHeading icon={Trophy}>{t("exam.hub.results")}</SectionHeading>
-              {releasedResults.map((r) => {
-                const passed = r.passingPercent == null ? null : (r.scorePercent ?? 0) >= r.passingPercent;
-                const provisional = r.gradingStatus === "pending";
-                return (
-                  <ExamRow
-                    key={r.attemptId}
-                    result={r}
-                    t={t}
-                    lang={lang}
-                    tone="result"
-                    badge={
-                      <>
-                        {provisional && (
-                          <Badge variant="outline" className="gap-1 text-warning">
-                            <Hourglass className="size-3" />
-                            {t("exam.hub.gradingInProgress")}
-                          </Badge>
-                        )}
-                        <Badge variant="outline" className={cn("gap-1", !provisional && passed === true ? "text-success" : !provisional && passed === false ? "text-destructive" : undefined)}>
-                          <CheckCircle2 className="size-3" />
-                          {r.scorePercent != null ? `${Math.round(r.scorePercent * 10) / 10}%` : "—"}
-                          {!provisional && passed === true && ` · ${t("exam.hub.passed")}`}
-                          {!provisional && passed === false && ` · ${t("exam.hub.failed")}`}
-                        </Badge>
-                      </>
-                    }
-                    primaryLabel={t("exam.hub.viewResult")}
-                    primaryIcon={RotateCcw}
-                    onPrimary={() => {
-                      haptic("selection");
-                      setResultTarget({ examId: r.examId, attemptId: r.attemptId });
-                      setMode("result");
-                    }}
-                  />
-                );
-              })}
-            </section>
+          {/* ── No Available section but graded tries exist: keep the results
+               submenu reachable (it normally rides the Available heading). ── */}
+          {openExams.length === 0 && releasedResults.length > 0 && (
+            <div className="flex justify-end">{resultsButton}</div>
           )}
 
-          {scopedExams.length === 0 && releasedResults.length === 0 && (
+          {scopedExams.length === 0 && (
             <div className="mt-6 flex justify-center">
               {notConfigured ? (
                 <EmptyState icon={FileBadge} title={t("exam.hub.notConfiguredTitle")} description={t("exam.hub.notConfiguredBody")} />
@@ -527,10 +509,74 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
     </div>
   );
 
+  /* ── My-results submenu: the graded-tries list lives on its own
+   *  NavigationStack layer (swipe-back / back row) instead of cluttering
+   *  every exam page. The gear-grade rows stay subtree-scoped exactly like
+   *  the sections they left. ── */
+  const resultsRows = releasedResults.map((r) => {
+    const passed = r.passingPercent == null ? null : (r.scorePercent ?? 0) >= r.passingPercent;
+    const provisional = r.gradingStatus === "pending";
+    return (
+      <ExamRow
+        key={r.attemptId}
+        result={r}
+        t={t}
+        lang={lang}
+        tone="result"
+        badge={
+          <>
+            {provisional && (
+              <Badge variant="outline" className="gap-1 text-warning">
+                <Hourglass className="size-3" />
+                {t("exam.hub.gradingInProgress")}
+              </Badge>
+            )}
+            <Badge variant="outline" className={cn("gap-1", !provisional && passed === true ? "text-success" : !provisional && passed === false ? "text-destructive" : undefined)}>
+              <CheckCircle2 className="size-3" />
+              {r.scorePercent != null ? `${Math.round(r.scorePercent * 10) / 10}%` : "—"}
+              {!provisional && passed === true && ` · ${t("exam.hub.passed")}`}
+              {!provisional && passed === false && ` · ${t("exam.hub.failed")}`}
+            </Badge>
+          </>
+        }
+        primaryLabel={t("exam.hub.viewResult")}
+        primaryIcon={RotateCcw}
+        onPrimary={() => {
+          haptic("selection");
+          setResultTarget({ examId: r.examId, attemptId: r.attemptId });
+          setMode("result");
+        }}
+      />
+    );
+  });
+
   const homeLayer = (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-6 md:px-6 md:py-8 lg:px-8">
       {rootChildren.length > 0 && renderFolderGrid(rootChildren)}
       {examSections}
+    </div>
+  );
+
+  /* ── My-results submenu page: slides in above whatever layer holds the
+   *  opener (root or a folder), so the results stay subtree-scoped. ── */
+  const resultsPage = (
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-6 md:px-6 md:py-8 lg:px-8">
+      <div>
+        <button
+          onClick={() => { haptic("light"); setResultsOpen(false); }}
+          className="mb-3 flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
+        >
+          <ArrowLeft className={cn("size-3.5", rtl && "rtl-flip-x")} />
+          {folderId != null ? (folders.find((f) => f.id === folderId)?.name ?? t("exam.hub.folders.all")) : t("exam.hub.folders.all")}
+        </button>
+        <div className="mb-1 flex items-center gap-2 text-xs text-muted-foreground">
+          <FileBadge className="size-3.5" style={{ color: ENGINE_META.exam.color }} />
+          <span style={{ color: ENGINE_META.exam.color }}>{t("engine.exam")}</span>
+        </div>
+        <h1 className="mb-1 text-2xl font-bold tracking-tight md:text-3xl">{t("exam.hub.results")}</h1>
+        <p className="text-sm text-muted-foreground">{t("exam.hub.resultsCount", { n: String(releasedResults.length) })}</p>
+      </div>
+      <section className="flex flex-col gap-2.5">{resultsRows}</section>
     </div>
   );
 
@@ -545,7 +591,7 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
     const subWip = subScoped.filter((e) => e.myActiveAttempt && e.status !== "converted").length;
     return (
       <div key={folder.id} className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-6 md:px-6 md:py-8 lg:px-8">
-        <div className="mb-1">
+        <div>
           <button
             onClick={() => { haptic("light"); setSelFolders((cur) => cur.slice(0, depth)); }}
             className="mb-3 flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
@@ -553,6 +599,8 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
             <ArrowLeft className={cn("size-3.5", rtl && "rtl-flip-x")} />
             {depth > 0 ? selFolders[depth - 1].name : t("exam.hub.folders.all")}
           </button>
+        </div>
+        <div>
           <div className="mb-1 flex items-center gap-2 text-xs text-muted-foreground">
             <FileBadge className="size-3.5" style={{ color }} />
             <span style={{ color }}>{t("engine.exam")}</span>
@@ -600,8 +648,14 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
           subpageClassName="osler-page"
           rtl={rtl}
           home={homeLayer}
-          subpage={selFolders.map((folder, depth) => folderPage(folder, depth))}
-          onBack={() => { haptic("light"); setSelFolders((cur) => cur.slice(0, -1)); }}
+          subpage={resultsOpen
+            ? [...selFolders.map((folder, depth) => folderPage(folder, depth)), resultsPage]
+            : selFolders.map((folder, depth) => folderPage(folder, depth))}
+          onBack={() => {
+            haptic("light");
+            if (resultsOpen) setResultsOpen(false);
+            else setSelFolders((cur) => cur.slice(0, -1));
+          }}
         />
 
         {/* ── Start confirmation ── */}

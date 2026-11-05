@@ -2725,6 +2725,7 @@ export const ar = {
     "exam.hub.awaitingBadge": "بانتظار النتائج",
     "exam.hub.awaitingNote": "أُرسلت إجاباتك وصُحّحت على الخادم. ستظهر النتائج هنا فور إعلانها من معلمك.",
     "exam.hub.results": "نتائجي",
+    "exam.hub.resultsCount": "{n} محاولة مُصحّحة",
     "exam.hub.notOpenYet": "يُفتح لاحقًا",
     "exam.hub.windowClosed": "انتهت الفترة",
     "exam.hub.windowAlways": "متاح دائمًا",
