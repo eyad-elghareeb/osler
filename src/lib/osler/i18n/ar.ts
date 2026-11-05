@@ -1637,6 +1637,7 @@ export const ar = {
     "engine.library": "مكتبة",
     "engine.video": "فيديوهات",
     "engine.mixed": "بنك مختلط",
+    "engine.exam": "الاختبارات",
 
     "lang.ar": "العربية",
     "lang.en": "الإنجليزية",
@@ -2711,7 +2712,6 @@ export const ar = {
     "exam.hub.title": "الاختبارات",
     "exam.hub.subtitle": "الاختبارات المجدولة والمحاولات والنتائج المعلنة.",
     "exam.hub.refresh": "تحديث الاختبارات",
-    "exam.hub.loading": "جارٍ تحميل الاختبارات…",
     "exam.hub.signInTitle": "الاختبارات تتطلب حسابًا",
     "exam.hub.signInBody": "الاختبارات المُراقبة تعمل عبر سحابة معهدك. سجّل الدخول لترى ما هو مجدول ونتائجك المعلنة.",
     "exam.hub.signInAction": "تسجيل الدخول",
@@ -2743,6 +2743,9 @@ export const ar = {
     "exam.hub.gradingInProgress": "قيد التصحيح",
     "exam.hub.folders.all": "كل الاختبارات",
     "exam.hub.folders.exams": "{n} اختبار",
+    "exam.hub.folders.browse": "استعرض الاختبارات",
+    "exam.hub.folders.availableNow": "{n} متاح الآن",
+    "exam.hub.folders.inProgress": "{n} قيد التنفيذ",
 
     "exam.start.title": "بدء «{title}»؟",
     "exam.start.body": "راجع القواعد — لا يمكن إيقاف المؤقت بعد البدء.",

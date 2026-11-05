@@ -1641,6 +1641,7 @@ export const en = {
     "engine.library": "Library",
     "engine.video": "Videos",
     "engine.mixed": "Mixed QBank",
+    "engine.exam": "Exams",
 
     "lang.ar": "Arabic",
     "lang.en": "English",
@@ -2718,7 +2719,6 @@ export const en = {
     "exam.hub.title": "Exams",
     "exam.hub.subtitle": "Scheduled exams, attempts, and released results.",
     "exam.hub.refresh": "Refresh exams",
-    "exam.hub.loading": "Loading exams…",
     "exam.hub.signInTitle": "Exams need an account",
     "exam.hub.signInBody": "Proctored exams run on your institute's cloud. Sign in to see what's scheduled and your released results.",
     "exam.hub.signInAction": "Sign in",
@@ -2750,6 +2750,9 @@ export const en = {
     "exam.hub.gradingInProgress": "Being graded",
     "exam.hub.folders.all": "All exams",
     "exam.hub.folders.exams": "{n} exams",
+    "exam.hub.folders.browse": "Browse exams",
+    "exam.hub.folders.availableNow": "{n} available now",
+    "exam.hub.folders.inProgress": "{n} in progress",
 
     "exam.start.title": "Start “{title}”?",
     "exam.start.body": "Check the rules — the timer cannot be paused once you start.",

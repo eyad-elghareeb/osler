@@ -66,7 +66,7 @@ import {
   type ActiveExamState,
 } from "@/lib/osler/exams";
 import { examsInSubtree, folderChildren, folderExamCounts, folderPath, folderSubtreeIds } from "@/lib/osler/exam-folders";
-import { EmptyState, PageHeader, SectionHeading, LoadingState } from "@/components/osler/ui-primitives";
+import { EmptyState, SectionHeading, SkeletonCard } from "@/components/osler/ui-primitives";
 import { ExamResultView } from "@/components/osler/exams/exam-result-view";
 import { NavigationStack } from "@/components/osler/navigation-stack";
 import { ENGINE_META } from "@/lib/osler/content";
@@ -260,11 +260,8 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
   /* ── Render: not signed in ── */
   if (!cloudOn && mode === "list") {
     return (
-      <div>
-        <div className="mx-auto w-full max-w-6xl px-4 pt-6 md:px-6 md:pt-8 lg:px-8">
-          <PageHeader inline inlineIcon={FileBadge} title={t("exam.hub.title")} />
-        </div>
-        <div className="mt-8 flex justify-center">
+      <div className="osler-page">
+        <div className="osler-page__inner">
           <EmptyState
             icon={LogIn}
             title={t("exam.hub.signInTitle")}
@@ -487,7 +484,17 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
               {notConfigured ? (
                 <EmptyState icon={FileBadge} title={t("exam.hub.notConfiguredTitle")} description={t("exam.hub.notConfiguredBody")} />
               ) : (
-                <EmptyState icon={FileBadge} title={t("exam.hub.emptyTitle")} description={t("exam.hub.emptyBody")} />
+                <EmptyState
+                  icon={FileBadge}
+                  title={t("exam.hub.emptyTitle")}
+                  description={t("exam.hub.emptyBody")}
+                  actions={
+                    <Button variant="outline" size="sm" onClick={() => { haptic("light"); void pull(); }}>
+                      <RefreshCw className="size-3.5" />
+                      {t("exam.hub.refresh")}
+                    </Button>
+                  }
+                />
               )}
             </div>
           )}
@@ -517,7 +524,7 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
   );
 
   const homeLayer = (
-    <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-6 md:px-6 md:py-8 lg:px-8">
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-6 md:px-6 md:py-8 lg:px-8">
       {rootChildren.length > 0 && renderFolderGrid(rootChildren)}
       {examSections}
     </div>
@@ -525,9 +532,16 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
 
   const folderPage = (folder: ExamFolderInfo, depth: number) => {
     const children = folderChildren(folders, folder.id);
+    const color = ENGINE_META.exam.color;
+    // Folder cards mirror the Content tab's folder pages: engine label row,
+    // display heading, and a stats line (subtree counts, always three spans
+    // so the height never shifts when an exam's window opens).
+    const subScoped = examsInSubtree(exams, folders, folder.id);
+    const subOpen = subScoped.filter((e) => !e.myActiveAttempt && e.status === "active").length;
+    const subWip = subScoped.filter((e) => e.myActiveAttempt && e.status !== "converted").length;
     return (
-      <div key={folder.id} className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-6 md:px-6 md:py-8 lg:px-8">
-        <div>
+      <div key={folder.id} className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-6 md:px-6 md:py-8 lg:px-8">
+        <div className="mb-1">
           <button
             onClick={() => { haptic("light"); setSelFolders((cur) => cur.slice(0, depth)); }}
             className="mb-3 flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
@@ -535,8 +549,18 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
             <ArrowLeft className={cn("size-3.5", rtl && "rtl-flip-x")} />
             {depth > 0 ? selFolders[depth - 1].name : t("exam.hub.folders.all")}
           </button>
+          <div className="mb-1 flex items-center gap-2 text-xs text-muted-foreground">
+            <FileBadge className="size-3.5" style={{ color }} />
+            <span style={{ color }}>{t("engine.exam")}</span>
+          </div>
           <h1 className="mb-1 text-2xl font-bold tracking-tight md:text-3xl">{folder.name}</h1>
-          <p className="text-sm text-muted-foreground">{t("exam.hub.folders.exams", { n: String(subtreeCount(folder.id)) })}</p>
+          <p className="text-sm text-muted-foreground">
+            {t("exam.hub.folders.exams", { n: String(subtreeCount(folder.id)) })}
+            {" · "}
+            {t("exam.hub.folders.availableNow", { n: String(subOpen) })}
+            {" · "}
+            {t("exam.hub.folders.inProgress", { n: String(subWip) })}
+          </p>
         </div>
         {children.length > 0 && renderFolderGrid(children)}
         {examSections}
@@ -544,23 +568,28 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
     );
   };
 
-  return (
-    <div dir={rtl ? "rtl" : "ltr"} className="flex min-h-0 flex-1 flex-col pb-2">
-      <div className="mx-auto w-full max-w-6xl px-4 pt-6 md:px-6 md:pt-8 lg:px-8">
-        <PageHeader
-          inline
-          inlineIcon={FileBadge}
-          title={t("exam.hub.title")}
-          actions={
-            <Button variant="ghost" size="icon" aria-label={t("exam.hub.refresh")} onClick={() => { haptic("light"); void pull(); }}>
-              <RefreshCw className={cn("size-4", loading && "animate-spin")} />
-            </Button>
-          }
-        />
+  /* ── Loading mirrors the Content tab's skeleton — same folder-card grid
+   *  the real home settles into. A centered spinner read as a different app. ── */
+  if (loading) {
+    return (
+      <div className="osler-page">
+        <div className="osler-page__inner">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {Array.from({ length: 6 }).map((_, i) => (
+              <SkeletonCard key={i} lines={2} />
+            ))}
+          </div>
+        </div>
       </div>
-      {loading ? (
-        <LoadingState className="min-h-[40dvh]" label={t("exam.hub.loading")} />
-      ) : (
+    );
+  }
+
+  /* ── Content-tab style layering: the home layer is the root level and
+   *  every selected folder pushes one slide-in subpage (NavigationStack).
+   *  Folder cards mirror the QBank Content tab's folder cards exactly. ── */
+  if (mode === "list") {
+    return (
+      <>
         <NavigationStack
           className="flex-1 min-h-0"
           homeClassName="osler-page"
@@ -570,58 +599,60 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
           subpage={selFolders.map((folder, depth) => folderPage(folder, depth))}
           onBack={() => { haptic("light"); setSelFolders((cur) => cur.slice(0, -1)); }}
         />
-      )}
 
-      {/* ── Start confirmation ── */}
-      <Dialog open={startTarget != null} onOpenChange={(o) => !o && setStartTarget(null)}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>{startTarget ? t("exam.start.title", { title: startTarget.title }) : ""}</DialogTitle>
-            <DialogDescription>{t("exam.start.body")}</DialogDescription>
-          </DialogHeader>
-          {startTarget && (
-            <ul className="flex flex-col gap-2 rounded-lg bg-muted/40 p-3 text-sm">
-              <li className="flex items-center gap-2">
-                <Info className="size-3.5 text-primary shrink-0" />
-                {t("exam.start.ruleQuestions", { n: String(startTarget.questionCount) })}
-              </li>
-              <li className="flex items-center gap-2">
-                <Hourglass className="size-3.5 text-primary shrink-0" />
-                {t("exam.start.ruleDuration", { minutes: String(startTarget.durationMinutes) })}
-              </li>
-              <li className="flex items-center gap-2">
-                <Users className="size-3.5 text-primary shrink-0" />
-                {startTarget.attemptsPolicy === "single"
-                  ? t("exam.start.ruleSingle")
-                  : startTarget.maxAttempts != null
-                    ? t("exam.start.ruleMulti", { max: String(startTarget.maxAttempts) })
-                    : t("exam.start.ruleMultiUnlimited")}
-              </li>
-              {startTarget.passingPercent != null && (
+        {/* ── Start confirmation ── */}
+        <Dialog open={startTarget != null} onOpenChange={(o) => !o && setStartTarget(null)}>
+          <DialogContent className="max-w-md">
+            <DialogHeader>
+              <DialogTitle>{startTarget ? t("exam.start.title", { title: startTarget.title }) : ""}</DialogTitle>
+              <DialogDescription>{t("exam.start.body")}</DialogDescription>
+            </DialogHeader>
+            {startTarget && (
+              <ul className="flex flex-col gap-2 rounded-lg bg-muted/40 p-3 text-sm">
                 <li className="flex items-center gap-2">
-                  <Trophy className="size-3.5 text-primary shrink-0" />
-                  {t("exam.start.rulePassMark", { mark: String(startTarget.passingPercent) })}
+                  <Info className="size-3.5 text-primary shrink-0" />
+                  {t("exam.start.ruleQuestions", { n: String(startTarget.questionCount) })}
                 </li>
-              )}
-              <li className="flex items-start gap-2 text-muted-foreground">
-                <Flag className="mt-0.5 size-3.5 shrink-0" />
-                {t("exam.start.rulesFinePrint")}
-              </li>
-            </ul>
-          )}
-          <DialogFooter>
-            <Button variant="outline" size="sm" onClick={() => setStartTarget(null)} disabled={busy}>
-              {t("common.cancel")}
-            </Button>
-            <Button size="sm" onClick={() => void confirmStart()} disabled={busy} className="gap-1.5">
-              <PlayCircle className="size-3.5" />
-              {t("exam.start.confirm")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </div>
-  );
+                <li className="flex items-center gap-2">
+                  <Hourglass className="size-3.5 text-primary shrink-0" />
+                  {t("exam.start.ruleDuration", { minutes: String(startTarget.durationMinutes) })}
+                </li>
+                <li className="flex items-center gap-2">
+                  <Users className="size-3.5 text-primary shrink-0" />
+                  {startTarget.attemptsPolicy === "single"
+                    ? t("exam.start.ruleSingle")
+                    : startTarget.maxAttempts != null
+                      ? t("exam.start.ruleMulti", { max: String(startTarget.maxAttempts) })
+                      : t("exam.start.ruleMultiUnlimited")}
+                </li>
+                {startTarget.passingPercent != null && (
+                  <li className="flex items-center gap-2">
+                    <Trophy className="size-3.5 text-primary shrink-0" />
+                    {t("exam.start.rulePassMark", { mark: String(startTarget.passingPercent) })}
+                  </li>
+                )}
+                <li className="flex items-start gap-2 text-muted-foreground">
+                  <Flag className="mt-0.5 size-3.5 shrink-0" />
+                  {t("exam.start.rulesFinePrint")}
+                </li>
+              </ul>
+            )}
+            <DialogFooter>
+              <Button variant="outline" size="sm" onClick={() => setStartTarget(null)} disabled={busy}>
+                {t("common.cancel")}
+              </Button>
+              <Button size="sm" onClick={() => void confirmStart()} disabled={busy} className="gap-1.5">
+                <PlayCircle className="size-3.5" />
+                {t("exam.start.confirm")}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      </>
+    );
+  }
+
+  return null;
 }
 
 /* ── One row in every list section (exam or released result) ───────────── */
@@ -741,7 +772,7 @@ function ExamFolderCard({
         </div>
       </div>
       <div className="flex min-h-7 items-center justify-between gap-3">
-        <span className="text-xs text-muted-foreground/50">{t("exam.hub.start")}</span>
+        <span className="text-xs text-muted-foreground/50">{t("exam.hub.folders.browse")}</span>
         <ChevronRight className={cn("size-4 shrink-0 text-muted-foreground/40 transition-colors group-hover:text-primary", rtl && "rtl-flip-x")} />
       </div>
     </button>
