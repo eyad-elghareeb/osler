@@ -7,19 +7,31 @@ import { loadCategoryTree, getCachedCategoryTree, loadContentByUid, flattenTree,
 import { type PoolQuestion, type OnlyMode } from "@/lib/osler/qbank-pool";
 import type { AnyContent, EngineType, ContentTreeNode } from "@/lib/osler/types";
 import { storage, sessions, type SavedSession, type WrittenDraft } from "@/lib/osler/storage";
+import nextDynamic from "next/dynamic";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useHideOnScroll } from "@/hooks/use-hide-on-scroll";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useToast } from "@/hooks/use-toast";
-import { PageHeader, ContentUnavailableState } from "@/components/osler/ui-primitives";
+import { PageHeader, ContentUnavailableState, HubSkeleton } from "@/components/osler/ui-primitives";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/walkthrough";
 import { TestMode, HomeTab, PackEntry } from "./shared";
 import { ContentTab } from "./content-tab";
 import { CreateTestTab } from "./create-test-tab";
 import { TrackerTab } from "./tracker-tab";
-import { ExamsView } from "@/components/osler/exams/exams-view";
+import { withChunkBoundary } from "@/components/osler/lazy-tools";
+import { resilientImport } from "@/lib/osler/dynamic-import";
+
+/** Exams engine loads on tab entry (matching the Videos hub lazy-load
+ *  convention): plugin-off instances never fetch its chunk at all. */
+const ExamsView = withChunkBoundary(nextDynamic(
+  () => resilientImport(() => import("@/components/osler/exams/exams-view").then((m) => ({ default: m.ExamsView }))),
+  // The pane host is `flex-1 min-h-0 flex flex-col` (WEBKIT-FLEX-HEIGHT
+  // contract in app-shell.tsx) — the fallback must own the same shape or
+  // the chunk load reads as a blank page on older WebKit.
+  { ssr: false, loading: () => <HubSkeleton statCount={0} cardCount={6} className="flex flex-col flex-1 min-h-0" /> }
+));
 import { isEngineEnabled } from "@/lib/osler/config";
 import type { ActiveExamState } from "@/lib/osler/exams";
 import { PackExportDialog } from "./pack-export-dialog";
