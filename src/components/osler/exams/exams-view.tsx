@@ -259,7 +259,9 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
   if (!cloudOn && mode === "list") {
     return (
       <div>
-        <PageHeader inline inlineIcon={FileBadge} title={t("exam.hub.title")} />
+        <div className="mx-auto w-full max-w-6xl px-4 pt-6 md:px-6 md:pt-8 lg:px-8">
+          <PageHeader inline inlineIcon={FileBadge} title={t("exam.hub.title")} />
+        </div>
         <div className="mt-8 flex justify-center">
           <EmptyState
             icon={LogIn}
@@ -542,7 +544,7 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
 
   return (
     <div dir={rtl ? "rtl" : "ltr"} className="flex min-h-0 flex-1 flex-col pb-2">
-      <div className="mx-auto w-full max-w-6xl px-4 pt-2 md:px-6 lg:px-8">
+      <div className="mx-auto w-full max-w-6xl px-4 pt-6 md:px-6 md:pt-8 lg:px-8">
         <PageHeader
           inline
           inlineIcon={FileBadge}
