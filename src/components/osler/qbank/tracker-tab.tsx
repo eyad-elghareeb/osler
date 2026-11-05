@@ -893,7 +893,7 @@ export function TrackerTab({
             In-Progress and Recent-sessions sections). Clicking opens the
             full exams hub. */}
         {hasExamTries && (
-          <div>
+          <div className="mt-10">
             <SectionHeading icon={FileBadge}>{t("engine.exam")}</SectionHeading>
             <SectionList className="grid grid-cols-2 lg:grid-cols-3 gap-4">
               <SectionItem>
