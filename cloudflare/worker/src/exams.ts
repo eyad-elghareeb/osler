@@ -1194,10 +1194,13 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
   }
   await ensureExamSchema(env);
 
-  /* GET /v1/exams — every exam visible to this student. */
+  /* GET /v1/exams — every exam visible to this student. Drafts are the
+   *  author's workspace (never student-visible) and converted exams have
+   *  rejoined the QBank as practice packs; both stay off the list. Closed
+   *  exams remain listed so released results stay reviewable. */
   if (request.method === "GET" && path === "/v1/exams") {
     const rows = await examDb(env).prepare(
-      "SELECT e.*, f.name AS folder_name FROM exams e LEFT JOIN exam_folders f ON f.id = e.folder_id ORDER BY e.created_at DESC LIMIT 200"
+      "SELECT e.*, f.name AS folder_name FROM exams e LEFT JOIN exam_folders f ON f.id = e.folder_id WHERE e.status IN ('active','closed') ORDER BY e.created_at DESC LIMIT 200"
     ).all<any>();
     const exams = rows.results ?? [];
     let mine: any[] = [];
@@ -1587,16 +1590,36 @@ function cronCtx(env: ExamEnv): ExamRouteCtx {
 
 /** Cron: flip every exam whose scheduled release instant passed. Manual
  *  release (admin button) and the immediate policy both win if they fired
- *  first — released_at IS NULL guards the double flip. */
+ *  first — released_at IS NULL guards the double flip. The same pass keeps
+ *  the window-derived status honest: a draft whose open instant arrived
+ *  goes live, and an active exam whose close instant passed stops showing
+ *  as open (its start gate already rejects late attempts — this only makes
+ *  the admin/student labels tell the truth). */
 async function sweepScheduledReleases(env: ExamEnv): Promise<void> {
   if (!env?.DB) return;
   try {
-    const rows = await examDb(env).prepare(
+    const t = Date.now();
+    const db = examDb(env);
+    // Open first, then close: until>from is validated at create/PATCH, so
+    // the two updates can never fight over the same row in one pass. A
+    // draft whose window is live (or still open) goes live; a draft whose
+    // whole window already passed stays draft — the sweep must never
+    // resurrect an exam the admin deliberately parked.
+    const opened = await db.prepare(
+      "UPDATE exams SET status = 'active', updated_at = ? WHERE status = 'draft' AND available_from IS NOT NULL AND available_from <= ? AND (available_until IS NULL OR available_until > ?)"
+    ).bind(t, t, t).run();
+    const closed = await db.prepare(
+      "UPDATE exams SET status = 'closed', updated_at = ? WHERE status = 'active' AND available_until IS NOT NULL AND available_until < ?"
+    ).bind(t, t).run();
+    if ((opened.meta.changes ?? 0) + (closed.meta.changes ?? 0) > 0) {
+      console.log(`exam window sweep: opened ${opened.meta.changes ?? 0}, closed ${closed.meta.changes ?? 0}`);
+    }
+    const rows = await db.prepare(
       `SELECT * FROM exams
        WHERE release_at IS NOT NULL AND release_at <= ? AND released_at IS NULL
          AND release_policy = 'manual' AND status != 'converted'
        LIMIT 20`
-    ).bind(Date.now()).all<any>();
+    ).bind(t).all<any>();
     for (const exam of rows.results ?? []) {
       try {
         await releaseExamInternal(cronCtx(env), exam);
