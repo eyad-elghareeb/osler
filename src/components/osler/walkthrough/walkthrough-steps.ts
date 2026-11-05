@@ -1,6 +1,7 @@
 import {
   GraduationCap,
   Clock,
+  FileBadge,
   FileText,
   CheckCircle2,
   BarChart2,
@@ -187,6 +188,23 @@ export const QBANK_HUB_STEPS: WalkthroughStep[] = [
     highlightPadding: 6,
     highlightRadius: 10,
     onEnterTab: "tracker",
+  },
+  {
+    // Exams step: only mounts when the exam plugin is enabled — otherwise the
+    // skipIfMissing beats auto-advance. No onEnterAction-guarded beats needed:
+    // the nav button exists whenever the plugin is on (it's outside the pane).
+    id: "qbank-hub-exams-tab",
+    targetSelector: "[data-walkthrough='qbank-exams-tab-btn']",
+    titleKey: "walkthrough.qbankHub.stepExams.title",
+    subtitleKey: "walkthrough.qbankHub.stepExams.subtitle",
+    descriptionKey: "walkthrough.qbankHub.stepExams.desc",
+    tipKey: "walkthrough.qbankHub.stepExams.tip",
+    mainIcon: FileBadge,
+    preferredPlacement: "bottom",
+    highlightPadding: 6,
+    highlightRadius: 10,
+    onEnterTab: "exams",
+    skipIfMissing: true,
   },
   {
     id: "qbank-hub-packs",
