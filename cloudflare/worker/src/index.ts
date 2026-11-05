@@ -1054,7 +1054,10 @@ function cors(origin: string): Record<string, string> {
     ...[...SYNC_KINDS, ...RETIRED_SYNC_KINDS].map((kind) => `x-sync-since-${kind}`),
   ].join(", ");
   return {
-    "access-control-allow-origin": origin,
+    // An empty allow-origin would be a *malformed* header — the browser
+    // treats it as absent (it is), but strict tooling flags it and the 403
+    // path below is precisely where origin is "". Omit instead of emitting.
+    ...(origin ? { "access-control-allow-origin": origin } : {}),
     "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
     "access-control-allow-headers": allowHeaders,
     "access-control-expose-headers": "x-request-id, content-encoding, content-type, etag, server-timing, x-osler-cache, retry-after",
