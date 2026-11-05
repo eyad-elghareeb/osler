@@ -304,12 +304,16 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
   // surface in "All exams" only — they belong to no folder.
   const scopedExams = folderId == null ? exams : examsInSubtree(exams, folders, folderId);
   const examById = new Map(exams.map((e) => [e.id, e]));
+  // My results = submitted/expired tries of released exams. In-progress
+  // rows ride the same feed (the tracker shares the cache) but surface in
+  // the exam cards' Resume affordance, never as results.
+  const scoredResults = results.filter((r) => r.status !== "in_progress" && r.examReleased !== false);
   const releasedResults =
     folderId == null
-      ? results
+      ? scoredResults
       : (() => {
           const ids = new Set(folderSubtreeIds(folders, folderId));
-          return results.filter((r) => {
+          return scoredResults.filter((r) => {
             const exam = examById.get(r.examId);
             return exam != null && exam.folderId != null && ids.has(exam.folderId);
           });

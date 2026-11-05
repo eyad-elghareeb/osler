@@ -1243,13 +1243,16 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
     return json({ exams: out, folders, serverTime: ctx.now() }, 200, origin, log);
   }
 
-  /* GET /v1/exams/results — every released result of mine (tracker panel). */
+  /* GET /v1/exams/results — every one of my past tries (tracker panel):
+   *  in-progress attempts (Continue), submitted/expired tries whose exam
+   *  has released (score rows), and tries still awaiting grading. Rows
+   *  carry status + the exam's release state so clients can split them. */
   if (request.method === "GET" && path === "/v1/exams/results") {
     const rows = await examDb(env).prepare(
       `SELECT a.*, e.title AS exam_title, e.passing_percent AS exam_passing, e.released_at AS exam_released, e.show_answers AS exam_show_answers
        FROM exam_attempts a JOIN exams e ON e.id = a.exam_id
-       WHERE a.user_id = ? AND e.released_at IS NOT NULL AND a.status IN ('submitted','expired')
-       ORDER BY a.submitted_at DESC LIMIT 200`
+       WHERE a.user_id = ? AND a.status != 'abandoned' AND e.status != 'draft' AND e.status != 'converted'
+       ORDER BY COALESCE(a.submitted_at, a.started_at) DESC LIMIT 200`
     ).bind(session.user.id).all<any>();
     const results = (rows.results ?? []).map((r) => ({
       attemptId: r.id,
@@ -1261,10 +1264,14 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
       passingPercent: r.exam_passing == null ? null : Number(r.exam_passing),
       showAnswers: r.exam_show_answers,
       submittedAt: r.submitted_at == null ? null : Number(r.submitted_at),
+      startedAt: r.started_at == null ? null : Number(r.started_at),
+      deadlineAt: r.deadline_at == null ? null : Number(r.deadline_at),
       timeSpentMs: r.time_spent_ms == null ? null : Number(r.time_spent_ms),
       autoSubmitted: !!Number(r.auto_submitted),
       attemptNumber: Number(r.attempt_number),
       gradingStatus: r.grading_status ?? "auto",
+      status: r.status as "in_progress" | "submitted" | "expired",
+      examReleased: !!Number(r.exam_released),
     }));
     return json({ results, serverTime: ctx.now() }, 200, origin, log);
   }

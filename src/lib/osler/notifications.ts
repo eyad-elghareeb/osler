@@ -684,6 +684,14 @@ async function runRefreshNotifications(): Promise<OslerNotification[]> {
       const isFirstExamRun = meta.seenExamResults.length === 0;
       let examChanged = false;
       for (const r of fresh.results) {
+        // In-progress tries are not results: starting an attempt must not
+        // alert. Alert only result-ready rows (submitted/expired AND the
+        // owning exam has released). Rows from older feeds carry no status
+        // field — they were released-only by construction.
+        const isResult = r.status == null
+          ? r.examReleased !== false
+          : r.status !== "in_progress" && r.examReleased !== false;
+        if (!isResult) continue;
         const notifId = `examres-${r.attemptId}`;
         if (seen.has(r.attemptId) || seen.has(notifId) || meta.dismissedIds.includes(notifId)) continue;
         seen.add(r.attemptId);

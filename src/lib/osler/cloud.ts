@@ -1082,6 +1082,13 @@ export interface ExamResultSummary {
   autoSubmitted: boolean;
   attemptNumber: number;
   gradingStatus?: ExamGradingStatus;
+  /** Attempt state — absent on pre-tries feeds (older cached bundles):
+   *  in_progress rows are live tries (resume), not results. */
+  status?: "in_progress" | "submitted" | "expired";
+  /** Whether the OWNING exam has released results. */
+  examReleased?: boolean;
+  startedAt?: number | null;
+  deadlineAt?: number | null;
 }
 
 /** Per-item review, only when the exam releases full answers. Written items

@@ -1,16 +1,18 @@
 "use client";
 
 /**
- * TrackerExamResults — the "my exam results" section of the QBank tracker.
+ * TrackerExamResults — the "my exam tries" section of the QBank tracker.
  *
  * Reads the shared exam cache (lib/osler/exams) — the same store the exams
  * hub and notification diff use — so all three surfaces agree without extra
- * requests. Rows deep-link into the released attempt's review (QBank Exams
- * tab).
+ * requests. In-progress tries offer a one-tap Continue (they resume through
+ * the exams hub); submitted/expired tries are score rows, deep-linked into
+ * the released attempt's review (QBank Exams tab). Hidden when there are
+ * no tries at all.
  */
 
 import * as React from "react";
-import { CheckCircle2, ChevronRight, FileBadge, Hourglass, Trophy, XCircle } from "lucide-react";
+import { CheckCircle2, ChevronRight, Clock, FileBadge, Hourglass, Trophy, XCircle, CircleDot } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -41,12 +43,23 @@ export function TrackerExamResults({ limit = 4 }: { limit?: number }) {
     };
   }, []);
 
-  const results = (cache?.results ?? []).slice(0, limit);
-  if (results.length === 0) return null;
+  const tries = cache?.results ?? [];
+  // In-progress first (they're time-sensitive), then scored tries by recency.
+  const actives = tries.filter((r) => r.status === "in_progress");
+  const results = tries.filter((r) => r.status !== "in_progress").slice(0, limit);
+  const shownActives = actives.slice(0, limit);
+  if (tries.length === 0) return null;
 
   const open = (r: ExamResultSummary) => {
     haptic("light");
     router.push(`/qbank/?tab=exams&exam=${encodeURIComponent(r.examId)}&attempt=${encodeURIComponent(r.attemptId)}`);
+  };
+
+  // Resume lands on the exams hub scoped to the exam: its card shows the
+  // existing Resume affordance (state rebuilt from the server when needed).
+  const resume = (r: ExamResultSummary) => {
+    haptic("light");
+    router.push(`/qbank/?tab=exams&exam=${encodeURIComponent(r.examId)}`);
   };
 
   return (
@@ -71,6 +84,35 @@ export function TrackerExamResults({ limit = 4 }: { limit?: number }) {
         {t("exam.tracker.title")}
       </SectionHeading>
       <div className="flex flex-col gap-2">
+        {shownActives.map((r) => {
+          // deadlineAt is an absolute epoch, so a local toLocaleTimeString is
+          // correct. A deadline the sweep hasn't processed yet still says
+          // nothing new — hide the past time instead of showing it as future.
+          const overdue = r.deadlineAt != null && r.deadlineAt + 120_000 < Date.now();
+          const time = r.deadlineAt != null && !overdue
+            ? new Date(r.deadlineAt).toLocaleTimeString(lang === "ar" ? "ar" : "en", { hour: "2-digit", minute: "2-digit" })
+            : null;
+          return (
+            <div key={r.attemptId} dir={rtl ? "rtl" : "ltr"} className="osler-card--default flex items-center gap-3">
+              <div className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-warning/10 text-warning">
+                <Clock className="size-5" />
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm font-semibold">{r.title}</div>
+                <div className="flex flex-wrap items-center gap-2 text-[11px] text-muted-foreground">
+                  <Badge variant="outline" className="text-[11px] text-warning">
+                    <CircleDot className="me-1 size-3" /> {t("exam.tracker.inProgress")}
+                  </Badge>
+                  {time != null && <span>{t("exam.tracker.endsAt", { time })}</span>}
+                </div>
+              </div>
+              <Button variant="outline" size="sm" className="shrink-0 gap-1" onClick={() => resume(r)}>
+                {t("exam.tracker.continueExam")}
+                <ChevronRight className={cn("size-3.5 opacity-60", rtl && "rotate-180")} />
+              </Button>
+            </div>
+          );
+        })}
         {results.map((r) => {
           const passed = r.passingPercent == null ? null : (r.scorePercent ?? 0) >= r.passingPercent;
           const provisional = r.gradingStatus === "pending";
