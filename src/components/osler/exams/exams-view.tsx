@@ -174,12 +174,14 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
   }, []);
 
   /* ── A folder deleted on the server must not strand a stale selection:
-   *  keep the deepest prefix that still resolves, else fall back to root. ── */
+   *  keep the deepest prefix that still resolves, else fall back to root —
+   *  and refresh the entries' names so a rename reaches an open page. ── */
   React.useEffect(() => {
     if (selFolders.length === 0 || folders.length === 0) return;
     const expected = folderPath(folders, selFolders[selFolders.length - 1].id);
     const same =
-      expected.length === selFolders.length && expected.every((f, i) => f.id === selFolders[i].id);
+      expected.length === selFolders.length &&
+      expected.every((f, i) => f.id === selFolders[i].id && f.name === selFolders[i].name);
     if (expected.length === 0 || !same) setSelFolders(expected);
   }, [folders, selFolders]);
 
