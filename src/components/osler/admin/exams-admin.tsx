@@ -367,7 +367,9 @@ export function ExamsAdmin() {
     >
       <div className="p-4 lg:p-6">
         {!loading && scopedExams.length > 0 && (
-          <div className="mb-6 grid grid-cols-2 gap-3 md:flex">
+          // Even grid at every width — md:flex shrink-wrapped each tile to its
+          // content, jamming the label against the icon on short labels.
+          <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
             <StatTile compact label={t("admin.exams.statScheduled")} value={scopedExams.length} icon={FileBadge} />
             <StatTile compact label={t("admin.exams.statActive")} value={scopedActiveCount} icon={PlayCircle} />
             <StatTile compact label={t("admin.exams.statAttemptedUsers")} value={scopedStudentTotal} icon={Users} />
