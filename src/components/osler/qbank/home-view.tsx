@@ -3,7 +3,7 @@
 import * as React from "react";
 import { motion, animate } from "framer-motion";
 import { ClipboardCheck, Plus, Activity, Grid3x3, FileBadge } from "lucide-react";
-import { loadCategoryTree, getCachedCategoryTree, loadContentByUid, flattenTree } from "@/lib/osler/content";
+import { loadCategoryTree, getCachedCategoryTree, loadContentByUid, flattenTree, ENGINE_META } from "@/lib/osler/content";
 import { type PoolQuestion, type OnlyMode } from "@/lib/osler/qbank-pool";
 import type { AnyContent, EngineType, ContentTreeNode } from "@/lib/osler/types";
 import { storage, sessions, type SavedSession, type WrittenDraft } from "@/lib/osler/storage";
@@ -269,9 +269,10 @@ export function HomeView({
           <div className="px-4 md:px-6 lg:px-8 w-full max-w-7xl mx-auto pt-3 md:pt-4 pb-2">
             <PageHeader
               inline
-              inlineIcon={ClipboardCheck}
-              title={t("qbank.home.title")}
-              subtitle={t("qbank.home.subtitle")}
+              inlineIcon={activeTab === "exams" ? FileBadge : ClipboardCheck}
+              inlineIconColor={activeTab === "exams" ? ENGINE_META.exam.color : undefined}
+              title={activeTab === "exams" ? t("exam.hub.title") : t("qbank.home.title")}
+              subtitle={activeTab === "exams" ? t("exam.hub.subtitle") : t("qbank.home.subtitle")}
             />
           </div>
         </motion.div>
@@ -281,13 +282,19 @@ export function HomeView({
             transitioning — an animating box-shadow repaints the full-width
             strip every frame and competes with the height tween. */}
         <div className={cn(
-          "shrink-0 border-b border-border w-full max-w-7xl mx-auto px-4 md:px-6 lg:px-8 bg-background z-20",
+          "[container-type:inline-size] shrink-0 border-b border-border w-full max-w-7xl mx-auto px-4 md:px-6 lg:px-8 bg-background z-20",
           headerCollapsed ? "shadow-e1" : "shadow-xs"
         )}>
           {/* 3-col grid: [spacer | centered tabs | filter]
               The 1fr cols balance each other so the auto center is always
               geometrically centred. items-end aligns the border-b-2 underline
-              of active tabs flush with the container's border-b. */}
+              of active tabs flush with the container's border-b.
+              NARROW-WIDTH COLLAPSE: the strip is a CSS container and inactive
+              tabs shed their labels below @36rem (four icon+label tabs stop
+              fitting at ~576px) — the nav never scrolls or clips; icons keep
+              every tab reachable, `title` keeps them named. The @min- form is
+              the docs-canonical arbitrary container query — the bare @[36rem]
+              shape parses but Tailwind's source extractor skips it. */}
           <div className="-mb-px grid grid-cols-[1fr_auto_1fr]">
             <div />
             <nav className="flex" data-walkthrough="qbank-tabs">
@@ -304,15 +311,16 @@ export function HomeView({
                     key={tab.id}
                     data-walkthrough={`qbank-${tab.id}-tab-btn`}
                     onClick={() => onHomeTabChange(tab.id)}
+                    title={tab.label}
                     className={cn(
-                      "flex items-center gap-2 px-5 py-3 text-sm font-medium transition-colors",
+                      "flex items-center gap-2 px-4 py-3 text-sm font-medium transition-colors",
                       active
                         ? "border-b-2 border-primary text-primary"
                         : "border-b-2 border-transparent text-muted-foreground hover:text-foreground"
                     )}
                   >
                     <Icon className="size-4" />
-                    {tab.label}
+                    <span className={cn(!active && "hidden @min-[36rem]:inline")}>{tab.label}</span>
                   </button>
                 );
               })}
