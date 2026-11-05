@@ -2811,12 +2811,10 @@ export const ar = {
     "exam.errors.inProgressBody": "تابعها من قسم «قيد التنفيذ».",
     "exam.errors.startFailedTitle": "تعذّر بدء الاختبار",
 
-    "exam.tracker.title": "الاختبارات",
-    "exam.tracker.viewAll": "عرض الكل",
-    "exam.tracker.review": "مراجعة",
+    "exam.tracker.tries": "محاولات الاختبار",
+    "exam.tracker.average": "متوسط الدرجات",
     "exam.tracker.passMark": "النجاح {mark}%",
     "exam.tracker.gradingPending": "قيد التصحيح",
-    "exam.tracker.inProgress": "قيد التقدم",
     "exam.tracker.endsAt": "ينتهي {time}",
     "exam.tracker.continueExam": "متابعة",
 

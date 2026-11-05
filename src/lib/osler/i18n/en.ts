@@ -2818,12 +2818,10 @@ export const en = {
     "exam.errors.inProgressBody": "Resume it from the In-progress section.",
     "exam.errors.startFailedTitle": "Could not start the exam",
 
-    "exam.tracker.title": "Exams",
-    "exam.tracker.viewAll": "View all",
-    "exam.tracker.review": "Review",
+    "exam.tracker.tries": "Exam tries",
+    "exam.tracker.average": "Average score",
     "exam.tracker.passMark": "Pass {mark}%",
     "exam.tracker.gradingPending": "Being graded",
-    "exam.tracker.inProgress": "In progress",
     "exam.tracker.endsAt": "Ends {time}",
     "exam.tracker.continueExam": "Continue",
 

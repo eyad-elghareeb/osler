@@ -3,7 +3,7 @@
 import * as React from "react";
 import { animate } from "framer-motion";
 import { useRouter } from "next/navigation";
-import { Flag, X, Clock, Play, RotateCcw, ListChecks, Loader2, Timer, FileText, Trash2, Eye, CheckCircle2, Activity, History, ArrowRight, BarChart3, Target, PlayCircle } from "lucide-react";
+import { Flag, X, Clock, Play, RotateCcw, ListChecks, Loader2, Timer, FileText, Trash2, Eye, CheckCircle2, Activity, History, ArrowRight, BarChart3, Target, PlayCircle, FileBadge, Hourglass } from "lucide-react";
 import { loadContentByUid, loadNodeByUid, ENGINE_META } from "@/lib/osler/content";
 import { toast } from "@/hooks/use-toast";
 import { contentToQuestions as poolContentToQuestions, filterPoolByProgress, type PoolQuestion, type OnlyMode } from "@/lib/osler/qbank-pool";
@@ -22,7 +22,8 @@ import { generateResultsPdf, generateDashboardPdf, downloadPdf, type FullQuestio
 import { type PdfExportOptions } from "@/components/osler/pdf-export-dialog";
 import { PdfExportDialog } from "@/components/osler/lazy-tools";
 import { Checkbox } from "@/components/ui/checkbox";
-import { TrackerExamResults } from "@/components/osler/exams/tracker-exam-results";
+import { useExamTries } from "@/components/osler/exams/tracker-exam-results";
+import type { ExamResultSummary } from "@/lib/osler/cloud";
 import { useOslerSession } from "@/lib/osler/session-context";
 import { RECENT_SESSION_PREVIEW_COUNT, TestMode, SessionData, PackEntry, formatTime, formatMs, sessionDurationSec, remapSessionIndexMaps } from "./shared";
 
@@ -146,7 +147,7 @@ export function TrackerTab({
    *  hasn't already opened in the Content tab. */
   onLoadPack?: (node: ContentTreeNode) => Promise<AnyContent | null>;
 }) {
-  const { t } = useI18n();
+  const { t, rtl, lang } = useI18n();
   const router = useRouter();
   const { username } = useOslerSession();
   const [, force] = React.useReducer((x) => x + 1, 0);
@@ -298,13 +299,36 @@ export function TrackerTab({
   // not require touching the accuracy tile's data.
   const firstTryTrend = accuracyTrend;
 
-  // Recent sessions preview — `sessions.list()` is already sorted newest-first,
-  // so a simple slice gives us the last N. The full list lives on the
-  // dedicated /qbank/history page so the tracker tab stays scannable.
-  const recentSessions = React.useMemo(
-    () => sessionList.slice(0, RECENT_SESSION_PREVIEW_COUNT),
-    [sessionList],
-  );
+  // Recent sessions preview — see recentMerged below: the preview budget is
+  // now shared between practice sessions and released exam scores. The full
+  // practice list lives on the dedicated /qbank/history page so the tracker
+  // tab stays scannable.
+
+  // ── Exam tries (proctored attempts from the cloud) fold into the tracker's
+  //  native anatomy — never a mirrored list: actives join In-Progress, released
+  //  scores join Recent sessions, and the Overview gains summary tiles. The
+  //  full archive stays in the QBank Exams tab. ──
+  const examTries = useExamTries();
+  const hasExamTries = examTries.actives.length > 0 || examTries.results.length > 0;
+  const examAvg = React.useMemo(() => {
+    const scored = examTries.results.filter((r) => r.scorePercent != null);
+    if (scored.length === 0) return null;
+    return Math.round((scored.reduce((sum, r) => sum + (r.scorePercent ?? 0), 0) / scored.length) * 10) / 10;
+  }, [examTries.results]);
+
+  type RecentRow =
+    | { kind: "session"; time: number; session: SavedSession }
+    | { kind: "exam"; time: number; result: ExamResultSummary };
+  // Unified recent activity: practice sessions and released exam scores,
+  // newest first, sharing the same preview budget. Older exam results and
+  // the full exam history live on the Exams tab.
+  const recentMerged = React.useMemo<RecentRow[]>(() => {
+    const rows: RecentRow[] = [
+      ...sessionList.map((s) => ({ kind: "session" as const, time: s.completedAt ?? s.startedAt, session: s })),
+      ...examTries.results.map((r) => ({ kind: "exam" as const, time: r.submittedAt ?? 0, result: r })),
+    ];
+    return rows.sort((a, b) => b.time - a.time).slice(0, RECENT_SESSION_PREVIEW_COUNT);
+  }, [sessionList, examTries.results]);
 
   // P5-4: wrong & flagged question records. We compute across ALL QBank-owned
   // pack uids (not just selected ones). Dismissed records are filtered by
@@ -864,12 +888,62 @@ export function TrackerTab({
             </SectionItem>
           </SectionList>
         )}
+
+        {/* Exam tries — summary tiles only (the rows live natively in the
+            In-Progress and Recent-sessions sections). Clicking opens the
+            full exams hub. */}
+        {hasExamTries && (
+          <div>
+            <SectionHeading icon={FileBadge}>{t("engine.exam")}</SectionHeading>
+            <SectionList className="grid grid-cols-2 lg:grid-cols-3 gap-4">
+              <SectionItem>
+                <StatTile
+                  label={t("exam.tracker.tries")}
+                  value={examTries.actives.length + examTries.results.length}
+                  icon={FileBadge}
+                  color="primary"
+                  onClick={() => {
+                    haptic("selection");
+                    router.push("/qbank/?tab=exams");
+                  }}
+                />
+              </SectionItem>
+              <SectionItem>
+                <StatTile
+                  label={t("qbank.tracker.inProgress")}
+                  value={examTries.actives.length}
+                  icon={Clock}
+                  color="warning"
+                  onClick={() => {
+                    haptic("selection");
+                    router.push("/qbank/?tab=exams");
+                  }}
+                />
+              </SectionItem>
+              <SectionItem>
+                <StatTile
+                  label={t("exam.tracker.average")}
+                  value={examAvg != null ? `${examAvg}%` : "—"}
+                  icon={Target}
+                  color="success"
+                  onClick={() => {
+                    haptic("selection");
+                    router.push("/qbank/?tab=exams");
+                  }}
+                />
+              </SectionItem>
+            </SectionList>
+          </div>
+        )}
       </div>
 
-      {/* In-progress session — resumed here, no need to hunt through packs */}
-      {activeSession && (
+      {/* In-progress — practice session + exam tries resume here, no need to
+          hunt through packs */}
+      {(activeSession || examTries.actives.length > 0) && (
         <div>
           <SectionHeading icon={PlayCircle}>{t("qbank.tracker.inProgress")}</SectionHeading>
+          <div className="space-y-3">
+          {activeSession && (
           <div className="osler-card--default">
             <div className="flex items-center gap-3">
               <div className="size-11 rounded-xl bg-warning/15 text-warning flex items-center justify-center shrink-0">
@@ -932,17 +1006,53 @@ export function TrackerTab({
               </span>
             </div>
           </div>
+          )}
+          {examTries.actives.map((r) => {
+            // deadlineAt is an absolute epoch, so a local toLocaleTimeString
+            // is correct; hide a time the sweep hasn't processed yet.
+            const overdue = r.deadlineAt != null && r.deadlineAt + 120_000 < Date.now();
+            const time = r.deadlineAt != null && !overdue
+              ? new Date(r.deadlineAt).toLocaleTimeString(lang === "ar" ? "ar" : "en", { hour: "2-digit", minute: "2-digit" })
+              : null;
+            return (
+              <div key={r.attemptId} dir={rtl ? "rtl" : "ltr"} className="osler-card--default">
+                <div className="flex items-center gap-3">
+                  <div className="size-11 rounded-xl bg-warning/15 text-warning flex items-center justify-center shrink-0">
+                    <Clock className="size-5" />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="text-sm font-semibold truncate">{r.title}</div>
+                    <div className="flex items-center gap-2 text-[11px] text-muted-foreground flex-wrap">
+                      <Badge variant="secondary" className="text-[11px]">
+                        {t("engine.exam")}
+                      </Badge>
+                      {time != null && <span className="tabular-nums">{t("exam.tracker.endsAt", { time })}</span>}
+                    </div>
+                  </div>
+                  <Button
+                    variant="default"
+                    size="sm"
+                    className="rounded-xl shrink-0"
+                    onClick={() => {
+                      haptic("selection");
+                      router.push(`/qbank/?tab=exams&exam=${encodeURIComponent(r.examId)}`);
+                    }}
+                  >
+                    <Play className="size-4 me-1.5" /> {t("exam.tracker.continueExam")}
+                  </Button>
+                </div>
+              </div>
+            );
+          })}
+          </div>
         </div>
       )}
 
-      {/* Exam results — released grades from the proctored exams hub.
-          Server-authoritative (not a SavedSession); deep-links into the
-          attempt review on /exams. Hidden entirely when there are none. */}
-      <TrackerExamResults />
-
-      {/* Recent sessions — merged from the old Previous Tests tab.
-          Only the last 5 are shown here; the full history lives on the
-          dedicated /qbank/history page (tree-grouped by source file). */}
+      {/* Recent sessions — merged from the old Previous Tests tab and now
+          interleaved with released exam scores (newest first, shared preview
+          budget). The full history lives on /qbank/history (practice) and
+          the Exams tab (older exam tries). */}
+      {(sessionList.length > 0 || hasExamTries) && (
       <div>
         <SectionHeading
           icon={History}
@@ -972,7 +1082,7 @@ export function TrackerTab({
         >
           {t("qbank.tracker.sessions")}
         </SectionHeading>
-        {sessionList.length === 0 ? (
+        {recentMerged.length === 0 ? (
           <EmptyState
             icon={History}
             title={t("qbank.tracker.noSessions")}
@@ -987,7 +1097,74 @@ export function TrackerTab({
                 </div>
               </SectionItem>
             )}
-            {recentSessions.map((s) => {
+            {recentMerged.map((row) => {
+              if (row.kind === "exam") {
+                const r = row.result;
+                const passed = r.passingPercent == null ? null : (r.scorePercent ?? 0) >= r.passingPercent;
+                const pending = r.gradingStatus === "pending";
+                const pct = r.scorePercent != null ? Math.round(r.scorePercent * 10) / 10 : null;
+                return (
+                  <div key={r.attemptId} dir={rtl ? "rtl" : "ltr"} className="osler-card--default flex items-center gap-4">
+                    <div
+                      className={cn(
+                        "size-12 rounded-xl flex items-center justify-center shrink-0 text-sm font-bold tabular-nums",
+                        pending || passed === null
+                          ? "bg-primary/10 text-primary"
+                          : passed
+                            ? "bg-success/15 text-success"
+                            : "bg-destructive/15 text-destructive",
+                      )}
+                    >
+                      {pct != null ? `${pct}%` : <FileBadge className="size-5" />}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2 mb-1 flex-wrap">
+                        <span className="text-sm font-semibold truncate">{r.title}</span>
+                        <Badge variant="secondary" className="text-[11px]">
+                          {t("engine.exam")}
+                        </Badge>
+                        {pending && (
+                          <Badge variant="outline" className="gap-1 text-[11px] text-warning">
+                            <Hourglass className="size-3" />
+                            {t("exam.tracker.gradingPending")}
+                          </Badge>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground flex-wrap">
+                        {r.correctCount != null && r.totalQuestions != null && (
+                          <>
+                            <span className="tabular-nums">
+                              {r.correctCount}/{r.totalQuestions} {t("qbank.tracker.correctLabel").toLowerCase()}
+                            </span>
+                            <span aria-hidden>·</span>
+                          </>
+                        )}
+                        {r.autoSubmitted && (
+                          <>
+                            <span>{t("exam.hub.autoSubmitted")}</span>
+                            <span aria-hidden>·</span>
+                          </>
+                        )}
+                        <span>{new Date(row.time).toLocaleDateString(lang === "ar" ? "ar" : "en")}</span>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <Button
+                        variant="ghost"
+                        size="iconSm"
+                        onClick={() => {
+                          haptic("selection");
+                          router.push(`/qbank/?tab=exams&exam=${encodeURIComponent(r.examId)}&attempt=${encodeURIComponent(r.attemptId)}`);
+                        }}
+                        title={t("qbank.review.openReview")}
+                      >
+                        <Eye className="size-4" />
+                      </Button>
+                    </div>
+                  </div>
+                );
+              }
+              const s = row.session;
               const total = s.totalQuestions;
               const pct = total ? Math.round((s.correctCount / total) * 100) : 0;
               const durationSec = sessionDurationSec(s);
@@ -1082,6 +1259,7 @@ export function TrackerTab({
           </SectionList>
         )}
       </div>
+      )}
 
       {/* Wrong & Flagged browser + Start review */}
       <div>
