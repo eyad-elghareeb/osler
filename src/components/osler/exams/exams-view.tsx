@@ -1,28 +1,34 @@
 "use client";
 
 /**
- * ExamsView — the student exams hub (/exams and the QBank hub's Exams tab).
+ * ExamsView — the student exams surface, rendered as the QBank hub's Exams
+ * tab (exams have no standalone route; deep links land on
+ * /qbank/?tab=exams&exam=<id>&attempt=<id>).
  *
- * Two render modes driven by local state + URL params (?exam=&attempt=):
- *   list   → every exam visible to me, grouped: in-progress / available /
+ * Two render modes driven by local state + the hub's URL params:
+ *   list   → every exam visible to me, grouped by folder (Content-tab style
+ *            NavigationStack layering) and state: in-progress / available /
  *            awaiting-results / released results
- *   result → ExamResultView for a released attempt (deep-linkable from the
- *            notification center and the QBank tracker)
+ *   result → ExamResultView for a released attempt (deep-linked from the
+ *            notification center, the tracker and the post-submit handoff)
  *
  * Starting or resuming an attempt hands the ActiveExamState to the standard
- * QBank quiz engine: embedded (QBank tab) via the onStartExam prop, standalone
- * (/exams) via a /qbank?examLaunch=1 navigation. The attempt itself is
+ * QBank quiz engine through the onStartExam callback. The attempt itself is
  * persisted in ActiveExamState either way.
  */
 
 import * as React from "react";
+import { useRouter } from "next/navigation";
 import { motion, AnimatePresence } from "framer-motion";
 import {
+  ArrowLeft,
   CalendarClock,
   CheckCircle2,
   ChevronRight,
   FileBadge,
   Flag,
+  Folder,
+  Home,
   Hourglass,
   Info,
   Lock,
@@ -47,7 +53,7 @@ import { cn } from "@/lib/utils";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { toast } from "@/hooks/use-toast";
-import { readCloudSession, cloudEnabled, startExamAttempt, fetchExamAttempt, type ExamSummary, type ExamResultSummary, CloudApiError } from "@/lib/osler/cloud";
+import { readCloudSession, cloudEnabled, startExamAttempt, fetchExamAttempt, type ExamSummary, type ExamResultSummary, type ExamFolderInfo, CloudApiError } from "@/lib/osler/cloud";
 import {
   activeExamFromPayload,
   clearActiveExam,
@@ -59,23 +65,21 @@ import {
   EXAMS_EVENT,
   type ActiveExamState,
 } from "@/lib/osler/exams";
+import { examsInSubtree, folderChildren, folderExamCounts, folderPath, folderSubtreeIds } from "@/lib/osler/exam-folders";
 import { EmptyState, PageHeader, SectionHeading, LoadingState } from "@/components/osler/ui-primitives";
 import { ExamResultView } from "@/components/osler/exams/exam-result-view";
+import { NavigationStack } from "@/components/osler/navigation-stack";
+import { ENGINE_META } from "@/lib/osler/content";
 import { useOslerRouter } from "@/lib/osler/navigation";
 
 type ViewMode = "list" | "result";
 
 export interface ExamsViewProps {
-  /** Deep-link params: ?exam=<examId>&attempt=<attemptId> → result mode. */
-  focusExamId?: string | null;
-  focusAttemptId?: string | null;
-  /** Rendered inside the QBank hub's Exams tab: skip page-level padding and
-   *  the full PageHeader subtitle (the hub header already labels the page). */
-  embedded?: boolean;
-  /** Hand a started/resumed attempt to the host studio's quiz engine (the
-   *  QBank hub embed). When absent, the standalone page routes to
-   *  /qbank?examLaunch=1 instead. */
+  /** Hand a started/resumed attempt to the host studio's quiz engine. */
   onStartExam?: (state: ActiveExamState) => void;
+  /** ?exam=&attempt=&tab=exams deep link (notifications, tracker, the
+   *  post-submit handoff) — the released attempt opens in result view. */
+  examFocus?: { examId: string | null; attemptId: string | null } | null;
 }
 
 function formatWindow(from: number | null, until: number | null, locale: string, alwaysLabel: string): string {
@@ -86,21 +90,35 @@ function formatWindow(from: number | null, until: number | null, locale: string,
   return `${fmt(from)} → ${fmt(until)}`;
 }
 
-export function ExamsView({ focusExamId, focusAttemptId, embedded, onStartExam }: ExamsViewProps) {
+export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
   const { t, lang, rtl } = useI18n();
   const { navigate } = useOslerRouter();
+  const router = useRouter();
   const session = readCloudSession();
-  const [mode, setMode] = React.useState<ViewMode>(focusExamId && focusAttemptId ? "result" : "list");
+  const [mode, setMode] = React.useState<ViewMode>(examFocus?.examId && examFocus?.attemptId ? "result" : "list");
   const [loading, setLoading] = React.useState(true);
   const [exams, setExams] = React.useState<ExamSummary[]>([]);
   const [results, setResults] = React.useState<ExamResultSummary[]>([]);
+  const [folders, setFolders] = React.useState<ExamFolderInfo[]>([]);
+  /** Breadcrumb path of exam folders, Content-tab style: the home layer is
+   *  the root level and each entry pushes one slide-in subpage. */
+  const [selFolders, setSelFolders] = React.useState<ExamFolderInfo[]>([]);
   const [notConfigured, setNotConfigured] = React.useState(false);
   const [active, setActive] = React.useState<ActiveExamState | null>(null);
   const [busy, setBusy] = React.useState(false);
   const [startTarget, setStartTarget] = React.useState<ExamSummary | null>(null);
   const [resultTarget, setResultTarget] = React.useState<{ examId: string; attemptId: string } | null>(
-    focusExamId && focusAttemptId ? { examId: focusExamId, attemptId: focusAttemptId } : null,
+    examFocus?.examId && examFocus?.attemptId ? { examId: examFocus.examId, attemptId: examFocus.attemptId } : null,
   );
+
+  /* ── A focus arriving on a mounted view (post-submit handoff) opens the
+   *  result; the mount-time focus was already folded into the initial state. ── */
+  React.useEffect(() => {
+    if (examFocus?.examId && examFocus?.attemptId) {
+      setResultTarget({ examId: examFocus.examId, attemptId: examFocus.attemptId });
+      setMode("result");
+    }
+  }, [examFocus?.examId, examFocus?.attemptId]);
 
   const cloudOn = session != null;
 
@@ -115,6 +133,7 @@ export function ExamsView({ focusExamId, focusAttemptId, embedded, onStartExam }
     if (cache) {
       setExams(cache.exams);
       setResults(cache.results);
+      setFolders(cache.folders ?? []);
       setNotConfigured(!!cache.notConfigured);
       setLoading(false);
     }
@@ -122,6 +141,7 @@ export function ExamsView({ focusExamId, focusAttemptId, embedded, onStartExam }
     if (fresh) {
       setExams(fresh.exams);
       setResults(fresh.results);
+      setFolders(fresh.folders ?? []);
       setNotConfigured(!!fresh.notConfigured);
     }
     const activeState = await loadActiveExam();
@@ -146,11 +166,22 @@ export function ExamsView({ focusExamId, focusAttemptId, embedded, onStartExam }
       if (fresh) {
         setExams(fresh.exams);
         setResults(fresh.results);
+        setFolders(fresh.folders ?? []);
       }
     };
     window.addEventListener(EXAMS_EVENT, onChanged);
     return () => window.removeEventListener(EXAMS_EVENT, onChanged);
   }, []);
+
+  /* ── A folder deleted on the server must not strand a stale selection:
+   *  keep the deepest prefix that still resolves, else fall back to root. ── */
+  React.useEffect(() => {
+    if (selFolders.length === 0 || folders.length === 0) return;
+    const expected = folderPath(folders, selFolders[selFolders.length - 1].id);
+    const same =
+      expected.length === selFolders.length && expected.every((f, i) => f.id === selFolders[i].id);
+    if (expected.length === 0 || !same) setSelFolders(expected);
+  }, [folders, selFolders]);
 
   /* ── Entering an attempt ── */
   // Any live local attempt hands off to the quiz engine: embedded via the
@@ -225,9 +256,10 @@ export function ExamsView({ focusExamId, focusAttemptId, embedded, onStartExam }
   };
 
   /* ── Render: not signed in ── */
-  if (!cloudOn && mode === "list") {    return (
-      <div className={cn(embedded ? "" : "px-4 pt-6 safe-pb")}>
-        <PageHeader inline inlineIcon={FileBadge} title={t("exam.hub.title")} subtitle={!embedded ? t("exam.hub.subtitle") : undefined} />
+  if (!cloudOn && mode === "list") {
+    return (
+      <div>
+        <PageHeader inline inlineIcon={FileBadge} title={t("exam.hub.title")} />
         <div className="mt-8 flex justify-center">
           <EmptyState
             icon={LogIn}
@@ -253,6 +285,9 @@ export function ExamsView({ focusExamId, focusAttemptId, embedded, onStartExam }
         onBack={() => {
           setMode("list");
           setResultTarget(null);
+          // Strip the ?exam=&attempt= focus from the URL so tab-switching back
+          // and forth can't reopen the same result (deep link consumed).
+          router.replace("/qbank/", { scroll: false });
         }}
       />
     );
@@ -260,18 +295,35 @@ export function ExamsView({ focusExamId, focusAttemptId, embedded, onStartExam }
 
   /* ── Render: list ── */
   const now = Date.now();
+  // Folder position (Content-tab style): the deepest selFolders entry is the
+  // current folder; the root shows everything, unfiled exams included.
+  const folderId = selFolders.length > 0 ? selFolders[selFolders.length - 1].id : null;
+  // Folder scoping (0002): every section below shows only what lives in the
+  // selected subtree; the root ("All exams") shows everything. Unfiled exams
+  // surface in "All exams" only — they belong to no folder.
+  const scopedExams = folderId == null ? exams : examsInSubtree(exams, folders, folderId);
+  const examById = new Map(exams.map((e) => [e.id, e]));
+  const releasedResults =
+    folderId == null
+      ? results
+      : (() => {
+          const ids = new Set(folderSubtreeIds(folders, folderId));
+          return results.filter((r) => {
+            const exam = examById.get(r.examId);
+            return exam != null && exam.folderId != null && ids.has(exam.folderId);
+          });
+        })();
   // In-progress: regardless of exam state (closing the exam never strands a
   // running attempt — the server resumes it); "converted" can't happen with
   // an attempt in flight (convert refuses while attempts are in progress).
-  const inProgress = exams.filter((e) => e.myActiveAttempt && e.status !== "converted");
+  const inProgress = scopedExams.filter((e) => e.myActiveAttempt && e.status !== "converted");
   // Available: active AND startable. Released ≠ finished: an exam whose
   // grades were already released can still be re-takeable while its window
   // is open, so "released" does NOT exclude it here.
-  const openExams = exams.filter((e) => !e.myActiveAttempt && e.status === "active");
-  const awaiting = exams.filter(
+  const openExams = scopedExams.filter((e) => !e.myActiveAttempt && e.status === "active");
+  const awaiting = scopedExams.filter(
     (e) => e.myAttempts > 0 && !e.myActiveAttempt && !e.released && (e.status === "active" || e.status === "closed"),
   );
-  const releasedResults = results;
 
   const canStart = (e: ExamSummary): boolean => {
     if (e.myActiveAttempt) return false;
@@ -289,25 +341,11 @@ export function ExamsView({ focusExamId, focusAttemptId, embedded, onStartExam }
     return "open";
   };
 
-  return (
-    <div className={cn(embedded ? "pb-2" : "px-4 pt-6 safe-pb")} dir={rtl ? "rtl" : "ltr"}>
-      <PageHeader
-        inline
-        inlineIcon={FileBadge}
-        title={t("exam.hub.title")}
-        subtitle={!embedded ? t("exam.hub.subtitle") : undefined}
-        actions={
-          <Button variant="ghost" size="icon" aria-label={t("exam.hub.refresh")} onClick={() => { haptic("light"); void pull(); }}>
-            <RefreshCw className={cn("size-4", loading && "animate-spin")} />
-          </Button>
-        }
-      />
-
-      {loading ? (
-        <LoadingState className="min-h-[40dvh]" label={t("exam.hub.loading")} />
-      ) : (
-        <div className="mt-4 flex flex-col gap-6">
-          {/* ── In progress ── */}
+  /* ── Shared exam sections: the home layer and every folder page render
+   *  the same state-grouped rows, scoped to their own subtree. ── */
+  const examSections = (
+    <>
+      {/* ── In progress ── */}
           {inProgress.length > 0 && (
             <section className="flex flex-col gap-2.5">
               <SectionHeading icon={Hourglass}>{t("exam.hub.inProgress")}</SectionHeading>
@@ -440,7 +478,7 @@ export function ExamsView({ focusExamId, focusAttemptId, embedded, onStartExam }
             </section>
           )}
 
-          {exams.length === 0 && releasedResults.length === 0 && (
+          {scopedExams.length === 0 && releasedResults.length === 0 && (
             <div className="mt-6 flex justify-center">
               {notConfigured ? (
                 <EmptyState icon={FileBadge} title={t("exam.hub.notConfiguredTitle")} description={t("exam.hub.notConfiguredBody")} />
@@ -449,7 +487,85 @@ export function ExamsView({ focusExamId, focusAttemptId, embedded, onStartExam }
               )}
             </div>
           )}
+    </>
+  );
+
+  /* ── Content-tab style layering: the home layer is the root level and
+   *  every selected folder pushes one slide-in subpage (NavigationStack).
+   *  Folder cards mirror the QBank Content tab's folder cards exactly. ── */
+  const rootChildren = folderChildren(folders, null);
+  const directCounts = folderExamCounts<ExamSummary>(exams);
+  const subtreeCount = (id: string) =>
+    folderSubtreeIds(folders, id).reduce((n, fid) => n + (directCounts.get(fid) ?? 0), 0);
+
+  const renderFolderGrid = (children: ExamFolderInfo[]) => (
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      {children.map((folder, idx) => (
+        <ExamFolderCard
+          key={folder.id}
+          folder={folder}
+          index={idx}
+          count={subtreeCount(folder.id)}
+          onOpen={() => { haptic("selection"); setSelFolders((cur) => [...cur, folder]); }}
+        />
+      ))}
+    </div>
+  );
+
+  const homeLayer = (
+    <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-6 md:px-6 md:py-8 lg:px-8">
+      {rootChildren.length > 0 && renderFolderGrid(rootChildren)}
+      {examSections}
+    </div>
+  );
+
+  const folderPage = (folder: ExamFolderInfo, depth: number) => {
+    const children = folderChildren(folders, folder.id);
+    return (
+      <div key={folder.id} className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 py-6 md:px-6 md:py-8 lg:px-8">
+        <div>
+          <button
+            onClick={() => { haptic("light"); setSelFolders((cur) => cur.slice(0, depth)); }}
+            className="mb-3 flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-foreground"
+          >
+            <ArrowLeft className={cn("size-3.5", rtl && "rtl-flip-x")} />
+            {depth > 0 ? selFolders[depth - 1].name : t("exam.hub.folders.all")}
+          </button>
+          <h1 className="mb-1 text-2xl font-bold tracking-tight md:text-3xl">{folder.name}</h1>
+          <p className="text-sm text-muted-foreground">{t("exam.hub.folders.exams", { n: String(subtreeCount(folder.id)) })}</p>
         </div>
+        {children.length > 0 && renderFolderGrid(children)}
+        {examSections}
+      </div>
+    );
+  };
+
+  return (
+    <div dir={rtl ? "rtl" : "ltr"} className="flex min-h-0 flex-1 flex-col pb-2">
+      <div className="mx-auto w-full max-w-6xl px-4 pt-2 md:px-6 lg:px-8">
+        <PageHeader
+          inline
+          inlineIcon={FileBadge}
+          title={t("exam.hub.title")}
+          actions={
+            <Button variant="ghost" size="icon" aria-label={t("exam.hub.refresh")} onClick={() => { haptic("light"); void pull(); }}>
+              <RefreshCw className={cn("size-4", loading && "animate-spin")} />
+            </Button>
+          }
+        />
+      </div>
+      {loading ? (
+        <LoadingState className="min-h-[40dvh]" label={t("exam.hub.loading")} />
+      ) : (
+        <NavigationStack
+          className="flex-1 min-h-0"
+          homeClassName="osler-page"
+          subpageClassName="osler-page"
+          rtl={rtl}
+          home={homeLayer}
+          subpage={selFolders.map((folder, depth) => folderPage(folder, depth))}
+          onBack={() => { haptic("light"); setSelFolders((cur) => cur.slice(0, -1)); }}
+        />
       )}
 
       {/* ── Start confirmation ── */}
@@ -580,16 +696,50 @@ function ExamRow(props: ({ exam: ExamSummary } | { result: ExamResultSummary }) 
   );
 }
 
-/** Shown when exams are switched off for this instance (engines.exam) —
- *  used by the /exams deep-link landing; the QBank hub simply hides the tab. */
-export function ExamsNotConfigured({ standalone = false }: { standalone?: boolean }) {
-  const { t } = useI18n();
+/* ── Folder card (Content-tab style) ───────────────────────────────────── */
+
+/**
+ * One folder card in the exam grid, mirroring the QBank Content tab's folder
+ * cards (icon chip in the engine tint + name + subtree count + chevron).
+ * Opening a card pushes a slide-in folder layer in the NavigationStack.
+ */
+function ExamFolderCard({
+  folder,
+  count,
+  index,
+  onOpen,
+}: {
+  folder: ExamFolderInfo;
+  count: number;
+  index: number;
+  onOpen: () => void;
+}) {
+  const { t, rtl } = useI18n();
+  const color = ENGINE_META.exam.color;
   return (
-    <div className={cn(standalone ? "px-4 pt-6 safe-pb" : "")}>
-      {standalone && <PageHeader inline inlineIcon={FileBadge} title={t("exam.hub.title")} />}
-      <div className="mt-8 flex justify-center">
-        <EmptyState icon={FileBadge} title={t("exam.hub.notConfiguredTitle")} description={t("exam.hub.notConfiguredBody")} />
+    <button
+      type="button"
+      aria-label={folder.name}
+      onClick={onOpen}
+      className="osler-fade-in flex w-full cursor-pointer flex-col gap-3 rounded-xl border border-border bg-card p-5 text-start transition-all hover:border-primary/40 hover:shadow-e2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 group"
+      style={{ animationDelay: `${Math.min(index, 10) * 0.04}s` }}
+    >
+      <div className="flex items-center gap-3.5">
+        <div
+          className="flex size-12 shrink-0 items-center justify-center rounded-xl"
+          style={{ backgroundColor: `color-mix(in oklch, ${color} 12%, transparent)`, color }}
+        >
+          <Folder className="size-6" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <h3 className="truncate text-sm font-semibold leading-snug text-foreground">{folder.name}</h3>
+          <p className="mt-0.5 text-xs text-muted-foreground">{t("exam.hub.folders.exams", { n: String(count) })}</p>
+        </div>
       </div>
-    </div>
+      <div className="flex min-h-7 items-center justify-between gap-3">
+        <span className="text-xs text-muted-foreground/50">{t("exam.hub.start")}</span>
+        <ChevronRight className={cn("size-4 shrink-0 text-muted-foreground/40 transition-colors group-hover:text-primary", rtl && "rtl-flip-x")} />
+      </div>
+    </button>
   );
 }

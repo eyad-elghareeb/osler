@@ -2741,6 +2741,8 @@ export const ar = {
     "exam.hub.rowQuestions": "{n} سؤال",
     "exam.hub.resultsOn": "النتائج في {date}",
     "exam.hub.gradingInProgress": "قيد التصحيح",
+    "exam.hub.folders.all": "كل الاختبارات",
+    "exam.hub.folders.exams": "{n} اختبار",
 
     "exam.start.title": "بدء «{title}»؟",
     "exam.start.body": "راجع القواعد — لا يمكن إيقاف المؤقت بعد البدء.",

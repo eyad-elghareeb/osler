@@ -20,6 +20,8 @@ import { RouteReady } from "@/components/osler/route-ready";
  *   - `?review=<sessionId>`  open a saved session in read-only review mode.
  *   - `?retake=<sessionId>`  restart a saved session with only its wrong questions.
  *   - `?folder=<node-uid>`   open the Content tab inside the given folder.
+ *   - `?tab=exams&exam=<id>&attempt=<id>`  land on the Exams tab focused on a
+ *     released attempt (notifications, tracker, post-submit result handoff).
  */
 export default function QBankPage() {
   return (
@@ -34,18 +36,23 @@ function QBankView() {
   const params = useSearchParams();
   const uid = params.get("uid");
   const folder = params.get("folder");
+  const tab = params.get("tab");
   const resume = params.get("resume") === "1";
   const reviewSessionId = params.get("review");
   const retakeSessionId = params.get("retake");
   const examLaunch = params.get("examLaunch") === "1";
+  const exam = params.get("exam");
+  const attempt = params.get("attempt");
   return (
     <QBankStudio
       uid={uid ?? null}
       folder={folder}
+      tab={tab}
       forceResume={resume}
       reviewSessionId={reviewSessionId ?? null}
       retakeSessionId={retakeSessionId ?? null}
       examLaunch={examLaunch}
+      examFocus={(exam || attempt) && tab === "exams" ? { examId: exam, attemptId: attempt } : null}
     />
   );
 }

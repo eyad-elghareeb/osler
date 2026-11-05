@@ -35,7 +35,7 @@ export interface NotificationLink {
   section?: string;
   /** Support thread to open after navigating (see support.ts). */
   threadId?: string;
-  /** Exam result deep link: /exams/?exam=<id>&attempt=<id>. */
+  /** Exam result deep link: /qbank/?tab=exams&exam=<id>&attempt=<id>. */
   exam?: { examId: string; attemptId: string };
 }
 

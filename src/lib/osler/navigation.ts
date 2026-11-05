@@ -17,7 +17,6 @@ import { isConstrainedDevice } from "@/lib/osler/performance";
 export const VIEW_ORDER: OslerView[] = [
   "dashboard",
   "qbank",
-  "exams",
   "learn",
   "library",
   "flashcards",
@@ -51,8 +50,6 @@ export function useCurrentView(): OslerView {
   switch (segment) {
     case "qbank":
       return "qbank";
-    case "exams":
-      return "exams";
     case "learn":
       return "learn";
     case "library":
@@ -85,12 +82,14 @@ export interface OslerRouteParams {
   uid?: string;
   /** QBank folder node uid — deep-links straight into a subfolder view. */
   folder?: string;
+  /** QBank hub tab to land on ("content" | "create" | "tracker" | "exams"). */
+  tab?: string;
   article?: string;
   video?: string;
   section?: string;
   thread?: string;
   ticket?: string;
-  /** Exam deep link: exam id + attempt id (results / review). */
+  /** Exam deep link (lands on the QBank hub's Exams tab): exam id + attempt id. */
   exam?: string;
   attempt?: string;
   /** Force-resume the active Q-Bank session on arrival (adds ?resume=1). */
@@ -114,15 +113,17 @@ export function routeFor(
       const q = new URLSearchParams();
       if (params?.uid) q.set("uid", params.uid);
       if (params?.folder) q.set("folder", params.folder);
+      if (params?.tab) q.set("tab", params.tab);
       if (params?.resume) q.set("resume", "1");
       if (params?.examLaunch) q.set("examLaunch", "1");
+      // Exam focus params are only meaningful with the Exams tab; emit them
+      // whenever present so blank-focus navigations still surface the tab.
+      if (params?.exam || params?.attempt) {
+        if (params?.exam) q.set("exam", params.exam);
+        if (params?.attempt) q.set("attempt", params.attempt);
+        if (!params?.tab) q.set("tab", "exams");
+      }
       return q.size > 0 ? `/qbank/?${q.toString()}` : "/qbank/";
-    }
-    case "exams": {
-      const q = new URLSearchParams();
-      if (params?.exam) q.set("exam", params.exam);
-      if (params?.attempt) q.set("attempt", params.attempt);
-      return q.size > 0 ? `/exams/?${q.toString()}` : "/exams/";
     }
     case "flashcards":
       return params?.uid ? `/flashcards/?uid=${encodeURIComponent(params.uid)}` : "/flashcards/";

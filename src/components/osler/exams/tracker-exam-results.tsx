@@ -5,7 +5,8 @@
  *
  * Reads the shared exam cache (lib/osler/exams) — the same store the exams
  * hub and notification diff use — so all three surfaces agree without extra
- * requests. Rows deep-link into the released attempt's review on /exams.
+ * requests. Rows deep-link into the released attempt's review (QBank Exams
+ * tab).
  */
 
 import * as React from "react";
@@ -45,7 +46,7 @@ export function TrackerExamResults({ limit = 4 }: { limit?: number }) {
 
   const open = (r: ExamResultSummary) => {
     haptic("light");
-    router.push(`/exams/?exam=${encodeURIComponent(r.examId)}&attempt=${encodeURIComponent(r.attemptId)}`);
+    router.push(`/qbank/?tab=exams&exam=${encodeURIComponent(r.examId)}&attempt=${encodeURIComponent(r.attemptId)}`);
   };
 
   return (
@@ -59,7 +60,7 @@ export function TrackerExamResults({ limit = 4 }: { limit?: number }) {
             className="gap-1 text-muted-foreground"
             onClick={() => {
               haptic("selection");
-              router.push("/exams/");
+              router.push("/qbank/?tab=exams");
             }}
           >
             {t("exam.tracker.viewAll")}

@@ -36,11 +36,15 @@ import {
   Eye,
   FileBadge,
   FileText,
+  Folder,
+  FolderPlus,
   Hourglass,
   Lock,
   LockOpen,
   Mail,
   Megaphone,
+  MoreVertical,
+  Pencil,
   PlayCircle,
   Plus,
   RefreshCw,
@@ -70,6 +74,14 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   Dialog,
   DialogContent,
@@ -102,8 +114,10 @@ import {
   type AdminExamAttemptRow,
   type AdminExamGradingEntry,
   type AdminGradingWrittenItem,
+  type AdminExamFolder,
   type ContentObject,
 } from "@/components/osler/admin/admin-api";
+import { folderChildren, examsInSubtree, folderExamCounts, folderPath, folderSubtreeIds } from "@/lib/osler/exam-folders";
 
 const LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
@@ -148,6 +162,28 @@ async function downloadCsv(fetchBlob: () => Promise<Blob>, filename: string, onE
   }
 }
 
+/** Folder tree → flat options ordered parent-first with breadcrumb-style
+ *  paths ("Neuro / Block 1") and a nesting depth for indentation. When an
+ *  exclusion root is given, its whole subtree is dropped (prevents moving a
+ *  folder into itself and the edit dialogs offering it as its own parent). */
+function flattenFolderOptions(
+  folders: AdminExamFolder[],
+  excludeSubtreeOf?: string | null,
+): { id: string; path: string; depth: number }[] {
+  const excluded = excludeSubtreeOf ? new Set(folderSubtreeIds(folders, excludeSubtreeOf)) : null;
+  const out: { id: string; path: string; depth: number }[] = [];
+  const walk = (parentId: string | null, prefix: string, depth: number) => {
+    for (const f of folderChildren(folders, parentId)) {
+      if (excluded?.has(f.id)) continue;
+      const path = prefix ? `${prefix} / ${f.name}` : f.name;
+      out.push({ id: f.id, path, depth });
+      walk(f.id, path, depth + 1);
+    }
+  };
+  walk(null, "", 0);
+  return out;
+}
+
 /* ═════════════════════════════ Root ═════════════════════════════════════ */
 
 export function ExamsAdmin() {
@@ -155,6 +191,9 @@ export function ExamsAdmin() {
   const locale = lang === "ar" ? "ar" : "en";
   const [loading, setLoading] = React.useState(true);
   const [exams, setExams] = React.useState<AdminExam[]>([]);
+  const [folders, setFolders] = React.useState<AdminExamFolder[]>([]);
+  const [folderId, setFolderId] = React.useState<string | null>(null);
+  const [folderBusy, setFolderBusy] = React.useState(false);
   const [scoresId, setScoresId] = React.useState<string | null>(null);
   const [createOpen, setCreateOpen] = React.useState(false);
   const [editing, setEditing] = React.useState<AdminExam | null>(null);
@@ -162,11 +201,17 @@ export function ExamsAdmin() {
   const [importOpen, setImportOpen] = React.useState(false);
   const [exporting, setExporting] = React.useState(false);
   const [notConfigured, setNotConfigured] = React.useState(false);
+  /** Inline create/rename dialog: create targets a parent (null = top
+   *  level), rename targets the folder itself. */
+  const [folderDialog, setFolderDialog] = React.useState<
+    { mode: "create"; parentId: string | null } | { mode: "rename"; folder: AdminExamFolder } | null
+  >(null);
 
   const load = React.useCallback(async () => {
     try {
-      const res = await adminApi.listExams();
+      const [res, folderRes] = await Promise.all([adminApi.listExams(), adminApi.examFolders.list().catch(() => null)]);
       setExams(res.exams ?? []);
+      setFolders(folderRes?.folders ?? res.folders ?? []);
       // The worker flags list responses when the dedicated exams DB is not
       // bound — the console paints that instead of an empty table.
       setNotConfigured(!!res.notConfigured);
@@ -181,16 +226,80 @@ export function ExamsAdmin() {
     void load();
   }, [load]);
 
+  /* ── Folder operations (0002). Failures surface with the worker's error
+   *  message — cycle/depth/sibling conflicts are admin mistakes, not bugs. ── */
+  const createFolder = async (name: string, parentId: string | null) => {
+    haptic("light");
+    setFolderBusy(true);
+    try {
+      await adminApi.examFolders.create(name, parentId);
+      toast({ title: t("admin.exams.folderCreated", { name }) });
+      await load();
+    } catch (err) {
+      toast({ title: t("admin.exams.folderSaveFailed"), description: errText(err), variant: "destructive" });
+      haptic("error");
+    } finally {
+      setFolderBusy(false);
+    }
+  };
+  const updateFolder = async (id: string, patch: { name?: string; parentId?: string | null }) => {
+    haptic("light");
+    setFolderBusy(true);
+    try {
+      await adminApi.examFolders.update(id, patch);
+      toast({ title: t("admin.exams.folderUpdated") });
+      await load();
+    } catch (err) {
+      toast({ title: t("admin.exams.folderSaveFailed"), description: errText(err), variant: "destructive" });
+      haptic("error");
+    } finally {
+      setFolderBusy(false);
+    }
+  };
+  const deleteFolder = async (folder: AdminExamFolder, cascade: boolean) => {
+    haptic("light");
+    setFolderBusy(true);
+    try {
+      const res = await adminApi.examFolders.delete(folder.id, cascade);
+      toast({ title: t("admin.exams.folderDeleted", { name: folder.name, n: String(res.movedExams ?? 0) }) });
+      setFolderId((cur) => (cur != null && folderPath(folders, cur).some((f) => f.id === folder.id) ? null : cur));
+      await load();
+    } catch (err) {
+      toast({ title: t("admin.exams.folderSaveFailed"), description: errText(err), variant: "destructive" });
+      haptic("error");
+    } finally {
+      setFolderBusy(false);
+    }
+  };
+  const moveExam = async (exam: AdminExam, targetId: string | null) => {
+    haptic("selection");
+    setFolderBusy(true);
+    try {
+      await adminApi.updateExam(exam.id, { folderId: targetId });
+      await load();
+    } catch (err) {
+      toast({ title: t("admin.exams.folderSaveFailed"), description: errText(err), variant: "destructive" });
+      haptic("error");
+    } finally {
+      setFolderBusy(false);
+    }
+  };
+
   const pendingGradingTotal = exams.reduce((n, e) => n + (e.pendingGradingAttempts ?? 0), 0);
-  const studentTotal = exams.reduce((n, e) => n + e.attemptUsers, 0);
   // Attempt-weighted mean over the exams that already have scores, so one
-  // tiny early exam doesn't drag the whole console's average.
-  const scored = exams.filter((e) => e.avgScorePercent != null && e.attemptUsers > 0);
-  const avgAll = scored.length > 0
-    ? scored.reduce((n, e) => n + (e.avgScorePercent as number) * e.attemptUsers, 0)
-      / scored.reduce((n, e) => n + e.attemptUsers, 0)
+  // tiny early exam doesn't drag the whole console's average. (The scoped
+  // versions below drive the visible tiles + table.)
+  // The exam table + stat tiles reflect the selected folder's subtree (the
+  // root, "All exams", shows everything — including unfiled exams).
+  const scopedExams = folderId == null ? exams : examsInSubtree(exams, folders, folderId);
+  const scopedActiveCount = scopedExams.filter((e) => e.status === "active").length;
+  const scopedStudentTotal = scopedExams.reduce((n, e) => n + e.attemptUsers, 0);
+  const scopedPendingTotal = scopedExams.reduce((n, e) => n + (e.pendingGradingAttempts ?? 0), 0);
+  const scopedScored = scopedExams.filter((e) => e.avgScorePercent != null && e.attemptUsers > 0);
+  const scopedAvgAll = scopedScored.length > 0
+    ? scopedScored.reduce((n, e) => n + (e.avgScorePercent as number) * e.attemptUsers, 0)
+      / scopedScored.reduce((n, e) => n + e.attemptUsers, 0)
     : null;
-  const activeCount = exams.filter((e) => e.status === "active").length;
 
   const byId = exams.find((e) => e.id === scoresId);
   if (scoresId && byId) {
@@ -245,6 +354,10 @@ export function ExamsAdmin() {
               {t("admin.exams.gradingQueue", { n: String(pendingGradingTotal) })}
             </Button>
           )}
+          <Button variant="outline" size="sm" className="gap-1.5" onClick={() => { haptic("selection"); setFolderDialog({ mode: "create", parentId: null }); }}>
+            <FolderPlus className="size-3.5" />
+            <span className="hidden md:inline">{t("admin.exams.folders.newFolder")}</span>
+          </Button>
           <Button size="sm" className="gap-1.5" onClick={() => { haptic("selection"); setCreateOpen(true); }}>
             <Plus className="size-3.5" />
             {t("admin.exams.new")}
@@ -253,14 +366,28 @@ export function ExamsAdmin() {
       }
     >
       <div className="p-4 lg:p-6">
-        {!loading && exams.length > 0 && (
+        {!loading && scopedExams.length > 0 && (
           <div className="mb-6 grid grid-cols-2 gap-3 md:flex">
-            <StatTile compact label={t("admin.exams.statScheduled")} value={exams.length} icon={FileBadge} />
-            <StatTile compact label={t("admin.exams.statActive")} value={activeCount} icon={PlayCircle} />
-            <StatTile compact label={t("admin.exams.statAttemptedUsers")} value={studentTotal} icon={Users} />
-            <StatTile compact label={t("admin.exams.statAvg")} value={avgAll != null ? `${Math.round(avgAll * 10) / 10}%` : "—"} icon={BarChart3} />
-            <StatTile compact label={t("admin.exams.statPendingGrading")} value={pendingGradingTotal} icon={ClipboardCheck} color={pendingGradingTotal > 0 ? "warning" : "primary"} onClick={() => pendingGradingTotal > 0 && setShowGrading(true)} />
+            <StatTile compact label={t("admin.exams.statScheduled")} value={scopedExams.length} icon={FileBadge} />
+            <StatTile compact label={t("admin.exams.statActive")} value={scopedActiveCount} icon={PlayCircle} />
+            <StatTile compact label={t("admin.exams.statAttemptedUsers")} value={scopedStudentTotal} icon={Users} />
+            <StatTile compact label={t("admin.exams.statAvg")} value={scopedAvgAll != null ? `${Math.round(scopedAvgAll * 10) / 10}%` : "—"} icon={BarChart3} />
+            <StatTile compact label={t("admin.exams.statPendingGrading")} value={scopedPendingTotal} icon={ClipboardCheck} color={scopedPendingTotal > 0 ? "warning" : "primary"} onClick={() => scopedPendingTotal > 0 && setShowGrading(true)} />
           </div>
+        )}
+        {!loading && folders.length > 0 && (
+          <ExamFolderBar
+            folders={folders}
+            exams={exams}
+            selectedId={folderId}
+            busy={folderBusy}
+            onSelect={setFolderId}
+            onCreate={(parentId) => setFolderDialog({ mode: "create", parentId })}
+            onRename={(folder) => setFolderDialog({ mode: "rename", folder })}
+            onMoveFolder={(id, parentId) => void updateFolder(id, { parentId })}
+            onDelete={deleteFolder}
+            className="mb-4"
+          />
         )}
         {loading ? (
           <LoadingState className="min-h-[40dvh]" label={t("admin.exams.loading")} />
@@ -280,6 +407,19 @@ export function ExamsAdmin() {
                 <Plus className="size-3.5" />
                 {t("admin.exams.new")}
               </Button>
+            }
+          />
+        ) : scopedExams.length === 0 ? (
+          <EmptyState
+            icon={Folder}
+            title={t("admin.exams.folderEmptyTitle")}
+            description={t("admin.exams.folderEmptyBody")}
+            actions={
+              folderId != null && (
+                <Button size="sm" variant="outline" className="gap-1.5" onClick={() => setFolderId(null)}>
+                  {t("admin.exams.folders.all")}
+                </Button>
+              )
             }
           />
         ) : (
@@ -388,6 +528,7 @@ export function ExamsAdmin() {
                 className: "w-0",
                 render: (e) => (
                   <div className="flex items-center justify-end gap-1">
+                    {folders.length > 0 && <ExamRowMoveMenu folders={folders} onMove={(target) => void moveExam(e, target)} />}
                     <Button
                       variant="ghost"
                       size="iconSm"
@@ -410,10 +551,10 @@ export function ExamsAdmin() {
                 ),
               },
             ]}
-            data={exams}
-            total={exams.length}
+            data={scopedExams}
+            total={scopedExams.length}
             page={1}
-            pageSize={exams.length || 1}
+            pageSize={scopedExams.length || 1}
             rowKey={(e) => e.id}
           />
         )}
@@ -421,15 +562,34 @@ export function ExamsAdmin() {
 
       <CreateExamDialog
         open={createOpen}
-        onClose={() => setCreateOpen(false)}
+        defaultFolderId={folderId}
+        onClose={() => { setCreateOpen(false); }}
         onCreated={() => {
           setCreateOpen(false);
           void load();
         }}
       />
+      {folderDialog && (
+        <ExamFolderDialog
+          state={folderDialog}
+          folders={folders}
+          busy={folderBusy}
+          onClose={() => setFolderDialog(null)}
+          onSubmit={async (name) => {
+            if (folderDialog.mode === "create") {
+              await createFolder(name, folderDialog.parentId);
+              setFolderDialog(null);
+            } else {
+              await updateFolder(folderDialog.folder.id, { name });
+              setFolderDialog(null);
+            }
+          }}
+        />
+      )}
       {editing && (
         <EditExamDialog
           exam={editing}
+          folders={folders}
           onClose={() => setEditing(null)}
           onSaved={() => {
             setEditing(null);
@@ -465,6 +625,8 @@ interface ExamFormState {
   showAnswers: "full" | "score_only";
   passingPercent: string;
   shuffleQuestions: boolean;
+  /** Target folder; null = unfiled (top level of "All exams"). */
+  folderId: string | null;
 }
 
 function formFromExam(e: AdminExam): ExamFormState {
@@ -482,6 +644,7 @@ function formFromExam(e: AdminExam): ExamFormState {
     showAnswers: e.showAnswers,
     passingPercent: e.passingPercent != null ? String(e.passingPercent) : "",
     shuffleQuestions: e.shuffleQuestions,
+    folderId: e.folderId ?? null,
   };
 }
 
@@ -492,12 +655,15 @@ function ExamFormFields({
   showContentPicker,
   examPacks,
   loadingPacks,
+  folders,
 }: {
   form: ExamFormState;
   setForm: (mutate: (draft: ExamFormState) => ExamFormState) => void;
   showContentPicker: boolean;
   examPacks: ContentObject[];
   loadingPacks: boolean;
+  /** Folder tree for the placement select (folders may be empty pre-0002). */
+  folders: AdminExamFolder[];
 }) {
   const { t } = useI18n();
   const num = (v: string): number | null => (v.trim() === "" ? null : Number(v));
@@ -647,6 +813,23 @@ function ExamFormFields({
         <Switch checked={form.notifyEmail} onCheckedChange={(v) => setForm((d) => ({ ...d, notifyEmail: v }))} />
       </div>
 
+      <div className="grid gap-1.5">
+        <Label className="text-xs">{t("admin.exams.fieldFolder")}</Label>
+        <Select value={form.folderId ?? "none"} onValueChange={(v) => setForm((d) => ({ ...d, folderId: v === "none" ? null : v }))}>
+          <SelectTrigger className="text-xs">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="none" className="text-xs">{t("admin.exams.fieldFolderUnfiled")}</SelectItem>
+            {flattenFolderOptions(folders).map((o) => (
+              <SelectItem key={o.id} value={o.id} className="text-xs" style={{ paddingInlineStart: `${8 + o.depth * 14}px` }}>
+                {o.path}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+
       <div className="flex items-center justify-between rounded-lg border border-border bg-muted/20 px-3 py-2.5">
         <div>
           <div className="text-xs font-medium">{t("admin.exams.fieldShuffle")}</div>
@@ -674,15 +857,19 @@ function formToConfig(form: ExamFormState): AdminExamConfig {
     showAnswers: form.showAnswers,
     passingPercent: num(form.passingPercent) != null ? Math.max(0, Math.min(100, Math.round(num(form.passingPercent)!))) : null,
     shuffleQuestions: form.shuffleQuestions,
+    folderId: form.folderId ?? null,
   };
 }
 
 function CreateExamDialog({
   open,
+  defaultFolderId = null,
   onClose,
   onCreated,
 }: {
   open: boolean;
+  /** Start the new exam in the folder currently browsed (null = unfiled). */
+  defaultFolderId?: string | null;
   onClose: () => void;
   onCreated: () => void;
 }) {
@@ -690,6 +877,7 @@ function CreateExamDialog({
   const [busy, setBusy] = React.useState(false);
   const [packs, setPacks] = React.useState<ContentObject[]>([]);
   const [loadingPacks, setLoadingPacks] = React.useState(false);
+  const [folders, setFolders] = React.useState<AdminExamFolder[]>([]);
   const [form, setForm] = React.useState<ExamFormState>({
     contentId: "",
     title: "",
@@ -704,17 +892,23 @@ function CreateExamDialog({
     showAnswers: "full",
     passingPercent: "",
     shuffleQuestions: false,
+    folderId: null,
   });
 
   React.useEffect(() => {
     if (!open) return;
+    setForm((d) => ({ ...d, folderId: defaultFolderId ?? null }));
     setLoadingPacks(true);
+    adminApi.examFolders
+      .list()
+      .then((res) => setFolders(res.folders ?? []))
+      .catch(() => setFolders([]));
     adminApi
       .listAllContent("all")
       .then((all) => setPacks(all.filter((c) => c.content_type === "exam")))
       .catch(() => setPacks([]))
       .finally(() => setLoadingPacks(false));
-  }, [open]);
+  }, [open, defaultFolderId]);
 
   const selected = packs.find((p) => p.id === form.contentId);
   const patch = (mutate: (d: ExamFormState) => ExamFormState) => setForm(mutate);
@@ -750,7 +944,7 @@ function CreateExamDialog({
           <DialogTitle>{t("admin.exams.newTitle")}</DialogTitle>
           <DialogDescription>{t("admin.exams.newBody")}</DialogDescription>
         </DialogHeader>
-        <ExamFormFields form={form} setForm={patch} showContentPicker examPacks={packs} loadingPacks={loadingPacks} />
+        <ExamFormFields form={form} setForm={patch} showContentPicker examPacks={packs} loadingPacks={loadingPacks} folders={folders} />
         {selected && (
           <p className="text-[11px] text-muted-foreground">
             {t("admin.exams.packIsDraft", { status: t(`admin.exams.packStatus.${selected.status ?? "draft"}` as StringKey) })}
@@ -770,10 +964,12 @@ function CreateExamDialog({
 
 function EditExamDialog({
   exam,
+  folders,
   onClose,
   onSaved,
 }: {
   exam: AdminExam;
+  folders: AdminExamFolder[];
   onClose: () => void;
   onSaved: () => void;
 }) {
@@ -815,7 +1011,7 @@ function EditExamDialog({
           className="text-sm"
           aria-label={t("admin.exams.fieldTitle")}
         />
-        <ExamFormFields form={form} setForm={patch} showContentPicker={false} examPacks={[]} loadingPacks={false} />
+        <ExamFormFields form={form} setForm={patch} showContentPicker={false} examPacks={[]} loadingPacks={false} folders={folders} />
         <DialogFooter>
           <Button variant="outline" size="sm" onClick={onClose} disabled={busy}>{t("common.cancel")}</Button>
           <Button size="sm" onClick={() => void save()} disabled={busy} className="gap-1.5">
@@ -1981,6 +2177,284 @@ function AttemptDetailDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/* ═════════════════════════ Folder organization ══════════════════════════ */
+
+/**
+ * The console's folder navigator: breadcrumb (root = "All exams") + one row
+ * of navigable subfolder chips with subtree counts. Management (create /
+ * rename / move / delete) lives in the ⋯ menu and opens dialogs in the
+ * parent — the chips row stays pure navigation, mirroring file-manager
+ * conventions.
+ */
+function ExamFolderBar({
+  folders,
+  exams,
+  selectedId,
+  busy,
+  onSelect,
+  onCreate,
+  onRename,
+  onMoveFolder,
+  onDelete,
+  className,
+}: {
+  folders: AdminExamFolder[];
+  exams: AdminExam[];
+  selectedId: string | null;
+  busy: boolean;
+  onSelect: (id: string | null) => void;
+  onCreate: (parentId: string | null) => void;
+  onRename: (folder: AdminExamFolder) => void;
+  onMoveFolder: (id: string, parentId: string | null) => void;
+  onDelete: (folder: AdminExamFolder, cascade: boolean) => void;
+  className?: string;
+}) {
+  const { t, rtl } = useI18n();
+  const [confirm, setConfirm] = React.useState<AdminExamFolder | null>(null);
+  const crumbs = folderPath(folders, selectedId);
+  const current = crumbs.length > 0 ? crumbs[crumbs.length - 1] : null;
+  const currentId = current?.id ?? null;
+  const children = folderChildren(folders, currentId);
+  const direct = folderExamCounts<AdminExam>(exams);
+  const subtreeCount = (id: string) => folderSubtreeIds(folders, id).reduce((n, fid) => n + (direct.get(fid) ?? 0), 0);
+  const selectedCount = selectedId == null ? exams.length : subtreeCount(selectedId);
+  const moveTargets = currentId != null ? flattenFolderOptions(folders, currentId) : [];
+  const breadcrumbBtn = (active: boolean) =>
+    cn(
+      "inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors",
+      active ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground",
+    );
+
+  return (
+    <div className={cn("flex flex-col gap-2 rounded-xl border border-border bg-muted/20 p-2.5", className)}>
+      <div className="flex items-center gap-0.5 overflow-x-auto">
+        <button onClick={() => onSelect(null)} className={breadcrumbBtn(selectedId == null)}>
+          {t("admin.exams.folders.all")}
+        </button>
+        {crumbs.map((c, i) => (
+          <React.Fragment key={c.id}>
+            <ChevronRight className={cn("size-3 shrink-0 text-muted-foreground/50", rtl && "rtl-flip-x")} />
+            <button
+              onClick={() => onSelect(c.id)}
+              className={cn(breadcrumbBtn(i === crumbs.length - 1), "max-w-40 truncate")}
+            >
+              {c.name}
+            </button>
+          </React.Fragment>
+        ))}
+        <div className="ms-auto flex items-center gap-1 ps-2">
+          <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+            {t("admin.exams.folders.showing", { n: String(selectedCount) })}
+          </span>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="iconSm" aria-label={t("admin.exams.folders.manage")} disabled={busy}>
+                <MoreVertical className="size-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="max-h-80 w-64 overflow-y-auto">
+              <DropdownMenuLabel>{current?.name ?? t("admin.exams.folders.all")}</DropdownMenuLabel>
+              <DropdownMenuItem onSelect={() => onCreate(currentId)} className="gap-2">
+                <FolderPlus className="size-3.5" />
+                {currentId != null ? t("admin.exams.folders.newSubfolder") : t("admin.exams.folders.newFolder")}
+              </DropdownMenuItem>
+              {current && (
+                <DropdownMenuItem onSelect={() => onRename(current)} className="gap-2">
+                  <Pencil className="size-3.5" />
+                  {t("admin.exams.folders.rename")}
+                </DropdownMenuItem>
+              )}
+              {current && (moveTargets.length > 0 || current.parentId != null) && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuLabel>{t("admin.exams.folders.moveTo")}</DropdownMenuLabel>
+                  <DropdownMenuItem
+                    onSelect={() => onMoveFolder(current.id, null)}
+                    disabled={current.parentId == null}
+                  >
+                    {t("admin.exams.folders.topLevel")}
+                  </DropdownMenuItem>
+                  {moveTargets.map((o) => (
+                    <DropdownMenuItem
+                      key={o.id}
+                      onSelect={() => onMoveFolder(current.id, o.id)}
+                      disabled={current.parentId === o.id}
+                      className="gap-2 text-xs"
+                    >
+                      <Folder className="size-3.5 shrink-0" />
+                      <span className="truncate">{o.path}</span>
+                    </DropdownMenuItem>
+                  ))}
+                </>
+              )}
+              {current && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem className="gap-2 text-destructive focus:text-destructive" onSelect={() => setConfirm(current)}>
+                    <Trash2 className="size-3.5" />
+                    {t("admin.exams.folders.delete")}
+                  </DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </div>
+      {children.length > 0 && (
+        <div className="flex flex-wrap gap-1.5 px-0.5 pb-0.5">
+          {children.map((c) => {
+            const selected = selectedId === c.id;
+            return (
+              <button
+                key={c.id}
+                onClick={() => { haptic("selection"); onSelect(c.id); }}
+                className={cn(
+                  "inline-flex min-w-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors",
+                  selected
+                    ? "border-primary/30 bg-primary/10 text-primary"
+                    : "border-border bg-card text-foreground hover:border-primary/40 hover:shadow-xs",
+                )}
+              >
+                <Folder className={cn("size-3.5 shrink-0", !selected && "text-muted-foreground")} />
+                <span className="max-w-40 truncate">{c.name}</span>
+                <span className="shrink-0 tabular-nums text-muted-foreground/80">{subtreeCount(c.id)}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* ── Delete confirmation: scope always stated, nothing silent ── */}
+      <AlertDialog open={confirm != null} onOpenChange={(o) => !o && setConfirm(null)}>
+        {confirm && (() => {
+          const nested = folderSubtreeIds(folders, confirm.id).length - 1;
+          const parentName = confirm.parentId != null ? (folders.find((f) => f.id === confirm.parentId)?.name ?? null) : null;
+          return (
+            <>
+              <AlertDialogHeader>
+                <AlertDialogTitle>{t("admin.exams.folderDeleteTitle", { name: confirm.name })}</AlertDialogTitle>
+                <AlertDialogDescription>
+                  {nested > 0
+                    ? t("admin.exams.folderDeleteCascade", { n: String(nested), parent: parentName ?? t("admin.exams.folders.topLevel") })
+                    : t("admin.exams.folderDeleteBody", { parent: parentName ?? t("admin.exams.folders.topLevel"), n: String(folderExamCounts<AdminExam>(exams).get(confirm.id) ?? 0) })}
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel disabled={busy}>{t("common.cancel")}</AlertDialogCancel>
+                <AlertDialogAction
+                  disabled={busy}
+                  className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                  onClick={() => {
+                    const target = confirm;
+                    setConfirm(null);
+                    onDelete(target, nested > 0);
+                  }}
+                >
+                  {t("admin.exams.folders.deleteConfirm")}
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </>
+          );
+        })()}
+      </AlertDialog>
+    </div>
+  );
+}
+
+/** Create/rename dialog for one folder (shared by the header button and the
+ *  ⋯ menu). The worker owns every rule (sibling names, depth cap, cycles). */
+function ExamFolderDialog({
+  state,
+  folders,
+  busy,
+  onClose,
+  onSubmit,
+}: {
+  state: { mode: "create"; parentId: string | null } | { mode: "rename"; folder: AdminExamFolder };
+  folders: AdminExamFolder[];
+  busy: boolean;
+  onClose: () => void;
+  onSubmit: (name: string) => Promise<void>;
+}) {
+  const { t } = useI18n();
+  const [name, setName] = React.useState(state.mode === "rename" ? state.folder.name : "");
+  React.useEffect(() => {
+    if (state.mode === "rename") setName(state.folder.name);
+  }, [state]);
+  const parentName =
+    state.mode === "create" && state.parentId != null
+      ? (folders.find((f) => f.id === state.parentId)?.name ?? null)
+      : null;
+  return (
+    <Dialog open onOpenChange={(o) => !o && onClose()}>
+      <DialogContent className="max-w-sm">
+        <DialogHeader>
+          <DialogTitle>
+            {state.mode === "create" ? t("admin.exams.folderCreateTitle") : t("admin.exams.folderRenameTitle")}
+          </DialogTitle>
+          <DialogDescription>
+            {state.mode === "create"
+              ? parentName
+                ? t("admin.exams.folderCreateInside", { parent: parentName })
+                : t("admin.exams.folderCreateRoot")
+              : undefined}
+          </DialogDescription>
+        </DialogHeader>
+        <Input
+          autoFocus
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder={t("admin.exams.folders.namePlaceholder")}
+          className="text-sm"
+          aria-label={t("admin.exams.folders.namePlaceholder")}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && name.trim() && !busy) {
+              e.preventDefault();
+              void onSubmit(name.trim());
+            }
+          }}
+        />
+        <DialogFooter>
+          <Button variant="outline" size="sm" onClick={onClose} disabled={busy}>{t("common.cancel")}</Button>
+          <Button size="sm" onClick={() => void onSubmit(name.trim())} disabled={busy || !name.trim()} className="gap-1.5">
+            {busy && <RefreshCw className="size-3.5 animate-spin" />}
+            {state.mode === "create" ? t("admin.exams.folderCreateSubmit") : t("admin.exams.folderRenameSubmit")}
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Per-row "move to folder" menu for the exam table. Unfiled is the first
+ *  entry — moving back out of organization must be as easy as moving in. */
+function ExamRowMoveMenu({ folders, onMove }: { folders: AdminExamFolder[]; onMove: (folderId: string | null) => void }) {
+  const { t } = useI18n();
+  const options = flattenFolderOptions(folders);
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="ghost" size="iconSm" aria-label={t("admin.exams.moveExam")} title={t("admin.exams.moveExam")}>
+          <FolderPlus className="size-4" />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="max-h-72 w-56 overflow-y-auto">
+        <DropdownMenuLabel>{t("admin.exams.moveExam")}</DropdownMenuLabel>
+        <DropdownMenuItem onSelect={() => { haptic("light"); onMove(null); }}>
+          {t("admin.exams.fieldFolderUnfiled")}
+        </DropdownMenuItem>
+        <DropdownMenuSeparator />
+        {options.map((o) => (
+          <DropdownMenuItem key={o.id} onSelect={() => { haptic("light"); onMove(o.id); }} className="gap-2 text-xs">
+            <Folder className="size-3.5 shrink-0" />
+            <span className="truncate">{o.path}</span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }
 

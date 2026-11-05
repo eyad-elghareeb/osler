@@ -15,6 +15,7 @@
 
 import {
   type ExamSummary,
+  type ExamFolderInfo,
   type ExamStartPayload,
   type ExamResultSummary,
   type ExamAnswerValue,
@@ -247,6 +248,9 @@ const CACHE_KEY = "osler-exam-cache-v1";
 export interface ExamCache {
   exams: ExamSummary[];
   results: ExamResultSummary[];
+  /** Browsable folder tree (top folders + ancestors of referenced ones).
+   *  Empty for exam-less instances and for pre-0002 caches. */
+  folders?: ExamFolderInfo[];
   serverTime: number;
   fetchedAt: number;
   /** True when the worker reports the dedicated exams DB as unbound — the
@@ -273,6 +277,7 @@ export async function refreshExamsCache(): Promise<ExamCache | null> {
       const cache: ExamCache = {
         exams: list?.exams ?? [],
         results: results?.results ?? [],
+        folders: list?.folders ?? [],
         serverTime: Math.max(list?.serverTime ?? 0, results?.serverTime ?? 0, Date.now()),
         fetchedAt: Date.now(),
         notConfigured: !!(list as { notConfigured?: boolean } | null)?.notConfigured,

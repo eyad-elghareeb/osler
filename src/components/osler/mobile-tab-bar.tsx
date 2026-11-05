@@ -37,7 +37,7 @@ const TABS: TabItem[] = [
   { id: "dashboard", labelKey: "nav.dashboard", icon: LayoutDashboard },
   // The exams route lives inside the QBank hub (4th tab) — QBank stays
   // highlighted there so the grouping reads on mobile too.
-  { id: "qbank", labelKey: "nav.qbank", icon: ListChecks, isActive: (v) => v === "qbank" || v === "exams" },
+  { id: "qbank", labelKey: "nav.qbank", icon: ListChecks, isActive: (v) => v === "qbank" },
   {
     id: "learn",
     labelKey: "nav.learn",

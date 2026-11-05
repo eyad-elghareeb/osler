@@ -39,6 +39,7 @@ export function HomeView({
   onStartExam,
   onResumeActive,
   folderUid,
+  examFocus = null,
 }: {
   testMode: TestMode;
   onTestModeChange: (m: TestMode) => void;
@@ -79,6 +80,9 @@ export function HomeView({
   onStartExam?: (state: ActiveExamState) => void;
   /** Deep-linked folder (?folder=<uid>) — passed straight to the Content tab. */
   folderUid?: string | null;
+  /** ?exam=&attempt=&tab=exams handoff — passed straight to the Exams tab so
+   *  a released attempt opens directly in result view. */
+  examFocus?: { examId: string | null; attemptId: string | null } | null;
 }) {
   const [data, setData] = React.useState<{
     items: PackEntry[];
@@ -374,10 +378,8 @@ export function HomeView({
                 </div>
               )}
               {activeTab === "exams" && (
-                <div className="osler-page flex-1 min-h-0" data-walkthrough="qbank-exams">
-                  <div className="osler-page__inner osler-page__inner--wide">
-                    <ExamsView embedded onStartExam={onStartExam} />
-                  </div>
+                <div data-walkthrough="qbank-exams" className="flex-1 min-h-0 flex flex-col">
+                  <ExamsView onStartExam={onStartExam} examFocus={examFocus} />
                 </div>
               )}
           </motion.div>

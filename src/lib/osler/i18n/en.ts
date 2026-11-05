@@ -2748,6 +2748,8 @@ export const en = {
     "exam.hub.rowQuestions": "{n} questions",
     "exam.hub.resultsOn": "Results on {date}",
     "exam.hub.gradingInProgress": "Being graded",
+    "exam.hub.folders.all": "All exams",
+    "exam.hub.folders.exams": "{n} exams",
 
     "exam.start.title": "Start “{title}”?",
     "exam.start.body": "Check the rules — the timer cannot be paused once you start.",

@@ -183,9 +183,9 @@ export function NotificationsPanel({
     onOpenChange(false);
     const exam = n.link?.exam;
     if (exam) {
-      navigate("exams", { exam: exam.examId, attempt: exam.attemptId });
+      navigate("qbank", { tab: "exams", exam: exam.examId, attempt: exam.attemptId });
     } else {
-      navigate("exams");
+      navigate("qbank", { tab: "exams" });
     }
   };
 

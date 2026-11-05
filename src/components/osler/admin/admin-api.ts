@@ -1118,7 +1118,18 @@ export const adminApi = {
   deleteTicket:    (id: string)                  => req<{ ok: boolean }>(`/v1/admin/tickets/${encodeURIComponent(id)}`, "DELETE"),
 
   // Exams (admin only) — see cloudflare/worker/src/exams.ts
-  listExams:      ()                            => req<{ exams: AdminExam[]; notConfigured?: boolean }>("/v1/admin/exams"),
+  listExams:      ()                            => req<{ exams: AdminExam[]; folders?: AdminExamFolder[]; notConfigured?: boolean }>("/v1/admin/exams"),
+  /** Folder tree for the exams console (nested organization). */
+  examFolders: {
+    list:   () => req<{ folders: AdminExamFolder[] }>("/v1/admin/exams/folders"),
+    create: (name: string, parentId?: string | null) => req<{ folder: AdminExamFolder }>("/v1/admin/exams/folders", "POST", { name, parentId: parentId == null ? null : parentId }),
+    /** Rename and/or move within the tree (parentId: null = top level). */
+    update: (id: string, patch: { name?: string; parentId?: string | null }) =>
+                                                     req<{ folder: AdminExamFolder }>(`/v1/admin/exams/folders/${encodeURIComponent(id)}`, "PATCH", patch),
+    /** Deletes the folder; nested exams move up to its parent. With
+     *  cascade=true nested folders disappear too (their exams move as well). */
+    delete: (id: string, cascade = false)          => req<{ ok: boolean; movedExams: number; deletedFolders: number }>(`/v1/admin/exams/folders/${encodeURIComponent(id)}?cascade=${cascade ? 1 : 0}`, "DELETE"),
+  },
   createExam:     (payload: AdminExamConfig)    => req<{ exam: AdminExam }>("/v1/admin/exams", "POST", payload),
   updateExam:     (id: string, patch: Partial<AdminExamConfig> & { title?: string; refreshQuestionCount?: boolean }) =>
                                                    req<{ exam: AdminExam }>(`/v1/admin/exams/${id}`, "PATCH", patch),
@@ -1673,6 +1684,17 @@ export interface AdminExam {
   /** Attempts with written answers awaiting manual grading. */
   pendingGradingAttempts: number;
   avgScorePercent: number | null;
+  /** Browsable organization (0002). */
+  folderId: string | null;
+  folderName: string | null;
+}
+
+/** One browsable exam folder (nested tree, worker exams 0002). */
+export interface AdminExamFolder {
+  id: string;
+  parentId: string | null;
+  name: string;
+  position: number;
 }
 
 export interface AdminExamConfig {
@@ -1689,6 +1711,8 @@ export interface AdminExamConfig {
   showAnswers?: "full" | "score_only";
   passingPercent?: number | null;
   shuffleQuestions?: boolean;
+  /** Target folder; null/omitted = unfiled. */
+  folderId?: string | null;
 }
 
 export interface AdminExamAttemptRow {

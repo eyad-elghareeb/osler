@@ -988,9 +988,21 @@ export interface ExamSummary {
   releasedAt: number | null;
   released: boolean;
   createdAt: number;
+  /** Browsable organization (0002): unfiled exams carry null. */
+  folderId: string | null;
+  /** Resolved server-side so lists never re-join folders client-side. */
+  folderName: string | null;
   myAttempts: number;
   myActiveAttempt: { id: string; deadlineAt: number; startedAt: number; attemptNumber: number } | null;
   myBestResult: { attemptId: string; scorePercent: number; correctCount: number; totalQuestions: number; submittedAt: number; passingPercent: number | null; gradingStatus?: ExamGradingStatus } | null;
+}
+
+/** One browsable exam folder (nested tree, 0002). */
+export interface ExamFolderInfo {
+  id: string;
+  parentId: string | null;
+  name: string;
+  position: number;
 }
 
 export type ExamGradingStatus = "auto" | "pending" | "graded";
@@ -1118,11 +1130,11 @@ export interface ExamAttemptResult {
 
 /** List exams visible to the signed-in student. Null when cloud is off.
  *  notConfigured: the instance's dedicated exams DB is not bound. */
-export async function listExams(): Promise<{ exams: ExamSummary[]; serverTime: number; notConfigured?: boolean } | null> {
+export async function listExams(): Promise<{ exams: ExamSummary[]; folders?: ExamFolderInfo[]; serverTime: number; notConfigured?: boolean } | null> {
   const session = readCloudSession();
   if (!session) return null;
   try {
-    return await request<{ exams: ExamSummary[]; serverTime: number }>("/v1/exams", { method: "GET" }, session.token);
+    return await request<{ exams: ExamSummary[]; folders?: ExamFolderInfo[]; serverTime: number }>("/v1/exams", { method: "GET" }, session.token);
   } catch (error) {
     if (error instanceof CloudApiError && error.status === 404) return { exams: [], serverTime: Date.now() };
     throw error;

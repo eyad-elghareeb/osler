@@ -58,6 +58,12 @@ interface QBankStudioProps {
   /** Deep-linked folder node (?folder=<uid>) — opens the Content tab inside
    *  that folder so "back from a session" restores the exact browsing spot. */
   folder?: string | null;
+  /** Arrived via /qbank?tab=<name> — force the hub's initial tab. */
+  tab?: string | null;
+  /** Arrived via /qbank?tab=exams&exam=<id>&attempt=<id> — land on the Exams
+   *  tab with the released attempt's result open (notifications, tracker,
+   *  the post-submit handoff). */
+  examFocus?: { examId: string | null; attemptId: string | null } | null;
   /** Arrived via /qbank?review=SESSION_ID — open the saved session in
    *  read-only review mode. The session's questionRefs are rebuilt into a
    *  PoolQuestion[] and pushed through `startCustomSession({ isReview: true })`. */
@@ -88,9 +94,11 @@ export function QBankStudio({
   forceResume = false,
   uid,
   folder,
+  tab,
   reviewSessionId,
   retakeSessionId,
   examLaunch = false,
+  examFocus = null,
 }: QBankStudioProps = {}) {
   const { navigate } = useOslerRouter();
   const router = useRouter();
@@ -182,6 +190,14 @@ export function QBankStudio({
   React.useEffect(() => {
     if (folder) setHomeTab("content");
   }, [folder]);
+  // Deep-linked tab (?tab=...) + exam focus (?exam=&attempt=&tab=exams):
+  // notifications, tracker rows and the post-submit result handoff all land
+  // through here (the standalone /exams route was retired — exams only live
+  // in this hub now).
+  React.useEffect(() => {
+    if (tab === "exams" || examFocus?.examId) setHomeTab("exams");
+    else if (tab === "content" || tab === "create" || tab === "tracker") setHomeTab(tab);
+  }, [tab, examFocus?.examId]);
 
   const [startDialogOpen, setStartDialogOpen] = React.useState(false);
   const [startPromptUid, setStartPromptUid] = React.useState<string | null>(null);
@@ -984,7 +1000,7 @@ export function QBankStudio({
     examLaunchFiredRef.current = true;
     void loadActiveExam().then((state) => {
       if (!state || state.questions.length === 0) {
-        navigate("exams");
+        setHomeTab("exams");
         return;
       }
       examStateRef.current = state;
@@ -1088,7 +1104,7 @@ export function QBankStudio({
       if (auto) toast({ title: t("exam.submitted.autoTitle"), description: t("exam.submitted.body") });
       setSession(null);
       setMode("home");
-      navigate("exams", { exam: ref.examId, attempt: ref.attemptId });
+      navigate("qbank", { exam: ref.examId, attempt: ref.attemptId });
     } catch {
       toast({ title: t("exam.runner.submitErrorTitle"), variant: "destructive" });
     }
@@ -1968,7 +1984,9 @@ export function QBankStudio({
         onStartCustomSession={startCustomSession}
         onStartExam={startExamSession}
         onResumeActive={resumeActiveSession}
-        folderUid={folder}      />
+        folderUid={folder}
+        examFocus={examFocus}
+      />
       {startDialogOpen && activeItem && activeContent && (activeContent.type === "quiz" || activeContent.type === "bank" || activeContent.type === "written") && (
         <SessionStartDialog
           open={startDialogOpen}

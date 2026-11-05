@@ -76,7 +76,6 @@ export type OslerView =
   | "learn"
   | "library"
   | "qbank"
-  | "exams"
   | "flashcards"
   | "osce"
   | "videos"
@@ -105,7 +104,6 @@ export const LEARN_SUBVIEWS: ReadonlySet<OslerView> = new Set([
 const VIEW_ORDER: OslerView[] = [
   "dashboard",
   "qbank",
-  "exams",
   "learn",
   "library",
   "flashcards",
@@ -389,7 +387,7 @@ export function AppShell({ children }: AppShellProps) {
   const isDashboard = view === "dashboard";
   // The Exams route lives inside the QBank hub now (4th tab) — QBank stays
   // highlighted there so the nav reflects the new grouping.
-  const isQbank = view === "qbank" || view === "exams";
+  const isQbank = view === "qbank";
   // Admins (and content admins) get a topbar shortcut to /admin. The role
   // comes from the local cloud session — the admin APIs re-verify it on
   // every request, so this is purely an entrance affordance.

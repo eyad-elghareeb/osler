@@ -632,6 +632,115 @@ function normalizeAnswerMap(raw: unknown): Record<string, number | string> {
 
 /* ── Row shaping ───────────────────────────────────────────────────────── */
 
+/* ── Folders (0002) — browsable organization for scheduled exams ───────── */
+
+export interface ExamFolderOut {
+  id: string;
+  parentId: string | null;
+  name: string;
+  position: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+const EXAM_FOLDER_NAME_MAX = 200;
+/** Deepest folder level allowed (top level counts as 1). */
+const EXAM_FOLDER_MAX_DEPTH = 5;
+
+function folderPublic(row: any): ExamFolderOut {
+  return {
+    id: row.id,
+    parentId: row.parent_id == null ? null : String(row.parent_id),
+    name: String(row.name),
+    position: Number(row.position ?? 0),
+    createdAt: Number(row.created_at),
+    updatedAt: Number(row.updated_at),
+  };
+}
+
+/** Direct children of one parent within a flat folder list (server-ordered:
+ *  position hint, then name). */
+function folderChildrenRows(folders: any[], parentId: string | null): any[] {
+  return folders.filter((f) => String(f.parent_id ?? "") === (parentId ?? ""));
+}
+
+/** All folder rows ordered for tree building (position hint, then name). */
+export async function loadExamFolders(env: ExamEnv): Promise<any[]> {
+  const rows = await examDb(env).prepare("SELECT * FROM exam_folders ORDER BY position, name LIMIT 500").all<any>();
+  return rows.results ?? [];
+}
+
+/** Trimmed + bounded folder name, or null when absent/empty. */
+function folderNameOf(body: any): string | null {
+  if (typeof body?.name !== "string") return null;
+  const name = body.name.trim();
+  return name.length === 0 || name.length > EXAM_FOLDER_NAME_MAX ? null : name;
+}
+
+/** Case-insensitive sibling-name uniqueness (mirrors
+ *  idx_exam_folders_sibling on COALESCE(parent_id,''), lower(name)). */
+async function folderSiblingTaken(db: D1Database, parentId: string | null, name: string, exceptId?: string): Promise<boolean> {
+  const row = await db.prepare(
+    `SELECT 1 FROM exam_folders WHERE COALESCE(parent_id, '') = ? AND lower(name) = lower(?) ${exceptId ? "AND id != ?" : ""} LIMIT 1`,
+  ).bind(parentId ?? "", name, ...(exceptId ? [exceptId] : [])).first();
+  return row != null;
+}
+
+/** 1-based nesting depth of a folder (0 when no id given). Parents are
+ *  walked id-by-id; folder levels are single digits, so this stays O(depth). */
+async function folderDepth(db: D1Database, id: string | null): Promise<number> {
+  let depth = 0;
+  let cursor: string | null = id;
+  while (cursor != null) {
+    depth += 1;
+    if (depth > EXAM_FOLDER_MAX_DEPTH + 1) return depth; // bail out: cycle in data
+    const row = await db.prepare("SELECT parent_id FROM exam_folders WHERE id = ?").bind(cursor).first<any>();
+    cursor = row?.parent_id == null ? null : String(row.parent_id);
+  }
+  return depth;
+}
+
+/** Ids of a folder + every descendant (folder tables are tiny; walk in JS). */
+function folderSubtreeIds(folders: any[], rootId: string): string[] {
+  const ids: string[] = [];
+  const walk = (parentId: string) => {
+    for (const child of folderChildrenRows(folders, parentId)) {
+      ids.push(child.id);
+      walk(child.id);
+    }
+  };
+  walk(rootId);
+  ids.push(rootId);
+  return ids;
+}
+
+/** Validate a body's folderId reference (null/absent = unfiled). Returns the
+ *  normalized id (or null), or an error string. */
+async function examFolderIdOf(env: ExamEnv, raw: unknown): Promise<{ ok: true; id: string | null } | { ok: false; error: string }> {
+  if (raw == null) return { ok: true, id: null };
+  if (typeof raw !== "string") return { ok: false, error: "folderId must be null or a folder id" };
+  const exists = await examDb(env).prepare("SELECT 1 FROM exam_folders WHERE id = ?").bind(raw).first();
+  if (!exists) return { ok: false, error: "folderId does not reference an existing folder" };
+  return { ok: true, id: raw };
+}
+
+/** Every visible folder for a student-facing list: the folders exams live
+ *  in plus all their ancestors (emptier twin folders are not shared). */
+function relevantFolderIds(all: any[], referenced: Set<string>): any[] {
+  const byId = new Map(all.map((f) => [f.id, f]));
+  const out = new Map<string, any>();
+  for (const id of referenced) {
+    let cursor: string | null = id;
+    while (cursor != null && !out.has(cursor)) {
+      const row = byId.get(cursor);
+      if (!row) break;
+      out.set(cursor, row);
+      cursor = row.parent_id == null ? null : String(row.parent_id);
+    }
+  }
+  return [...out.values()];
+}
+
 function examPublic(row: any, my: { attempts: number; active: any | null; best: any | null } | null) {
   return {
     id: row.id,
@@ -653,6 +762,8 @@ function examPublic(row: any, my: { attempts: number; active: any | null; best: 
      *  fired yet — lets the hub show "results on <date>". */
     releaseAt: row.release_at == null ? null : Number(row.release_at),
     released: row.released_at != null,
+    folderId: row.folder_id ?? null,
+    folderName: row.folder_name ?? null,
     createdAt: Number(row.created_at),
     ...(my
       ? { myAttempts: my.attempts, myActiveAttempt: my.active, myBestResult: my.best }
@@ -780,7 +891,25 @@ const EXAM_SCHEMA_SQL = [
   `CREATE INDEX IF NOT EXISTS exam_attempts_grading ON exam_attempts(grading_status, submitted_at) WHERE grading_status = 'pending'`,
   `CREATE INDEX IF NOT EXISTS exam_attempts_exam_status ON exam_attempts(exam_id, status)`,
   `CREATE INDEX IF NOT EXISTS exam_attempts_sweep ON exam_attempts(deadline_at) WHERE status = 'in_progress'`,
+  /* ── 0002 folders: applied AFTER the guarded ALTER below, so the
+   *  exams(folder_id) index only ever builds once the column exists. ── */
+  `CREATE TABLE IF NOT EXISTS exam_folders (
+  id         TEXT NOT NULL PRIMARY KEY,
+  parent_id  TEXT REFERENCES exam_folders(id) ON DELETE CASCADE,
+  name       TEXT NOT NULL CHECK (length(name) >= 1 AND length(name) <= 200),
+  position   INTEGER NOT NULL DEFAULT 0,
+  created_by TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+)`,
+  `CREATE INDEX IF NOT EXISTS exams_folder ON exams(folder_id)`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS idx_exam_folders_sibling ON exam_folders(COALESCE(parent_id, ''), lower(name))`,
 ];
+
+/** Migrations-exams/0002 equivalent applied by ensureExamSchema AFTER the
+ *  base schema: SQLite cannot "ADD COLUMN IF NOT EXISTS", so the
+ *  exam-foldering column is added through a checked ALTER instead. */
+const EXAM_FOLDER_COLUMN = "PRAGMA table_info(exams)";
 
 let examSchemaReady: Promise<void> | null = null;
 
@@ -793,7 +922,15 @@ export function ensureExamSchema(env: ExamEnv): Promise<void> {
   if (!env.EXAMS_DB) return Promise.resolve();
   if (!examSchemaReady) {
     const db = env.EXAMS_DB;
-    examSchemaReady = db.batch(EXAM_SCHEMA_SQL.map((sql) => db.prepare(sql))).then(() => undefined);
+    examSchemaReady = (async () => {
+      await db.batch(EXAM_SCHEMA_SQL.map((sql) => db.prepare(sql)));
+      // 0002: migrated databases and self-healed fresh ones all
+      // reach the folder column through this guarded ALTER.
+      const cols = await db.prepare(EXAM_FOLDER_COLUMN).all<any>();
+      if (!(cols.results ?? []).some((c) => c.name === "folder_id")) {
+        await db.prepare("ALTER TABLE exams ADD COLUMN folder_id TEXT").run();
+      }
+    })().then(() => undefined);
     examSchemaReady.catch(() => {
       examSchemaReady = null;
     });
@@ -832,7 +969,10 @@ async function usersById(
 /* ── Shared queries ────────────────────────────────────────────────────── */
 
 async function getExam(ctx: ExamRouteCtx, examId: string): Promise<any | null> {
-  return examDb(ctx.env).prepare("SELECT * FROM exams WHERE id = ?").bind(examId).first<any>();
+  return examDb(ctx.env)
+    .prepare("SELECT e.*, f.name AS folder_name FROM exams e LEFT JOIN exam_folders f ON f.id = e.folder_id WHERE e.id = ?")
+    .bind(examId)
+    .first<any>();
 }
 
 async function getContentObject(ctx: ExamRouteCtx, contentId: string): Promise<any | null> {
@@ -1052,7 +1192,9 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
 
   /* GET /v1/exams — every exam visible to this student. */
   if (request.method === "GET" && path === "/v1/exams") {
-    const rows = await examDb(env).prepare("SELECT * FROM exams ORDER BY created_at DESC LIMIT 200").all<any>();
+    const rows = await examDb(env).prepare(
+      "SELECT e.*, f.name AS folder_name FROM exams e LEFT JOIN exam_folders f ON f.id = e.folder_id ORDER BY e.created_at DESC LIMIT 200"
+    ).all<any>();
     const exams = rows.results ?? [];
     let mine: any[] = [];
     if (exams.length > 0) {
@@ -1086,7 +1228,12 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
         : null;
       return examPublic(row, { attempts: mineAttempts.length, active: active ? { id: active.id, deadlineAt: Number(active.deadline_at), startedAt: Number(active.started_at), attemptNumber: Number(active.attempt_number) } : null, best });
     });
-    return json({ exams: out, serverTime: ctx.now() }, 200, origin, log);
+    // Only the folders housing these exams (plus their ancestors) travel to
+    // the student — the tree is organization, not a syllabus leak.
+    const folderIds = new Set(exams.map((e) => e.folder_id).filter(Boolean));
+    const folders: ExamFolderOut[] =
+      folderIds.size === 0 ? [] : relevantFolderIds(await loadExamFolders(env), folderIds).map((f) => folderPublic(f));
+    return json({ exams: out, folders, serverTime: ctx.now() }, 200, origin, log);
   }
 
   /* GET /v1/exams/results — every released result of mine (tracker panel). */
@@ -1974,6 +2121,8 @@ function adminExamPublic(row: any, agg: any) {
     releasedAt: row.released_at == null ? null : Number(row.released_at),
     releaseAt: row.release_at == null ? null : Number(row.release_at),
     notifyEmail: Number(row.notify_email ?? 1) === 1,
+    folderId: row.folder_id ?? null,
+    folderName: row.folder_name ?? null,
     closedAt: row.closed_at == null ? null : Number(row.closed_at),
     convertedAt: row.converted_at == null ? null : Number(row.converted_at),
     createdAt: Number(row.created_at),
@@ -2049,6 +2198,9 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     if (request.method === "GET" && path === "/v1/admin/exams/grading") {
       return json({ queue: [], serverTime: ctx.now(), notConfigured: true }, 200, origin, log);
     }
+    if (request.method === "GET" && path === "/v1/admin/exams/folders") {
+      return json({ folders: [] }, 200, origin, log);
+    }
     return json({ error: "Exams are not configured on this instance (dedicated EXAMS_DB binding missing)", code: "exams_not_configured" }, 503, origin, log);
   }
   await ensureExamSchema(env);
@@ -2059,7 +2211,9 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
    *  now scales with total attempts, once, instead of exams × 6 scans. */
   if (request.method === "GET" && path === "/v1/admin/exams") {
     const db = examDb(env);
-    const rows = await db.prepare("SELECT * FROM exams ORDER BY created_at DESC LIMIT 500").all<any>();
+    const rows = await db.prepare(
+      "SELECT e.*, f.name AS folder_name FROM exams e LEFT JOIN exam_folders f ON f.id = e.folder_id ORDER BY e.created_at DESC LIMIT 500"
+    ).all<any>();
     const exams = rows.results ?? [];
     const aggByExam = new Map<string, any>();
     if (exams.length > 0) {
@@ -2075,7 +2229,8 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
       ).all<any>();
       for (const r of aggs.results ?? []) aggByExam.set(r.exam_id, r);
     }
-    return json({ exams: exams.map((r) => adminExamPublic(r, aggByExam.get(r.id))) }, 200, origin, log);
+    const folders = (await loadExamFolders(env)).map((f) => folderPublic(f));
+    return json({ exams: exams.map((r) => adminExamPublic(r, aggByExam.get(r.id))), folders }, 200, origin, log);
   }
 
   /* GET /v1/admin/exams/gradebook.csv — the cross-exam gradebook. MUST be
@@ -2098,25 +2253,132 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     if (!pack) return json({ error: "The exam pack draft has no valid items (MCQs need id, 2+ options and a correct index; written prompts need a prompt; EMQ sets need valid stems)" }, 400, origin, log);
     const config = parseExamConfig(body);
     if (!config.ok) return json({ error: config.error }, 400, origin, log);
+    const folder = await examFolderIdOf(env, body.folderId);
+    if (!folder.ok) return json({ error: folder.error }, 400, origin, log);
     const title = (typeof body.title === "string" && body.title.trim()) ? body.title.trim().slice(0, 200) : (obj.title ?? "Untitled exam").slice(0, 200);
     const t = ctx.now();
     const examId = ctx.id();
     await examDb(env).prepare(
       `INSERT INTO exams (id, content_id, title, duration_minutes, attempts_policy, max_attempts, available_from, available_until,
-        release_policy, release_at, notify_email, show_answers, passing_percent, shuffle_questions, question_count, language, status, created_by, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)`
+        release_policy, release_at, notify_email, show_answers, passing_percent, shuffle_questions, question_count, language, folder_id, status, created_by, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)`
     ).bind(
       examId, contentId, title,
       config.values.durationMinutes, config.values.attemptsPolicy, config.values.maxAttempts,
       config.values.availableFrom, config.values.availableUntil,
       config.values.releasePolicy, config.values.releaseAt, config.values.notifyEmail,
       config.values.showAnswers, config.values.passingPercent,
-      config.values.shuffleQuestions, pack.length, obj.language ?? "en",
+      config.values.shuffleQuestions, pack.length, obj.language ?? "en", folder.id,
       session.user.id, t, t,
     ).run();
-    await ctx.auditLog(env, session.user.id, "exam_create", examId, { title, contentId, attemptsPolicy: config.values.attemptsPolicy, durationMinutes: config.values.durationMinutes, releaseAt: config.values.releaseAt }, log);
+    await ctx.auditLog(env, session.user.id, "exam_create", examId, { title, contentId, attemptsPolicy: config.values.attemptsPolicy, durationMinutes: config.values.durationMinutes, releaseAt: config.values.releaseAt, folderId: folder.id }, log);
     const exam = await getExam(ctx, examId);
     return json({ exam: adminExamPublic(exam, { attempts: 0, users: 0, submitted: 0, in_progress: 0, pending_grading: 0, avg_score: null }) }, 201, origin, log);
+  }
+
+  /* ── Folders: organize exams into a nested browser tree ──────────────── */
+
+  /* GET /v1/admin/exams/folders — the full tree. MUST be matched before the
+   *  generic /:id matcher ("folders" is a valid :id). */
+  if (request.method === "GET" && path === "/v1/admin/exams/folders") {
+    const folders = (await loadExamFolders(env)).map((f) => folderPublic(f));
+    return json({ folders }, 200, origin, log);
+  }
+
+  /* POST /v1/admin/exams/folders — create { name, parentId? }. */
+  if (request.method === "POST" && path === "/v1/admin/exams/folders") {
+    const body = await ctx.readJson(request).catch(() => null);
+    if (!body || typeof body !== "object") return json({ error: "Malformed request body" }, 400, origin, log);
+    const name = folderNameOf(body);
+    if (!name) return json({ error: `name is required (1–${EXAM_FOLDER_NAME_MAX} characters)` }, 400, origin, log);
+    const parentId = body.parentId == null ? null : (typeof body.parentId === "string" ? body.parentId : "");
+    if (parentId === "") return json({ error: "parentId must be null or a folder id" }, 400, origin, log);
+    if (parentId != null) {
+      const parent = await examDb(env).prepare("SELECT 1 FROM exam_folders WHERE id = ?").bind(parentId).first();
+      if (!parent) return json({ error: "parentId does not reference an existing folder" }, 400, origin, log);
+      if ((await folderDepth(examDb(env), parentId)) >= EXAM_FOLDER_MAX_DEPTH) {
+        return json({ error: `Folders nest at most ${EXAM_FOLDER_MAX_DEPTH} levels` }, 400, origin, log);
+      }
+    }
+    if (await folderSiblingTaken(examDb(env), parentId, name)) {
+      return json({ error: "A sibling folder with that name already exists" }, 409, origin, log);
+    }
+    const t = ctx.now();
+    const id = ctx.id();
+    await examDb(env).prepare(
+      "INSERT INTO exam_folders (id, parent_id, name, position, created_by, created_at, updated_at) VALUES (?, ?, ?, 0, ?, ?, ?)"
+    ).bind(id, parentId, name, session.user.id, t, t).run();
+    await ctx.auditLog(env, session.user.id, "exam_folder_create", id, { name, parentId }, log);
+    return json({ folder: folderPublic({ id, parent_id: parentId, name, position: 0, created_at: t, updated_at: t }) }, 201, origin, log);
+  }
+
+  /* PATCH /v1/admin/exams/folders/:id — rename, or move within the tree.
+   *  Moves are validated against cycles and the depth cap. */
+  const folderIdPathMatch = path.match(/^\/v1\/admin\/exams\/folders\/([^/]+)$/);
+  if (folderIdPathMatch && (request.method === "PATCH" || request.method === "DELETE")) {
+    const folderId = decodeURIComponent(folderIdPathMatch[1]);
+    const db = examDb(env);
+    const folder = await db.prepare("SELECT * FROM exam_folders WHERE id = ?").bind(folderId).first<any>();
+    if (!folder) return json({ error: "Folder not found" }, 404, origin, log);
+
+    if (request.method === "PATCH") {
+      const body = await ctx.readJson(request).catch(() => null);
+      if (!body || typeof body !== "object") return json({ error: "Malformed request body" }, 400, origin, log);
+      const name = body.name === undefined ? folder.name : folderNameOf(body);
+      if (!name) return json({ error: `name must be 1–${EXAM_FOLDER_NAME_MAX} characters` }, 400, origin, log);
+      let parentId: string | null;
+      if (body.parentId === undefined) {
+        parentId = folder.parent_id == null ? null : String(folder.parent_id);
+      } else if (body.parentId === null) {
+        parentId = null;
+      } else if (typeof body.parentId === "string") {
+        parentId = body.parentId;
+      } else {
+        return json({ error: "parentId must be null or a folder id" }, 400, origin, log);
+      }
+      if (parentId && parentId !== folderId) {
+        const parent = await db.prepare("SELECT 1 FROM exam_folders WHERE id = ?").bind(parentId).first();
+        if (!parent) return json({ error: "parentId does not reference an existing folder" }, 400, origin, log);
+        const descendants = folderSubtreeIds((await loadExamFolders(env)), folderId);
+        if (descendants.includes(parentId)) {
+          return json({ error: "A folder cannot be moved inside its own subtree", code: "folder_cycle" }, 400, origin, log);
+        }
+        // New nesting depth: ancestors of the (new) parent, below itself.
+        const ancestors = await folderDepth(db, parentId);
+        if (ancestors + 1 > EXAM_FOLDER_MAX_DEPTH) {
+          return json({ error: `Folders nest at most ${EXAM_FOLDER_MAX_DEPTH} levels` }, 400, origin, log);
+        }
+      } else if (parentId === folderId) {
+        return json({ error: "A folder cannot be its own parent", code: "folder_cycle" }, 400, origin, log);
+      }
+      if (await folderSiblingTaken(db, parentId, name, folderId)) {
+        return json({ error: "A sibling folder with that name already exists" }, 409, origin, log);
+      }
+      await db.prepare("UPDATE exam_folders SET parent_id = ?, name = ?, updated_at = ? WHERE id = ?")
+        .bind(parentId, name, ctx.now(), folderId).run();
+      await ctx.auditLog(env, session.user.id, "exam_folder_update", folderId, { name, parentId, previous: { name: folder.name, parentId: folder.parent_id } }, log);
+      return json({ folder: folderPublic({ ...folder, parent_id: parentId, name }) }, 200, origin, log);
+    }
+
+    /* DELETE /v1/admin/exams/folders/:id[?cascade=1] — the subtree's exams
+     *  move up to the deleted folder's parent; cascading removes nested
+     *  folders too. Nothing is ever lost to the void. */
+    const cascade = url.searchParams.get("cascade") === "1";
+    const foldersNow = await loadExamFolders(env);
+    const children = folderChildrenRows(foldersNow, folderId);
+    if (children.length > 0 && !cascade) {
+      return json({ error: "This folder still contains subfolders — delete them first, or pass cascade=1", code: "folder_not_empty", subfolders: children.length }, 409, origin, log);
+    }
+    const subtreeIds = folderSubtreeIds(foldersNow, folderId);
+    const placeholders = subtreeIds.map(() => "?").join(",");
+    const moveExams = await db.prepare(
+      `UPDATE exams SET folder_id = ?, updated_at = ? WHERE folder_id IN (${placeholders})`
+    ).bind(folder.parent_id ?? null, ctx.now(), ...subtreeIds).run();
+    const deleted = await db.prepare(
+      `DELETE FROM exam_folders WHERE id IN (${placeholders})`
+    ).bind(...subtreeIds).run();
+    await ctx.auditLog(env, session.user.id, "exam_folder_delete", folderId, { name: folder.name, cascade, movedExams: moveExams.meta?.changes ?? 0, deletedFolders: subtreeIds.length }, log);
+    return json({ ok: true, movedExams: moveExams.meta?.changes ?? 0, deletedFolders: deleted.meta?.changes ?? subtreeIds.length }, 200, origin, log);
   }
 
   /* GET /v1/admin/exams/grading — the manual grading queue: every submitted
@@ -2301,17 +2563,31 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
       if (!loaded) return json({ error: "The exam pack draft has no valid items" }, 400, origin, log);
       questionCount = loaded.pack.length;
     }
-    await examDb(env).prepare(
-      `UPDATE exams SET title = ?, duration_minutes = ?, attempts_policy = ?, max_attempts = ?, available_from = ?, available_until = ?,
-       release_policy = ?, release_at = ?, notify_email = ?, show_answers = ?, passing_percent = ?, shuffle_questions = ?, question_count = ?, updated_at = ? WHERE id = ?`
-    ).bind(
-      title, config.values.durationMinutes, config.values.attemptsPolicy, config.values.maxAttempts,
-      config.values.availableFrom, config.values.availableUntil, config.values.releasePolicy,
-      config.values.releaseAt, config.values.notifyEmail, config.values.showAnswers,
-      config.values.passingPercent, config.values.shuffleQuestions,
-      questionCount, ctx.now(), examId,
-    ).run();
-    await ctx.auditLog(env, session.user.id, "exam_update", examId, { title, releaseAt: config.values.releaseAt, notifyEmail: config.values.notifyEmail }, log);
+    // folderId moves are independent of the schedule config: a bare
+    // re-filing PATCH must not re-dirty the exam's config columns.
+    const onlyFolder = body.folderId !== undefined && Object.keys(body).every((k) => k === "folderId");
+    let folderId: string | null = null;
+    if (body.folderId !== undefined) {
+      const folder = await examFolderIdOf(env, body.folderId);
+      if (!folder.ok) return json({ error: folder.error }, 400, origin, log);
+      folderId = folder.id;
+    }
+    if (!onlyFolder) {
+      await examDb(env).prepare(
+        `UPDATE exams SET title = ?, duration_minutes = ?, attempts_policy = ?, max_attempts = ?, available_from = ?, available_until = ?,
+         release_policy = ?, release_at = ?, notify_email = ?, show_answers = ?, passing_percent = ?, shuffle_questions = ?, question_count = ?, updated_at = ? WHERE id = ?`
+      ).bind(
+        title, config.values.durationMinutes, config.values.attemptsPolicy, config.values.maxAttempts,
+        config.values.availableFrom, config.values.availableUntil, config.values.releasePolicy,
+        config.values.releaseAt, config.values.notifyEmail, config.values.showAnswers,
+        config.values.passingPercent, config.values.shuffleQuestions,
+        questionCount, ctx.now(), examId,
+      ).run();
+    }
+    if (body.folderId !== undefined) {
+      await examDb(env).prepare("UPDATE exams SET folder_id = ?, updated_at = ? WHERE id = ?").bind(folderId, ctx.now(), examId).run();
+    }
+    await ctx.auditLog(env, session.user.id, "exam_update", examId, { title, releaseAt: config.values.releaseAt, notifyEmail: config.values.notifyEmail, folderId: body.folderId !== undefined ? folderId : undefined }, log);
     const updated = await getExam(ctx, examId);
     return json({ exam: adminExamPublic(updated, null) }, 200, origin, log);
   }
