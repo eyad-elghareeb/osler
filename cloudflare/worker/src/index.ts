@@ -7774,7 +7774,22 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       const rawTarget = typeof body.targetPath === "string" ? body.targetPath.trim().replace(/^\/+|\/+$/g, "") : "";
       if (rawTarget.includes("..") || rawTarget.includes("\\")) return json({ error: "Invalid targetPath" }, 400, origin, log);
       const targetPathVal = rawTarget || null;
-      await r2Put(env, r2Draft(r2Base), body.content || JSON.stringify({ title: title || "Untitled" }, null, 2));
+      // A pack created with no inline content needs a body the structured
+      // editor can open - `{"title"}` alone landed in the "no structured form"
+      // fallback instead of its engine's editor. Seed the shape each
+      // structured editor expects; library/legacy stay JSON-generic.
+      const SKELETONS: Record<string, unknown> = {
+        quiz: { questions: [] },
+        exam: { questions: [] },
+        bank: { passages: [] },
+        written: { prompts: [] },
+        mixed: { questions: [], prompts: [] },
+        flashcard: { cards: [] },
+        osce: { stations: [] },
+        video: { videos: [] },
+      };
+      const seedContent = body.content || JSON.stringify({ title: title || "Untitled", ...(SKELETONS[body.contentType] as Record<string, unknown> | undefined) }, null, 2);
+      await r2Put(env, r2Draft(r2Base), seedContent);
       try {
         await env.DB.prepare("INSERT INTO content_objects (id, r2_key_base, content_type, title, language, status, target_path, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)").bind(objectId, r2Base, body.contentType, title, body.language || "en", targetPathVal, session.user.id, now(), now()).run();
       } catch {

@@ -2538,6 +2538,31 @@ function FormEditorSwitch({
     }
     return <QuizEditor value={parsed} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} twoColumn={twoColumn} />;
   }
+  // A pack whose body predates its engine's shape (legacy `{"title"}` seeds,
+  // or a freshly created pack before its first save) still gets its own
+  // structured editor instead of the raw-JSON dead end: fall forward by
+  // contentType, normalizing the empty collection the editor expects.
+  if (contentType === "exam" || contentType === "quiz") {
+    return <QuizEditor value={{ ...parsed, questions: parsed?.questions ?? [] }} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} twoColumn={twoColumn} />;
+  }
+  if (contentType === "bank") {
+    return <BankEditor value={{ ...parsed, passages: parsed?.passages ?? [] }} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} twoColumn={twoColumn} />;
+  }
+  if (contentType === "written") {
+    return <WrittenEditor value={{ ...parsed, prompts: parsed?.prompts ?? [] }} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} twoColumn={twoColumn} />;
+  }
+  if (contentType === "mixed") {
+    return <MixedEditor value={{ ...parsed, questions: parsed?.questions ?? [], prompts: parsed?.prompts ?? [] }} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} twoColumn={twoColumn} />;
+  }
+  if (contentType === "flashcard") {
+    return <FlashcardEditor value={{ ...parsed, cards: parsed?.cards ?? [] }} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} focusId={focusId} />;
+  }
+  if (contentType === "osce") {
+    return <OsceEditor value={{ ...parsed, stations: parsed?.stations ?? [] }} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} />;
+  }
+  if (contentType === "video") {
+    return <VideoEditor value={{ ...parsed, videos: parsed?.videos ?? [] }} onChange={onChange} readOnly={readOnly} r2KeyBase={r2KeyBase} rawR2Key={rawR2Key} />;
+  }
   return (
     <div className="flex flex-col items-center justify-center h-full text-center p-6">
       <FormInput className="size-8 text-muted-foreground mb-2" />
