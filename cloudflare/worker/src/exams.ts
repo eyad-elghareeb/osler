@@ -891,8 +891,12 @@ const EXAM_SCHEMA_SQL = [
   `CREATE INDEX IF NOT EXISTS exam_attempts_grading ON exam_attempts(grading_status, submitted_at) WHERE grading_status = 'pending'`,
   `CREATE INDEX IF NOT EXISTS exam_attempts_exam_status ON exam_attempts(exam_id, status)`,
   `CREATE INDEX IF NOT EXISTS exam_attempts_sweep ON exam_attempts(deadline_at) WHERE status = 'in_progress'`,
-  /* ── 0002 folders: applied AFTER the guarded ALTER below, so the
-   *  exams(folder_id) index only ever builds once the column exists. ── */
+  /* ── 0002 folders: table + sibling-name index live in the batch (only
+   *  segment indexing exam_folders — safe pre-ALTER). The exams(folder_id)
+   *  index CANNOT run here: on a fresh self-healed database the batch first
+   *  creates exams WITHOUT folder_id, so the index creation throws "no such
+   *  column" and wedges every exam route on the isolate. It is applied by
+   *  the guarded stage in ensureExamSchema below, after the ALTER. ── */
   `CREATE TABLE IF NOT EXISTS exam_folders (
   id         TEXT NOT NULL PRIMARY KEY,
   parent_id  TEXT REFERENCES exam_folders(id) ON DELETE CASCADE,
@@ -902,7 +906,6 @@ const EXAM_SCHEMA_SQL = [
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 )`,
-  `CREATE INDEX IF NOT EXISTS exams_folder ON exams(folder_id)`,
   `CREATE UNIQUE INDEX IF NOT EXISTS idx_exam_folders_sibling ON exam_folders(COALESCE(parent_id, ''), lower(name))`,
 ];
 
@@ -930,6 +933,7 @@ export function ensureExamSchema(env: ExamEnv): Promise<void> {
       if (!(cols.results ?? []).some((c) => c.name === "folder_id")) {
         await db.prepare("ALTER TABLE exams ADD COLUMN folder_id TEXT").run();
       }
+      await db.prepare("CREATE INDEX IF NOT EXISTS exams_folder ON exams(folder_id)").run();
     })().then(() => undefined);
     examSchemaReady.catch(() => {
       examSchemaReady = null;
