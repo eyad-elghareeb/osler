@@ -1764,6 +1764,8 @@ export const arAdmin = {
     "admin.exams.needPack": "اختر حزة الاختبار أولًا",
     "admin.exams.needDuration": "أدخل مدة بين ١ و٦٠٠ دقيقة",
     "admin.exams.noPacks": "لا حزم اختبارات بعد — أنشئ واحدة في «المحتوى» بنوع exam.",
+    "admin.exams.noPacksCta": "أنشئ حزمة اختبار في «المحتوى»",
+    "admin.exams.packHint": "حزم الاختبارات مخفية عن الطلاب — يرون محاولات الاختبار ونتائجه فقط، وليس الحزمة نفسها. اكتب أسئلة جديدة هنا لتجربتها في الاختبارات فقط.",
     "admin.exams.packsLoading": "جارٍ تحميل الحزم…",
     "admin.exams.packIsDraft": "حالة الحزمة: {status}. تُقدَّم للطلاب مع حجب مفتاح الإجابة.",
     "admin.exams.packStatus.draft": "مسودة",

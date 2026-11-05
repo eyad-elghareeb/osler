@@ -23,6 +23,7 @@
 import * as React from "react";
 import {
   ArrowLeft,
+  ArrowRight,
   BarChart3,
   CalendarClock,
   CheckCircle2,
@@ -685,11 +686,20 @@ function ExamFormFields({
                 </SelectItem>
               ))}
               {!loadingPacks && examPacks.length === 0 && (
-                <div className="px-2 py-1.5 text-xs text-muted-foreground">{t("admin.exams.noPacks")}</div>
+                // The empty state is where the authoring journey starts: a
+                // dead-end "no packs" line strands the admin in the dialog.
+                <div className="flex flex-col items-start gap-1.5 px-2 py-1.5 text-xs text-muted-foreground">
+                  <span>{t("admin.exams.noPacks")}</span>
+                  <a href="/admin/content/?create=exam" className="inline-flex items-center gap-1 font-medium text-primary hover:underline">
+                    {t("admin.exams.noPacksCta")}
+                    <ArrowRight className="size-3 rtl-flip-x" />
+                  </a>
+                </div>
               )}
             </SelectContent>
           </Select>
           <p className="text-[11px] leading-relaxed text-muted-foreground">{t("admin.exams.fieldPackHint")}</p>
+          <p className="text-[11px] leading-relaxed text-muted-foreground">{t("admin.exams.packHint")}</p>
         </div>
       )}
 

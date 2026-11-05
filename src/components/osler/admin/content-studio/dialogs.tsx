@@ -73,7 +73,8 @@ import { parseContentPrefix } from "./folder-prefix";
 import type { DialogState } from "./use-content-actions";
 import type { ContentTreeNode } from "@/components/osler/admin/content-tree-pane";
 
-const CONTENT_TYPES: ContentType[] = ["quiz", "bank", "flashcard", "written", "mixed", "osce", "library", "video", "exam"];
+/** Shared with the ?create=<type> deep-link consumer in content-studio. */
+export const CONTENT_TYPE_IDS: ContentType[] = ["quiz", "bank", "flashcard", "written", "mixed", "osce", "library", "video", "exam"];
 
 // ── PathInputDialog (New file / New folder / Rename) ────────────────────────
 
@@ -291,14 +292,20 @@ export function CreateContentDialog({
   open,
   onClose,
   onCreated,
+  initialType,
 }: {
   open: boolean;
   onClose: () => void;
   onCreated: (id: string) => void;
+  /** Optional preset (deep links); only applied when the dialog opens. */
+  initialType?: ContentType;
 }) {
   const { t } = useI18n();
   const { toast } = useToast();
-  const [contentType, setContentType] = React.useState<ContentType>("library");
+  const [contentType, setContentType] = React.useState<ContentType>(initialType ?? "library");
+  React.useEffect(() => {
+    if (open && initialType) setContentType(initialType);
+  }, [open, initialType]);
   const [title, setTitle] = React.useState("");
   const [language, setLanguage] = React.useState("en");
   const [busy, setBusy] = React.useState(false);
@@ -347,7 +354,7 @@ export function CreateContentDialog({
               <Select value={contentType} onValueChange={(v) => setContentType(v as ContentType)}>
                 <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  {CONTENT_TYPES.map((ct) => (
+                  {CONTENT_TYPE_IDS.map((ct) => (
                     <SelectItem key={ct} value={ct}>{ct}</SelectItem>
                   ))}
                 </SelectContent>

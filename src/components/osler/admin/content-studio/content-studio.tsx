@@ -46,6 +46,7 @@ import {
   adminApi,
   errText,
   type ContentObject,
+  type ContentType,
   type AdminCapabilities,
 } from "@/components/osler/admin/admin-api";
 import { EmptyState } from "@/components/osler/ui-primitives";
@@ -86,6 +87,7 @@ import { ExportBundleDialog } from "./export-dialog";
 import type { BundlePack } from "./bundle";
 import { ContentSearchModal } from "./search-modal";
 import {
+  CONTENT_TYPE_IDS,
   PathInputDialog,
   DeleteConfirmDialog,
   CreateContentDialog,
@@ -285,6 +287,9 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
 
   // ── Dialog state (create / upload) ────────────────────────────────────
   const [createOpen, setCreateOpen] = React.useState(false);
+  /** Preset type for the create dialog — only used by the ?create=<type>
+   *  deep link (e.g. the exams dialog's "Create an exam pack" CTA). */
+  const [createType, setCreateType] = React.useState<ContentType | undefined>(undefined);
   const [uploadOpen, setUploadOpen] = React.useState(false);
   const [importOpen, setImportOpen] = React.useState(false);
   const [exportOpen, setExportOpen] = React.useState(false);
@@ -295,6 +300,24 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
     haptic("selection");
     setExportNodes(Array.isArray(nodes) ? nodes : [nodes]);
     setExportOpen(true);
+  }, []);
+
+  // ?create=<type> deep link — mount-time only, the param is consumed and
+  // stripped so a browser refresh never re-opens the dialog surprise-style.
+  const didConsumeCreateParam = React.useRef(false);
+  React.useEffect(() => {
+    if (didConsumeCreateParam.current) return;
+    didConsumeCreateParam.current = true;
+    const param = new URLSearchParams(window.location.search).get("create");
+    if (!param) return;
+    if (param) {
+      const type = CONTENT_TYPE_IDS.find((t) => t === param);
+      if (type) {
+        setCreateType(type);
+        setCreateOpen(true);
+      }
+    }
+    router.replace("/admin/content/");
   }, []);
 
   // ── Staged-upload overlap ─────────────────────────────────────────────
@@ -1448,7 +1471,8 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
       {/* ── Dialogs ──────────────────────────────────────────────────────── */}
       <CreateContentDialog
         open={createOpen}
-        onClose={() => setCreateOpen(false)}
+        initialType={createType}
+        onClose={() => { setCreateOpen(false); setCreateType(undefined); }}
         onCreated={(id) => router.push(`/admin/content?id=${encodeURIComponent(id)}`)}
       />
       <UploadDialog
