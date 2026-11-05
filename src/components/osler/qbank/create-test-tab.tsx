@@ -558,15 +558,29 @@ export function CreateTestTab({
                           const entry = entryByUid.get(child.uid);
                           const isChecked = selectedSourceUids.includes(child.uid);
                           const qCount = entry?.content ? countQuestions(entry.content) : child.questionCount ?? 0;
+                          // role=button div, not <button>: Radix's Checkbox
+                          // renders its own <button role=checkbox>, and a
+                          // button nested in a button is invalid HTML — the
+                          // hydration pass re-parents it (React #7419).
+                          // In-house pattern: folder-tree-nav, content-tab.
                           return (
-                            <button
+                            <div
                               key={child.uid}
+                              role="button"
+                              tabIndex={0}
                               onClick={() => toggleSource(child.uid)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" || e.key === " ") {
+                                  e.preventDefault();
+                                  toggleSource(child.uid);
+                                }
+                              }}
                               className={cn(
-                                "flex items-center gap-3 p-3 rounded-xl border transition-colors text-start",
+                                "flex items-center gap-3 p-3 rounded-xl border transition-colors text-start cursor-pointer",
                                 isChecked ? "border-primary bg-primary/5" : "border-border hover:border-primary/30",
+                                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                               )}
-                              ref={child.uid === initialSourceUid ? preselectScrollRef as React.Ref<HTMLButtonElement> : undefined}
+                              ref={child.uid === initialSourceUid ? preselectScrollRef as React.Ref<HTMLDivElement> : undefined}
                             >
                               <div
                                 className="size-9 rounded-lg flex items-center justify-center shrink-0"
@@ -584,7 +598,7 @@ export function CreateTestTab({
                                 onClick={(e) => e.stopPropagation()}
                                 className="size-4 shrink-0"
                               />
-                            </button>
+                            </div>
                           );
                         }
                         return (
@@ -653,19 +667,30 @@ export function CreateTestTab({
                         );
                       }
 
-                      // Leaf — pack with checkbox
+                      // Leaf — pack with checkbox (role=button div: Radix's
+                      // Checkbox renders its own <button role=checkbox>; a
+                      // button inside a button is invalid HTML, see above).
                       const entry = entryByUid.get(node.uid);
                       const isChecked = selectedSourceUids.includes(node.uid);
                       const qCount = entry?.content ? countQuestions(entry.content) : node.questionCount ?? 0;
                       return (
-                        <button
+                        <div
                           key={node.uid}
+                          role="button"
+                          tabIndex={0}
                           onClick={() => toggleSource(node.uid)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              toggleSource(node.uid);
+                            }
+                          }}
                           className={cn(
-                            "flex items-center gap-3 p-3 rounded-xl border transition-colors text-start",
+                            "flex items-center gap-3 p-3 rounded-xl border transition-colors text-start cursor-pointer",
                             isChecked ? "border-primary bg-primary/5" : "border-border hover:border-primary/30",
+                            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                           )}
-                          ref={node.uid === initialSourceUid ? preselectScrollRef as React.Ref<HTMLButtonElement> : undefined}
+                          ref={node.uid === initialSourceUid ? preselectScrollRef as React.Ref<HTMLDivElement> : undefined}
                         >
                           <div
                             className="size-9 rounded-lg flex items-center justify-center shrink-0"
@@ -683,7 +708,7 @@ export function CreateTestTab({
                             onClick={(e) => e.stopPropagation()}
                             className="size-4 shrink-0"
                           />
-                        </button>
+                        </div>
                       );
                     })
                   )}
