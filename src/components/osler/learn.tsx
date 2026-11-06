@@ -9,6 +9,7 @@ import {
   PlayCircle,
   ArrowRight,
   Sparkles,
+  SquareKanban,
   type LucideIcon,
 } from "lucide-react";
 import { useI18n } from "./i18n-provider";
@@ -230,6 +231,7 @@ export function Learn({ onNavigate: propOnNavigate }: LearnProps = {}) {
               t={t}
             />
           ))}
+          <TrackerCard onOpen={() => onNavigate("study-tracker")} />
         </motion.div>
       </div>
     </div>
@@ -299,6 +301,37 @@ function ModuleCard({
               <ArrowRight
                 className={cn("size-3.5", rtl && "rtl-flip-x")}
               />
+            </span>
+          </div>
+        </div>
+      </div>
+    </motion.button>
+  );
+}
+
+/** Study tracker — the always-on planning card (not engine-gated: content
+ *  is the user's own boards, not the instance's). */
+function TrackerCard({ onOpen }: { onOpen: () => void }) {
+  const { t, rtl } = useI18n();
+  return (
+    <motion.button
+      type="button"
+      onClick={onOpen}
+      variants={fadeUp}
+      whileHover={{ y: -2 }}
+      className="group relative text-start bg-card border border-border rounded-xl p-5 md:p-6 overflow-hidden transition-colors hover:border-primary/40"
+    >
+      <div className="flex items-start gap-4">
+        <div className="w-12 h-12 rounded-lg flex items-center justify-center shrink-0 bg-primary/10 text-primary">
+          <SquareKanban className="size-6" />
+        </div>
+        <div className="flex-1 min-w-0">
+          <h3 className="text-base md:text-lg font-semibold mb-1">{t("learn.tracker.title")}</h3>
+          <p className="text-xs text-muted-foreground mb-3 line-clamp-2">{t("learn.tracker.desc")}</p>
+          <div className="flex items-center justify-end">
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-primary-bright group-hover:gap-1.5 transition-all">
+              {t("learn.open")}
+              <ArrowRight className={cn("size-3.5", rtl && "rtl-flip-x")} />
             </span>
           </div>
         </div>
