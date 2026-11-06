@@ -66,16 +66,16 @@ i18n keys: `studyTracker.*` in BOTH en+ar tables   ← pending
 ## Build sequence (tick as done)
 
 1. ✅ Branch `study-tracker`; clean stale branches (none existed — only `main`).
-2. ✅ Worker `sync-docs.ts`: kind + timestamp merge field.
+2. ✅ Worker `sync-docs.ts`: kind + timestamp merge field (+ test expectation updated).
 3. ✅ `tracker/types.ts`, `defaults.ts`, `logic.ts`.
-4. In progress → `storage.ts`: DB v10 store ✅, SYNC_KINDS ✅, then tracker singleton (get/all/put/subscribe/merge/takeDirty/clearDirty/markAllDirty), `exportSyncSnapshot` tracker branch + ids filter, `mergeCloudSnapshot` branch, `importData` branch.
-5. `cloud.ts`: event map + background push dirty-only + full-push-on-fresh-baseline + clear-dirty on 2xx.
-6. `tracker/store.ts` + barrel: board/item CRUD etc.
-7. Nav wiring: `OslerView`, `LEARN_SUBVIEWS`, `VIEW_ORDER`, `routeFor`, `useCurrentView`, Learn hub card, shortcut.
-8. Components: view shell + kanban + calendar + table + editor + Osler picker (+ status-drop semantics, drag disable during edits, safe-area overlays).
-9. i18n `studyTracker.*` (en+ar same commit), then `npx tsc --noEmit`, `npm run lint`, `npm run build` (audit:bundle note), per-logical-change commits.
-10. Worker unit tests for the new kind if the worker package has a test script.
-11. Commit ends; deploy ask happens only if the user says so.
+4. ✅ `storage.ts`: DB v10 `trackerRecords` store, SYNC_KINDS entry, tracker singleton (records/get/put/merge/delete/subscribe/takeDirty/clearDirty), `exportSyncSnapshot` ids-filter, `mergeCloudSnapshot` merge, `importData` branch.
+5. ✅ `cloud.ts`: event map + dirty-only push (full on fresh baseline) + clear-dirty on 2xx.
+6. ✅ `tracker/store.ts` + barrel (commit 3821b69, 03b7989).
+7. ✅ Nav wiring: `OslerView`, `LEARN_SUBVIEWS`, `VIEW_ORDER`, `routeFor`, Learn hub card, `g t` shortcut (commits 742898b, dba114f).
+8. ✅ Components: shell + kanban (mockup drop semantics) + calendar (drag-to-reschedule + rail) + table + editor + board settings + Osler link picker.
+9. ✅ i18n `studyTracker.*` en+ar; ✅ `npx tsc --noEmit` + eslint clean. ⏳ `npm run build` + browser smoke.
+10. ✅ Worker SYNC_KINDS test updated (eb3d75c); vitest run still pending.
+11. Deploy ask happens only if the user says so.
 
 ## Open pointers
 
