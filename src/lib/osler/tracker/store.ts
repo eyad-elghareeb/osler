@@ -9,8 +9,9 @@
 
 import { storage, tracker } from "@/lib/osler/storage";
 import { useEffect, useState } from "react";
-import { applyStatusDrop } from "./logic";
+import { applyStatusDrop, todoBlocks, type TodoBlock } from "./logic";
 import { newBoard, newItem, singletonSubject } from "./defaults";
+import type { CurriculumCourse, CurriculumLecture, CurriculumLink } from "@/lib/osler/config";
 import type {
   TrackerBoard,
   TrackerColor,
@@ -299,6 +300,190 @@ export async function setItemLinks(id: string, links: TrackerLink[]): Promise<vo
   await updateItem(id, { links });
 }
 
+/* ── Advanced to-dos: subtasks, reorder, convert ────────────────────── */
+
+/** Rebuild the flat row list from blocks (parent followed by its subtasks). */
+function flattenBlocks(blocks: TodoBlock[]): TrackerTodo[] {
+  const out: TrackerTodo[] = [];
+  for (const b of blocks) out.push(b.todo, ...b.subtasks);
+  return out;
+}
+
+/** Insert a subtask at the end of its parent's block, keeping children
+ *  contiguous so a row and its subtasks move as one unit. */
+export async function addSubtask(itemId: string, parentId: string, text: string): Promise<void> {
+  const it = tracker.record(itemId);
+  if (!it || it.type !== "item") return;
+  const clean = text.trim();
+  if (!clean) return;
+  const blocks = todoBlocks(it.todos);
+  const at = blocks.findIndex((b) => b.todo.id === parentId);
+  if (at === -1) return;
+  const subtask: TrackerTodo = { id: todoId(), text: clean.slice(0, 500), done: false, parentId };
+  blocks[at].subtasks.push(subtask);
+  await updateItem(itemId, { todos: flattenBlocks(blocks) });
+}
+
+/** Move a row within its list. Top-level rows move with their whole block
+ *  (subtasks follow); subtasks slide between their siblings only. */
+export async function moveTodo(itemId: string, todoId: string, dir: -1 | 1): Promise<void> {
+  const it = tracker.record(itemId);
+  if (!it || it.type !== "item") return;
+  const blocks = todoBlocks(it.todos);
+  const row = it.todos.find((t) => t.id === todoId);
+  if (!row) return;
+  if (!row.parentId) {
+    const at = blocks.findIndex((b) => b.todo.id === todoId);
+    const to = at + dir;
+    if (at === -1 || to < 0 || to >= blocks.length) return;
+    const [block] = blocks.splice(at, 1);
+    blocks.splice(to, 0, block);
+  } else {
+    const parent = blocks.find((b) => b.todo.id === row.parentId);
+    if (!parent) return;
+    const at = parent.subtasks.findIndex((s) => s.id === todoId);
+    const to = at + dir;
+    if (at === -1 || to < 0 || to >= parent.subtasks.length) return;
+    const [sub] = parent.subtasks.splice(at, 1);
+    parent.subtasks.splice(to, 0, sub);
+  }
+  await updateItem(itemId, { todos: flattenBlocks(blocks) });
+}
+
+/** Indent a row under the top-level row above it, or outdent it back to
+ *  top level (its subtasks keep following it). Indenting a row that already
+ *  has subtasks is refused — the model holds exactly one nesting level. */
+export async function setTodoParent(itemId: string, todoId: string, indent: boolean): Promise<void> {
+  const it = tracker.record(itemId);
+  if (!it || it.type !== "item") return;
+  const row = it.todos.find((t) => t.id === todoId);
+  if (!row) return;
+  const blocks = todoBlocks(it.todos);
+  if (indent) {
+    if (row.parentId) return;
+    const at = blocks.findIndex((b) => b.todo.id === todoId);
+    if (at <= 0) return;
+    const block = blocks[at];
+    if (block.subtasks.length) return;
+    blocks.splice(at, 1);
+    blocks[at - 1].subtasks.push({ ...row, parentId: blocks[at - 1].todo.id });
+  } else {
+    if (!row.parentId) return;
+    const parent = blocks.find((b) => b.todo.id === row.parentId);
+    if (!parent) return;
+    const at = parent.subtasks.findIndex((s) => s.id === todoId);
+    if (at === -1) return;
+    const [sub] = parent.subtasks.splice(at, 1);
+    const top: TrackerTodo = { ...sub };
+    delete top.parentId;
+    // The row lands right after its former parent's block, so it reads as
+    // the next top-level row in the editor.
+    blocks.splice(blocks.findIndex((b) => b.todo.id === parent.todo.id) + 1, 0, { todo: top, subtasks: [] });
+  }
+  await updateItem(itemId, { todos: flattenBlocks(blocks) });
+}
+
+/** Turn a to-do into its own card on the same board: the row's text becomes
+ *  the title, its link carries over, its subtasks become the new card's
+ *  top-level rows. The source row (and its subtasks) are removed. */
+export async function convertTodoToItem(itemId: string, todoId: string): Promise<TrackerItem | null> {
+  const it = tracker.record(itemId);
+  if (!it || it.type !== "item") return null;
+  const row = it.todos.find((t) => t.id === todoId);
+  if (!row || !row.text.trim()) return null;
+  const blocks = todoBlocks(it.todos);
+  // A subtask converts alone; a top-level row takes its subtasks along.
+  const carry = row.parentId ? [] : (blocks.find((b) => b.todo.id === todoId)?.subtasks ?? []);
+  const spawned = newItem(it.boardId, {
+    title: row.text.trim().slice(0, 300),
+    ...(row.link ? { links: [row.link] } : {}),
+    ...(carry.length ? { todos: carry.map(({ id, text, done, link }) => ({ id, text, done, ...(link ? { link } : {}) })) } : {}),
+  });
+  const removeIds = new Set([row.id, ...carry.map((s) => s.id)]);
+  const next: TrackerItem = { ...it, todos: it.todos.filter((t) => !removeIds.has(t.id)), updatedAt: now() };
+  await tracker.putMany([next, spawned]);
+  return spawned;
+}
+
+/* ── Curriculum import (admin-defined lectures → cards) ───────────── */
+
+/** Stable dedupe key for an admin lecture: `<courseId>::<lectureId>`. */
+export function lectureKey(courseId: string, lectureId: string): string {
+  return `${courseId}::${lectureId}`;
+}
+
+/** `course::lecture` keys already imported as live cards (any board). */
+export function importedLectureIds(items: TrackerItem[]): Set<string> {
+  const out = new Set<string>();
+  for (const it of items) {
+    if (it.sourceLectureId) out.add(it.sourceLectureId);
+  }
+  return out;
+}
+
+export function curriculumLinkToTracker(l: CurriculumLink): TrackerLink {
+  return {
+    kind: l.kind,
+    ...(l.kind === "external" ? { url: l.url } : { uid: l.uid }),
+    title: l.title ?? "",
+  };
+}
+
+/** Build (but don't persist) the card an admin lecture imports to: name →
+ *  title, subject matched by label, date carried, links + todos pre-seeded,
+ *  provenance stamped for the badge and re-import detection. */
+function lectureToItem(boardId: string, board: TrackerBoard, course: CurriculumCourse, lecture: CurriculumLecture): TrackerItem {
+  const subjectLabel = lecture.subject?.trim().toLowerCase() ?? "";
+  const subjectId = subjectLabel
+    ? (board.subjects.find((s) => s.label.trim().toLowerCase() === subjectLabel)?.id ?? null)
+    : null;
+  return newItem(boardId, {
+    title: lecture.name,
+    ...(subjectId ? { subjectId } : {}),
+    ...(lecture.date ? { dueDate: lecture.date } : {}),
+    ...(lecture.links?.length ? { links: lecture.links.map(curriculumLinkToTracker) } : {}),
+    ...(lecture.todos?.length
+      ? {
+          todos: lecture.todos.map((td) => ({
+            id: todoId(),
+            text: td.text,
+            done: false,
+            ...(td.link ? { link: curriculumLinkToTracker(td.link) } : {}),
+          })),
+        }
+      : {}),
+    sourceLectureId: lectureKey(course.id, lecture.id),
+    ...(course.name ? { sourceLectureLabel: course.name } : {}),
+  });
+}
+
+/** Import one admin lecture as a card. Returns null when the board is gone
+ *  or the lecture is already imported — the UI keeps re-imports honest. */
+export async function importLecture(
+  boardId: string,
+  course: CurriculumCourse,
+  lecture: CurriculumLecture,
+): Promise<TrackerItem | null> {
+  const b = tracker.record(boardId);
+  if (!b || b.type !== "board") return null;
+  if (importedLectureIds(liveItems(readRecords())).has(lectureKey(course.id, lecture.id))) return null;
+  const item = lectureToItem(boardId, b, course, lecture);
+  await tracker.put(item);
+  return item;
+}
+
+/** Import every not-yet-imported lecture of a course in one batch.
+ *  Returns the number of cards created. */
+export async function importCourse(boardId: string, course: CurriculumCourse): Promise<number> {
+  const b = tracker.record(boardId);
+  if (!b || b.type !== "board") return 0;
+  const existing = importedLectureIds(liveItems(readRecords()));
+  const fresh = course.lectures.filter((lec) => !existing.has(lectureKey(course.id, lec.id)));
+  if (!fresh.length) return 0;
+  await tracker.putMany(fresh.map((lec) => lectureToItem(boardId, b, course, lec)));
+  return fresh.length;
+}
+
 /* ── React hook ─────────────────────────────────────────────────────── */
 
 /** Alive boards + items, live-updated from the storage cache. */
@@ -352,4 +537,11 @@ function trackerFieldId(): string {
 function randomId(): string {
   seq = (seq + 1) % 1000;
   return `opt-${String(Date.now()).slice(-6)}${String(seq).padStart(2, "0")}`;
+}
+
+let todoSeq = 0;
+/** Fresh to-do row id — same sub-ms counter trick as record ids. */
+function todoId(): string {
+  todoSeq = (todoSeq + 1) % 1000;
+  return `td-${String(Date.now()).slice(-6)}${String(todoSeq).padStart(2, "0")}`;
 }

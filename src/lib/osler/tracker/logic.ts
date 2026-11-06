@@ -13,6 +13,7 @@ import {
   type TrackerItem,
   type TrackerRecord,
   type TrackerStatus,
+  type TrackerTodo,
 } from "./types";
 import { TRACKER_STATUSES } from "./defaults";
 
@@ -46,12 +47,32 @@ export function parseDueDate(iso: string | null | undefined): Date {
   return new Date();
 }
 
+/** Locale-aware first weekday (0=Sun…6=Sat). `Intl.Locale.prototype.weekInfo`
+ *  is Firefox-first and absent on older Safari, so probe defensively and fall
+ *  back to Sunday — the default the mockup grid used. */
+export function localeWeekStart(): 0 | 1 | 2 | 3 | 4 | 5 | 6 {
+  try {
+    const locale = (Intl as { Locale?: new (tag: string) => { weekInfo?: { firstDay?: number } } }).Locale;
+    if (!locale) return 0;
+    const tag = typeof navigator !== "undefined" && navigator.language ? navigator.language : "en";
+    const first = new locale(tag).weekInfo?.firstDay;
+    if (typeof first === "number" && first >= 0 && first <= 6) return first as 0 | 1 | 2 | 3 | 4 | 5 | 6;
+  } catch {
+    // fall through
+  }
+  return 0;
+}
+
 /** Calendar grid for a month view: the 6×7 weeks covering the whole month,
- *  each cell the local "YYYY-MM-DD". Also returns that month's first/last. */
-export function monthGrid(year: number, month: number): string[] {
+ *  each cell the local "YYYY-MM-DD". Week start defaults to the user's
+ *  locale (e.g. Monday for most of Europe/ar locales) instead of the
+ *  mockup's hard-coded Sunday, so the schedule students see matches the
+ *  calendar they keep on paper. */
+export function monthGrid(year: number, month: number, weekStart = localeWeekStart()): string[] {
   const first = new Date(year, month, 1);
   const start = new Date(first);
-  start.setDate(first.getDate() - first.getDay()); // back to Sunday
+  // Shift back to the week's first day: (dow - weekStart + 7) % 7 days.
+  start.setDate(first.getDate() - ((first.getDay() - weekStart + 7) % 7));
   return Array.from({ length: 42 }, (_, i) => {
     const d = new Date(start);
     d.setDate(start.getDate() + i);
@@ -74,10 +95,37 @@ export const DUE_BUCKET_ORDER: DueBucket[] = ["overdue", "today", "week", "later
 /* ── Progress + status semantics ───────────────────────────────────── */
 
 /** Checked to-do count; empty checklists report null so the UI can offer a
- *  manual progress state instead of a misleading 0/0. */
+ *  manual progress state instead of a misleading 0/0. Subtasks count like
+ *  any other row — the bar measures every checkable step. */
 export function todoProgress(item: TrackerItem): { done: number; total: number } | null {
   if (!item.todos.length) return null;
   return { done: item.todos.filter((t) => t.done).length, total: item.todos.length };
+}
+
+/** One top-level row plus the subtasks that follow it (ordered blocks).
+ *  Orphan `parentId` references (parent deleted on another device) surface
+ *  as their own top-level block instead of vanishing. */
+export interface TodoBlock {
+  todo: TrackerTodo;
+  subtasks: TrackerTodo[];
+}
+
+export function todoBlocks(todos: TrackerTodo[]): TodoBlock[] {
+  const byId = new Set(todos.map((t) => t.id));
+  const blocks: TodoBlock[] = [];
+  const indexById = new Map<string, number>();
+  for (const t of todos) {
+    if (t.parentId && byId.has(t.parentId)) {
+      const bi = indexById.get(t.parentId);
+      if (bi != null) {
+        blocks[bi].subtasks.push(t);
+        continue;
+      }
+    }
+    indexById.set(t.id, blocks.length);
+    blocks.push({ todo: t, subtasks: [] });
+  }
+  return blocks;
 }
 
 /**
@@ -220,17 +268,43 @@ export function normalizeRecord(input: unknown): TrackerRecord | null {
   }
   if (type === "item") {
     const it = r as TrackerItem;
-    const todos = Array.isArray(it.todos)
-      ? it.todos
-          .filter((t) => t && typeof t.id === "string" && typeof t.text === "string")
-          .map((t) => ({
-            id: t.id,
-            text: t.text.slice(0, 500),
-            done: !!t.done,
-            ...(validLink(t.link) ? { link: t.link } : {}),
-          }))
-          .slice(0, 100)
-      : [];
+    // First pass — validate rows and clamp `parentId` to rows that actually
+    // exist as top-level entries (a subtask of a subtask folds up to the
+    // outer parent; a dangling parent reference drops the field).
+    const todos = (Array.isArray(it.todos) ? it.todos : [])
+      .filter((t) => t && typeof t.id === "string" && typeof t.text === "string")
+      .map((t) => ({
+        id: t.id,
+        text: t.text.slice(0, 500),
+        done: !!t.done,
+        ...(validLink(t.link) ? { link: t.link } : {}),
+        ...(typeof t.parentId === "string" && t.parentId ? { parentId: t.parentId.slice(0, 40) } : {}),
+      }))
+      .slice(0, 100);
+    // Second pass — resolve `parentId` to a top-level row: subtasks of
+    // subtasks fold up to the outer parent, dangling references drop, and
+    // cycles (possible from bad merges) are cut with a visited set.
+    const byId = new Map(todos.map((t) => [t.id, t]));
+    for (const t of todos) {
+      if (!t.parentId) continue;
+      const seen = new Set<string>([t.id, t.parentId]);
+      let target = t.parentId;
+      for (;;) {
+        const row = byId.get(target);
+        if (!row) {
+          delete t.parentId;
+          break;
+        }
+        if (!row.parentId) break; // reached a top-level row — keep it
+        if (seen.has(row.parentId)) {
+          delete t.parentId;
+          break;
+        }
+        seen.add(row.parentId);
+        target = row.parentId;
+        t.parentId = target;
+      }
+    }
     const links = Array.isArray(it.links) ? it.links.filter(validLink).slice(0, 30) : [];
     const fieldValues: Record<string, string> = {};
     if (it.fieldValues && typeof it.fieldValues === "object" && !Array.isArray(it.fieldValues)) {
@@ -252,6 +326,12 @@ export function normalizeRecord(input: unknown): TrackerRecord | null {
       notes: typeof it.notes === "string" ? it.notes.slice(0, 10000) : "",
       ...(typeof it.manualProgress === "number" && Number.isFinite(it.manualProgress)
         ? { manualProgress: Math.max(0, Math.min(100, Math.round(it.manualProgress))) }
+        : {}),
+      ...(typeof it.sourceLectureId === "string" && it.sourceLectureId.trim()
+        ? { sourceLectureId: it.sourceLectureId.slice(0, 200) }
+        : {}),
+      ...(typeof it.sourceLectureLabel === "string" && it.sourceLectureLabel.trim()
+        ? { sourceLectureLabel: it.sourceLectureLabel.slice(0, 200) }
         : {}),
       createdAt: typeof it.createdAt === "number" && Number.isFinite(it.createdAt) ? it.createdAt : updatedAt,
       updatedAt,

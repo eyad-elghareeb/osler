@@ -11,9 +11,8 @@
  */
 
 import * as React from "react";
-import { AnimatePresence } from "framer-motion";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Plus } from "lucide-react";
-import { useReducedMotion } from "framer-motion";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
@@ -64,6 +63,7 @@ interface KanbanViewProps {
 
 export function KanbanView({ board, items, groupBy, subjectById, onOpenItem, onCreateInLane, onDrop }: KanbanViewProps) {
   const { t } = useI18n();
+  const reduce = useReducedMotion();
   const lanes = groupLanes(board, items, groupBy);
   const byLane = groupItems(board, items, groupBy);
 
@@ -141,29 +141,39 @@ export function KanbanView({ board, items, groupBy, subjectById, onOpenItem, onC
                 else laneRefs.current.delete(lane.key);
               }}
               className={cn(
-                "w-[86vw] shrink-0 rounded-xl border p-2.5 sm:w-[19rem]",
-                isOver ? "border-primary bg-primary/5" : "border-border bg-muted/40",
+                "w-[86vw] shrink-0 rounded-xl border p-2.5 transition-colors duration-150 sm:w-[19rem]",
+                isOver ? "border-primary bg-primary/5 ring-1 ring-inset ring-primary/40" : "border-border bg-muted/30",
               )}
             >
               <LaneHeader lane={lane} count={laneItems.length} board={board} subjectById={subjectById} />
               <div className="mt-2.5 flex min-h-16 flex-col gap-2.5">
-                {laneItems.map((item) => (
-                  <KanbanCard
-                    key={item.id}
-                    item={item}
-                    subjectById={subjectById}
-                    ghosted={dragging?.itemId === item.id}
-                    onOpen={() => onOpenItem(item.id)}
-                    onPointerDown={(e) => beginDrag(e, item)}
-                  />
-                ))}
+                <AnimatePresence initial={false}>
+                  {laneItems.map((item) => (
+                    <motion.div
+                      key={item.id}
+                      layout={reduce ? undefined : "position"}
+                      initial={reduce ? undefined : { opacity: 0, scale: 0.96 }}
+                      animate={reduce ? undefined : { opacity: 1, scale: 1 }}
+                      exit={reduce ? undefined : { opacity: 0, scale: 0.96 }}
+                      transition={reduce ? { duration: 0 } : { type: "spring", stiffness: 420, damping: 34 }}
+                    >
+                      <KanbanCard
+                        item={item}
+                        subjectById={subjectById}
+                        ghosted={dragging?.itemId === item.id}
+                        onOpen={() => onOpenItem(item.id)}
+                        onPointerDown={(e) => beginDrag(e, item)}
+                      />
+                    </motion.div>
+                  ))}
+                </AnimatePresence>
                 <button
                   type="button"
                   onClick={() => {
                     haptic("light");
                     onCreateInLane(laneDropFor(groupBy, lane, todayLocal()));
                   }}
-                  className="flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-border py-1.5 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+                  className="flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-transparent py-1.5 text-xs text-muted-foreground/80 transition-colors hover:border-primary/40 hover:bg-accent/50 hover:text-foreground"
                 >
                   <Plus className="size-3.5" />
                   {t("studyTracker.lane.addTask")}

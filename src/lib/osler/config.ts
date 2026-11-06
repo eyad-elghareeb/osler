@@ -241,6 +241,71 @@ export interface WizardConfig {
   version: number;
 }
 
+/* ─────────────────────────── Curriculum ────────────────────────────── */
+
+/**
+ * Instance-defined curriculum — the admin's course → lecture structure that
+ * the study tracker imports as cards. This is ADMIN-controlled instance data
+ * (like engines): students never edit it, they import lectures into their own
+ * boards and can still add their own tasks on top.
+ *
+ * Lives in `osler.config.json` because that file is THE instance surface —
+ * public, runtime-loaded, admin-editable via the Tauri panel's Config Editor
+ * (which writes it through `write_config`). No worker/schema change needed;
+ * every deployment's curriculum differs by design.
+ */
+
+/** Which Osler content a curriculum link deep-links to (exam packs excluded
+ *  — they are not public content routes, same rule as the tracker picker). */
+export type CurriculumLinkKind = "qbank" | "flashcard" | "osce" | "video" | "library" | "external";
+
+/** One attachable link on a lecture — mirrors the tracker's `TrackerLink`. */
+export interface CurriculumLink {
+  kind: CurriculumLinkKind;
+  /** Osler content uid (pack uid / video id / article file). */
+  uid?: string;
+  /** External href (kind === "external" only). */
+  url?: string;
+  /** Shown on the chip; falls back to the kind label when omitted. */
+  title?: string;
+}
+
+/** A checklist row pre-seeded on imported lecture cards. */
+export interface CurriculumTodo {
+  text: string;
+  /** Optional quick-jump target (e.g. "watch the video"). */
+  link?: CurriculumLink;
+}
+
+/** One admin-named lecture — the unit students import as a tracker card. */
+export interface CurriculumLecture {
+  /** Stable id (unique within the course; slugs recommended). */
+  id: string;
+  /** The instance-specific lecture name, e.g. "Lecture 3: Heart Failure". */
+  name: string;
+  /** Optional subject label — imports match the board's subject by name. */
+  subject?: string;
+  /** Optional due date "YYYY-MM-DD" applied to the imported card. */
+  date?: string;
+  /** Pre-seeded checklist rows. */
+  todos?: CurriculumTodo[];
+  /** Pre-attached quick links to Osler content. */
+  links?: CurriculumLink[];
+}
+
+/** A course/block grouping lectures (e.g. "GI Block 2026"). */
+export interface CurriculumCourse {
+  /** Stable id, unique across the curriculum. */
+  id: string;
+  /** Course display name. */
+  name: string;
+  lectures: CurriculumLecture[];
+}
+
+export interface CurriculumConfig {
+  courses: CurriculumCourse[];
+}
+
 /** Default options for content language filter and UI language. */
 export interface LanguageDefaultsConfig {
   /** Default UI language code (must exist in LANGUAGES). */
@@ -289,6 +354,9 @@ export interface OslerConfig {
   email: EmailConfig;
   /** First-time wizard state. */
   wizard: WizardConfig;
+  /** Admin-defined course → lecture structure imported into the study
+   *  tracker. Defaults to empty; students' own tasks are unaffected. */
+  curriculum: CurriculumConfig;
 }
 
 /* ─────────────────────────── Defaults ─────────────────────────────── */
@@ -790,6 +858,9 @@ export const DEFAULT_CONFIG: OslerConfig = {
     completed: false,
     version: 1,
   },
+  curriculum: {
+    courses: [],
+  },
 };
 
 /** The 7 engine plugin ids in canonical order. */
@@ -912,7 +983,102 @@ function mergeConfig(user: unknown): OslerConfig {
     out.wizard = { ...out.wizard, ...u.wizard };
   }
 
+  // curriculum — normalized (never trusted raw): bounded arrays, safe ids,
+  // valid link kinds. A malformed course/lecture/link is dropped, not fatal.
+  if (u.curriculum !== undefined) {
+    out.curriculum = normalizeCurriculum(u.curriculum);
+  }
+
   return out;
+}
+
+/* ─────────────────── Curriculum normalization ─────────────────────── */
+
+const CURRICULUM_LINK_KINDS: readonly CurriculumLinkKind[] = ["qbank", "flashcard", "osce", "video", "library", "external"];
+
+function validCurriculumKind(v: unknown): v is CurriculumLinkKind {
+  return typeof v === "string" && (CURRICULUM_LINK_KINDS as readonly string[]).includes(v);
+}
+
+/** Coerce a config-supplied id to a bounded, sync-safe string. */
+function curriculumId(v: unknown, fallback: string): string {
+  if (typeof v !== "string") return fallback;
+  const clean = v.trim().slice(0, 80);
+  return clean || fallback;
+}
+
+function normalizeCurriculumLink(input: unknown): CurriculumLink | null {
+  if (!input || typeof input !== "object") return null;
+  const l = input as Partial<CurriculumLink>;
+  if (!validCurriculumKind(l.kind)) return null;
+  if (l.kind === "external") {
+    if (typeof l.url !== "string" || !/^https?:\/\/\S+/.test(l.url)) return null;
+    return { kind: "external", url: l.url.slice(0, 500), ...(l.title ? { title: l.title.slice(0, 300) } : {}) };
+  }
+  if (typeof l.uid !== "string" || !l.uid.trim()) return null;
+  return { kind: l.kind, uid: l.uid.slice(0, 200), ...(l.title ? { title: l.title.slice(0, 300) } : {}) };
+}
+
+function normalizeCurriculumLinks(input: unknown, cap: number): CurriculumLink[] {
+  if (!Array.isArray(input)) return [];
+  const out: CurriculumLink[] = [];
+  for (const raw of input) {
+    const link = normalizeCurriculumLink(raw);
+    if (link) out.push(link);
+    if (out.length >= cap) break;
+  }
+  return out;
+}
+
+function normalizeCurriculumLecture(input: unknown, courseIndex: number, index: number): CurriculumLecture | null {
+  if (!input || typeof input !== "object") return null;
+  const l = input as Partial<CurriculumLecture>;
+  const name = typeof l.name === "string" ? l.name.trim().slice(0, 300) : "";
+  if (!name) return null;
+  const todos = Array.isArray(l.todos)
+    ? l.todos
+        .filter((td): td is CurriculumTodo => !!td && typeof td === "object" && typeof (td as CurriculumTodo).text === "string" && !!(td as CurriculumTodo).text.trim())
+        .map((td) => {
+          const link = normalizeCurriculumLink(td.link);
+          return { text: td.text.trim().slice(0, 500), ...(link ? { link } : {}) };
+        })
+        .slice(0, 100)
+    : [];
+  return {
+    id: curriculumId(l.id, `lec-${courseIndex + 1}-${index + 1}`),
+    name,
+    ...(typeof l.subject === "string" && l.subject.trim() ? { subject: l.subject.trim().slice(0, 60) } : {}),
+    ...(typeof l.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(l.date) ? { date: l.date } : {}),
+    ...(todos.length ? { todos } : {}),
+    links: normalizeCurriculumLinks(l.links, 30),
+  };
+}
+
+function normalizeCurriculum(input: unknown): CurriculumConfig {
+  if (!input || typeof input !== "object") return { courses: [] };
+  const raw = (input as { courses?: unknown }).courses;
+  if (!Array.isArray(raw)) return { courses: [] };
+  const courses: CurriculumCourse[] = [];
+  for (let ci = 0; ci < raw.length && courses.length < 50; ci++) {
+    const c = raw[ci];
+    if (!c || typeof c !== "object") continue;
+    const name = typeof (c as CurriculumCourse).name === "string" ? (c as CurriculumCourse).name.trim().slice(0, 200) : "";
+    if (!name) continue;
+    const rawLectures = (c as { lectures?: unknown }).lectures;
+    const lectures: CurriculumLecture[] = [];
+    if (Array.isArray(rawLectures)) {
+      for (let li = 0; li < rawLectures.length && lectures.length < 300; li++) {
+        const lecture = normalizeCurriculumLecture(rawLectures[li], ci, li);
+        if (lecture) lectures.push(lecture);
+      }
+    }
+    courses.push({
+      id: curriculumId((c as CurriculumCourse).id, `course-${ci + 1}`),
+      name,
+      lectures,
+    });
+  }
+  return { courses };
 }
 
 /**
@@ -1106,6 +1272,12 @@ export function getCustomThemes(): CustomThemeConfig[] {
 /** True if the first-time wizard has been completed. */
 export function isWizardCompleted(): boolean {
   return getConfig().wizard.completed;
+}
+
+/** The admin-defined curriculum (courses → lectures). Always normalized —
+ *  empty when the instance hasn't configured one. */
+export function getCurriculum(): CurriculumConfig {
+  return getConfig().curriculum;
 }
 
 /** Look up a specific engine plugin's override (label/icon/color) or null. */

@@ -9,6 +9,8 @@
 //   - Defaults (landing view, language, quiz, AI, sync)
 //   - Cloud (enabled, Worker URL, Turnstile key, sync scopes)
 //   - Email (master on/off switch; relay wiring lives in Cloud services)
+//   - Curriculum (courses → lectures with dates, links + to-dos that students
+//     import into the study tracker)
 //   - Wizard state (read-only status strip)
 //
 // Also includes a raw JSON tab for power users who want to edit the file
@@ -105,6 +107,8 @@
       cfg.engines = cfg.engines || {};
       cfg.themes = cfg.themes || { default: "dark", custom: [] };
       if (!Array.isArray(cfg.themes.custom)) cfg.themes.custom = [];
+      cfg.curriculum = cfg.curriculum && typeof cfg.curriculum === "object" ? cfg.curriculum : { courses: [] };
+      if (!Array.isArray(cfg.curriculum.courses)) cfg.curriculum.courses = [];
       cfg.defaults = cfg.defaults || {};
       cfg.defaults.language = cfg.defaults.language || { ui: "en", content: "all" };
       cfg.defaults.quiz = cfg.defaults.quiz || { questionCount: 10, secondsPerQuestion: 60, tutorMode: false, shuffle: true };
@@ -138,6 +142,7 @@
       { id: "defaults", label: t("config.tab.defaults") },
       { id: "cloud",    label: t("config.tab.cloud") },
       { id: "email",    label: t("config.tab.email") },
+      { id: "curriculum", label: t("config.tab.curriculum") },
       { id: "raw",      label: t("config.tab.raw") },
     ];
     tabs.forEach((tab) => {
@@ -248,6 +253,7 @@
         case "defaults": renderDefaults(body); break;
         case "cloud":    renderCloud(body); break;
         case "email":    renderEmail(body); break;
+        case "curriculum": renderCurriculum(body); break;
         case "raw":      renderRaw(body); break;
       }
       updateSaveBar();
@@ -523,6 +529,185 @@
       card.appendChild(enableRow);
 
       card.appendChild(el("p", { style: { color: "var(--text-muted)", fontSize: "0.75rem", lineHeight: 1.6 } }, t("config.email.relayHint")));
+      parent.appendChild(card);
+    }
+
+    // ── Curriculum tab ─────────────────────────────────────────────
+    //
+    // Courses → lectures → links + to-dos. Mirrors the config schema the
+    // student app normalizes (src/lib/osler/config.ts): ids are free-form
+    // strings, links are Osler kinds or external URLs, dates are YYYY-MM-DD.
+
+    const LINK_KINDS = [
+      { value: "qbank",     label: "QBank pack" },
+      { value: "flashcard", label: "Flashcard deck" },
+      { value: "osce",      label: "OSCE station" },
+      { value: "video",     label: "Video" },
+      { value: "library",   label: "Library article" },
+      { value: "external",  label: "External URL" },
+    ];
+
+    function dateInput(value, onChange) {
+      const inp = el("input", { type: "date", class: "input", value: value || "", style: { width: "160px" } });
+      inp.addEventListener("input", () => { onChange(inp.value || undefined); markDirty(); });
+      return inp;
+    }
+
+    function renderCurriculum(parent) {
+      const card = el("div", { class: "card", style: { padding: "1.5rem" } });
+      card.appendChild(el("h2", { style: { marginBottom: "0.75rem" } }, t("config.tab.curriculum")));
+      card.appendChild(el("p", { style: { color: "var(--text-muted)", fontSize: "0.8125rem", marginBottom: "1rem" } }, t("config.curriculum.desc")));
+      card.appendChild(el("p", { style: { color: "var(--text-muted)", fontSize: "0.75rem", marginTop: "-0.5rem", marginBottom: "1rem" } }, t("config.curriculum.uidHint")));
+
+      const list = el("div", {});
+      const courses = cfg.curriculum.courses;
+
+      function renderList() {
+        list.innerHTML = "";
+        if (courses.length === 0) {
+          list.appendChild(el("div", { style: { padding: "0.75rem", background: "var(--surface-2)", borderRadius: "var(--radius-sm)", fontSize: "0.8125rem", color: "var(--text-muted)" } }, t("config.curriculum.noCourses")));
+        }
+        courses.forEach((course, ci) => {
+          if (!course || typeof course !== "object") return;
+          if (!Array.isArray(course.lectures)) course.lectures = [];
+          const tile = el("div", { class: "card", style: { padding: "0.75rem", marginBottom: "0.75rem", background: "var(--surface-2)" } });
+
+          // Course header: id + name + delete.
+          const head = el("div", { class: "grid grid-3", style: { gap: "0.5rem", marginBottom: "0.5rem", alignItems: "end" } });
+          head.appendChild(labeled(t("config.curriculum.courseId"), textInput(course.id, (v) => { course.id = v; })));
+          head.appendChild(labeled(t("config.curriculum.courseName"), textInput(course.name, (v) => { course.name = v; })));
+          const delCourse = el("button", { class: "btn btn-sm btn-ghost", style: { color: "var(--destructive)", marginBottom: "1rem", whiteSpace: "nowrap" } }, t("common.delete"));
+          delCourse.addEventListener("click", () => {
+            courses.splice(ci, 1);
+            markDirty();
+            renderList();
+          });
+          head.appendChild(delCourse);
+          tile.appendChild(head);
+
+          // Lectures.
+          const lectureHost = el("div", {});
+          function renderLectures() {
+            lectureHost.innerHTML = "";
+            lectureHost.appendChild(el("div", { class: "label", style: { marginTop: "0.5rem", marginBottom: "0.25rem" } }, t("config.curriculum.lectures") + " (" + course.lectures.length + ")"));
+            course.lectures.forEach((lecture, li) => {
+              if (!lecture || typeof lecture !== "object") return;
+              if (!Array.isArray(lecture.links)) lecture.links = [];
+              if (!Array.isArray(lecture.todos)) lecture.todos = [];
+              const row = el("div", { style: { border: "1px solid var(--border)", borderRadius: "var(--radius-sm)", padding: "0.5rem", marginBottom: "0.5rem", background: "var(--surface)" } });
+
+              const fields = el("div", { class: "grid grid-3", style: { gap: "0.5rem", alignItems: "end" } });
+              fields.appendChild(labeled(t("config.curriculum.lectureId"), textInput(lecture.id, (v) => { lecture.id = v; })));
+              fields.appendChild(labeled(t("config.curriculum.lectureName"), textInput(lecture.name, (v) => { lecture.name = v; })));
+              const delLec = el("button", { class: "btn btn-sm btn-ghost", style: { color: "var(--destructive)", marginBottom: "1rem", whiteSpace: "nowrap" } }, t("common.delete"));
+              delLec.addEventListener("click", () => {
+                course.lectures.splice(li, 1);
+                markDirty();
+                renderLectures();
+              });
+              fields.appendChild(delLec);
+              row.appendChild(fields);
+
+              const meta = el("div", { class: "grid grid-3", style: { gap: "0.5rem", marginTop: "-0.25rem" } });
+              meta.appendChild(labeled(t("config.curriculum.subject"), textInput(lecture.subject || "", (v) => { lecture.subject = v || undefined; }), t("config.curriculum.subjectHint")));
+              meta.appendChild(labeled(t("config.curriculum.date"), dateInput(lecture.date, (v) => { lecture.date = v; })));
+              row.appendChild(meta);
+
+              // Links editor.
+              row.appendChild(el("div", { class: "label", style: { marginTop: "0.5rem", marginBottom: "0.25rem" } }, t("config.curriculum.links")));
+              const linkHost = el("div", {});
+              function renderLinks() {
+                linkHost.innerHTML = "";
+                lecture.links.forEach((link, ki) => {
+                  if (!link || typeof link !== "object") return;
+                  const line = el("div", { style: { display: "flex", flexWrap: "wrap", gap: "0.5rem", alignItems: "end", marginBottom: "0.5rem" } });
+                  const kindSel = selectInput(link.kind || "qbank", LINK_KINDS, (v) => { link.kind = v; renderLinks(); });
+                  kindSel.style.width = "150px";
+                  line.appendChild(labeled(t("config.curriculum.linkKind"), kindSel));
+                  if (link.kind === "external") {
+                    line.appendChild(labeled(t("config.curriculum.linkUrl"), textInput(link.url || "", (v) => { link.url = v; })));
+                  } else {
+                    line.appendChild(labeled(t("config.curriculum.linkUid"), textInput(link.uid || "", (v) => { link.uid = v; })));
+                  }
+                  line.appendChild(labeled(t("config.curriculum.linkTitle"), textInput(link.title || "", (v) => { link.title = v || undefined; })));
+                  const delLink = el("button", { class: "btn btn-sm btn-ghost", style: { color: "var(--destructive)", marginBottom: "1rem" } }, "×");
+                  delLink.addEventListener("click", () => {
+                    lecture.links.splice(ki, 1);
+                    markDirty();
+                    renderLinks();
+                  });
+                  line.appendChild(delLink);
+                  linkHost.appendChild(line);
+                });
+                const addLink = el("button", { class: "btn btn-sm" }, "+ " + t("config.curriculum.addLink"));
+                addLink.addEventListener("click", () => {
+                  lecture.links.push({ kind: "qbank", uid: "", title: "" });
+                  markDirty();
+                  renderLinks();
+                });
+                linkHost.appendChild(addLink);
+              }
+              renderLinks();
+              row.appendChild(linkHost);
+
+              // To-dos editor (text rows; links on to-dos can be added via raw JSON).
+              row.appendChild(el("div", { class: "label", style: { marginTop: "0.75rem", marginBottom: "0.25rem" } }, t("config.curriculum.todos")));
+              const todoHost = el("div", {});
+              function renderTodos() {
+                todoHost.innerHTML = "";
+                lecture.todos.forEach((todo, ti) => {
+                  if (!todo || typeof todo !== "object") return;
+                  const line = el("div", { style: { display: "flex", gap: "0.5rem", alignItems: "end", marginBottom: "0.5rem" } });
+                  const inp = textInput(todo.text, (v) => { todo.text = v; });
+                  inp.placeholder = t("config.curriculum.todoText");
+                  line.appendChild(labeled(t("config.curriculum.todoText"), inp));
+                  const delTodo = el("button", { class: "btn btn-sm btn-ghost", style: { color: "var(--destructive)", marginBottom: "1rem" } }, "×");
+                  delTodo.addEventListener("click", () => {
+                    lecture.todos.splice(ti, 1);
+                    markDirty();
+                    renderTodos();
+                  });
+                  line.appendChild(delTodo);
+                  todoHost.appendChild(line);
+                });
+                const addTodo = el("button", { class: "btn btn-sm" }, "+ " + t("config.curriculum.addTodo"));
+                addTodo.addEventListener("click", () => {
+                  lecture.todos.push({ text: "" });
+                  markDirty();
+                  renderTodos();
+                });
+                todoHost.appendChild(addTodo);
+              }
+              renderTodos();
+              row.appendChild(todoHost);
+
+              lectureHost.appendChild(row);
+            });
+
+            const addLecture = el("button", { class: "btn btn-sm", style: { marginTop: "0.25rem" } }, "+ " + t("config.curriculum.addLecture"));
+            addLecture.addEventListener("click", () => {
+              course.lectures.push({ id: "lec-" + (ci + 1) + "-" + (course.lectures.length + 1), name: "", links: [], todos: [] });
+              markDirty();
+              renderLectures();
+            });
+            lectureHost.appendChild(addLecture);
+          }
+          renderLectures();
+          tile.appendChild(lectureHost);
+          list.appendChild(tile);
+        });
+      }
+      renderList();
+      card.appendChild(list);
+
+      const addCourse = el("button", { class: "btn btn-sm", style: { marginTop: "0.5rem" } }, "+ " + t("config.curriculum.addCourse"));
+      addCourse.addEventListener("click", () => {
+        courses.push({ id: "course-" + (courses.length + 1), name: "", lectures: [] });
+        markDirty();
+        renderList();
+      });
+      card.appendChild(addCourse);
+
       parent.appendChild(card);
     }
 

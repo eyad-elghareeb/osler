@@ -9,9 +9,10 @@
 
 import * as React from "react";
 import { motion } from "framer-motion";
-import { MoreHorizontal, Pencil, Plus, SquareKanban, Trash2 } from "lucide-react";
+import { GraduationCap, MoreHorizontal, Pencil, Plus, SquareKanban, Trash2 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic, withViewTransition } from "@/lib/osler/native";
+import { loadConfig } from "@/lib/osler/config";
 import { cn } from "@/lib/utils";
 import {
   dropItemToStatus,
@@ -62,6 +63,7 @@ import { TodayStrip } from "./today-strip";
 import { CardEditor } from "./card-editor";
 import { LinkPicker } from "./link-picker";
 import { BoardSettings } from "./board-settings";
+import { CurriculumPicker } from "./curriculum-picker";
 import { colorVar } from "./color-token";
 
 type ViewMode = "kanban" | "calendar" | "table";
@@ -85,16 +87,66 @@ export function StudyTrackerPage() {
   const board = boards.find((b) => b.id === activeBoardId) ?? boards[0] ?? null;
   const boardItems = board ? items.filter((i) => i.boardId === board.id) : [];
 
-  const [view, setView] = React.useState<ViewMode>(() =>
-    (typeof window === "undefined" ? "" : new URLSearchParams(window.location.search).get("view")) as ViewMode || "kanban",
-  );
+  /** True when the first paint came from a `?view=` deep link — the shared
+   *  view wins for the landing board instead of the board's saved pref. */
+  const urlHadView = React.useRef(false);
+  const [view, setView] = React.useState<ViewMode>(() => {
+    if (typeof window === "undefined") return "kanban";
+    const v = new URLSearchParams(window.location.search).get("view") as ViewMode | null;
+    urlHadView.current = v === "kanban" || v === "calendar" || v === "table";
+    return v ?? "kanban";
+  });
   /** null = follow the board's saved preference */
   const [groupByOverride, setGroupByOverride] = React.useState<GroupChoice | null>(null);
   const [subjectFilter, setSubjectFilter] = React.useState<string | null>(null);
+
+  /** Switching boards adopts that board's saved view (prefs.view), so every
+   *  board remembers how its owner likes to look at it. A `?view=` deep link
+   *  keeps its view for the board it landed on. */
+  const boardId = board?.id;
+  const boardViewPref = board?.prefs.view;
+  const prevBoardId = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    const isSwitch = prevBoardId.current != null && prevBoardId.current !== boardId;
+    prevBoardId.current = boardId;
+    if (!isSwitch && urlHadView.current) return;
+    if (boardViewPref) setView(boardViewPref);
+  }, [boardId, boardViewPref]);
+
+  /** Keep the shareable `?board=&view=` URL current without pushing history. */
+  React.useEffect(() => {
+    if (typeof window === "undefined" || !boardId) return;
+    const sp = new URLSearchParams(window.location.search);
+    sp.set("board", boardId);
+    sp.set("view", view);
+    window.history.replaceState(null, "", `/study-tracker/?${sp.toString()}`);
+  }, [boardId, view]);
+
+  const changeView = (v: ViewMode) => {
+    haptic("selection");
+    setView(v);
+    // Persist per board — the plan's "view choice persists in board prefs".
+    const b = boards.find((x) => x.id === boardId);
+    if (b && b.prefs.view !== v) void updateBoard(b.id, { prefs: { ...b.prefs, view: v } });
+  };
   const [editingId, setEditingId] = React.useState<string | null>(null);
   const [creatingIn, setCreatingIn] = React.useState<LaneDrop | null>(null);
   const [settingsOpen, setSettingsOpen] = React.useState(false);
   const [pickerOpen, setPickerOpen] = React.useState(false);
+  const [curriculumOpen, setCurriculumOpen] = React.useState(false);
+  /** Lecture rows the admin defined — the Curriculum button only mounts when
+   *  the instance actually ships a course plan. */
+  const [curriculumCourses, setCurriculumCourses] = React.useState(0);
+
+  React.useEffect(() => {
+    let alive = true;
+    void loadConfig().then((cfg) => {
+      if (alive) setCurriculumCourses(cfg.curriculum.courses.length);
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const groupBy = React.useMemo<TrackerGroupBy>(() => {
     if (!board) return "status" as const;
@@ -163,11 +215,17 @@ export function StudyTrackerPage() {
           title={t("studyTracker.title")}
           subtitle={t("studyTracker.subtitle")}
           actions={
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center justify-end gap-2">
               <Button size="sm" onClick={() => { haptic("light"); setCreatingIn({}); }}>
                 <Plus className="size-3.5" />
                 <span className="hidden sm:inline">{t("studyTracker.newTask")}</span>
               </Button>
+              {curriculumCourses > 0 && (
+                <Button variant="outline" size="sm" onClick={() => { haptic("light"); setCurriculumOpen(true); }}>
+                  <GraduationCap className="size-3.5" />
+                  <span className="hidden sm:inline">{t("studyTracker.curriculum.button")}</span>
+                </Button>
+              )}
               <Button variant="outline" size="sm" onClick={() => { haptic("light"); setPickerOpen(true); }}>
                 <span className="hidden sm:inline">{t("studyTracker.addFromOsler")}</span>
               </Button>
@@ -239,13 +297,19 @@ export function StudyTrackerPage() {
                 { value: "table", label: t("studyTracker.view.table") },
               ]}
               value={view}
-              onChange={(v: ViewMode) => {
-                haptic("selection");
-                setView(v);
-              }}
+              onChange={changeView}
             />
             {view === "kanban" && (
-              <Select value={groupBy} onValueChange={(v) => { haptic("selection"); setGroupByOverride(v as GroupChoice); }}>
+              <Select
+                value={groupBy}
+                onValueChange={(v) => {
+                  haptic("selection");
+                  setGroupByOverride(v as GroupChoice);
+                  // Persist the grouping choice per board too, mirroring view.
+                  const b = boards.find((x) => x.id === board?.id);
+                  if (b && b.prefs.groupBy !== v) void updateBoard(b.id, { prefs: { ...b.prefs, groupBy: v as TrackerGroupBy } });
+                }}
+              >
                 <SelectTrigger className="h-8 w-auto gap-1.5 text-xs" aria-label={t("studyTracker.groupBy")}>
                   <SelectValue asChild><span>{t("studyTracker.groupBy")}</span></SelectValue>
                 </SelectTrigger>
@@ -333,6 +397,11 @@ export function StudyTrackerPage() {
         onCreated={(item) => setEditingId(item.id)}
       />
       {board && <BoardSettings board={board} open={settingsOpen} onOpenChange={setSettingsOpen} />}
+      <CurriculumPicker
+        boardId={board?.id ?? ""}
+        open={curriculumOpen}
+        onOpenChange={setCurriculumOpen}
+      />
       <LinkPicker
         open={pickerOpen}
         onOpenChange={setPickerOpen}

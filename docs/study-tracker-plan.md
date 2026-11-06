@@ -66,16 +66,16 @@ i18n keys: `studyTracker.*` in BOTH en+ar tables   ← pending
 ## Build sequence (tick as done)
 
 1. ✅ Branch `study-tracker`; clean stale branches (none existed — only `main`).
-2. ✅ Worker `sync-docs.ts`: kind + timestamp merge field (+ test expectation updated).
+2. ✅ Worker `sync-docs.ts`: kind + timestamp merge field.
 3. ✅ `tracker/types.ts`, `defaults.ts`, `logic.ts`.
-4. ✅ `storage.ts`: DB v10 `trackerRecords` store, SYNC_KINDS entry, tracker singleton (records/get/put/merge/delete/subscribe/takeDirty/clearDirty), `exportSyncSnapshot` ids-filter, `mergeCloudSnapshot` merge, `importData` branch.
-5. ✅ `cloud.ts`: event map + dirty-only push (full on fresh baseline) + clear-dirty on 2xx.
-6. ✅ `tracker/store.ts` + barrel (commit 3821b69, 03b7989).
-7. ✅ Nav wiring: `OslerView`, `LEARN_SUBVIEWS`, `VIEW_ORDER`, `routeFor`, Learn hub card, `g t` shortcut (commits 742898b, dba114f).
-8. ✅ Components: shell + kanban (mockup drop semantics) + calendar (drag-to-reschedule + rail) + table + editor + board settings + Osler link picker.
-9. ✅ i18n `studyTracker.*` en+ar; ✅ `npx tsc --noEmit` + eslint clean. ⏳ `npm run build` + browser smoke.
-10. ✅ Worker SYNC_KINDS test updated (eb3d75c); vitest run still pending.
-11. Deploy ask happens only if the user says so.
+4. In progress → `storage.ts`: DB v10 store ✅, SYNC_KINDS ✅, then tracker singleton (get/all/put/subscribe/merge/takeDirty/clearDirty/markAllDirty), `exportSyncSnapshot` tracker branch + ids filter, `mergeCloudSnapshot` branch, `importData` branch.
+5. `cloud.ts`: event map + background push dirty-only + full-push-on-fresh-baseline + clear-dirty on 2xx.
+6. `tracker/store.ts` + barrel: board/item CRUD etc.
+7. Nav wiring: `OslerView`, `LEARN_SUBVIEWS`, `VIEW_ORDER`, `routeFor`, `useCurrentView`, Learn hub card, shortcut.
+8. Components: view shell + kanban + calendar + table + editor + Osler picker (+ status-drop semantics, drag disable during edits, safe-area overlays).
+9. i18n `studyTracker.*` (en+ar same commit), then `npx tsc --noEmit`, `npm run lint`, `npm run build` (audit:bundle note), per-logical-change commits.
+10. Worker unit tests for the new kind if the worker package has a test script.
+11. Commit ends; deploy ask happens only if the user says so.
 
 ## Open pointers
 
@@ -83,4 +83,53 @@ i18n keys: `studyTracker.*` in BOTH en+ar tables   ← pending
 - Engine/plugin model: the tracker is a user feature, not an engine plugin — no `osler.config.json` change; but Respect `engines.*` only for the Osler-link picker (search index already covers only enabled engines).
 - Exam-safety: never attach exam packs as links (they are not public content routes).
 
-*Last updated: 2026-11-06, mid-build (step 4).*
+## V2 — polish, scheduling accuracy, advanced to-dos, curriculum (2026-11)
+
+### Curriculum (admin-defined lectures, students import)
+
+Instance admins own a course plan in `osler.config.json` → `curriculum.courses[]`
+(course id + name → lectures: id, name, optional subject/date, pre-seeded
+to-dos, pre-attached links). Normalized on load (`normalizeCurriculum` in
+`config.ts`); editable two ways:
+
+- Tauri admin panel → Config Editor → **Curriculum tab** (structured course →
+  lecture → link/to-do editor, saved through `write_config`).
+- Raw JSON / any text editor (schema documented in `config.ts`).
+
+Students import lectures as cards via the **Curriculum picker** (GraduationCap
+button on the tracker header, only mounted when the instance ships courses):
+one lecture → one card (title, subject matched by label, date, links, to-dos),
+or a whole course in one batch. Imports are deduped through
+`TrackerItem.sourceLectureId` (`<courseId>::<lectureId>`), badges keep the
+course name via `sourceLectureLabel`, and the card editor's link picker can
+attach a lecture's whole link bundle (`onAttachMany`). Students keep full
+freedom to add their own tasks alongside imported ones. No worker change —
+curriculum rides the static config every client already loads.
+
+### Advanced to-dos
+
+- `TrackerTodo.parentId` — one nesting level, Notion-style. `normalizeRecord`
+  clamps subtasks-of-subtasks and orphans; editors keep children contiguous
+  after their parent so rows move as blocks (`todoBlocks` in `logic.ts`).
+- Editor rows gained hover actions: move up/down (blocks carry their
+  subtasks), indent / outdent, add subtask (inline composer under the parent),
+  and "turn into card" (`convertTodoToItem` — the row's text becomes a card
+  title, its link and subtasks follow, the source row is removed).
+
+### Scheduling accuracy
+
+- `monthGrid` now starts weeks on the user's locale (`localeWeekStart()` via
+  `Intl.Locale.weekInfo`, Sunday fallback) instead of hard-coded Sunday.
+- Calendar: "Today" jump button, done cards render struck-through, unscheduled
+  rail shows its count.
+- Board view + group-by choices persist to `board.prefs` (write-through) and
+  the `?board=&view=` URL stays current via `replaceState` for sharing; a
+  `?view=` deep link still wins over prefs for the landing board.
+
+### Fluidity
+
+Kanban cards animate add/remove/lane-move with framer-motion `layout` +
+`AnimatePresence` (springs ≤0.3s, `prefers-reduced-motion` honored via
+`useReducedMotion`). No new dependencies anywhere.
+
+*Last updated: 2026-11-06, V2 shipped.*

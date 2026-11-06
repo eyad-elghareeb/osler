@@ -1,0 +1,47 @@
+{
+  "$comment": "REFERENCE EXAMPLE — copy the `curriculum` object into your public/osler.config.json (or build it visually in the Tauri admin panel → Config Editor → Curriculum tab). Course/lecture ids can be any stable strings; subjects match the study tracker's board subjects by name (case-insensitive); dates are local YYYY-MM-DD; link uids come from the app's deep links: /qbank/?uid=…, /flashcards/?uid=…, /osce/?uid=…, /videos/?video=…, /library/?article=…",
+  "curriculum": {
+    "courses": [
+      {
+        "id": "cardio-2026",
+        "name": "Cardiology Block 2026",
+        "lectures": [
+          {
+            "id": "lec-1",
+            "name": "Lecture 1: Heart failure",
+            "subject": "Medicine",
+            "date": "2026-11-10",
+            "todos": [
+              { "text": "Watch the lecture" },
+              { "text": "Solve the MCQs", "link": { "kind": "qbank", "uid": "qbank-cardiology-hf", "title": "HF question pack" } }
+            ],
+            "links": [
+              { "kind": "video", "uid": "cardiology-hf-video", "title": "HF video lecture" },
+              { "kind": "qbank", "uid": "qbank-cardiology-hf", "title": "HF question pack" },
+              { "kind": "library", "uid": "heart-failure-review.md", "title": "HF review article" },
+              { "kind": "external", "url": "https://example.com/syllabus", "title": "Official syllabus" }
+            ]
+          },
+          {
+            "id": "lec-2",
+            "name": "Lecture 2: ACS and NSTEMI",
+            "subject": "Medicine",
+            "date": "2026-11-14"
+          }
+        ]
+      },
+      {
+        "id": "surgery-finals",
+        "name": "Surgery Finals",
+        "lectures": [
+          {
+            "id": "lec-1",
+            "name": "Lecture 5: Acute abdomen",
+            "subject": "Surgery",
+            "links": [{ "kind": "flashcard", "uid": "acute-abdomen-deck", "title": "Acute abdomen deck" }]
+          }
+        ]
+      }
+    ]
+  }
+}

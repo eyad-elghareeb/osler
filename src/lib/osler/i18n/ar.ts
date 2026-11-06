@@ -261,6 +261,34 @@ export const ar = {
     "studyTracker.settings.renameOption": "اسم الخيار",
     "studyTracker.settings.deleteOption": "إزالة الخيار",
 
+    "studyTracker.curriculum.button": "المنهج الدراسي",
+    "studyTracker.curriculum.pickerTitle": "استيراد من المنهج الدراسي",
+    "studyTracker.curriculum.pickerDesc": "خطة الدورات التي أضافها المشرف — تُستورد المحاضرات كبطاقات مع تواريخها وروابطها ومهامها. ويمكنك دائمًا إضافة مهامك الخاصة.",
+    "studyTracker.curriculum.importAll": "استيراد الكل",
+    "studyTracker.curriculum.imported": "مستوردة",
+    "studyTracker.curriculum.add": "إضافة",
+    "studyTracker.curriculum.lectureCount": "{count} محاضرة",
+    "studyTracker.curriculum.empty": "لم يضف المشرف أي دورات بعد.",
+    "studyTracker.curriculum.importedToast": "تم استيراد {count} بطاقة",
+    "studyTracker.curriculum.alreadyImported": "موجودة بالفعل على لوحتك",
+
+    "studyTracker.editor.addSubtask": "إضافة مهمة فرعية",
+    "studyTracker.editor.subtaskPlaceholder": "أضف مهمة فرعية…",
+    "studyTracker.editor.moveUp": "نقل لأعلى",
+    "studyTracker.editor.moveDown": "نقل لأسفل",
+    "studyTracker.editor.indent": "جعلها مهمة فرعية",
+    "studyTracker.editor.outdent": "إخراجها من المستوى الفرعي",
+    "studyTracker.editor.convert": "تحويلها إلى بطاقة",
+    "studyTracker.editor.converted": "تم تحويلها إلى بطاقة مستقلة",
+    "studyTracker.editor.fromCurriculum": "من المنهج الدراسي",
+    "studyTracker.editor.lecture": "محاضرة",
+
+    "studyTracker.picker.lecturesGroup": "المحاضرات (المنهج الدراسي)",
+    "studyTracker.picker.lectureHint": "تُرفق {count} روابط",
+
+    "studyTracker.calendar.today": "اليوم",
+    "studyTracker.calendar.scheduled": "{count} مجدولة",
+
     "theme.toggleToLight": "التبديل إلى الوضع الفاتح",
     "theme.toggleToDark": "التبديل إلى الوضع الداكن",
 

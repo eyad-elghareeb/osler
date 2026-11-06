@@ -16,6 +16,7 @@ import {
   type TrackerBoard,
   type TrackerItem,
   type TrackerSelectOption,
+  localeWeekStart,
   monthGrid,
   parseDueDate,
   todayLocal,
@@ -35,8 +36,12 @@ export function CalendarView({ board, items, subjectById, onOpenItem, onSchedule
   const now = React.useMemo(() => new Date(), []);
   const [month, setMonth] = React.useState({ y: now.getFullYear(), m: now.getMonth() });
   const today = todayLocal();
+  /** First column matches the user's locale (Mon for most of Europe, Sun for
+   *  the US, Sat for some locales) so the schedule reads like their paper
+   *  calendar — the grid itself stays locale-mirrored via `dir`. */
+  const weekStart = React.useMemo(() => localeWeekStart(), []);
 
-  const weeks = React.useMemo(() => monthGrid(month.y, month.m), [month.y, month.m]);
+  const weeks = React.useMemo(() => monthGrid(month.y, month.m, weekStart), [month.y, month.m, weekStart]);
   const scheduled = items.filter((i) => i.dueDate);
   const unscheduled = items.filter((i) => !i.dueDate && i.status !== "done");
   const byDate = React.useMemo(() => {
@@ -73,6 +78,11 @@ export function CalendarView({ board, items, subjectById, onOpenItem, onSchedule
     setMonth({ y, m });
   };
 
+  const goToday = () => {
+    haptic("selection");
+    setMonth({ y: now.getFullYear(), m: now.getMonth() });
+  };
+
   React.useEffect(() => {
     if (!drag) return;
     const end = (e: PointerEvent) => {
@@ -101,15 +111,26 @@ export function CalendarView({ board, items, subjectById, onOpenItem, onSchedule
   }, [drag, onSchedule]);
 
   const dowLabels = Array.from({ length: 7 }, (_, i) =>
-    new Date(2024, 0, 7 + i).toLocaleDateString(undefined, { weekday: "narrow" }),
+    new Date(2024, 0, 7 + weekStart + i).toLocaleDateString(undefined, { weekday: "narrow" }),
   );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
       <div className="flex min-h-0 flex-1 flex-col rounded-xl border border-border bg-card p-3">
-        <div className="mb-2 flex items-center justify-between">
+        <div className="mb-2 flex items-center justify-between gap-1">
           <button type="button" onClick={() => shiftMonth(-1)} className="size-8 rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" aria-label={t("studyTracker.calendar.prev")}>‹</button>
-          <h3 className="text-sm font-semibold tabular-nums">{monthLabel}</h3>
+          <div className="flex items-center gap-2">
+            <h3 className="text-sm font-semibold tabular-nums">{monthLabel}</h3>
+            {(month.m !== now.getMonth() || month.y !== now.getFullYear()) && (
+              <button
+                type="button"
+                onClick={goToday}
+                className="rounded-full border border-border px-2 py-0.5 text-[11px] font-medium text-primary transition-colors hover:bg-accent hover:text-foreground"
+              >
+                {t("studyTracker.calendar.today")}
+              </button>
+            )}
+          </div>
           <button type="button" onClick={() => shiftMonth(1)} className="size-8 rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" aria-label={t("studyTracker.calendar.next")}>›</button>
         </div>
         <div className="grid grid-cols-7 gap-px pb-1 text-center text-[11px] font-medium uppercase text-muted-foreground">
@@ -156,8 +177,9 @@ export function CalendarView({ board, items, subjectById, onOpenItem, onSchedule
 
       {/* Unscheduled rail */}
       <aside className="flex w-full shrink-0 flex-col rounded-xl border border-border bg-muted/30 p-3 lg:w-64" aria-label={t("studyTracker.calendar.rail")}>
-        <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+        <h4 className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
           {t("studyTracker.calendar.rail")}
+          {unscheduled.length > 0 && <span className="tabular-nums opacity-70">{unscheduled.length}</span>}
         </h4>
         <div className="flex flex-col gap-1.5 overflow-y-auto">
           {unscheduled.length === 0 && (
@@ -206,6 +228,7 @@ function CalendarChip({
 }) {
   const subject = item.subjectId ? subjectById.get(item.subjectId) : null;
   const accent = subject?.color ?? "primary";
+  const done = item.status === "done";
   void board;
   return (
     <button
@@ -221,6 +244,7 @@ function CalendarChip({
       className={cn(
         "truncate rounded px-1 py-0.5 text-start text-[11px] font-medium text-foreground transition-opacity hover:opacity-80",
         dragged && "opacity-40",
+        done && "line-through opacity-60",
       )}
       style={{ backgroundColor: colorSoft(accent) }}
       title={item.title}

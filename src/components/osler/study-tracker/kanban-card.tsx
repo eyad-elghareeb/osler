@@ -7,7 +7,7 @@
  */
 
 import * as React from "react";
-import { Check, ExternalLink } from "lucide-react";
+import { Check, ExternalLink, GraduationCap } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
@@ -17,6 +17,7 @@ import {
   type TrackerLink,
   type TrackerSelectOption,
   parseDueDate,
+  todoBlocks,
   todoProgress,
   setItemStatus,
   toggleTodo,
@@ -40,6 +41,15 @@ export function KanbanCard({ item, subjectById, ghosted, dragging, onOpen, onPoi
   const done = item.status === "done";
   const progress = todoProgress(item);
   const subject = item.subjectId ? subjectById.get(item.subjectId) : null;
+  /** Flat preview rows (top-level first, subtasks indented) capped at 2. */
+  const quickRows = React.useMemo(() => {
+    const rows: Array<{ todo: TrackerItem["todos"][number]; isSubtask: boolean }> = [];
+    for (const block of todoBlocks(item.todos)) {
+      rows.push({ todo: block.todo, isSubtask: false });
+      for (const sub of block.subtasks) rows.push({ todo: sub, isSubtask: true });
+    }
+    return rows;
+  }, [item.todos]);
 
   return (
     <article
@@ -83,7 +93,7 @@ export function KanbanCard({ item, subjectById, ghosted, dragging, onOpen, onPoi
         </h4>
       </div>
 
-      {(subject || item.dueDate) && (
+      {(subject || item.dueDate || item.sourceLectureLabel) && (
         <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
           {subject && (
             <span
@@ -95,13 +105,22 @@ export function KanbanCard({ item, subjectById, ghosted, dragging, onOpen, onPoi
             </span>
           )}
           {item.dueDate && <DueChip due={item.dueDate} />}
+          {item.sourceLectureLabel && (
+            <span
+              className="inline-flex max-w-full items-center gap-1 rounded-md bg-muted px-1.5 py-px text-[11px] font-medium text-muted-foreground"
+              title={t("studyTracker.editor.fromCurriculum")}
+            >
+              <GraduationCap className="size-3 shrink-0 text-primary" aria-hidden />
+              <span className="truncate">{item.sourceLectureLabel}</span>
+            </span>
+          )}
         </div>
       )}
 
       {progress && !dragging && (
         <ul className="mt-2 grid gap-1">
-          {item.todos.slice(0, QUICK_TODO_SHOW).map((todo) => (
-            <li key={todo.id} className="flex items-start gap-2 text-xs">
+          {quickRows.slice(0, QUICK_TODO_SHOW).map(({ todo, isSubtask }) => (
+            <li key={todo.id} className={cn("flex items-start gap-2 text-xs", isSubtask && "ps-4")}>
               <button
                 type="button"
                 role="checkbox"
@@ -119,15 +138,15 @@ export function KanbanCard({ item, subjectById, ghosted, dragging, onOpen, onPoi
               >
                 <Check className="size-2" strokeWidth={3} />
               </button>
-              <span className={cn("min-w-0 flex-1", todo.done && "text-muted-foreground line-through")}>
+              <span className={cn("min-w-0 flex-1", isSubtask && "text-muted-foreground", todo.done && "text-muted-foreground line-through")}>
                 {todo.text}
                 {todo.link && <LinkChip link={todo.link} small />}
               </span>
             </li>
           ))}
-          {item.todos.length > QUICK_TODO_SHOW && (
+          {quickRows.length > QUICK_TODO_SHOW && (
             <li className="text-[11px] text-muted-foreground">
-              +{item.todos.length - QUICK_TODO_SHOW}
+              +{quickRows.length - QUICK_TODO_SHOW}
             </li>
           )}
         </ul>

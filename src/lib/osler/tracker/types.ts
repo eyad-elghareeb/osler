@@ -34,12 +34,18 @@ export interface TrackerLink {
   title: string;
 }
 
-/** One checklist row on a card. Optional link = the "solve the MCQs" fast-jump. */
+/** One checklist row on a card. Optional link = the "solve the MCQs" fast-jump.
+ *  `parentId` marks a subtask — one nesting level, Notion-style: a subtask
+ *  points at a top-level row; subtasks of subtasks are clamped to the outer
+ *  parent by `normalizeRecord`, and editors keep children contiguous after
+ *  their parent so a row and its subtasks move as one block. */
 export interface TrackerTodo {
   id: string;
   text: string;
   done: boolean;
   link?: TrackerLink;
+  /** Owning top-level row id (present = this row is a subtask). */
+  parentId?: string;
 }
 
 export interface TrackerSelectOption {
@@ -85,6 +91,12 @@ export interface TrackerItem {
   notes: string;
   /** Manual 0–100 progress for cards with no checklist (5% steps). */
   manualProgress?: number;
+  /** Curriculum provenance: stable `<courseId>::<lectureId>` of the admin
+   *  lecture this card was imported from. Drives re-import detection. */
+  sourceLectureId?: string;
+  /** Display label for the badge (e.g. the course name) captured at import
+   *  time so badges keep rendering even if the admin renames the course. */
+  sourceLectureLabel?: string;
   createdAt: number;
   updatedAt: number;
   deletedAt?: number;

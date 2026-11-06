@@ -9,25 +9,32 @@
  */
 
 import * as React from "react";
-import { CalendarDays, Check, Plus, Trash2 } from "lucide-react";
+import { CalendarDays, Check, ChevronDown, ChevronUp, CornerDownRight, GraduationCap, Indent, Outdent, Plus, SquareKanban, Trash2 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
+import { toast } from "@/hooks/use-toast";
 import {
   TRACKER_STATUSES,
   type TrackerBoard,
   type TrackerItem,
   type TrackerStatus,
+  type TrackerTodo,
   addDays,
+  addSubtask,
+  convertTodoToItem,
   deleteItem,
   editTodo,
   moveItem,
+  moveTodo,
   removeTodo,
   setItemFieldValue,
   setItemLinks,
   setItemManualProgress,
   setItemStatus,
   setItemTodos,
+  setTodoParent,
+  todoBlocks,
   toggleTodo,
   todayLocal,
   updateItem,
@@ -66,6 +73,8 @@ export function CardEditor({ item, boards, boardId, open, onOpenChange }: CardEd
   const { t } = useI18n();
   const board = boards.find((b) => b.id === boardId) ?? boards[0];
   const [pickingLinkFor, setPickingLinkFor] = React.useState<"item" | string | null>(null);
+  /** Parent row with its inline subtask composer open. */
+  const [subtaskFor, setSubtaskFor] = React.useState<string | null>(null);
 
   if (!item || !board) return null;
 
@@ -74,6 +83,7 @@ export function CardEditor({ item, boards, boardId, open, onOpenChange }: CardEd
   const withLinks = (links: TrackerItem["links"]) => void setItemLinks(item.id, links);
 
   const subject = item.subjectId ? board.subjects.find((s) => s.id === item.subjectId) : null;
+  const blocks = todoBlocks(item.todos);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -91,6 +101,14 @@ export function CardEditor({ item, boards, boardId, open, onOpenChange }: CardEd
           className="h-auto border-0 bg-transparent p-0 text-lg font-semibold shadow-none focus-visible:ring-0"
           aria-label={t("studyTracker.editor.title")}
         />
+
+        {/* Curriculum provenance badge */}
+        {item.sourceLectureLabel && (
+          <p className="-mt-2 inline-flex w-fit items-center gap-1.5 rounded-full bg-muted px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+            <GraduationCap className="size-3.5 shrink-0 text-primary" aria-hidden />
+            <span className="truncate">{t("studyTracker.editor.fromCurriculum")}: {item.sourceLectureLabel}</span>
+          </p>
+        )}
 
         {/* Status / subject / date row */}
         <div className="flex flex-wrap items-center gap-2.5">
@@ -221,59 +239,61 @@ export function CardEditor({ item, boards, boardId, open, onOpenChange }: CardEd
           </div>
         )}
 
-        {/* To-dos */}
+        {/* To-dos — blocks of parent + subtasks, Notion-style */}
         <section aria-label={t("studyTracker.editor.todos")}>
           <h4 className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
             {t("studyTracker.editor.todos")} {item.todos.length > 0 && <span className="tabular-nums opacity-70">({item.todos.filter((x) => x.done).length}/{item.todos.length})</span>}
           </h4>
           <ul className="grid gap-1">
-            {item.todos.map((todo, idx) => (
-              <li key={todo.id} className="group flex items-center gap-2 rounded-md px-1 py-0.5 hover:bg-accent/60">
-                <button
-                  type="button"
-                  role="checkbox"
-                  aria-checked={todo.done}
-                  aria-label={t("studyTracker.card.doneToggleTodo")}
-                  onClick={() => {
-                    haptic("light");
-                    void toggleTodo(item.id, todo.id);
-                  }}
-                  className={cn(
-                    "flex size-4 shrink-0 items-center justify-center rounded-[4px] border transition-colors",
-                    todo.done ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/60 text-transparent hover:border-primary",
-                  )}
-                >
-                  <Check className="size-2.5" strokeWidth={3} />
-                </button>
-                <Input
-                  defaultValue={todo.text}
-                  className="h-7 flex-1 border-0 bg-transparent p-0 text-xs focus-visible:ring-1"
-                  onBlur={(e) => {
-                    const v = e.target.value.trim();
-                    if (v && v !== todo.text) void editTodo(item.id, todo.id, { text: v });
-                  }}
-                  aria-label={t("studyTracker.editor.todoText")}
+            {blocks.map((block, blockIdx) => (
+              <li key={block.todo.id}>
+                <TodoRow
+                  item={item}
+                  todo={block.todo}
+                  actions={
+                    <>
+                      <RowAction icon={ChevronUp} label={t("studyTracker.editor.moveUp")} disabled={blockIdx === 0} onClick={() => { haptic("light"); void moveTodo(item.id, block.todo.id, -1); }} />
+                      <RowAction icon={ChevronDown} label={t("studyTracker.editor.moveDown")} disabled={blockIdx === blocks.length - 1} onClick={() => { haptic("light"); void moveTodo(item.id, block.todo.id, 1); }} />
+                      <RowAction icon={Indent} label={t("studyTracker.editor.indent")} disabled={blockIdx === 0 || block.subtasks.length > 0} onClick={() => { haptic("light"); void setTodoParent(item.id, block.todo.id, true); }} />
+                      <RowAction icon={CornerDownRight} label={t("studyTracker.editor.addSubtask")} onClick={() => { haptic("light"); setSubtaskFor(block.todo.id); }} />
+                      <RowAction icon={SquareKanban} label={t("studyTracker.editor.convert")} onClick={() => {
+                        haptic("success");
+                        void convertTodoToItem(item.id, block.todo.id).then((spawned) => {
+                          if (spawned) toast({ description: t("studyTracker.editor.converted") });
+                        });
+                      }} />
+                      <RowAction icon={Plus} label={t("studyTracker.editor.attachLink")} onClick={() => setPickingLinkFor(block.todo.id)} />
+                      <RowAction icon={Trash2} label={t("studyTracker.editor.deleteTodo")} destructive onClick={() => { haptic("warning"); void removeTodo(item.id, block.todo.id); }} />
+                    </>
+                  }
                 />
-                {todo.link && <LinkChip link={todo.link} small />}
-                <button
-                  type="button"
-                  onClick={() => setPickingLinkFor(todo.id)}
-                  className="shrink-0 rounded-md px-1 text-muted-foreground opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 hover:text-primary"
-                  aria-label={t("studyTracker.editor.attachLink")}
-                >
-                  <Plus className="size-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    haptic("warning");
-                    void removeTodo(item.id, todo.id);
-                  }}
-                  className="shrink-0 text-muted-foreground opacity-0 transition-opacity focus-visible:opacity-100 group-hover:opacity-100 hover:text-destructive"
-                  aria-label={t("studyTracker.editor.deleteTodo")}
-                >
-                  <Trash2 className="size-3.5" />
-                </button>
+                {block.subtasks.map((sub, subIdx) => (
+                  <TodoRow
+                    key={sub.id}
+                    item={item}
+                    todo={sub}
+                    isSubtask
+                    actions={
+                      <>
+                        <RowAction icon={ChevronUp} label={t("studyTracker.editor.moveUp")} disabled={subIdx === 0} onClick={() => { haptic("light"); void moveTodo(item.id, sub.id, -1); }} />
+                        <RowAction icon={ChevronDown} label={t("studyTracker.editor.moveDown")} disabled={subIdx === block.subtasks.length - 1} onClick={() => { haptic("light"); void moveTodo(item.id, sub.id, 1); }} />
+                        <RowAction icon={Outdent} label={t("studyTracker.editor.outdent")} onClick={() => { haptic("light"); void setTodoParent(item.id, sub.id, false); }} />
+                        <RowAction icon={Plus} label={t("studyTracker.editor.attachLink")} onClick={() => setPickingLinkFor(sub.id)} />
+                        <RowAction icon={Trash2} label={t("studyTracker.editor.deleteTodo")} destructive onClick={() => { haptic("warning"); void removeTodo(item.id, sub.id); }} />
+                      </>
+                    }
+                  />
+                ))}
+                {subtaskFor === block.todo.id && (
+                  <TodoComposer
+                    placeholder={t("studyTracker.editor.subtaskPlaceholder")}
+                    onDone={() => setSubtaskFor(null)}
+                    onSubmitTodo={(text) => {
+                      haptic("success");
+                      void addSubtask(item.id, block.todo.id, text);
+                    }}
+                  />
+                )}
               </li>
             ))}
           </ul>
@@ -395,22 +415,121 @@ export function CardEditor({ item, boards, boardId, open, onOpenChange }: CardEd
             withTodos(todos);
           }
         }}
+        onAttachMany={(links) => withLinks([...item.links, ...links])}
       />
     </Dialog>
   );
 }
 
-/** A one-line input that turns into a to-do on Enter. */
-function TodoComposer({ placeholder, onSubmitTodo }: { placeholder: string; onSubmitTodo: (text: string) => void }) {
+/** Hover-revealed row action button (keyboard reachable via focus). */
+function RowAction({
+  icon: Icon,
+  label,
+  destructive,
+  disabled,
+  onClick,
+}: {
+  icon: React.ComponentType<{ className?: string }>;
+  label: string;
+  destructive?: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      title={label}
+      aria-label={label}
+      className={cn(
+        "shrink-0 rounded-md p-0.5 text-muted-foreground transition-opacity hover:text-foreground focus-visible:opacity-100",
+        destructive ? "hover:text-destructive" : "hover:text-primary",
+        disabled ? "opacity-0 pointer-events-none" : "opacity-0 group-hover:opacity-100",
+      )}
+    >
+      <Icon className="size-3.5" />
+    </button>
+  );
+}
+
+/** One editable checklist row — checkbox, text, link chip, hover actions. */
+function TodoRow({
+  item,
+  todo,
+  isSubtask,
+  actions,
+}: {
+  item: TrackerItem;
+  todo: TrackerTodo;
+  isSubtask?: boolean;
+  actions: React.ReactNode;
+}) {
+  const { t } = useI18n();
+  return (
+    <div
+      className={cn(
+        "group flex items-center gap-1.5 rounded-md px-1 py-0.5 hover:bg-accent/60",
+        isSubtask && "ms-5 rounded-s-none border-s-2 border-border/70 ps-2.5",
+      )}
+    >
+      <button
+        type="button"
+        role="checkbox"
+        aria-checked={todo.done}
+        aria-label={t("studyTracker.card.doneToggleTodo")}
+        onClick={() => {
+          haptic("light");
+          void toggleTodo(item.id, todo.id);
+        }}
+        className={cn(
+          "flex size-4 shrink-0 items-center justify-center rounded-[4px] border transition-colors",
+          todo.done ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/60 text-transparent hover:border-primary",
+        )}
+      >
+        <Check className="size-2.5" strokeWidth={3} />
+      </button>
+      <Input
+        defaultValue={todo.text}
+        className="h-7 min-w-0 flex-1 border-0 bg-transparent p-0 text-xs focus-visible:ring-1"
+        onBlur={(e) => {
+          const v = e.target.value.trim();
+          if (v && v !== todo.text) void editTodo(item.id, todo.id, { text: v });
+        }}
+        aria-label={t("studyTracker.editor.todoText")}
+      />
+      {todo.link && <LinkChip link={todo.link} small />}
+      <div className="flex shrink-0 items-center gap-0.5">{actions}</div>
+    </div>
+  );
+}
+
+/** A one-line input that turns into a to-do on Enter. `onDone` fires on
+ *  submit or blur-away so inline subtask composers close themselves. */
+function TodoComposer({
+  placeholder,
+  onSubmitTodo,
+  onDone,
+}: {
+  placeholder: string;
+  onSubmitTodo: (text: string) => void;
+  onDone?: () => void;
+}) {
   const [text, setText] = React.useState("");
+  const submit = () => {
+    const v = text.trim();
+    if (v) {
+      onSubmitTodo(v);
+      setText("");
+    } else {
+      onDone?.();
+    }
+  };
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        const v = text.trim();
-        if (!v) return;
-        onSubmitTodo(v);
-        setText("");
+        submit();
       }}
       className="flex flex-1 items-center gap-2"
     >
@@ -418,9 +537,15 @@ function TodoComposer({ placeholder, onSubmitTodo }: { placeholder: string; onSu
       <Input
         value={text}
         onChange={(e) => setText(e.target.value)}
+        onBlur={() => {
+          const v = text.trim();
+          if (v) submit();
+          else onDone?.();
+        }}
         placeholder={placeholder}
         className="h-8 flex-1 border-0 bg-transparent p-0 text-xs shadow-none focus-visible:ring-0"
         aria-label={placeholder}
+        autoFocus={!!onDone}
       />
     </form>
   );

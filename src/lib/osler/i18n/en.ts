@@ -261,6 +261,34 @@ export const en = {
     "studyTracker.settings.renameOption": "Option label",
     "studyTracker.settings.deleteOption": "Remove option",
 
+    "studyTracker.curriculum.button": "Curriculum",
+    "studyTracker.curriculum.pickerTitle": "Import from curriculum",
+    "studyTracker.curriculum.pickerDesc": "Your admin's course plan — lectures import as cards with their dates, links and to-dos attached. Add your own tasks any time.",
+    "studyTracker.curriculum.importAll": "Import all",
+    "studyTracker.curriculum.imported": "Imported",
+    "studyTracker.curriculum.add": "Add",
+    "studyTracker.curriculum.lectureCount": "{count} lectures",
+    "studyTracker.curriculum.empty": "No courses defined by your admin yet.",
+    "studyTracker.curriculum.importedToast": "Imported {count} card(s)",
+    "studyTracker.curriculum.alreadyImported": "Already on your board",
+
+    "studyTracker.editor.addSubtask": "Add subtask",
+    "studyTracker.editor.subtaskPlaceholder": "Add a subtask…",
+    "studyTracker.editor.moveUp": "Move up",
+    "studyTracker.editor.moveDown": "Move down",
+    "studyTracker.editor.indent": "Make subtask",
+    "studyTracker.editor.outdent": "Move out one level",
+    "studyTracker.editor.convert": "Turn into card",
+    "studyTracker.editor.converted": "Turned into a separate card",
+    "studyTracker.editor.fromCurriculum": "From curriculum",
+    "studyTracker.editor.lecture": "Lecture",
+
+    "studyTracker.picker.lecturesGroup": "Lectures (curriculum)",
+    "studyTracker.picker.lectureHint": "Attaches {count} link(s)",
+
+    "studyTracker.calendar.today": "Today",
+    "studyTracker.calendar.scheduled": "{count} scheduled",
+
     "theme.toggleToLight": "Switch to light",
     "theme.toggleToDark": "Switch to dark",
 

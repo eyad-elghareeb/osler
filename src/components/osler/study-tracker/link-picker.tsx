@@ -9,12 +9,13 @@
  */
 
 import * as React from "react";
-import { BookOpen, ExternalLink as ExternalIcon, Layers, Link2, PlayCircle, Search, Stethoscope } from "lucide-react";
+import { BookOpen, ExternalLink as ExternalIcon, GraduationCap, Layers, Link2, PlayCircle, Search, Stethoscope } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { LoadingState } from "@/components/osler/ui-primitives";
 import { haptic } from "@/lib/osler/native";
+import { loadConfig, type CurriculumCourse, type CurriculumLecture } from "@/lib/osler/config";
 import { loadSearchIndex, searchAll, groupResults, SEARCH_GROUP_LABEL_KEY, type SearchKind, type SearchResult } from "@/lib/osler/search";
-import { type TrackerLink } from "@/lib/osler/tracker";
+import { curriculumLinkToTracker, type TrackerLink } from "@/lib/osler/tracker";
 import {
   Dialog,
   DialogContent,
@@ -47,12 +48,16 @@ export interface LinkPickerProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onAttach: (link: TrackerLink) => void;
+  /** Present = admin lectures can be attached as a link bundle (the whole
+   *  lecture's links land on the item in one tap). */
+  onAttachMany?: (links: TrackerLink[]) => void;
 }
 
-export function LinkPicker({ open, onOpenChange, onAttach }: LinkPickerProps) {
+export function LinkPicker({ open, onOpenChange, onAttach, onAttachMany }: LinkPickerProps) {
   const { t } = useI18n();
   const [query, setQuery] = React.useState("");
   const [index, setIndex] = React.useState<SearchResult[] | null>(null);
+  const [lectures, setLectures] = React.useState<Array<{ course: CurriculumCourse; lecture: CurriculumLecture }> | null>(null);
 
   React.useEffect(() => {
     if (!open || index) return;
@@ -62,8 +67,34 @@ export function LinkPicker({ open, onOpenChange, onAttach }: LinkPickerProps) {
   }, [open, index]);
 
   React.useEffect(() => {
+    if (!open || !onAttachMany || lectures) return;
+    let alive = true;
+    void loadConfig().then((cfg) => {
+      if (!alive) return;
+      const rows: Array<{ course: CurriculumCourse; lecture: CurriculumLecture }> = [];
+      for (const course of cfg.curriculum.courses) {
+        for (const lecture of course.lectures) {
+          if ((lecture.links?.length ?? 0) > 0) rows.push({ course, lecture });
+        }
+      }
+      setLectures(rows);
+    });
+    return () => { alive = false; };
+  }, [open, onAttachMany, lectures]);
+
+  React.useEffect(() => {
     if (!open) setQuery("");
   }, [open]);
+
+  const q = query.trim().toLowerCase();
+  const lectureRows = React.useMemo(
+    () =>
+      lectures
+        ? lectures.filter(({ course, lecture }) =>
+            !q || lecture.name.toLowerCase().includes(q) || course.name.toLowerCase().includes(q))
+        : [],
+    [lectures, q],
+  );
 
   const results = React.useMemo(() => {
     if (!index) return null;
@@ -76,6 +107,13 @@ export function LinkPicker({ open, onOpenChange, onAttach }: LinkPickerProps) {
   const attach = (link: TrackerLink) => {
     haptic("success");
     onAttach(link);
+    onOpenChange(false);
+  };
+
+  const attachLecture = (course: CurriculumCourse, lecture: CurriculumLecture) => {
+    if (!onAttachMany) return;
+    haptic("success");
+    onAttachMany((lecture.links ?? []).map(curriculumLinkToTracker));
     onOpenChange(false);
   };
 
@@ -103,6 +141,32 @@ export function LinkPicker({ open, onOpenChange, onAttach }: LinkPickerProps) {
         </div>
 
         {!index && <LoadingState size="sm" label={t("studyTracker.picker.loading")} />}
+
+        {index && lectureRows.length > 0 && (
+          <section className="mb-2">
+            <h4 className="mb-1 px-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+              {t("studyTracker.picker.lecturesGroup")}
+            </h4>
+            <ul>
+              {lectureRows.slice(0, 12).map(({ course, lecture }) => (
+                <li key={`${course.id}-${lecture.id}`}>
+                  <button
+                    type="button"
+                    onClick={() => attachLecture(course, lecture)}
+                    className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-start transition-colors hover:bg-accent focus-visible:bg-accent"
+                  >
+                    <GraduationCap className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+                    <span className="min-w-0 flex-1 truncate text-sm font-medium">{lecture.name}</span>
+                    <span className="hidden truncate text-xs text-muted-foreground sm:block">{course.name}</span>
+                    <span className="shrink-0 rounded-full bg-muted px-1.5 py-px text-[11px] text-muted-foreground">
+                      {t("studyTracker.picker.lectureHint", { count: lecture.links?.length ?? 0 })}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
 
         {index && (
           <div className="max-h-[46dvh] overflow-y-auto overscroll-contain">
