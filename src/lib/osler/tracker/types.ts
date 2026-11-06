@@ -83,6 +83,8 @@ export interface TrackerItem {
   todos: TrackerTodo[];
   links: TrackerLink[];
   notes: string;
+  /** Manual 0–100 progress for cards with no checklist (5% steps). */
+  manualProgress?: number;
   createdAt: number;
   updatedAt: number;
   deletedAt?: number;

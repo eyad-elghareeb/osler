@@ -250,6 +250,9 @@ export function normalizeRecord(input: unknown): TrackerRecord | null {
       todos,
       links,
       notes: typeof it.notes === "string" ? it.notes.slice(0, 10000) : "",
+      ...(typeof it.manualProgress === "number" && Number.isFinite(it.manualProgress)
+        ? { manualProgress: Math.max(0, Math.min(100, Math.round(it.manualProgress))) }
+        : {}),
       createdAt: typeof it.createdAt === "number" && Number.isFinite(it.createdAt) ? it.createdAt : updatedAt,
       updatedAt,
       ...(it.deletedAt != null ? { deletedAt: it.deletedAt } : {}),
@@ -262,7 +265,7 @@ function validGroupBy(v: unknown): v is TrackerGroupBy {
   return v === "status" || v === "subject" || v === "due" || (typeof v === "string" && /^field:[A-Za-z0-9-]+$/.test(v));
 }
 
-function validLink(l: unknown): boolean {
+export function validLink(l: unknown): boolean {
   if (!l || typeof l !== "object") return false;
   const link = l as Record<string, unknown>;
   if (typeof link.title !== "string") return false;

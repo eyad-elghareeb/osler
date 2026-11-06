@@ -1,0 +1,75 @@
+/**
+ * Study tracker — public barrel. Views import only from here.
+ * Layering: types → defaults → logic (pure) → store (mutators + hook).
+ */
+
+export type {
+  TrackerBoard,
+  TrackerBoardPrefs,
+  TrackerBucket,
+  TrackerColor,
+  TrackerFieldDef,
+  TrackerGroupBy,
+  TrackerItem,
+  TrackerLink,
+  TrackerRecord,
+  TrackerSelectOption,
+  TrackerStatus,
+  TrackerTodo,
+} from "./types";
+export { TRACKER_COLORS, trackerKeyToId, trackerRecordKey } from "./types";
+export {
+  STATUS_COLOR,
+  TRACKER_STATUSES,
+  defaultSubjects,
+  newBoard,
+  newItem,
+  singletonSubject,
+} from "./defaults";
+export {
+  applyStatusDrop,
+  dueBucket,
+  formatDate,
+  groupItems,
+  groupLanes,
+  isLive,
+  laneOf,
+  monthGrid,
+  normalizeRecord,
+  sortLaneItems,
+  todayLocal,
+  validColor,
+  validLink,
+  validStatus,
+} from "./logic";
+export {
+  addField,
+  addFieldOption,
+  addSubject,
+  createBoard,
+  createItem,
+  deleteBoard,
+  deleteField,
+  deleteFieldOption,
+  deleteItem,
+  deleteSubject,
+  editTodo,
+  ensureSeedBoard,
+  liveBoards,
+  liveItems,
+  moveItem,
+  removeTodo,
+  setItemFieldValue,
+  setItemLinks,
+  setItemManualProgress,
+  setItemStatus,
+  setItemTodos,
+  toggleTodo,
+  updateBoard,
+  updateFieldLabel,
+  updateFieldOption,
+  updateItem,
+  updateSubject,
+  useTracker,
+  type TrackerState,
+} from "./store";
