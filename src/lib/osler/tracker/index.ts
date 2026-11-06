@@ -27,8 +27,10 @@ export {
   singletonSubject,
 } from "./defaults";
 export {
+  addDays,
   applyStatusDrop,
   dueBucket,
+  DUE_BUCKET_ORDER,
   formatDate,
   groupItems,
   groupLanes,
@@ -36,11 +38,15 @@ export {
   laneOf,
   monthGrid,
   normalizeRecord,
+  parseDueDate,
   sortLaneItems,
   todayLocal,
+  todoProgress,
   validColor,
   validLink,
   validStatus,
+  type DueBucket,
+  type TrackerLane,
 } from "./logic";
 export {
   addField,
@@ -53,6 +59,7 @@ export {
   deleteFieldOption,
   deleteItem,
   deleteSubject,
+  dropItemToStatus,
   editTodo,
   ensureSeedBoard,
   liveBoards,

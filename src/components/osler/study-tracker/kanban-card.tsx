@@ -1,0 +1,232 @@
+"use client";
+
+/**
+ * Study tracker — the kanban card. Mockup anatomy: done tick, title,
+ * subject chip + date, quick to-dos, Osler/external link chips, progress
+ * bar. Drag is owned by the parent view; here a pointerdown starts it.
+ */
+
+import * as React from "react";
+import { Check, ExternalLink } from "lucide-react";
+import { useI18n } from "@/components/osler/i18n-provider";
+import { cn } from "@/lib/utils";
+import { haptic } from "@/lib/osler/native";
+import { useOslerRouter } from "@/lib/osler/navigation";
+import {
+  type TrackerItem,
+  type TrackerLink,
+  type TrackerSelectOption,
+  parseDueDate,
+  todoProgress,
+  setItemStatus,
+  toggleTodo,
+  todayLocal,
+} from "@/lib/osler/tracker";
+import { colorSoft, colorVar } from "./color-token";
+
+export interface KanbanCardProps {
+  item: TrackerItem;
+  subjectById: Map<string, TrackerSelectOption>;
+  ghosted?: boolean;
+  dragging?: boolean;
+  onOpen: () => void;
+  onPointerDown?: (e: React.PointerEvent) => void;
+}
+
+const QUICK_TODO_SHOW = 2;
+
+export function KanbanCard({ item, subjectById, ghosted, dragging, onOpen, onPointerDown }: KanbanCardProps) {
+  const { t } = useI18n();
+  const done = item.status === "done";
+  const progress = todoProgress(item);
+  const subject = item.subjectId ? subjectById.get(item.subjectId) : null;
+
+  return (
+    <article
+      data-item-id={item.id}
+      onPointerDown={onPointerDown}
+      onClick={() => onOpen()}
+      role="button"
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onOpen();
+        }
+      }}
+      className={cn(
+        "cursor-pointer select-none rounded-lg border bg-card p-3 transition-shadow",
+        dragging ? "border-primary shadow-e2" : "border-border hover:border-primary/40 hover:shadow-e1",
+        ghosted && "opacity-40",
+      )}
+    >
+      <div className="flex items-start gap-2.5">
+        <button
+          type="button"
+          role="checkbox"
+          aria-checked={done}
+          aria-label={t("studyTracker.card.doneToggle")}
+          onClick={(e) => {
+            e.stopPropagation();
+            haptic("selection");
+            void setItemStatus(item.id, done ? "in_progress" : "done");
+          }}
+          className={cn(
+            "mt-0.5 flex size-[18px] shrink-0 items-center justify-center rounded-[5px] border transition-colors",
+            done ? "border-success bg-success text-success-foreground" : "border-muted-foreground/50 bg-transparent text-transparent hover:border-primary",
+          )}
+        >
+          <Check className="size-3" strokeWidth={3} />
+        </button>
+        <h4 className={cn("min-w-0 flex-1 text-sm font-semibold leading-snug break-words", done && "text-muted-foreground line-through")}>
+          {item.title}
+        </h4>
+      </div>
+
+      {(subject || item.dueDate) && (
+        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+          {subject && (
+            <span
+              className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-px font-medium text-foreground"
+              style={{ backgroundColor: colorSoft(subject.color) }}
+            >
+              <span className="size-1.5 rounded-full" style={{ backgroundColor: colorVar(subject.color) }} aria-hidden />
+              {subject.label}
+            </span>
+          )}
+          {item.dueDate && <DueChip due={item.dueDate} />}
+        </div>
+      )}
+
+      {progress && !dragging && (
+        <ul className="mt-2 grid gap-1">
+          {item.todos.slice(0, QUICK_TODO_SHOW).map((todo) => (
+            <li key={todo.id} className="flex items-start gap-2 text-xs">
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={todo.done}
+                aria-label={todo.text}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  haptic("light");
+                  void toggleTodo(item.id, todo.id);
+                }}
+                className={cn(
+                  "mt-px flex size-3.5 shrink-0 items-center justify-center rounded-[4px] border transition-colors",
+                  todo.done ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/60 text-transparent hover:border-primary",
+                )}
+              >
+                <Check className="size-2" strokeWidth={3} />
+              </button>
+              <span className={cn("min-w-0 flex-1", todo.done && "text-muted-foreground line-through")}>
+                {todo.text}
+                {todo.link && <LinkChip link={todo.link} small />}
+              </span>
+            </li>
+          ))}
+          {item.todos.length > QUICK_TODO_SHOW && (
+            <li className="text-[11px] text-muted-foreground">
+              +{item.todos.length - QUICK_TODO_SHOW}
+            </li>
+          )}
+        </ul>
+      )}
+
+      {!progress && !dragging && item.manualProgress != null && (
+        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={item.manualProgress} aria-valuemin={0} aria-valuemax={100}>
+          <div className="h-full rounded-full bg-primary" style={{ width: `${item.manualProgress}%` }} />
+        </div>
+      )}
+
+      {item.links.length > 0 && !dragging && (
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {item.links.slice(0, 3).map((link, idx) => (
+            <LinkChip key={`${link.kind}-${link.uid ?? link.url ?? idx}`} link={link} />
+          ))}
+          {item.links.length > 3 && (
+            <span className="text-[11px] text-muted-foreground">+{item.links.length - 3}</span>
+          )}
+        </div>
+      )}
+
+      {progress && !dragging && (
+        <div className="mt-2.5 flex items-center gap-2">
+          <div className="h-1 flex-1 overflow-hidden rounded-full bg-muted">
+            <div
+              className={cn("h-full rounded-full transition-[width]", progress.done === progress.total ? "bg-success" : "bg-primary")}
+              style={{ width: `${Math.round((progress.done / progress.total) * 100)}%` }}
+            />
+          </div>
+          <span className="tabular-nums text-[11px] text-muted-foreground">
+            {progress.done}/{progress.total}
+          </span>
+        </div>
+      )}
+    </article>
+  );
+}
+
+function DueChip({ due }: { due: string }) {
+  const { t } = useI18n();
+  const today = todayLocal();
+  const date = parseDueDate(due).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  if (due < today) {
+    return (
+      <span className="tabular-nums font-medium text-destructive">
+        {date} · {t("studyTracker.due.overdue")}
+      </span>
+    );
+  }
+  if (due === today) return <span className="font-medium text-warning">{t("studyTracker.due.today")}</span>;
+  return <span className="tabular-nums">{date}</span>;
+}
+
+/** Osler quick-jump chip: SPA-navigates via the router; external opens a tab. */
+export function LinkChip({ link, small }: { link: TrackerLink; small?: boolean }) {
+  const { t } = useI18n();
+  const { navigate } = useOslerRouter();
+  const title = link.title || (link.kind === "external" ? t("studyTracker.link.external") : t(`studyTracker.link.${link.kind}`));
+  return (
+    <a
+      href={linkHref(link)}
+      target={link.kind === "external" ? "_blank" : undefined}
+      rel="noopener noreferrer"
+      onClick={(e) => {
+        if (link.kind === "external") return;
+        e.preventDefault();
+        haptic("selection");
+        switch (link.kind) {
+          case "qbank": navigate("qbank", { uid: link.uid }); break;
+          case "flashcard": navigate("flashcards", { uid: link.uid }); break;
+          case "osce": navigate("osce", { uid: link.uid }); break;
+          case "video": navigate("videos", { video: link.uid }); break;
+          case "library": navigate("library", { article: link.uid }); break;
+        }
+      }}
+      onPointerDown={(e) => e.stopPropagation()}
+      className={cn(
+        "inline-flex max-w-[190px] items-center gap-1 rounded-md px-1.5 py-px text-[11px] font-medium text-muted-foreground no-underline transition-colors hover:text-foreground",
+        small && "ms-1",
+      )}
+      style={{ backgroundColor: "var(--muted)" }}
+    >
+      <ExternalLink className="size-2.5 shrink-0 text-primary" />
+      <span className="truncate">{title}</span>
+    </a>
+  );
+}
+
+/** Real URL for middle-click / open-in-tab; SPA clicks preventDefault and
+ *  router-push above so the shell never full-reloads. */
+function linkHref(link: TrackerLink): string {
+  if (link.kind === "external") return link.url ?? "#";
+  const v = encodeURIComponent(link.uid ?? "");
+  switch (link.kind) {
+    case "qbank": return `/qbank/?uid=${v}`;
+    case "flashcard": return `/flashcards/?uid=${v}`;
+    case "osce": return `/osce/?uid=${v}`;
+    case "video": return `/videos/?video=${v}`;
+    case "library": return `/library/?article=${v}`;
+  }
+}
