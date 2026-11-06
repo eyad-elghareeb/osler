@@ -97,6 +97,9 @@ fn main() {
             setup::update_worker_origin,
             setup::disable_email,
             setup::setup_apply_d1_migrations,
+            setup::setup_exams_status,
+            setup::setup_provision_exams_db,
+            setup::setup_apply_exams_migrations,
             setup::setup_check_health,
             setup::deploy_email_worker,
             // Instance updater & patches

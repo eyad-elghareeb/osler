@@ -45,6 +45,7 @@ pub fn is_core_path(rel: &str) -> bool {
         || r.starts_with("functions/")
         || r.starts_with("cloudflare/worker/src/")
         || r.starts_with("cloudflare/worker/migrations/")
+        || r.starts_with("cloudflare/worker/migrations-exams/")
         || r.starts_with("cloudflare/email-worker/src/")
     {
         return true;
@@ -700,6 +701,7 @@ mod tests {
             "scripts/generate-content-manifests.js",
             "cloudflare/worker/src/index.ts",
             "cloudflare/worker/migrations/0001_schema.sql",
+            "cloudflare/worker/migrations-exams/0001_exams_schema.sql",
             "cloudflare/email-worker/src/index.ts",
             "next.config.ts",
             "cloudflare/worker/package.json",

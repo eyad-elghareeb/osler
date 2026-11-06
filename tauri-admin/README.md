@@ -59,8 +59,9 @@ The **Instance Generator** view walks through the same steps as [SELF-HOSTING.md
 1. **Prerequisites** — Node.js, Git, Wrangler, Cloudflare login. Each missing tool gets **Install for me** (winget for Node/Git on Windows, `npm install -g wrangler` for Wrangler) plus an **Install everything** button that does all three in dependency order. A download-page button remains as a manual fallback.
 2. **Site identity & engines** — name, tagline, GitHub repo, engine plugins, theme, language, sample content.
 3. **Cloudflare stack** — Worker/Pages/D1/R2 names, frontend origin, the R2 account guide, the Turnstile how-to, and optional Google Sign-In credentials (Client ID + Secret; the exact redirect URI is confirmed after deploy).
-4. **Automated deploy** — scaffolds the complete runnable instance, runs `npm install` on it, creates D1 + R2, preserves the canonical Worker bindings (including realtime Durable Object and cron), applies migrations to the selected D1 database, generates + writes `JWT_SECRET`, deploys the Worker twice so its callback URL is live, records the discovered Worker URL in `osler.config.json`, then builds and deploys Pages.
+4. **Automated deploy** — scaffolds the complete runnable instance, runs `npm install` on it, creates D1 + R2, preserves the canonical Worker bindings (including realtime Durable Object and cron and the dedicated exams database), applies migrations to the selected D1 database and the `migrations-exams/` folder to the exams database, generates + writes `JWT_SECRET`, deploys the Worker twice so its callback URL is live, records the discovered Worker URL in `osler.config.json`, then builds and deploys Pages.
 5. **Finish setup** — the wizard only unlocks this step after a successful deployment and a saved Worker URL. Verify backend health, register the exact Google callback URI in Google Cloud Console before saving both OAuth credentials, paste the Turnstile secret if a site key was entered, then register and promote the first admin account.
+6. **Exam database** — exam mode is opt-in (engine plugin `exam`). When it is on, the deploy provisions the dedicated exams D1 and its migrations automatically; for an instance generated before exam mode, **Cloud services → Exam database** injects the `EXAMS_DB` binding, creates (or adopts) a `<core-d1>-exams` database and applies `migrations-exams/`, after which the Worker must be redeployed.
 
 ### Why tools install correctly in one pass
 
@@ -90,6 +91,7 @@ After selecting an instance directory, use **Cloud services** in the sidebar for
 2. **Configure or rotate Google Sign-In** credentials. The app shows the exact callback URI and writes credentials directly to Worker secrets; they are never persisted locally.
 3. **Apply D1 migrations** after an Osler update. Use the D1 name recorded during instance creation (the UI pre-fills it).
 4. **Deploy or rotate the Gmail relay** with a Gmail address, app password, sender name, and the public Pages/custom-domain origin. The manager installs relay dependencies, deploys it, writes the shared secrets, wires the same-account service binding, redeploys the main Worker, and applies the email-log migration.
+5. **Exam database (opt-in)** — provision the dedicated exams D1 when the Exams engine plugin is enabled: the card reports the binding state (missing / unnamed / ready), creates or adopts the database by name, writes its id into `wrangler.toml` inside the `EXAMS_DB` block only, and applies the `migrations-exams/` folder. Exam mode is off by default; without the database every `/v1/exams*` route answers `503 exams_not_configured`, and the Worker must be redeployed for a freshly written binding to go live.
 
 Use **Instance updater** to compare an instance with the upstream source. It preserves branding, content, secrets, deployed resource configuration, and Git history while also bringing in email-relay source updates. After an update, apply any pending D1 migrations in **Cloud services**, then deploy the Worker and Pages from **Run & Publish**.
 
@@ -117,6 +119,9 @@ Use **Instance updater** to compare an instance with the upstream source. It pre
 | `setup_promote_admin` | `{ targetDir?, d1Name?, username }` | Promotes a registered user to admin in D1 |
 | `setup_demote_admin` | `{ targetDir?, d1Name?, username }` | Demotes an admin back to a regular account (data kept) |
 | `setup_list_admins` | `{ targetDir?, d1Name? }` | `{ admins: [{ username, email }] }` from D1 |
+| `setup_exams_status` | `{ targetDir? }` | `{ bindingPresent, databaseName?, idConfigured }` from the `EXAMS_DB` wrangler.toml block |
+| `setup_provision_exams_db` | `{ targetDir? }` | Injects the exams binding when missing, creates (or adopts) the per-instance `<core-d1>-exams` D1, writes its id into the `EXAMS_DB` block; then redeploy the Worker |
+| `setup_apply_exams_migrations` | `{ targetDir? }` | Applies `migrations-exams/` to the instance's exams database (requires a provisioned id) |
 | `update_worker_origin` | `{ appOrigin, targetDir? }` | Rewrites ALLOWED_ORIGIN + APP_ORIGIN in the main wrangler.toml; redeploy after |
 | `disable_email` | `{ targetDir? }` | Removes relay secrets, folds back the service binding, flips `email.enabled` off, redeploys |
 | `setup_check_health` | `{ workerUrl }` | `{ ok, status, body }` — `GET /v1/health` from Rust (the webview CSP blocks cross-origin fetch) |

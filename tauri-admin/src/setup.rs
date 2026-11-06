@@ -777,6 +777,305 @@ pub async fn setup_apply_d1_migrations(
     .map_err(|e| e.to_string())?
 }
 
+// ── Exams database (exam mode: dedicated D1, deliberately no core fallback) ──
+
+struct ExamsBinding {
+    present: bool,
+    database_name: Option<String>,
+    id: Option<String>,
+}
+
+/// Parse the EXAMS_DB `[[d1_databases]]` block out of wrangler.toml. The
+/// block ends at the next uncommented table header (commented shard blocks
+/// are skipped over).
+fn exams_binding(toml: &str) -> ExamsBinding {
+    let mut state = ExamsBinding { present: false, database_name: None, id: None };
+    for line in toml.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            if state.present {
+                break; // next real table; the exams block is over
+            }
+            continue;
+        }
+        if !state.present && trimmed.starts_with("binding = ") && trimmed.contains("EXAMS_DB") {
+            state.present = true;
+        } else if state.present && trimmed.starts_with("database_name = ") {
+            state.database_name = Some(trimmed.trim_start_matches("database_name = ").trim_matches('"').to_string());
+        } else if state.present && trimmed.starts_with("database_id = ") {
+            let id = trimmed.trim_start_matches("database_id = ").trim_matches('"').to_string();
+            state.id = (!id.is_empty() && !id.contains("REPLACE_")).then_some(id);
+        }
+    }
+    state
+}
+
+/// Wrangler prints database ids in prose or as JSON; both carry a UUID.
+/// Hand-rolled — the crate has no regex dependency, and this is a fixed shape.
+fn parse_d1_id(out: &str) -> Option<String> {
+    let ok = |six: &[u8]| six.iter().all(|b| b.is_ascii_alphanumeric());
+    let bytes = out.as_bytes();
+    if bytes.len() < 36 {
+        return None;
+    }
+    for win in bytes.windows(36) {
+        if win[8] == b'-' && win[13] == b'-' && win[18] == b'-' && win[23] == b'-' {
+            if ok(&win[0..8]) && ok(&win[9..13]) && ok(&win[14..18]) && ok(&win[19..23]) && ok(&win[24..36]) {
+                if let Ok(id) = String::from_utf8(win.to_vec()) {
+                    return Some(id);
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Locate a database's uuid in `wrangler d1 list` output (JSON array, or a
+/// prose fallback). Name first, uuid second is the JSON order; the reverse
+/// covers the tabulated form.
+fn d1_id_for(list: &str, name: &str) -> Option<String> {
+    if let Ok(v) = serde_json::from_str::<Value>(list) {
+        for row in v.as_array().unwrap_or(&vec![]) {
+            if row.get("name").and_then(Value::as_str) == Some(name) {
+                return row.get("uuid").and_then(Value::as_str).map(str::to_string);
+            }
+        }
+    }
+    if let Some(idx) = list.find(name) {
+        let around = &list[idx.saturating_sub(80)..(idx + name.len() + 200).min(list.len())];
+        return parse_d1_id(around);
+    }
+    None
+}
+
+/// Core D1 name — the first active `database_name` in the file. Used to
+/// derive the sibling exams name for instances whose toml pre-dates exam
+/// mode, matching the generator's own derivation in config.rs.
+fn core_d1_name(toml: &str) -> String {
+    for line in toml.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('#') || trimmed.starts_with('[') {
+            continue;
+        }
+        if let Some(v) = trimmed.strip_prefix("database_name = ") {
+            let name = v.trim_matches('"').trim();
+            if !name.is_empty() {
+                return name.to_string();
+            }
+        }
+    }
+    "osler-cloud".to_string()
+}
+
+/// Write the real database id into the EXAMS_DB block, replacing a
+/// placeholder assignment or inserting the line at the end of the block
+/// when it carries no id at all. Everything outside the exams block is
+/// preserved byte-for-byte.
+fn set_exams_database_id(toml: &str, id: &str) -> Result<String, String> {
+    let mut seen = false;
+    let mut replaced = false;
+    let mut out: Vec<String> = Vec::new();
+    for line in toml.lines() {
+        let trimmed = line.trim_start();
+        let is_table = trimmed.starts_with('[') && !trimmed.starts_with("# [");
+        if !seen && trimmed.starts_with("binding = ") && trimmed.contains("EXAMS_DB") {
+            seen = true;
+        } else if seen && is_table {
+            if !replaced {
+                out.push(format!("database_id = \"{id}\""));
+                replaced = true;
+            }
+            seen = false;
+        }
+        if seen && !replaced && trimmed.starts_with("database_id = ") {
+            out.push(format!("database_id = \"{id}\""));
+            replaced = true;
+            continue;
+        }
+        out.push(line.to_string());
+    }
+    if !seen && !replaced {
+        return Err("No EXAMS_DB binding found in the Worker configuration.".to_string());
+    }
+    if seen && !replaced {
+        out.push(format!("database_id = \"{id}\""));
+    }
+    let mut body = out.join("\n");
+    if toml.ends_with('\n') {
+        body.push('\n');
+    }
+    Ok(body)
+}
+
+const EXAMS_PLACEHOLDER_DB_ID: &str = "REPLACE_WITH_EXAMS_D1_DATABASE_ID";
+
+fn provision_exams_db_sync(root: &Path) -> Result<Value, String> {
+    let toml_path = worker_dir(root).join("wrangler.toml");
+    if !toml_path.is_file() {
+        return Err(format!("Worker configuration not found: {}", toml_path.display()));
+    }
+    let raw = std::fs::read_to_string(&toml_path)
+        .map_err(|e| format!("Could not read the Worker configuration: {}", e))?;
+    let dir = worker_dir(root);
+
+    // 1. The binding itself. Instances whose toml pre-dates exam mode get
+    //    the canonical block appended; its name derives from the core D1
+    //    name exactly like the Instance Generator's (crate::config::exams_db_name).
+    let mut raw = raw;
+    let mut block_injected = false;
+    let mut binding = exams_binding(&raw);
+    if !binding.present {
+        raw.push_str(&format!(
+            "\n# ── Dedicated exams database (REQUIRED for exam mode) ──\n\
+             # Exams, attempts and per-question stats live in their OWN database.\
+             \n# Added by the Osler Instance Manager. Without this binding every\
+             \n# /v1/exams* route answers 503 exams_not_configured.\
+             \n[[d1_databases]]\nbinding = \"EXAMS_DB\"\ndatabase_name = \"{}\"\ndatabase_id = \"{}\"\nmigrations_dir = \"migrations-exams\"\n",
+            crate::config::exams_db_name(&core_d1_name(&raw)),
+            EXAMS_PLACEHOLDER_DB_ID,
+        ));
+        binding = exams_binding(&raw);
+        block_injected = true;
+    }
+    let Some(database_name) = binding.database_name.clone() else {
+        return Err("The EXAMS_DB binding block is unreadable (no database_name).".to_string());
+    };
+    if !valid_resource_name(&database_name) {
+        return Err(format!("\"{}\" is not a valid D1 database name.", database_name));
+    }
+
+    // 2. A real database id — create the DB, or reuse one already in the account.
+    let mut id = binding.id;
+    let mut created = false;
+    if id.is_none() {
+        let (code, out) = run_captured(
+            npx_command(&["wrangler", "d1", "create", &database_name], &dir),
+            None,
+            120,
+        )?;
+        if code == 0 {
+            if let Some(found) = parse_d1_id(&out) {
+                id = Some(found);
+                created = true;
+            }
+        }
+        if id.is_none() {
+            // The name may already exist in this account (or the create ran
+            // into a transient failure): look the name up before giving up.
+            let (_, list) = run_captured(npx_command(&["wrangler", "d1", "list"], &dir), None, 60)?;
+            id = d1_id_for(&list, &database_name);
+        }
+        if id.is_none() {
+            return Err(format!(
+                "Could not create or find the D1 database \"{}\": {}",
+                database_name,
+                last_line(&out)
+            ));
+        }
+    }
+    let id = id.unwrap_or_default();
+
+    // 3. Record the id — scoped to the exams block, never the core one.
+    let toml = if block_injected {
+        raw.replace(EXAMS_PLACEHOLDER_DB_ID, &id)
+    } else {
+        set_exams_database_id(&raw, &id)?
+    };
+    std::fs::write(&toml_path, toml)
+        .map_err(|e| format!("Could not update the Worker configuration: {}", e))?;
+    Ok(json!({
+        "blockInjected": block_injected,
+        "created": created,
+        "databaseName": database_name,
+        "databaseId": id,
+    }))
+}
+
+/// Status of the exams database binding for the Cloud services card.
+#[tauri::command]
+pub async fn setup_exams_status(
+    target_dir: Option<String>,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = match target_dir {
+        Some(td) => PathBuf::from(td),
+        None => root_or_err_pub(&state)?,
+    };
+    let toml_path = worker_dir(&root).join("wrangler.toml");
+    let raw = std::fs::read_to_string(&toml_path)
+        .map_err(|e| format!("Could not read the Worker configuration: {}", e))?;
+    let binding = exams_binding(&raw);
+    Ok(json!({
+        "bindingPresent": binding.present,
+        "databaseName": binding.database_name,
+        "idConfigured": binding.id.is_some(),
+    }))
+}
+
+/// Create (or adopt) the instance's own exams D1 database and record its id
+/// in wrangler.toml. Safe to re-run: an existing binding and id are kept.
+#[tauri::command]
+pub async fn setup_provision_exams_db(
+    target_dir: Option<String>,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = match target_dir {
+        Some(td) => PathBuf::from(td),
+        None => root_or_err_pub(&state)?,
+    };
+    tauri::async_runtime::spawn_blocking(move || provision_exams_db_sync(&root))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Apply the dedicated migrations-exams/ directory to the instance's exams
+/// database. Requires setup_provision_exams_db to have written the id.
+#[tauri::command]
+pub async fn setup_apply_exams_migrations(
+    target_dir: Option<String>,
+    state: State<'_, ProjectRoot>,
+) -> Result<Value, String> {
+    let root = match target_dir {
+        Some(td) => PathBuf::from(td),
+        None => root_or_err_pub(&state)?,
+    };
+    let dir = worker_dir(&root);
+    if !dir.is_dir() {
+        return Err(format!("Worker directory not found: {}", dir.display()));
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let toml_path = dir.join("wrangler.toml");
+        let raw = std::fs::read_to_string(&toml_path)
+            .map_err(|e| format!("Could not read the Worker configuration: {}", e))?;
+        let binding = exams_binding(&raw);
+        if !binding.present {
+            return Err(
+                "No EXAMS_DB binding in the Worker configuration — provision the exams database first.".to_string(),
+            );
+        }
+        if binding.id.is_none() {
+            return Err("The exams database has no id yet — provision it first.".to_string());
+        }
+        let Some(name) = binding.database_name.clone() else {
+            return Err("The EXAMS_DB binding block is unreadable (no database_name).".to_string());
+        };
+        if !valid_resource_name(&name) {
+            return Err(format!("\"{}\" is not a valid D1 database name.", name));
+        }
+        let (code, out) = run_captured(
+            npx_command(&["wrangler", "d1", "migrations", "apply", &name, "--remote"], &dir),
+            None,
+            300,
+        )?;
+        if code != 0 {
+            return Err(format!("Failed to apply exams migrations: {}", last_line(&out)));
+        }
+        Ok(json!({ "applied": true, "database": name }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Health check against the deployed Worker (`GET /v1/health`). The Tauri
 /// webview CSP blocks cross-origin fetches, so this runs on the Rust side.
 #[tauri::command]
@@ -824,6 +1123,7 @@ pub struct EmailWorkerSetup {
 mod tests {
     use super::EmailWorkerSetup;
     use super::{password_problem, valid_email, valid_username};
+    use super::{core_d1_name, d1_id_for, exams_binding, parse_d1_id, set_exams_database_id};
     use serde_json::json;
 
     /// The app validates locally so the owner reads a rule, not an opaque 400.
@@ -877,6 +1177,99 @@ mod tests {
 
         assert_eq!(setup.gmail_user, "admin@example.com");
         assert_eq!(setup.d1_name.as_deref(), Some("school-db"));
+    }
+
+    const SAMPLE_TOML: &str = "\
+[[d1_databases]]
+binding = \"DB\"
+database_name = \"school-db\"
+database_id = \"11111111-1111-1111-1111-111111111111\"
+
+# ── Dedicated exams database (REQUIRED for exam mode) ──
+[[d1_databases]]
+binding = \"EXAMS_DB\"
+database_name = \"school-db-exams\"
+database_id = \"22222222-2222-2222-2222-222222222222\"
+migrations_dir = \"migrations-exams\"
+
+# [[d1_databases]]
+# binding = \"DB_SYNC_1\"
+# database_name = \"osler-sync-1\"
+
+[[r2_buckets]]
+binding = \"CONTENT\"
+bucket_name = \"school-content\"
+";
+
+    #[test]
+    fn exams_binding_reads_only_the_exams_block() {
+        let b = exams_binding(SAMPLE_TOML);
+        assert!(b.present);
+        assert_eq!(b.database_name.as_deref(), Some("school-db-exams"));
+        assert_eq!(b.id.as_deref(), Some("22222222-2222-2222-2222-222222222222"));
+        // A commented shard binding below the block must not leak in, and the
+        // core database's name/id must not be attributed to exams either.
+        assert_ne!(b.database_name.as_deref(), Some("osler-sync-1"));
+    }
+
+    #[test]
+    fn exams_binding_reports_absent_and_unconfigured_blocks() {
+        assert!(!exams_binding("name = \"school\"\n[[r2_buckets]]\nbinding = \"CONTENT\"\n").present);
+        let bare_toml = SAMPLE_TOML.replace(
+            "database_id = \"22222222-2222-2222-2222-222222222222\"",
+            "database_id = \"REPLACE_WITH_EXAMS_D1_DATABASE_ID\"",
+        );
+        let bare = exams_binding(&bare_toml);
+        assert!(bare.present);
+        assert!(!bare.id.is_some(), "the placeholder must not read as configured");
+    }
+
+    #[test]
+    fn core_d1_name_skips_comments_and_tables() {
+        assert_eq!(core_d1_name(SAMPLE_TOML), "school-db");
+        assert_eq!(core_d1_name("# database_name = \"nope\"\n"), "osler-cloud");
+    }
+
+    #[test]
+    fn set_exams_database_id_touches_only_the_exams_block() {
+        let id = "33333333-3333-3333-3333-333333333333";
+        let placeholder_toml = SAMPLE_TOML.replace(
+            "database_id = \"22222222-2222-2222-2222-222222222222\"",
+            "database_id = \"REPLACE_WITH_EXAMS_D1_DATABASE_ID\"",
+        );
+        let patched = set_exams_database_id(&placeholder_toml, id)
+            .unwrap();
+        assert!(patched.contains(&format!("database_id = \"{id}\"")));
+        assert!(patched.contains("database_id = \"11111111-1111-1111-1111-111111111111\""), "core id preserved");
+        assert!(patched.contains("migrations_dir = \"migrations-exams\""));
+
+        // A block with no id line at all gets one inserted at its end.
+        let no_id = SAMPLE_TOML.lines()
+            .filter(|l| !l.contains("22222222-2222-2222-2222-222222222222"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            set_exams_database_id(&no_id, id)
+                .unwrap()
+                .contains(&format!("database_id = \"{id}\""))
+        );
+
+        // The core-only toml has nothing to patch — it is refused loudly.
+        assert!(set_exams_database_id("binding = \"DB\"\n", id).is_err());
+    }
+
+    #[test]
+    fn d1_creation_output_yields_the_database_id() {
+        assert_eq!(parse_d1_id("no database id in this text"), None);
+        let good = "wrangler d1 create school-db-exams\n\ndatabase_id = \"fc97bfab-3a19-44d6-b6cb-79caa739e65b\"";
+        assert_eq!(parse_d1_id(good), Some("fc97bfab-3a19-44d6-b6cb-79caa739e65b".to_string()), "actual: {:?}", parse_d1_id(good));
+
+        let list = "[{\"name\":\"osler-cloud\",\"uuid\":\"11111111-1111-1111-1111-111111111111\"},{\"name\":\"school-db-exams\",\"uuid\":\"22222222-2222-2222-2222-222222222222\"}]";
+        assert_eq!(
+            d1_id_for(list, "school-db-exams").as_deref(),
+            Some("22222222-2222-2222-2222-222222222222")
+        );
+        assert!(d1_id_for(list, "unknown-db").is_none());
     }
 }
 

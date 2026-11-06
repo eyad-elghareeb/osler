@@ -325,6 +325,60 @@
     databaseCard.append(d1Name.node, migrateBtn);
     wrap.appendChild(databaseCard);
 
+    // Exams get a dedicated D1 (exam mode, deliberately no core fallback).
+    // For instances generated before exam mode the binding does not exist
+    // yet — provisioning injects it, creates (or adopts) the database by
+    // name and records its id; migrations then apply from migrations-exams/.
+    // A Worker redeploy afterwards carries the binding live.
+    const examsCard = card(t("services.exams.title"), t("services.exams.desc"));
+    const examEngineOn = !!(config.engines && config.engines.exam && config.engines.exam.enabled);
+    examsCard.appendChild(el("div", { style: { fontSize: "0.8125rem", color: "var(--text-muted)", marginBottom: "0.75rem" } }, examEngineOn ? t("services.exams.engineOn") : t("services.exams.engineOff")));
+    const examsBinding = el("div", { style: { fontSize: "0.8125rem", color: "var(--text-muted)", marginBottom: "0.75rem" } }, t("common.loading"));
+    const examsRow = el("div", { style: { display: "flex", gap: "0.5rem", flexWrap: "wrap" } });
+    const examsProvisionBtn = el("button", { class: "btn btn-primary" }, t("services.exams.provision"));
+    const examsMigrateBtn = el("button", { class: "btn" }, t("services.exams.migrate"));
+    examsMigrateBtn.disabled = true;
+    examsRow.append(examsProvisionBtn, examsMigrateBtn);
+    async function refreshExamsStatus() {
+      try {
+        const st = await invoke("setup_exams_status");
+        examsBinding.textContent = st.bindingPresent
+          ? (st.idConfigured
+            ? t("services.exams.statusOk", { db: st.databaseName || "…" })
+            : t("services.exams.statusNoId", { db: st.databaseName || "…" }))
+          : t("services.exams.statusNoBlock");
+        examsMigrateBtn.disabled = !(st.bindingPresent && st.idConfigured);
+        examsProvisionBtn.disabled = false;
+      } catch (error) {
+        examsBinding.textContent = t("toast.error", { msg: String(error) });
+      }
+    }
+    examsProvisionBtn.addEventListener("click", async () => {
+      examsProvisionBtn.disabled = true;
+      try {
+        await invoke("setup_provision_exams_db");
+        toast(t("services.exams.provisioned"), "success");
+      } catch (error) {
+        toast(t("toast.error", { msg: String(error) }), "error");
+      } finally {
+        await refreshExamsStatus();
+      }
+    });
+    examsMigrateBtn.addEventListener("click", async () => {
+      examsMigrateBtn.disabled = true;
+      try {
+        await invoke("setup_apply_exams_migrations");
+        toast(t("services.exams.migrated"), "success");
+      } catch (error) {
+        toast(t("toast.error", { msg: String(error) }), "error");
+      } finally {
+        examsMigrateBtn.disabled = false;
+      }
+    });
+    examsCard.append(examsBinding, examsRow);
+    wrap.appendChild(examsCard);
+    refreshExamsStatus();
+
     const emailCard = card(t("services.email.title"), t("services.email.desc"));
     const gmailUser = field(t("instance.email.gmailAddress"), "", "you@gmail.com");
     const gmailPassword = field(t("instance.email.appPassword"), "", "abcd efgh ijkl mnop", "password");

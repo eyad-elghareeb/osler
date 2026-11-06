@@ -351,13 +351,18 @@ fn generate_instance_sync(opts: InstanceOptions, template_root: Option<PathBuf>)
         if let Ok(worker_raw) = fs::read_to_string(&worker_pkg_path) {
             if let Ok(mut worker_pkg) = serde_json::from_str::<Value>(&worker_raw) {
                 let d1 = &cloud.d1_name;
+                let exams = exams_db_name(d1);
                 if let Some(scripts) = worker_pkg.get_mut("scripts").and_then(Value::as_object_mut) {
-                    for key in ["db:migrate", "db:migrate:local"] {
+                    for (key, from, to) in [
+                        ("db:migrate", "wrangler d1 migrations apply osler-cloud", format!("wrangler d1 migrations apply {d1}")),
+                        ("db:migrate:local", "wrangler d1 migrations apply osler-cloud", format!("wrangler d1 migrations apply {d1}")),
+                        ("db:migrate:exams", "wrangler d1 migrations apply osler-exams", format!("wrangler d1 migrations apply {exams}")),
+                        ("db:migrate:exams:local", "wrangler d1 migrations apply osler-exams", format!("wrangler d1 migrations apply {exams}")),
+                    ] {
                         if let Some(cmd) = scripts.get(key).and_then(Value::as_str).map(str::to_string) {
                             scripts.insert(
                                 key.into(),
-                                json!(cmd.replace("wrangler d1 migrations apply osler-cloud",
-                                                 &format!("wrangler d1 migrations apply {}", d1))),
+                                json!(cmd.replace(from, &to)),
                             );
                         }
                     }
@@ -600,18 +605,29 @@ fn configure_worker_toml(
     } else {
         origin
     };
-    let mut configured_d1 = false;
     let mut configured_r2 = false;
 
+    // The template carries TWO D1 bindings: the core database (first
+    // `database_name`) and the EXAMS binding that follows it. Exams get a
+    // per-instance name derived from the core one — instances generated into
+    // a shared Cloudflare account would otherwise share one `osler-exams`
+    // database and leak attempts, folders and grades across each other.
+    let exams_name = exams_db_name(d1_name);
+
+    let mut database_seen = 0usize;
     template
         .lines()
         .map(|line| {
             let trimmed = line.trim_start();
             if trimmed.starts_with("name = ") {
                 format!("name = \"{worker_name}\"")
-            } else if trimmed.starts_with("database_name = ") && !configured_d1 {
-                configured_d1 = true;
-                format!("database_name = \"{d1_name}\"")
+            } else if trimmed.starts_with("database_name = ") {
+                database_seen += 1;
+                if database_seen == 1 {
+                    format!("database_name = \"{d1_name}\"")
+                } else {
+                    format!("database_name = \"{exams_name}\"")
+                }
             } else if trimmed.starts_with("bucket_name = ") && !configured_r2 {
                 configured_r2 = true;
                 format!("bucket_name = \"{r2_name}\"")
@@ -626,6 +642,19 @@ fn configure_worker_toml(
         .collect::<Vec<_>>()
         .join("\n")
         + "\n"
+}
+
+/// Exams DB name derived from an instance's core D1 name — D1 names allow
+/// alphanumeric + dashes; "-exams" must fit Cloudflare's 63-char limit.
+/// Also used by setup.rs when injecting the binding into an older instance.
+pub fn exams_db_name(d1_name: &str) -> String {
+    let base: String = d1_name
+        .chars()
+        .take(57)
+        .collect::<String>()
+        .trim_end_matches('-')
+        .to_string();
+    format!("{base}-exams")
 }
 
 fn sanitize_worker_name(value: &str, fallback: &str) -> String {
@@ -661,15 +690,15 @@ fn chrono_now_iso() -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        configure_worker_toml, generate_instance_sync, is_generator_excluded, InstanceCloudOptions,
-        InstanceOptions,
+        configure_worker_toml, exams_db_name, generate_instance_sync, is_generator_excluded,
+        InstanceCloudOptions, InstanceOptions,
     };
     use std::path::PathBuf;
 
     #[test]
     fn generated_worker_config_keeps_canonical_bindings() {
         let toml = configure_worker_toml(
-            "name = \"osler-cloud\"\nmain = \"src/index.ts\"\n[[d1_databases]]\ndatabase_name = \"osler-cloud\"\n[[r2_buckets]]\nbinding = \"CONTENT\"\nbucket_name = \"osler-content\"\n[durable_objects]\nbindings = []\n[vars]\nALLOWED_ORIGIN = \"http://localhost:3000\"\n# APP_ORIGIN = \"https://your-app.pages.dev\"\n",
+            "name = \"osler-cloud\"\nmain = \"src/index.ts\"\n[[d1_databases]]\ndatabase_name = \"osler-cloud\"\ndatabase_id = \"REPLACE_WITH_D1_DATABASE_ID\"\n\n# ── Dedicated exams database (REQUIRED for exam mode) ──\n[[d1_databases]]\nbinding = \"EXAMS_DB\"\ndatabase_name = \"osler-exams\"\ndatabase_id = \"REPLACE_WITH_EXAMS_D1_DATABASE_ID\"\nmigrations_dir = \"migrations-exams\"\n\n# [[d1_databases]]\n# binding = \"DB_SYNC_1\"\n# database_name = \"osler-sync-1\"\n# database_id = \"REPLACE_WITH_SYNC_1_D1_ID\"\n\n[[r2_buckets]]\nbinding = \"CONTENT\"\nbucket_name = \"osler-content\"\n[durable_objects]\nbindings = []\n[vars]\nALLOWED_ORIGIN = \"http://localhost:3000\"\n# APP_ORIGIN = \"https://your-app.pages.dev\"\n",
             "school-cloud",
             "school-db",
             "school-content",
@@ -678,10 +707,26 @@ mod tests {
         assert!(toml.contains("name = \"school-cloud\""));
         assert!(toml.contains("main = \"src/index.ts\""));
         assert!(toml.contains("database_name = \"school-db\""));
+        // The exams binding follows the core one and gets its own per-instance
+        // database; commented shard blocks are left untouched.
+        assert!(toml.contains("database_name = \"school-db-exams\""));
+        assert!(toml.contains("# database_name = \"osler-sync-1\""));
+        assert!(toml.contains("binding = \"EXAMS_DB\""));
+        assert!(toml.contains("migrations_dir = \"migrations-exams\""));
         assert!(toml.contains("binding = \"CONTENT\""));
         assert!(toml.contains("bucket_name = \"school-content\""));
         assert!(toml.contains("[durable_objects]"));
         assert!(toml.contains("APP_ORIGIN = \"https://school.pages.dev\""));
+    }
+
+    #[test]
+    fn exams_db_name_fits_cloudflares_name_limit() {
+        assert_eq!(exams_db_name("school-db"), "school-db-exams");
+        let long = format!("{}-tail", "a".repeat(70));
+        let derived = exams_db_name(&long);
+        assert!(derived.chars().count() <= 63);
+        assert!(!derived.trim_end_matches('-').ends_with("--"));
+        assert!(derived.ends_with("-exams"));
     }
 
     #[test]
