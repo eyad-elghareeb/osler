@@ -27,6 +27,7 @@ export const SYNC_KINDS = [
   "videoProgress",
   "achievements",
   "settings",
+  "tracker",
 ] as const;
 
 export type SyncKind = (typeof SYNC_KINDS)[number];
@@ -58,6 +59,10 @@ const TIMESTAMP_KIND: Record<string, { field: string; fallback?: string }> = {
   notes: { field: "updatedAt" },
   videoProgress: { field: "updatedAt" },
   achievements: { field: "unlockedAt" },
+  // Study tracker records (boards + items) carry a numeric updatedAt on every
+  // mutation, so pushes stay per-record LWW — the client sends only dirty
+  // records and the server merges them into the stored kind document.
+  tracker: { field: "updatedAt" },
 };
 
 /** Record keys from sync payloads are attacker-controllable (P2P import,
