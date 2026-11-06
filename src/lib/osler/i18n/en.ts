@@ -2732,6 +2732,7 @@ export const en = {
     "exam.hub.awaitingBadge": "Awaiting results",
     "exam.hub.awaitingNote": "Your answers were submitted and graded on the server. Results appear here the moment your teacher releases them.",
     "exam.hub.results": "My results",
+    "exam.hub.resultsNew": "New results — open to mark seen",
     "exam.hub.resultsCount": "{n} graded tries",
     "exam.hub.notOpenYet": "Opens later",
     "exam.hub.windowClosed": "Window closed",

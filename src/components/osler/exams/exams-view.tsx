@@ -66,6 +66,7 @@ import {
   type ActiveExamState,
 } from "@/lib/osler/exams";
 import { examsInSubtree, folderChildren, folderExamCounts, folderPath, folderSubtreeIds } from "@/lib/osler/exam-folders";
+import { accountScopedKey, getAccountScopedSetting, settings as idbSettings } from "@/lib/osler/storage";
 import { EmptyState, SectionHeading, SkeletonCard } from "@/components/osler/ui-primitives";
 import { ExamResultView } from "@/components/osler/exams/exam-result-view";
 import { NavigationStack } from "@/components/osler/navigation-stack";
@@ -73,6 +74,10 @@ import { ENGINE_META } from "@/lib/osler/content";
 import { useOslerRouter } from "@/lib/osler/navigation";
 
 type ViewMode = "list" | "result";
+
+/** Account-scoped watermark: newest exam release instant the student has
+ *  seen (drives the My-results "new" dot). */
+const RESULTS_SEEN_KEY = "exam-results-seen-at";
 
 export interface ExamsViewProps {
   /** Hand a started/resumed attempt to the host studio's quiz engine. */
@@ -107,6 +112,9 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
    *  the results list lives off the exam pages, opened via the top-right
    *  button, dismissed by swipe-back or its back row. */
   const [resultsOpen, setResultsOpen] = React.useState(false);
+  /** Watermark of the newest release the student has seen. Persisted
+   *  account-scoped so the "new results" dot survives restarts. */
+  const [resultsSeenAt, setResultsSeenAt] = React.useState<number>(0);
   const [notConfigured, setNotConfigured] = React.useState(false);
   const [active, setActive] = React.useState<ActiveExamState | null>(null);
   const [busy, setBusy] = React.useState(false);
@@ -125,6 +133,18 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
   }, [examFocus?.examId, examFocus?.attemptId]);
 
   const cloudOn = session != null;
+
+  /* ── Persisted "newest release seen" watermark loads once on mount ── */
+  React.useEffect(() => {
+    if (!cloudOn) return;
+    let stale = false;
+    getAccountScopedSetting(RESULTS_SEEN_KEY)
+      .then((raw) => {
+        if (!stale && raw) setResultsSeenAt((cur) => Math.max(cur, Number(raw) || 0));
+      })
+      .catch(() => {});
+    return () => { stale = true; };
+  }, [cloudOn]);
 
   /* ── Load: cache first (instant paint), then a network refresh ── */
   const pull = React.useCallback(async () => {
@@ -350,6 +370,21 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
     return "open";
   };
 
+  /* ── "New results" watermark: the newest release instant the student has
+   *  seen. Opening the submenu marks everything released so far as seen ── */
+  const resultsSeenTs = (r: ExamResultSummary): number =>
+    examById.get(r.examId)?.releasedAt ?? r.submittedAt ?? 0;
+  const newestReleasedTs = scoredResults.reduce<number>(
+    (max, r) => Math.max(max, resultsSeenTs(r)),
+    0,
+  );
+  const newResultsCount = releasedResults.filter((r) => resultsSeenTs(r) > resultsSeenAt).length;
+  const markResultsSeen = () => {
+    if (newestReleasedTs <= resultsSeenAt) return;
+    setResultsSeenAt(newestReleasedTs);
+    void idbSettings.set(accountScopedKey(RESULTS_SEEN_KEY), String(newestReleasedTs));
+  };
+
   /* ── The top-right opener — hidden entirely when there is nothing to
    *  show. Declared before the shared sections that reference it. ── */
   const resultsButton = (
@@ -357,11 +392,17 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
       variant="ghost"
       size="icon"
       aria-label={t("exam.hub.results")}
-      title={t("exam.hub.results")}
-      onClick={() => { haptic("selection"); setResultsOpen(true); }}
-      className="text-muted-foreground hover:text-foreground"
+      title={newResultsCount > 0 ? t("exam.hub.resultsNew") : t("exam.hub.results")}
+      onClick={() => { haptic("selection"); markResultsSeen(); setResultsOpen(true); }}
+      className="relative text-muted-foreground hover:text-foreground"
     >
       <Trophy className="size-4" />
+      {newResultsCount > 0 && (
+        <span
+          aria-hidden
+          className="absolute end-0.5 top-0.5 block size-2.5 rounded-full bg-warning ring-2 ring-background"
+        />
+      )}
     </Button>
   );
 
