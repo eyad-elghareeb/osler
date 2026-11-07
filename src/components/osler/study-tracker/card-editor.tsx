@@ -5,11 +5,11 @@
  * writes through to the store immediately (no Save button), so a dropped
  * dialog loses nothing. Sections: title, status/subject/date, custom
  * fields, to-dos (each may carry an Osler/external link), quick links,
- * notes, manual progress (only when the card has no to-dos), move / delete.
+ * notes, move / delete.
  */
 
 import * as React from "react";
-import { CalendarDays, Check, ChevronDown, ChevronUp, CornerDownRight, GraduationCap, Indent, Outdent, Plus, SquareKanban, Trash2 } from "lucide-react";
+import { CalendarDays, Check, ChevronDown, ChevronUp, CornerDownRight, GraduationCap, Indent, Outdent, Plus, SquareKanban, Trash2, X } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
@@ -30,7 +30,6 @@ import {
   removeTodo,
   setItemFieldValue,
   setItemLinks,
-  setItemManualProgress,
   setItemStatus,
   setItemTodos,
   setTodoParent,
@@ -75,12 +74,18 @@ export function CardEditor({ item, boards, boardId, open, onOpenChange }: CardEd
   const [pickingLinkFor, setPickingLinkFor] = React.useState<"item" | string | null>(null);
   /** Parent row with its inline subtask composer open. */
   const [subtaskFor, setSubtaskFor] = React.useState<string | null>(null);
+  /** Armed by the first delete click; the second within the dialog does it. */
+  const [confirmDelete, setConfirmDelete] = React.useState(false);
+
+  React.useEffect(() => {
+    if (open) setConfirmDelete(false);
+  }, [open, item?.id]);
 
   if (!item || !board) return null;
 
   const patch = (p: Partial<TrackerItem>) => void updateItem(item.id, p);
   const withTodos = (todos: TrackerItem["todos"]) => void setItemTodos(item.id, todos);
-  const withLinks = (links: TrackerItem["links"]) => void setItemLinks(item.id, links);
+  const withLinks = (links: TrackerItem["links"]) => void setItemLinks(item.id, dedupeLinks(links));
 
   const subject = item.subjectId ? board.subjects.find((s) => s.id === item.subjectId) : null;
   const blocks = todoBlocks(item.todos);
@@ -93,84 +98,86 @@ export function CardEditor({ item, boards, boardId, open, onOpenChange }: CardEd
           <DialogDescription className="sr-only">{t("studyTracker.editor.desc")}</DialogDescription>
         </DialogHeader>
 
-        {/* Title */}
-        <Input
-          value={item.title}
-          onChange={(e) => patch({ title: e.target.value })}
-          placeholder={t("studyTracker.editor.titlePlaceholder")}
-          className="h-auto border-0 bg-transparent p-0 text-lg font-semibold shadow-none focus-visible:ring-0"
-          aria-label={t("studyTracker.editor.title")}
-        />
-
-        {/* Curriculum provenance badge */}
-        {item.sourceLectureLabel && (
-          <p className="-mt-2 inline-flex w-fit items-center gap-1.5 rounded-full bg-muted px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
-            <GraduationCap className="size-3.5 shrink-0 text-primary" aria-hidden />
-            <span className="truncate">{t("studyTracker.editor.fromCurriculum")}: {item.sourceLectureLabel}</span>
-          </p>
-        )}
-
-        {/* Status / subject / date row */}
-        <div className="flex flex-wrap items-center gap-2.5">
-          <SegmentedControl
-            label={t("studyTracker.editor.status")}
-            className="h-8"
-            options={TRACKER_STATUSES.map((s) => ({ value: s, label: t(`studyTracker.status.${s}`) }))}
-            value={item.status}
-            onChange={(s: TrackerStatus) => {
-              haptic("selection");
-              void setItemStatus(item.id, s);
-            }}
-          />
-          <Select
-            value={item.subjectId ?? "none"}
-            onValueChange={(v) => {
-              haptic("selection");
-              patch({ subjectId: v === "none" ? null : v });
-            }}
-          >
-            <SelectTrigger className="h-8 w-auto min-w-36 gap-1.5 text-xs" aria-label={t("studyTracker.editor.subject")}>
-              <SelectValue asChild>
-                <span>
-                  {subject ? (
-                    <>
-                      <span className="me-1.5 inline-block size-2 rounded-full align-middle" style={{ backgroundColor: colorVar(subject.color) }} />
-                      {subject.label}
-                    </>
-                  ) : (
-                    t("studyTracker.editor.noSubject")
-                  )}
-                </span>
-              </SelectValue>
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="none">{t("studyTracker.editor.noSubject")}</SelectItem>
-              {board.subjects.map((s) => (
-                <SelectItem key={s.id} value={s.id}>
-                  <span className="me-1.5 inline-block size-2 rounded-full align-middle" style={{ backgroundColor: colorVar(s.color) }} />
-                  {s.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-
-          <label className="relative inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs text-muted-foreground">
-            <CalendarDays className="size-3.5 shrink-0" aria-hidden />
-            <input
-              type="date"
-              value={item.dueDate ?? ""}
-              onChange={(e) => {
-                haptic("light");
-                patch({ dueDate: e.target.value || null });
-              }}
-              className="w-28 bg-transparent text-xs tabular-nums outline-none"
-              aria-label={t("studyTracker.editor.dueDate")}
+        <div className="flex flex-col gap-4">
+          {/* Title + provenance badge: one identity block */}
+          <div className="flex flex-col gap-1.5">
+            <Input
+              value={item.title}
+              onChange={(e) => patch({ title: e.target.value })}
+              placeholder={t("studyTracker.editor.titlePlaceholder")}
+              className="h-auto border-0 bg-transparent p-0 text-lg font-semibold shadow-none focus-visible:ring-0"
+              aria-label={t("studyTracker.editor.title")}
             />
-          </label>
-        </div>
+            {item.sourceLectureLabel && (
+              <p className="inline-flex w-fit items-center gap-1.5 rounded-full bg-muted px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+                <GraduationCap className="size-3.5 shrink-0 text-primary" aria-hidden />
+                <span className="truncate">{t("studyTracker.editor.fromCurriculum")}: {item.sourceLectureLabel}</span>
+              </p>
+            )}
+          </div>
 
-        {/* Quick date presets like the Notion property menu */}
-        <div className="flex flex-wrap items-center gap-1.5">
+          {/* Properties block: status / subject / date, quick presets attached */}
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <SegmentedControl
+                label={t("studyTracker.editor.status")}
+                className="h-8"
+                options={TRACKER_STATUSES.map((s) => ({ value: s, label: t(`studyTracker.status.${s}`) }))}
+                value={item.status}
+                onChange={(s: TrackerStatus) => {
+                  haptic("selection");
+                  void setItemStatus(item.id, s);
+                }}
+              />
+              <Select
+                value={item.subjectId ?? "none"}
+                onValueChange={(v) => {
+                  haptic("selection");
+                  patch({ subjectId: v === "none" ? null : v });
+                }}
+              >
+                <SelectTrigger className="h-8 w-auto min-w-36 gap-1.5 text-xs" aria-label={t("studyTracker.editor.subject")}>
+                  <SelectValue asChild>
+                    <span>
+                      {subject ? (
+                        <>
+                          <span className="me-1.5 inline-block size-2 rounded-full align-middle" style={{ backgroundColor: colorVar(subject.color) }} />
+                          {subject.label}
+                        </>
+                      ) : (
+                        t("studyTracker.editor.noSubject")
+                      )}
+                    </span>
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">{t("studyTracker.editor.noSubject")}</SelectItem>
+                  {board.subjects.map((s) => (
+                    <SelectItem key={s.id} value={s.id}>
+                      <span className="me-1.5 inline-block size-2 rounded-full align-middle" style={{ backgroundColor: colorVar(s.color) }} />
+                      {s.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
+              <label className="relative inline-flex h-8 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs text-muted-foreground">
+                <CalendarDays className="size-3.5 shrink-0" aria-hidden />
+                <input
+                  type="date"
+                  value={item.dueDate ?? ""}
+                  onChange={(e) => {
+                    haptic("light");
+                    patch({ dueDate: e.target.value || null });
+                  }}
+                  className="w-28 bg-transparent text-xs tabular-nums outline-none"
+                  aria-label={t("studyTracker.editor.dueDate")}
+                />
+              </label>
+            </div>
+
+            {/* Quick date presets like the Notion property menu */}
+            <div className="flex flex-wrap items-center gap-1.5">
           {QUICK_DATES.map((q) => (
             <button
               key={q.key}
@@ -193,9 +200,10 @@ export function CardEditor({ item, boards, boardId, open, onOpenChange }: CardEd
               {t("studyTracker.editor.clearDate")}
             </button>
           )}
-        </div>
+            </div>
+          </div>
 
-        {/* Custom fields */}
+          {/* Custom fields */}
         {board.fields.length > 0 && (
           <div className="grid gap-2 rounded-xl border border-border bg-muted/30 p-3 sm:grid-cols-2">
             {board.fields.map((field) => {
@@ -241,7 +249,7 @@ export function CardEditor({ item, boards, boardId, open, onOpenChange }: CardEd
 
         {/* To-dos — blocks of parent + subtasks, Notion-style */}
         <section aria-label={t("studyTracker.editor.todos")}>
-          <h4 className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
             {t("studyTracker.editor.todos")} {item.todos.length > 0 && <span className="tabular-nums opacity-70">({item.todos.filter((x) => x.done).length}/{item.todos.length})</span>}
           </h4>
           <ul className="grid gap-1">
@@ -297,12 +305,12 @@ export function CardEditor({ item, boards, boardId, open, onOpenChange }: CardEd
               </li>
             ))}
           </ul>
-          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+          <div className="mt-2 flex flex-wrap items-center gap-1.5">
             <TodoComposer
               placeholder={t("studyTracker.editor.addTodo")}
               onSubmitTodo={(text) => {
                 haptic("success");
-                withTodos([...item.todos, { id: `td-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`, text, done: false }]);
+                withTodos([...item.todos, { id: freshTodoId(), text, done: false }]);
               }}
             />
           </div>
@@ -310,12 +318,12 @@ export function CardEditor({ item, boards, boardId, open, onOpenChange }: CardEd
 
         {/* Quick links */}
         <section aria-label={t("studyTracker.editor.links")}>
-          <h4 className="mb-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          <h4 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
             {t("studyTracker.editor.links")}
           </h4>
           <div className="flex flex-wrap items-center gap-1.5">
             {item.links.map((link, idx) => (
-              <span key={`${link.kind}-${link.uid ?? idx}`} className="group relative">
+              <span key={`${link.kind}-${link.uid ?? link.url ?? ""}-${idx}`} className="group relative">
                 <LinkChip link={link} />
                 <button
                   type="button"
@@ -339,26 +347,6 @@ export function CardEditor({ item, boards, boardId, open, onOpenChange }: CardEd
             <ExternalLinkRow onAttach={(l) => withLinks([...item.links, l])} />
           </div>
         </section>
-
-        {/* Manual progress — only when no to-dos drive it */}
-        {item.todos.length === 0 && (
-          <section aria-label={t("studyTracker.editor.manualProgress")} className="rounded-xl border border-border bg-muted/30 p-3">
-            <div className="mb-1.5 flex items-center justify-between text-xs">
-              <span className="font-semibold uppercase tracking-wider text-muted-foreground">{t("studyTracker.editor.manualProgress")}</span>
-              <span className="tabular-nums text-muted-foreground">{item.manualProgress ?? 0}%</span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              step={5}
-              value={item.manualProgress ?? 0}
-              onChange={(e) => void setItemManualProgress(item.id, Number(e.target.value))}
-              className="w-full accent-[var(--primary)]"
-              aria-label={t("studyTracker.editor.manualProgress")}
-            />
-          </section>
-        )}
 
         {/* Notes */}
         <Textarea
@@ -394,14 +382,20 @@ export function CardEditor({ item, boards, boardId, open, onOpenChange }: CardEd
             size="sm"
             className="text-xs"
             onClick={() => {
-              haptic("warning");
+              if (!confirmDelete) {
+                haptic("warning");
+                setConfirmDelete(true);
+                return;
+              }
+              haptic("error");
               onOpenChange(false);
               void deleteItem(item.id);
             }}
           >
             <Trash2 className="size-3.5" />
-            {t("studyTracker.editor.delete")}
+            {t(confirmDelete ? "studyTracker.editor.deleteConfirm" : "studyTracker.editor.delete")}
           </Button>
+        </div>
         </div>
       </DialogContent>
 
@@ -421,7 +415,8 @@ export function CardEditor({ item, boards, boardId, open, onOpenChange }: CardEd
   );
 }
 
-/** Hover-revealed row action button (keyboard reachable via focus). */
+/** Row action button — hover-revealed on fine pointers (keyboard reachable
+ *  via focus), faintly persistent on touch, where hover never happens. */
 function RowAction({
   icon: Icon,
   label,
@@ -445,12 +440,27 @@ function RowAction({
       className={cn(
         "shrink-0 rounded-md p-0.5 text-muted-foreground transition-opacity hover:text-foreground focus-visible:opacity-100",
         destructive ? "hover:text-destructive" : "hover:text-primary",
-        disabled ? "opacity-0 pointer-events-none" : "opacity-0 group-hover:opacity-100",
+        disabled ? "opacity-0 pointer-events-none" : "opacity-70 md:opacity-0 md:group-hover:opacity-100",
       )}
     >
       <Icon className="size-3.5" />
     </button>
   );
+}
+
+/** Collision-safe to-do id (Date.now alone repeats within a millisecond). */
+const freshTodoId = () => `td-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+
+/** Collapse link entries that carry the same kind+uid (or kind+url) pair —
+ *  repeated picks of one Osler leaf must stay one link, not N twins. */
+export function dedupeLinks(links: TrackerItem["links"]): TrackerItem["links"] {
+  const seen = new Set<string>();
+  return links.filter((l) => {
+    const k = `${l.kind}|${l.uid ?? l.url ?? ""}`;
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  });
 }
 
 /** One editable checklist row — checkbox, text, link chip, hover actions. */
@@ -498,7 +508,22 @@ function TodoRow({
         }}
         aria-label={t("studyTracker.editor.todoText")}
       />
-      {todo.link && <LinkChip link={todo.link} small />}
+      {todo.link && (
+        <>
+          <LinkChip link={todo.link} small />
+          <button
+            type="button"
+            onClick={() => {
+              haptic("warning");
+              void editTodo(item.id, todo.id, { link: undefined });
+            }}
+            aria-label={t("studyTracker.editor.removeLink")}
+            className="shrink-0 rounded p-0.5 text-muted-foreground transition-colors hover:text-destructive"
+          >
+            <X className="size-3" />
+          </button>
+        </>
+      )}
       <div className="flex shrink-0 items-center gap-0.5">{actions}</div>
     </div>
   );
