@@ -568,7 +568,7 @@ function TodoComposer({
           else onDone?.();
         }}
         placeholder={placeholder}
-        className="h-8 flex-1 border-0 bg-transparent p-0 text-xs shadow-none focus-visible:ring-0"
+        className="h-8 flex-1 rounded-md border-0 bg-muted/40 px-3 text-xs shadow-none focus-visible:ring-2 focus-visible:ring-primary/20"
         aria-label={placeholder}
         autoFocus={!!onDone}
       />
