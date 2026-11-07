@@ -93,6 +93,7 @@ const APP_SHELL_ROUTES = [
   "/flashcards/",
   "/osce/",
   "/videos/",
+  "/notes/",
   "/profile/",
   "/settings/",
 ];

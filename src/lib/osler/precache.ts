@@ -41,6 +41,7 @@ const APP_ROUTES = [
   "/flashcards/",
   "/osce/",
   "/videos/",
+  "/notes/",
   "/profile/",
   "/settings/",
 ] as const;
