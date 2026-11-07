@@ -1,0 +1,684 @@
+"use client";
+
+/**
+ * Shared notes building blocks.
+ *
+ * One home for the pieces the Notes surfaces compose: the context panels
+ * (`notes-panel.tsx` — QBank session / flashcard deck / library reader) and
+ * the full-page notes hub (`notes-studio.tsx`). The panel owns its shell and
+ * overlay behavior; everything here is presentation + pure helpers so both
+ * surfaces read and write the same stores with the same affordances.
+ *
+ * Layered like the house folder-module convention: pure helpers (time/paths/
+ * export/folder tree) → editor state hook → leaf components. Nothing in this
+ * file decides WHERE notes render.
+ */
+
+import * as React from "react";
+import {
+  Clock,
+  Download,
+  Folder,
+  Notebook,
+  Plus,
+  Tag,
+  Trash2,
+  X,
+  CheckSquare,
+  Square,
+  ExternalLink,
+} from "lucide-react";
+import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+} from "@/components/ui/dropdown-menu";
+import { notes as notesStore, type NoteRecord, type NoteFolderRecord } from "@/lib/osler/storage";
+import { haptic } from "@/lib/osler/native";
+import { useI18n } from "../i18n-provider";
+import { MilkdownEditor } from "../milkdown-editor";
+import { downloadBlob } from "@/lib/osler/download";
+
+/* ── Time-ago formatter ─────────────────────────────────────────────── */
+
+export function timeAgo(ts: number, t: (k: any, p?: any) => string): string {
+  const diff = Date.now() - ts;
+  const sec = Math.floor(diff / 1000);
+  if (sec < 60) return t("qbank.notes.time.now");
+  const min = Math.floor(sec / 60);
+  if (min < 60) return t("qbank.notes.time.minAgo", { n: min });
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return t("qbank.notes.time.hourAgo", { n: hr });
+  const day = Math.floor(hr / 24);
+  if (day < 7) return t("qbank.notes.time.dayAgo", { n: day });
+  return new Date(ts).toLocaleDateString();
+}
+
+/* ── Sort modes for the notes list ──────────────────────────── */
+
+export type SortMode = "recent" | "oldest" | "title";
+
+/** Deterministic ordering shared by the panel list and the notes hub. */
+export function sortNotes(list: NoteRecord[], mode: SortMode): NoteRecord[] {
+  const sorted = [...list];
+  if (mode === "recent") sorted.sort((a, b) => b.updatedAt - a.updatedAt);
+  else if (mode === "oldest") sorted.sort((a, b) => a.updatedAt - b.updatedAt);
+  else sorted.sort((a, b) => (a.title || "").localeCompare(b.title || ""));
+  return sorted;
+}
+
+/* ── Markdown export ────────────────────────────────────────── */
+
+/** Slugify a note title into a safe `.md` filename (falls back to a date). */
+function noteFileName(note: NoteRecord): string {
+  const base = (note.title || "")
+    .trim()
+    .replace(/[\\/:*?"<>|]+/g, "")
+    .replace(/\s+/g, "-")
+    .slice(0, 80)
+    .replace(/^-+|-+$/g, "");
+  return `${base || `note-${new Date(note.updatedAt).toISOString().slice(0, 10)}`}.md`;
+}
+
+/** Serialize a note to a portable markdown file (title heading + body). */
+function noteToMarkdown(note: NoteRecord): string {
+  const title = note.title.trim();
+  const body = note.body ?? "";
+  return title ? `# ${title}\n\n${body}` : body;
+}
+
+/** Download a note as a `.md` file (used by the editor + list card buttons). */
+export function downloadNoteMarkdown(note: NoteRecord): void {
+  const blob = new Blob([noteToMarkdown(note)], { type: "text/markdown;charset=utf-8" });
+  downloadBlob(blob, noteFileName(note));
+}
+
+/* ── Folder helpers ───────────────────────────────────────────── */
+
+/** Breadcrumb chain for a folder (root-first). Unknown ids stop the walk. */
+export function folderChain(folders: NoteFolderRecord[], id: string | null): NoteFolderRecord[] {
+  const byId = new Map(folders.map((f) => [f.id, f]));
+  const chain: NoteFolderRecord[] = [];
+  let cur = id == null ? null : byId.get(id) ?? null;
+  while (cur) {
+    chain.unshift(cur);
+    cur = cur.parentId == null ? null : byId.get(cur.parentId) ?? null;
+  }
+  return chain;
+}
+
+/** Display path for a folder ("Parent / Child"). */
+export function folderPathLabel(folders: NoteFolderRecord[], id: string | null): string {
+  if (id == null) return "";
+  return folderChain(folders, id).map((f) => f.name).join(" / ");
+}
+
+/** All descendant folder ids of `id` (excluding `id` itself). */
+export function descendantFolderIds(folders: NoteFolderRecord[], id: string): Set<string> {
+  const kids = new Map<string, string[]>();
+  for (const f of folders) {
+    if (f.parentId == null) continue;
+    const arr = kids.get(f.parentId) ?? [];
+    arr.push(f.id);
+    kids.set(f.parentId, arr);
+  }
+  const out = new Set<string>();
+  const stack = [...(kids.get(id) ?? [])];
+  while (stack.length > 0) {
+    const cur = stack.pop() as string;
+    if (out.has(cur)) continue;
+    out.add(cur);
+    stack.push(...(kids.get(cur) ?? []));
+  }
+  return out;
+}
+
+/** Sanitize one zip path segment (folder or file base name). */
+function zipSegment(name: string, fallback: string): string {
+  const base = name.trim().replace(/[\\/:*?"<>|]+/g, "").replace(/\s+/g, "-").slice(0, 80).replace(/^-+|-+$/g, "");
+  return base || fallback;
+}
+
+/** Export notes as a `.zip` of markdown files, mirroring the folder tree
+ *  (jszip lazy-loads so non-exporters never pay for it). */
+export async function exportNotesZip(notes: NoteRecord[], folders: NoteFolderRecord[]): Promise<void> {
+  const mod = await import("jszip");
+  const JSZip = (mod as { default?: unknown }).default ?? mod;
+  const zip = new (JSZip as any)();
+  const usedPaths = new Set<string>();
+  for (const note of notes) {
+    const dir = note.folderId ? folderChain(folders, note.folderId).map((f) => zipSegment(f.name, "folder")).join("/") : "";
+    let base = noteFileName(note).replace(/\.md$/, "");
+    base = zipSegment(base, `note-${note.id.slice(0, 8)}`);
+    let rel = dir ? `${dir}/${base}.md` : `${base}.md`;
+    let n = 1;
+    while (usedPaths.has(rel)) {
+      n += 1;
+      rel = dir ? `${dir}/${base}-${n}.md` : `${base}-${n}.md`;
+    }
+    usedPaths.add(rel);
+    zip.file(rel, noteToMarkdown(note));
+  }
+  const blob = await zip.generateAsync({ type: "blob" });
+  downloadBlob(blob, `osler-notes-${new Date().toISOString().slice(0, 10)}.zip`);
+}
+
+/**
+ * Folder-tree indexes shared by every notes surface: id map, parent→children
+ * (name-sorted), and RECURSIVE note counts per folder (descendants included —
+ * the number a folder breadcrumb/card promises).
+ */
+export function folderIndex(folders: NoteFolderRecord[], notes: NoteRecord[]) {
+  const folderById = new Map(folders.map((f) => [f.id, f]));
+  const childFolders = new Map<string | null, NoteFolderRecord[]>();
+  for (const f of folders) {
+    const arr = childFolders.get(f.parentId) ?? [];
+    arr.push(f);
+    childFolders.set(f.parentId, arr);
+  }
+  for (const arr of childFolders.values()) arr.sort((a, b) => a.name.localeCompare(b.name));
+
+  const folderNoteCounts = new Map<string, number>();
+  const kids = new Map<string | null, string[]>();
+  for (const f of folders) {
+    const arr = kids.get(f.parentId) ?? [];
+    arr.push(f.id);
+    kids.set(f.parentId, arr);
+  }
+  const subtree = (id: string): Set<string> => {
+    const out = new Set<string>([id]);
+    const stack = [...(kids.get(id) ?? [])];
+    while (stack.length > 0) {
+      const cur = stack.pop() as string;
+      if (out.has(cur)) continue;
+      out.add(cur);
+      stack.push(...(kids.get(cur) ?? []));
+    }
+    return out;
+  };
+  for (const f of folders) {
+    const scope = subtree(f.id);
+    folderNoteCounts.set(f.id, notes.filter((n) => n.folderId != null && scope.has(n.folderId)).length);
+  }
+  return { folderById, childFolders, folderNoteCounts };
+}
+
+/* ── Editor draft state ─────────────────────────────────────────────── */
+
+/**
+ * Debounced-save state machine behind the note editor (title input, Milkdown
+ * body, tag edits all funnel through `updateActive`). `flushSave` persists a
+ * pending edit immediately — used before leaving the editor (Escape, Done,
+ * Ctrl/⌘+Enter) so nothing is lost mid-flight. A timer that fires after the
+ * surface unmounted still saves the final state on purpose: an unmount
+ * mid-debounce must not silently drop the last ~400 ms of typing.
+ */
+export function useNoteDraft() {
+  const [activeNote, setActiveNote] = React.useState<NoteRecord | null>(null);
+  const [saving, setSaving] = React.useState(false);
+  const saveTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const activeNoteRef = React.useRef<NoteRecord | null>(null);
+  activeNoteRef.current = activeNote;
+
+  const updateActive = React.useCallback(
+    (patch: Partial<NoteRecord>) => {
+      if (!activeNote) return;
+      const next: NoteRecord = { ...activeNote, ...patch };
+      setActiveNote(next);
+      activeNoteRef.current = next;
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
+      setSaving(true);
+      saveTimerRef.current = setTimeout(async () => {
+        await notesStore.save(next);
+        setSaving(false);
+      }, 400);
+    },
+    [activeNote]
+  );
+
+  const flushSave = React.useCallback(() => {
+    if (!saveTimerRef.current) return;
+    clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = null;
+    const note = activeNoteRef.current;
+    if (!note) return;
+    setSaving(true);
+    void notesStore.save(note).then(() => setSaving(false));
+  }, []);
+
+  return { activeNote, setActiveNote, saving, updateActive, flushSave };
+}
+
+/* ── Selection bar / move picker ────────────────────────────────────── */
+
+export function MoveDestinationMenu({
+  folders,
+  excludeIds,
+  onPick,
+  trigger,
+}: {
+  folders: NoteFolderRecord[];
+  /** Folder ids that must not be offered (self + descendants on folder move). */
+  excludeIds?: Set<string>;
+  onPick: (dest: string | null) => void;
+  trigger: React.ReactNode;
+}) {
+  const { t } = useI18n();
+  const depth = React.useMemo(() => {
+    const byId = new Map(folders.map((f) => [f.id, f]));
+    const d = new Map<string, number>();
+    for (const f of folders) {
+      let n = 0;
+      let cur = f.parentId == null ? null : byId.get(f.parentId) ?? null;
+      while (cur) {
+        n += 1;
+        cur = cur.parentId == null ? null : byId.get(cur.parentId) ?? null;
+      }
+      d.set(f.id, n);
+    }
+    return d;
+  }, [folders]);
+  const options = folders
+    .filter((f) => !excludeIds?.has(f.id))
+    .sort((a, b) => folderPathLabel(folders, a.id).localeCompare(folderPathLabel(folders, b.id)));
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>{trigger}</DropdownMenuTrigger>
+      <DropdownMenuContent align="end" className="max-h-64 overflow-y-auto">
+        <DropdownMenuItem onClick={() => onPick(null)}>
+          <Folder className="size-3.5 me-1 text-muted-foreground" />
+          {t("qbank.notes.folders.unfiled")}
+        </DropdownMenuItem>
+        {options.length > 0 && <DropdownMenuSeparator />}
+        {options.map((f) => (
+          <DropdownMenuItem key={f.id} onClick={() => onPick(f.id)}>
+            <span className="flex items-center gap-1 min-w-0" style={{ paddingInlineStart: (depth.get(f.id) ?? 0) * 12 }}>
+              <Folder className="size-3.5 shrink-0 text-muted-foreground" />
+              <span className="truncate">{f.name}</span>
+            </span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+export function SelectionBar({
+  selectedCount,
+  totalVisible,
+  folders,
+  confirmBulkDelete,
+  onSelectAllVisible,
+  onClearSelection,
+  onRequestBulkDelete,
+  onMoveSelected,
+  onExportSelected,
+}: {
+  selectedCount: number;
+  totalVisible: number;
+  folders: NoteFolderRecord[];
+  confirmBulkDelete: boolean;
+  onSelectAllVisible: () => void;
+  onClearSelection: () => void;
+  onRequestBulkDelete: () => void;
+  onMoveSelected: (dest: string | null) => void;
+  onExportSelected: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <div className="rounded-xl border border-primary/30 bg-primary/5 p-2 flex items-center gap-1.5 flex-wrap">
+      <span className="text-[11px] font-semibold text-primary tabular-nums px-1">
+        {t("qbank.notes.selectedN", { n: selectedCount })}
+      </span>
+      <button
+        onClick={onSelectAllVisible}
+        className="px-2 py-1 rounded-md text-[11px] font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+      >
+        {t("qbank.notes.selectAll", { n: totalVisible })}
+      </button>
+      <div className="ms-auto flex items-center gap-1">
+        <MoveDestinationMenu
+          folders={folders}
+          onPick={onMoveSelected}
+          trigger={
+            <button
+              disabled={selectedCount === 0}
+              className="px-2 py-1 rounded-md text-[11px] font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors disabled:pointer-events-none disabled:opacity-50"
+              title={t("qbank.notes.folders.moveTo")}
+            >
+              {t("qbank.notes.move")}
+            </button>
+          }
+        />
+        <button
+          onClick={onExportSelected}
+          disabled={selectedCount === 0}
+          className="px-2 py-1 rounded-md text-[11px] font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors disabled:pointer-events-none disabled:opacity-50 flex items-center gap-1"
+        >
+          <Download className="size-3" />
+          {t("qbank.notes.exportShort")}
+        </button>
+        <button
+          onClick={onRequestBulkDelete}
+          disabled={selectedCount === 0}
+          className={cn(
+            "px-2 py-1 rounded-md text-[11px] font-medium transition-colors flex items-center gap-1 disabled:pointer-events-none disabled:opacity-50",
+            confirmBulkDelete
+              ? "bg-destructive/10 text-destructive hover:bg-destructive/20"
+              : "text-muted-foreground hover:text-destructive hover:bg-destructive/10",
+          )}
+        >
+          <Trash2 className="size-3" />
+          {confirmBulkDelete ? t("qbank.notes.confirmDeleteN", { n: selectedCount }) : t("qbank.notes.card.delete")}
+        </button>
+        <button
+          onClick={onClearSelection}
+          className="size-7 rounded-md hover:bg-muted text-muted-foreground hover:text-foreground flex items-center justify-center transition-colors"
+          aria-label={t("qbank.notes.cancel")}
+        >
+          <X className="size-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ── Note card ──────────────────────────────────────────────────────── */
+
+export function NoteCard({
+  note,
+  onOpen,
+  onRequestDelete,
+  confirming,
+  folderName,
+  selectMode,
+  selected,
+  onToggleSelect,
+  onOpenInQBank,
+  onDragPointerDown,
+  dragGhosting,
+}: {
+  note: NoteRecord;
+  onOpen: () => void;
+  onRequestDelete: () => void;
+  confirming: boolean;
+  folderName?: string;
+  selectMode?: boolean;
+  selected?: boolean;
+  onToggleSelect?: () => void;
+  onOpenInQBank?: () => void;
+  /** Page-level organize (notes hub): the hub arms its tracker-style pointer
+   *  drag from the card; the card itself stays a plain tap surface. */
+  onDragPointerDown?: (e: React.PointerEvent) => void;
+  dragGhosting?: boolean;
+}) {
+  const { t } = useI18n();
+  const preview = React.useMemo(() => {
+    const body = note.body || "";
+    // Strip markdown for preview
+    return body
+      .replace(/^#+\s+/gm, "")
+      .replace(/\*\*/g, "")
+      .replace(/\*/g, "")
+      .replace(/`/g, "")
+      .replace(/\[(.*?)\]\(.*?\)/g, "$1")
+      .replace(/^\s*[-+]\s+/gm, "")
+      .replace(/^\s*\d+\.\s+/gm, "")
+      .replace(/^\s*>\s+/gm, "")
+      .replace(/\n+/g, " ")
+      .trim()
+      .slice(0, 120);
+  }, [note.body]);
+
+  return (
+    <div className={cn(
+      "group rounded-xl border bg-card hover:border-primary/40 hover:bg-primary/5 transition-colors p-3 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+      confirming ? "border-destructive/40" : selected ? "border-primary/50 bg-primary/5" : "border-border",
+      dragGhosting && "opacity-40",
+    )}>
+      <div onClick={selectMode ? onToggleSelect : onOpen} onPointerDown={onDragPointerDown} className="space-y-1">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex items-start gap-2 flex-1 min-w-0">
+            {selectMode && (
+              <span className={cn("shrink-0 mt-0.5", selected ? "text-primary" : "text-muted-foreground")}>
+                {selected ? <CheckSquare className="size-4" /> : <Square className="size-4" />}
+              </span>
+            )}
+            <h4 className="text-sm font-semibold truncate flex-1">
+              {note.title || <span className="italic text-muted-foreground">{t("qbank.notes.card.untitled")}</span>}
+            </h4>
+          </div>
+          <div className="flex items-center gap-0.5 text-[11px] text-muted-foreground shrink-0">
+            <Clock className="size-3" />
+            <span>{timeAgo(note.updatedAt, t)}</span>
+          </div>
+        </div>
+        {preview && (
+          <p className="text-xs text-muted-foreground line-clamp-2 leading-relaxed">
+            {preview}
+          </p>
+        )}
+        {note.tags.length > 0 && (
+          <div className="flex flex-wrap gap-1 pt-1">
+            {note.tags.slice(0, 4).map((tag) => (
+              <span
+                key={tag}
+                className="px-1.5 py-0.5 rounded text-[11px] bg-muted text-muted-foreground"
+              >
+                {tag}
+              </span>
+            ))}
+            {note.tags.length > 4 && (
+              <span className="text-[11px] text-muted-foreground">
+                +{note.tags.length - 4}
+              </span>
+            )}
+          </div>
+        )}
+        {folderName && (
+          <div className="flex items-center gap-1 text-[11px] text-muted-foreground pt-1">
+            <Folder className="size-3" />
+            <span className="truncate">{folderName}</span>
+          </div>
+        )}
+        {note.packTitle && (
+          <div className="flex items-center gap-1 text-[11px] text-muted-foreground pt-1">
+            <Folder className="size-3" />
+            <span className="truncate">{note.packTitle}</span>
+            {note.questionIdx !== undefined && (
+              <>
+                <span>·</span>
+                <span>Q{note.questionIdx + 1}</span>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+      {!selectMode && (
+      <div className={cn(
+        "flex items-center justify-end gap-1 mt-2 pt-2 border-t border-border transition-opacity",
+        confirming ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100",
+      )}>
+        {onOpenInQBank && (
+          <button
+            onClick={onOpenInQBank}
+            className="px-2 py-0.5 rounded text-[11px] text-muted-foreground hover:text-foreground hover:bg-muted transition-colors flex items-center gap-1"
+            title={t("qbank.notes.card.openInQBank")}
+          >
+            <ExternalLink className="size-3" />
+            {t("qbank.notes.card.openInQBank")}
+          </button>
+        )}
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            haptic("light");
+            downloadNoteMarkdown(note);
+          }}
+          className="px-2 py-0.5 rounded text-[11px] text-muted-foreground hover:text-foreground hover:bg-muted transition-colors flex items-center gap-1"
+          title={t("qbank.notes.export")}
+        >
+          <Download className="size-3" />
+          {t("qbank.notes.exportShort")}
+        </button>
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            onRequestDelete();
+          }}
+          className={cn(
+            "px-2 py-0.5 rounded text-[11px] transition-colors flex items-center gap-1",
+            confirming
+              ? "bg-destructive/10 text-destructive font-medium"
+              : "text-muted-foreground hover:text-destructive hover:bg-destructive/10",
+          )}
+          title={t("qbank.notes.card.delete")}
+        >
+          <Trash2 className="size-3" />
+          {confirming ? t("qbank.notes.card.confirmDelete") : t("qbank.notes.card.delete")}
+        </button>
+      </div>
+      )}
+    </div>
+  );
+}
+
+/* ── Editor view ────────────────────────────────────────────────────── */
+
+export function EditorView({
+  note,
+  onUpdate,
+  onAddTag,
+  onRemoveTag,
+  tagInput,
+  onTagInputChange,
+  folders,
+  wide,
+  maximized,
+}: {
+  note: NoteRecord | null;
+  onUpdate: (patch: Partial<NoteRecord>) => void;
+  onAddTag: () => void;
+  onRemoveTag: (tag: string) => void;
+  tagInput: string;
+  onTagInputChange: (s: string) => void;
+  folders: NoteFolderRecord[];
+  wide?: boolean;
+  maximized?: boolean;
+}) {
+  const { t } = useI18n();
+  if (!note) return null;
+
+  return (
+    <div className="flex flex-col flex-1 min-h-0">
+      {/* Title input + folder + tags */}
+      <div className="px-4 py-3 border-b border-border space-y-2.5 shrink-0">
+        <input
+          value={note.title}
+          onChange={(e) => onUpdate({ title: e.target.value })}
+          placeholder={t("qbank.notes.editor.titlePlaceholder")}
+          className="w-full bg-transparent outline-none text-base font-semibold placeholder:text-muted-foreground/60"
+        />
+        {/* Folder picker */}
+        <div className="flex items-center gap-1.5">
+          <Folder className="size-3 text-muted-foreground shrink-0" />
+          <Select
+            value={note.folderId ?? "unfiled"}
+            onValueChange={(v) => onUpdate({ folderId: v === "unfiled" ? null : v })}
+          >
+            <SelectTrigger
+              className="h-7 flex-1 min-w-0 text-[11px] rounded-lg border-border"
+              aria-label={t("qbank.notes.editor.folder")}
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent className="max-h-64">
+              <SelectItem value="unfiled">{t("qbank.notes.folders.unfiled")}</SelectItem>
+              {folders.map((f) => (
+                <SelectItem key={f.id} value={f.id}>
+                  {folderPathLabel(folders, f.id)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+        {/* Tags */}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Tag className="size-3 text-muted-foreground" />
+          {note.tags.map((tag) => (
+            <span
+              key={tag}
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-muted text-[11px] text-foreground"
+            >
+              {tag}
+              <button
+                onClick={() => onRemoveTag(tag)}
+                className="size-3 rounded hover:bg-muted-foreground/20 flex items-center justify-center"
+              >
+                <X className="size-2.5" />
+              </button>
+            </span>
+          ))}
+          <input
+            value={tagInput}
+            onChange={(e) => onTagInputChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === ",") {
+                e.preventDefault();
+                onAddTag();
+              } else if (e.key === "Backspace" && !tagInput && note.tags.length > 0) {
+                onRemoveTag(note.tags[note.tags.length - 1]);
+              }
+            }}
+            placeholder={t("qbank.notes.editor.tagPlaceholder")}
+            // Single-word tags: autocorrect / autocapitalization mangles
+            // them, and Enter commits the tag.
+            enterKeyHint="done"
+            autoCorrect="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            className="flex-1 min-w-[80px] bg-transparent outline-none text-[11px] placeholder:text-muted-foreground"
+          />
+        </div>
+      </div>
+
+      {/* Body — when `wide` (fullscreen / embedded), constrain to a comfortable
+          max-width and center so long-form writing stays readable.
+          When `maximized` (desktop maximize toggle), use a wider max-width so
+          the editor fills more of the large viewport — useful on wide monitors. */}
+      <div className={`flex-1 min-h-0 p-3 ${wide ? "flex justify-center" : ""}`}>
+        <div
+          className={`h-full w-full ${
+            wide ? (maximized ? "max-w-6xl" : "max-w-3xl") : ""
+          }`}
+        >
+          <MilkdownEditor
+            value={note.body}
+            onChange={(v) => onUpdate({ body: v })}
+            placeholder={t("qbank.notes.editor.placeholder")}
+            className="h-full"
+            // Notes is a long-form writing context — enable mermaid
+            // diagrams and the persistent top formatting bar.
+            // Image upload is DISABLED because notes don't have an R2
+            // destination — uploads would silently fail.
+            enableMermaid
+            enableTopBar
+            enableImageUpload={false}
+            showCounters
+          />
+        </div>
+      </div>
+    </div>
+  );
+}
