@@ -244,13 +244,13 @@ export const en = {
     "studyTracker.calendar.rail": "Unscheduled tasks",
     "studyTracker.calendar.railEmpty": "Nothing waiting for a date.",
     "studyTracker.calendar.hint": "Drag a task onto a day to schedule it.",
+    "studyTracker.calendar.more": "more",
 
     "studyTracker.table.title": "Tasks table",
     "studyTracker.table.task": "Task",
     "studyTracker.table.empty": "No tasks match the current filter.",
-    "studyTracker.table.cycleStatus": "Tap to cycle status",
-    "studyTracker.table.cycleSubject": "Tap to cycle subject",
-    "studyTracker.table.cycleField": "Tap to cycle field",
+    "studyTracker.table.choose": "Choose a value",
+    "studyTracker.table.resizeCol": "Drag to resize column",
 
     "studyTracker.settings.title": "Customize board",
     "studyTracker.settings.desc": "Subjects and custom fields power the lanes, chips and filters — changes apply instantly.",

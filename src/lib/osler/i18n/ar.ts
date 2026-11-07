@@ -244,13 +244,13 @@ export const ar = {
     "studyTracker.calendar.rail": "مهام بلا موعد",
     "studyTracker.calendar.railEmpty": "لا شيء ينتظر موعدًا.",
     "studyTracker.calendar.hint": "اسحب مهمة إلى اليوم لتحديد موعدها.",
+    "studyTracker.calendar.more": "أخرى",
 
     "studyTracker.table.title": "جدول المهام",
     "studyTracker.table.task": "المهمة",
     "studyTracker.table.empty": "لا مهام مطابقة للتصفية الحالية.",
-    "studyTracker.table.cycleStatus": "انقر لتبديل الحالة",
-    "studyTracker.table.cycleSubject": "انقر لتبديل المادة",
-    "studyTracker.table.cycleField": "انقر لتبديل الحقل",
+    "studyTracker.table.choose": "اختر قيمة",
+    "studyTracker.table.resizeCol": "اسحب لتغيير عرض العمود",
 
     "studyTracker.settings.title": "تخصيص اللوحة",
     "studyTracker.settings.desc": "المواد والحقول المخصصة تغذي المسارات والرقائق والتصفيية — وتُطبَّق التغييرات فورًا.",

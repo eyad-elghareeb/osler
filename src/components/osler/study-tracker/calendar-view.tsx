@@ -9,7 +9,9 @@
  */
 
 import * as React from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { AnimatePresence, motion } from "framer-motion";
+import { ChevronLeft, ChevronRight, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
@@ -32,11 +34,16 @@ interface CalendarViewProps {
   onSchedule: (itemId: string, dueDate: string | null) => void;
 }
 
+/** Max chips rendered inline per day cell; the rest live behind "+N more". */
+const CHIP_CAP = 4;
+
 export function CalendarView({ board, items, subjectById, onOpenItem, onSchedule }: CalendarViewProps) {
   const { t } = useI18n();
   const now = React.useMemo(() => new Date(), []);
   const [month, setMonth] = React.useState({ y: now.getFullYear(), m: now.getMonth() });
   const today = todayLocal();
+  /** "+N more" day sheet: the ISO date whose overflow chips are listed. */
+  const [openDay, setOpenDay] = React.useState<string | null>(null);
   /** First column matches the user's locale (Mon for most of Europe, Sun for
    *  the US, Sat for some locales) so the schedule reads like their paper
    *  calendar — the grid itself stays locale-mirrored via `dir`. */
@@ -89,6 +96,12 @@ export function CalendarView({ board, items, subjectById, onOpenItem, onSchedule
     setMonth({ y: now.getFullYear(), m: now.getMonth() });
   };
 
+  /** Open the "+N more" sheet for a day (with the tap haptic). */
+  const onDayOpen = (iso: string) => {
+    haptic("selection");
+    setOpenDay(iso);
+  };
+
   React.useEffect(() => {
     if (!drag) return;
     const end = (e: PointerEvent) => {
@@ -129,8 +142,10 @@ export function CalendarView({ board, items, subjectById, onOpenItem, onSchedule
     new Date(2024, 0, 7 + weekStart + i).toLocaleDateString(undefined, { weekday: "narrow" }),
   );
 
+  const openDayItems = openDay ? (byDate.get(openDay) ?? []) : [];
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
+    <div className="relative flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
       <div className="flex min-h-0 flex-1 flex-col rounded-xl border border-border bg-card p-3">
         <div className="mb-2 flex items-center justify-between gap-1">
           <button type="button" onClick={() => shiftMonth(-1)} className="size-8 rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" aria-label={t("studyTracker.calendar.prev")}><ChevronLeft className="size-4 rtl-flip-x" /></button>
@@ -151,7 +166,7 @@ export function CalendarView({ board, items, subjectById, onOpenItem, onSchedule
         <div className="grid grid-cols-7 gap-px pb-1 text-center text-[11px] font-medium uppercase text-muted-foreground">
           {dowLabels.map((d, i) => <span key={i}>{d}</span>)}
         </div>
-        <div className="grid flex-1 grid-cols-7 grid-rows-6 gap-px overflow-hidden rounded-lg bg-border">
+        <div className="grid flex-1 grid-cols-7 grid-rows-6 gap-1 rounded-lg">
           {weeks.map((iso, idx) => {
             const other = new Date(`${iso}T00:00`).getMonth() !== month.m;
             const dayItems = byDate.get(iso) ?? [];
@@ -162,28 +177,36 @@ export function CalendarView({ board, items, subjectById, onOpenItem, onSchedule
                 key={idx}
                 data-date={iso}
                 className={cn(
-                  "min-h-12 overflow-hidden p-1 sm:min-h-14",
-                  other ? "bg-muted/30 text-muted-foreground/50" : "bg-card",
+                  "flex min-h-11 flex-col gap-0.5 overflow-hidden rounded-md border p-1 sm:min-h-[3.4rem]",
+                  other ? "border-transparent bg-muted/30 text-muted-foreground/50" : "border-border/70 bg-card",
                   isOver && "bg-primary/10 ring-1 ring-inset ring-primary",
+                  iso === today && "border-primary/50",
                 )}
               >
-                <span className={cn("mb-0.5 block text-start text-[11px] tabular-nums", isToday && "font-bold text-primary-bright")}>
+                <span className={cn("block text-start text-[11px] tabular-nums leading-none", isToday && "font-bold text-primary-bright")}>
                   {parseDueDate(iso).getDate()}
                 </span>
                 <div className="flex flex-col gap-0.5">
-                  {dayItems.slice(0, 3).map((item) => (
+                  {dayItems.slice(0, CHIP_CAP).map((item) => (
                     <CalendarChip
                       key={item.id}
                       item={item}
-                      board={board}
                       subjectById={subjectById}
                       dragged={drag === item.id}
                       onOpen={() => openChecked(item.id)}
                       onDragStart={() => setDrag(item.id)}
                     />
                   ))}
-                  {dayItems.length > 3 && <span className="text-[11px] text-muted-foreground">+{dayItems.length - 3}</span>}
                 </div>
+                {dayItems.length > CHIP_CAP && (
+                  <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); onDayOpen(iso); }}
+                    className="-mt-0.5 w-fit rounded px-1 text-[11px] font-medium text-primary hover:bg-accent"
+                  >
+                    +{dayItems.length - CHIP_CAP} {t("studyTracker.calendar.more")}
+                  </button>
+                )}
               </div>
             );
           })}
@@ -222,20 +245,54 @@ export function CalendarView({ board, items, subjectById, onOpenItem, onSchedule
         </div>
         <p className="mt-2 text-[11px] leading-snug text-muted-foreground">{t("studyTracker.calendar.hint")}</p>
       </aside>
+
+      {/* "+N more" day sheet: full list for a crowded day. */}
+      <AnimatePresence>
+        {openDay && (
+          <motion.div
+            className="absolute inset-0 z-30 flex items-center justify-center bg-background/60 p-4"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            onClick={() => setOpenDay(null)}
+          >
+            <div className="w-full max-w-sm rounded-xl border border-border bg-card p-3 shadow-e4" onClick={(e) => e.stopPropagation()}>
+              <div className="mb-2 flex items-center justify-between">
+                <h4 className="text-sm font-semibold tabular-nums">
+                  {parseDueDate(openDay).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}
+                </h4>
+                <Button variant="ghost" size="iconSm" aria-label={t("common.close")} onClick={() => setOpenDay(null)}>
+                  <X className="size-4" />
+                </Button>
+              </div>
+              <div className="flex max-h-64 flex-col gap-1.5 overflow-y-auto">
+                {openDayItems.map((item) => (
+                  <CalendarChip
+                    key={item.id}
+                    item={item}
+                    subjectById={subjectById}
+                    dragged={false}
+                    onOpen={() => { setOpenDay(null); openChecked(item.id); }}
+                    onDragStart={() => setOpenDay(null)}
+                  />
+                ))}                {openDayItems.length === 0 && <p className="py-4 text-center text-xs text-muted-foreground">{t("studyTracker.table.empty")}</p>}
+              </div>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }
 
 function CalendarChip({
   item,
-  board,
   subjectById,
   dragged,
   onOpen,
   onDragStart,
 }: {
   item: TrackerItem;
-  board: TrackerBoard;
   subjectById: Map<string, TrackerSelectOption>;
   dragged: boolean;
   onOpen: () => void;
@@ -244,7 +301,6 @@ function CalendarChip({
   const subject = item.subjectId ? subjectById.get(item.subjectId) : null;
   const accent = subject?.color ?? "primary";
   const done = item.status === "done";
-  void board;
   return (
     <button
       type="button"
