@@ -1264,6 +1264,10 @@ export async function loadConfig(): Promise<OslerConfig> {
       }
       const staticRaw = (await res.json()) as unknown;
       cached = mergeConfig(staticRaw);
+      // Cloud overlay is deliberately awaited rather than fire-and-forget:
+      // consumers resolve `.then()` on `loadConfig()` and must never see a
+      // pre-overlay config (the Curriculum button latched empty that way).
+      await fetchCloudConfigOverlay(staticRaw);
       // Persist a copy to localStorage so subsequent boots can read it
       // synchronously (avoids a flash of default config before fetch resolves).
       try {
@@ -1271,13 +1275,6 @@ export async function loadConfig(): Promise<OslerConfig> {
       } catch {
         // ignore quota errors
       }
-      // Cloud overlay (non-blocking): an instance that runs the Worker keeps
-      // the admin-edited copy of the config (curriculum, engine toggles) in
-      // R2 while the static bundle's `/osler.config.json` only updates on
-      // redeploy. Once it resolves this swaps the whole cached object —
-      // matching content-version stamping semantics — and any failure simply
-      // keeps the static copy.
-      void fetchCloudConfigOverlay(staticRaw);
       return cached;
     } catch {
       // Network/parse failure — fall back to cached localStorage value if any,
@@ -1314,7 +1311,12 @@ async function fetchCloudConfigOverlay(staticRaw: unknown): Promise<void> {
   try {
     if (!cached?.cloud?.enabled || !cached.cloud.apiUrl) return;
     const base = cached.cloud.apiUrl.replace(/\/$/, "");
-    const res = await fetch(`${base}/v1/config`, { headers: { accept: "application/json" } });
+    // Bounded so an unreachable Worker never stalls boot — the static copy
+    // stands in until the next page load retries.
+    const res = await fetch(`${base}/v1/config`, {
+      headers: { accept: "application/json" },
+      signal: AbortSignal.timeout(4000),
+    });
     if (!res.ok) return;
     const cloudRaw = (await res.json().catch(() => null)) as Record<string, unknown> | null;
     const baseRaw = (staticRaw && typeof staticRaw === "object" && !Array.isArray(staticRaw)
