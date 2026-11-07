@@ -32,6 +32,8 @@ export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = [
   action("global.library", "global", "g l"),
   action("global.qbank", "global", "g q"),
   action("global.flashcards", "global", "g f"),
+  action("global.tracker", "global", "g t"),
+  action("global.osce", "global", "g o"),
   action("global.settings", "global", "g s"),
   action("global.profile", "global", "g p"),
   action("qbank.next", "qbank", "arrowright"),

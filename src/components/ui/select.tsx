@@ -19,9 +19,23 @@ function SelectGroup({
 }
 
 function SelectValue({
+  asChild,
+  placeholder,
+  children,
+  style,
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Value>) {
-  return <SelectPrimitive.Value data-slot="select-value" {...props} />
+  // SelectPrimitive.Value renders a Fragment in current Radix — it accepts
+  // no DOM attributes (data-slot crashed dev-mode prop validation), and its
+  // asChild branch merges internal style straight onto the caller's child.
+  // The only asChild usage in this app renders its own full-width span, so
+  // render that span directly and keep the styled value row out of the way.
+  if (asChild) return <>{children}</>;
+  return (
+    <SelectPrimitive.Value placeholder={placeholder} {...props}>
+      {children}
+    </SelectPrimitive.Value>
+  );
 }
 
 function SelectTrigger({

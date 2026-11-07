@@ -23,7 +23,7 @@ import { MAX_DOCUMENT_BYTES } from "./sync-docs";
  *  MAX_DOCUMENT_BYTES can never sync again — the write 400s mid-loop before
  *  ANY kind of the batch is stored, starving the user's entire sync forever.
  *  Add further kinds here and their rows follow the same packing rules. */
-export const SEGMENTED_KINDS: ReadonlySet<string> = new Set(["qbank", "sessions"]);
+export const SEGMENTED_KINDS: ReadonlySet<string> = new Set(["qbank", "sessions", "tracker"]);
 
 export const SEGMENT_SEPARATOR = ":";
 

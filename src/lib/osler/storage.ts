@@ -8,6 +8,12 @@ import type { AchievementRecord } from "./achievements";
 import { randomId } from "./random";
 import { sourceCardId } from "./flashcard-card";
 import {
+  normalizeRecord,
+} from "./tracker/logic";
+import type {
+  TrackerRecord,
+} from "./tracker/types";
+import {
   DEFAULT_SCHEDULER_CONFIG,
   normalizeState,
   previewIntervals,
@@ -19,7 +25,7 @@ import {
 } from "./srs";
 
 const DB_NAME = "osler-db-v1";
-const DB_VERSION = 9;
+const DB_VERSION = 10;
 
 /** Local account namespace for data that must never cross account boundaries. */
 let activeAccountScope = "guest";
@@ -477,6 +483,127 @@ export const videoProgress = {
   },
 };
 
+/* ── Study tracker (boards + items as per-record sync) ──────────────── */
+
+const TRACKER_STORE = "trackerRecords";
+const TRACKER_EVENT = "osler-tracker-changed";
+
+/** Records created/changed locally since the last successful push: record id
+ *  → the record's `updatedAt` at the moment it enters the set. The sync loop
+ *  exports these records (and only these) when the tracker kind already has a
+ *  server baseline, and `clearDirty` afterwards drops exactly the entries it
+ *  pushed — a record re-edited mid-upload re-enters with a newer timestamp. */
+const trackerDirty = new Map<string, number>();
+
+export const tracker = {
+  /** One record (live or tombstone), or null. */
+  record(id: string): TrackerRecord | null {
+    const r = getCached<TrackerRecord>(TRACKER_STORE, id);
+    return r && typeof r === "object" && r.updatedAt ? r : null;
+  },
+
+  /** All normalized records (live + tombstones) for sync/export. */
+  records(): Record<string, TrackerRecord> {
+    const out: Record<string, TrackerRecord> = {};
+    for (const [k, v] of memoryCache) {
+      if (!k.startsWith(`${TRACKER_STORE}:`)) continue;
+      const id = k.replace(`${TRACKER_STORE}:`, "");
+      const r = v as TrackerRecord;
+      if (r && typeof r === "object" && typeof r.updatedAt === "number" && r.updatedAt > 0) out[id] = r;
+    }
+    return out;
+  },
+
+  /** Persist one record + mark it dirty for the next tracker push. */
+  async put(record: TrackerRecord): Promise<void> {
+    if (!record || typeof record.id !== "string" || !record.updatedAt) return;
+    setCached(TRACKER_STORE, record.id, record);
+    trackerDirty.set(record.id, record.updatedAt);
+    await idbPut(TRACKER_STORE, record.id, record).catch(console.warn);
+    dispatchChange(TRACKER_EVENT);
+  },
+
+  /** Persist a batch (board import / move-to-board) with one event. */
+  async putMany(records: TrackerRecord[]): Promise<void> {
+    const entries = records.filter((r) => r && typeof r.id === "string" && r.updatedAt);
+    if (!entries.length) return;
+    for (const r of entries) {
+      setCached(TRACKER_STORE, r.id, r);
+      trackerDirty.set(r.id, r.updatedAt);
+    }
+    await idbPutBatch(TRACKER_STORE, entries.map((r) => ({ key: r.id, value: r }))).catch(console.warn);
+    dispatchChange(TRACKER_EVENT);
+  },
+
+  subscribe(cb: () => void): () => void {
+    if (typeof window === "undefined") return () => {};
+    const handler = () => cb();
+    window.addEventListener(TRACKER_EVENT, handler);
+    return () => window.removeEventListener(TRACKER_EVENT, handler);
+  },
+
+  /** Snapshot of locally-dirtied records for a push: `{ id: updatedAtAtTake }`.
+   *  Records that vanished locally are dropped from the queue. */
+  takeDirty(): Record<string, number> {
+    const out: Record<string, number> = {};
+    for (const id of trackerDirty.keys()) {
+      const r = this.record(id);
+      if (r) out[id] = r.updatedAt;
+      else trackerDirty.delete(id);
+    }
+    return out;
+  },
+
+  /** Clear the taken entries unless the record re-dirtied since: a newer
+   *  `trackerDirty` timestamp than the taken one leaves it queued for the
+   *  next push (the pushed copy was already stale when it left). */
+  clearDirty(taken: Record<string, number | undefined>): void {
+    for (const id of Object.keys(taken)) {
+      if (trackerDirty.get(id) === taken[id] || this.record(id) == null) {
+        trackerDirty.delete(id);
+      }
+    }
+  },
+
+  /** Newest-`updatedAt`-wins merge of a remote/state doc into the local
+   *  records (cloud pull, P2P/file/QR import). Tombstones are carried so a
+   *  deletion on one device propagates everywhere; ties go to the incoming
+   *  record so replicas converge. Records that came from the REMOTE are not
+   *  marked dirty — they are already synchronized. Malformed records are
+   *  normalized or dropped, never internalized raw. */
+  async merge(state: Record<string, unknown>): Promise<boolean> {
+    const changed: Array<{ key: string; value: TrackerRecord }> = [];
+    for (const [id, inc] of Object.entries(state)) {
+      if (typeof id !== "string" || !isSafeImportKey(id) || !inc || typeof inc !== "object") continue;
+      const incoming = normalizeRecord(inc);
+      // The outer key is addressed by the record's own id — a payload that
+      // ships one under a different key cannot silently address another row.
+      if (!incoming || incoming.id !== id) continue;
+      const cur = this.record(incoming.id);
+      if (!cur || (incoming.updatedAt ?? 0) >= (cur.updatedAt ?? 0)) {
+        if (JSON.stringify(cur) !== JSON.stringify(incoming)) changed.push({ key: incoming.id, value: incoming });
+      }
+    }
+    if (changed.length) {
+      for (const e of changed) setCached(TRACKER_STORE, e.key, e.value);
+      await idbPutBatch(TRACKER_STORE, changed.map((e) => ({ key: e.key, value: e.value }))).catch(console.warn);
+      dispatchChange(TRACKER_EVENT);
+    }
+    return changed.length > 0;
+  },
+
+  /** Records read back normally never include tombstones; sync/backups do. */
+  liveRecords(idPrefix?: "bd-" | "it-"): TrackerRecord[] {
+    const out: TrackerRecord[] = [];
+    for (const r of Object.values(this.records())) {
+      if (r.deletedAt != null) continue;
+      if (idPrefix && !r.id.startsWith(idPrefix)) continue;
+      out.push(r);
+    }
+    return out;
+  },
+};
+
 /** Every content kind synced to the cloud, mirroring the worker's SYNC_KINDS.
  *  The GET response also carries a `quota` field, which callers must skip when
  *  iterating kinds. Qbank highlights + written drafts are session-bound — they
@@ -492,6 +619,7 @@ export const SYNC_KINDS = [
   "videoProgress",
   "achievements",
   "settings",
+  "tracker",
 ] as const;
 
 export type SyncKind = (typeof SYNC_KINDS)[number];
@@ -646,6 +774,12 @@ function openDB(): Promise<IDBDatabase> {
       if (!db.objectStoreNames.contains("noteFolders")) {
         db.createObjectStore("noteFolders", { keyPath: "id" });
       }
+      // v10: study tracker — boards + items as individual records (`{ key, value }`
+      // with key = `bd-…`/`it-…`) so the tracker sync kind can push dirty records
+      // only. Same generic shape as the progress store; hydration covers it.
+      if (!db.objectStoreNames.contains("trackerRecords")) {
+        db.createObjectStore("trackerRecords", { keyPath: "key" });
+      }
       // v6: retire session-bound stores — written drafts and qbank highlights
       // live inside the session record (active + saved), never per-pack stores.
       if (db.objectStoreNames.contains("highlights")) db.deleteObjectStore("highlights");
@@ -709,6 +843,7 @@ async function deleteEntireDatabase(): Promise<void> {
   });
   // Wipe every in-memory cache entry so a re-opening session starts clean.
   memoryCache.clear();
+  trackerDirty.clear();
   notesCache = null;
   cacheHydrated = false;
   if (cachedQuizSettings) cachedQuizSettings = null;
@@ -1324,6 +1459,7 @@ export const storage = {
     //    but we reset here too in case the delete was blocked by an open
     //    connection in another tab).
     memoryCache.clear();
+    trackerDirty.clear();
     notesCache = null;
     cachedQuizSettings = null;
     quizSettingsHydrated = false;
@@ -1541,8 +1677,13 @@ export const storage = {
    * Serialize syncable kinds into a { kind: { records } } snapshot that
    * mirrors the worker's SYNC_KINDS. Pass optional `kinds` array/Set to
    * export only specific dirty kinds to save payload size and server work.
+   * `opts.trackerIds` narrows the tracker kind to exact record ids (the
+   * diff-style dirty push); without it tracker exports fully.
    */
-  exportSyncSnapshot(kinds?: SyncKind[] | Set<SyncKind>): Record<string, { records: Record<string, unknown> }> {
+  exportSyncSnapshot(
+    kinds?: SyncKind[] | Set<SyncKind>,
+    opts?: { trackerIds?: string[] },
+  ): Record<string, { records: Record<string, unknown> }> {
     const snapshot: Record<string, { records: Record<string, unknown> }> = {};
     const shouldExport = (kind: SyncKind) => {
       if (!kinds) return true;
@@ -1592,6 +1733,15 @@ export const storage = {
         }
       }
       snapshot.settings = { records: settingsRecords };
+    }
+    if (shouldExport("tracker")) {
+      const all = tracker.records() as unknown as Record<string, unknown>;
+      if (opts?.trackerIds) {
+        const wanted = new Set(opts.trackerIds);
+        snapshot.tracker = { records: Object.fromEntries(Object.entries(all).filter(([id]) => wanted.has(id))) };
+      } else {
+        snapshot.tracker = { records: all };
+      }
     }
     return snapshot;
   },
@@ -1689,6 +1839,14 @@ export const storage = {
         entries.forEach((e) => setCached("achievements", e.key, e.value));
         dispatchChange("osler-achievements-changed");
       }
+    }
+
+    // tracker: per-record newest-updatedAt-wins (tombstones included so a
+    // board/item deletion propagates). Records arriving from the cloud are
+    // not marked dirty — they are already the server's state.
+    const trackerRecords = snapshot.tracker?.records;
+    if (trackerRecords && typeof trackerRecords === "object") {
+      await tracker.merge(trackerRecords as Record<string, unknown>);
     }
 
     // settings: key/value map (string or JSON object), last writer wins per key (union).
@@ -1916,6 +2074,13 @@ export const storage = {
     const videoProgressMap = data["osler_video_progress"];
     if (videoProgressMap && typeof videoProgressMap === "object" && !Array.isArray(videoProgressMap)) {
       await videoProgress.merge(videoProgressMap as Record<string, VideoProgressEntry>);
+    }
+
+    // 7. Study tracker records (bd-/it- → board/item, newest-updatedAt-wins).
+    // Tombstones carried so a deletion on one device propagates everywhere.
+    const trackerMap = data["osler_tracker_records"];
+    if (trackerMap && typeof trackerMap === "object" && !Array.isArray(trackerMap)) {
+      await tracker.merge(trackerMap as Record<string, unknown>);
     }
   },
 

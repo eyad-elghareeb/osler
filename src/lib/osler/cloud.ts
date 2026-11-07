@@ -1,6 +1,7 @@
 import { getConfig, loadConfig } from "@/lib/osler/config";
 import {
   storage,
+  tracker,
   settings,
   SYNC_KINDS,
   type SyncKind,
@@ -796,6 +797,9 @@ function pullableKind(kind: SyncKind): boolean {
   })();
   if (kind === "qbank") return cfg.syncQbank !== false;
   if (kind === "flashcards") return cfg.syncFlashcards !== false;
+  // Tracker is study-progress data (not content sessions/notes) but the
+  // content gate is the closest match — progress-type syncs all follow it.
+  if (kind === "tracker") return cfg.syncContent !== false;
   return cfg.syncContent !== false;
 }
 
@@ -1370,6 +1374,7 @@ const EVENT_TO_KIND: Record<string, SyncKind> = {
   "osler-achievements-changed": "achievements",
   "osler-settings-changed": "settings",
   "osler-quiz-settings-changed": "settings",
+  "osler-tracker-changed": "tracker",
 };
 
 export function getSyncQuota(): { usedBytes: number; limitBytes: number } | null {
@@ -1561,7 +1566,23 @@ export function startCloudSync(session: CloudSession): () => void {
           // Lets the realtime hub skip this connection when poking (it just
           // pushed; it doesn't need to pull its own change back).
           headers["x-osler-realtime-conn"] = getRealtimeConnId();
-          const payload = storage.exportSyncSnapshot(activeKindsToPush);
+          // Tracker records push per-record: once the server has a baseline,
+          // carry only the locally-dirtied records instead of the whole kind
+          // doc. Records re-edited between take and clear re-enter the dirty
+          // set (see tracker.takeDirty/clearDirty), so nothing is lost.
+          let trackerTake: Record<string, number> | null = null;
+          if (activeKindsToPush.includes("tracker")) {
+            trackerTake = tracker.takeDirty();
+            if (serverUpdatedAt.tracker > 0 && Object.keys(trackerTake).length === 0) {
+              // Everything already carried remotely — drop the ghost dirty
+              // kind instead of PUTting an empty records map.
+              activeKindsToPush.splice(activeKindsToPush.indexOf("tracker"), 1);
+            }
+          }
+          const payload = storage.exportSyncSnapshot(
+            activeKindsToPush,
+            trackerTake && serverUpdatedAt.tracker > 0 ? { trackerIds: Object.keys(trackerTake) } : undefined,
+          );
           const pushedResult = await request<Record<string, { records: Record<string, unknown>; updatedAt: number }> & { quota?: { usedBytes: number; limitBytes: number } }>("/v1/sync", {
             method: "PUT",
             headers,
@@ -1574,6 +1595,7 @@ export function startCloudSync(session: CloudSession): () => void {
             }
             dirtyKinds.delete(kind);
           }
+          if (trackerTake) tracker.clearDirty(trackerTake);
           ingestQuota(pushedResult.quota);
           lastSyncAt = Date.now();
           notifySyncStatus("synced", lastSyncAt);

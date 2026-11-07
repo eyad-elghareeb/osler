@@ -303,7 +303,7 @@ describe("mergeKind — videoProgress", () => {
 
 describe("SYNC_KINDS", () => {
   it("covers every kind merged by the worker (session-bound data rides in `sessions`)", () => {
-    expect(SYNC_KINDS).toEqual(["qbank", "flashcards", "sessions", "notes", "articleHighlights", "bookmarks", "videos", "videoProgress", "achievements", "settings"]);
+    expect(SYNC_KINDS).toEqual(["qbank", "flashcards", "sessions", "notes", "articleHighlights", "bookmarks", "videos", "videoProgress", "achievements", "settings", "tracker"]);
   });
 });
 

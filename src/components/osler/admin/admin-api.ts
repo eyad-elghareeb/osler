@@ -556,6 +556,12 @@ export const adminApi = {
   userSessions:    (id: string)                  => req<{ sessions: AdminSession[] }>(`/v1/admin/users/${id}/sessions`),
   revokeUserSessions: (id: string)               => req<{ ok: boolean }>(`/v1/admin/users/${id}/sessions`, "DELETE"),
 
+  // Site config (admin only) — full-envelope reads and writes of
+  // `_osler.config.json` in R2. The Worker validates top-level keys and
+  // nesting depth; the curriculum editor mutates only `curriculum`.
+  getSiteConfig:   () => req<Record<string, unknown>>("/v1/admin/config"),
+  putSiteConfig:   (config: Record<string, unknown>) => req<{ ok: boolean }>("/v1/admin/config", "PUT", config),
+
   // Content (admin + content_admin)
   listContent:     (status: string, q?: string, page = 1, limit = 50)  => req<{ items: ContentObject[]; total: number; page: number; limit: number }>(`/v1/admin/content?status=${status}${q ? `&q=${encodeURIComponent(q)}` : ""}&page=${page}&limit=${limit}`),
   listAllContent:  (status = "all") => listAllContent(status),

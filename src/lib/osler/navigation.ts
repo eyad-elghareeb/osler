@@ -22,6 +22,7 @@ export const VIEW_ORDER: OslerView[] = [
   "flashcards",
   "osce",
   "videos",
+  "study-tracker",
   "profile",
   "settings",
 ];
@@ -60,6 +61,8 @@ export function useCurrentView(): OslerView {
       return "osce";
     case "videos":
       return "videos";
+    case "study-tracker":
+      return "study-tracker";
     case "profile":
       return "profile";
     case "settings":
@@ -131,6 +134,8 @@ export function routeFor(
       return params?.uid ? `/osce/?uid=${encodeURIComponent(params.uid)}` : "/osce/";
     case "videos":
       return params?.video ? `/videos/?video=${encodeURIComponent(params.video)}` : "/videos/";
+    case "study-tracker":
+      return "/study-tracker/";
     case "profile":
       return "/profile/";
     case "settings": {

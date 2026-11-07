@@ -62,6 +62,13 @@ export async function buildExportPayload(): Promise<SyncPayload> {
     data["osler_video_progress"] = videoProgressState;
   }
 
+  // Study tracker records (bd-/it- → board/item, tombstones included so a
+  // deletion on one device propagates through file/QR/P2P moves too)
+  const trackerRecords = (await import("@/lib/osler/storage")).tracker.records();
+  if (Object.keys(trackerRecords).length > 0) {
+    data["osler_tracker_records"] = trackerRecords;
+  }
+
   return {
     timestamp: Date.now(),
     senderName: typeof window !== "undefined"
