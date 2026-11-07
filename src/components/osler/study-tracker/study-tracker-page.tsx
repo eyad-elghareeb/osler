@@ -9,10 +9,11 @@
 
 import * as React from "react";
 import { motion } from "framer-motion";
-import { GraduationCap, MoreHorizontal, Pencil, Plus, SquareKanban, Trash2 } from "lucide-react";
+import { GraduationCap, ListPlus, MoreHorizontal, Pencil, Plus, SquareKanban, Trash2 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic, withViewTransition } from "@/lib/osler/native";
 import { loadConfig } from "@/lib/osler/config";
+import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { cn } from "@/lib/utils";
 import {
   dropItemToStatus,
@@ -208,7 +209,7 @@ export function StudyTrackerPage() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="px-4 pb-4 pt-5 md:px-6 lg:px-8">
+      <div className="px-4 pb-3 pt-4 md:px-6 md:pb-4 md:pt-6 lg:px-8">
         <PageHeader
           inline
           inlineIcon={SquareKanban}
@@ -216,17 +217,18 @@ export function StudyTrackerPage() {
           subtitle={t("studyTracker.subtitle")}
           actions={
             <div className="flex flex-wrap items-center justify-end gap-2">
-              <Button size="sm" onClick={() => { haptic("light"); setCreatingIn({}); }}>
+              <Button size="sm" aria-label={t("studyTracker.newTask")} onClick={() => { haptic("light"); setCreatingIn({}); }}>
                 <Plus className="size-3.5" />
                 <span className="hidden sm:inline">{t("studyTracker.newTask")}</span>
               </Button>
               {curriculumCourses > 0 && (
-                <Button variant="outline" size="sm" onClick={() => { haptic("light"); setCurriculumOpen(true); }}>
+                <Button variant="outline" size="sm" aria-label={t("studyTracker.curriculum.button")} onClick={() => { haptic("light"); setCurriculumOpen(true); }}>
                   <GraduationCap className="size-3.5" />
                   <span className="hidden sm:inline">{t("studyTracker.curriculum.button")}</span>
                 </Button>
               )}
-              <Button variant="outline" size="sm" onClick={() => { haptic("light"); setPickerOpen(true); }}>
+              <Button variant="outline" size="sm" aria-label={t("studyTracker.addFromOsler")} onClick={() => { haptic("light"); setPickerOpen(true); }}>
+                <ListPlus className="size-3.5" />
                 <span className="hidden sm:inline">{t("studyTracker.addFromOsler")}</span>
               </Button>
             </div>
@@ -244,11 +246,13 @@ export function StudyTrackerPage() {
             icon={SquareKanban}
             title={t("studyTracker.empty.title")}
             description={t("studyTracker.empty.desc")}
-            actions={<Button onClick={() => { void createBoard(t("studyTracker.defaultBoardName")); }}>{t("studyTracker.empty.create")}</Button>}
+            actions={<Button onClick={() => { haptic("light");
+              void createBoard(t("studyTracker.defaultBoardName"));
+            }}>{t("studyTracker.empty.create")}</Button>}
           />
         </div>
       ) : !board ? null : (
-        <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 pb-4 md:px-6 lg:px-8">
+        <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 pb-24 md:px-6 md:pb-5 lg:px-8">
           <div className="flex flex-wrap items-center gap-2">
             <Select
               value={board.id}
@@ -270,59 +274,64 @@ export function StudyTrackerPage() {
               </SelectContent>
             </Select>
 
-            <BoardMenu
-              board={board}
-              onRename={(name) => void updateBoard(board.id, { title: name })}
-              onAddBoard={() => void createBoard(t("studyTracker.defaultBoardName")).then((b) => setActiveBoardId(b.id))}
-              onDeleteBoard={() => {
-                haptic("warning");
-                void deleteBoard(board.id);
-                setActiveBoardId(null);
-              }}
-            />
-
-            <Button variant="ghost" size="sm" className="text-xs" onClick={() => { haptic("selection"); setSettingsOpen(true); }}>
-              {t("studyTracker.board.settings")}
-            </Button>
+            {/* The board's own actions cluster (menu + its settings), while the
+                wayfinding switcher keeps its distance on the left. */}
+            <div className="flex items-center gap-1">
+              <BoardMenu
+                board={board}
+                onRename={(name) => void updateBoard(board.id, { title: name })}
+                onAddBoard={() => void createBoard(t("studyTracker.defaultBoardName")).then((b) => setActiveBoardId(b.id))}
+                onDeleteBoard={() => {
+                  haptic("warning");
+                  void deleteBoard(board.id);
+                  setActiveBoardId(null);
+                }}
+              />
+              <Button variant="ghost" size="sm" className="text-xs" onClick={() => { haptic("selection"); setSettingsOpen(true); }}>
+                {t("studyTracker.board.settings")}
+              </Button>
+            </div>
           </div>
 
           <TodayStrip items={boardItems} doneItems={boardItems.filter((i) => i.status === "done").length} />
 
-          <div className="flex flex-wrap items-center gap-2">
-            <SegmentedControl
-              label={t("studyTracker.view.label")}
-              options={[
-                { value: "kanban", label: t("studyTracker.view.kanban") },
-                { value: "calendar", label: t("studyTracker.view.calendar") },
-                { value: "table", label: t("studyTracker.view.table") },
-              ]}
-              value={view}
-              onChange={changeView}
-            />
-            {view === "kanban" && (
-              <Select
-                value={groupBy}
-                onValueChange={(v) => {
-                  haptic("selection");
-                  setGroupByOverride(v as GroupChoice);
-                  // Persist the grouping choice per board too, mirroring view.
-                  const b = boards.find((x) => x.id === board?.id);
-                  if (b && b.prefs.groupBy !== v) void updateBoard(b.id, { prefs: { ...b.prefs, groupBy: v as TrackerGroupBy } });
-                }}
-              >
-                <SelectTrigger className="h-8 w-auto gap-1.5 text-xs" aria-label={t("studyTracker.groupBy")}>
-                  <SelectValue asChild><span>{t("studyTracker.groupBy")}</span></SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="status">{t("studyTracker.group.status")}</SelectItem>
-                  <SelectItem value="subject">{t("studyTracker.group.subject")}</SelectItem>
-                  <SelectItem value="due">{t("studyTracker.group.due")}</SelectItem>
-                  {board.fields.map((f) => (
-                    <SelectItem key={f.id} value={`field:${f.id}`}>{f.label}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
+          <div className="flex flex-col gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <SegmentedControl
+                label={t("studyTracker.view.label")}
+                options={[
+                  { value: "kanban", label: t("studyTracker.view.kanban") },
+                  { value: "calendar", label: t("studyTracker.view.calendar") },
+                  { value: "table", label: t("studyTracker.view.table") },
+                ]}
+                value={view}
+                onChange={changeView}
+              />
+              {view === "kanban" && (
+                <Select
+                  value={groupBy}
+                  onValueChange={(v) => {
+                    haptic("selection");
+                    setGroupByOverride(v as GroupChoice);
+                    // Persist the grouping choice per board too, mirroring view.
+                    const b = boards.find((x) => x.id === board?.id);
+                    if (b && b.prefs.groupBy !== v) void updateBoard(b.id, { prefs: { ...b.prefs, groupBy: v as TrackerGroupBy } });
+                  }}
+                >
+                  <SelectTrigger className="h-8 w-auto gap-1.5 text-xs sm:ms-auto" aria-label={t("studyTracker.groupBy")}>
+                    <SelectValue asChild><span>{t("studyTracker.groupBy")}</span></SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="status">{t("studyTracker.group.status")}</SelectItem>
+                    <SelectItem value="subject">{t("studyTracker.group.subject")}</SelectItem>
+                    <SelectItem value="due">{t("studyTracker.group.due")}</SelectItem>
+                    {board.fields.map((f) => (
+                      <SelectItem key={f.id} value={`field:${f.id}`}>{f.label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+            </div>
             {board.subjects.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={t("studyTracker.filter.label")}>
                 <FilterChip
@@ -347,8 +356,8 @@ export function StudyTrackerPage() {
             key={`${board.id}-${view}`}
             initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.22, ease: [0.32, 0.72, 0, 1] }}
-            className="flex min-h-0 flex-1 flex-col"
+            transition={MOTION_TRANSITION.base}
+            className={cn("flex flex-col", view === "kanban" && "min-h-0 flex-1")}
           >
             {view === "kanban" && (
               <KanbanView
@@ -403,10 +412,11 @@ export function StudyTrackerPage() {
         onOpenChange={setCurriculumOpen}
       />
       <LinkPicker
-        open={pickerOpen}
+        open={pickerOpen && editingId === null}
         onOpenChange={setPickerOpen}
         onAttach={(link) => {
           if (!board) return;
+          setPickerOpen(false);
           void createItem(board.id, { links: [link], title: link.title }).then((item) => setEditingId(item.id));
         }}
       />
@@ -470,6 +480,8 @@ function BoardMenu({
   const { t } = useI18n();
   const [renaming, setRenaming] = React.useState(false);
   const [name, setName] = React.useState(board.title);
+  // Switching boards must re-seed the field — state keyed off board identity.
+  React.useEffect(() => setName(board.title), [board.id, board.title]);
 
   return (
     <>
@@ -579,6 +591,7 @@ function CreateDialog({
             <span className="w-20">{t("studyTracker.editor.dueDate")}</span>
             <input
               type="date"
+              aria-label={t("studyTracker.editor.dueDate")}
               value={dueDate}
               onChange={(e) => setDueDate(e.target.value)}
               className="flex-1 rounded-md border border-border bg-transparent px-2 py-1 text-xs tabular-nums"

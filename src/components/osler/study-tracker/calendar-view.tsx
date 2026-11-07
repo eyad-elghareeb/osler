@@ -9,6 +9,7 @@
  */
 
 import * as React from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
@@ -67,6 +68,11 @@ export function CalendarView({ board, items, subjectById, onOpenItem, onSchedule
     onOpenItem(itemId);
   };
 
+  /* Drag/schedule loops read items through a ref so the effect below doesn't
+     re-register (and the same-date guard doesn't go stale) mid-drag. */
+  const itemsRef = React.useRef(items);
+  itemsRef.current = items;
+
   const monthLabel = new Date(month.y, month.m, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" });
 
   const shiftMonth = (delta: number) => {
@@ -89,9 +95,13 @@ export function CalendarView({ board, items, subjectById, onOpenItem, onSchedule
       const el = (e.target as HTMLElement).closest?.("[data-date]");
       const date = (el as HTMLElement | null)?.dataset?.date ?? null;
       if (date && drag) {
-        haptic("success");
-        lastDrop.current = Date.now();
-        onSchedule(drag, date);
+        // Dropping on the same date is a no-op: no updatedAt bump, no sync.
+        const current = itemsRef.current.find((i) => i.id === drag)?.dueDate ?? null;
+        if (date !== current) {
+          haptic("success");
+          lastDrop.current = Date.now();
+          onSchedule(drag, date);
+        }
       }
       setDrag(null);
       setOverDate(null);
@@ -100,12 +110,17 @@ export function CalendarView({ board, items, subjectById, onOpenItem, onSchedule
       const el = (e.target as HTMLElement).closest?.("[data-date]");
       setOverDate(((el as HTMLElement | null)?.dataset?.date) ?? null);
     };
+    const cancel = () => {
+      setDrag(null);
+      setOverDate(null);
+    };
     window.addEventListener("pointerup", end);
     window.addEventListener("pointermove", move, { passive: true });
-    window.addEventListener("pointercancel", () => { setDrag(null); setOverDate(null); });
+    window.addEventListener("pointercancel", cancel);
     return () => {
       window.removeEventListener("pointerup", end);
       window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointercancel", cancel);
     };
      
   }, [drag, onSchedule]);
@@ -118,7 +133,7 @@ export function CalendarView({ board, items, subjectById, onOpenItem, onSchedule
     <div className="flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
       <div className="flex min-h-0 flex-1 flex-col rounded-xl border border-border bg-card p-3">
         <div className="mb-2 flex items-center justify-between gap-1">
-          <button type="button" onClick={() => shiftMonth(-1)} className="size-8 rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" aria-label={t("studyTracker.calendar.prev")}>‹</button>
+          <button type="button" onClick={() => shiftMonth(-1)} className="size-8 rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" aria-label={t("studyTracker.calendar.prev")}><ChevronLeft className="size-4 rtl-flip-x" /></button>
           <div className="flex items-center gap-2">
             <h3 className="text-sm font-semibold tabular-nums">{monthLabel}</h3>
             {(month.m !== now.getMonth() || month.y !== now.getFullYear()) && (
@@ -131,7 +146,7 @@ export function CalendarView({ board, items, subjectById, onOpenItem, onSchedule
               </button>
             )}
           </div>
-          <button type="button" onClick={() => shiftMonth(1)} className="size-8 rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" aria-label={t("studyTracker.calendar.next")}>›</button>
+          <button type="button" onClick={() => shiftMonth(1)} className="size-8 rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" aria-label={t("studyTracker.calendar.next")}><ChevronRight className="size-4 rtl-flip-x" /></button>
         </div>
         <div className="grid grid-cols-7 gap-px pb-1 text-center text-[11px] font-medium uppercase text-muted-foreground">
           {dowLabels.map((d, i) => <span key={i}>{d}</span>)}
@@ -147,7 +162,7 @@ export function CalendarView({ board, items, subjectById, onOpenItem, onSchedule
                 key={idx}
                 data-date={iso}
                 className={cn(
-                  "min-h-14 overflow-hidden p-1",
+                  "min-h-12 overflow-hidden p-1 sm:min-h-14",
                   other ? "bg-muted/30 text-muted-foreground/50" : "bg-card",
                   isOver && "bg-primary/10 ring-1 ring-inset ring-primary",
                 )}

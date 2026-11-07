@@ -65,7 +65,9 @@ export function KanbanCard({ item, subjectById, ghosted, dragging, onOpen, onPoi
         }
       }}
       className={cn(
-        "cursor-pointer select-none rounded-lg border bg-card p-3 transition-shadow",
+        // touch-pan-y: vertical swipes still scroll the page, but horizontal
+        // drags stay ours — the browser can't claim them for side-scrolling.
+        "cursor-pointer select-none touch-pan-y rounded-lg border bg-card p-3 transition-shadow",
         dragging ? "border-primary shadow-e2" : "border-border hover:border-primary/40 hover:shadow-e1",
         ghosted && "opacity-40",
       )}
@@ -152,17 +154,16 @@ export function KanbanCard({ item, subjectById, ghosted, dragging, onOpen, onPoi
         </ul>
       )}
 
-      {!progress && !dragging && item.manualProgress != null && (
-        <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-muted" role="progressbar" aria-valuenow={item.manualProgress} aria-valuemin={0} aria-valuemax={100}>
-          <div className="h-full rounded-full bg-primary" style={{ width: `${item.manualProgress}%` }} />
-        </div>
-      )}
-
       {item.links.length > 0 && !dragging && (
         <div className="mt-2 flex flex-wrap gap-1.5">
-          {item.links.slice(0, 3).map((link, idx) => (
-            <LinkChip key={`${link.kind}-${link.uid ?? link.url ?? idx}`} link={link} />
-          ))}
+          {item.links
+            /* legacy records can hold the same link twice; show it once */
+            .filter((l, i, all) =>
+              all.findIndex((x) => x.kind === l.kind && x.uid === l.uid && x.url === l.url) === i)
+            .slice(0, 3)
+            .map((link, idx) => (
+              <LinkChip key={`${link.kind}-${link.uid ?? link.url ?? ""}-${idx}`} link={link} />
+            ))}
           {item.links.length > 3 && (
             <span className="text-[11px] text-muted-foreground">+{item.links.length - 3}</span>
           )}

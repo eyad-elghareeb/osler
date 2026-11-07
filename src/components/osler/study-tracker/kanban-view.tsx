@@ -16,6 +16,7 @@ import { Plus } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
+import { MOTION_SPRING } from "@/lib/osler/motion";
 import {
   type DueBucket,
   type TrackerBoard,
@@ -24,13 +25,13 @@ import {
   type TrackerLane,
   type TrackerSelectOption,
   type TrackerStatus,
+  addDays,
   groupItems,
   groupLanes,
   laneOf,
   sortLaneItems,
   todayLocal,
 } from "@/lib/osler/tracker";
-import { addDays } from "@/lib/osler/tracker";
 import { KanbanCard } from "./kanban-card";
 import { colorVar } from "./color-token";
 
@@ -50,6 +51,19 @@ interface PointerDragState {
   grabX: number;
   grabY: number;
 }
+
+/** Armed on pointerdown; a real drag activates only after the finger moves
+ *  DRAG_ARM_PX so plain taps never flash the ghost, and touch gestures that
+ *  the browser claims for scrolling pointercancel back to a no-op. */
+interface PointerPressState {
+  itemId: string;
+  startX: number;
+  startY: number;
+  grabX: number;
+  grabY: number;
+}
+
+const DRAG_ARM_PX = 6;
 
 interface KanbanViewProps {
   board: TrackerBoard;
@@ -71,9 +85,13 @@ export function KanbanView({ board, items, groupBy, subjectById, onOpenItem, onC
 
   const laneRefs = React.useRef<Map<string, HTMLElement>>(new Map());
   const [dragging, setDragging] = React.useState<PointerDragState | null>(null);
+  const [press, setPress] = React.useState<PointerPressState | null>(null);
   const [dragPos, setDragPos] = React.useState<{ x: number; y: number } | null>(null);
   const [overLane, setOverLane] = React.useState<string | null>(null);
   const dragItem = dragging ? items.find((i) => i.id === dragging.itemId) : null;
+  /** Timestamp of the last drag end; a click that follows within 300ms is the
+   *  browser's post-drag click on the source card, not an open. */
+  const lastDragEnd = React.useRef(0);
 
   const resolveLane = (clientX: number, clientY: number): string | null => {
     for (const [key, el] of laneRefs.current) {
@@ -83,16 +101,39 @@ export function KanbanView({ board, items, groupBy, subjectById, onOpenItem, onC
     return null;
   };
 
+  /** Phase 1 — arm the gesture on pointerdown; nothing visual happens yet. */
   const beginDrag = (e: React.PointerEvent, item: TrackerItem) => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    setDragging({ itemId: item.id, grabX: rect.left - e.clientX, grabY: rect.top - e.clientY });
-    setDragPos({ x: e.clientX, y: e.clientY });
-    haptic("light");
+    setPress({ itemId: item.id, startX: e.clientX, startY: e.clientY, grabX: rect.left - e.clientX, grabY: rect.top - e.clientY });
   };
 
-  /* Drag listeners live on the window while a drag is active so the ghost
-     can leave the card's own lane; cleanup restores on pointercancel. */
+  /* Phase 1.5 — while pressed but not yet dragging, the first movement past
+     DRAG_ARM_PX activates the ghost (with the grab haptic). A pointercancel
+     (browser took over for scrolling) or pointerup without movement was just
+     a tap — the card's own onClick handles it, we only disarm. */
+  React.useEffect(() => {
+    if (!press || dragging) return;
+    const activate = (e: PointerEvent) => {
+      if (Math.hypot(e.clientX - press.startX, e.clientY - press.startY) < DRAG_ARM_PX) return;
+      haptic("light");
+      setDragging({ itemId: press.itemId, grabX: press.grabX, grabY: press.grabY });
+      setDragPos({ x: e.clientX, y: e.clientY });
+      setPress(null);
+    };
+    const disarm = () => setPress(null);
+    window.addEventListener("pointermove", activate, { passive: true });
+    window.addEventListener("pointerup", disarm);
+    window.addEventListener("pointercancel", disarm);
+    return () => {
+      window.removeEventListener("pointermove", activate);
+      window.removeEventListener("pointerup", disarm);
+      window.removeEventListener("pointercancel", disarm);
+    };
+  }, [press, dragging]);
+
+  /* Phase 2 — drag listeners live on the window while the ghost is active so
+     it can leave the card's own lane; cleanup restores on pointercancel. */
   React.useEffect(() => {
     if (!dragging) return;
     const move = (e: PointerEvent) => {
@@ -100,6 +141,7 @@ export function KanbanView({ board, items, groupBy, subjectById, onOpenItem, onC
       setOverLane(resolveLane(e.clientX, e.clientY));
     };
     const end = (e: PointerEvent) => {
+      lastDragEnd.current = Date.now();
       const lane = resolveLane(e.clientX, e.clientY);
       if (lane && dragItem && lane !== laneOf(dragItem, groupBy)) {
         haptic("success");
@@ -155,13 +197,16 @@ export function KanbanView({ board, items, groupBy, subjectById, onOpenItem, onC
                       initial={reduce ? undefined : { opacity: 0, scale: 0.96 }}
                       animate={reduce ? undefined : { opacity: 1, scale: 1 }}
                       exit={reduce ? undefined : { opacity: 0, scale: 0.96 }}
-                      transition={reduce ? { duration: 0 } : { type: "spring", stiffness: 420, damping: 34 }}
+                      transition={reduce ? { duration: 0 } : MOTION_SPRING.snappy}
                     >
                       <KanbanCard
                         item={item}
                         subjectById={subjectById}
                         ghosted={dragging?.itemId === item.id}
-                        onOpen={() => onOpenItem(item.id)}
+                        onOpen={() => {
+                          if (Date.now() - lastDragEnd.current < 300) return;
+                          onOpenItem(item.id);
+                        }}
                         onPointerDown={(e) => beginDrag(e, item)}
                       />
                     </motion.div>
@@ -230,12 +275,6 @@ function beamDueDate(bucket: string | undefined, today: string): string | null {
     default:
       return null;
   }
-}
-
-/** The shell resolves drop lanes through the same mapping as creation. */
-export function laneDropOfLaneKey(lane: TrackerLane | undefined, groupBy: TrackerGroupBy, today: string): LaneDrop {
-  if (!lane) return {};
-  return laneDropFor(groupBy, lane, today);
 }
 
 function DragGhost({

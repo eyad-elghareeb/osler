@@ -156,7 +156,7 @@ export function CurriculumPicker({ boardId, open, onOpenChange }: CurriculumPick
                               )}
                             </div>
                             {isImported ? (
-                              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-success/10 px-2 py-0.5 text-[11px] font-medium text-success" title={t("studyTracker.curriculum.alreadyImported")}>
+                              <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-success-soft px-2 py-0.5 text-[11px] font-medium text-success" title={t("studyTracker.curriculum.alreadyImported")}>
                                 <Check className="size-3" strokeWidth={3} />
                                 {t("studyTracker.curriculum.imported")}
                               </span>
