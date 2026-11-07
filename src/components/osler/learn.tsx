@@ -10,6 +10,7 @@ import {
   ArrowRight,
   Sparkles,
   SquareKanban,
+  NotebookPen,
   type LucideIcon,
 } from "lucide-react";
 import { useI18n } from "./i18n-provider";
@@ -18,6 +19,7 @@ import { cn } from "@/lib/utils";
 import { flattenTree, getEngineMeta, loadCategoryTree, getCachedCategoryTree } from "@/lib/osler/content";
 import type { ContentTreeNode } from "@/lib/osler/types";
 import { storage } from "@/lib/osler/storage";
+import { notes as notesStore } from "@/lib/osler/storage";
 import { fadeUp, staggerContainer, MOTION_TRANSITION } from "@/lib/osler/motion";
 import { isEngineEnabled } from "@/lib/osler/config";
 import { PageHeader } from "./ui-primitives";
@@ -89,6 +91,18 @@ export function Learn({ onNavigate: propOnNavigate }: LearnProps = {}) {
   const { navigate } = useOslerRouter();
 
   const onNavigate = propOnNavigate || navigate;
+
+  // Live note count for the Notes card (local notes, tombstones excluded).
+  const [noteCount, setNoteCount] = React.useState<number | null>(null);
+  React.useEffect(() => {
+    const refresh = () =>
+      notesStore
+        .list()
+        .then((all) => setNoteCount(all.filter((n) => !n.deletedAt).length))
+        .catch(() => {});
+    refresh();
+    return notesStore.subscribe(refresh);
+  }, []);
 
   // Filter out modules whose engine plugin is disabled in osler.config.
   const modules = React.useMemo(
@@ -232,6 +246,7 @@ export function Learn({ onNavigate: propOnNavigate }: LearnProps = {}) {
             />
           ))}
           <TrackerCard onOpen={() => onNavigate("study-tracker")} />
+          <NotesCard onOpen={() => onNavigate("notes")} count={noteCount} />
         </motion.div>
       </div>
     </div>
@@ -329,6 +344,40 @@ function TrackerCard({ onOpen }: { onOpen: () => void }) {
           <h3 className="text-base md:text-lg font-semibold mb-1">{t("learn.tracker.title")}</h3>
           <p className="text-xs text-muted-foreground mb-3 line-clamp-2">{t("learn.tracker.desc")}</p>
           <div className="flex items-center justify-end">
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-primary-bright group-hover:gap-1.5 transition-all">
+              {t("learn.open")}
+              <ArrowRight className={cn("size-3.5", rtl && "rtl-flip-x")} />
+            </span>
+          </div>
+        </div>
+      </div>
+    </motion.button>
+  );
+}
+
+/** Notes — the always-on notes hub card. Mirrors TrackerCard styling;
+ *  live note count keeps the card informative at a glance. */
+function NotesCard({ onOpen, count }: { onOpen: () => void; count: number | null }) {
+  const { t, rtl } = useI18n();
+  return (
+    <motion.button
+      type="button"
+      onClick={onOpen}
+      variants={fadeUp}
+      whileHover={{ y: -2 }}
+      className="group relative text-start bg-card border border-border rounded-xl p-5 md:p-6 overflow-hidden transition-colors hover:border-primary/40"
+    >
+      <div className="flex items-start gap-4">
+        <div className="w-12 h-12 rounded-lg flex items-center justify-center shrink-0 bg-primary/10 text-primary">
+          <NotebookPen className="size-6" />
+        </div>
+        <div className="flex-1 min-w-0">
+          <h3 className="text-base md:text-lg font-semibold mb-1">{t("learn.notes.title")}</h3>
+          <p className="text-xs text-muted-foreground mb-3 line-clamp-2">{t("learn.notes.desc")}</p>
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] text-muted-foreground tabular-nums">
+              {count === null ? "—" : t("learn.count.notes", { n: count })}
+            </span>
             <span className="inline-flex items-center gap-1 text-xs font-medium text-primary-bright group-hover:gap-1.5 transition-all">
               {t("learn.open")}
               <ArrowRight className={cn("size-3.5", rtl && "rtl-flip-x")} />

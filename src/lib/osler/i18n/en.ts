@@ -2196,6 +2196,7 @@ export const en = {
     "search.placeholder.videos": "Search videos…",
     "search.placeholder.profile": "Search settings…",
     "search.placeholder.settings": "Search settings…",
+    "search.placeholder.notes": "Search your notes…",
     "search.group.articles": "Articles",
     "search.group.qbank": "Question Banks",
     "search.group.flashcards": "Flashcard Decks",

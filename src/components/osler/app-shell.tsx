@@ -382,6 +382,9 @@ export function AppShell({ children }: AppShellProps) {
       case "video":
         navigate("videos", { video: r.payload.id });
         return;
+      case "note":
+        navigate("notes", { note: r.payload.id });
+        return;
       case "setting":
         navigate("settings", { section: r.payload.section });
         return;

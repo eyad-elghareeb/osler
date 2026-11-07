@@ -2192,6 +2192,7 @@ export const ar = {
     "search.placeholder.videos": "ابحث في الفيديوهات…",
     "search.placeholder.profile": "ابحث في الإعدادات…",
     "search.placeholder.settings": "ابحث في الإعدادات…",
+    "search.placeholder.notes": "ابحث في ملاحظاتك…",
     "search.group.articles": "المقالات",
     "search.group.qbank": "بنوك الأسئلة",
     "search.group.flashcards": "رزنامات البطاقات",
