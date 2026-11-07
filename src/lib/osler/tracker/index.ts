@@ -76,6 +76,8 @@ export {
   liveBoards,
   liveItems,
   moveItem,
+  moveItemToLane,
+  reorderLaneItem,
   moveTodo,
   removeTodo,
   setItemFieldValue,

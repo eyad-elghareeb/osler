@@ -91,8 +91,11 @@ export interface TrackerItem {
   notes: string;
   /** Manual 0–100 progress for cards with no checklist (5% steps). */
   manualProgress?: number;
-  /** Curriculum provenance: stable `<courseId>::<lectureId>` of the admin
-   *  lecture this card was imported from. Drives re-import detection. */
+  /** Fractional position within its kanban lane (reordering). New cards
+   *  append above the lane's tail; drops normalize siblings to 0.5-steps. */
+  order?: number;
+  /** Curriculum provenance: stable key of the admin lecture this card was
+   *  imported from. Drives re-import detection. */
   sourceLectureId?: string;
   /** Display label for the badge (e.g. the course name) captured at import
    *  time so badges keep rendering even if the admin renames the course. */
@@ -105,6 +108,8 @@ export interface TrackerItem {
 export interface TrackerBoardPrefs {
   groupBy: TrackerGroupBy;
   view: "kanban" | "calendar" | "table";
+  /** Table view: column key → width px (resizable headers, write-through). */
+  colWidths?: Record<string, number>;
 }
 
 export interface TrackerBoard {

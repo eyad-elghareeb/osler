@@ -61,9 +61,13 @@ interface PointerPressState {
   startY: number;
   grabX: number;
   grabY: number;
+  pointerType: React.PointerEvent["pointerType"];
 }
 
 const DRAG_ARM_PX = 6;
+/** Hover zone at the lanes-strip edges during a drag: auto-scroll reveals
+ *  offscreen lanes without letting go of the card. */
+const EDGE_SCROLL_PX = 44;
 
 interface KanbanViewProps {
   board: TrackerBoard;
@@ -72,7 +76,9 @@ interface KanbanViewProps {
   subjectById: Map<string, TrackerSelectOption>;
   onOpenItem: (id: string) => void;
   onCreateInLane: (drop: LaneDrop) => void;
-  onDrop: (itemId: string, laneKey: string) => void;
+  /** laneKey: target lane ("" lanes prefixed by kind); index: insertion slot
+   *  among the target lane's rows (null = append at the tail). */
+  onDrop: (itemId: string, laneKey: string, index: number | null) => void;
 }
 
 export function KanbanView({ board, items, groupBy, subjectById, onOpenItem, onCreateInLane, onDrop }: KanbanViewProps) {
@@ -88,6 +94,8 @@ export function KanbanView({ board, items, groupBy, subjectById, onOpenItem, onC
   const [press, setPress] = React.useState<PointerPressState | null>(null);
   const [dragPos, setDragPos] = React.useState<{ x: number; y: number } | null>(null);
   const [overLane, setOverLane] = React.useState<string | null>(null);
+  const [hoverCard, setHoverCard] = React.useState<string | null>(null);
+  const stripRef = React.useRef<HTMLDivElement | null>(null);
   const dragItem = dragging ? items.find((i) => i.id === dragging.itemId) : null;
   /** Timestamp of the last drag end; a click that follows within 300ms is the
    *  browser's post-drag click on the source card, not an open. */
@@ -105,17 +113,20 @@ export function KanbanView({ board, items, groupBy, subjectById, onOpenItem, onC
   const beginDrag = (e: React.PointerEvent, item: TrackerItem) => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    setPress({ itemId: item.id, startX: e.clientX, startY: e.clientY, grabX: rect.left - e.clientX, grabY: rect.top - e.clientY });
+    setPress({ itemId: item.id, startX: e.clientX, startY: e.clientY, grabX: rect.left - e.clientX, grabY: rect.top - e.clientY, pointerType: e.pointerType });
   };
 
   /* Phase 1.5 — while pressed but not yet dragging, the first movement past
-     DRAG_ARM_PX activates the ghost (with the grab haptic). A pointercancel
-     (browser took over for scrolling) or pointerup without movement was just
-     a tap — the card's own onClick handles it, we only disarm. */
+     DRAG_ARM_PX activates the ghost (with the grab haptic). Touch stays
+     scroll-native: a vertically-dominant touch move is handed back to the
+     browser (pointercancel disarms) instead of hijacking the page scroll. */
   React.useEffect(() => {
     if (!press || dragging) return;
     const activate = (e: PointerEvent) => {
-      if (Math.hypot(e.clientX - press.startX, e.clientY - press.startY) < DRAG_ARM_PX) return;
+      const dx = e.clientX - press.startX;
+      const dy = e.clientY - press.startY;
+      if (press.pointerType !== "mouse" && Math.abs(dy) > Math.abs(dx)) return;
+      if (Math.hypot(dx, dy) < DRAG_ARM_PX) return;
       haptic("light");
       setDragging({ itemId: press.itemId, grabX: press.grabX, grabY: press.grabY });
       setDragPos({ x: e.clientX, y: e.clientY });
@@ -133,44 +144,87 @@ export function KanbanView({ board, items, groupBy, subjectById, onOpenItem, onC
   }, [press, dragging]);
 
   /* Phase 2 — drag listeners live on the window while the ghost is active so
-     it can leave the card's own lane; cleanup restores on pointercancel. */
+     it can leave the card's own lane; cleanup restores on pointercancel.
+     Moves also track the hovered card (slot preview) and auto-scroll the
+     lanes strip when the pointer parks near its edges. */
   React.useEffect(() => {
     if (!dragging) return;
+    let edgeZone = 0;
+    const edgeScroll = window.setInterval(() => {
+      if (edgeZone && stripRef.current) stripRef.current.scrollLeft -= edgeZone * 10;
+    }, 16);
+    const zoneAt = (clientX: number) => {
+      const r = stripRef.current?.getBoundingClientRect();
+      if (!r) return 0;
+      if (clientX < r.left + EDGE_SCROLL_PX) return 1;
+      if (clientX > r.right - EDGE_SCROLL_PX) return -1;
+      return 0;
+    };
     const move = (e: PointerEvent) => {
       setDragPos({ x: e.clientX, y: e.clientY });
-      setOverLane(resolveLane(e.clientX, e.clientY));
+      const lane = resolveLane(e.clientX, e.clientY);
+      setOverLane(lane);
+      const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest("[data-item-id]") as HTMLElement | null;
+      const cardId = hit?.dataset.itemId ?? null;
+      setHoverCard(cardId === dragging.itemId ? null : cardId);
+      edgeZone = zoneAt(e.clientX);
     };
     const end = (e: PointerEvent) => {
       lastDragEnd.current = Date.now();
       const lane = resolveLane(e.clientX, e.clientY);
-      if (lane && dragItem && lane !== laneOf(dragItem, groupBy)) {
-        haptic("success");
-        onDrop(dragging.itemId, lane);
+      if (lane && dragItem) {
+        const sameLane = lane === laneOf(dragItem, groupBy);
+        const index = dropIndex(lane, hoverCardRef.current);
+        const changed = !sameLane || (index != null && index !== laneIndexOf(dragItem, lane));
+        if (changed) {
+          haptic(sameLane ? "light" : "success");
+          onDrop(dragging.itemId, lane, index);
+        }
       }
       setDragging(null);
       setDragPos(null);
       setOverLane(null);
+      setHoverCard(null);
     };
     const cancel = () => {
       setDragging(null);
       setDragPos(null);
       setOverLane(null);
+      setHoverCard(null);
     };
     window.addEventListener("pointermove", move, { passive: true });
     window.addEventListener("pointerup", end);
     window.addEventListener("pointercancel", cancel);
     return () => {
+      window.clearInterval(edgeScroll);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", end);
       window.removeEventListener("pointercancel", cancel);
     };
-    // resolveLane reads only refs — no deps needed beyond the drag state.
-     
+    // resolveLane/dropIndex read only refs — hover/edge updates flow through
+    // refs so the long-lived listeners don't resubscribe on every move.
   }, [dragging, dragItem, groupBy, items, onDrop]);
+
+  /** Latest hovered card id readable inside the long-lived drag effect
+   *  without re-subscribing on every hover change. */
+  const hoverCardRef = React.useRef<string | null>(null);
+  hoverCardRef.current = hoverCard;
+
+  /** Insertion slot for the drop: before the hovered card, tail when none. */
+  const dropIndex = (laneKey: string, hoverCardId: string | null): number | null => {
+    if (!hoverCardId) return null;
+    const lane = byLane.get(laneKey);
+    if (!lane) return null;
+    return Math.max(0, sortLaneItems(lane).findIndex((i) => i.id === hoverCardId));
+  };
+
+  /** The dragged card's current slot inside its lane (for no-op detection). */
+  const laneIndexOf = (item: TrackerItem, laneKey: string): number =>
+    sortLaneItems(byLane.get(laneKey) ?? []).findIndex((i) => i.id === item.id);
 
   return (
     <div className="relative min-h-0 flex-1">
-      <div className="flex min-h-full gap-3 overflow-x-auto pb-4">
+      <div ref={stripRef} data-lanes-strip className="flex min-h-full gap-3 overflow-x-auto pb-4">
         {lanes.map((lane) => {
           const laneItems = sortLaneItems(byLane.get(lane.key) ?? []);
           const isOver = !!dragging && overLane === lane.key;
@@ -183,7 +237,9 @@ export function KanbanView({ board, items, groupBy, subjectById, onOpenItem, onC
                 else laneRefs.current.delete(lane.key);
               }}
               className={cn(
-                "w-[86vw] shrink-0 rounded-xl border p-2.5 transition-colors duration-150 sm:w-[19rem]",
+                // phones: near-full lane with a next-lane peek; wider screens:
+                // lanes share the row freely instead of fixed-width gutters.
+                "w-[82vw] shrink-0 rounded-xl p-2.5 transition-colors duration-150 sm:w-auto sm:min-w-[15rem] sm:max-w-[22rem] sm:flex-1",
                 isOver ? "border-primary bg-primary/5 ring-1 ring-inset ring-primary/40" : "border-border bg-muted/30",
               )}
             >

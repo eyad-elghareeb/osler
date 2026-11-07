@@ -9,9 +9,9 @@
 
 import { storage, tracker } from "@/lib/osler/storage";
 import { useEffect, useState } from "react";
-import { applyStatusDrop, todoBlocks, type TodoBlock } from "./logic";
+import { applyStatusDrop, assignLane, laneOf, sortLaneItems, todoBlocks, type TodoBlock } from "./logic";
 import { newBoard, newItem, singletonSubject } from "./defaults";
-import type { CurriculumCourse, CurriculumLecture, CurriculumLink } from "@/lib/osler/config";
+import type { CurriculumLecture, CurriculumLink } from "@/lib/osler/config";
 import type {
   TrackerBoard,
   TrackerColor,
@@ -131,11 +131,53 @@ export async function moveItem(id: string, boardId: string): Promise<void> {
   await tracker.put({ ...it, boardId, updatedAt: now() });
 }
 
-/** Kanban drag-drop: the mockup-style lane semantics (→Done ticks all etc.). */
+/** Kanban drag-drop into a status lane: the mockup-style semantics
+ *  (→ Done ticks the checklist, → Not started resets it). */
 export async function dropItemToStatus(id: string, to: TrackerStatus): Promise<void> {
   const it = tracker.record(id);
   if (!it || it.type !== "item") return;
   await tracker.put(applyStatusDrop(it, to));
+}
+
+/** Kanban drag into any lane: assign the lane identity, stamp fractional
+ *  order when the caller supplies one, persist one record. */
+export async function moveItemToLane(
+  id: string,
+  groupBy: TrackerGroupBy,
+  laneKey: string,
+  order?: number,
+): Promise<void> {
+  const it = tracker.record(id);
+  if (!it || it.type !== "item") return;
+  let next: TrackerItem;
+  if (groupBy === "status" && laneKey.startsWith("status:")) {
+    next = applyStatusDrop(it, laneKey.slice(7) as TrackerStatus);
+  } else {
+    next = assignLane(it, groupBy, laneKey);
+  }
+  if (typeof order === "number") next = { ...next, order };
+  await tracker.put(next);
+}
+
+/** Reorder within one kanban lane: normalize the lane to whole-step orders
+ *  with the dragged item at `index` among the remaining rows. */
+export async function reorderLaneItem(
+  boardId: string,
+  groupBy: TrackerGroupBy,
+  laneKey: string,
+  itemId: string,
+  index: number,
+): Promise<void> {
+  const it = tracker.record(itemId);
+  if (!it || it.type !== "item") return;
+  const items = liveItems(readRecords()).filter((r) => r.boardId === boardId && laneOf(r, groupBy) === laneKey);
+  const sorted = sortLaneItems([...items]);
+  const at = sorted.findIndex((r) => r.id === itemId);
+  if (at === -1) return;
+  const [dragged] = sorted.splice(at, 1);
+  sorted.splice(Math.max(0, Math.min(index, sorted.length)), 0, dragged);
+  const stamp = now();
+  await tracker.putMany(sorted.map((item, i) => ({ ...item, order: i + 1, updatedAt: stamp })));
 }
 
 /** Editor status change — sets only the status, leaves the checklist alone. */

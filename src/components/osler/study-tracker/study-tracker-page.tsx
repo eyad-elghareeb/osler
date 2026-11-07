@@ -20,7 +20,8 @@ import {
   createBoard,
   createItem,
   deleteBoard,
-  setItemFieldValue,
+  moveItemToLane,
+  reorderLaneItem,
   updateBoard,
   updateItem,
   useTracker,
@@ -174,26 +175,19 @@ export function StudyTrackerPage() {
     [board?.subjects],
   );
 
-  const handleDrop = (itemId: string, laneKey: string) => {
-    const item = items.find((i) => i.id === itemId);
-    const lane = lanes.find((l) => l.key === laneKey);
-    if (!item || !lane) return;
-    switch (lane.kind) {
-      case "status":
-        void dropItemToStatus(item.id, lane.id as TrackerStatus);
-        break;
-      case "subject":
-        void updateItem(item.id, { subjectId: lane.key.endsWith(":unassigned") ? null : lane.id ?? null });
-        break;
-      case "due":
-        void updateItem(item.id, { dueDate: dropDueDate(lane.id, todayLocal()) });
-        break;
-      case "field": {
-        const fieldId = groupBy.startsWith("field:") ? groupBy.slice(6) : null;
-        if (fieldId) void setItemFieldValue(item.id, fieldId, lane.key.endsWith(":unassigned") ? null : lane.id ?? null);
-        break;
+  const handleDrop = (itemId: string, laneKey: string, index: number | null) => {
+    void (async () => {
+      const item = items.find((i) => i.id === itemId);
+      if (!item) return;
+      if (laneKey.startsWith("status:")) {
+        await dropItemToStatus(item.id, laneKey.slice(7) as TrackerStatus);
+      } else {
+        await moveItemToLane(item.id, groupBy, laneKey);
       }
-    }
+      if (index != null && board) {
+        await reorderLaneItem(board.id, groupBy, laneKey, itemId, index);
+      }
+    })();
   };
 
   const createInLane = (drop: LaneDrop) => {

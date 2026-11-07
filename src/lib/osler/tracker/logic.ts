@@ -201,11 +201,51 @@ export function groupItems(
   return out;
 }
 
-/** Sort items within a lane: by due date when scheduled, else board order. */
+/** Sort items within a lane. Lanes the user has reordered keep their
+ *  fractional `order` (stable, ties fall back to creation order); untouched
+ *  lanes keep the original date-first reading order. */
 export function sortLaneItems(items: TrackerItem[]): TrackerItem[] {
+  if (items.some((i) => typeof i.order === "number")) {
+    return [...items].sort((a, b) => (a.order ?? Infinity) - (b.order ?? Infinity) || a.createdAt - b.createdAt);
+  }
   const dated = items.filter((i) => i.dueDate).sort((a, b) => a.dueDate!.localeCompare(b.dueDate!));
   const undated = items.filter((i) => !i.dueDate);
   return [...dated, ...undated];
+}
+
+/** Representative date for dropping an item into a due-bucket lane:
+ *  overdue → yesterday, week → +2d, month → +14d, later → +30d, none → unscheduled. */
+export function dueBucketToDate(bucket: string, today = todayLocal()): string | null {
+  switch (bucket) {
+    case "overdue": return addDays(today, -1);
+    case "today": return today;
+    case "week": return addDays(today, 2);
+    case "month": return addDays(today, 14);
+    case "later": return addDays(today, 30);
+    default: return null;
+  }
+}
+
+/** Assign a dragged item its new lane identity (non-status lanes): subject,
+ *  field option, or a due-bucket representative date. Status lanes go
+ *  through `applyStatusDrop` to keep the mockup semantics. */
+export function assignLane(item: TrackerItem, groupBy: TrackerGroupBy, laneKey: string, now = Date.now()): TrackerItem {
+  const next: TrackerItem = { ...item, updatedAt: now };
+  const seg = laneKey.split(":");
+  if (groupBy === "subject" && seg[0] === "subject") {
+    next.subjectId = seg[1] === "unassigned" ? null : (seg[1] ?? null);
+  } else if (groupBy === "due" && seg[0] === "due") {
+    next.dueDate = dueBucketToDate(seg[1] ?? "none");
+  } else if (seg[0] === "field") {
+    const fieldId = seg[1] ?? "";
+    if (seg[seg.length - 1] === "unassigned") {
+      const { [fieldId]: _drop, ...rest } = next.fieldValues;
+      next.fieldValues = rest;
+    } else {
+      next.fieldValues = { ...next.fieldValues, [fieldId]: seg[seg.length - 1] ?? "" };
+    }
+  }
+  return next;
 }
 
 /* ── Record validation (untrusted merges: cloud, P2P, backups) ─────── */
