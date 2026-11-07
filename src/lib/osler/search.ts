@@ -21,10 +21,8 @@ import { listAllArticles, type ArticleMeta } from "@/lib/osler/articles";
 import { flattenTree, loadCategoryTrees, ENGINE_META } from "@/lib/osler/content";
 import { loadConfig, enabledEngines } from "@/lib/osler/config";
 import { listAllVideos } from "@/lib/osler/videos";
-import type {
-  ContentTreeNode,
-  EngineType,
-} from "@/lib/osler/types";
+import { notes as notesStore, noteFolders, type NoteRecord } from "@/lib/osler/storage";
+import type { ContentTreeNode, EngineType } from "@/lib/osler/types";
 import type { UiLang, StringKey } from "@/lib/osler/i18n";
 
 /* ───────────────────────── Result types ──────────────────────────────── */
@@ -35,6 +33,7 @@ export type SearchKind =
   | "flashcard"
   | "osce"
   | "video"
+  | "note"
   | "setting"
   | "nav";
 
@@ -53,6 +52,7 @@ export interface SearchResult {
     | { type: "article"; file: string }
     | { type: "pack"; uid: string; engine: EngineType }
     | { type: "video"; id: string; nodeUid: string }
+    | { type: "note"; id: string }
     | { type: "setting"; section: string }
     | { type: "nav"; view: string };
   /** Pre-computed lowercase haystack — used by `searchAll`. */
@@ -158,6 +158,24 @@ async function buildIndex(): Promise<SearchResult[]> {
     // ignore
   }
 
+  // Notes — the user's own notes (local IndexedDB). Run in the browser only;
+  // the row includes the owning folder name in both the subtitle and the
+  // haystack so "pharmacology Pathology" style queries find nested notes.
+  if (typeof window !== "undefined") {
+    try {
+      const [allNotes, folders] = await Promise.all([
+        notesStore.list(),
+        noteFolders.list(),
+      ]);
+      const folderName = new Map(folders.map((f) => [f.id, f.name]));
+      for (const n of allNotes) {
+        out.push(noteResult(n, folderName.get(n.folderId ?? "")));
+      }
+    } catch {
+      // ignore — search just yields fewer notes
+    }
+  }
+
   // Settings — pure metadata, no async work.
   for (const s of SETTINGS_CATALOG) {
     out.push({
@@ -200,8 +218,7 @@ function articleResult(a: ArticleMeta): SearchResult {
   };
 }
 
-function packResult(node: ContentTreeNode): SearchResult | null {
-  const engine = node.type as EngineType;
+function packResult(node: ContentTreeNode): SearchResult | null {  const engine = node.type as EngineType;
   // Branch nodes (no files) aren't openable directly — skip.
   if ((node.files ?? []).length === 0 && node.items.length > 0) return null;
   const meta = ENGINE_META[engine];
@@ -219,6 +236,31 @@ function packResult(node: ContentTreeNode): SearchResult | null {
     meta: `${meta?.singular ?? engine} · ${itemCount} item${itemCount === 1 ? "" : "s"}`,
     payload: { type: "pack", uid: node.uid, engine },
     _haystack: `${node.title} ${node.description ?? ""} ${(node.tags ?? []).join(" ")} ${meta?.label ?? ""} ${engine} pack`.toLowerCase(),
+  };
+}
+
+/** Body text flattened to a short plain-text preview for the subtitle row
+ *  and the haystack (notes pages themselves may carry markdown/images). */
+function notePreview(body: string): string {
+  return body
+    .replace(/^[ \t]*>[ \t]*\[![a-z-]+\][+-]?\s*/i, "")
+    .replace(/\s+/g, " ")
+    .replace(/[#*`>]|\[|\]|\(|\)/g, "")
+    .trim()
+    .slice(0, 120);
+}
+
+function noteResult(n: NoteRecord, folderName?: string): SearchResult {
+  const preview = notePreview(n.body || "");
+  const tags = (n.tags ?? []).join(" ");
+  return {
+    kind: "note",
+    id: `note:${n.id}`,
+    title: n.title || preview || "Untitled note",
+    subtitle: folderName ?? preview,
+    meta: preview && folderName ? preview : undefined,
+    payload: { type: "note", id: n.id },
+    _haystack: `${n.title} ${preview} ${tags} ${folderName ?? ""} note`.toLowerCase(),
   };
 }
 
@@ -244,6 +286,12 @@ export function loadSearchIndex(): Promise<SearchResult[]> {
 export function clearSearchIndex(): void {
   indexCache = null;
   indexPromise = null;
+}
+
+// Notes live locally and change without a manifest refresh, so their cached
+// index rows would go stale — drop the cache whenever the notes store fires.
+if (typeof window !== "undefined") {
+  window.addEventListener("osler-notes-changed", clearSearchIndex);
 }
 
 /* ───────────────────────── Search ────────────────────────────────────── */
@@ -298,6 +346,7 @@ export const SEARCH_GROUP_ORDER: SearchKind[] = [
   "flashcard",
   "osce",
   "video",
+  "note",
   "setting",
 ];
 
@@ -309,6 +358,7 @@ export function groupResults(results: SearchResult[]): Array<{ kind: SearchKind;
     flashcard: [],
     osce: [],
     video: [],
+    note: [],
     setting: [],
   };
   for (const r of results) groups[r.kind].push(r);
@@ -325,6 +375,7 @@ export const SEARCH_GROUP_LABEL_KEY: Record<SearchKind, StringKey> = {
   flashcard: "search.group.flashcards",
   osce: "search.group.osce",
   video: "search.group.videos",
+  note: "search.group.notes",
   setting: "search.group.settings",
   nav: "search.group.navigation",
 };
@@ -333,10 +384,11 @@ export const SEARCH_GROUP_LABEL_KEY: Record<SearchKind, StringKey> = {
 
 /** Which SearchKinds are relevant for each OslerView. */
 const VIEW_KINDS: Record<string, SearchKind[]> = {
-  dashboard: ["article", "qbank", "flashcard", "osce", "video", "setting", "nav"],
-  learn:     ["article", "qbank", "flashcard", "osce", "video", "nav"],
+  dashboard: ["article", "qbank", "flashcard", "osce", "video", "note", "setting", "nav"],
+  learn:     ["article", "qbank", "flashcard", "osce", "video", "note", "nav"],
   library:   ["article", "nav"],
   qbank:     ["qbank", "nav"],
+  notes:     ["note", "nav"],
   flashcards:["flashcard", "nav"],
   osce:      ["osce", "nav"],
   videos:    ["video", "nav"],
@@ -355,6 +407,7 @@ export const VIEW_PLACEHOLDER_KEY: Record<string, string> = {
   videos:     "search.placeholder.videos",
   profile:    "search.placeholder.profile",
   settings:   "search.placeholder.settings",
+  notes:      "search.placeholder.notes",
 };
 
 /**

@@ -80,6 +80,7 @@ export type OslerView =
   | "osce"
   | "videos"
   | "study-tracker"
+  | "notes"
   | "profile"
   | "settings";
 
@@ -95,6 +96,7 @@ export const LEARN_SUBVIEWS: ReadonlySet<OslerView> = new Set([
   "osce",
   "videos",
   "study-tracker",
+  "notes",
 ]);
 
 /**
@@ -112,6 +114,7 @@ const VIEW_ORDER: OslerView[] = [
   "osce",
   "videos",
   "study-tracker",
+  "notes",
   "profile",
   "settings",
 ];
@@ -345,6 +348,7 @@ export function AppShell({ children }: AppShellProps) {
       case "global.qbank": navigate("qbank"); break;
       case "global.flashcards": navigate("flashcards"); break;
       case "global.tracker": navigate("study-tracker"); break;
+      case "global.notes": navigate("notes"); break;
       case "global.osce": navigate("osce"); break;
       case "global.settings": navigate("settings"); break;
       case "global.profile": navigate("profile"); break;
@@ -377,6 +381,9 @@ export function AppShell({ children }: AppShellProps) {
       }
       case "video":
         navigate("videos", { video: r.payload.id });
+        return;
+      case "note":
+        navigate("notes", { note: r.payload.id });
         return;
       case "setting":
         navigate("settings", { section: r.payload.section });

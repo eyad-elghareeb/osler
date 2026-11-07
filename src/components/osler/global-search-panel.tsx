@@ -20,6 +20,7 @@ import {
   Layers,
   Activity,
   Video as VideoIcon,
+  NotebookPen,
   Settings as SettingsIcon,
   CornerDownLeft,
   ArrowRight,
@@ -67,6 +68,7 @@ const KIND_ICON: Record<SearchKind, LucideIcon> = {
   flashcard: Layers,
   osce: Activity,
   video: VideoIcon,
+  note: NotebookPen,
   setting: SettingsIcon,
   nav: ArrowRight,
 };

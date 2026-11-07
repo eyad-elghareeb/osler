@@ -3621,7 +3621,12 @@ html.osler-ar body,
   border-bottom: 1px solid var(--border) !important;
   padding: 0 8px !important;
   min-height: 40px !important;
-  border-radius: 0;
+  /* The bar paints its own full-width muted background — round its top to
+     match the editor wrapper's outer radius (rounded-xl = 0.75rem, inset
+     by the wrapper's 1px border). The wrapper is deliberately
+     overflow-visible so its popovers can escape, so the bar must carry
+     the radius itself or it paints square corners over the wrapper. */
+  border-radius: 0.6875rem 0.6875rem 0 0;
 }
 .osler-milkdown-editor .milkdown .milkdown-top-bar .top-bar-item {
   width: 28px;
@@ -3976,6 +3981,15 @@ html.osler-ar body,
    block-level title already starts a new line, so the break would add a
    blank first body line. */
 .osler-callout-title-break {
+  display: none;
+}
+/* The raw `[!type]` marker span (the first line's leading run). The editor
+   paints it WYSIWYG-invisible: the callout type is already carried by the
+   icon + title (and written/rewritten by the callout menu), while the
+   marker text itself survives in the markdown so round-tripping stays
+   lossless and search-index previews strip it separately. */
+.osler-milkdown-editor .milkdown .ProseMirror blockquote.osler-callout .osler-callout-marker,
+.osler-milkdown-article .milkdown .ProseMirror blockquote.osler-callout .osler-callout-marker {
   display: none;
 }
 .osler-callout .osler-callout-title::before,

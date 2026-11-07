@@ -23,6 +23,7 @@ export const VIEW_ORDER: OslerView[] = [
   "osce",
   "videos",
   "study-tracker",
+  "notes",
   "profile",
   "settings",
 ];
@@ -63,6 +64,8 @@ export function useCurrentView(): OslerView {
       return "videos";
     case "study-tracker":
       return "study-tracker";
+    case "notes":
+      return "notes";
     case "profile":
       return "profile";
     case "settings":
@@ -83,8 +86,10 @@ export function useCurrentView(): OslerView {
  */
 export interface OslerRouteParams {
   uid?: string;
-  /** QBank folder node uid — deep-links straight into a subfolder view. */
+  /** QBank folder node uid / Notes page folder id — deep-links into a subfolder view. */
   folder?: string;
+  /** Notes page deep-link: open this note in the editor. */
+  note?: string;
   /** QBank hub tab to land on ("content" | "create" | "tracker" | "exams"). */
   tab?: string;
   article?: string;
@@ -136,6 +141,12 @@ export function routeFor(
       return params?.video ? `/videos/?video=${encodeURIComponent(params.video)}` : "/videos/";
     case "study-tracker":
       return "/study-tracker/";
+    case "notes": {
+      const q = new URLSearchParams();
+      if (params?.note) q.set("note", params.note);
+      if (params?.folder) q.set("folder", params.folder);
+      return q.size > 0 ? `/notes/?${q.toString()}` : "/notes/";
+    }
     case "profile":
       return "/profile/";
     case "settings": {
