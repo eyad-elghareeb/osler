@@ -56,7 +56,7 @@ interface ColumnSpec {
 }
 
 export function TableView({ board, items, subjectById, onOpenItem }: TableViewProps) {
-  const { t } = useI18n();
+  const { t, rtl } = useI18n();
   const widths: ColWidths = { ...COL_DEFAULTS, ...board.prefs.colWidths };
   const columns: ColumnSpec[] = [
     { key: "task", label: t("studyTracker.table.task"), width: widths.task, resizable: true },
@@ -75,11 +75,15 @@ export function TableView({ board, items, subjectById, onOpenItem }: TableViewPr
     e.stopPropagation();
     haptic("light");
     const startX = e.clientX;
+    // The grip sits on the column's inline-end border: right edge in LTR,
+    // left edge in RTL — mirror the physical dx so it always tracks the
+    // hand dragging the same edge away from the column body.
+    const sign = rtl ? -1 : 1;
     const grip = e.currentTarget as HTMLElement;
     grip.setPointerCapture(e.pointerId);
-    const move = (ev: PointerEvent) => setResizing({ key, delta: Math.max(COL_MIN - base, ev.clientX - startX) });
+    const move = (ev: PointerEvent) => setResizing({ key, delta: Math.max(COL_MIN - base, sign * (ev.clientX - startX)) });
     const up = (ev: PointerEvent) => {
-      const final = Math.max(COL_MIN, base + (ev.clientX - startX));
+      const final = Math.max(COL_MIN, base + sign * (ev.clientX - startX));
       if (final !== base) void updateBoard(board.id, { prefs: { ...board.prefs, colWidths: { ...widths, [key]: final } } });
       setResizing(null);
       grip.removeEventListener("pointermove", move);

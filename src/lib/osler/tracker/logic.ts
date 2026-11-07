@@ -19,6 +19,34 @@ import { TRACKER_STATUSES } from "./defaults";
 
 /* ── Dates (local) ──────────────────────────────────────────────────── */
 
+/** The BCP-47 tag of the *UI* language, read synchronously from the same
+ *  localStorage key the i18n provider persists. `undefined` (browser
+ *  default) renders English "Nov 6" next to an Arabic interface — display
+ *  dates must follow html lang, not the machine locale. SSR-safe. */
+export function uiLocale(): string | undefined {
+  if (typeof window === "undefined") return undefined;
+  try {
+    const lang = window.localStorage.getItem("osler-ui-lang");
+    return lang ? LANG_BCP47[lang as keyof typeof LANG_BCP47] : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+const LANG_BCP47 = { ar: "ar-EG", en: "en-GB" } satisfies Record<string, string>;
+
+/** Numeric display date, day before month. Compacts where space is tight:
+ *  "14/11" when the due date falls in the current year, "14/11/26" otherwise.
+ *  Language-neutral digits — immune to a native mm/dd/yyyy browser locale. */
+export function dateNum(iso: string, today = todayLocal()): string {
+  const d = parseDueDate(iso);
+  const t = parseDueDate(today);
+  const dd = String(d.getDate());
+  const mm = String(d.getMonth() + 1);
+  if (d.getFullYear() === t.getFullYear()) return `${dd}/${mm}`;
+  return `${dd}/${mm}/${String(d.getFullYear()).slice(2)}`;
+}
+
 /** Local "YYYY-MM-DD". Never `toISOString()` — it would shift the day across
  *  timezones and mislabel every due date east of UTC. */
 export function formatDate(d: Date): string {

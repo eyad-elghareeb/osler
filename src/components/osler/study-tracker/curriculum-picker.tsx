@@ -32,6 +32,7 @@ import {
   importedLectureIds,
   lectureKey,
   parseDueDate,
+  uiLocale,
   useTracker,
 } from "@/lib/osler/tracker";
 import {
@@ -280,7 +281,7 @@ function LectureRow(props: { node: Extract<CurriculumNode, { type: "lecture" }>;
                 <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
                   <CalendarDays className="size-3" aria-hidden />
                   <span className="tabular-nums">
-                    {parseDueDate(props.node.date).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+                    {parseDueDate(props.node.date).toLocaleDateString(uiLocale(), { month: "short", day: "numeric" })}
                   </span>
                 </span>
               )}

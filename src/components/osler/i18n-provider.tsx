@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import { DirectionProvider } from "@radix-ui/react-direction";
 import {
   type UiLang,
   type ContentLangFilter,
@@ -162,7 +163,15 @@ export function OslerI18nProvider({ children }: { children: React.ReactNode }) {
     [lang, contentFilter, t, tList, setLang, setContentFilter],
   );
 
-  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
+  return (
+    <I18nContext.Provider value={value}>
+      {/* Radix primitives (Select, DropdownMenu, ContextMenu, Popover…) read
+          their direction from a Radix DirectionProvider, not <html dir> —
+          without it every popover aligns as LTR even in Arabic. Lives inside
+          the language provider so everything mirrors when language flips. */}
+      <DirectionProvider dir={dirFor(lang)}>{children}</DirectionProvider>
+    </I18nContext.Provider>
+  );
 }
 
 export function useI18n(): I18nContextValue {

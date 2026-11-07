@@ -16,6 +16,7 @@ import {
   type TrackerItem,
   type TrackerLink,
   type TrackerSelectOption,
+  dateNum,
   parseDueDate,
   todoBlocks,
   todoProgress,
@@ -190,7 +191,7 @@ export function KanbanCard({ item, subjectById, ghosted, dragging, onOpen, onPoi
 function DueChip({ due }: { due: string }) {
   const { t } = useI18n();
   const today = todayLocal();
-  const date = parseDueDate(due).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const date = dateNum(due, today);
   if (due < today) {
     return (
       <span className="tabular-nums font-medium text-destructive">

@@ -23,6 +23,7 @@ import {
   monthGrid,
   parseDueDate,
   todayLocal,
+  uiLocale,
 } from "@/lib/osler/tracker";
 import { colorSoft, colorVar } from "./color-token";
 
@@ -83,7 +84,7 @@ export function CalendarView({ board, items, subjectById, onOpenItem, onSchedule
   const itemsRef = React.useRef(items);
   itemsRef.current = items;
 
-  const monthLabel = new Date(month.y, month.m, 1).toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  const monthLabel = new Date(month.y, month.m, 1).toLocaleDateString(uiLocale(), { month: "long", year: "numeric" });
 
   const shiftMonth = (delta: number) => {
     haptic("selection");
@@ -149,7 +150,7 @@ export function CalendarView({ board, items, subjectById, onOpenItem, onSchedule
   }, [drag, onSchedule]);
 
   const dowLabels = Array.from({ length: 7 }, (_, i) =>
-    new Date(2024, 0, 7 + weekStart + i).toLocaleDateString(undefined, { weekday: "narrow" }),
+    new Date(2024, 0, 7 + weekStart + i).toLocaleDateString(uiLocale(), { weekday: "narrow" }),
   );
 
   const openDayItems = openDay ? (byDate.get(openDay) ?? []) : [];
@@ -269,7 +270,7 @@ export function CalendarView({ board, items, subjectById, onOpenItem, onSchedule
             <div className="w-full max-w-sm rounded-xl border border-border bg-card p-3 shadow-e4" onClick={(e) => e.stopPropagation()}>
               <div className="mb-2 flex items-center justify-between">
                 <h4 className="text-sm font-semibold tabular-nums">
-                  {parseDueDate(openDay).toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "long" })}
+                  {parseDueDate(openDay).toLocaleDateString(uiLocale(), { weekday: "long", day: "numeric", month: "long" })}
                 </h4>
                 <Button variant="ghost" size="iconSm" aria-label={t("common.close")} onClick={() => setOpenDay(null)}>
                   <X className="size-4" />

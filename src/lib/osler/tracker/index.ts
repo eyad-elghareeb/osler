@@ -30,6 +30,7 @@ export {
 export {
   addDays,
   applyStatusDrop,
+  dateNum,
   dueBucket,
   DUE_BUCKET_ORDER,
   formatDate,
@@ -44,6 +45,7 @@ export {
   sortLaneItems,
   todayLocal,
   todoBlocks,
+  uiLocale,
   todoProgress,
   validColor,
   validLink,
