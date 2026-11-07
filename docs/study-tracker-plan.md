@@ -132,4 +132,32 @@ Kanban cards animate add/remove/lane-move with framer-motion `layout` +
 `AnimatePresence` (springs ≤0.3s, `prefers-reduced-motion` honored via
 `useReducedMotion`). No new dependencies anywhere.
 
-*Last updated: 2026-11-06, V2 shipped.*
+## V3 — nested curriculum tree, board/table/calendar upgrades, tiles strip (2026-11-07)
+
+### Shipped after the plan above
+
+- **Nested curriculum folders** (`tree` in `config.ts` → recursive admin tree
+  editor with folder create/rename/delete/move; students browse root folders →
+  subtrees; derive-on-save keeps legacy `courses[]` dual-write).
+- **Inside-lane card ordering** via fractional `order` (survives sync), slot
+  insertion during drag, same-lane reorder, edge auto-scroll, touch-safe drag.
+- **Resizable table columns** (persisted `colWidths`, `tableLayout: fixed`,
+  auto last column; floating dropdown menus for status/subject/field cells).
+- **Scroll shell**: page rides `.osler-page`; calendar rows auto-size
+  (`minmax(88px,1fr)`); table rows gain touch height.
+- **Today strip** rebuilt as QBank-style StatTiles + a daily-goal ring card
+  (`ActivityRings`: tasks / to-dos / due-today catch-up).
+- **Curriculum cloud overlay** awaited before `loadConfig` resolves (route
+  buttons race fixed); admin Curriculum console at `/admin/curriculum`
+  (worker `/v1/admin/config` + public `/v1/config` serving).
+- **Osler picker**: "Browse" mode with per-type folder stacks.
+
+### Final polish status
+
+- Board lanes centered on wide screens (`justify-content: safe center` w/
+  inline fallback after two Tailwind v4 utility dropouts — see
+  ARCHITECTURE memory on the extractor).
+- Editor field rhythm, picker visual pass, curriculum button hardening done.
+- Everything behind tsc + eslint + i18n parity + build.
+
+*Last updated: 2026-11-07, V3 shipped — pre-review for PR. Branch: `study-tracker`, 17 commits ahead of `main`.*
