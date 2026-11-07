@@ -98,7 +98,7 @@ export function CardEditor({ item, boards, boardId, open, onOpenChange }: CardEd
           <DialogDescription className="sr-only">{t("studyTracker.editor.desc")}</DialogDescription>
         </DialogHeader>
 
-        <div className="flex flex-col gap-4">
+        <div className="flex flex-col gap-3.5">
           {/* Title + provenance badge: one identity block */}
           <div className="flex flex-col gap-1.5">
             <Input
@@ -117,8 +117,8 @@ export function CardEditor({ item, boards, boardId, open, onOpenChange }: CardEd
           </div>
 
           {/* Properties block: status / subject / date, quick presets attached */}
-          <div className="flex flex-col gap-2">
-            <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-col gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
               <SegmentedControl
                 label={t("studyTracker.editor.status")}
                 className="h-8"
@@ -170,7 +170,7 @@ export function CardEditor({ item, boards, boardId, open, onOpenChange }: CardEd
                     haptic("light");
                     patch({ dueDate: e.target.value || null });
                   }}
-                  className="w-28 bg-transparent text-xs tabular-nums outline-none"
+                  className="w-32 bg-transparent text-xs tabular-nums outline-none"
                   aria-label={t("studyTracker.editor.dueDate")}
                 />
               </label>
@@ -186,7 +186,7 @@ export function CardEditor({ item, boards, boardId, open, onOpenChange }: CardEd
                 haptic("light");
                 patch({ dueDate: q.get(todayLocal()) });
               }}
-              className="rounded-full border border-border px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground"
+              className="rounded-full border border-border px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:bg-accent hover:text-foreground"
             >
               {t(`studyTracker.editor.quick.${q.key}`)}
             </button>
@@ -195,7 +195,7 @@ export function CardEditor({ item, boards, boardId, open, onOpenChange }: CardEd
             <button
               type="button"
               onClick={() => patch({ dueDate: null })}
-              className="rounded-full border border-border px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-destructive/40 hover:text-destructive"
+              className="rounded-full border border-border px-2.5 py-1 text-xs text-muted-foreground transition-colors hover:border-destructive/40 hover:bg-destructive-soft hover:text-destructive"
             >
               {t("studyTracker.editor.clearDate")}
             </button>
