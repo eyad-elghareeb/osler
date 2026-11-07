@@ -73,7 +73,12 @@ export function monthGrid(year: number, month: number, weekStart = localeWeekSta
   const start = new Date(first);
   // Shift back to the week's first day: (dow - weekStart + 7) % 7 days.
   start.setDate(first.getDate() - ((first.getDay() - weekStart + 7) % 7));
-  return Array.from({ length: 42 }, (_, i) => {
+  // Exactly the weeks the month needs — a month that starts cleanly gets
+  // 5 rows, never a wasted all-next-month closing week.
+  const last = new Date(year, month + 1, 0);
+  const offset = (first.getDay() - weekStart + 7) % 7;
+  const rows = Math.ceil((offset + last.getDate()) / 7);
+  return Array.from({ length: rows * 7 }, (_, i) => {
     const d = new Date(start);
     d.setDate(start.getDate() + i);
     return formatDate(d);

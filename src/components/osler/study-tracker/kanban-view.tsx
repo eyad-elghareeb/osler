@@ -50,6 +50,12 @@ interface PointerDragState {
   /** Grab offset so the ghost appears exactly where the card was. */
   grabX: number;
   grabY: number;
+  /** Source card width — the ghost keeps it instead of stretching. */
+  grabW: number;
+  /** Activation-point coordinates: the ghost's render-time anchor; every
+   *  later move drives it imperatively through ghostRef (no re-render). */
+  x: number;
+  y: number;
 }
 
 /** Armed on pointerdown; a real drag activates only after the finger moves
@@ -64,7 +70,21 @@ interface PointerPressState {
   pointerType: React.PointerEvent["pointerType"];
 }
 
+/** Armed on pointerdown; a real drag activates only after the finger moves
+ *  DRAG_ARM_PX so plain taps never flash the ghost, and touch gestures that
+ *  the browser claims for scrolling pointercancel back to a no-op. */
+interface PointerPressState {
+  itemId: string;
+  startX: number;
+  startY: number;
+  grabX: number;
+  grabY: number;
+  grabW: number;
+  pointerType: React.PointerEvent["pointerType"];
+}
+
 const DRAG_ARM_PX = 6;
+
 /** Hover zone at the lanes-strip edges during a drag: auto-scroll reveals
  *  offscreen lanes without letting go of the card. */
 const EDGE_SCROLL_PX = 44;
@@ -92,10 +112,11 @@ export function KanbanView({ board, items, groupBy, subjectById, onOpenItem, onC
   const laneRefs = React.useRef<Map<string, HTMLElement>>(new Map());
   const [dragging, setDragging] = React.useState<PointerDragState | null>(null);
   const [press, setPress] = React.useState<PointerPressState | null>(null);
-  const [dragPos, setDragPos] = React.useState<{ x: number; y: number } | null>(null);
   const [overLane, setOverLane] = React.useState<string | null>(null);
   const [hoverCard, setHoverCard] = React.useState<string | null>(null);
   const stripRef = React.useRef<HTMLDivElement | null>(null);
+  const ghostRef = React.useRef<HTMLDivElement | null>(null);
+  const overLaneRef = React.useRef<string | null>(null);
   const dragItem = dragging ? items.find((i) => i.id === dragging.itemId) : null;
   /** Timestamp of the last drag end; a click that follows within 300ms is the
    *  browser's post-drag click on the source card, not an open. */
@@ -113,7 +134,7 @@ export function KanbanView({ board, items, groupBy, subjectById, onOpenItem, onC
   const beginDrag = (e: React.PointerEvent, item: TrackerItem) => {
     if (e.pointerType === "mouse" && e.button !== 0) return;
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    setPress({ itemId: item.id, startX: e.clientX, startY: e.clientY, grabX: rect.left - e.clientX, grabY: rect.top - e.clientY, pointerType: e.pointerType });
+    setPress({ itemId: item.id, startX: e.clientX, startY: e.clientY, grabX: rect.left - e.clientX, grabY: rect.top - e.clientY, grabW: rect.width, pointerType: e.pointerType });
   };
 
   /* Phase 1.5 — while pressed but not yet dragging, the first movement past
@@ -128,8 +149,7 @@ export function KanbanView({ board, items, groupBy, subjectById, onOpenItem, onC
       if (press.pointerType !== "mouse" && Math.abs(dy) > Math.abs(dx)) return;
       if (Math.hypot(dx, dy) < DRAG_ARM_PX) return;
       haptic("light");
-      setDragging({ itemId: press.itemId, grabX: press.grabX, grabY: press.grabY });
-      setDragPos({ x: e.clientX, y: e.clientY });
+      setDragging({ itemId: press.itemId, grabX: press.grabX, grabY: press.grabY, grabW: press.grabW, x: e.clientX, y: e.clientY });
       setPress(null);
     };
     const disarm = () => setPress(null);
@@ -145,11 +165,14 @@ export function KanbanView({ board, items, groupBy, subjectById, onOpenItem, onC
 
   /* Phase 2 — drag listeners live on the window while the ghost is active so
      it can leave the card's own lane; cleanup restores on pointercancel.
-     Moves also track the hovered card (slot preview) and auto-scroll the
-     lanes strip when the pointer parks near its edges. */
+     The ghost's position is driven imperatively through its ref (React
+     renders once per drag, not per pointer move) and lane/hover state only
+     ever flushes when the value actually changes — dragging stays fluid
+     even across a full board with layout animations in every lane. */
   React.useEffect(() => {
     if (!dragging) return;
     let edgeZone = 0;
+    let lastLane: string | null = overLaneRef.current;
     const edgeScroll = window.setInterval(() => {
       if (edgeZone && stripRef.current) stripRef.current.scrollLeft -= edgeZone * 10;
     }, 16);
@@ -161,12 +184,22 @@ export function KanbanView({ board, items, groupBy, subjectById, onOpenItem, onC
       return 0;
     };
     const move = (e: PointerEvent) => {
-      setDragPos({ x: e.clientX, y: e.clientY });
+      ghostRef.current?.style.setProperty(
+        "transform",
+        `translate3d(${e.clientX + dragging.grabX}px, ${e.clientY + dragging.grabY}px, 0)${reduce ? "" : " rotate(-1.5deg) scale(1.03)"}`,
+      );
       const lane = resolveLane(e.clientX, e.clientY);
-      setOverLane(lane);
+      if (lane !== lastLane) {
+        lastLane = lane;
+        overLaneRef.current = lane;
+        setOverLane(lane);
+      }
       const hit = document.elementFromPoint(e.clientX, e.clientY)?.closest("[data-item-id]") as HTMLElement | null;
-      const cardId = hit?.dataset.itemId ?? null;
-      setHoverCard(cardId === dragging.itemId ? null : cardId);
+      const cardId = hit?.dataset.itemId === dragging.itemId ? null : (hit?.dataset.itemId ?? null);
+      if (cardId !== hoverCardRef.current) {
+        hoverCardRef.current = cardId;
+        setHoverCard(cardId);
+      }
       edgeZone = zoneAt(e.clientX);
     };
     const end = (e: PointerEvent) => {
@@ -182,13 +215,15 @@ export function KanbanView({ board, items, groupBy, subjectById, onOpenItem, onC
         }
       }
       setDragging(null);
-      setDragPos(null);
+      overLaneRef.current = null;
+      hoverCardRef.current = null;
       setOverLane(null);
       setHoverCard(null);
     };
     const cancel = () => {
       setDragging(null);
-      setDragPos(null);
+      overLaneRef.current = null;
+      hoverCardRef.current = null;
       setOverLane(null);
       setHoverCard(null);
     };
@@ -203,12 +238,11 @@ export function KanbanView({ board, items, groupBy, subjectById, onOpenItem, onC
     };
     // resolveLane/dropIndex read only refs — hover/edge updates flow through
     // refs so the long-lived listeners don't resubscribe on every move.
-  }, [dragging, dragItem, groupBy, items, onDrop]);
+  }, [dragging, dragItem, groupBy, items, onDrop, reduce]);
 
   /** Latest hovered card id readable inside the long-lived drag effect
    *  without re-subscribing on every hover change. */
   const hoverCardRef = React.useRef<string | null>(null);
-  hoverCardRef.current = hoverCard;
 
   /** Insertion slot for the drop: before the hovered card, tail when none. */
   const dropIndex = (laneKey: string, hoverCardId: string | null): number | null => {
@@ -291,18 +325,30 @@ export function KanbanView({ board, items, groupBy, subjectById, onOpenItem, onC
         </div>
       </div>
 
-      <AnimatePresence>
-        {dragging && dragItem && dragPos && (
-          <DragGhost
+      {/* The drag ghost: rendered once per drag; every subsequent pointer
+          move drives its transform through ghostRef, so the card glues to
+          the cursor with zero React renders on the hot path. */}
+      {dragging && dragItem && (
+        <div
+          aria-hidden
+          ref={ghostRef}
+          className="pointer-events-none fixed inset-0 z-50 overflow-visible"
+          style={{
+            transform: `translate3d(${dragging.x + dragging.grabX}px, ${dragging.y + dragging.grabY}px, 0)${reduce ? "" : " rotate(-1.5deg) scale(1.03)"}`,
+            width: `${dragging.grabW}px`,
+            willChange: "transform",
+          }}
+        >
+          <KanbanCard
             item={dragItem}
             subjectById={subjectById}
-            x={dragPos.x}
-            y={dragPos.y}
-            grabX={dragging.grabX}
-            grabY={dragging.grabY}
+            ghosted={false}
+            dragging
+            onOpen={() => {}}
+            onPointerDown={() => {}}
           />
-        )}
-      </AnimatePresence>
+        </div>
+      )}
     </div>
   );
 }
@@ -337,42 +383,6 @@ function beamDueDate(bucket: string | undefined, today: string): string | null {
     default:
       return null;
   }
-}
-
-function DragGhost({
-  item,
-  subjectById,
-  x,
-  y,
-  grabX,
-  grabY,
-}: {
-  item: TrackerItem;
-  subjectById: Map<string, TrackerSelectOption>;
-  x: number;
-  y: number;
-  grabX: number;
-  grabY: number;
-}) {
-  const reduce = useReducedMotion();
-  return (
-    <div
-      aria-hidden
-      className="pointer-events-none fixed z-50"
-      style={reduce ? { left: x + grabX, top: y + grabY } : undefined}
-    >
-      <div style={reduce ? undefined : { transform: `translate3d(${x + grabX}px, ${y + grabY}px, 0) rotate(-1.5deg) scale(1.03)` }}>
-        <KanbanCard
-          item={item}
-          subjectById={subjectById}
-          ghosted={false}
-          dragging
-          onOpen={() => {}}
-          onPointerDown={() => {}}
-        />
-      </div>
-    </div>
-  );
 }
 
 function LaneHeader({

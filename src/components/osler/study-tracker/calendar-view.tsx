@@ -66,6 +66,9 @@ export function CalendarView({ board, items, subjectById, onOpenItem, onSchedule
      the source chip goes hollow and the drop happens where the pointer is. */
   const [drag, setDrag] = React.useState<string | null>(null);
   const [overDate, setOverDate] = React.useState<string | null>(null);
+  /** Mirror of overDate, readable by the long-lived drag listeners without
+   *  comparing against a state captured at effect setup. */
+  const overDateRef = React.useRef<string | null>(null);
   /** Timestamp of the last successful reschedule; a click that follows a
       drop within 300ms is the browser's post-drag click, not an open. */
   const lastDrop = React.useRef(0);
@@ -117,25 +120,32 @@ export function CalendarView({ board, items, subjectById, onOpenItem, onSchedule
         }
       }
       setDrag(null);
+      overDateRef.current = null;
       setOverDate(null);
     };
     const move = (e: PointerEvent) => {
       const el = (e.target as HTMLElement).closest?.("[data-date]");
-      setOverDate(((el as HTMLElement | null)?.dataset?.date) ?? null);
+      const date = ((el as HTMLElement | null)?.dataset?.date) ?? null;
+      // Flush state only when the highlighted day actually changes so a
+      // slow drag across the grid stays at 60fps even with many chips.
+      if (date !== overDateRef.current) {
+        overDateRef.current = date;
+        setOverDate(date);
+      }
     };
     const cancel = () => {
+      overDateRef.current = null;
       setDrag(null);
       setOverDate(null);
     };
-    window.addEventListener("pointerup", end);
-    window.addEventListener("pointermove", move, { passive: true });
+    window.addEventListener("pointerup", end);    window.addEventListener("pointermove", move, { passive: true });
     window.addEventListener("pointercancel", cancel);
     return () => {
       window.removeEventListener("pointerup", end);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointercancel", cancel);
     };
-     
+ 
   }, [drag, onSchedule]);
 
   const dowLabels = Array.from({ length: 7 }, (_, i) =>
@@ -166,7 +176,7 @@ export function CalendarView({ board, items, subjectById, onOpenItem, onSchedule
         <div className="grid grid-cols-7 gap-px pb-1 text-center text-[11px] font-medium uppercase text-muted-foreground">
           {dowLabels.map((d, i) => <span key={i}>{d}</span>)}
         </div>
-        <div className="grid auto-rows-[minmax(88px,1fr)] grid-cols-7 gap-1 rounded-lg">
+        <div className="grid auto-rows-[minmax(72px,1fr)] grid-cols-7 gap-1 rounded-lg sm:auto-rows-[minmax(84px,1fr)] lg:auto-rows-[minmax(7rem,1fr)]">
           {weeks.map((iso, idx) => {
             const other = new Date(`${iso}T00:00`).getMonth() !== month.m;
             const dayItems = byDate.get(iso) ?? [];
@@ -313,19 +323,21 @@ function CalendarChip({
         if (!dragged) onOpen();
       }}
       className={cn(
-        "truncate rounded px-1 py-0.5 text-start text-[11px] font-medium text-foreground transition-opacity hover:opacity-80",
+        "flex items-center gap-1 truncate rounded px-1 py-0.5 text-start text-[11px] font-medium text-foreground transition-opacity hover:opacity-80",
         dragged && "opacity-40",
         done && "line-through opacity-60",
       )}
       style={{ backgroundColor: colorSoft(accent) }}
       title={item.title}
     >
+      {/* On phones the day cell is ~45px wide: the chip collapses to its
+          accent color alone and the full label waits in the "+N" sheet. */}
       <span
-        className="me-1 inline-block size-1.5 rounded-full align-middle"
+        className="size-1.5 rounded-full sm:hidden"
         style={{ backgroundColor: colorVar(accent) }}
         aria-hidden
       />
-      {item.title}
+      <span className="hidden truncate sm:inline">{item.title}</span>
     </button>
   );
 }
