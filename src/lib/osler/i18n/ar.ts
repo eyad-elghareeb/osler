@@ -234,7 +234,7 @@ export const ar = {
     "studyTracker.picker.externalPlaceholder": "أو الصق أي رابط ويب…",
     "studyTracker.picker.attach": "إرفاق",
     "studyTracker.picker.mode": "اختيار المحتوى بـ",
-    "studyTracker.picker.modeBrowse": "تصفّح المجلدات",
+    "studyTracker.picker.modeBrowse": "استعراض",
     "studyTracker.picker.modeSearch": "بحث",
     "studyTracker.picker.categories": "فئات المحتوى",
     "studyTracker.picker.cat.all": "الكل",

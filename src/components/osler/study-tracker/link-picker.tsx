@@ -162,11 +162,17 @@ export function LinkPicker({ open, onOpenChange, onAttach, onAttachMany }: LinkP
 
   const grouped = React.useMemo(() => (results ? groupResults(results).filter((g) => PICKABLE.includes(g.kind)) : []), [results]);
 
-  /** Roots whose subtree holds at least one leaf of the selected category. */
-  const browseRoots = React.useMemo(() => {
-    if (!tree || category === "all") return tree;
-    return tree.filter((root) => subtreeCategory(root, category));
-  }, [tree, category]);
+  /** One group per attachable category; "all" mode stacks them as folders. */
+  const browseGroups = React.useMemo(() => {
+    const base: Array<{ key: BrowseCategory; roots: ContentTreeNode[]; count: number }> = CATEGORIES.map((c) => ({ key: c, roots: [], count: 0 }));
+    if (!tree) return base;
+    for (const root of tree) {
+      const target = base.find((g) => subtreeCategory(root, g.key)) ?? base.find((g) => leafLinkType(root.type) === g.key);
+      if (target) target.roots.push(root);
+    }
+    for (const g of base) g.count = g.roots.reduce((sum, r) => sum + countLeaves(r), 0);
+    return base;
+  }, [tree]);
 
   const toggleFolder = (uid: string) => {
     haptic("selection");
@@ -257,7 +263,7 @@ export function LinkPicker({ open, onOpenChange, onAttach, onAttachMany }: LinkP
               ) : (
                 <BrowseSection
                   ready={!!tree}
-                  roots={browseRoots}
+                  groups={browseGroups}
                   category={category}
                   onCategory={setCategory}
                   openFolders={openFolders}
@@ -341,10 +347,11 @@ function SearchSection({
   );
 }
 
-/** Browse mode: category chips over the real content-manifest folder tree. */
+/** Browse mode: each content type is its own folder level; chips jump straight
+ *  into a single type's tree. */
 function BrowseSection({
   ready,
-  roots,
+  groups,
   category,
   onCategory,
   openFolders,
@@ -353,7 +360,7 @@ function BrowseSection({
   rtl,
 }: {
   ready: boolean;
-  roots: ContentTreeNode[] | null;
+  groups: Array<{ key: BrowseCategory; roots: ContentTreeNode[]; count: number }>;
   category: BrowseCategory | "all";
   onCategory: (c: BrowseCategory | "all") => void;
   openFolders: Set<string>;
@@ -362,6 +369,9 @@ function BrowseSection({
   rtl: boolean;
 }) {
   const { t } = useI18n();
+  const shown = category === "all" ? groups.filter((g) => g.count > 0) : groups.filter((g) => g.key === category);
+  const single = category === "all" ? null : shown[0];
+  const nodeProps = { openFolders, onToggle, onLeaf, rtl } as const;
   return (
     <div className="flex min-h-0 flex-col gap-2">
       {!ready && <LoadingState size="sm" label={t("studyTracker.picker.loading")} />}
@@ -374,13 +384,19 @@ function BrowseSection({
             ))}
           </div>
           <div className="max-h-[46dvh] overflow-y-auto overscroll-contain">
-            {roots!.length === 0 && (
+            {shown.every((g) => g.count === 0) && (
               <p className="py-8 text-center text-sm text-muted-foreground">{t("studyTracker.picker.noResults")}</p>
             )}
             <ul>
-              {roots!.map((node) => (
-                <BrowseNode key={node.uid} node={node} depth={0} openFolders={openFolders} onToggle={onToggle} onLeaf={onLeaf} rtl={rtl} />
-              ))}
+              {shown.map((g) =>
+                single ? (
+                  g.roots.map((node) => (
+                    <BrowseNode key={node.uid} node={node} depth={0} {...nodeProps} />
+                  ))
+                ) : (
+                  <CategoryRootNode key={g.key} g={g} label={t(`engine.${g.key === "qbank" ? "quiz" : g.key}` as const)} {...nodeProps} />
+                ),
+              )}
             </ul>
           </div>
         </>
@@ -388,6 +404,58 @@ function BrowseSection({
     </div>
   );
 }
+
+/** The synthetic per-type folder that cleans up Browse's first level. */
+function CategoryRootNode({
+  g,
+  label,
+  openFolders,
+  onToggle,
+  onLeaf,
+  rtl,
+}: {
+  g: { key: BrowseCategory; roots: ContentTreeNode[]; count: number };
+  label: string;
+  openFolders: Set<string>;
+  onToggle: (uid: string) => void;
+  onLeaf: (link: TrackerLink) => void;
+  rtl: boolean;
+}) {
+  const ownerId = `cat:${g.key}`;
+  const open = openFolders.has(ownerId);
+  const Chevron = open ? ChevronDown : rtl ? ChevronLeft : ChevronRight;
+  const Icon = CATEGORY_ICON[g.key];
+  return (
+    <li>
+      <button
+        type="button"
+        onClick={() => onToggle(ownerId)}
+        aria-expanded={open}
+        className="flex w-full items-center gap-2.5 rounded-lg py-2 ps-2 text-start transition-colors hover:bg-accent focus-visible:bg-accent"
+      >
+        <Chevron className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
+        <Icon className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+        <span className="min-w-0 flex-1 truncate text-sm font-medium">{label}</span>
+        <span className="shrink-0 rounded-full bg-muted px-1.5 py-px text-[11px] tabular-nums text-muted-foreground">{g.count}</span>
+      </button>
+      {open && (
+        <ul>
+          {g.roots.map((node) => (
+            <BrowseNode key={node.uid} node={node} depth={0} openFolders={openFolders} onToggle={onToggle} onLeaf={onLeaf} rtl={rtl} />
+          ))}
+        </ul>
+      )}
+    </li>
+  );
+}
+
+const CATEGORY_ICON: Record<BrowseCategory, React.ComponentType<{ className?: string }>> = {
+  qbank: Stethoscope,
+  flashcard: Layers,
+  osce: Stethoscope,
+  video: PlayCircle,
+  library: BookOpen,
+};
 
 function CategoryChip({ active, onClick, label }: { active: boolean; onClick: () => void; label: string }) {
   return (

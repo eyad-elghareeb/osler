@@ -224,7 +224,11 @@ export function KanbanView({ board, items, groupBy, subjectById, onOpenItem, onC
 
   return (
     <div className="relative min-h-0 flex-1">
-      <div ref={stripRef} data-lanes-strip className="flex min-h-full gap-3 overflow-x-auto pb-4">
+      {/* Lane sizing lives on the grid, not the lanes: 80vw phones, then
+          auto-fit columns that grow with the viewport (centered via
+          `safe center`, which falls back to start-edge when overflowing). */}
+      <div ref={stripRef} data-lanes-strip className="min-h-full overflow-x-auto pb-4">
+        <div className="grid grid-flow-col gap-3 [auto-cols:80vw] sm:[auto-cols:minmax(16rem,24rem)] lg:[auto-cols:minmax(18rem,26rem)] [justify-content:safe_center]">
         {lanes.map((lane) => {
           const laneItems = sortLaneItems(byLane.get(lane.key) ?? []);
           const isOver = !!dragging && overLane === lane.key;
@@ -237,9 +241,7 @@ export function KanbanView({ board, items, groupBy, subjectById, onOpenItem, onC
                 else laneRefs.current.delete(lane.key);
               }}
               className={cn(
-                // phones: near-full lane with a next-lane peek; wider screens:
-                // lanes share the row freely instead of fixed-width gutters.
-                "w-[82vw] shrink-0 rounded-xl p-2.5 transition-colors duration-150 sm:w-auto sm:min-w-[15rem] sm:max-w-[22rem] sm:flex-1",
+                "min-w-0 rounded-xl p-2.5 transition-colors duration-150",
                 isOver ? "border-primary bg-primary/5 ring-1 ring-inset ring-primary/40" : "border-border bg-muted/30",
               )}
             >
@@ -283,6 +285,7 @@ export function KanbanView({ board, items, groupBy, subjectById, onOpenItem, onC
             </section>
           );
         })}
+        </div>
       </div>
 
       <AnimatePresence>

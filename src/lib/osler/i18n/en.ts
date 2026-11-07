@@ -234,7 +234,7 @@ export const en = {
     "studyTracker.picker.externalPlaceholder": "Or paste any web link…",
     "studyTracker.picker.attach": "Attach",
     "studyTracker.picker.mode": "Pick content by",
-    "studyTracker.picker.modeBrowse": "Browse folders",
+    "studyTracker.picker.modeBrowse": "Browse",
     "studyTracker.picker.modeSearch": "Search",
     "studyTracker.picker.categories": "Content categories",
     "studyTracker.picker.cat.all": "All",
