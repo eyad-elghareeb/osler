@@ -204,7 +204,7 @@ export function StudyTrackerPage() {
 
   return (
     <div className="osler-page">
-      <div className="osler-page__inner--wide">
+      <div className="osler-page__inner--fluid">
         <PageHeader
           inline
           inlineIcon={SquareKanban}

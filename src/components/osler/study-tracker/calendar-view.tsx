@@ -156,7 +156,7 @@ export function CalendarView({ board, items, subjectById, onOpenItem, onSchedule
 
   return (
     <div className="relative flex flex-col gap-3 lg:flex-row">
-      <div className="flex flex-col rounded-xl border border-border bg-card p-3">
+      <div className="flex flex-col rounded-xl border border-border bg-card p-3 lg:min-w-0 lg:flex-1">
         <div className="mb-2 flex items-center justify-between gap-1">
           <button type="button" onClick={() => shiftMonth(-1)} className="size-8 rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" aria-label={t("studyTracker.calendar.prev")}><ChevronLeft className="size-4 rtl-flip-x" /></button>
           <div className="flex items-center gap-2">

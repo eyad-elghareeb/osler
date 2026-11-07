@@ -263,7 +263,7 @@ export function KanbanView({ board, items, groupBy, subjectById, onOpenItem, onC
           `safe center`, which falls back to start-edge when overflowing). */}
       <div ref={stripRef} data-lanes-strip className="overflow-x-auto pb-4">
         <div
-          className="grid auto-cols-[80vw] grid-flow-col justify-center gap-3 sm:auto-cols-[minmax(16rem,24rem)] lg:auto-cols-[minmax(18rem,26rem)]"
+          className="grid auto-cols-[80vw] grid-flow-col justify-center gap-3 sm:auto-cols-[minmax(18rem,1fr)] lg:auto-cols-[minmax(20rem,1fr)] 2xl:auto-cols-[minmax(20rem,28rem)]"
           style={{ justifyContent: "safe center" }}
         >
         {lanes.map((lane) => {
