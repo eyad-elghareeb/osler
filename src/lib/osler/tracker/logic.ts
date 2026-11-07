@@ -300,6 +300,7 @@ export function normalizeRecord(input: unknown): TrackerRecord | null {
       prefs: {
         groupBy: validGroupBy(b.prefs?.groupBy) ? b.prefs.groupBy : "status",
         view: b.prefs?.view === "calendar" || b.prefs?.view === "table" ? b.prefs.view : "kanban",
+        ...(colWidthsOf(b.prefs?.colWidths) ?? {}),
       },
       createdAt: typeof b.createdAt === "number" && Number.isFinite(b.createdAt) ? b.createdAt : updatedAt,
       updatedAt,
@@ -385,9 +386,31 @@ function validGroupBy(v: unknown): v is TrackerGroupBy {
   return v === "status" || v === "subject" || v === "due" || (typeof v === "string" && /^field:[A-Za-z0-9-]+$/.test(v));
 }
 
+/** Bounded carried-through share of per-column widths for the table view —
+ *  sizes are the user's own UI choice, not content, so the normalizer must
+ *  not strip them (stripping wiped column widths on every sync). */
+export function colWidthsOf(v: unknown): Record<string, number> | null {
+  if (!v || typeof v !== "object") return null;
+  const src = v as Record<string, unknown>;
+  const out: Record<string, number> = {};
+  let n = 0;
+  for (const [key, value] of Object.entries(src)) {
+    if (n >= 30) break;
+    if (!/^[A-Za-z0-9-]{1,40}$/.test(key) || typeof value !== "number" || !Number.isFinite(value) || value < 40 || value > 600) continue;
+    out[key] = Math.round(value);
+    n++;
+  }
+  return n > 0 ? out : null;
+}
+
 export function validLink(l: unknown): boolean {
   if (!l || typeof l !== "object") return false;
   const link = l as Record<string, unknown>;
   if (typeof link.title !== "string") return false;
-  return link.kind === "external" ? typeof link.url === "string" : typeof link.kind === "string" && typeof link.uid === "string";
+  if (link.kind === "external") {
+    // External URLs must be a bounded absolute http(s) link — never a scheme
+    // passthrough (javascript:/data: hrefs execute on click).
+    return typeof link.url === "string" && link.url.length <= 2048 && /^https?:\/\/\S+$/.test(link.url);
+  }
+  return typeof link.kind === "string" && typeof link.uid === "string";
 }

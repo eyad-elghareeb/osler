@@ -166,6 +166,7 @@ export const ar = {
     "studyTracker.strip.unscheduled": "بدون موعد",
     "studyTracker.strip.next": "التالي:",
     "studyTracker.strip.catchUp": "مستحق اليوم",
+    "studyTracker.create.failed": "تعذّر إنشاء المهمة — حاول مرة أخرى.",
 
     "studyTracker.view.label": "العرض",
     "studyTracker.view.kanban": "لوحة",

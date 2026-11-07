@@ -166,6 +166,7 @@ export const en = {
     "studyTracker.strip.unscheduled": "Unscheduled",
     "studyTracker.strip.next": "Next:",
     "studyTracker.strip.catchUp": "Due today",
+    "studyTracker.create.failed": "Couldn't create the task — please try again.",
 
     "studyTracker.view.label": "View",
     "studyTracker.view.kanban": "Board",

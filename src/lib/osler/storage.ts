@@ -576,7 +576,9 @@ export const tracker = {
     for (const [id, inc] of Object.entries(state)) {
       if (typeof id !== "string" || !isSafeImportKey(id) || !inc || typeof inc !== "object") continue;
       const incoming = normalizeRecord(inc);
-      if (!incoming) continue;
+      // The outer key is addressed by the record's own id — a payload that
+      // ships one under a different key cannot silently address another row.
+      if (!incoming || incoming.id !== id) continue;
       const cur = this.record(incoming.id);
       if (!cur || (incoming.updatedAt ?? 0) >= (cur.updatedAt ?? 0)) {
         if (JSON.stringify(cur) !== JSON.stringify(incoming)) changed.push({ key: incoming.id, value: incoming });

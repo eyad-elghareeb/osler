@@ -11,6 +11,7 @@ import * as React from "react";
 import { motion } from "framer-motion";
 import { GraduationCap, ListPlus, MoreHorizontal, Pencil, Plus, SquareKanban, Trash2 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { toast } from "@/hooks/use-toast";
 import { haptic, withViewTransition } from "@/lib/osler/native";
 import { loadConfig } from "@/lib/osler/config";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
@@ -416,19 +417,6 @@ export function StudyTrackerPage() {
   );
 }
 
-/* overdue/today lanes schedule today; week lane +7; later clears */
-function dropDueDate(bucket: string | undefined, today: string): string | null {
-  if (bucket === "overdue" || bucket === "today") return today;
-  if (bucket === "week") return addDaysQuiet(today, 7);
-  return null;
-}
-
-function addDaysQuiet(iso: string, days: number): string {
-  const d = new Date(`${iso}T00:00:00`);
-  d.setDate(d.getDate() + days);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-
 /** Lane prefill + title + date → a patch without undefined-valued keys
  *  (a spread with `undefined` would clobber store defaults). */
 function buildInit(drop: LaneDrop, title: string, dueDate: string | null): Partial<Omit<TrackerItem, "id" | "type" | "boardId">> {
@@ -472,8 +460,9 @@ function BoardMenu({
   const { t } = useI18n();
   const [renaming, setRenaming] = React.useState(false);
   const [name, setName] = React.useState(board.title);
-  // Switching boards must re-seed the field — state keyed off board identity.
-  React.useEffect(() => setName(board.title), [board.id, board.title]);
+  // Re-seed the draft on board switch and when renaming opens — NOT on every
+  // remote title churn, which would clobber what the user is typing.
+  React.useEffect(() => { setName(board.title); }, [board.id, renaming]);
 
   return (
     <>
@@ -568,7 +557,9 @@ function CreateDialog({
             e.preventDefault();
             if (!board || !title.trim()) return;
             haptic("success");
-            void createItem(board.id, buildInit(init ?? {}, title.trim(), dueDate || null)).then(onCreated).then(onClose).catch(() => {});
+            void createItem(board.id, buildInit(init ?? {}, title.trim(), dueDate || null)).then(onCreated).then(onClose).catch(() => {
+              toast({ description: t("studyTracker.create.failed"), variant: "destructive" });
+            });
           }}
           className="grid gap-3"
         >
