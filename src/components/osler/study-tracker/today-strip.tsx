@@ -43,14 +43,12 @@ function StatCell({
   className?: string;
 }) {
   return (
-    <div className={className}>
-      <div className="flex items-center gap-1.5">
-        <Icon className={cn("size-3.5", STAT_ICON_COLOR[color])} aria-hidden />
-        <span className="text-[11px] font-medium uppercase leading-tight tracking-wider text-muted-foreground">
-          {label}
-        </span>
+    <div className={cn("flex items-center gap-2", className)}>
+      <Icon className={cn("size-4 shrink-0", STAT_ICON_COLOR[color])} aria-hidden />
+      <div className="leading-none">
+        <div className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">{label}</div>
+        <div className="mt-1 text-lg font-bold tabular-nums text-foreground">{value}</div>
       </div>
-      <div className="mt-1.5 text-xl font-bold tabular-nums text-foreground">{value}</div>
     </div>
   );
 }
@@ -76,48 +74,56 @@ export function TodayStrip({
   return (
     <section
       aria-label={t("studyTracker.stats.progress")}
-      className="rounded-xl border border-border bg-card p-4"
+      className="rounded-xl border border-border bg-card p-3"
     >
-      <div className="grid grid-cols-3 gap-x-4 gap-y-4 lg:flex lg:items-center lg:gap-6">
+      {/* Compact daily-goal band: every figure on one line when it fits,
+          facts and progress folding under on a phone. */}
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2.5">
         <StatCell
           icon={TrendingUp}
           label={t("studyTracker.stats.tasksDone")}
           value={`${doneItems}/${items.length}`}
           color={items.length > 0 && doneItems === items.length ? "success" : "primary"}
-          className="lg:flex-1 lg:basis-0"
         />
         <StatCell
           icon={CalendarClock}
           label={t("studyTracker.stats.dueToday")}
           value={String(dueToday)}
           color={dueToday > 0 ? "warning" : "info"}
-          className="lg:flex-1 lg:basis-0"
         />
         <StatCell
           icon={AlertTriangle}
           label={t("studyTracker.stats.overdue")}
           value={String(overdue)}
           color={overdue > 0 ? "destructive" : "info"}
-          className="lg:flex-1 lg:basis-0"
         />
 
-        {/* Bar and counter sit together in a fixed segment so the number
-            always reads next to the fill it describes; beneath them the
-            planning facts the schedule itself implies. */}
-        <div className="col-span-3 border-t border-border pt-3 lg:w-80 lg:shrink-0 lg:border-0 lg:pt-0">
+        {/* Bar and counter sit together so the number always reads next to
+            the fill it describes; planning facts ride the same line from lg. */}
+        <div className="order-last w-full border-t border-border pt-2.5 sm:order-none sm:ms-auto sm:w-auto sm:border-0 sm:pt-0">
           <div className="flex items-center gap-3">
             <MetricBar
               value={pct}
               label={t("studyTracker.stats.progress")}
               color={pct >= 100 && items.length > 0 ? "success" : "primary"}
-              className="flex-1"
+              className="w-28 sm:w-36"
             />
             <span className="shrink-0 text-xs font-semibold tabular-nums text-muted-foreground">
               {doneTodos}/{todos} {t("studyTracker.stats.todos")}
             </span>
+            {(unscheduled > 0 || nextDue) && (
+              <span className="hidden items-center gap-x-4 lg:flex">
+                {unscheduled > 0 && (
+                  <Fact icon={ListTodo} label={t("studyTracker.strip.unscheduled")} value={String(unscheduled)} />
+                )}
+                {nextDue && (
+                  <Fact icon={CalendarArrowUp} label={t("studyTracker.strip.next")} value={formatDate(parseDueDate(nextDue))} />
+                )}
+              </span>
+            )}
           </div>
           {(unscheduled > 0 || nextDue) && (
-            <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+            <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 sm:hidden">
               {unscheduled > 0 && (
                 <Fact icon={ListTodo} label={t("studyTracker.strip.unscheduled")} value={String(unscheduled)} />
               )}

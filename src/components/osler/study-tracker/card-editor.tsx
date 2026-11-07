@@ -100,12 +100,12 @@ export function CardEditor({ item, boards, boardId, open, onOpenChange }: CardEd
 
         <div className="flex flex-col gap-3.5">
           {/* Title + provenance badge: one identity block */}
-          <div className="flex flex-col gap-1.5">
+          <div className="flex flex-col gap-2">
             <Input
               value={item.title}
               onChange={(e) => patch({ title: e.target.value })}
               placeholder={t("studyTracker.editor.titlePlaceholder")}
-              className="h-auto border-0 bg-transparent p-0 text-lg font-semibold shadow-none focus-visible:ring-0"
+              className="h-auto border-0 bg-transparent py-1 text-lg font-semibold shadow-none focus-visible:ring-0"
               aria-label={t("studyTracker.editor.title")}
             />
             {item.sourceLectureLabel && (
@@ -479,7 +479,7 @@ function TodoRow({
   return (
     <div
       className={cn(
-        "group flex items-center gap-1.5 rounded-md px-1 py-0.5 hover:bg-accent/60",
+        "group flex items-center gap-2 rounded-md px-1.5 py-1 hover:bg-accent/60",
         isSubtask && "ms-5 rounded-s-none border-s-2 border-border/70 ps-2.5",
       )}
     >
