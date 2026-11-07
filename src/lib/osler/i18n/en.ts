@@ -275,7 +275,8 @@ export const en = {
     "studyTracker.curriculum.imported": "Imported",
     "studyTracker.curriculum.add": "Add",
     "studyTracker.curriculum.lectureCount": "{count} lectures",
-    "studyTracker.curriculum.empty": "No courses defined by your admin yet.",
+    "studyTracker.curriculum.back": "Back to folders",
+    "studyTracker.curriculum.empty":"No courses defined by your admin yet.",
     "studyTracker.curriculum.importedToast": "Imported {count} card(s)",
     "studyTracker.curriculum.alreadyImported": "Already on your board",
 

@@ -402,18 +402,14 @@ export async function convertTodoToItem(itemId: string, todoId: string): Promise
 
 /* ── Curriculum import (admin-defined lectures → cards) ───────────── */
 
-/** Stable dedupe key for an admin lecture: `<courseId>::<lectureId>`. */
-export function lectureKey(courseId: string, lectureId: string): string {
-  return `${courseId}::${lectureId}`;
+/** Stable dedupe key for an admin lecture: its curriculum-scoped id. */
+export function lectureKey(lectureId: string): string {
+  return `curriculum::lecture::${lectureId}`;
 }
 
-/** `course::lecture` keys already imported as live cards (any board). */
+/** Curriculum keys already imported as live cards (any board). */
 export function importedLectureIds(items: TrackerItem[]): Set<string> {
-  const out = new Set<string>();
-  for (const it of items) {
-    if (it.sourceLectureId) out.add(it.sourceLectureId);
-  }
-  return out;
+  return new Set(items.map((it) => it.sourceLectureId).filter((v): v is string => !!v));
 }
 
 export function curriculumLinkToTracker(l: CurriculumLink): TrackerLink {
@@ -426,20 +422,25 @@ export function curriculumLinkToTracker(l: CurriculumLink): TrackerLink {
 
 /** Build (but don't persist) the card an admin lecture imports to: name →
  *  title, subject matched by label, date carried, links + todos pre-seeded,
- *  provenance stamped for the badge and re-import detection. */
-function lectureToItem(boardId: string, board: TrackerBoard, course: CurriculumCourse, lecture: CurriculumLecture): TrackerItem {
-  const subjectLabel = lecture.subject?.trim().toLowerCase() ?? "";
+ *  provenance stamped for the badge and re-import detection. The folder
+ *  path reads as the label, e.g. "3rd year / Cardiology / Block 1". */
+function lectureToItem(
+  boardId: string,
+  board: TrackerBoard,
+  entry: { lecture: CurriculumLecture; path: string[] },
+): TrackerItem {
+  const subjectLabel = entry.lecture.subject?.trim().toLowerCase() ?? "";
   const subjectId = subjectLabel
     ? (board.subjects.find((s) => s.label.trim().toLowerCase() === subjectLabel)?.id ?? null)
     : null;
   return newItem(boardId, {
-    title: lecture.name,
+    title: entry.lecture.name,
     ...(subjectId ? { subjectId } : {}),
-    ...(lecture.date ? { dueDate: lecture.date } : {}),
-    ...(lecture.links?.length ? { links: lecture.links.map(curriculumLinkToTracker) } : {}),
-    ...(lecture.todos?.length
+    ...(entry.lecture.date ? { dueDate: entry.lecture.date } : {}),
+    ...(entry.lecture.links?.length ? { links: entry.lecture.links.map(curriculumLinkToTracker) } : {}),
+    ...(entry.lecture.todos?.length
       ? {
-          todos: lecture.todos.map((td) => ({
+          todos: entry.lecture.todos.map((td) => ({
             id: todoId(),
             text: td.text,
             done: false,
@@ -447,8 +448,8 @@ function lectureToItem(boardId: string, board: TrackerBoard, course: CurriculumC
           })),
         }
       : {}),
-    sourceLectureId: lectureKey(course.id, lecture.id),
-    ...(course.name ? { sourceLectureLabel: course.name } : {}),
+    sourceLectureId: lectureKey(entry.lecture.id),
+    sourceLectureLabel: entry.path.join(" / "),
   });
 }
 
@@ -456,26 +457,28 @@ function lectureToItem(boardId: string, board: TrackerBoard, course: CurriculumC
  *  or the lecture is already imported — the UI keeps re-imports honest. */
 export async function importLecture(
   boardId: string,
-  course: CurriculumCourse,
-  lecture: CurriculumLecture,
+  entry: { lecture: CurriculumLecture; path: string[] },
 ): Promise<TrackerItem | null> {
   const b = tracker.record(boardId);
   if (!b || b.type !== "board") return null;
-  if (importedLectureIds(liveItems(readRecords())).has(lectureKey(course.id, lecture.id))) return null;
-  const item = lectureToItem(boardId, b, course, lecture);
+  if (importedLectureIds(liveItems(readRecords())).has(lectureKey(entry.lecture.id))) return null;
+  const item = lectureToItem(boardId, b, entry);
   await tracker.put(item);
   return item;
 }
 
-/** Import every not-yet-imported lecture of a course in one batch.
- *  Returns the number of cards created. */
-export async function importCourse(boardId: string, course: CurriculumCourse): Promise<number> {
+/** Import every not-yet-imported lecture of a flattened selection in one
+ *  batch. Returns the number of cards created. */
+export async function importLectureEntries(
+  boardId: string,
+  entries: Array<{ lecture: CurriculumLecture; path: string[] }>,
+): Promise<number> {
   const b = tracker.record(boardId);
   if (!b || b.type !== "board") return 0;
   const existing = importedLectureIds(liveItems(readRecords()));
-  const fresh = course.lectures.filter((lec) => !existing.has(lectureKey(course.id, lec.id)));
+  const fresh = entries.filter((e) => !existing.has(lectureKey(e.lecture.id)));
   if (!fresh.length) return 0;
-  await tracker.putMany(fresh.map((lec) => lectureToItem(boardId, b, course, lec)));
+  await tracker.putMany(fresh.map((e) => lectureToItem(boardId, b, e)));
   return fresh.length;
 }
 

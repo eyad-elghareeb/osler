@@ -320,7 +320,9 @@ export interface CurriculumConfig {
 
 /** Flatten the whole curriculum (tree + legacy courses) into lecture nodes
  *  with their folder path. Duplicate lecture ids: the first occurrence wins. */
-export function flattenCurriculum(config: CurriculumConfig | undefined): Array<{
+export function flattenCurriculum(
+  config?: { tree?: CurriculumNode[]; courses?: CurriculumCourse[] } | null,
+): Array<{
   lecture: CurriculumLecture;
   /** Folder names from root to the lecture's parent, record order. */
   path: string[];
@@ -354,7 +356,10 @@ export function flattenCurriculum(config: CurriculumConfig | undefined): Array<{
 
 /** Derive the legacy flat `courses` array from a tree: one course per root
  *  folder, holding every descendant lecture in document order. */
-export function coursesFromTree(tree: CurriculumNode[] | undefined): CurriculumCourse[] {
+export function coursesFromTree(
+  source: CurriculumNode[] | { tree?: CurriculumNode[] } | undefined,
+): CurriculumCourse[] {
+  const tree = Array.isArray(source) ? source : source?.tree;
   if (!tree?.length) return [];
   return tree
     .filter((n): n is Extract<CurriculumNode, { type: "folder" }> => n.type === "folder")
@@ -363,6 +368,18 @@ export function coursesFromTree(tree: CurriculumNode[] | undefined): CurriculumC
       name: root.name,
       lectures: flattenCurriculum({ courses: [], tree: [root] }).map((f) => f.lecture),
     }));
+}
+
+/** Migrate a legacy flat courses config into the nested tree: each course
+ *  becomes a root folder holding its lectures verbatim. */
+export function coursesToTree(courses: CurriculumCourse[] | undefined): CurriculumNode[] {
+  if (!courses?.length) return [];
+  return courses.map((course) => ({
+    type: "folder",
+    id: course.id,
+    name: course.name,
+    children: course.lectures.map((l) => ({ type: "lecture" as const, ...l })),
+  }));
 }
 
 /** Default options for content language filter and UI language. */
@@ -1113,13 +1130,58 @@ function normalizeCurriculumLecture(input: unknown, courseIndex: number, index: 
   };
 }
 
+/** Depth/fan-out caps keep a hostile config from exploding the bundle. */
+const CURRICULUM_TREE_DEPTH = 6;
+const CURRICULUM_TREE_NODES = 800;
+
+function normalizeCurriculumNodes(
+  input: unknown,
+  depth: number,
+  seq: { folder: number; lecture: number },
+  stats: { lectureCount: number },
+): CurriculumNode[] {
+  if (depth > CURRICULUM_TREE_DEPTH || !Array.isArray(input) || stats.lectureCount >= CURRICULUM_TREE_NODES) return [];
+  const nodes: CurriculumNode[] = [];
+  for (const raw of input) {
+    if (!raw || typeof raw !== "object" || nodes.length >= CURRICULUM_TREE_NODES) break;
+    const n = raw as Partial<CurriculumNode>;
+    if (n.type === "folder") {
+      const name = typeof n.name === "string" ? n.name.trim().slice(0, 200) : "";
+      if (!name) continue;
+      seq.folder += 1;
+      nodes.push({
+        type: "folder",
+        id: curriculumId(n.id, `folder-${seq.folder}`),
+        name,
+        children: normalizeCurriculumNodes(n.children, depth + 1, seq, stats),
+      });
+    } else {
+      const lecture = normalizeCurriculumLecture(n, 0, seq.lecture);
+      if (!lecture) continue;
+      seq.lecture += 1;
+      stats.lectureCount += 1;
+      nodes.push({ type: "lecture", ...lecture });
+    }
+  }
+  return nodes;
+}
+
 function normalizeCurriculum(input: unknown): CurriculumConfig {
   if (!input || typeof input !== "object") return { courses: [] };
-  const raw = (input as { courses?: unknown }).courses;
-  if (!Array.isArray(raw)) return { courses: [] };
+  const raw = (input as { tree?: unknown; courses?: unknown }) ?? {};
+
+  if (Array.isArray(raw.tree)) {
+    const seq = { folder: 0, lecture: 0 };
+    const stats = { lectureCount: 0 };
+    const tree = normalizeCurriculumNodes(raw.tree, 0, seq, stats);
+    return { tree, courses: coursesFromTree({ tree }) };
+  }
+
+  if (!Array.isArray(raw.courses)) return { courses: [] };
+  const legacy = raw.courses;
   const courses: CurriculumCourse[] = [];
-  for (let ci = 0; ci < raw.length && courses.length < 50; ci++) {
-    const c = raw[ci];
+  for (let ci = 0; ci < legacy.length && courses.length < 50; ci++) {
+    const c = legacy[ci];
     if (!c || typeof c !== "object") continue;
     const name = typeof (c as CurriculumCourse).name === "string" ? (c as CurriculumCourse).name.trim().slice(0, 200) : "";
     if (!name) continue;

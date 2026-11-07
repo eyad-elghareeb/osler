@@ -275,7 +275,8 @@ export const ar = {
     "studyTracker.curriculum.imported": "مستوردة",
     "studyTracker.curriculum.add": "إضافة",
     "studyTracker.curriculum.lectureCount": "{count} محاضرة",
-    "studyTracker.curriculum.empty": "لم يضف المشرف أي دورات بعد.",
+    "studyTracker.curriculum.back": "رجوع إلى المجلدات",
+    "studyTracker.curriculum.empty":"لم يضف المشرف أي دورات بعد.",
     "studyTracker.curriculum.importedToast": "تم استيراد {count} بطاقة",
     "studyTracker.curriculum.alreadyImported": "موجودة بالفعل على لوحتك",
 
