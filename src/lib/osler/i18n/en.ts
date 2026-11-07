@@ -165,6 +165,7 @@ export const en = {
     "studyTracker.stats.todos": "to-dos",
     "studyTracker.strip.unscheduled": "Unscheduled",
     "studyTracker.strip.next": "Next:",
+    "studyTracker.strip.catchUp": "Due today",
 
     "studyTracker.view.label": "View",
     "studyTracker.view.kanban": "Board",
