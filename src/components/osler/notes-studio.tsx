@@ -737,22 +737,28 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
     scope: "root" | "folder" | "unfiled";
   }) => (
     <div className="flex flex-wrap items-center gap-2">
-      <Button size="sm" onClick={() => void handleCreate()}>
-        <Plus className="size-3.5" />
-        {t("qbank.notes.newNote")}
-      </Button>
-      {scope !== "unfiled" && (
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={() => {
-            haptic("light");
-            setCreatingFolder(true);
-          }}
-        >
-          <FolderPlus className="size-3.5" />
-          {pageFolderId == null ? t("qbank.notes.folders.new") : t("qbank.notes.folders.newSubfolder")}
-        </Button>
+      {/* The root header carries the Create CTAs; the toolbar holds them on
+          subpages, which have no page header. */}
+      {scope !== "root" && (
+        <>
+          <Button size="sm" onClick={() => void handleCreate()}>
+            <Plus className="size-3.5" />
+            {t("qbank.notes.newNote")}
+          </Button>
+          {scope !== "unfiled" && (
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                haptic("light");
+                setCreatingFolder(true);
+              }}
+            >
+              <FolderPlus className="size-3.5" />
+              {pageFolderId == null ? undefined : t("qbank.notes.folders.new")}
+            </Button>
+          )}
+        </>
       )}
       {notesHere.length > 0 && (
         <Button
@@ -884,12 +890,14 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
           <SectionHeading className="mt-6">
             {pageFolderId == null ? t("notes.page.section.folders") : t("notes.page.subfolders")}
           </SectionHeading>
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 mt-1">
-            {foldersHere.map((f) => (
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 mt-1">
+            {foldersHere.map((f, idx) => (
               <FolderCard
                 key={f.id}
                 folder={f}
                 count={folderNoteCounts.get(f.id) ?? 0}
+                subCount={foldersHere.reduce((n, x) => n + (x.parentId === f.id ? 1 : 0), 0)}
+                idx={idx}
                 renaming={renamingId === f.id}
                 renameValue={renameValue}
                 onRenameValueChange={setRenameValue}
@@ -918,21 +926,26 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
       {notesHere.length > 0 && (
         <>
           <SectionHeading className="mt-6">{t("notes.page.section.notes")}</SectionHeading>
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3 mt-1">
-            {notesHere.map((n) => (
-              <NoteCard
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 mt-1">
+            {notesHere.map((n, idx) => (
+              <div
                 key={n.id}
-                note={n}
-                onOpen={() => openNote(n)}
-                onRequestDelete={() => requestDeleteNote(n.id)}
-                confirming={confirmDeleteId === n.id}
-                folderName={pageFolderId == null && n.folderId ? folderById.get(n.folderId)?.name : undefined}
-                selectMode={selectMode}
-                selected={selectedIds.includes(n.id)}
-                onToggleSelect={() => toggleSelect(n.id)}
-                onDragPointerDown={(e) => beginPress(e, "note", n.id)}
-                dragGhosting={drag?.kind === "note" && drag.item.id === n.id}
-              />
+                className="osler-fade-in"
+                style={{ animationDelay: `${Math.min(idx, 10) * 0.04}s` }}
+              >
+                <NoteCard
+                  note={n}
+                  onOpen={() => openNote(n)}
+                  onRequestDelete={() => requestDeleteNote(n.id)}
+                  confirming={confirmDeleteId === n.id}
+                  folderName={pageFolderId == null && n.folderId ? folderById.get(n.folderId)?.name : undefined}
+                  selectMode={selectMode}
+                  selected={selectedIds.includes(n.id)}
+                  onToggleSelect={() => toggleSelect(n.id)}
+                  onDragPointerDown={(e) => beginPress(e, "note", n.id)}
+                  dragGhosting={drag?.kind === "note" && drag.item.id === n.id}
+                />
+              </div>
             ))}
           </div>
         </>
@@ -947,12 +960,32 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
       <div className="osler-page">
         <div className="osler-page__inner">
           <PageHeader
-            eyebrowIcon={NotebookPen}
-            eyebrow={t("nav.learn")}
+            inline
+            inlineIcon={NotebookPen}
             title={t("qbank.notes.title")}
             subtitle={t("notes.page.subtitle")}
+            stackActions
+            actions={
+              <div className="flex items-center gap-2">
+                <Button size="sm" onClick={() => void handleCreate()}>
+                  <Plus className="size-3.5" />
+                  {t("qbank.notes.newNote")}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    haptic("light");
+                    setCreatingFolder(true);
+                  }}
+                >
+                  <FolderPlus className="size-3.5" />
+                  {t("qbank.notes.folders.new")}
+                </Button>
+              </div>
+            }
           />
-          <div className="mt-4 flex flex-col gap-3">
+          <div className="mt-5 flex flex-col gap-3">
             {Toolbar({ folderId: null, notes: notesHere, tags, scope: "root" })}
             {creatingFolder && <FolderCreateRow />}
             {selectMode && SelectionStrip(notesHere)}
@@ -963,8 +996,14 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
           {Grids(null, [], foldersHere)}
           {notesHere.length > 0 && (
             <>
-              <SectionHeading className="mt-6">{t("notes.page.section.notes")}</SectionHeading>
-              <UnfiledBucketCard count={notesHere.length} onOpen={pushUnfiled} />
+              <SectionHeading className="mt-6">{t("notes.page.section.unfiled")}</SectionHeading>
+              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 mt-1">
+                <UnfiledBucketCard
+                  count={notesHere.length}
+                  dragOver={drag?.overKey === "root"}
+                  onOpen={pushUnfiled}
+                />
+              </div>
             </>
           )}
 
@@ -983,7 +1022,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
               />
             </div>
           )}
-          <p className="mt-8 text-[11px] text-muted-foreground/70 hidden sm:block text-center">
+          <p className="mt-10 text-xs text-muted-foreground/60 hidden sm:block text-center">
             {t("notes.page.dragTip")}
           </p>
         </div>
@@ -1111,32 +1150,53 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
 
 /* ── Small shared pieces ───────────────────────────────────────────── */
 
-/** The root page's "loose notes" bucket — a pseudo-folder row that opens
- *  the Unfiled layer. Doubles as a drop target (dropping here unfiles). */
-function UnfiledBucketCard({ count, onOpen }: { count: number; onOpen: () => void }) {
+/** The root page's loose-notes bucket — a pseudo-folder card matching the
+ *  folder-card anatomy so it reads as part of the same explorer grid.
+ *  Doubles as a drop target (dropping here unfiles). */
+function UnfiledBucketCard({
+  count,
+  dragOver,
+  onOpen,
+}: {
+  count: number;
+  dragOver: boolean;
+  onOpen: () => void;
+}) {
   const { t } = useI18n();
   return (
     <button
       type="button"
       data-fold-target="root"
       onClick={onOpen}
-      className="group flex w-full items-center gap-3 rounded-xl border border-border bg-card p-4 text-start transition-colors hover:border-primary/40 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+      className={cn(
+        "group flex flex-col gap-3 rounded-xl border bg-card p-5 text-start cursor-pointer select-none transition-all hover:border-primary/40 hover:shadow-e2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+        dragOver && "border-primary bg-primary/5 ring-2 ring-primary/40",
+      )}
     >
-      <span
-        className={cn(
-          "flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted transition-colors",
-          "group-hover:text-primary text-muted-foreground",
-        )}
-      >
-        <NotepadText className="size-5" />
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-semibold">{t("qbank.notes.folders.unfiled")}</span>
-        <span className="block text-xs text-muted-foreground">
-          {t(count === 1 ? "notes.page.unfiledCountOne" : "notes.page.unfiledCount", { n: count })}
+      <div className="flex items-center gap-3.5 min-w-0">
+        <span
+          className={cn(
+            "size-12 rounded-xl bg-muted text-muted-foreground flex items-center justify-center shrink-0 transition-all",
+            dragOver ? "text-primary scale-110" : "group-hover:text-primary group-hover:scale-105",
+          )}
+        >
+          <NotepadText className="size-6" />
         </span>
-      </span>
-      <ChevronRight className="size-4 text-muted-foreground/60 group-hover:text-primary rtl-flip-x" />
+        <div className="min-w-0 flex-1">
+          <h3 className="font-semibold text-sm truncate text-foreground leading-snug">
+            {t("qbank.notes.folders.unfiled")}
+          </h3>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            {t(count === 1 ? "notes.page.unfiledCountOne" : "notes.page.unfiledCount", { n: count })}
+          </p>
+        </div>
+      </div>
+      <div className="flex items-center justify-between gap-3 pt-3 border-t border-border">
+        <span className="text-xs text-muted-foreground/60 transition-colors group-hover:text-primary">
+          {t("notes.page.openBucket")}
+        </span>
+        <ChevronRight className="size-4 text-muted-foreground/40 transition-all group-hover:text-primary group-hover:translate-x-0.5 rtl-flip-x rtl:group-hover:-translate-x-0.5 shrink-0" />
+      </div>
     </button>
   );
 }
@@ -1178,6 +1238,8 @@ function FoldChip({
 function FolderCard({
   folder,
   count,
+  subCount,
+  idx,
   renaming,
   renameValue,
   onRenameValueChange,
@@ -1195,6 +1257,10 @@ function FolderCard({
   folder: NoteFolderRecord;
   /** Recursive note count across the folder's subtree. */
   count: number;
+  /** Direct subfolders, folded into the meta line like the other hubs. */
+  subCount: number;
+  /** Grid position, driving the staggered entrance delay. */
+  idx: number;
   renaming: boolean;
   renameValue: string;
   onRenameValueChange: (s: string) => void;
@@ -1238,33 +1304,64 @@ function FolderCard({
     <div
       ref={gateRef}
       data-fold-target={draggable ? folder.id : undefined}
+      style={{ animationDelay: `${Math.min(idx, 10) * 0.04}s` }}
       className={cn(
-        "group rounded-xl border bg-card p-4 cursor-pointer select-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+        "osler-fade-in group flex flex-col gap-3 rounded-xl border bg-card p-5 cursor-pointer select-none transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
         confirmDelete ? "border-destructive/40" : "border-border",
         dragOver
           ? "border-primary bg-primary/5 ring-2 ring-primary/40"
-          : "hover:border-primary/40 hover:shadow-md",
+          : "hover:border-primary/40 hover:shadow-e2",
       )}
+      onClick={onOpen}
     >
-      <div onClick={onOpen} className="flex items-center gap-3">
+      <div className="flex items-center gap-3.5 min-w-0">
         <span
           className={cn(
-            "size-10 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0 transition-transform",
-            dragOver && "scale-105",
+            "size-12 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0 transition-transform duration-200",
+            dragOver ? "scale-110" : "group-hover:scale-105",
           )}
         >
-          <Folder className="size-5" />
+          <Folder className="size-6" />
         </span>
         <div className="min-w-0 flex-1">
-          <h3 className="text-sm font-semibold truncate">{folder.name}</h3>
-          <p className="text-xs text-muted-foreground">{t("qbank.notes.count", { n: count })}</p>
+          <h3 className="font-semibold text-sm truncate text-foreground leading-snug">{folder.name}</h3>
+          <p className="text-xs text-muted-foreground mt-0.5">
+            {count === 1 ? t("notes.page.meta.notesOne") : t("notes.page.meta.notes", { n: count })}
+            {subCount > 0 && (
+              <>{" · "}{t(subCount === 1 ? "notes.page.meta.foldersOne" : "notes.page.meta.folders", { n: subCount })}</>
+            )}
+          </p>
         </div>
-        <ChevronRight className="size-4 text-muted-foreground/40 group-hover:text-muted-foreground transition-colors rtl-flip-x shrink-0" />
+        {!confirmDelete && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
+              <button
+                aria-label={t("notes.page.folderMenu")}
+                className="size-7 rounded-md flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-opacity md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 focus-visible:bg-muted"
+              >
+                <MoreHorizontal className="size-4" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onClick={onStartRename}>
+                <Pencil className="size-3.5" />
+                {t("qbank.notes.folders.rename")}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={onDelete}
+                className="text-destructive focus:text-destructive"
+              >
+                <Trash2 className="size-3.5" />
+                {t("qbank.notes.folders.delete")}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
       </div>
 
       {confirmDelete ? (
         <div
-          className="flex items-center gap-1 mt-2 pt-2 border-t border-border"
+          className="flex items-center gap-1 pt-3 border-t border-border"
           onClick={(e) => e.stopPropagation()}
         >
           <span className="text-[11px] text-destructive truncate flex-1">
@@ -1283,30 +1380,11 @@ function FolderCard({
           </Button>
         </div>
       ) : (
-        <div
-          className="flex justify-end mt-2 pt-2 border-t border-border"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button className="size-6 rounded-md hover:bg-muted text-muted-foreground hover:text-foreground flex items-center justify-center transition-colors">
-                <MoreHorizontal className="size-3.5" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={onStartRename}>
-                <Pencil className="size-3.5" />
-                {t("qbank.notes.folders.rename")}
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onClick={onDelete}
-                className="text-destructive focus:text-destructive"
-              >
-                <Trash2 className="size-3.5" />
-                {t("qbank.notes.folders.delete")}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+        <div className="flex items-center justify-between gap-3 pt-3 border-t border-border">
+          <span className="text-xs text-muted-foreground/60 transition-colors group-hover:text-primary">
+            {t("notes.page.openFolder")}
+          </span>
+          <ChevronRight className="size-4 text-muted-foreground/40 transition-all group-hover:text-primary group-hover:translate-x-0.5 rtl-flip-x rtl:group-hover:-translate-x-0.5 shrink-0" />
         </div>
       )}
     </div>

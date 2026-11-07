@@ -849,6 +849,14 @@ export const en = {
     "notes.page.moveToRoot": "Move to All notes",
     "notes.page.unfiledCount": "{n} notes",
     "notes.page.unfiledCountOne": "1 note",
+    "notes.page.openFolder": "Open folder",
+    "notes.page.openBucket": "Open",
+    "notes.page.folderMenu": "Folder options",
+    "notes.page.meta.notesOne": "1 note",
+    "notes.page.meta.notes": "{n} notes",
+    "notes.page.meta.foldersOne": "1 folder",
+    "notes.page.meta.folders": "{n} folders",
+    "notes.page.section.unfiled": "Unfiled notes",
     "notes.drag.invalidTarget": "A folder can't be dropped inside itself.",
 
     /* Sidebar resize (shared) */

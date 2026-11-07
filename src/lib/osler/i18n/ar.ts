@@ -850,6 +850,14 @@ export const ar = {
     "notes.page.moveToRoot": "نقل إلى كل الملاحظات",
     "notes.page.unfiledCount": "{n} ملاحظات",
     "notes.page.unfiledCountOne": "ملاحظة واحدة",
+    "notes.page.openFolder": "فتح المجلد",
+    "notes.page.openBucket": "فتح",
+    "notes.page.folderMenu": "خيارات المجلد",
+    "notes.page.meta.notesOne": "ملاحظة واحدة",
+    "notes.page.meta.notes": "{n} ملاحظات",
+    "notes.page.meta.foldersOne": "مجلد واحد",
+    "notes.page.meta.folders": "{n} مجلدات",
+    "notes.page.section.unfiled": "ملاحظات غير مصنفة",
     "notes.drag.invalidTarget": "لا يمكن وضع المجلد داخل نفسه.",
 
     /* Sidebar resize (shared) */
