@@ -228,7 +228,10 @@ export function KanbanView({ board, items, groupBy, subjectById, onOpenItem, onC
           auto-fit columns that grow with the viewport (centered via
           `safe center`, which falls back to start-edge when overflowing). */}
       <div ref={stripRef} data-lanes-strip className="min-h-full overflow-x-auto pb-4">
-        <div className="grid grid-flow-col gap-3 [auto-cols:80vw] sm:[auto-cols:minmax(16rem,24rem)] lg:[auto-cols:minmax(18rem,26rem)] [justify-content:safe_center]">
+        <div
+          className="grid auto-cols-[80vw] grid-flow-col justify-center gap-3 sm:auto-cols-[minmax(16rem,24rem)] lg:auto-cols-[minmax(18rem,26rem)]"
+          style={{ justifyContent: "safe center" }}
+        >
         {lanes.map((lane) => {
           const laneItems = sortLaneItems(byLane.get(lane.key) ?? []);
           const isOver = !!dragging && overLane === lane.key;
