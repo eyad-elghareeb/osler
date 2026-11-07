@@ -31,6 +31,8 @@ import {
 import { useI18n } from "@/components/osler/i18n-provider";
 import { LoadingState, SegmentedControl } from "@/components/osler/ui-primitives";
 import { haptic } from "@/lib/osler/native";
+import { MOTION_TRANSITION } from "@/lib/osler/motion";
+import { AnimatePresence, motion } from "framer-motion";
 import { loadConfig, type CurriculumCourse, type CurriculumLecture } from "@/lib/osler/config";
 import { loadCategoryTrees } from "@/lib/osler/content";
 import { loadArticleTree } from "@/lib/osler/articles";
@@ -200,22 +202,24 @@ export function LinkPicker({ open, onOpenChange, onAttach, onAttachMany }: LinkP
           <DialogDescription>{t("studyTracker.picker.desc")}</DialogDescription>
         </DialogHeader>
 
-        <SegmentedControl
-          label={t("studyTracker.picker.mode")}
-          value={mode}
-          onChange={(v) => {
-            haptic("selection");
-            setMode(v as typeof mode);
-          }}
-          options={[
-            { value: "browse", label: t("studyTracker.picker.modeBrowse") },
-            { value: "search", label: t("studyTracker.picker.modeSearch") },
-          ]}
-          className="h-7 w-fit"
-        />
+        <div className="flex flex-col gap-3">
+          <SegmentedControl
+            label={t("studyTracker.picker.mode")}
+            value={mode}
+            onChange={(v) => {
+              haptic("selection");
+              setMode(v as typeof mode);
+            }}
+            options={[
+              { value: "browse", label: t("studyTracker.picker.modeBrowse") },
+              { value: "search", label: t("studyTracker.picker.modeSearch") },
+            ]}
+            fullWidth
+            className="h-8 sm:h-8 sm:w-fit"
+          />
 
-        {index && lectureRows.length > 0 && (
-          <section className="mb-2">
+          {index && lectureRows.length > 0 && (
+            <section>
             <h4 className="mb-1 px-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
               {t("studyTracker.picker.lecturesGroup")}
             </h4>
@@ -240,20 +244,31 @@ export function LinkPicker({ open, onOpenChange, onAttach, onAttachMany }: LinkP
           </section>
         )}
 
-        {mode === "search" ? (
-          <SearchSection query={query} onQueryChange={setQuery} ready={!!index} grouped={grouped} onAttach={attach} />
-        ) : (
-          <BrowseSection
-            ready={!!tree}
-            roots={browseRoots}
-            category={category}
-            onCategory={setCategory}
-            openFolders={openFolders}
-            onToggle={toggleFolder}
-            onLeaf={attach}
-            rtl={rtl}
-          />
-        )}
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={mode}
+              initial={{ opacity: 0, y: 4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={MOTION_TRANSITION.quick}
+            >
+              {mode === "search" ? (
+                <SearchSection query={query} onQueryChange={setQuery} ready={!!index} grouped={grouped} onAttach={attach} />
+              ) : (
+                <BrowseSection
+                  ready={!!tree}
+                  roots={browseRoots}
+                  category={category}
+                  onCategory={setCategory}
+                  openFolders={openFolders}
+                  onToggle={toggleFolder}
+                  onLeaf={attach}
+                  rtl={rtl}
+                />
+              )}
+            </motion.div>
+          </AnimatePresence>
+        </div>
       </DialogContent>
     </Dialog>
   );

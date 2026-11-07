@@ -293,7 +293,9 @@ export interface CurriculumLecture {
   links?: CurriculumLink[];
 }
 
-/** A course/block grouping lectures (e.g. "GI Block 2026"). */
+/** A course/block grouping lectures (e.g. "GI Block 2026"). Legacy flat
+ *  form — modern configs carry `tree`; this stays for older student builds
+ *  that still read `courses` directly. */
 export interface CurriculumCourse {
   /** Stable id, unique across the curriculum. */
   id: string;
@@ -302,8 +304,65 @@ export interface CurriculumCourse {
   lectures: CurriculumLecture[];
 }
 
+/** A nested curriculum node: either a folder (Subject → Chapter → …, any
+ *  depth) or a lecture leaf. Folders carry children; lectures carry the
+ *  same importable payload as before. */
+export type CurriculumNode =
+  | { id: string; type: "folder"; name: string; children: CurriculumNode[] }
+  | (CurriculumLecture & { type: "lecture" });
+
 export interface CurriculumConfig {
+  /** Nested folder structure — the qbank-manifest-style organization. */
+  tree?: CurriculumNode[];
+  /** Legacy flat courses. Derived from `tree` on save for older builds. */
   courses: CurriculumCourse[];
+}
+
+/** Flatten the whole curriculum (tree + legacy courses) into lecture nodes
+ *  with their folder path. Duplicate lecture ids: the first occurrence wins. */
+export function flattenCurriculum(config: CurriculumConfig | undefined): Array<{
+  lecture: CurriculumLecture;
+  /** Folder names from root to the lecture's parent, record order. */
+  path: string[];
+  /** Id of the root folder (equals the legacy course id for migrated ones). */
+  rootId: string;
+}> {
+  const out: Array<{ lecture: CurriculumLecture; path: string[]; rootId: string }> = [];
+  const seen = new Set<string>();
+  const walk = (nodes: CurriculumNode[], path: string[], rootId: string) => {
+    for (const node of nodes) {
+      if (node.type === "folder") {
+        walk(node.children, [...path, node.name], rootId || node.id);
+      } else if (!seen.has(node.id)) {
+        seen.add(node.id);
+        const { type: _t, ...lecture } = node;
+        out.push({ lecture, path, rootId: rootId || node.id });
+      }
+    }
+  };
+  walk(config?.tree ?? [], [], "");
+  for (const course of config?.courses ?? []) {
+    for (const lecture of course.lectures) {
+      if (!seen.has(lecture.id)) {
+        seen.add(lecture.id);
+        out.push({ lecture, path: [course.name], rootId: course.id });
+      }
+    }
+  }
+  return out;
+}
+
+/** Derive the legacy flat `courses` array from a tree: one course per root
+ *  folder, holding every descendant lecture in document order. */
+export function coursesFromTree(tree: CurriculumNode[] | undefined): CurriculumCourse[] {
+  if (!tree?.length) return [];
+  return tree
+    .filter((n): n is Extract<CurriculumNode, { type: "folder" }> => n.type === "folder")
+    .map((root) => ({
+      id: root.id,
+      name: root.name,
+      lectures: flattenCurriculum({ courses: [], tree: [root] }).map((f) => f.lecture),
+    }));
 }
 
 /** Default options for content language filter and UI language. */
