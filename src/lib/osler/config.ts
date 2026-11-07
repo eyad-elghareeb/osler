@@ -1141,8 +1141,8 @@ export async function loadConfig(): Promise<OslerConfig> {
         cached = cloneConfig(DEFAULT_CONFIG);
         return cached;
       }
-      const json = (await res.json()) as unknown;
-      cached = mergeConfig(json);
+      const staticRaw = (await res.json()) as unknown;
+      cached = mergeConfig(staticRaw);
       // Persist a copy to localStorage so subsequent boots can read it
       // synchronously (avoids a flash of default config before fetch resolves).
       try {
@@ -1150,6 +1150,13 @@ export async function loadConfig(): Promise<OslerConfig> {
       } catch {
         // ignore quota errors
       }
+      // Cloud overlay (non-blocking): an instance that runs the Worker keeps
+      // the admin-edited copy of the config (curriculum, engine toggles) in
+      // R2 while the static bundle's `/osler.config.json` only updates on
+      // redeploy. Once it resolves this swaps the whole cached object —
+      // matching content-version stamping semantics — and any failure simply
+      // keeps the static copy.
+      void fetchCloudConfigOverlay(staticRaw);
       return cached;
     } catch {
       // Network/parse failure — fall back to cached localStorage value if any,
@@ -1174,6 +1181,43 @@ export async function loadConfig(): Promise<OslerConfig> {
   });
 
   return loadingPromise;
+}
+
+/**
+ * Overlay the admin-edited R2 config over the static bundle's raw JSON.
+ * Object sections merge shallowly (cloud keys win, static sections kept),
+ * arrays and scalars replace outright, then `mergeConfig` normalizes the
+ * layered object exactly like the static path did. Never throws.
+ */
+async function fetchCloudConfigOverlay(staticRaw: unknown): Promise<void> {
+  try {
+    if (!cached?.cloud?.enabled || !cached.cloud.apiUrl) return;
+    const base = cached.cloud.apiUrl.replace(/\/$/, "");
+    const res = await fetch(`${base}/v1/config`, { headers: { accept: "application/json" } });
+    if (!res.ok) return;
+    const cloudRaw = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+    const baseRaw = (staticRaw && typeof staticRaw === "object" && !Array.isArray(staticRaw)
+      ? staticRaw
+      : {}) as Record<string, unknown>;
+    if (!cloudRaw || typeof cloudRaw !== "object" || Array.isArray(cloudRaw)) return;
+    const layered: Record<string, unknown> = { ...baseRaw };
+    for (const [key, val] of Object.entries(cloudRaw)) {
+      const prev = layered[key];
+      layered[key] =
+        val && typeof val === "object" && !Array.isArray(val) &&
+        prev && typeof prev === "object" && !Array.isArray(prev)
+          ? { ...(prev as Record<string, unknown>), ...(val as Record<string, unknown>) }
+          : val;
+    }
+    cached = mergeConfig(layered);
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(cached));
+    } catch {
+      // ignore quota errors
+    }
+  } catch {
+    // keep the static config
+  }
 }
 
 /**

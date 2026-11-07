@@ -21,6 +21,7 @@ export { TRACKER_COLORS, trackerKeyToId, trackerRecordKey } from "./types";
 export {
   STATUS_COLOR,
   TRACKER_STATUSES,
+  DEFAULT_SUBJECTS,
   defaultSubjects,
   newBoard,
   newItem,
@@ -79,7 +80,6 @@ export {
   removeTodo,
   setItemFieldValue,
   setItemLinks,
-  setItemManualProgress,
   setItemStatus,
   setItemTodos,
   setTodoParent,

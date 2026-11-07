@@ -23,6 +23,7 @@ import {
   BarChart3,
   Mail,
   Search,
+  GraduationCap,
 } from "lucide-react";
 import { AdminAccessDenied } from "./admin-route-guard";
 import {
@@ -304,6 +305,9 @@ function AdminShellInner({ children }: AdminShellProps) {
   const systemItems: NavItemDef[] = [
     ...(isAdmin
       ? [{ href: "/admin/users", icon: Users, labelKey: "admin.nav.users" }]
+      : []),
+    ...(isAdmin
+      ? [{ href: "/admin/curriculum", icon: GraduationCap, labelKey: "admin.curriculum.title" }]
       : []),
     ...(isAdmin
       ? [{ href: "/admin/analytics", icon: BarChart3, labelKey: "admin.nav.analytics" }]

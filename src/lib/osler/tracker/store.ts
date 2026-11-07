@@ -141,11 +141,6 @@ export async function dropItemToStatus(id: string, to: TrackerStatus): Promise<v
 /** Editor status change — sets only the status, leaves the checklist alone. */
 export const setItemStatus = (id: string, to: TrackerStatus): Promise<void> => updateItem(id, { status: to });
 
-/** Manual progress for checklist-less cards (0–100, 5% steps). */
-export async function setItemManualProgress(id: string, value: number): Promise<void> {
-  await updateItem(id, { manualProgress: Math.max(0, Math.min(100, Math.round(value / 5) * 5)) });
-}
-
 /* ── Subjects / fields (board metadata; cleans dangling references) ── */
 
 export async function addSubject(boardId: string, label: string, color: TrackerColor): Promise<void> {

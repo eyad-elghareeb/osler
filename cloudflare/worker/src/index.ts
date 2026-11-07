@@ -8564,7 +8564,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       const body = await readJson(request);
       const text = JSON.stringify(body ?? {});
       if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "Config must be a JSON object" }, 400, origin, log);
-      const CONFIG_KEYS = new Set(["site", "engines", "themes", "defaults", "cloud", "email", "wizard", "sync", "schemaVersion", "$schema", "$comment"]);
+      const CONFIG_KEYS = new Set(["site", "engines", "themes", "defaults", "cloud", "email", "wizard", "sync", "curriculum", "schemaVersion", "$schema", "$comment"]);
       for (const key of Object.keys(body)) {
         if (!CONFIG_KEYS.has(key)) return json({ error: `Unknown config section: ${key}` }, 400, origin, log);
       }
@@ -8947,6 +8947,22 @@ export default {
         });
         ctx.waitUntil(caches.default.put(versionCacheKey, versionResponse.clone()).catch(() => {}));
         return stampServerTiming(versionResponse, log.startedAt, "MISS");
+      }
+
+      // ── Public site config (R2-backed) ──
+      // Students need the admin-edited `curriculum` (and any other config the
+      // static bundle's file lags behind), so a read-only public copy of
+      // `_osler.config.json` sits next to the content routes. No secrets live
+      // in this file (cloud settings are URLs only), so it needs no auth —
+      // same exposure class as the verbose security headers around it.
+      if (request.method === "GET" && url.pathname === "/v1/config") {
+        if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+        const obj = await env.CONTENT.get("_osler.config.json");
+        if (!obj) return json({ error: "No config yet" }, 404, origin, log);
+        return new Response(await obj.text(), {
+          status: 200,
+          headers: { "content-type": "application/json; charset=utf-8", ...cors(origin), ...SECURITY_HEADERS },
+        });
       }
 
       // ── Public content manifests (R2-backed) ──

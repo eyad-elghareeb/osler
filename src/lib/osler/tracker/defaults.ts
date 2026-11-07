@@ -21,8 +21,9 @@ function trackerId(prefix: string): string {
   return `${prefix}-${String(Date.now()).slice(-6)}${String(idSeq).padStart(2, "0")}`;
 }
 
-/** Preset color-coded medical subjects (per the planning round). */
-const DEFAULT_SUBJECTS: Array<{ label: string; color: TrackerColor }> = [
+/** Preset color-coded medical subjects (per the planning round). Exported
+ *  for the admin curriculum editor's subject suggestions. */
+export const DEFAULT_SUBJECTS: Array<{ label: string; color: TrackerColor }> = [
   { label: "Medicine", color: "chart-1" },
   { label: "Surgery", color: "destructive" },
   { label: "Pediatrics", color: "chart-2" },
