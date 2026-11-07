@@ -202,8 +202,8 @@ export function StudyTrackerPage() {
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="px-4 pb-3 pt-4 md:px-6 md:pb-4 md:pt-6 lg:px-8">
+    <div className="osler-page">
+      <div className="osler-page__inner--wide">
         <PageHeader
           inline
           inlineIcon={SquareKanban}
@@ -228,25 +228,22 @@ export function StudyTrackerPage() {
             </div>
           }
         />
-      </div>
 
       {!hydrated ? (
-        <div className="grid flex-1 place-items-center text-sm text-muted-foreground" aria-busy="true">
+        <div className="grid place-items-center py-16 text-sm text-muted-foreground" aria-busy="true">
           {t("studyTracker.loading")}
         </div>
       ) : boards.length === 0 ? (
-        <div className="grid flex-1 place-items-center px-4">
-          <EmptyState
-            icon={SquareKanban}
-            title={t("studyTracker.empty.title")}
-            description={t("studyTracker.empty.desc")}
-            actions={<Button onClick={() => { haptic("light");
-              void createBoard(t("studyTracker.defaultBoardName"));
-            }}>{t("studyTracker.empty.create")}</Button>}
-          />
-        </div>
+        <EmptyState
+          icon={SquareKanban}
+          title={t("studyTracker.empty.title")}
+          description={t("studyTracker.empty.desc")}
+          actions={<Button onClick={() => { haptic("light");
+            void createBoard(t("studyTracker.defaultBoardName"));
+          }}>{t("studyTracker.empty.create")}</Button>}
+        />
       ) : !board ? null : (
-        <div className="flex min-h-0 flex-1 flex-col gap-3 px-4 pb-24 md:px-6 md:pb-5 lg:px-8">
+        <div className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <Select
               value={board.id}
@@ -351,7 +348,7 @@ export function StudyTrackerPage() {
             initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
             transition={MOTION_TRANSITION.base}
-            className={cn("flex flex-col", view === "kanban" && "min-h-0 flex-1")}
+            className="flex flex-col"
           >
             {view === "kanban" && (
               <KanbanView
@@ -414,6 +411,7 @@ export function StudyTrackerPage() {
           void createItem(board.id, { links: [link], title: link.title }).then((item) => setEditingId(item.id));
         }}
       />
+      </div>
     </div>
   );
 }

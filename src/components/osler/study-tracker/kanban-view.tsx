@@ -223,11 +223,11 @@ export function KanbanView({ board, items, groupBy, subjectById, onOpenItem, onC
     sortLaneItems(byLane.get(laneKey) ?? []).findIndex((i) => i.id === item.id);
 
   return (
-    <div className="relative min-h-0 flex-1">
+    <div className="relative">
       {/* Lane sizing lives on the grid, not the lanes: 80vw phones, then
           auto-fit columns that grow with the viewport (centered via
           `safe center`, which falls back to start-edge when overflowing). */}
-      <div ref={stripRef} data-lanes-strip className="min-h-full overflow-x-auto pb-4">
+      <div ref={stripRef} data-lanes-strip className="overflow-x-auto pb-4">
         <div
           className="grid auto-cols-[80vw] grid-flow-col justify-center gap-3 sm:auto-cols-[minmax(16rem,24rem)] lg:auto-cols-[minmax(18rem,26rem)]"
           style={{ justifyContent: "safe center" }}

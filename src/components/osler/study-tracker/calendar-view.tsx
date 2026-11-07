@@ -145,8 +145,8 @@ export function CalendarView({ board, items, subjectById, onOpenItem, onSchedule
   const openDayItems = openDay ? (byDate.get(openDay) ?? []) : [];
 
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col gap-3 lg:flex-row">
-      <div className="flex min-h-0 flex-1 flex-col rounded-xl border border-border bg-card p-3">
+    <div className="relative flex flex-col gap-3 lg:flex-row">
+      <div className="flex flex-col rounded-xl border border-border bg-card p-3">
         <div className="mb-2 flex items-center justify-between gap-1">
           <button type="button" onClick={() => shiftMonth(-1)} className="size-8 rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground" aria-label={t("studyTracker.calendar.prev")}><ChevronLeft className="size-4 rtl-flip-x" /></button>
           <div className="flex items-center gap-2">
@@ -166,7 +166,7 @@ export function CalendarView({ board, items, subjectById, onOpenItem, onSchedule
         <div className="grid grid-cols-7 gap-px pb-1 text-center text-[11px] font-medium uppercase text-muted-foreground">
           {dowLabels.map((d, i) => <span key={i}>{d}</span>)}
         </div>
-        <div className="grid flex-1 grid-cols-7 grid-rows-6 gap-1 rounded-lg">
+        <div className="grid auto-rows-[minmax(88px,1fr)] grid-cols-7 gap-1 rounded-lg">
           {weeks.map((iso, idx) => {
             const other = new Date(`${iso}T00:00`).getMonth() !== month.m;
             const dayItems = byDate.get(iso) ?? [];

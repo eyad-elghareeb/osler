@@ -92,7 +92,7 @@ export function TableView({ board, items, subjectById, onOpenItem }: TableViewPr
   };
 
   return (
-    <div className="min-h-0 flex-1 overflow-auto rounded-xl border border-border bg-card" aria-label={t("studyTracker.table.title")}>
+    <div className="overflow-x-auto rounded-xl border border-border bg-card" aria-label={t("studyTracker.table.title")}>
       <table
         className={cn("w-full border-collapse text-sm", resizing && "select-none")}
         style={{ tableLayout: "fixed", minWidth: `${fixedSum}px` }}
@@ -137,7 +137,7 @@ export function TableView({ board, items, subjectById, onOpenItem }: TableViewPr
         <tbody>
           {items.map((item) => (
             <tr key={item.id} className="border-b border-border/60 transition-colors last:border-0 hover:bg-accent/40">
-              <td className="px-3 py-1.5">
+              <td className="px-3 py-2">
                 <div className="flex items-center gap-2 overflow-hidden">
                   <StatusCheck item={item} />
                   <button
@@ -149,15 +149,15 @@ export function TableView({ board, items, subjectById, onOpenItem }: TableViewPr
                   </button>
                 </div>
               </td>
-              <td className="overflow-hidden px-2 py-1.5"><StatusSelect item={item} board={board} /></td>
-              <td className="overflow-hidden px-2 py-1.5"><SubjectSelect item={item} board={board} /></td>
-              <td className="overflow-hidden px-2 py-1.5"><DueCell item={item} /></td>
+              <td className="overflow-hidden px-2 py-2"><StatusSelect item={item} board={board} /></td>
+              <td className="overflow-hidden px-2 py-2"><SubjectSelect item={item} board={board} /></td>
+              <td className="overflow-hidden px-2 py-2"><DueCell item={item} /></td>
               {board.fields.map((f) => (
-                <td key={f.id} className="overflow-hidden px-2 py-1.5">
+                <td key={f.id} className="overflow-hidden px-2 py-2">
                   <FieldSelect item={item} board={board} fieldId={f.id} />
                 </td>
               ))}
-              <td className="px-2 py-1.5 text-end"><ProgressCell item={item} /></td>
+              <td className="px-2 py-2 text-end"><ProgressCell item={item} /></td>
             </tr>
           ))}
           {items.length === 0 && (
