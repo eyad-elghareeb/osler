@@ -22,10 +22,6 @@ import {
   Settings as SettingsIcon,
   Cog,
   NotebookPen,
-  Plus,
-  Trash2,
-  Folder,
-  ExternalLink,
   Wifi,
   Cloud,
   User,
@@ -39,12 +35,10 @@ import {
 import {
   storage,
   notes as notesStore,
-  noteFolders,
   achievements as achievementsStore,
   sessions,
   flashcardReview,
   streak,
-  type NoteRecord,
   type DailyActivity,
 } from "@/lib/osler/storage";
 import {
@@ -62,7 +56,7 @@ import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Button } from "@/components/ui/button";
-import { NotesPanel, withChunkBoundary } from "./lazy-tools";
+import { withChunkBoundary } from "./lazy-tools";
 import { resilientImport } from "@/lib/osler/dynamic-import";
 // Split: the sync modal pulls PeerJS + MQTT (+QR) — ~160KB that has no
 // business parsing on profile open. Loads on first open instead; the open
@@ -358,9 +352,6 @@ export function Profile({
 
         {/* Performance Insights */}
         <PerformanceInsights metrics={metrics} />
-
-        {/* Notes */}
-        <ProfileNotesSection onViewChange={onViewChange} />
 
         {/* Achievements — only earned ones are shown; beyond five the rest
             live behind a Show more toggle. */}
@@ -1304,258 +1295,3 @@ function timeAgo(
   return new Date(ts).toLocaleDateString();
 }
 
-function ProfileNotesSection({
-  onViewChange,
-}: {
-  onViewChange?: (v: OslerView) => void;
-}) {
-  const { t } = useI18n();
-  const [allNotes, setAllNotes] = React.useState<NoteRecord[]>([]);
-  const [folderNames, setFolderNames] = React.useState<Map<string, string>>(new Map());
-  // Tracks the initial load separately from the list itself: while false
-  // the section shows a shimmer instead of the empty state, so users with
-  // notes never see "no notes" flash before their list lands.
-  const [notesLoaded, setNotesLoaded] = React.useState(false);
-  const [panelOpen, setPanelOpen] = React.useState(false);
-  const [editingId, setEditingId] = React.useState<string | null>(null);
-
-  const refresh = React.useCallback(async () => {
-    const [list, folderList] = await Promise.all([notesStore.list(), noteFolders.list()]);
-    setAllNotes(list);
-    setFolderNames(new Map(folderList.map((f) => [f.id, f.name])));
-    setNotesLoaded(true);
-  }, []);
-
-  React.useEffect(() => {
-    refresh();
-    const unsub = notesStore.subscribe(() => refresh());
-    const unsubFolders = noteFolders.subscribe(() => refresh());
-    return () => {
-      unsub();
-      unsubFolders();
-    };
-  }, [refresh]);
-
-  const visibleNotes = React.useMemo(() => allNotes, [allNotes]);
-
-  const handleCreate = async () => {
-    const note = await notesStore.create({ title: "", body: "" });
-    setEditingId(note.id);
-    setPanelOpen(true);
-  };
-
-  const handleOpen = (note: NoteRecord) => {
-    setEditingId(note.id);
-    setPanelOpen(true);
-  };
-
-  return (
-    <>
-      <CollapsibleSection id="notes" icon={NotebookPen} title={t("qbank.notes.title")}>
-      <div className="osler-card--default">
-        {/* Toolbar */}
-        <div className="flex items-center gap-2 mb-4">
-          <Button
-            size="sm"
-            onClick={handleCreate}
-            className="h-9 rounded-lg shrink-0"
-            title={t("qbank.notes.new")}
-          >
-            <Plus className="size-3.5 mr-1" />
-            {t("qbank.notes.new")}
-          </Button>
-        </div>
-
-        {/* Notes list — shimmer until the first load resolves so the
-            empty state never flashes for users who have notes. */}
-        {!notesLoaded ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" aria-busy="true">
-            {[0, 1].map((i) => (
-              <div key={i} className="rounded-xl border border-border bg-card p-3 space-y-2">
-                <div className="osler-skeleton h-4 w-2/3" />
-                <div className="osler-skeleton h-3 w-full" />
-                <div className="osler-skeleton h-3 w-1/2" />
-              </div>
-            ))}
-          </div>
-        ) : visibleNotes.length === 0 ? (
-          <div className="py-10 text-center">
-            <div className="size-12 rounded-full bg-primary/10 text-primary flex items-center justify-center mx-auto mb-3">
-              <NotebookPen className="size-6" />
-            </div>
-            <h3 className="text-base font-semibold mb-1">
-              {t("qbank.notes.empty.title")}
-            </h3>
-            <p className="text-sm text-muted-foreground max-w-xs mx-auto mb-4">
-              {t("qbank.notes.empty.body")}
-            </p>
-            <Button onClick={handleCreate} size="sm" variant="outline" className="rounded-lg">
-              <Plus className="size-3.5 mr-1" />
-              {t("qbank.notes.empty.createFirst")}
-            </Button>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {visibleNotes.map((note) => (
-              <ProfileNoteCard
-                key={note.id}
-                note={note}
-                folderName={note.folderId != null ? folderNames.get(note.folderId) : undefined}
-                onOpen={() => handleOpen(note)}
-                onDelete={async () => {
-                  await notesStore.delete(note.id);
-                }}
-                onOpenInQBank={
-                  note.packUid && onViewChange
-                    ? () => onViewChange("qbank")
-                    : undefined
-                }
-              />
-            ))}
-          </div>
-        )}
-
-        {/* Stats footer */}
-        {allNotes.length > 0 && (
-          <div className="mt-4 pt-3 border-t border-border text-[11px] text-muted-foreground flex items-center justify-between">
-            <span>{allNotes.length} {t("qbank.notes.title").toLowerCase()}</span>
-            <span>
-              {allNotes.length > 0
-                ? timeAgo(Math.max(...allNotes.map((n) => n.updatedAt)), t)
-                : "—"}
-            </span>
-          </div>
-        )}
-      </div>
-
-      {/* Full notes panel (sidebar on desktop, fullscreen on mobile) */}
-      <AnimatePresence>
-        {panelOpen && (
-          <NotesPanel
-            open={panelOpen}
-            boundaryOpen={panelOpen}
-            onClose={() => {
-              setPanelOpen(false);
-              setEditingId(null);
-            }}
-            variant="sidebar"
-          />
-        )}
-      </AnimatePresence>
-      </CollapsibleSection>
-    </>
-  );
-}
-
-function ProfileNoteCard({
-  note,
-  folderName,
-  onOpen,
-  onDelete,
-  onOpenInQBank,
-}: {
-  note: NoteRecord;
-  folderName?: string;
-  onOpen: () => void;
-  onDelete: () => void;
-  onOpenInQBank?: () => void;
-}) {
-  const { t } = useI18n();
-  const preview = React.useMemo(() => {
-    const body = note.body || "";
-    return body
-      .replace(/^#+\s+/gm, "")
-      .replace(/\*\*/g, "")
-      .replace(/\*/g, "")
-      .replace(/`/g, "")
-      .replace(/\[(.*?)\]\(.*?\)/g, "$1")
-      .replace(/^\s*[-+]\s+/gm, "")
-      .replace(/^\s*\d+\.\s+/gm, "")
-      .replace(/^\s*>\s+/gm, "")
-      .replace(/\n+/g, " ")
-      .trim()
-      .slice(0, 160);
-  }, [note.body]);
-
-  return (
-    <div className="group rounded-xl border border-border bg-card hover:border-primary/40 hover:bg-primary/5 transition-colors p-3.5 cursor-pointer">
-      <div onClick={onOpen} className="space-y-1.5">
-        <div className="flex items-start justify-between gap-2">
-          <h4 className="text-sm font-semibold truncate flex-1">
-            {note.title || <span className="italic text-muted-foreground">{t("qbank.notes.card.untitled")}</span>}
-          </h4>
-          <div className="flex items-center gap-0.5 text-[11px] text-muted-foreground shrink-0">
-            <Clock className="size-3" />
-            <span>{timeAgo(note.updatedAt, t)}</span>
-          </div>
-        </div>
-        {preview && (
-          <p className="text-xs text-muted-foreground line-clamp-3 leading-relaxed">
-            {preview}
-          </p>
-        )}
-        {note.tags.length > 0 && (
-          <div className="flex flex-wrap gap-1 pt-0.5">
-            {note.tags.slice(0, 5).map((tag) => (
-              <span
-                key={tag}
-                className="px-1.5 py-0.5 rounded text-[11px] bg-muted text-muted-foreground"
-              >
-                {tag}
-              </span>
-            ))}
-            {note.tags.length > 5 && (
-              <span className="text-[11px] text-muted-foreground">
-                +{note.tags.length - 5}
-              </span>
-            )}
-          </div>
-        )}
-        {folderName && (
-          <div className="flex items-center gap-1 text-[11px] text-muted-foreground pt-0.5">
-            <Folder className="size-3" />
-            <span className="truncate">{folderName}</span>
-          </div>
-        )}
-        {note.packTitle && (
-          <div className="flex items-center gap-1 text-[11px] text-muted-foreground pt-0.5">
-            <Folder className="size-3" />
-            <span className="truncate">{note.packTitle}</span>
-            {note.questionIdx !== undefined && (
-              <>
-                <span>·</span>
-                <span>Q{note.questionIdx + 1}</span>
-              </>
-            )}
-          </div>
-        )}
-      </div>
-      <div className="flex items-center justify-end gap-1 mt-2 pt-2 border-t border-border opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-        {onOpenInQBank && (
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpenInQBank();
-            }}
-            className="px-2 py-0.5 rounded text-[11px] text-muted-foreground hover:text-foreground hover:bg-muted transition-colors flex items-center gap-1"
-            title={t("qbank.notes.card.openInQBank")}
-          >
-            <ExternalLink className="size-3" />
-            {t("nav.qbank")}
-          </button>
-        )}
-        <button
-          onClick={(e) => {
-            e.stopPropagation();
-            onDelete();
-          }}
-          className="px-2 py-0.5 rounded text-[11px] text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors flex items-center gap-1"
-          title={t("qbank.notes.card.delete")}
-        >
-          <Trash2 className="size-3" />
-          {t("qbank.notes.card.delete")}
-        </button>
-      </div>
-    </div>
-  );
-}
