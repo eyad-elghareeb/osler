@@ -397,24 +397,35 @@ export function SelectionBar({
 /* ── Swipe gate ─────────────────────────────────────────────────────── */
 
 /**
- * Blocks the page layer's swipe-back pan for presses that start inside a
- * drag card. The pan is a NATIVE framer-motion pointerdown listener on the
- * layer ancestors, so it fires before any React synthetic handler — the
- * only reliable cut is a native capture-phase listener on the card root
- * stopping the raw event's propagation. Dragging a note/folder sideways no
- * longer slides the whole page away (the "drag interferes with swipe-back"
- * bug); swipes from the page's blank areas (padding, headings, gutters,
- * sidebar) still dismiss as usual.
+ * Blocks the page layer's swipe-back pan for presses on drag cards AND
+ * arms the page-level drag from that press. framer-motion's pan listens
+ * for pointerdown NATIVELY on the layer ancestors, while React dispatches
+ * its synthetic bubble handlers from a delegated listener on the root
+ * container — so a capture-phase stopPropagation at the card root kills
+ * the ancestor pan but ALSO the React dispatch, and the card's own
+ * onPointerDown would never fire (the "drag stopped working" bug). The
+ * gate therefore does both halves natively: it hands the raw pointer
+ * event to the page's press handler FIRST, then stops propagation to keep
+ * the pan asleep. Taps still land — pointerup/click dispatch is a
+ * separate event — and select-none on the card root keeps iOS's
+ * long-press callout away.
  */
-export function useSwipeGate(active: boolean) {
+export function useDragPressGate(
+  pointerDown: ((e: React.PointerEvent) => void) | undefined,
+): React.RefObject<HTMLDivElement | null> {
   const ref = React.useRef<HTMLDivElement | null>(null);
+  const cbRef = React.useRef(pointerDown);
+  cbRef.current = pointerDown;
   React.useEffect(() => {
     const el = ref.current;
-    if (!el || !active) return;
-    const stop = (e: PointerEvent) => e.stopPropagation();
-    el.addEventListener("pointerdown", stop, true);
-    return () => el.removeEventListener("pointerdown", stop, true);
-  }, [active]);
+    if (!el || !cbRef.current) return;
+    const onDown = (e: PointerEvent) => {
+      cbRef.current?.(e as unknown as React.PointerEvent);
+      e.stopPropagation();
+    };
+    el.addEventListener("pointerdown", onDown, true);
+    return () => el.removeEventListener("pointerdown", onDown, true);
+  }, []);
   return ref;
 }
 
@@ -448,7 +459,7 @@ export function NoteCard({
   dragGhosting?: boolean;
 }) {
   const { t } = useI18n();
-  const gateRef = useSwipeGate(!!onDragPointerDown);
+  const gateRef = useDragPressGate(onDragPointerDown);
   const preview = React.useMemo(() => {
     const body = note.body || "";
     // Strip markdown for preview — including the callout blockquote's
@@ -477,7 +488,7 @@ export function NoteCard({
         dragGhosting && "opacity-40",
       )}
     >
-      <div onClick={selectMode ? onToggleSelect : onOpen} onPointerDown={onDragPointerDown} className="space-y-1">
+      <div onClick={selectMode ? onToggleSelect : onOpen} className="space-y-1">
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-start gap-2 flex-1 min-w-0">
             {selectMode && (

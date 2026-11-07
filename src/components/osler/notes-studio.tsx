@@ -73,7 +73,7 @@ import {
   exportNotesZip,
   downloadNoteMarkdown,
   useNoteDraft,
-  useSwipeGate,
+  useDragPressGate,
   type SortMode,
 } from "./notes/shared";
 
@@ -908,7 +908,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
                 }}
                 dragOver={drag?.overKey === f.id}
                 draggable={!selectMode}
-                onPointerDown={(e) => beginPress(e, "folder", f.id)}
+                onDragPointerDown={(e) => beginPress(e, "folder", f.id)}
                 onOpen={() => pushFolder(f.id)}
               />
             ))}
@@ -1189,7 +1189,7 @@ function FolderCard({
   onStartRename,
   dragOver,
   draggable,
-  onPointerDown,
+  onDragPointerDown,
   onOpen,
 }: {
   folder: NoteFolderRecord;
@@ -1206,11 +1206,11 @@ function FolderCard({
   onStartRename: () => void;
   dragOver: boolean;
   draggable: boolean;
-  onPointerDown?: (e: React.PointerEvent) => void;
+  onDragPointerDown?: (e: React.PointerEvent) => void;
   onOpen: () => void;
 }) {
   const { t } = useI18n();
-  const gateRef = useSwipeGate(draggable);
+  const gateRef = useDragPressGate(draggable ? onDragPointerDown : undefined);
 
   if (renaming) {
     return (
@@ -1238,7 +1238,6 @@ function FolderCard({
     <div
       ref={gateRef}
       data-fold-target={draggable ? folder.id : undefined}
-      onPointerDown={onPointerDown}
       className={cn(
         "group rounded-xl border bg-card p-4 cursor-pointer select-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
         confirmDelete ? "border-destructive/40" : "border-border",
