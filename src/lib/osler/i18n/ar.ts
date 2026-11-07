@@ -848,6 +848,8 @@ export const ar = {
     "notes.page.emptyFolder.body": "لا ملاحظات هنا بعد — أنشئ ملاحظة، أو اسحب ملاحظة من صفحة أخرى إلى هذا المجلد.",
     "notes.page.dragTip": "نصيحة: اضغط على أي ملاحظة أو مجلد واسحبه إلى مجلد لترتيبه.",
     "notes.page.moveToRoot": "نقل إلى كل الملاحظات",
+    "notes.page.unfiledCount": "{n} ملاحظات",
+    "notes.page.unfiledCountOne": "ملاحظة واحدة",
     "notes.drag.invalidTarget": "لا يمكن وضع المجلد داخل نفسه.",
 
     /* Sidebar resize (shared) */

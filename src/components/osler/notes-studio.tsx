@@ -28,6 +28,7 @@ import {
   Folder,
   FolderPlus,
   MoreHorizontal,
+  NotepadText,
   NotebookPen,
   Pencil,
   Plus,
@@ -72,13 +73,20 @@ import {
   exportNotesZip,
   downloadNoteMarkdown,
   useNoteDraft,
+  useSwipeGate,
   type SortMode,
 } from "./notes/shared";
 
 /* ── Tracker-style pointer drag primitives ─────────────────────────── */
 
-/** Pixel travel before a press becomes a drag (kanban-view's arm threshold). */
+/** Pixel travel before a press becomes a drag (kanban-view's arm threshold).
+ *  Mouse/pen only — touch arms on press-and-hold instead, because a moving
+ *  finger on touch IS the swipe-back scroll gesture. */
 const DRAG_ARM_PX = 6;
+/** Slop a touch finger may wander while still counting as "held still". */
+const DRAG_HOLD_SLOP_PX = 10;
+/** Press-and-hold delay before a touch press arms into a drag. */
+const DRAG_HOLD_MS = 380;
 /** Interval during which a click right after a drag end is drag debris. */
 const CLICK_GUARD_MS = 300;
 
@@ -104,6 +112,13 @@ interface PressInfo {
   grabY: number;
   grabW: number;
   armed: boolean;
+  /** Touch presses hold still; the hold timer arms them (or movement cancels). */
+  pointerType: string;
+  /** The hold timer — cleared on movement, release, or end of press. */
+  holdTimer: ReturnType<typeof setTimeout> | null;
+  /** Last known pointer position while held (ghost anchor for hold-arm). */
+  lastX: number;
+  lastY: number;
 }
 
 /* ── Studio ────────────────────────────────────────────────────────── */
@@ -155,6 +170,8 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
 
   // ── Folder stack (root-first ids) with stale-path pruning ─────────
   const [folderPath, setFolderPath] = React.useState<string[]>([]);
+  // The unfiled bucket opens as its own top-level layer (only from root).
+  const [unfiledOpen, setUnfiledOpen] = React.useState(false);
   React.useEffect(() => {
     setFolderPath((cur) => {
       const next = cur.filter((id) => folders.some((f) => f.id === id));
@@ -202,13 +219,16 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
   const pageContent = React.useCallback(
     (parentId: string | null) => {
       const foldersHere = childFolders.get(parentId) ?? [];
-      let notesHere = parentId == null ? allNotes : allNotes.filter((n) => n.folderId === parentId);
+      // File explorer semantics: the ROOT layers shows folders (plus the
+      // unfiled bucket) — a page's notes are the ones THAT page owns, so
+      // the root listing is the unfiled notes only.
+      const scopeNotes =
+        parentId == null ? allNotes.filter((n) => !n.folderId) : allNotes.filter((n) => n.folderId === parentId);
+      let notesHere = scopeNotes;
       if (tagFilter) notesHere = notesHere.filter((n) => n.tags.includes(tagFilter));
       notesHere = sortNotes(notesHere, sortMode);
-      // Tag chips derive from the page's unfiltered scope (current folder).
-      const scope = parentId == null ? allNotes : allNotes.filter((n) => n.folderId === parentId);
       const counts = new Map<string, number>();
-      for (const n of scope) for (const tag of n.tags) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+      for (const n of scopeNotes) for (const tag of n.tags) counts.set(tag, (counts.get(tag) ?? 0) + 1);
       const tags = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([tag]) => tag);
       return { foldersHere, notesHere, tags };
     },
@@ -226,7 +246,15 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
   const pushFolder = React.useCallback((id: string) => {
     if (clickGuardedRef.current()) return;
     haptic("selection");
+    setUnfiledOpen(false);
     setFolderPath((p) => (p[p.length - 1] === id ? p : [...p, id]));
+  }, []);
+
+  const pushUnfiled = React.useCallback(() => {
+    if (clickGuardedRef.current()) return;
+    haptic("selection");
+    setCreatingFolder(false);
+    setUnfiledOpen(true);
   }, []);
 
   const popFolder = React.useCallback(() => {
@@ -234,6 +262,16 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
     haptic("selection");
     setFolderPath((p) => p.slice(0, -1));
   }, [folderPath.length]);
+
+  /** Pop the topmost layer — the unfiled bucket or the deepest folder. */
+  const popLayer = React.useCallback(() => {
+    if (unfiledOpen) {
+      haptic("selection");
+      setUnfiledOpen(false);
+      return;
+    }
+    popFolder();
+  }, [unfiledOpen, popFolder]);
 
   const openNote = React.useCallback(
     (note: NoteRecord) => {
@@ -396,10 +434,33 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
   const hitTargetRef = React.useRef(hitTarget);
   hitTargetRef.current = hitTarget;
 
+  /** Materialize the ghost for an armed press at the pointer position. */
+  const armDrag = (press: PressInfo, x: number, y: number) => {
+    const item =
+      press.kind === "note"
+        ? allNotesRef.current.find((n) => n.id === press.id)
+        : foldersRef.current.find((f) => f.id === press.id);
+    if (!item) {
+      endPressRef.current();
+      return;
+    }
+    setDrag({
+      kind: press.kind,
+      item,
+      grabX: press.grabX,
+      grabY: press.grabY,
+      grabW: press.grabW,
+      x,
+      y,
+      overKey: hitTargetRef.current(x, y),
+    });
+  };
+
   const beginPress = React.useCallback((e: React.PointerEvent, kind: "note" | "folder", id: string) => {
     if (selectModeRef.current || e.button === 2) return;
     const el = e.currentTarget as HTMLElement;
     const rect = el.getBoundingClientRect();
+    const isTouch = e.pointerType === "touch";
     pressRef.current = {
       kind,
       id,
@@ -409,7 +470,26 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
       grabY: e.clientY - rect.top,
       grabW: rect.width,
       armed: false,
+      pointerType: e.pointerType,
+      holdTimer: null,
+      lastX: e.clientX,
+      lastY: e.clientY,
     };
+    // Touch arms via press-and-hold (the Files-app semantic): a moving
+    // finger is scroll/swipe-back, a held finger is "lift this card". The
+    // hold timer arms with the last-known position; movement past the slop
+    // cancels the whole press so the swipe/scroll takes over untouched.
+    if (isTouch) {
+      pressRef.current.holdTimer = setTimeout(() => {
+        const press = pressRef.current;
+        if (!press || press.armed) return;
+        press.armed = true;
+        press.holdTimer = null;
+        document.documentElement.style.userSelect = "none";
+        haptic("light");
+        armDrag(press, pressRef.current?.lastX ?? press.startX, pressRef.current?.lastY ?? press.startY);
+      }, DRAG_HOLD_MS);
+    }
     window.addEventListener("pointermove", onPressMoveRef.current, { passive: false });
     window.addEventListener("pointerup", onPressUpRef.current);
     window.addEventListener("pointercancel", onPressCancelRef.current);
@@ -419,7 +499,17 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
   onPressMoveRef.current = (e: PointerEvent) => {
     const press = pressRef.current;
     if (!press) return endPressRef.current();
+    press.lastX = e.clientX;
+    press.lastY = e.clientY;
     if (!press.armed) {
+      if (press.pointerType === "touch") {
+        // A moving touch finger is scroll/swipe-back, not a drag. Past the
+        // slop, cancel the hold so the native gesture takes over untouched.
+        if (Math.hypot(e.clientX - press.startX, e.clientY - press.startY) > DRAG_HOLD_SLOP_PX) {
+          endPressRef.current();
+        }
+        return;
+      }
       const dist = Math.hypot(e.clientX - press.startX, e.clientY - press.startY);
       if (dist < DRAG_ARM_PX) return;
       // Arm: the press becomes ghost-filing, not a click.
@@ -427,24 +517,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
       e.preventDefault();
       document.documentElement.style.userSelect = "none";
       haptic("light");
-      const item =
-        press.kind === "note"
-          ? allNotesRef.current.find((n) => n.id === press.id)
-          : foldersRef.current.find((f) => f.id === press.id);
-      if (!item) {
-        endPressRef.current();
-        return;
-      }
-      setDrag({
-        kind: press.kind,
-        item,
-        grabX: press.grabX,
-        grabY: press.grabY,
-        grabW: press.grabW,
-        x: e.clientX,
-        y: e.clientY,
-        overKey: hitTargetRef.current(e.clientX, e.clientY),
-      });
+      armDrag(press, e.clientX, e.clientY);
       return;
     }
     e.preventDefault();
@@ -481,6 +554,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
     window.removeEventListener("pointermove", onPressMoveRef.current);
     window.removeEventListener("pointerup", onPressUpRef.current);
     window.removeEventListener("pointercancel", onPressCancelRef.current);
+    if (pressRef.current?.holdTimer) clearTimeout(pressRef.current.holdTimer);
     pressRef.current = null;
   };
   React.useEffect(() => () => {
@@ -565,96 +639,121 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
   }
 
   /* ── Editor scene ───────────────────────────────────────────────── */
+
   if (view === "editor" && activeNote) {
     return (
-      <div className="flex-1 min-h-0 flex flex-col w-full">
-        <div className="h-12 flex items-center px-3 sm:px-4 gap-2 shrink-0 border-b border-border bg-card/60 backdrop-blur-md safe-pt">
-          <Button variant="ghost" size="sm" onClick={backToGrid}>
-            <ArrowLeft className={cn("size-4", rtl && "rtl-flip-x")} />
-            {t("qbank.notes.editor.done")}
-          </Button>
-          <span className="text-xs text-muted-foreground tabular-nums">
-            {saving ? t("qbank.notes.editor.saving") : t("qbank.notes.editor.saved")}
-          </span>
-          <div className="ms-auto flex items-center gap-1">
-            <Button
-              variant="ghost"
-              size="iconSm"
-              onClick={() => {
-                haptic("light");
-                downloadNoteMarkdown(activeNote);
-              }}
-              title={t("qbank.notes.export")}
-            >
-              <Download className="size-4" />
+      <div className="flex-1 min-h-0 flex flex-col w-full p-0 sm:p-4 lg:p-6">
+        <div className="flex-1 min-h-0 flex flex-col w-full max-w-6xl sm:mx-auto rounded-none sm:rounded-2xl border border-border sm:shadow-e1 overflow-hidden bg-card">
+          <div className="h-12 flex items-center px-3 sm:px-4 gap-2 shrink-0 border-b border-border bg-card/60 backdrop-blur-md safe-pt">
+            <Button variant="ghost" size="sm" onClick={backToGrid}>
+              <ArrowLeft className={cn("size-4", rtl && "rtl-flip-x")} />
+              {t("qbank.notes.editor.done")}
             </Button>
-            <Button
-              variant="ghost"
-              size="iconSm"
-              onClick={() => {
-                if (confirmDeleteNote) {
-                  void handleDeleteNote(activeNote.id);
-                  return;
-                }
-                haptic("light");
-                setConfirmDeleteNote(true);
-                if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
-                confirmTimerRef.current = setTimeout(() => setConfirmDeleteNote(false), 2500);
-              }}
-              title={t("qbank.notes.editor.delete")}
+            <span
               className={cn(
-                confirmDeleteNote ? "text-destructive hover:text-destructive" : "text-muted-foreground",
+                "flex items-center gap-1.5 text-[11px] text-muted-foreground",
+                saving && "text-warning",
               )}
             >
-              <Trash2 className="size-4" />
-            </Button>
+              <span
+                className={cn("size-1.5 rounded-full", saving ? "bg-warning animate-pulse" : "bg-success")}
+                aria-hidden
+              />
+              {saving ? t("qbank.notes.editor.saving") : t("qbank.notes.editor.saved")}
+            </span>
+            <div className="ms-auto flex items-center gap-1">
+              <Button
+                variant="ghost"
+                size="iconSm"
+                onClick={() => {
+                  haptic("light");
+                  downloadNoteMarkdown(activeNote);
+                }}
+                title={t("qbank.notes.export")}
+              >
+                <Download className="size-4" />
+              </Button>
+              <Button
+                variant="ghost"
+                size="iconSm"
+                onClick={() => {
+                  if (confirmDeleteNote) {
+                    void handleDeleteNote(activeNote.id);
+                    return;
+                  }
+                  haptic("light");
+                  setConfirmDeleteNote(true);
+                  if (confirmTimerRef.current) clearTimeout(confirmTimerRef.current);
+                  confirmTimerRef.current = setTimeout(() => setConfirmDeleteNote(false), 2500);
+                }}
+                title={t("qbank.notes.editor.delete")}
+                className={cn(
+                  confirmDeleteNote ? "text-destructive hover:text-destructive" : "text-muted-foreground",
+                )}
+              >
+                <Trash2 className="size-4" />
+              </Button>
+            </div>
           </div>
-        </div>
-        <EditorView
-          note={activeNote}
-          onUpdate={(patch) => updateActive(patch)}
-          onAddTag={() => {
-            const tag = tagInput.trim();
-            if (!activeNote || !tag || activeNote.tags.includes(tag)) {
+          <EditorView
+            note={activeNote}
+            onUpdate={(patch) => updateActive(patch)}
+            onAddTag={() => {
+              const tag = tagInput.trim();
+              if (!activeNote || !tag || activeNote.tags.includes(tag)) {
+                setTagInput("");
+                return;
+              }
+              updateActive({ tags: [...activeNote.tags, tag] });
               setTagInput("");
-              return;
-            }
-            updateActive({ tags: [...activeNote.tags, tag] });
-            setTagInput("");
-          }}
-          onRemoveTag={(tag) => {
-            if (!activeNote) return;
-            updateActive({ tags: activeNote.tags.filter((x) => x !== tag) });
-          }}
-          tagInput={tagInput}
-          onTagInputChange={setTagInput}
-          folders={folders}
-          wide
-        />
+            }}
+            onRemoveTag={(tag) => {
+              if (!activeNote) return;
+              updateActive({ tags: activeNote.tags.filter((x) => x !== tag) });
+            }}
+            tagInput={tagInput}
+            onTagInputChange={setTagInput}
+            folders={folders}
+            wide
+          />
+        </div>
       </div>
     );
   }
 
   /* ── Page layers ────────────────────────────────────────────────── */
 
-  /** Toolbar shared by the root hub and folder pages. */
-  const Toolbar = (pageFolderId: string | null, notesHere: NoteRecord[], tags: string[]) => (
+  /** Toolbar shared by the root hub, folder pages and the unfiled bucket. */
+  const Toolbar = ({
+    folderId: pageFolderId,
+    notes: notesHere,
+    tags,
+    scope,
+  }: {
+    folderId: string | null;
+    notes: NoteRecord[];
+    tags: string[];
+    /** The unfiled bucket page can't host folders — its toolbar hides them. */
+    scope: "root" | "folder" | "unfiled";
+  }) => (
     <div className="flex flex-wrap items-center gap-2">
       <Button size="sm" onClick={() => void handleCreate()}>
         <Plus className="size-3.5" />
         {t("qbank.notes.newNote")}
       </Button>
-      <Button
-        size="sm"
-        variant="outline"
-        onClick={() => {
-          haptic("light");
-          setCreatingFolder(true);
-        }}
-      >
-        <FolderPlus className="size-3.5" />
-        {pageFolderId == null ? t("qbank.notes.folders.new") : t("qbank.notes.folders.newSubfolder")}
-      </Button>
+      {scope !== "unfiled" && (
+        <Button
+          size="sm"
+          variant="outline"
+          onClick={() => {
+            haptic("light");
+            setCreatingFolder(true);
+          }}
+        >
+          <FolderPlus className="size-3.5" />
+          {pageFolderId == null ? t("qbank.notes.folders.new") : t("qbank.notes.folders.newSubfolder")}
+        </Button>
+      )}
       {notesHere.length > 0 && (
         <Button
           size="sm"
@@ -841,7 +940,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
     </>
   );
 
-  /** The ROOT hub layer (PageHeader + toolbar + grids). */
+  /** The ROOT hub layer (PageHeader + toolbar + folder grid + unfiled bucket). */
   const RootPage = () => {
     const { foldersHere, notesHere, tags } = pageContent(null);
     return (
@@ -854,11 +953,20 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
             subtitle={t("notes.page.subtitle")}
           />
           <div className="mt-4 flex flex-col gap-3">
-            {Toolbar(null, notesHere, tags)}
+            {Toolbar({ folderId: null, notes: notesHere, tags, scope: "root" })}
             {creatingFolder && <FolderCreateRow />}
             {selectMode && SelectionStrip(notesHere)}
           </div>
-          {Grids(null, notesHere, foldersHere)}
+          {/* File explorer: the root lists FOLDERS only — loose notes live in
+              the unfiled bucket below, and everything else lives inside a
+              folder page. */}
+          {Grids(null, [], foldersHere)}
+          {notesHere.length > 0 && (
+            <>
+              <SectionHeading className="mt-6">{t("notes.page.section.notes")}</SectionHeading>
+              <UnfiledBucketCard count={notesHere.length} onOpen={pushUnfiled} />
+            </>
+          )}
 
           {notesHere.length === 0 && foldersHere.length === 0 && (
             <div className="mt-6">
@@ -919,11 +1027,54 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
               </React.Fragment>
             ))}
           </div>
-          {Toolbar(pageFolderId, notesHere, tags)}
+          {Toolbar({ folderId: pageFolderId, notes: notesHere, tags, scope: "folder" })}
           {creatingFolder && <FolderCreateRow />}
           {selectMode && SelectionStrip(notesHere)}
           {Grids(pageFolderId, notesHere, foldersHere)}
           {notesHere.length === 0 && foldersHere.length === 0 && (
+            <div className="mt-6">
+              <EmptyState
+                icon={NotebookPen}
+                title={t("notes.page.emptyFolder.title")}
+                description={t("notes.page.emptyFolder.body")}
+                actions={
+                  <Button size="sm" variant="outline" onClick={() => void handleCreate()}>
+                    <Plus className="size-3.5 mr-1" />
+                    {t("qbank.notes.newNote")}
+                  </Button>
+                }
+              />
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  /** The Unfiled bucket layer: loose notes only, opened from the root. */
+  const UnfiledPage = () => {
+    const { notesHere, tags } = pageContent(null);
+    return (
+      <div className="max-w-5xl mx-auto w-full px-4 md:px-8 pb-16">
+        <div className="pt-6 md:pt-8">
+          <button
+            onClick={() => setUnfiledOpen(false)}
+            className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors mb-3"
+          >
+            <ArrowLeft className={cn("size-3.5", rtl && "rtl-flip-x")} />
+            {t("qbank.notes.folders.all")}
+          </button>
+          <div className="flex items-center gap-2 text-xs text-muted-foreground mb-1">
+            <NotepadText className="size-3.5" />
+            <span>{t("qbank.notes.title")}</span>
+          </div>
+          <h1 className="text-2xl md:text-3xl font-bold tracking-tight mb-3">
+            {t("qbank.notes.folders.unfiled")}
+          </h1>
+          {Toolbar({ folderId: null, notes: notesHere, tags, scope: "unfiled" })}
+          {selectMode && SelectionStrip(notesHere)}
+          {Grids(null, notesHere, [])}
+          {notesHere.length === 0 && (
             <div className="mt-6">
               <EmptyState
                 icon={NotebookPen}
@@ -950,8 +1101,8 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
         subpageClassName="osler-page"
         rtl={rtl}
         home={RootPage()}
-        subpage={folderPath.map((id, i) => FolderPage(id, i))}
-        onBack={popFolder}
+        subpage={[...folderPath.map((id, i) => FolderPage(id, i)), unfiledOpen ? UnfiledPage() : null]}
+        onBack={popLayer}
       />
       <DragGhost drag={drag} folders={folders} noteCounts={folderNoteCounts} />
     </motion.div>
@@ -959,6 +1110,36 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
 }
 
 /* ── Small shared pieces ───────────────────────────────────────────── */
+
+/** The root page's "loose notes" bucket — a pseudo-folder row that opens
+ *  the Unfiled layer. Doubles as a drop target (dropping here unfiles). */
+function UnfiledBucketCard({ count, onOpen }: { count: number; onOpen: () => void }) {
+  const { t } = useI18n();
+  return (
+    <button
+      type="button"
+      data-fold-target="root"
+      onClick={onOpen}
+      className="group flex w-full items-center gap-3 rounded-xl border border-border bg-card p-4 text-start transition-colors hover:border-primary/40 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+    >
+      <span
+        className={cn(
+          "flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted transition-colors",
+          "group-hover:text-primary text-muted-foreground",
+        )}
+      >
+        <NotepadText className="size-5" />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-semibold">{t("qbank.notes.folders.unfiled")}</span>
+        <span className="block text-xs text-muted-foreground">
+          {t(count === 1 ? "notes.page.unfiledCountOne" : "notes.page.unfiledCount", { n: count })}
+        </span>
+      </span>
+      <ChevronRight className="size-4 text-muted-foreground/60 group-hover:text-primary rtl-flip-x" />
+    </button>
+  );
+}
 
 /** Chip used as breadcrumb AND drop target on folder pages. */
 function FoldChip({
@@ -1029,6 +1210,7 @@ function FolderCard({
   onOpen: () => void;
 }) {
   const { t } = useI18n();
+  const gateRef = useSwipeGate(draggable);
 
   if (renaming) {
     return (
@@ -1054,10 +1236,11 @@ function FolderCard({
 
   return (
     <div
+      ref={gateRef}
       data-fold-target={draggable ? folder.id : undefined}
       onPointerDown={onPointerDown}
       className={cn(
-        "group rounded-xl border bg-card p-4 cursor-pointer transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+        "group rounded-xl border bg-card p-4 cursor-pointer select-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
         confirmDelete ? "border-destructive/40" : "border-border",
         dragOver
           ? "border-primary bg-primary/5 ring-2 ring-primary/40"

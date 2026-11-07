@@ -394,6 +394,30 @@ export function SelectionBar({
   );
 }
 
+/* ── Swipe gate ─────────────────────────────────────────────────────── */
+
+/**
+ * Blocks the page layer's swipe-back pan for presses that start inside a
+ * drag card. The pan is a NATIVE framer-motion pointerdown listener on the
+ * layer ancestors, so it fires before any React synthetic handler — the
+ * only reliable cut is a native capture-phase listener on the card root
+ * stopping the raw event's propagation. Dragging a note/folder sideways no
+ * longer slides the whole page away (the "drag interferes with swipe-back"
+ * bug); swipes from the page's blank areas (padding, headings, gutters,
+ * sidebar) still dismiss as usual.
+ */
+export function useSwipeGate(active: boolean) {
+  const ref = React.useRef<HTMLDivElement | null>(null);
+  React.useEffect(() => {
+    const el = ref.current;
+    if (!el || !active) return;
+    const stop = (e: PointerEvent) => e.stopPropagation();
+    el.addEventListener("pointerdown", stop, true);
+    return () => el.removeEventListener("pointerdown", stop, true);
+  }, [active]);
+  return ref;
+}
+
 /* ── Note card ──────────────────────────────────────────────────────── */
 
 export function NoteCard({
@@ -424,9 +448,11 @@ export function NoteCard({
   dragGhosting?: boolean;
 }) {
   const { t } = useI18n();
+  const gateRef = useSwipeGate(!!onDragPointerDown);
   const preview = React.useMemo(() => {
     const body = note.body || "";
-    // Strip markdown for preview
+    // Strip markdown for preview — including the callout blockquote's
+    // `[!type]` opening line (the editor hides it; cards must too).
     return body
       .replace(/^#+\s+/gm, "")
       .replace(/\*\*/g, "")
@@ -435,6 +461,7 @@ export function NoteCard({
       .replace(/\[(.*?)\]\(.*?\)/g, "$1")
       .replace(/^\s*[-+]\s+/gm, "")
       .replace(/^\s*\d+\.\s+/gm, "")
+      .replace(/^[ \t]*>[ \t]*\[![a-z-]+\][+-]?\s*/i, "")
       .replace(/^\s*>\s+/gm, "")
       .replace(/\n+/g, " ")
       .trim()
@@ -442,11 +469,14 @@ export function NoteCard({
   }, [note.body]);
 
   return (
-    <div className={cn(
-      "group rounded-xl border bg-card hover:border-primary/40 hover:bg-primary/5 transition-colors p-3 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
-      confirming ? "border-destructive/40" : selected ? "border-primary/50 bg-primary/5" : "border-border",
-      dragGhosting && "opacity-40",
-    )}>
+    <div
+      ref={gateRef}
+      className={cn(
+        "group rounded-xl border bg-card hover:border-primary/40 hover:bg-primary/5 transition-colors p-3 cursor-pointer select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+        confirming ? "border-destructive/40" : selected ? "border-primary/50 bg-primary/5" : "border-border",
+        dragGhosting && "opacity-40",
+      )}
+    >
       <div onClick={selectMode ? onToggleSelect : onOpen} onPointerDown={onDragPointerDown} className="space-y-1">
         <div className="flex items-start justify-between gap-2">
           <div className="flex items-start gap-2 flex-1 min-w-0">
@@ -583,12 +613,15 @@ export function EditorView({
   return (
     <div className="flex flex-col flex-1 min-h-0">
       {/* Title input + folder + tags */}
-      <div className="px-4 py-3 border-b border-border space-y-2.5 shrink-0">
+      <div className={cn("border-b border-border space-y-2.5 shrink-0", wide ? "px-5 py-4" : "px-4 py-3")}>
         <input
           value={note.title}
           onChange={(e) => onUpdate({ title: e.target.value })}
           placeholder={t("qbank.notes.editor.titlePlaceholder")}
-          className="w-full bg-transparent outline-none text-base font-semibold placeholder:text-muted-foreground/60"
+          className={cn(
+            "w-full bg-transparent outline-none placeholder:text-muted-foreground/60",
+            wide ? "text-lg font-bold tracking-tight" : "text-base font-semibold",
+          )}
         />
         {/* Folder picker */}
         <div className="flex items-center gap-1.5">
@@ -657,11 +690,12 @@ export function EditorView({
           max-width and center so long-form writing stays readable.
           When `maximized` (desktop maximize toggle), use a wider max-width so
           the editor fills more of the large viewport — useful on wide monitors. */}
-      <div className={`flex-1 min-h-0 p-3 ${wide ? "flex justify-center" : ""}`}>
+      <div className={cn("flex-1 min-h-0", wide ? "flex justify-center p-4" : "p-3")}>
         <div
-          className={`h-full w-full ${
-            wide ? (maximized ? "max-w-6xl" : "max-w-3xl") : ""
-          }`}
+          className={cn(
+            "h-full w-full",
+            wide && (maximized ? "max-w-6xl" : "max-w-3xl"),
+          )}
         >
           <MilkdownEditor
             value={note.body}

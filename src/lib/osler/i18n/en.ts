@@ -847,6 +847,8 @@ export const en = {
     "notes.page.emptyFolder.body": "No notes here yet — create one, or press-and-hold a note on another page and drag it here.",
     "notes.page.dragTip": "Tip: press-and-hold a note or folder card and drag it onto a folder to file it.",
     "notes.page.moveToRoot": "Move to All notes",
+    "notes.page.unfiledCount": "{n} notes",
+    "notes.page.unfiledCountOne": "1 note",
     "notes.drag.invalidTarget": "A folder can't be dropped inside itself.",
 
     /* Sidebar resize (shared) */

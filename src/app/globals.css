@@ -3978,6 +3978,15 @@ html.osler-ar body,
 .osler-callout-title-break {
   display: none;
 }
+/* The raw `[!type]` marker span (the first line's leading run). The editor
+   paints it WYSIWYG-invisible: the callout type is already carried by the
+   icon + title (and written/rewritten by the callout menu), while the
+   marker text itself survives in the markdown so round-tripping stays
+   lossless and search-index previews strip it separately. */
+.osler-milkdown-editor .milkdown .ProseMirror blockquote.osler-callout .osler-callout-marker,
+.osler-milkdown-article .milkdown .ProseMirror blockquote.osler-callout .osler-callout-marker {
+  display: none;
+}
 .osler-callout .osler-callout-title::before,
 .osler-milkdown-editor .milkdown .ProseMirror blockquote.osler-callout .osler-callout-title::before,
 .osler-milkdown-article .milkdown .ProseMirror blockquote.osler-callout .osler-callout-title::before {

@@ -41,6 +41,7 @@ import { Decoration, DecorationSet } from "@milkdown/kit/prose/view";
 import { ImagePlus, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { ensureAdminStrings } from "@/lib/osler/i18n";
 import { useToast } from "@/hooks/use-toast";
 import { CALLOUT_DEFAULT_TITLES, parseCalloutMarker } from "@/lib/osler/callouts";
 import { CALLOUT_MENU_TYPES, calloutIconSvg } from "@/lib/osler/callout-icons";
@@ -126,9 +127,12 @@ function calloutBlockquoteDecorations(doc: import("@milkdown/kit/prose/model").N
     );
     // Style only the title RUN — lazy-continuation lines share this
     // paragraph, so a paragraph-level decoration would wrap the whole body
-    // in the title's uppercase accent styling. The marker stays visible in
-    // the editor (authors need the raw `[!type]` text). Inline positions
-    // address the paragraph's CONTENT — pos+2, not the node edge at pos+1.
+    // in the title's uppercase accent styling. The raw `[!type]` marker is
+    // split into its own span and hidden (`.osler-callout-marker` in
+    // globals.css) — the type is carried by icon + title, and the marker
+    // text survives in the markdown, rewritten by the callout menu on type
+    // change. Inline positions address the paragraph's CONTENT — pos+2, not
+    // the node edge at pos+1.
     const contentStart = pos + 2;
     let titleEnd = contentStart + first.content.size;
     let breakAt = -1;
@@ -138,9 +142,20 @@ function calloutBlockquoteDecorations(doc: import("@milkdown/kit/prose/model").N
         titleEnd = contentStart + offset;
       }
     });
-    decorations.push(
-      Decoration.inline(contentStart, titleEnd, { class: "osler-callout-title" }),
-    );
+    // The marker occupies the first line's leading `[!type][+-] whitespace`.
+    const firstLine = first.textContent.split("\n")[0] ?? "";
+    const markerMatch = CALLOUT_MARKER_PREFIX_RE.exec(firstLine);
+    const markerEnd = markerMatch ? contentStart + markerMatch[0].length : contentStart;
+    if (markerEnd > contentStart) {
+      decorations.push(
+        Decoration.inline(contentStart, markerEnd, { class: "osler-callout-marker" }),
+      );
+    }
+    if (titleEnd > markerEnd) {
+      decorations.push(
+        Decoration.inline(markerEnd, titleEnd, { class: "osler-callout-title" }),
+      );
+    }
     if (breakAt >= 0) {
       decorations.push(
         Decoration.inline(titleEnd, titleEnd + 1, { class: "osler-callout-title-break" }),
@@ -635,13 +650,24 @@ export function MilkdownEditor({
   enableTopBar = false,
   enableImageUpload = true,
 }: MilkdownEditorProps) {
-  const { t, rtl } = useI18n();
+  const { t, rtl, lang } = useI18n();
   const crepeRef = React.useRef<Crepe | null>(null);
   const wrapperRef = React.useRef<HTMLDivElement>(null);
   const [dragActive, setDragActive] = React.useState(false);
   const [uploading, setUploading] = React.useState(false);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const { openModal, modal } = useMermaidModal();
+
+  // The mermaid flow-editor's strings live in the ADMIN i18n namespace —
+  // admin surfaces mount it with that table already merged, but a student
+  // surface (the Notes editor) mounts this shared editor without it.
+  // Materialize the admin table lazily right before the modal opens.
+  const openMermaid = React.useCallback(
+    (initialCode: string, onSave: (code: string) => void) => {
+      void ensureAdminStrings(lang).then(() => openModal(initialCode, onSave));
+    },
+    [lang, openModal],
+  );
 
   const registerCrepe = React.useCallback((crepe: Crepe | null) => {
     crepeRef.current = crepe;
@@ -732,7 +758,7 @@ export function MilkdownEditor({
 
   const handleEditMermaidBlock = React.useCallback(
     (block: MermaidBlock) => {
-      openModal(block.code, (newCode: string) => {
+      openMermaid(block.code, (newCode: string) => {
         const lines = value.split("\n");
         const next = [
           ...lines.slice(0, block.startLine + 1),
@@ -742,7 +768,7 @@ export function MilkdownEditor({
         onChange(next);
       });
     },
-    [openModal, value, onChange],
+    [openMermaid, value, onChange],
   );
 
   // Click a rendered diagram to edit it. Rendered previews carry the
@@ -764,24 +790,24 @@ export function MilkdownEditor({
   );
 
   const handleInsertMermaid = React.useCallback(() => {
-    openModal("", (newCode: string) => {
+    openMermaid("", (newCode: string) => {
       const insertion = `\n\n\`\`\`mermaid\n${newCode.trim()}\n\`\`\`\n\n`;
       onChange(value + insertion);
     });
-  }, [openModal, value, onChange]);
+  }, [openMermaid, value, onChange]);
 
   // Slash-menu ("/" menu) variant: insert the authored diagram as a mermaid
   // code block at the cursor. Clears the "/" trigger text first, then inserts
   // the fenced block via the milkdown parser (replaces the empty paragraph).
   const handleSlashInsertMermaid = React.useCallback(
     (ctx: Ctx) => {
-      openModal("", (newCode: string) => {
+      openMermaid("", (newCode: string) => {
         const commands = ctx.get(commandsCtx);
         commands.call(clearTextInCurrentBlockCommand.key);
         insert(`\`\`\`mermaid\n${newCode.trim()}\n\`\`\``)(ctx);
       });
     },
-    [openModal],
+    [openMermaid],
   );
 
   // Minimal word count — just the number, no "words" suffix, no chars/lines.

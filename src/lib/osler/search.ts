@@ -243,6 +243,7 @@ function packResult(node: ContentTreeNode): SearchResult | null {  const engine 
  *  and the haystack (notes pages themselves may carry markdown/images). */
 function notePreview(body: string): string {
   return body
+    .replace(/^[ \t]*>[ \t]*\[![a-z-]+\][+-]?\s*/i, "")
     .replace(/\s+/g, " ")
     .replace(/[#*`>]|\[|\]|\(|\)/g, "")
     .trim()
