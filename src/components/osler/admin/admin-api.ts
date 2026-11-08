@@ -1641,7 +1641,7 @@ export interface AdminApiToken {
   id: string;
   name: string;
   prefix: string;
-  scope?: "admin" | "content_admin";
+  scope?: "admin" | "content_admin" | "student";
   createdAt: number;
   lastUsedAt: number | null;
   expiresAt: number | null;
@@ -1651,7 +1651,7 @@ export interface AdminApiToken {
 export const apiTokens = {
   list: () => req<{ items: AdminApiToken[] }>("/v1/admin/tokens"),
   /** The `token` plaintext is returned exactly once, at creation. */
-  create: (name: string, expiresInDays?: number | null, scope?: "admin" | "content_admin") =>
+  create: (name: string, expiresInDays?: number | null, scope?: "admin" | "content_admin" | "student") =>
     req<AdminApiToken & { token: string }>("/v1/admin/tokens", "POST", { name, expiresInDays: expiresInDays ?? null, scope: scope ?? "content_admin" }),
   revoke: (id: string) => req<{ ok: boolean }>(`/v1/admin/tokens/${id}`, "DELETE"),
 };

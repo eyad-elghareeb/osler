@@ -54,7 +54,7 @@ export function ApiTokensSection() {
   const [endpoint, setEndpoint] = React.useState("");
   const [name, setName] = React.useState("");
   const [expiry, setExpiry] = React.useState("90");
-  const [scope, setScope] = React.useState<"admin" | "content_admin">("content_admin");
+  const [scope, setScope] = React.useState<"admin" | "content_admin" | "student">("content_admin");
   const [creating, setCreating] = React.useState(false);
   const [createdToken, setCreatedToken] = React.useState<string | null>(null);
   const [copied, setCopied] = React.useState<string | null>(null);
@@ -179,6 +179,7 @@ export function ApiTokensSection() {
                     <SelectContent>
                       <SelectItem value="content_admin">{t("admin.tokens.scope.contentAdmin")}</SelectItem>
                       <SelectItem value="admin">{t("admin.tokens.scope.admin")}</SelectItem>
+                      <SelectItem value="student">{t("admin.tokens.scope.student")}</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
@@ -206,6 +207,17 @@ export function ApiTokensSection() {
                 <div className="text-xs text-destructive leading-relaxed">
                   <span className="font-semibold">{t("admin.tokens.adminWarningTitle")}: </span>
                   {t("admin.tokens.adminWarning")}
+                </div>
+              </div>
+            )}
+
+            {/* Student Scope Note — hand-a-token tier */}
+            {isAdminUser && scope === "student" && (
+              <div className="mt-2.5 rounded-xl border border-info/30 bg-info-soft p-3 flex items-start gap-2.5">
+                <Shield className="size-4 text-info shrink-0 mt-0.5" />
+                <div className="text-xs text-foreground leading-relaxed">
+                  <span className="font-semibold">{t("admin.tokens.studentTitle")}: </span>
+                  {t("admin.tokens.studentNote")}
                 </div>
               </div>
             )}
@@ -243,7 +255,7 @@ export function ApiTokensSection() {
             {tokens.map((tok) => {
               const expired = tok.expiresAt != null && tok.expiresAt < Date.now();
               const status = tok.revokedAt != null ? "revoked" : expired ? "expired" : "active";
-              const isFullAdmin = tok.scope === "admin";
+              const scopeBadge = tok.scope === "admin" ? "admin" : tok.scope === "student" ? "student" : "content_admin";
               return (
                 <li key={tok.id} className="flex items-center justify-between gap-3 py-3">
                   <div className="min-w-0 flex-1 space-y-1">
@@ -253,11 +265,11 @@ export function ApiTokensSection() {
                         variant="outline"
                         className={cn(
                           "text-[11px] shrink-0 font-medium",
-                          isFullAdmin ? "border-destructive/40 bg-destructive/10 text-destructive" : "border-border bg-muted/40 text-muted-foreground"
+                          scopeBadge === "admin" ? "border-destructive/40 bg-destructive/10 text-destructive" : scopeBadge === "student" ? "border-info/30 text-info" : "border-border bg-muted/40 text-muted-foreground"
                         )}
                       >
-                        {isFullAdmin ? <ShieldCheck className="size-3 me-1" /> : <Shield className="size-3 me-1" />}
-                        {t(isFullAdmin ? "admin.tokens.scope.badgeAdmin" : "admin.tokens.scope.badgeContentAdmin")}
+                        {scopeBadge === "admin" ? <ShieldCheck className="size-3 me-1" /> : <Shield className="size-3 me-1" />}
+                        {t(scopeBadge === "admin" ? "admin.tokens.scope.badgeAdmin" : scopeBadge === "student" ? "admin.tokens.scope.badgeStudent" : "admin.tokens.scope.badgeContentAdmin")}
                       </Badge>
                       <Badge
                         variant="outline"

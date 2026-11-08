@@ -2409,6 +2409,8 @@ export const en = {
     "admin.tokens.desc": "Mint API tokens that let external AI agents connect over MCP to author or manage content. Content Admin tokens create drafts safely; Full Admin tokens have unrestricted direct publish and deletion access.",
     "admin.tokens.adminWarningTitle": "Full Admin Token — Destructive Access",
     "admin.tokens.adminWarning": "Caution: Admin-scoped tokens have unrestricted access. Agents can directly overwrite live student files, delete content objects permanently, unpublish material, and alter platform settings without prior human approval.",
+    "admin.tokens.studentTitle": "Student token — self-service assistant",
+    "admin.tokens.studentNote": "For a student's own AI study assistant: organize their planner and notes, review their attempts and access capped, read-only questions and library indexes. It touches only that student's own data — no authoring, no other users. Hand the token to the student so they can connect their own client.",
     "admin.tokens.endpoint": "MCP endpoint",
     "admin.tokens.connect.claude": "Claude (web & desktop)",
     "admin.tokens.connect.claudeSteps": "Settings → Connectors → Add custom connector — paste the URL and sign in when your browser opens.",
@@ -2428,6 +2430,8 @@ export const en = {
     "admin.tokens.scope.label": "Privilege",
     "admin.tokens.scope.admin": "Full Admin (Full Editing)",
     "admin.tokens.scope.contentAdmin": "Content Admin (Author only)",
+    "admin.tokens.scope.student": "Student (Own data + capped reads)",
+    "admin.tokens.scope.badgeStudent": "Student",
     
     "admin.tokens.createdNotice": "Copy this token now — it will not be shown again.",
     "admin.tokens.copy": "Copy",
