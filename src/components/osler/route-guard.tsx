@@ -125,8 +125,15 @@ function BootScreen() {
     >
       <OslerMark className="w-16 h-16 rounded-2xl shadow-e2" />
       <div className="text-center">
-        <div className="text-base font-semibold">{t("app.name")}</div>
-        <div className="text-xs text-muted-foreground mt-0.5">{t("app.tagline")}</div>
+        {/* The name/tagline come from the loaded osler.config.json, which the
+            client provider resolves AFTER the static prerender painted the
+            config defaults — a textbook benign mismatch. Suppressing on these
+            two text nodes (and only them) keeps hydration from discarding the
+            prerendered tree; the discarded-tree path re-created the root's
+            inline <head> scripts client-side, which is where React's dev-only
+            "script tag while rendering" console error came from (#332). */}
+        <div className="text-base font-semibold" suppressHydrationWarning>{t("app.name")}</div>
+        <div className="text-xs text-muted-foreground mt-0.5" suppressHydrationWarning>{t("app.tagline")}</div>
       </div>
       {stalled ? (
         <div className="flex flex-col items-center gap-3 text-center">
