@@ -1400,8 +1400,8 @@ export function QuizView({
             onToggleAiAssistant();
           }
           break;
-        case "qbank.highlight": if (!isExamMode) { e.preventDefault(); setTool((t) => (t && t !== ERASER_TOOL ? null : color)); } break;
-        case "qbank.eraser": if (!isExamMode) { e.preventDefault(); setTool((t) => (t === ERASER_TOOL ? null : ERASER_TOOL)); } break;
+        case "qbank.highlight": { e.preventDefault(); setTool((t) => (t && t !== ERASER_TOOL ? null : color)); } break;
+        case "qbank.eraser": { e.preventDefault(); setTool((t) => (t === ERASER_TOOL ? null : ERASER_TOOL)); } break;
         case "qbank.notes": if (!isExamMode) { e.preventDefault(); onToggleNotes(); } break;
         case "qbank.notesNew": if (!isExamMode) { e.preventDefault(); onNewNote(); } break;
         case "qbank.quizSettings": if (!isExamMode) { e.preventDefault(); onToggleQuizSettings(); } break;
@@ -1605,9 +1605,10 @@ export function QuizView({
           </div>
         )}
 
-        {/* Annotation tools (highlighter + notes) — inhibited in exam mode:
-            no study aids during a proctored attempt. */}
-        {!readonly && !isExamMode && (
+        {/* Annotation tools (highlighter + notes). The highlighter rides
+            along even in timed/proctored attempts — highlighting the stem is
+            honest work; notes stay barred in exam mode. */}
+        {!readonly && (
           <div className="flex items-center gap-1.5 sm:gap-2" data-walkthrough="qbank-annotate">
             {/* Unified highlighter: colors + eraser tool */}
             <HighlighterToolbar
@@ -1622,20 +1623,23 @@ export function QuizView({
               }}
             />
 
-            {/* Notes button — opens notes sidebar (replaces sticky notes) */}
-            <button
-              onClick={onToggleNotes}
-              className={`size-7 rounded-lg flex items-center justify-center transition-colors shrink-0 ${
-                notesOpen
-                  ? "bg-primary-foreground/30 ring-1 ring-inset ring-primary-foreground/40"
-                  : "bg-primary-foreground/15 hover:bg-primary-foreground/25"
-              }`}
-              title={t("qbank.notes.title")}
-              aria-label={t("qbank.notes.title")}
-              aria-pressed={notesOpen}
-            >
-              <NotebookPen className="size-3.5" />
-            </button>
+            {/* Notes button — opens notes sidebar (replaces sticky notes).
+                Calculator/lab-values/host-artifact sheets remain exam rules. */}
+            {!isExamMode && (
+              <button
+                onClick={onToggleNotes}
+                className={`size-7 rounded-lg flex items-center justify-center transition-colors shrink-0 ${
+                  notesOpen
+                    ? "bg-primary-foreground/30 ring-1 ring-inset ring-primary-foreground/40"
+                    : "bg-primary-foreground/15 hover:bg-primary-foreground/25"
+                }`}
+                title={t("qbank.notes.title")}
+                aria-label={t("qbank.notes.title")}
+                aria-pressed={notesOpen}
+              >
+                <NotebookPen className="size-3.5" />
+              </button>
+            )}
           </div>
         )}
       </header>
