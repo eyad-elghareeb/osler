@@ -1705,6 +1705,243 @@ async function getSelectedDocuments(env: Env, user: SyncUser, kinds: string[]): 
   return getDocumentsBatch(env, user, kindsToFetch);
 }
 
+/** A client-shape rejection from applySyncPush (bad body, OCC conflict,
+ *  oversized document, quota exceeded). The HTTP route turns it into its
+ *  original JSON response; the student MCP host maps it onto a ToolError. */
+export class SyncPushError extends Error {
+  constructor(
+    readonly status: number,
+    readonly payload: Record<string, unknown>,
+  ) {
+    super(typeof payload.error === "string" ? payload.error : "Sync push refused");
+  }
+}
+
+/**
+ * The /v1/sync PUT write path, shared verbatim by the HTTP route and the
+ * student MCP host — agents organizing a student's tracker/notes records must
+ * converge with the client's own pushes, so they reuse the exact same merge
+ * (sync-docs), segmentation (sync-orchestrator), quota projection, retired-kind
+ * cleanup and realtime poke pipeline. The route owns rate limiting, body
+ * parsing and the response envelope; this function owns everything after.
+ *
+ * `sinceByKind` reproduces the per-kind optimistic concurrency headers
+ * (x-sync-since-<kind>) — absent keys skip the check, exactly like absent
+ * headers. `realtimeConn` mirrors the x-osler-realtime-conn header so a poke
+ * can skip the callers' own hub connection.
+ */
+export async function applySyncPush(
+  env: Env,
+  user: SyncUser,
+  body: any,
+  opts: {
+    sinceByKind?: Record<string, number>;
+    realtimeConn?: string | null;
+    waitUntil(promise: Promise<unknown>): void;
+  },
+): Promise<{ response: Record<string, any>; quota: { usedBytes: number; limitBytes: number } }> {
+  const syncShard = userSyncShard(user);
+  await ensureShardSchema(env, "sync", syncShard);
+  const statements: any[] = []; const changedKinds: string[] = []; const response: Record<string, any> = {};
+  const bodyKinds = new Set<string>();
+  for (const kind of SYNC_KINDS) if (body[kind] && typeof body[kind] === "object") bodyKinds.add(kind);
+  const kindsToSync = SYNC_KINDS.filter((kind) => bodyKinds.has(kind));
+  if (!kindsToSync.length) throw new SyncPushError(400, { error: "Invalid progress document" });
+  // Fetch the storage budget and every in-flight document in parallel —
+  // previously each kind's doc was awaited sequentially inside the loop,
+  // stretching a multi-kind push to N round-trips.
+  const [sizeRows, ...currentDocs] = await Promise.all([
+    syncDb(env, syncShard).prepare("SELECT kind, raw_bytes FROM progress_documents WHERE user_id = ?").bind(user.id).all<{ kind: string; raw_bytes: number }>(),
+    ...kindsToSync.map((kind) => getDocument(env, user, kind)),
+  ]);
+  const currentByKind = new Map<string, { records: Record<string, any>; updatedAt: number }>();
+  kindsToSync.forEach((kind, i) => { currentByKind.set(kind, currentDocs[i]); });
+  // All segmented kinds in this push share ONE stored-payload SELECT and
+  // one parallel gunzip, built before the merge loop runs. Previously
+  // every segmented kind issued its own point-SELECT and gunzipped its
+  // rows serially inside the loop — with two segmented kinds that was
+  // two round-trips plus N serial decodes standing between the merges
+  // and the writes.
+  const segmentedInPush = kindsToSync.filter((kind) => SEGMENTED_KINDS.has(kind));
+  // The trailing .catch keeps a fire-and-forget SELECT (an OCC 409 or an
+  // early 400 below) from surfacing as an unhandled rejection; the
+  // awaiting site still treats null as "comparison unavailable".
+  const storedRowsPromise = segmentedInPush.length
+    ? syncDb(env, syncShard).prepare(`SELECT kind, payload, compressed FROM progress_documents WHERE user_id = ? AND (${segmentedInPush.map(() => "kind = ? OR kind LIKE ?").join(" OR ")})`).bind(user.id, ...segmentedInPush.flatMap((kind) => [kind, `${kind}${":"}%`])).all<{ kind: string; payload: string; compressed: number }>().catch(() => null)
+    : null;
+  const retiredSet = new Set<string>(RETIRED_SYNC_KINDS);
+  // Retired kinds (RETIRED_SYNC_KINDS): legacy per-kind docs are dead
+  // weight now that session-bound data rides inside the sessions doc.
+  // Drop the rows lazily — the sizeRows scan above already knows whether
+  // they exist — so they stop counting against the user's storage budget.
+  const retiredCleanup = (sizeRows.results || []).some((row) => retiredSet.has(row?.kind ?? ""))
+    ? [syncDb(env, syncShard).prepare("DELETE FROM progress_documents WHERE user_id = ? AND kind IN ('highlights', 'writtenDrafts')").bind(user.id)]
+    : [];
+  // Per-user storage budget. Rows being rewritten this request are left
+  // out of the baseline and `changedKindBytes` supplies their new size;
+  // a pushed kind that turned out to be a no-op keeps its current size.
+  const changedKindBytes = new Map<string, number>();
+  // The stored segment JSON keyed by physical segment row ("qbank:2"),
+  // shared by every segmented kind — keys are globally unique per user
+  // so one kind can never see another's rows. Unreadable rows stay
+  // absent → always rewritten (self-heal).
+  const storedJson = new Map<string, string>();
+  if (storedRowsPromise) {
+    const storedRows = await storedRowsPromise;
+    if (storedRows) {
+      const decoded = await Promise.all((storedRows.results || []).map(async (row) => {
+        try {
+          return row.compressed ? await gunzipBytes(base64ToBytes(row.payload)) : row.payload;
+        } catch { return null; }
+      }));
+      (storedRows.results || []).forEach((row, i) => {
+        const json = decoded[i];
+        if (json !== null) storedJson.set(row.kind, json);
+      });
+    }
+  }
+  // Phase-2 encode jobs, in body order: the merge loop (pure CPU) kicks
+  // off every kind's gzip concurrently and the validation/statements pass
+  // below awaits them all at once, so a plain kind's merge no longer
+  // waits on the previous kind's encode and a big segmented re-pack does
+  // not stall the kinds behind it.
+  const encoder = new TextEncoder();
+  const pendingEncodes: Array<{
+    kind: string;
+    updatedAt: number;
+    plain?: { mergedBytes: number; recordCount: number };
+    segmented?: { segments: ReturnType<typeof packKindSegments>["segments"]; segmentBytes: number[] };
+    encoded: Promise<Array<string | null> | string>;
+  }> = [];
+  for (const kind of kindsToSync) {
+    const local = body[kind].records;
+    if (!local || typeof local !== "object" || Array.isArray(local)) throw new SyncPushError(400, { error: "Invalid progress document" });
+    const current = currentByKind.get(kind)!;
+    // Per-kind optimistic concurrency: each document compares against
+    // the updatedAt snapshot the client saw for THAT kind, so a qbank
+    // change doesn't spuriously 409 the flashcards write (and vice versa).
+    const since = opts.sinceByKind?.[kind];
+    if (since != null && Number.isFinite(since) && current.updatedAt > since) throw new SyncPushError(409, { error: "Conflict: data has been modified since last fetch", conflict: true, serverUpdatedAt: current.updatedAt, kind });
+    const merged = mergeKind(current.records, local, kind);
+    // Skip the write entirely when nothing changed — avoids burning a D1
+    // write (and bumping updated_at) on every no-op push.
+    if (!merged.changed) {
+      // The stored row still exists and still occupies space — it was
+      // removed from the baseline because its kind is in the push body,
+      // and no write follows, so the projection below adds its real
+      // bytes back. Omitting it here reported ~0 used bytes after a
+      // "Sync Now" that changed nothing, emptying the client's bar.
+      response[kind] = { records: current.records, updatedAt: current.updatedAt };
+      continue;
+    }
+    const updatedAt = now();
+    response[kind] = { records: merged.records, updatedAt };
+    // One poke per LOGICAL kind — segmentation is invisible to the
+    // realtime hub, so a multi-segment push never multiplies pokes.
+    changedKinds.push(kind);
+    if (SEGMENTED_KINDS.has(kind)) {
+      // Orchestrator write path: repack the merged kind into sequential
+      // segments (a new one starts at 85% occupancy) and write only
+      // what changed. Byte-identical segments skip their gzip + write
+      // (see unchangedSegmentKinds); surplus rows from a shrunken
+      // layout plus the pre-segmentation plain row are deleted, so
+      // stale rows can neither serve nor double-count.
+      const rowKinds = (sizeRows.results || []).map((row) => row?.kind ?? "");
+      const existingSegmentCount = rowKinds.filter((k) => splitSegmentKind(k)?.base === kind).length;
+      const hasLegacyPlain = rowKinds.includes(kind);
+      const { segments, deleteKinds } = packKindSegments(kind, merged.records, existingSegmentCount);
+      // Row READS come from the abundant 5M/day budget; every skipped
+      // segment below saves a gzip plus a DELETE+INSERT pair from the
+      // binding 100k/day WRITE budget.
+      const unchanged = unchangedSegmentKinds(segments, storedJson);
+      for (const stale of deleteKinds) {
+        statements.push(syncDb(env, syncShard).prepare("DELETE FROM progress_documents WHERE user_id = ? AND kind = ?").bind(user.id, stale));
+      }
+      if (hasLegacyPlain) {
+        statements.push(syncDb(env, syncShard).prepare("DELETE FROM progress_documents WHERE user_id = ? AND kind = ?").bind(user.id, kind));
+      }
+      // Every segment's byte count feeds the quota projection whether it
+      // is written or skipped. Changed segments encode immediately but
+      // are validated/stored in the phase-2 pass, in body order, below.
+      const segmentBytes = segments.map((segment) => encoder.encode(segment.json).length);
+      changedKindBytes.set(kind, (changedKindBytes.get(kind) ?? 0) + segmentBytes.reduce((sum, bytes) => sum + bytes, 0));
+      pendingEncodes.push({
+        kind,
+        updatedAt,
+        segmented: { segments, segmentBytes },
+        encoded: Promise.all(segments.map(async (segment) => {
+          if (unchanged.has(segment.kind)) return null;
+          return await gzipString(segment.json);
+        })),
+      });
+    } else {
+      const mergedBytes = encoder.encode(merged.json).length;
+      if (mergedBytes > MAX_DOCUMENT_BYTES) throw new SyncPushError(400, { error: "Progress document is too large after merge" });
+      changedKindBytes.set(kind, (changedKindBytes.get(kind) ?? 0) + mergedBytes);
+      pendingEncodes.push({ kind, updatedAt, plain: { mergedBytes, recordCount: Object.keys(merged.records).length }, encoded: gzipString(merged.json) });
+    }
+  }
+  // Phase 2: await every encode, then validate and assemble statements
+  // in body order. The order reproduces the serial path's FIRST-failing
+  // check exactly — same messages, same request outcome — while a
+  // re-pack no longer pays other kinds' serial encode latency ahead of
+  // its own. Segment STORED-size failures abort the request (nothing is
+  // written; the batch has not run), identical to the old mid-loop
+  // early return.
+  const encodedList = await Promise.all(pendingEncodes.map((pending) => pending.encoded));
+  for (let n = 0; n < pendingEncodes.length; n++) {
+    const pending = pendingEncodes[n];
+    if (pending.segmented) {
+      const { segments, segmentBytes } = pending.segmented;
+      const compressed = encodedList[n] as Array<string | null>;
+      for (let i = 0; i < segments.length; i++) {
+        const compressedB64 = compressed[i];
+        if (compressedB64 === null) continue;
+        if (encoder.encode(compressedB64).length > MAX_STORED_PAYLOAD_BYTES) throw new SyncPushError(400, { error: "Progress document is too large to store" });
+        statements.push(syncDb(env, syncShard).prepare("INSERT INTO progress_documents (user_id, kind, payload, compressed, raw_bytes, record_count, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?) ON CONFLICT(user_id, kind) DO UPDATE SET payload = excluded.payload, compressed = 1, raw_bytes = excluded.raw_bytes, record_count = excluded.record_count, updated_at = excluded.updated_at").bind(user.id, segments[i].kind, compressedB64, segmentBytes[i], Object.keys(segments[i].records).length, pending.updatedAt));
+      }
+    } else {
+      const plainInfo = pending.plain!;
+      const compressedB64 = encodedList[n] as string;
+      // Guard the STORED size too: base64 gzip of a 2MB raw doc stays far
+      // under D1's 2MB row limit for compressible progress data, but this
+      // check guarantees it even for incompressible (e.g. already-encoded)
+      // content that gzip can't shrink.
+      if (encoder.encode(compressedB64).length > MAX_STORED_PAYLOAD_BYTES) throw new SyncPushError(400, { error: "Progress document is too large to store" });
+      statements.push(syncDb(env, syncShard).prepare("INSERT INTO progress_documents (user_id, kind, payload, compressed, raw_bytes, record_count, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?) ON CONFLICT(user_id, kind) DO UPDATE SET payload = excluded.payload, compressed = 1, raw_bytes = excluded.raw_bytes, record_count = excluded.record_count, updated_at = excluded.updated_at").bind(user.id, pending.kind, compressedB64, plainInfo.mergedBytes, plainInfo.recordCount, pending.updatedAt));
+    }
+  }
+  // One authoritative total, computed AFTER every kind is known — the
+  // old running sum was checked per kind against a baseline that
+  // excluded all pushed kinds, so a multi-kind push under-counted by
+  // every kind it had not reached yet. Nothing is written before this
+  // check, so a 413 still leaves the pool untouched.
+  const projectedBytes = projectUserStorageBytes({
+    rows: sizeRows.results || [],
+    pushedKinds: bodyKinds,
+    retiredKinds: retiredSet,
+    changedKindBytes,
+  });
+  if (projectedBytes > MAX_USER_STORAGE_BYTES) throw new SyncPushError(413, { error: "Sync storage limit exceeded (25MB per user). Remove old progress to free space.", limit: MAX_USER_STORAGE_BYTES });
+  if (statements.length || retiredCleanup.length) {
+    await syncDb(env, syncShard).batch([...statements, ...retiredCleanup]);
+    // Fire-and-forget poke: the user's other connected devices pull
+    // immediately over the realtime hub (clients no longer idle-poll).
+    // The pushing
+    // connection (x-osler-realtime-conn) is skipped by the hub; a
+    // missing binding (unmigrated instance) or hub failure must never
+    // fail the sync response itself. Only pokes when a live kind
+    // actually changed — a cleanup-only batch needs no fan-out.
+    if (changedKinds.length && env.USER_SYNC_HUB) {
+      opts.waitUntil(env.USER_SYNC_HUB.getByName(user.id).notify(opts.realtimeConn ?? "", changedKinds).catch(() => {}));
+    }
+  }
+  // Include the storage budget in the PUT response so push-only sync
+  // cycles (which no longer HEAD first) keep the client's quota widget
+  // fresh without an extra request.
+  return { response, quota: { usedBytes: projectedBytes, limitBytes: MAX_USER_STORAGE_BYTES } };
+}
+
 async function getSyncHead(env: Env, user: SyncUser): Promise<{ timestamps: Record<string, number>; counts: Record<string, number>; usedBytes: number }> {
   const shard = userSyncShard(user);
   await ensureShardSchema(env, "sync", shard);
@@ -8531,7 +8768,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       if (!name || name.length > 80) return json({ error: "Token name required (max 80 chars)" }, 400, origin, log);
       const days = Number(body.expiresInDays);
       const expiresInDays = Number.isFinite(days) && days > 0 ? Math.min(3650, Math.floor(days)) : null;
-      const requestedScope = body.scope === "admin" ? "admin" : "content_admin";
+      const requestedScope = body.scope === "admin" ? "admin" : body.scope === "student" ? "student" : "content_admin";
       const { token, view } = await mintApiToken(env, session.user.id, session.user.role, name, expiresInDays, requestedScope);
       await auditLog(env, session.user.id, "create_api_token", view.id, { name: view.name, scope: view.scope, expiresAt: view.expiresAt }, log);
       return json({ token, ...view }, 201, origin, log);
@@ -9770,8 +10007,7 @@ export default {
                 FROM analytics_events
                 WHERE event_type = 'js_error' AND created_at >= ?
                 GROUP BY message
-                ORDER BY last_seen DESC
-                LIMIT ?`
+                ORDER BY last_seen DESC                LIMIT ?`
             ).bind(opts.since, opts.limit).all<any>();
             return (rows.results || []).map((r: any) => ({
               message: String(r.message).slice(0, 500),
@@ -9782,6 +10018,22 @@ export default {
               affectedSessions: Number(r.affected_sessions),
             }));
           },
+          // ── Student-scope sync store ──
+          // Binds the worker's own sync machinery for the student MCP tools:
+          // reads go through the one-query batch assembler (segmented kinds
+          // included), writes through applySyncPush — the exact merge the app
+          // pushes with, so agent-organized data converges with the client.
+          // Tool scope-gating happens in rpc dispatch; these bindings are
+          // dropped entirely for authoring tokens by the host interface.
+          studentSyncRead: async (e, user, kinds) => {
+            const { docs, usedBytes } = await getDocumentsBatch(e as Env, user, kinds);
+            return { docs, quota: { usedBytes, limitBytes: MAX_USER_STORAGE_BYTES } };
+          },
+          studentSyncWrite: async (e, user, body, opts) =>
+            applySyncPush(e as Env, user, body, {
+              sinceByKind: opts.sinceByKind,
+              waitUntil: (p) => ctx.waitUntil(p),
+            }),
           waitUntil: (p) => ctx.waitUntil(p),
           rateLimitToken: (tokenId) => rateLimit(tokenId, "mcp_token"),
         });
@@ -10050,8 +10302,6 @@ export default {
         if (!rateLimitUser(session.user.id, "sync_user") || !rateLimit(ip, "sync_ip")) {
           return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         }
-        const syncShard = userSyncShard(session.user);
-        await ensureShardSchema(env, "sync", syncShard);
         let body: any;
         try {
           body = await readJsonBody(request, MAX_GZIP_BODY_BYTES);
@@ -10067,205 +10317,22 @@ export default {
             log,
           );
         }
-        const statements: any[] = []; const changedKinds: string[] = []; const response: Record<string, any> = {};
-        const bodyKinds = new Set<string>();
-        for (const kind of SYNC_KINDS) if (body[kind] && typeof body[kind] === "object") bodyKinds.add(kind);
-        const kindsToSync = SYNC_KINDS.filter((kind) => bodyKinds.has(kind));
-        // Fetch the storage budget and every in-flight document in parallel —
-        // previously each kind's doc was awaited sequentially inside the loop,
-        // stretching a multi-kind push to N round-trips.
-        const [sizeRows, ...currentDocs] = await Promise.all([
-          syncDb(env, syncShard).prepare("SELECT kind, raw_bytes FROM progress_documents WHERE user_id = ?").bind(session.user.id).all<{ kind: string; raw_bytes: number }>(),
-          ...kindsToSync.map((kind) => getDocument(env, session.user, kind)),
-        ]);
-        const currentByKind = new Map<string, { records: Record<string, any>; updatedAt: number }>();
-        kindsToSync.forEach((kind, i) => { currentByKind.set(kind, currentDocs[i]); });
-        // All segmented kinds in this push share ONE stored-payload SELECT and
-        // one parallel gunzip, built before the merge loop runs. Previously
-        // every segmented kind issued its own point-SELECT and gunzipped its
-        // rows serially inside the loop — with two segmented kinds that was
-        // two round-trips plus N serial decodes standing between the merges
-        // and the writes.
-        const segmentedInPush = kindsToSync.filter((kind) => SEGMENTED_KINDS.has(kind));
-        // The trailing .catch keeps a fire-and-forget SELECT (an OCC 409 or an
-        // early 400 below) from surfacing as an unhandled rejection; the
-        // awaiting site still treats null as "comparison unavailable".
-        const storedRowsPromise = segmentedInPush.length
-          ? syncDb(env, syncShard).prepare(`SELECT kind, payload, compressed FROM progress_documents WHERE user_id = ? AND (${segmentedInPush.map(() => "kind = ? OR kind LIKE ?").join(" OR ")})`).bind(session.user.id, ...segmentedInPush.flatMap((kind) => [kind, `${kind}${":"}%`])).all<{ kind: string; payload: string; compressed: number }>().catch(() => null)
-          : null;
-        const retiredSet = new Set<string>(RETIRED_SYNC_KINDS);
-        // Retired kinds (RETIRED_SYNC_KINDS): legacy per-kind docs are dead
-        // weight now that session-bound data rides inside the sessions doc.
-        // Drop the rows lazily — the sizeRows scan above already knows whether
-        // they exist — so they stop counting against the user's storage budget.
-        const retiredCleanup = (sizeRows.results || []).some((row) => retiredSet.has(row?.kind ?? ""))
-          ? [syncDb(env, syncShard).prepare("DELETE FROM progress_documents WHERE user_id = ? AND kind IN ('highlights', 'writtenDrafts')").bind(session.user.id)]
-          : [];
-        // Per-user storage budget. Rows being rewritten this request are left
-        // out of the baseline and `changedKindBytes` supplies their new size;
-        // a pushed kind that turned out to be a no-op keeps its current size.
-        const changedKindBytes = new Map<string, number>();
-        // The stored segment JSON keyed by physical segment row ("qbank:2"),
-        // shared by every segmented kind — keys are globally unique per user
-        // so one kind can never see another's rows. Unreadable rows stay
-        // absent → always rewritten (self-heal).
-        const storedJson = new Map<string, string>();
-        if (storedRowsPromise) {
-          const storedRows = await storedRowsPromise;
-          if (storedRows) {
-            const decoded = await Promise.all((storedRows.results || []).map(async (row) => {
-              try {
-                return row.compressed ? await gunzipBytes(base64ToBytes(row.payload)) : row.payload;
-              } catch { return null; }
-            }));
-            (storedRows.results || []).forEach((row, i) => {
-              const json = decoded[i];
-              if (json !== null) storedJson.set(row.kind, json);
-            });
-          }
+        // Per-kind OCC: the x-sync-since-<kind> value wins; kinds without one
+        // fall back to the legacy blanket If-Unmodified-Since header. Kinds
+        // with neither push unconditionally (same as absent headers).
+        const sinceByKind: Record<string, number> = {};
+        const fallbackSince = request.headers.get("If-Unmodified-Since");
+        for (const kind of SYNC_KINDS) {
+          const raw = request.headers.get(`x-sync-since-${kind}`) ?? fallbackSince;
+          const since = Number(raw);
+          if (raw != null && !isNaN(since)) sinceByKind[kind] = since;
         }
-        // Phase-2 encode jobs, in body order: the merge loop (pure CPU) kicks
-        // off every kind's gzip concurrently and the validation/statements pass
-        // below awaits them all at once, so a plain kind's merge no longer
-        // waits on the previous kind's encode and a big segmented re-pack does
-        // not stall the kinds behind it.
-        const pendingEncodes: Array<{
-          kind: string;
-          updatedAt: number;
-          plain?: { mergedBytes: number; recordCount: number };
-          segmented?: { segments: ReturnType<typeof packKindSegments>["segments"]; segmentBytes: number[] };
-          encoded: Promise<Array<string | null> | string>;
-        }> = [];
-        for (const kind of kindsToSync) {
-          const local = body[kind].records;
-          if (!local || typeof local !== "object" || Array.isArray(local)) return json({ error: "Invalid progress document" }, 400, origin, log);
-          const current = currentByKind.get(kind)!;
-          // Per-kind optimistic concurrency: each document compares against
-          // the updatedAt snapshot the client saw for THAT kind, so a qbank
-          // change doesn't spuriously 409 the flashcards write (and vice versa).
-          const sinceRaw = request.headers.get(`x-sync-since-${kind}`) ?? request.headers.get("If-Unmodified-Since");
-          if (sinceRaw) {
-            const since = Number(sinceRaw);
-            if (!isNaN(since) && current.updatedAt > since) return json({ error: "Conflict: data has been modified since last fetch", conflict: true, serverUpdatedAt: current.updatedAt, kind }, 409, origin, log);
-          }
-          const merged = mergeKind(current.records, local, kind);
-          // Skip the write entirely when nothing changed — avoids burning a D1
-          // write (and bumping updated_at) on every no-op push.
-          if (!merged.changed) {
-            // The stored row still exists and still occupies space — it was
-            // removed from the baseline because its kind is in the push body,
-            // and no write follows, so the projection below adds its real
-            // bytes back. Omitting it here reported ~0 used bytes after a
-            // "Sync Now" that changed nothing, emptying the client's bar.
-            response[kind] = { records: current.records, updatedAt: current.updatedAt };
-            continue;
-          }
-          const updatedAt = now();
-          response[kind] = { records: merged.records, updatedAt };
-          // One poke per LOGICAL kind — segmentation is invisible to the
-          // realtime hub, so a multi-segment push never multiplies pokes.
-          changedKinds.push(kind);
-          if (SEGMENTED_KINDS.has(kind)) {
-            // Orchestrator write path: repack the merged kind into sequential
-            // segments (a new one starts at 85% occupancy) and write only
-            // what changed. Byte-identical segments skip their gzip + write
-            // (see unchangedSegmentKinds); surplus rows from a shrunken
-            // layout plus the pre-segmentation plain row are deleted, so
-            // stale rows can neither serve nor double-count.
-            const rowKinds = (sizeRows.results || []).map((row) => row?.kind ?? "");
-            const existingSegmentCount = rowKinds.filter((k) => splitSegmentKind(k)?.base === kind).length;
-            const hasLegacyPlain = rowKinds.includes(kind);
-            const { segments, deleteKinds } = packKindSegments(kind, merged.records, existingSegmentCount);
-            // Row READS come from the abundant 5M/day budget; every skipped
-            // segment below saves a gzip plus a DELETE+INSERT pair from the
-            // binding 100k/day WRITE budget.
-            const unchanged = unchangedSegmentKinds(segments, storedJson);
-            for (const stale of deleteKinds) {
-              statements.push(syncDb(env, syncShard).prepare("DELETE FROM progress_documents WHERE user_id = ? AND kind = ?").bind(session.user.id, stale));
-            }
-            if (hasLegacyPlain) {
-              statements.push(syncDb(env, syncShard).prepare("DELETE FROM progress_documents WHERE user_id = ? AND kind = ?").bind(session.user.id, kind));
-            }
-            // Every segment's byte count feeds the quota projection whether it
-            // is written or skipped. Changed segments encode immediately but
-            // are validated/stored in the phase-2 pass, in body order, below.
-            const segmentBytes = segments.map((segment) => encoder.encode(segment.json).length);
-            changedKindBytes.set(kind, (changedKindBytes.get(kind) ?? 0) + segmentBytes.reduce((sum, bytes) => sum + bytes, 0));
-            pendingEncodes.push({
-              kind,
-              updatedAt,
-              segmented: { segments, segmentBytes },
-              encoded: Promise.all(segments.map(async (segment) => {
-                if (unchanged.has(segment.kind)) return null;
-                return await gzipString(segment.json);
-              })),
-            });
-          } else {
-            const mergedBytes = encoder.encode(merged.json).length;
-            if (mergedBytes > MAX_DOCUMENT_BYTES) return json({ error: "Progress document is too large after merge" }, 400, origin, log);
-            changedKindBytes.set(kind, (changedKindBytes.get(kind) ?? 0) + mergedBytes);
-            pendingEncodes.push({ kind, updatedAt, plain: { mergedBytes, recordCount: Object.keys(merged.records).length }, encoded: gzipString(merged.json) });
-          }
-        }
-        // Phase 2: await every encode, then validate and assemble statements
-        // in body order. The order reproduces the serial path's FIRST-failing
-        // check exactly — same messages, same request outcome — while a
-        // re-pack no longer pays other kinds' serial encode latency ahead of
-        // its own. Segment STORED-size failures abort the request (nothing is
-        // written; the batch has not run), identical to the old mid-loop
-        // early return.
-        const encodedList = await Promise.all(pendingEncodes.map((pending) => pending.encoded));
-        for (let n = 0; n < pendingEncodes.length; n++) {
-          const pending = pendingEncodes[n];
-          if (pending.segmented) {
-            const { segments, segmentBytes } = pending.segmented;
-            const compressed = encodedList[n] as Array<string | null>;
-            for (let i = 0; i < segments.length; i++) {
-              const compressedB64 = compressed[i];
-              if (compressedB64 === null) continue;
-              if (encoder.encode(compressedB64).length > MAX_STORED_PAYLOAD_BYTES) return json({ error: "Progress document is too large to store" }, 400, origin, log);
-              statements.push(syncDb(env, syncShard).prepare("INSERT INTO progress_documents (user_id, kind, payload, compressed, raw_bytes, record_count, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?) ON CONFLICT(user_id, kind) DO UPDATE SET payload = excluded.payload, compressed = 1, raw_bytes = excluded.raw_bytes, record_count = excluded.record_count, updated_at = excluded.updated_at").bind(session.user.id, segments[i].kind, compressedB64, segmentBytes[i], Object.keys(segments[i].records).length, pending.updatedAt));
-            }
-          } else {
-            const plainInfo = pending.plain!;
-            const compressedB64 = encodedList[n] as string;
-            // Guard the STORED size too: base64 gzip of a 2MB raw doc stays far
-            // under D1's 2MB row limit for compressible progress data, but this
-            // check guarantees it even for incompressible (e.g. already-encoded)
-            // content that gzip can't shrink.
-            if (encoder.encode(compressedB64).length > MAX_STORED_PAYLOAD_BYTES) return json({ error: "Progress document is too large to store" }, 400, origin, log);
-            statements.push(syncDb(env, syncShard).prepare("INSERT INTO progress_documents (user_id, kind, payload, compressed, raw_bytes, record_count, updated_at) VALUES (?, ?, ?, 1, ?, ?, ?) ON CONFLICT(user_id, kind) DO UPDATE SET payload = excluded.payload, compressed = 1, raw_bytes = excluded.raw_bytes, record_count = excluded.record_count, updated_at = excluded.updated_at").bind(session.user.id, pending.kind, compressedB64, plainInfo.mergedBytes, plainInfo.recordCount, pending.updatedAt));
-          }
-        }
-        // One authoritative total, computed AFTER every kind is known — the
-        // old running sum was checked per kind against a baseline that
-        // excluded all pushed kinds, so a multi-kind push under-counted by
-        // every kind it had not reached yet. Nothing is written before this
-        // check, so a 413 still leaves the pool untouched.
-        const projectedBytes = projectUserStorageBytes({
-          rows: sizeRows.results || [],
-          pushedKinds: bodyKinds,
-          retiredKinds: retiredSet,
-          changedKindBytes,
+        const { response, quota } = await applySyncPush(env, session.user, body, {
+          sinceByKind: Object.keys(sinceByKind).length ? sinceByKind : undefined,
+          realtimeConn: request.headers.get("x-osler-realtime-conn"),
+          waitUntil: (promise) => ctx.waitUntil(promise),
         });
-        if (projectedBytes > MAX_USER_STORAGE_BYTES) return json({ error: "Sync storage limit exceeded (25MB per user). Remove old progress to free space.", limit: MAX_USER_STORAGE_BYTES }, 413, origin, log);
-        if (statements.length || retiredCleanup.length) {
-          await syncDb(env, syncShard).batch([...statements, ...retiredCleanup]);
-          // Fire-and-forget poke: the user's other connected devices pull
-          // immediately over the realtime hub (clients no longer idle-poll).
-          // The pushing
-          // connection (x-osler-realtime-conn) is skipped by the hub; a
-          // missing binding (unmigrated instance) or hub failure must never
-          // fail the sync response itself. Only pokes when a live kind
-          // actually changed — a cleanup-only batch needs no fan-out.
-          if (changedKinds.length && env.USER_SYNC_HUB) {
-            ctx.waitUntil(env.USER_SYNC_HUB.getByName(session.user.id).notify(request.headers.get("x-osler-realtime-conn") ?? "", changedKinds).catch(() => {}));
-          }
-        }
-        // Include the storage budget in the PUT response so push-only sync
-        // cycles (which no longer HEAD first) keep the client's quota widget
-        // fresh without an extra request.
-        return json({ ...response, quota: { usedBytes: projectedBytes, limitBytes: MAX_USER_STORAGE_BYTES } }, 200, origin, log);
+        return json({ ...response, quota }, 200, origin, log);
       }
 
       return json({ error: "Not found" }, 404, origin, log);

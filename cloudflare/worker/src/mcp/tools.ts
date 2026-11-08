@@ -7,7 +7,7 @@
  *      deletion, hotfixes, asset management, smart manifest sync, article metadata, and config updates.
  */
 
-import type { McpEnv } from "./auth";
+import type { McpEnv, TokenScope } from "./auth";
 import { decodePdfInput, extractPdfPages } from "./pdf-text";
 import { parseMcqText, parseWrittenText } from "./pdf-structure";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT } from "../backfill-adopt";
@@ -15,6 +15,7 @@ import { clampInt, r2KeyTooLong, bytesToDataUri, MAX_DRAFT_BODY_BYTES, ROUNDTRIP
 import { escapeLike, ledgerFrom, listingPageCap, copyPageSize, opReserve, isBackfillCategory, BACKFILL_CATEGORIES, parseBackfillScope, parseCopyPrefix, type OpLedger } from "../backfill-scope";
 import { sha1Hex, syncDraftFromLive } from "../publish-guard";
 import { EXAM_TOOLS } from "./exam-tools";
+import { STUDENT_TOOLS } from "./student-tools";
 
 export interface McpLog {
   info(msg: string, extra?: Record<string, unknown>): void;
@@ -28,7 +29,7 @@ export interface McpCtx {
   userId: string;
   username: string;
   tokenId: string;
-  scope: "admin" | "content_admin";
+  scope: TokenScope;
   log: McpLog;
   audit(action: string, targetId: string | null, detail: Record<string, unknown> | null): Promise<void>;
   getReviewQueue?(status?: string): Promise<any[]>;
@@ -64,6 +65,22 @@ export interface McpCtx {
   origin?: string;
   /** Host waitUntil — keeps post-response exam work (release emails) alive. */
   waitUntil?(promise: Promise<unknown>): void;
+  /** Student-only sync store (host binds the worker's own sync helpers) —
+   *  present ONLY for student-scope tokens. Read returns the requested kind
+   *  documents plus the quota across those kinds; write applies through the
+   *  app's own push path (applySyncPush) and throws a SyncPushError-shaped
+   *  failure ({ status, payload }) when the push is refused. */
+  syncRead?(kinds: readonly string[]): Promise<{
+    docs: Record<string, { records: Record<string, any>; updatedAt: number }>;
+    quota: { usedBytes: number; limitBytes: number };
+  }>;
+  syncWrite?(
+    body: Record<string, Record<string, any>>,
+    opts: { sinceByKind?: Record<string, number> },
+  ): Promise<{
+    response: Record<string, any>;
+    quota: { usedBytes: number; limitBytes: number };
+  }>;
 }
 
 /** Tool-logic failure surfaced to the agent as an isError tool result. */
@@ -88,6 +105,16 @@ export interface ToolDef {
   description: string;
   inputSchema: { type: "object"; properties: Record<string, unknown>; required?: string[] };
   run(ctx: McpCtx, args: any): Promise<unknown>;
+  /** Token scopes this tool is visible/callable from. Omit for the default:
+   *  authoring-tier machinery, callable from admin and content_admin only —
+   *  a student token never sees it in tools/list and gets a clear parse
+   *  error on a direct call. Student tools list `["student"]` explicitly. */
+  scopes?: readonly TokenScope[];
+}
+
+/** Scope gate for tools/list and tools/call. */
+export function toolForScope(tool: ToolDef, scope: TokenScope): boolean {
+  return tool.scopes ? tool.scopes.includes(scope) : scope !== "student";
 }
 
 // ─── Shared internals ────────────────────────────────────────────────────────
@@ -3097,8 +3124,9 @@ export const TOOLS: ToolDef[] = [
 ];
 
 export function findTool(name: string): ToolDef | undefined {
-  return TOOLS.find((t) => t.name === name) ?? EXAM_TOOLS.find((t) => t.name === name);
+  return ALL_TOOLS.find((t) => t.name === name);
 }
 
-/** The full catalog: content/sync/admin tools plus the exam-mode suite. */
-export const ALL_TOOLS: ToolDef[] = [...TOOLS, ...EXAM_TOOLS];
+/** The full catalog: content/sync/admin tools plus the exam-mode and
+ *  student-scope suites. */
+export const ALL_TOOLS: ToolDef[] = [...TOOLS, ...EXAM_TOOLS, ...STUDENT_TOOLS];

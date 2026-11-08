@@ -7,7 +7,7 @@
  * management helpers are consumed by the /v1/admin/tokens routes in index.ts.
  */
 
-import { generateApiToken, touchToken, verifyApiToken, type McpEnv } from "./auth";
+import { generateApiToken, touchToken, verifyApiToken, type McpEnv, type TokenScope } from "./auth";
 import { ledgerFrom, type OpLedger } from "../backfill-scope";
 import { SERVER_NAME, SERVER_VERSION } from "./instructions";
 import { ERR_PARSE, handleRpc, MAX_BODY_BYTES } from "./rpc";
@@ -26,6 +26,18 @@ export interface McpHost {
   r2Put(env: any, key: string, text: string | Uint8Array, contentType?: string): Promise<void>;
   r2Delete?(env: any, key: string): Promise<void>;
   r2List?(env: any, prefix: string, limit?: number, cursor?: string): Promise<{ keys: string[]; truncated: boolean; cursor?: string }>;
+  /** Student-scope sync store: the host binds the worker's own sync helpers
+   *  (getDocumentsBatch / applySyncPush) so student organize tools reuse the
+   *  exact merge the app pushes through. Both are gated to student tokens in
+   *  createCtx — authoring scopes never get the bindings at all. */
+  studentSyncRead?(env: any, user: { id: string; sync_shard: number | null }, kinds: readonly string[]): Promise<{
+    docs: Record<string, { records: Record<string, any>; updatedAt: number }>;
+    quota: { usedBytes: number; limitBytes: number };
+  }>;
+  studentSyncWrite?(env: any, user: { id: string; sync_shard: number | null }, body: Record<string, Record<string, any>>, opts: { sinceByKind?: Record<string, number> }): Promise<{
+    response: Record<string, any>;
+    quota: { usedBytes: number; limitBytes: number };
+  }>;
   validateContent(contentType: string, parsed: unknown): string[];
   publishObject?(env: any, objectId: string, reviewerId: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean }): Promise<{ ok: boolean; hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string }>;
   unpublishObject?(env: any, objectId: string, actorId: string): Promise<{ ok: boolean }>;
@@ -199,6 +211,11 @@ export async function handleMcpRequest(request: Request, env: any & McpEnv, orig
     getAuditTrail: host.getAuditTrail ? (opts) => host.getAuditTrail!(env, opts) : undefined,
     getAnalyticsOverview: host.getAnalyticsOverview ? (days) => host.getAnalyticsOverview!(env, days) : undefined,
     getJsErrors: host.getJsErrors ? (opts) => host.getJsErrors!(env, opts) : undefined,
+    // Student sync bindings gate on the token scope: authoring scopes never
+    // receive these host bindings at all — the sync store is the owner's
+    // personal study record, which is exactly the student surface.
+    syncRead: host.studentSyncRead && auth.scope === "student" ? (kinds) => host.studentSyncRead!(env, { id: auth.userId, sync_shard: auth.syncShard }, kinds) : undefined,
+    syncWrite: host.studentSyncWrite && auth.scope === "student" ? (body, opts) => host.studentSyncWrite!(env, { id: auth.userId, sync_shard: auth.syncShard }, body, opts) : undefined,
     uuid: () => crypto.randomUUID(),
     origin,
     waitUntil: host.waitUntil ? (promise) => host.waitUntil!(promise) : undefined,
@@ -217,7 +234,7 @@ export interface ApiTokenView {
   id: string;
   name: string;
   prefix: string;
-  scope: "admin" | "content_admin";
+  scope: TokenScope;
   createdAt: number;
   lastUsedAt: number | null;
   expiresAt: number | null;
@@ -234,7 +251,7 @@ export async function listApiTokens(env: McpEnv, userId: string): Promise<ApiTok
     id: r.id,
     name: r.name,
     prefix: r.prefix,
-    scope: (r.scopes === "admin" || r.scopes === "full_admin" ? "admin" : "content_admin") as "admin" | "content_admin",
+    scope: (r.scopes === "admin" || r.scopes === "full_admin" ? "admin" : r.scopes === "student" ? "student" : "content_admin") as TokenScope,
     createdAt: r.created_at,
     lastUsedAt: r.last_used_at ?? null,
     expiresAt: r.expires_at ?? null,
@@ -255,11 +272,14 @@ export async function mintApiToken(
   const tokenId = crypto.randomUUID();
   const t = Date.now();
   const expiresAt = expiresInDays && expiresInDays > 0 ? t + expiresInDays * 86_400_000 : null;
-  // If user is not super admin, they can ONLY mint content_admin tokens.
-  const scope: "admin" | "content_admin" =
-    userRole === "admin" && (requestedScope === "admin" || requestedScope === "full_admin")
-      ? "admin"
-      : "content_admin";
+  // "student" is self-service (any user, own data only). Authoring scopes stay
+  // role-gated: non-super-admins can only mint content_admin.
+  const scope: TokenScope =
+    requestedScope === "student"
+      ? "student"
+      : userRole === "admin" && (requestedScope === "admin" || requestedScope === "full_admin")
+        ? "admin"
+        : "content_admin";
 
   await env.DB.prepare("INSERT INTO api_tokens (id, user_id, name, prefix, token_hash, scopes, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
     .bind(tokenId, userId, name.slice(0, 80), prefix, tokenHash, scope, t, expiresAt)

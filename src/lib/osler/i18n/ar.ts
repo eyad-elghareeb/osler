@@ -2405,6 +2405,8 @@ export const ar = {
     "admin.tokens.desc": "أنشئ رموز API تتيح لوكلاء الذكاء الاصطناعي الخارجيين الاتصال عبر MCP لتأليف المحتوى أو إدارته. رموز مدير المحتوى تنشئ مسودات بأمان، بينما تملك رموز المدير الشامل صلاحيات نشر وحذف مباشرة غير مقيدة.",
     "admin.tokens.adminWarningTitle": "رمز بصلاحيات مدير شامل — وصول مباشر",
     "admin.tokens.adminWarning": "تنبيه: تملك الرموز بصلاحية المدير الشامل وصولاً غير مقيد. يمكن للوكلاء استبدال ملفات الطلاب المنشورة مباشرة، وحذف كائنات المحتوى نهائياً، وإلغاء النشر، وتعديل إعدادات المنصة دون موافقة بشرية مسبقة.",
+    "admin.tokens.studentTitle": "رمز طالب — مساعد ذاتي الخدمة",
+    "admin.tokens.studentNote": "لمساعد الدراسة الشخصي الخاص بالطالب: ينظم مخططه وملاحظاته، ويستعرض محاولاته، ويطّلع على أسئلة للقراءة فقط وبحدود وفهارس المكتبة. يمسّ بيانات هذا الطالب فقط — لا تأليف ولا مستخدمين آخرين. سلّم الرمز للطالب ليتصل بعميله الخاص.",
     "admin.tokens.endpoint": "نقطة نهاية MCP",
     "admin.tokens.connect.claude": "Claude (الويب وتطبيق سطح المكتب)",
     "admin.tokens.connect.claudeSteps": "الإعدادات ← Connectors ← Add custom connector — الصق الرابط وسجّل الدخول عند فتح المتصفح.",
@@ -2424,6 +2426,8 @@ export const ar = {
     "admin.tokens.scope.label": "الصلاحية",
     "admin.tokens.scope.admin": "مدير كامل (تعديل ونشر شامل)",
     "admin.tokens.scope.contentAdmin": "مدير محتوى (تأليف ومسودات فقط)",
+    "admin.tokens.scope.student": "طالب (بياناته الخاصة + قراءة مقيدة)",
+    "admin.tokens.scope.badgeStudent": "طالب",
     
     "admin.tokens.createdNotice": "انسخ هذا الرمز الآن — لن يُعرض مرة أخرى.",
     "admin.tokens.copy": "نسخ",
