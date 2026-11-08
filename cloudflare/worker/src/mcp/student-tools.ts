@@ -276,6 +276,7 @@ export const STUDENT_TOOLS: ToolDef[] = [
           for (const [childId, child] of Object.entries(next)) {
             if (child && !child.deletedAt && (child.boardId === id || child.parentId === id)) {
               next[childId] = { ...child, deletedAt: now, updatedAt: now };
+              applied.push(childId);
             }
           }
         }
@@ -365,7 +366,8 @@ export const STUDENT_TOOLS: ToolDef[] = [
         while (stack.length && results.length < limit) {
           const node = stack.shift();
           if (!node || typeof node !== "object") continue;
-          if (Array.isArray(node.items) && node.items.length) {
+          // Branch nodes — grouping folders — are never results; leaves are.
+          if (Array.isArray(node.items)) {
             stack.push(...node.items);
             continue;
           }
