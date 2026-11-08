@@ -72,6 +72,7 @@ This is the complete HTTP API reference for the Osler Cloud Worker backend (`clo
    - [Email endpoints](#email-endpoints)
    - [Analytics endpoints](#analytics-endpoints)
    - [Instance endpoints](#instance-endpoints)
+   - [Curriculum endpoints](#curriculum-endpoints)
 7. [Common error patterns & how to handle them](#7-common-error-patterns--how-to-handle-them)
 8. [Revision history](#8-revision-history)
 
@@ -368,6 +369,34 @@ The category's `manifest.json` (the same shape `npm run generate-manifests` prod
 
 - `404 {"error":"Not found"}` — the manifest does not exist in the `content-manifests/` R2 bucket.
 - `503 {"error":"Content storage not configured"}` — the `CONTENT` R2 binding is missing.
+
+---
+
+### GET /v1/curriculum
+
+The instance's **curriculum sheet**: the admin-defined folder → lecture
+tree (Study Tracker's import source), served from its dedicated R2 file
+(`_osler.curriculum.json`). When the instance has never written one, the
+section embedded in `osler.config.json` (if any) is served instead, so
+legacy instances keep working; an instance with neither returns empty
+arrays.
+
+- **Auth**: none
+- **Rate limit**: `content` bucket — 240 req/min per IP.
+- **Errors**: `503 {"error":"Content storage not configured"}` when the `CONTENT` R2 binding is missing.
+
+```bash
+curl -s https://osler-cloud.example.workers.dev/v1/curriculum
+```
+
+```json
+{
+  "tracks": [],
+  "tree": [ { "type": "folder", "id": "cf-1", "name": "Cardiology", "children": [ { "type": "lecture", "id": "cl-1", "name": "Heart Failure", "links": [], "todos": [] } ] } ],
+  "updatedAt": 1794150000000,
+  "updatedBy": null
+}
+```
 
 ---
 
@@ -1213,6 +1242,63 @@ Missing or invalid token — `401`:
 ```json
 { "error": "Authentication required" }
 ```
+
+---
+
+### MCP study tokens (self-service)
+
+Self-service endpoints for the MCP server's **API-token** half: any
+signed-in user can list, mint, and revoke tokens bound to **their own**
+account (`docs/mcp.md` covers the agent side). A mint through these routes
+**always receives scope `student`** — the server hard-forces it, so a
+study token can never become an authoring token here; staff mint authoring
+tokens from the admin panel (`/v1/mcp/token`) instead. Minting is
+user-rate-limited.
+
+- **Auth**: required (session `Bearer`)
+
+#### GET /v1/account/mcp-tokens
+
+Lists the current user's tokens without their secrets.
+
+```bash
+curl -s https://osler-cloud.example.workers.dev/v1/account/mcp-tokens \
+  -H "authorization: Bearer eyJhbGciOiJIUzI1NiJ9...."
+```
+
+```json
+{ "items": [ { "id": "…", "name": "My study agent", "scope": "student", "createdAt": "2026-11-08T…", "lastUsedAt": null, "expiresAt": null } ] }
+```
+
+#### POST /v1/account/mcp-tokens
+
+Mints a token. The plaintext token is returned **once** — only its SHA-256
+hash is stored.
+
+| Field | Type | Required | Notes |
+| --- | --- | --- | --- |
+| `name` | string ≤80 | yes | Display name shown in Settings → AI agents |
+| `expiresInDays` | number 1–3650 | no | Omitted/`null` = no expiry |
+
+```bash
+curl -s -X POST https://osler-cloud.example.workers.dev/v1/account/mcp-tokens \
+  -H "authorization: Bearer eyJhbGciOiJIUzI1NiJ9...." \
+  -H "content-type: application/json" \
+  -d '{ "name": "My study agent", "expiresInDays": 90 }'
+```
+
+Response — `201`:
+
+```json
+{ "token": "osler_mcp_…", "id": "…", "name": "My study agent", "scope": "student", "expiresAt": "…" }
+```
+
+Errors: missing/long name `400`; mint burst `429`; missing token `401`.
+
+#### DELETE /v1/account/mcp-tokens/:id
+
+Revokes one of the current user's own tokens (id from the list). `404`
+when the id belongs to someone else or no longer exists. Success: `{ "ok": true }`.
 
 ---
 
@@ -3126,6 +3212,20 @@ the rest.
 | `GET` | `/v1/admin/tokens` | admin roles | Issued API tokens (metadata only, never the secret). |
 | `GET` | `/v1/admin/webhooks` | admin roles | Registered webhook endpoints and recent delivery status. |
 
+### Curriculum endpoints
+
+The curriculum doc lives in its own R2 file (`_osler.curriculum.json`) —
+never inside `osler.config.json` — with one write path
+(`curriculum.ts` → envelope validation → audit `update_curriculum`).
+`PUT /v1/admin/config` **forwards** any embedded `curriculum` section into
+that file (so legacy config writers keep landing data in the right
+place), and `GET /v1/config` overlays the file when present.
+
+| Method | Path | Auth | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/v1/admin/curriculum` | admin + `content_admin` | Full stamped curriculum doc (`tracks`, `tree`, `updatedAt`, `updatedBy`). |
+| `PUT` | `/v1/admin/curriculum` | admin + `content_admin` | Replace the doc. Body is the curriculum object (`{ "tree": [...] }`); invalid shapes are refused with the validator's message (`400`). Success: `{ ok: true, updatedAt, lectures }`. |
+
 ---
 
 ## 7. Common error patterns & how to handle them
@@ -3296,5 +3396,6 @@ If a user reports "my progress was lost", the most common cause is that they had
 | --- | --- |
 | Initial | API reference extracted from `cloudflare/worker/src/index.ts`. Covers all 39 public, authenticated, sync, and admin endpoints. |
 | 2026-07-31 | Added the public R2 content endpoints (`GET /v1/content/<category>/<path>` and `GET /v1/content-manifests/<category>/manifest.json`), their `CORP: cross-origin` override, and the httpOnly route-gating cookie note. Covers 41 endpoints. |
+| 2026-11-08 | Added the curriculum endpoints (`GET /v1/curriculum` public sheet, `GET/PUT /v1/admin/curriculum` on the dedicated R2 file) and the self-service MCP study-token routes (`GET/POST/DELETE /v1/account/mcp-tokens`, forced `student` scope). Documented the `/v1/config` curriculum overlay + config-PUT forwarding. |
 
 For the changelog of the Worker itself, see [`../CHANGELOG.md`](../CHANGELOG.md). For deployment-related changes (env vars, migrations, R2 binding), see [`cloudflare-backend.md`](./cloudflare-backend.md).

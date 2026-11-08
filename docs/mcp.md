@@ -1,15 +1,44 @@
-# MCP Server — AI-agent content authoring
+# MCP Server — AI-agent authoring & study assistant
 
 Osler ships an MCP (Model Context Protocol) server on the same Cloudflare
-Worker that serves the app (`POST /v1/mcp`, Streamable HTTP transport). It lets
-administrators connect AI agents (Claude Code, Claude Desktop, Cursor, …) to
-author content: parse source material into Osler packs, upload everything in
-one batch, run server-side validation, and submit work for review.
+Worker that serves the app (`POST /v1/mcp`, Streamable HTTP transport). It
+lets every authenticated user connect AI agents (Claude Code, Claude
+Desktop, Cursor, …) to the platform:
 
-## Approval model
+- **Students** get a study-assistant over their *own* data — planner,
+  notes, questions (read-only), attempts and history — with anti-extraction
+  sizing baked in. No admin role is needed; a student mints their token
+  themselves in **Settings → AI agents**.
+- **Content admins** connect agents to author content: parse source
+  material into packages, upload everything in one batch, run server-side
+  validation, and submit work for review.
+- **Site admins** additionally hold the unrestricted tier (publish, delete,
+  config, observability).
 
-By default, tokens are minted with **content_admin** scope, which is capped
-at the authoring surface:
+## Scope tiers
+
+Every scope — including the authoring ones — also sees the full
+**student suite** (owner-bound to the token's own data), so an authoring
+agent can still read the operator's own planner/notes without a second
+token. Higher tiers are additive on top of that baseline.
+
+### `student` — self-service, owner-bound
+
+| Student token can | Student token cannot |
+|---|---|
+| read + write the owner's own synced study data through the worker's real sync merge | see any other user's data |
+| `tracker_summary` / `tracker_organize` (bulk move/rename/reschedule/done/delete with tombstone cascade) | publish, author, or edit platform content |
+| `notes_search`, `attempt_summary` (own sessions: accuracy, mode, duration) | see exams or any attempt payloads beyond aggregates |
+| `content_search` (manifest indexes: titles/paths/counts only) | download pack bodies or explanations en masse |
+| `question_read` (one pack, 2 stems per call, ≤5; answers/explanations redacted until `reveal: true` for an already-made attempt) | |
+
+Anti-piracy is **structural, not permission-based**: no tool will dump a
+pack body by any means; extraction is slow by construction (sizing, not
+gating); exams never appear (they are not served through the content
+routes at all); and MCP subrequests share the worker's subrequest
+counter, so a runaway agent hits the real edge limit.
+
+### `content_admin` (default) — authoring surface
 
 | content_admin token can | content_admin token cannot |
 |---|---|
@@ -31,7 +60,9 @@ one round-trip, same per-item ownership rules, and a single bad item fails
 inline without aborting the batch. Bulk delete keeps the two-step confirm,
 with the token bound to the exact id set.
 
-A site admin can also mint an **admin**-scoped token from the same panel.
+### `admin` — unrestricted (trusted agents only)
+
+A site admin can also mint an **admin**-scoped token from the admin panel.
 That's a materially different trust level: `publish_content`,
 `approve_content`, `reject_content`, `unpublish_content`,
 `delete_content_object`, `update_published_content`, and `update_config` are
@@ -42,9 +73,20 @@ autonomously. Admin scope additionally unlocks observability tools
 (`get_analytics_overview`, `get_js_errors`) mirroring the admin analytics
 dashboard, plus review-triage bulk tools (`bulk_approve_content`,
 `bulk_reject_content` with per-item reasons) and `get_object_diff`
-(draft/pending/published side by side). Only mint admin scope for an agent you'd trust with direct
+(draft/pending/published side by side). Authoring/admin tooling also covers
+curriculum: `curriculum_read` (normalize + summarize
+`_osler.curriculum.json` — lesson tree, counts) and `curriculum_write`
+(replace the tree with a validated normalized one through the same single
+R2 write path every curriculum surface uses, audited). Both are available
+to `content_admin` and `admin`. Only mint admin scope for an agent you'd trust with direct
 production write access; use the default content_admin scope for anything
 you want a human to review first.
+
+Tokens are minted three ways, all ending in the same revocable list
+(**Settings → AI agents**): self-service `/v1/account/mcp-tokens`
+(list/mint/revoke, any signed-in user — the server forces a plain user's
+scope to `student`), the admin panel `/v1/mcp/token` route (mint any scope
+the role allows), and OAuth dynamic registration (below).
 
 ## Setup
 
@@ -57,21 +99,27 @@ you want a human to review first.
 1. In Claude: **Settings → Connectors → Add custom connector** (desktop:
    **Settings → Connectors → Browse connectors → Add custom connector**).
 2. Paste the MCP endpoint URL: `https://<worker-host>/v1/mcp`.
-3. A browser window opens asking you to sign in to your Osler admin site and
+3. A browser window opens asking you to sign in to your Osler site and
    approve the client. Approve — you're connected.
 
 Under the hood the client discovers the OAuth metadata automatically
 (`/.well-known/oauth-authorization-server`), registers itself (dynamic
-client registration, PKCE S256), and exchanges the authorization code for a
-token whose scope you pick on the consent page: **Content authoring**
-(`content_admin`, the default — capped at the authoring surface above) or
-**Full admin** (`admin` — the unrestricted tier, gated behind the same
-admin-only tools as a manual admin token). Only an approver with role
-`admin` is offered the full-admin option, and the worker enforces that
-server-side: a `content_admin` approver can only ever grant
-`content_admin`, so privilege can never escalate through OAuth. That token
-is an ordinary row in **Settings → AI Agents** — visible, renameable by
-re-minting, and revocable like any manual token; audit actions
+client registration, PKCE S256), and exchanges the authorization code for
+a token whose scope you pick on the consent page (`/mcp-authorize` in the
+student app shell; `/admin/mcp-authorize` remains as a wrapper for staff
+deep links): **Student** (any signed-in user — a plain account is locked
+to this tier physically), **Content authoring** (`content_admin`, the
+default for staff — capped at the authoring surface above) or **Full
+admin** (`admin` — the unrestricted tier, gated behind the same
+admin-only tools as a manual admin token). The worker enforces the grant
+matrix server-side: a plain user can only ever grant `student`
+(downgraded automatically, with an audit record), a `content_admin`
+approver can only grant `content_admin`, and only an `admin` approver is
+offered the full-admin option — privilege can never escalate through
+OAuth. A demoted admin's previously granted admin OAuth grants are
+invalidated at token exchange. That token is an ordinary row in
+**Settings → AI agents** — visible, renameable by re-minting, and
+revocable like any manual token; audit actions
 `mcp_oauth_authorize` / `mcp_oauth_token_grant` record who approved what
 (including the granted scope).
 
@@ -93,7 +141,11 @@ headers empty and complete the browser sign-in when prompted.
 
 ### Manual token (any client)
 
-Mint a token in **Settings → AI Agents** (optionally with an expiry), then:
+Any signed-in user can mint a token on themselves in
+**Settings → AI agents** (a student session always gets the `student`
+scope — the server forces it; staff pick a tier). Staff mint lower tiers
+the same way from the admin panel's AI Agents section (optionally with an
+expiry), then:
 
 #### Claude Code
 
@@ -145,6 +197,19 @@ bearer_token_env_var = "OSLER_MCP_TOKEN"
 ```
 
 ## Tools
+
+**Student suite — every scope sees it (owner-bound to the token's own data):**
+
+| Tool | Purpose |
+|---|---|
+| `sync_state` / `sync_read` | Read the owner's own synced study data through the worker's real sync merge (`getDocumentsBatch`) — per-kind incremental tokens, 409s carry the server `updatedAt` |
+| `sync_write` | Write the owner's own data through the real merge path (`applySyncPush`) — concurrent device writes surface as recoverable `SyncPushError`, never clobbered |
+| `tracker_summary` | Planner overview: boards, lanes, items, counts, overdue flags |
+| `tracker_organize` | Bulk planner edits: move / rename / reschedule / set-done / promote / delete (tombstone cascade), pushed through the sync write path |
+| `notes_search` | Full-text search over the owner's own notes |
+| `content_search` | Content catalog search over manifest indexes — titles, paths, counts; never bodies |
+| `question_read` | Read up to 5 stems of ONE pack (`2` default per call); `correct`/`explanation` redacted unless `reveal: true`, and reveal only reflects what the owner already attempted |
+| `attempt_summary` | The owner's own session history: accuracy, tutor/timed mode, duration; per-attempt rows + aggregates |
 
 Authoring surface (default `content_admin` scope):
 
@@ -252,8 +317,10 @@ the live library):
   is refused). Registered redirect URIs must be `https://`, loopback
   `http://localhost[:port]`, or a custom app scheme, and never carry a
   fragment. The granted scope is approver-chosen (`content_admin` default,
-  `admin` only grantable by `admin` approvers — enforced at both authorize
-  and token time, including a demotion re-check), and exchanged tokens land
+  `admin` only grantable by `admin` approvers, `student` always available —
+  a plain account is downgraded to it automatically — all enforced at both
+  authorize and token time, including a demotion re-check that invalidates
+  a demoted admin's outstanding admin grants), and exchanged tokens land
   in the same revocable token list.
 - Non-POST requests are rejected before any token lookup, so scans/bots
   hitting this public path don't cost a D1 round-trip.
