@@ -2473,12 +2473,17 @@ export const en = {
     "admin.tokens.lastUsed": "Last used",
     "admin.tokens.neverUsed": "never",
 
-    // ── MCP OAuth consent page (/admin/mcp-authorize) ──────────────────────
+    // ── MCP OAuth consent page (/admin/mcp-authorize + /mcp-authorize) ─────
     "mcp.auth.title": "Authorize MCP client",
-    "mcp.auth.subtitle": "An AI app wants to connect to this Osler instance over MCP. Approving lets it author content on your behalf.",
+    "mcp.auth.subtitle": "An AI app wants to connect to this Osler instance over MCP. Approving lets it act on your behalf at the access level you pick.",
     "mcp.auth.scopeBadge": "Content authoring",
     "mcp.auth.scopeDesc":
       "Create and edit drafts, upload assets, validate, and submit work for review. Publishing, deleting, and config changes stay locked behind admin-only tools.",
+    "mcp.auth.scopeStudent": "Student access",
+    "mcp.auth.scopeStudentDesc":
+      "See and organize only this account's own study data: your planner, notes, attempts and session history, plus library search and capped question reading. No authoring tools, no other users' data, no admin surfaces.",
+    "mcp.auth.studentOnly":
+      "Student accounts connect clients with student access only — the agent sees your own planner, notes, attempts and study content, nothing wider.",
     "mcp.auth.signedInAs": "Approving as",
     "mcp.auth.scopeLabel": "Access level",
     "mcp.auth.scopeAdmin": "Full admin",
@@ -2486,6 +2491,8 @@ export const en = {
       "Everything in content authoring, plus approving and publishing content, deleting objects, editing published files, and changing site configuration. Only grant this to agents you fully trust.",
     "mcp.auth.allow": "Authorize access",
     "mcp.auth.deny": "Deny",
+    "mcp.auth.needSignIn": "Sign in to your Osler account to authorize this connection.",
+    "mcp.auth.goSignIn": "Sign in",
     "mcp.auth.errorTitle": "Authorization failed",
     "mcp.auth.error.client": "This app isn’t registered with your Osler instance. Restart the connect flow from the app, or register it first.",
     "mcp.auth.error.invalid": "This authorization request is invalid or incomplete. Restart the connect flow from your app.",
@@ -2493,7 +2500,9 @@ export const en = {
     "mcp.auth.noRequest": "No authorization request was found — this page opens automatically when an MCP client connects.",
     "mcp.auth.connectHint": "To connect an app, copy the MCP endpoint from Settings → AI Agents and paste it into your client.",
     "mcp.auth.openSettings": "Open AI Agents settings",
+    "mcp.auth.openAgentSettings": "Open AI Agents settings",
     "mcp.auth.backToAdmin": "Back to admin",
+    "mcp.auth.backToApp": "Back to the app",
     "mcp.auth.revokeNote":
       "You can revoke access anytime — OAuth-granted tokens appear in the AI Agents token list alongside manual ones.",
     "admin.tokens.expires": "Expires",

@@ -9864,9 +9864,9 @@ export default {
         url.pathname.startsWith("/v1/mcp/oauth/")
       ) {
         const oauthHost: McpOAuthHost = {
-          requireAdminSession: async (req) => {
+          requireWebSession: async (req) => {
             const s = await requireUser(req, env, ctx);
-            return s && isAdminOrContent(s)
+            return s
               ? { id: s.user.id, username: s.user.username, displayName: s.user.display_name, role: s.user.role }
               : null;
           },

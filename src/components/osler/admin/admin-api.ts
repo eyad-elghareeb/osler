@@ -1656,6 +1656,16 @@ export const apiTokens = {
   revoke: (id: string) => req<{ ok: boolean }>(`/v1/admin/tokens/${id}`, "DELETE"),
 };
 
+/** Self-service MCP tokens for the student Settings surface (any signed-in
+ *  user). The mint route hard-forces the student scope server-side, so these
+ *  calls are safe regardless of who opens the page. */
+export const selfApiTokens = {
+  list: () => req<{ items: AdminApiToken[] }>("/v1/account/mcp-tokens"),
+  create: (name: string, expiresInDays?: number | null) =>
+    req<AdminApiToken & { token: string }>("/v1/account/mcp-tokens", "POST", { name, expiresInDays: expiresInDays ?? null }),
+  revoke: (id: string) => req<{ ok: boolean }>(`/v1/account/mcp-tokens/${id}`, "DELETE"),
+};
+
 /* ── Exams (admin) ───────────────────────────────────────────────────────────── */
 
 export interface AdminExam {

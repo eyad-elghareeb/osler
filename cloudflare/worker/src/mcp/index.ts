@@ -281,7 +281,7 @@ export async function mintApiToken(
   const scope: TokenScope =
     requestedScope === "student"
       ? "student"
-      : userRole === "admin"
+      : ["admin", "content_admin"].includes(userRole)
         ? requestedScope === "content_admin" ? "content_admin" : "admin"
         : "student";
 
