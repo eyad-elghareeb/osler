@@ -169,7 +169,7 @@ export function SelfApiTokensSection({ username, showToast }: SelfApiTokensSecti
         </div>
         <div className="mt-2">
           <AnimatedDisclosure label={t(`${connectKey}.label`)} icon={Bot}>
-            <ul className="space-y-1 pl-5 list-disc text-xs text-muted-foreground marker:text-muted-foreground">
+            <ul className="space-y-1 ps-5 list-disc text-xs text-muted-foreground marker:text-muted-foreground">
               <li>{t(`${connectKey}.claude`)}</li>
               <li>{t(`${connectKey}.cursor`)}</li>
               <li>{t(`${connectKey}.generic`)}</li>
