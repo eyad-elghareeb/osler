@@ -10212,7 +10212,8 @@ export default {
       }
       if (request.method === "POST" && url.pathname === "/v1/account/mcp-tokens") {
         if (!rateLimitUser(session.user.id, "mcp-token")) return json({ error: "Too many token requests — try again in a minute" }, 429, origin, log);
-        const body = await readJson(request);
+        let body: any;
+        try { body = await readJson(request); } catch { return json({ error: "Invalid JSON body" }, 400, origin, log); }
         const name = typeof body.name === "string" ? body.name.trim() : "";
         if (!name || name.length > 80) return json({ error: "Token name required (max 80 chars)" }, 400, origin, log);
         const days = Number(body.expiresInDays);
