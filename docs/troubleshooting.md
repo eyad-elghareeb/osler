@@ -350,6 +350,16 @@ Redeploy. If you have other Workers consuming your 5-cron quota, consolidate or 
 
 ---
 
+### 2.11 `npx vitest run` fails with 34 "environment boot" errors on a live instance
+
+**Symptom.** Every test file fails at import with the pool failing to start, mentioning an unresolvable service binding — typically the `EMAIL` auxiliary worker. Fresh checkouts pass; your deployed instance fails.
+
+**Likely cause.** `vitest-pool-workers` reads the deployed `wrangler.toml`. Live instances bind real service bindings (`[[services]]` entries such as the email relay) that the test pool cannot resolve without their auxiliary workers running — upstream's template ships those bindings commented out, which is why the template tests pass.
+
+**Fix.** Since the 2026-11 test config split, `cloudflare/worker/vitest.config.mts` prefers `wrangler.vitest.toml` — a mirrored copy of the live config with the `EMAIL` `[[services]]` block commented out — and falls back to the stock `wrangler.toml` for template instances. After changing bindings in `wrangler.toml`, mirror them into `wrangler.vitest.toml` (keeping the service binding commented). Verify with `npx vitest run` — the suite should boot all 34 files.
+
+---
+
 ## 3. Database migration issues
 
 ### 3.1 `npm run db:migrate` errors with `D1_ERROR: near "REPLACE": syntax error`
@@ -563,6 +573,14 @@ In Google Cloud Console → APIs & Services → Credentials → your OAuth 2.0 C
 npx wrangler d1 execute osler-cloud --remote --command \
   "UPDATE sessions SET revoked_at = strftime('%s','now')*1000 WHERE user_id = '<user-id>' AND revoked_at IS NULL;"
 ```
+
+### 4.10 The "AI agents" section is missing or tokens can't be minted
+
+**Symptom.** Settings shows no AI-agents section, or minting a token fails with a permission error.
+
+**Likely cause.** The section needs a cloud session — a local guest account has no server identity to bind tokens to, so Settings shows a sign-in prompt instead. On the server, a user whose role is not `admin` or `content_admin` can only mint **student**-scope tokens (self-service); requesting authoring scopes as a plain student is refused — that needs a staff-issued token from Admin → Settings.
+
+**Fix.** Sign in with a cloud account (Settings → Account). Students mint their own tokens in Settings → AI agents; the mint always succeeds for the student scope because the server forces non-staff roles to it. Admins can mint any scope at Admin → Settings → API tokens. Tokens connect through `POST /v1/mcp` (bearer-token MCP) or the OAuth flow (consent page at `/mcp-authorize` for any signed-in user; students can only grant the student tier).
 
 ---
 
