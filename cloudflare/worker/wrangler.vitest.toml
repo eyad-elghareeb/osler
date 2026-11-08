@@ -1,0 +1,176 @@
+# Test-scoped worker config — local wrapper of wrangler.toml for vitest-pool-workers.
+#
+# Live instances bind real service bindings (for example a per-instance EMAIL
+# relay) that the pool cannot resolve without their auxiliary workers running,
+# so running the suite against the deployed wrangler.toml fails every test file
+# at environment boot. vitest.config.mts therefore prefers this file when it
+# exists: keep it a manual copy of wrangler.toml with any [[services]] binding
+# commented out. The stock template's email block is commented already, so for
+# template instances both files are effectively identical — the split matters
+# only once setup enables live bindings. Instances receive both files through
+# the core file sync; refresh this copy after changing bindings in wrangler.toml.
+
+name = "osler-cloud"
+main = "src/index.ts"
+compatibility_date = "2026-07-23"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+
+[[d1_databases]]
+binding = "DB"
+database_name = "osler-cloud"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+
+# ── Dedicated exams database (REQUIRED for exam mode) ──
+# Exams, attempts and per-question stats live in their OWN database: exam
+# traffic (hall-burst autosaves, deadline sweeps, scores panels) never
+# touches the core database's quota or latency path, and exam data gets its
+# own 500 MB free-tier storage ceiling. Setup:
+#   npx wrangler d1 create osler-exams        # paste the id below
+#   npm run db:migrate:exams                  # applies migrations-exams/
+# There is deliberately no core-DB fallback: without this binding every
+# /v1/exams* route answers 503 exams_not_configured and the student/admin
+# surfaces hide exams behind the engines.exam flag in osler.config.json.
+[[d1_databases]]
+binding = "EXAMS_DB"
+database_name = "osler-exams"
+database_id = "REPLACE_WITH_EXAMS_D1_DATABASE_ID"
+migrations_dir = "migrations-exams"
+
+# ── BEGIN optional D1 shards (managed by `npm run db:shard`) ──
+# progress_documents is partitioned USER-BY-USER across a pool of numbered
+# sync databases — every kind of a user's sync data lives in exactly one
+# shard, recorded on the user row (users.sync_shard, core DB). Six shards ×
+# 500 MB free-tier ceiling ≈ 2.5 GB of usable sync storage; telemetry keeps
+# its own database. Read/write row quotas (5M reads / 100K writes per day)
+# are ACCOUNT-WIDE — sharding multiplies only storage. Uncomment all seven
+# blocks and run `npm run db:shard`: it creates the databases, fills the IDs
+# in, applies their migrations, backfills users.sync_shard, moves each
+# user's rows from a legacy single sync database (if one exists) into their
+# shard, and verifies. Deploying WITHOUT these bindings keeps everything in
+# the DB above (the worker falls back to it), so sharding is strictly opt-in.
+#
+# [[d1_databases]]
+# binding = "DB_SYNC_1"
+# database_name = "osler-sync-1"
+# database_id = "REPLACE_WITH_SYNC_1_D1_ID"
+# migrations_dir = "migrations-sync"
+#
+# [[d1_databases]]
+# binding = "DB_SYNC_2"
+# database_name = "osler-sync-2"
+# database_id = "REPLACE_WITH_SYNC_2_D1_ID"
+# migrations_dir = "migrations-sync"
+#
+# [[d1_databases]]
+# binding = "DB_SYNC_3"
+# database_name = "osler-sync-3"
+# database_id = "REPLACE_WITH_SYNC_3_D1_ID"
+# migrations_dir = "migrations-sync"
+#
+# [[d1_databases]]
+# binding = "DB_SYNC_4"
+# database_name = "osler-sync-4"
+# database_id = "REPLACE_WITH_SYNC_4_D1_ID"
+# migrations_dir = "migrations-sync"
+#
+# [[d1_databases]]
+# binding = "DB_SYNC_5"
+# database_name = "osler-sync-5"
+# database_id = "REPLACE_WITH_SYNC_5_D1_ID"
+# migrations_dir = "migrations-sync"
+#
+# [[d1_databases]]
+# binding = "DB_SYNC_6"
+# database_name = "osler-sync-6"
+# database_id = "REPLACE_WITH_SYNC_6_D1_ID"
+# migrations_dir = "migrations-sync"
+#
+# [[d1_databases]]
+# binding = "DB_TELEMETRY"
+# database_name = "osler-telemetry"
+# database_id = "REPLACE_WITH_TELEMETRY_D1_ID"
+# migrations_dir = "migrations-telemetry"
+# ── END optional D1 shards ──
+
+# Optional: R2 bucket for web-admin content storage.
+# Create with: wrangler r2 bucket create osler-content
+# Remove or comment out this block if you don't use web-admin content management.
+[[r2_buckets]]
+binding = "CONTENT"
+bucket_name = "osler-content"
+
+# Durable Object that holds per-user WebSocket connections for realtime sync
+# pokes ("your other device just pushed — pull now"). SQLite-backed classes
+# are free-tier eligible; the hub hibernates between pokes, so idle sockets
+# cost neither duration nor requests.
+[durable_objects]
+bindings = [{ name = "USER_SYNC_HUB", class_name = "UserSyncHub" }]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["UserSyncHub"]
+
+# Cron triggers — runs the cleanup job (expired sessions, OAuth states,
+# password-reset tokens, audit-log entries older than 1 year). The free tier
+# allows up to 5 cron triggers.
+[triggers]
+crons = ["0 * * * *"]
+
+[vars]
+# Set this to the Pages/custom-domain origin hosting the Osler app.
+# Multiple origins are not supported; set this to the exact origin
+# (scheme + host + port) the browser uses to load your app.
+ALLOWED_ORIGIN = "http://localhost:3000"
+# Set to true after configuring TURNSTILE_SECRET_KEY and publishing its site key.
+# PRODUCTION INSTANCES SHOULD ENABLE THIS: with the flag off, login brute-force
+# protection relies only on rate limits + the D1 lockout. Turnstile adds a
+# free human-verification gate on register/login/reset that distributed
+# attackers cannot parallelize.
+TURNSTILE_ENABLED = "false"
+# The Worker callback base URL. Replace after first deployment.
+WORKER_URL = "http://localhost:8787"
+# Per-invocation subrequest budget for bulk admin work (adopt/backfill/copy/
+# publish/manifest rebuilds). Every bulk loop draws from ONE shared ledger
+# per invocation and stops while headroom is left, so the same code converges
+# slowly on Workers Free (~50 subrequests/invocation — leave this commented
+# out for the free-safe default of 40) and fast on paid plans (~1000).
+# Paid instances handling large libraries should set:
+# BULK_OP_BUDGET = "800"
+# Frontend origin used for password-reset / email-verify links and required
+# by the admin email test endpoint. Must match the Pages/custom-domain origin
+# above in practice. Uncomment and set for any instance that sends email:
+# APP_ORIGIN = "https://your-app.pages.dev"
+
+# ── Optional: transactional email delivery ──
+# Three interchangeable providers (sendEmail picks the first fully configured):
+#   0. Service binding (same-account, PREFERRED) — requests ride Cloudflare's
+#      private network and can only originate from a Worker on the SAME
+#      account, so the relay needs no public URL at all. Deploy both workers
+#      on one account, then uncomment:
+# [[services]]
+# binding = "EMAIL"
+# service = "osler-email"
+#      plus the shared-token secret (must match the relay's EMAIL_TOKEN):
+#        npx wrangler secret put EMAIL_WORKER_TOKEN
+#   1. Gmail SMTP relay worker (cloudflare/email-worker) over HTTPS —
+#      cross-account / URL mode. Set EMAIL_WORKER_URL here and
+#      EMAIL_WORKER_TOKEN as a SECRET (must match the relay
+#      worker's EMAIL_TOKEN secret):
+#        npx wrangler secret put EMAIL_WORKER_TOKEN
+#   2. Resend — branded domain sending (RESEND_API_KEY + EMAIL_FROM secrets).
+# With none configured, password-reset/verification endpoints report
+# "Email is disabled" instead of failing.
+
+# ── Optional: live Cloudflare quota data (admin analytics panel) ──
+# Without these, GET /v1/admin/analytics/cloudflare-limits serves D1-derived
+# estimates and the panel shows "Estimated" + connect steps. To go live:
+#   1. Paste your 32-hex-char Cloudflare account ID below.
+#   2. Set the token as a SECRET (never commit it here):
+#        npx wrangler secret put CF_ANALYTICS_TOKEN
+#      The token needs one permission: Account → Account Analytics → Read.
+#      Optionally add Account → D1 → Read so the panel's D1 storage gauge
+#      shows real database file sizes instead of per-table estimates.
+#   3. Redeploy the Worker. Full guide: docs/cloudflare-analytics.md
+# CF_ACCOUNT_ID = "00000000000000000000000000000000"
+# CF_R2_BUCKET = "osler-content"
