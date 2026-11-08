@@ -167,6 +167,26 @@ export async function cloudEnabled(): Promise<boolean> {
   return !!await cloudConfig();
 }
 
+/**
+ * Exam-family request: one silent re-auth retry on 401. An attempt runs while
+ * the tab may be backgrounded (throttled timers), so the proactive refresh
+ * loop can miss and the stored access token goes stale mid-exam; without the
+ * retry every autosave fails silently until submit dies too. restoreCloud-
+ * Session is the existing rotation path (session → refresh token, race
+ * tolerant); if it cannot re-auth, the original 401 still throws.
+ */
+async function requestWithAuthRetry<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const session = readCloudSession();
+  try {
+    return await request<T>(path, init, session?.token);
+  } catch (error) {
+    if (!(error instanceof CloudApiError) || error.status !== 401) throw error;
+    const restored = await restoreCloudSession(session);
+    if (!restored) throw error;
+    return request<T>(path, init, restored.token);
+  }
+}
+
 export async function cloudGoogleEnabled(): Promise<boolean> {
   const status = await request<{ googleEnabled: boolean }>("/v1/health", { method: "GET" });
   return status.googleEnabled;
@@ -1145,7 +1165,7 @@ export async function listExams(): Promise<{ exams: ExamSummary[]; folders?: Exa
   const session = readCloudSession();
   if (!session) return null;
   try {
-    return await request<{ exams: ExamSummary[]; folders?: ExamFolderInfo[]; serverTime: number }>("/v1/exams", { method: "GET" }, session.token);
+    return await requestWithAuthRetry<{ exams: ExamSummary[]; folders?: ExamFolderInfo[]; serverTime: number }>("/v1/exams", { method: "GET" });
   } catch (error) {
     if (error instanceof CloudApiError && error.status === 404) return { exams: [], serverTime: Date.now() };
     throw error;
@@ -1157,7 +1177,7 @@ export async function fetchExamResults(): Promise<{ results: ExamResultSummary[]
   const session = readCloudSession();
   if (!session) return null;
   try {
-    return await request<{ results: ExamResultSummary[]; serverTime: number }>("/v1/exams/results", { method: "GET" }, session.token);
+    return await requestWithAuthRetry<{ results: ExamResultSummary[]; serverTime: number }>("/v1/exams/results", { method: "GET" });
   } catch (error) {
     if (error instanceof CloudApiError && error.status === 404) return { results: [], serverTime: Date.now() };
     throw error;
@@ -1166,24 +1186,21 @@ export async function fetchExamResults(): Promise<{ results: ExamResultSummary[]
 
 /** Start a new attempt (or resume an in-progress one — the worker decides). */
 export async function startExamAttempt(examId: string): Promise<ExamStartPayload> {
-  const session = readCloudSession();
-  return request<ExamStartPayload>(`/v1/exams/${encodeURIComponent(examId)}/start`, { method: "POST" }, session?.token);
+  return requestWithAuthRetry<ExamStartPayload>(`/v1/exams/${encodeURIComponent(examId)}/start`, { method: "POST" });
 }
 
 /** Re-fetch an attempt's runtime state (used after a reload). */
 export async function fetchExamAttempt(examId: string, attemptId: string): Promise<ExamStartPayload> {
-  const session = readCloudSession();
-  return request<ExamStartPayload>(`/v1/exams/${encodeURIComponent(examId)}/attempts/${encodeURIComponent(attemptId)}`, { method: "GET" }, session?.token);
+  return requestWithAuthRetry<ExamStartPayload>(`/v1/exams/${encodeURIComponent(examId)}/attempts/${encodeURIComponent(attemptId)}`, { method: "GET" });
 }
 
 /** Autosave in-progress answers (throttled by the caller; ~20s). Choice
  *  indexes for MCQ/EMQ/passage items, free text for written items. */
 export async function saveExamProgress(examId: string, attemptId: string, answers: Record<string, ExamAnswerValue>): Promise<{ ok: boolean; savedAt: number }> {
-  const session = readCloudSession();
-  return request<{ ok: boolean; savedAt: number }>(`/v1/exams/${encodeURIComponent(examId)}/attempts/${encodeURIComponent(attemptId)}/progress`, {
+  return requestWithAuthRetry<{ ok: boolean; savedAt: number }>(`/v1/exams/${encodeURIComponent(examId)}/attempts/${encodeURIComponent(attemptId)}/progress`, {
     method: "PUT",
     body: JSON.stringify({ answers }),
-  }, session?.token);
+  });
 }
 
 /** Final submit. Server grades; the score is only returned when released. */
@@ -1192,17 +1209,15 @@ export async function submitExamAttempt(
   attemptId: string,
   answers: Record<string, ExamAnswerValue>,
 ): Promise<{ ok: boolean; attempt: ExamAttemptInfo; released: boolean; scorePercent?: number; correctCount?: number; totalQuestions?: number }> {
-  const session = readCloudSession();
-  return request(`/v1/exams/${encodeURIComponent(examId)}/attempts/${encodeURIComponent(attemptId)}/submit`, {
+  return requestWithAuthRetry(`/v1/exams/${encodeURIComponent(examId)}/attempts/${encodeURIComponent(attemptId)}/submit`, {
     method: "POST",
     body: JSON.stringify({ answers }),
-  }, session?.token);
+  });
 }
 
 /** The released verdict for one attempt (score + optional per-question review). */
 export async function fetchExamAttemptResult(examId: string, attemptId: string): Promise<ExamAttemptResult> {
-  const session = readCloudSession();
-  return request<ExamAttemptResult>(`/v1/exams/${encodeURIComponent(examId)}/attempts/${encodeURIComponent(attemptId)}/result`, { method: "GET" }, session?.token);
+    return requestWithAuthRetry<ExamAttemptResult>(`/v1/exams/${encodeURIComponent(examId)}/attempts/${encodeURIComponent(attemptId)}/result`, { method: "GET" });
 }
 
 /* ── Guest presence ──
