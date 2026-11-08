@@ -211,11 +211,13 @@ export async function handleMcpRequest(request: Request, env: any & McpEnv, orig
     getAuditTrail: host.getAuditTrail ? (opts) => host.getAuditTrail!(env, opts) : undefined,
     getAnalyticsOverview: host.getAnalyticsOverview ? (days) => host.getAnalyticsOverview!(env, days) : undefined,
     getJsErrors: host.getJsErrors ? (opts) => host.getJsErrors!(env, opts) : undefined,
-    // Student sync bindings gate on the token scope: authoring scopes never
-    // receive these host bindings at all — the sync store is the owner's
-    // personal study record, which is exactly the student surface.
-    syncRead: host.studentSyncRead && auth.scope === "student" ? (kinds) => host.studentSyncRead!(env, { id: auth.userId, sync_shard: auth.syncShard }, kinds) : undefined,
-    syncWrite: host.studentSyncWrite && auth.scope === "student" ? (body, opts) => host.studentSyncWrite!(env, { id: auth.userId, sync_shard: auth.syncShard }, body, opts) : undefined,
+    // The student sync store binds for EVERY scope: it is owner-bound
+    // (auth.userId → the token holder's own shard), so an authoring token
+    // gets the same own-data-only surface the student tier gets. Students
+    // are barred from the authoring tools instead — nobody crosses into
+    // anyone else's data either way.
+    syncRead: host.studentSyncRead ? (kinds) => host.studentSyncRead!(env, { id: auth.userId, sync_shard: auth.syncShard }, kinds) : undefined,
+    syncWrite: host.studentSyncWrite ? (body, opts) => host.studentSyncWrite!(env, { id: auth.userId, sync_shard: auth.syncShard }, body, opts) : undefined,
     uuid: () => crypto.randomUUID(),
     origin,
     waitUntil: host.waitUntil ? (promise) => host.waitUntil!(promise) : undefined,
@@ -272,14 +274,16 @@ export async function mintApiToken(
   const tokenId = crypto.randomUUID();
   const t = Date.now();
   const expiresAt = expiresInDays && expiresInDays > 0 ? t + expiresInDays * 86_400_000 : null;
-  // "student" is self-service (any user, own data only). Authoring scopes stay
-  // role-gated: non-super-admins can only mint content_admin.
+  // "student" is self-service (any user, own data only). Authoring scopes
+  // are mintable only by admin ROLE users choosing their tier in the admin
+  // panel — everyone else is forced to "student": a plain account has no
+  // other auth option than the web-UI, own-data student tier.
   const scope: TokenScope =
     requestedScope === "student"
       ? "student"
-      : userRole === "admin" && (requestedScope === "admin" || requestedScope === "full_admin")
-        ? "admin"
-        : "content_admin";
+      : userRole === "admin"
+        ? requestedScope === "content_admin" ? "content_admin" : "admin"
+        : "student";
 
   await env.DB.prepare("INSERT INTO api_tokens (id, user_id, name, prefix, token_hash, scopes, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
     .bind(tokenId, userId, name.slice(0, 80), prefix, tokenHash, scope, t, expiresAt)

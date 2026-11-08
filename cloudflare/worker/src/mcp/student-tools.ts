@@ -12,7 +12,13 @@
  *    revealed. No tool in this suite exposes a whole pack, an article body,
  *    or an unbounded record set.
  * 3. All of it shares the invocation subrequest ledger with the authoring
- *    tools — a student agent can't burn more per call than any other handler.
+ *    tools — a study agent can't burn more per call than any other handler.
+ *
+ * Scope rule (the superset): the suite is visible to authoring scopes too.
+ * Every data touch is owner-bound (auth.userId → their own shard), so an
+ * admin or content_admin token sees the SAME own-data-only surface — its
+ * own planner, its own notes — never another user's. Students keep the
+ * suite as their only toolkit; authoring tools stay barred from them.
  */
 
 import { SYNC_KINDS } from "../sync-docs";
@@ -84,9 +90,9 @@ function safePackPath(raw: unknown): string {
 export const STUDENT_TOOLS: ToolDef[] = [
   {
     name: "sync_state",
-    scopes: ["student"],
+    scopes: ["admin", "content_admin", "student"],
     description:
-      "Snapshot of the student's own synced study data: per-kind live record counts, last-updated tokens and storage quota. Read this FIRST — every other tool works on these kinds, and this tells you which exist.",
+      "Snapshot of the token owner's own synced study data: per-kind live record counts, last-updated tokens and storage quota. Read this FIRST — every other tool works on these kinds, and this tells you which exist.",
     inputSchema: { type: "object", properties: {} },
     async run(ctx) {
       const { read } = requireSync(ctx);
@@ -101,9 +107,9 @@ export const STUDENT_TOOLS: ToolDef[] = [
   },
   {
     name: "sync_read",
-    scopes: ["student"],
+    scopes: ["admin", "content_admin", "student"],
     description:
-      "Read the student's OWN synced records (personal data — safe to quote). Rows are per-record last-writer-wins protocol records; choose the kinds and a limit rather than looping: tracker items/boards, notes, sessions (attempt history), qbank/flashcards progress, bookmarks/video state, settings, achievements.",
+      "Read the token owner's OWN synced records (personal data — safe to quote). Rows are per-record last-writer-wins protocol records; choose the kinds and a limit rather than looping: tracker items/boards, notes, sessions (attempt history), qbank/flashcards progress, bookmarks/video state, settings, achievements.",
     inputSchema: {
       type: "object",
       properties: {
@@ -136,9 +142,9 @@ export const STUDENT_TOOLS: ToolDef[] = [
   },
   {
     name: "sync_write",
-    scopes: ["student"],
+    scopes: ["admin", "content_admin", "student"],
     description:
-      "Write records into the student's OWN synced documents through the app's own push path — records merge per-row last-writer-wins and the student's devices pick the change up within seconds. Touch only the rows you change; give each a fresh updatedAt (ms) and copy the rest verbatim from sync_read, echoing the doc's updatedAt in sinceByKind so a concurrent device write is refused (409) instead of overwritten.",
+      "Write records into the token owner's OWN synced documents through the app's own push path — records merge per-row last-writer-wins and the owner's devices pick the change up within seconds. Touch only the rows you change; give each a fresh updatedAt (ms) and copy the rest verbatim from sync_read, echoing the doc's updatedAt in sinceByKind so a concurrent device write is refused (409) instead of overwritten.",
     inputSchema: {
       type: "object",
       properties: {
@@ -172,9 +178,9 @@ export const STUDENT_TOOLS: ToolDef[] = [
   },
   {
     name: "tracker_summary",
-    scopes: ["student"],
+    scopes: ["admin", "content_admin", "student"],
     description:
-      "Structured view of the student's study planner: boards with their lanes, live item counts per lane, scheduled date ranges, overdue items and done counts. Board rows carry ids like 'bd-*' (a lanes[] array), item rows 'it-*' (title, laneId, optional boardId, done, from/to date-times, order for lane sorting, optional parentId for one level of subtasks). Read before organizing.",
+      "Structured view of the token owner's study planner: boards with their lanes, live item counts per lane, scheduled date ranges, overdue items and done counts. Board rows carry ids like 'bd-*' (a lanes[] array), item rows 'it-*' (title, laneId, optional boardId, done, from/to date-times, order for lane sorting, optional parentId for one level of subtasks). Read before organizing.",
     inputSchema: { type: "object", properties: {} },
     async run(ctx) {
       const { read } = requireSync(ctx);
@@ -207,9 +213,9 @@ export const STUDENT_TOOLS: ToolDef[] = [
   },
   {
     name: "tracker_organize",
-    scopes: ["student"],
+    scopes: ["admin", "content_admin", "student"],
     description:
-      "Bulk-organize the student's planner with validated row edits: move between lanes, reschedule, rename, complete, delete (tombstone), promote a subtask to a full item. Reads the tracker doc, applies the operations, and writes back through the app's own sync path with the doc's current token — no manual record assembly. Item ids look like 'it-*', board ids 'bd-*'. Only set `order` from values read via sync_read (lane items sort by fractional `order`).",
+      "Bulk-organize the token owner's planner with validated row edits: move between lanes, reschedule, rename, complete, delete (tombstone), promote a subtask to a full item. Reads the tracker doc, applies the operations, and writes back through the app's own sync path with the doc's current token — no manual record assembly. Item ids look like 'it-*', board ids 'bd-*'. Only set `order` from values read via sync_read (lane items sort by fractional `order`).",
     inputSchema: {
       type: "object",
       properties: {
@@ -298,9 +304,9 @@ export const STUDENT_TOOLS: ToolDef[] = [
   },
   {
     name: "notes_search",
-    scopes: ["student"],
+    scopes: ["admin", "content_admin", "student"],
     description:
-      "Full-text search of the student's OWN notes (title, body, tags) — their content, safe to quote in your answers. Prefer distillation: fetch one note back via sync_read(kinds=['notes']) when they ask for it verbatim.",
+      "Full-text search of the token owner's OWN notes (title, body, tags) — their content, safe to quote in your answers. Prefer distillation: fetch one note back via sync_read(kinds=['notes']) when they ask for it verbatim.",
     inputSchema: {
       type: "object",
       properties: {
@@ -329,7 +335,7 @@ export const STUDENT_TOOLS: ToolDef[] = [
   },
   {
     name: "content_search",
-    scopes: ["student"],
+    scopes: ["admin", "content_admin", "student"],
     description:
       "Search the instance's PUBLISHED study content index by title — question packs, decks, clinical cases, videos, library articles. Manifest-driven metadata only: ids, titles, paths and counts; never content bodies. Pair question_read (capped stems) for a specific question pack.",
     inputSchema: {
@@ -388,7 +394,7 @@ export const STUDENT_TOOLS: ToolDef[] = [
   },
   {
     name: "question_read",
-    scopes: ["student"],
+    scopes: ["admin", "content_admin", "student"],
     description:
       "Read a few questions from ONE published quiz/bank pack for an interactive study session. Capped by construction: 2 stems per call (max 5), correct answers and explanations redacted unless `reveal: true` — use reveal only when reviewing an attempt the student has already made in the app. Not a bulk-extraction path: a large pack takes many calls, on purpose.",
     inputSchema: {
@@ -465,9 +471,9 @@ export const STUDENT_TOOLS: ToolDef[] = [
   },
   {
     name: "attempt_summary",
-    scopes: ["student"],
+    scopes: ["admin", "content_admin", "student"],
     description:
-      "The student's own performance history from their synced sessions: per-attempt accuracy, mode (tutor/timed), duration and counts, plus running aggregates — the material for weak-area coaching. Per-question answer detail rides inside the sessions doc; fetch it with sync_read(kinds=['sessions']).",
+      "The token owner's own performance history from their synced sessions: per-attempt accuracy, mode (tutor/timed), duration and counts, plus running aggregates — the material for weak-area coaching. Per-question answer detail rides inside the sessions doc; fetch it with sync_read(kinds=['sessions']).",
     inputSchema: {
       type: "object",
       properties: {

@@ -155,12 +155,15 @@ describe("student scope gating", () => {
     expect(names).not.toContain("read_content_file");
   });
 
-  it("authoring scopes never see student tools — and get none of their host bindings", async () => {
+  it("superset: authoring scopes also see the owner-bound student suite", async () => {
     const r = await call(makeCtx("admin"), "tools/list");
     const names = r.result.tools.map((t: any) => t.name);
-    expect(names).not.toContain("sync_state");
+    expect(names).toContain("sync_state");
     expect(names).toContain("create_content_pack");
-    expect(findTool("sync_state")!.scopes).toEqual(["student"]);
+    // every suite tool is available to all three scopes; each call is owner-bound to the
+    // token's own user regardless of tier, so higher tiers never read anyone else's data
+    expect(findTool("sync_state")!.scopes).toEqual(["admin", "content_admin", "student"]);
+    expect(findTool("tracker_organize")!.scopes).toContain("content_admin");
   });
 });
 
