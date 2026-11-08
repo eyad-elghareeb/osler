@@ -37,6 +37,7 @@
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 import { SYNC_KINDS, RETIRED_SYNC_KINDS, mergeKind, gzipString, gunzipBytes, gunzipBytesBounded, base64ToBytes, MAX_DOCUMENT_BYTES, MAX_STORED_PAYLOAD_BYTES } from "./sync-docs";
+import { readCurriculumDoc, writeCurriculumDoc } from "./curriculum";
 import { validateContent } from "./content-validation";
 import { SEGMENTED_KINDS, splitSegmentKind, baseKindOfRow, packKindSegments, projectUserStorageBytes, unchangedSegmentKinds } from "./sync-orchestrator";
 import { sendEmail, passwordResetEmail, verifyEmail, emailProviderReady, emailProviderName, testEmail } from "./email";
@@ -8806,11 +8807,45 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         if (!CONFIG_KEYS.has(key)) return json({ error: `Unknown config section: ${key}` }, 400, origin, log);
       }
       if (jsonDepth(text) > 16) return json({ error: "Config is too deeply nested" }, 400, origin, log);
-      await env.CONTENT.put("_osler.config.json", JSON.stringify(body, null, 2), { httpMetadata: { contentType: "application/json" } });
-      await auditLog(env, session.user.id, "update_config", null, { updatedKeys: Object.keys(body) }, log);
+      // The curriculum lives in its own R2 doc now — a `curriculum` section on
+      // the envelope is forwarded through the dedicated writer and stripped
+      // from the stored config so the doc stays the single source of truth.
+      const { curriculum, ...stored } = body as Record<string, unknown>;
+      if (curriculum !== undefined) {
+        try {
+          await writeCurriculumDoc(env, curriculum, session.user.id);
+        } catch (err) {
+          return json({ error: err instanceof Error ? err.message : "Invalid curriculum" }, 400, origin, log);
+        }
+        await auditLog(env, session.user.id, "update_curriculum", null, { via: "config_put" }, log);
+      }
+      await env.CONTENT.put("_osler.config.json", JSON.stringify(stored, null, 2), { httpMetadata: { contentType: "application/json" } });
+      await auditLog(env, session.user.id, "update_config", null, { updatedKeys: Object.keys(stored) }, log);
       return json({ ok: true }, 200, origin, log);
     }
   }
+
+  /* ── Curriculum — the dedicated R2 doc ── */
+  // Admin/content-admin tooling: the studio editor and MCP-style flows write
+  // through PUT; GET returns the full stamped doc. Same exposure class as
+  // the config routes (the plan is public teaching material).
+  if (path === "/v1/admin/curriculum") {
+    if (!isAdminOrContent(session)) return json({ error: "Forbidden" }, 403, origin, log);
+    if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+    if (request.method === "GET") return json(await readCurriculumDoc(env), 200, origin, log);
+    if (request.method === "PUT") {
+      const body = await readJson(request);
+      if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "Curriculum must be a JSON object" }, 400, origin, log);
+      try {
+        const doc = await writeCurriculumDoc(env, body, session.user.id);
+        await auditLog(env, session.user.id, "update_curriculum", null, { via: "admin_api" }, log);
+        return json({ ok: true, updatedAt: doc.updatedAt, lectures: doc.courses.reduce((s, c) => s + (Array.isArray(c.lectures) ? c.lectures.length : 0), 0) }, 200, origin, log);
+      } catch (err) {
+        return json({ error: err instanceof Error ? err.message : "Invalid curriculum" }, 400, origin, log);
+      }
+    }
+  }
+
   return null;
 }
 // ─── Main fetch handler ─────────────────────────────────────────────────────
@@ -9196,10 +9231,32 @@ export default {
         if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
         const obj = await env.CONTENT.get("_osler.config.json");
         if (!obj) return json({ error: "No config yet" }, 404, origin, log);
-        return new Response(await obj.text(), {
-          status: 200,
-          headers: { "content-type": "application/json; charset=utf-8", ...cors(origin), ...SECURITY_HEADERS },
-        });
+        // The curriculum is its own R2 doc now; overlay it so loadConfig's
+        // single public payload keeps carrying the live plan (the stored
+        // config no longer embeds it once the doc has been written).
+        try {
+          const cfg = JSON.parse(await obj.text()) as Record<string, unknown>;
+          const doc = await readCurriculumDoc(env);
+          cfg.curriculum = { ...(cfg.curriculum as Record<string, unknown> | undefined), tracks: doc.tracks, tree: doc.tree, courses: doc.courses, updatedAt: doc.updatedAt };
+          return new Response(JSON.stringify(cfg), {
+            status: 200,
+            headers: { "content-type": "application/json; charset=utf-8", ...cors(origin), ...SECURITY_HEADERS },
+          });
+        } catch {
+          return new Response(await obj.text(), {
+            status: 200,
+            headers: { "content-type": "application/json; charset=utf-8", ...cors(origin), ...SECURITY_HEADERS },
+          });
+        }
+      }
+
+      // ── Public curriculum (standalone doc) ──
+      // The tracker's picker and any student-facing consumer fetch the plan
+      // directly; no auth (same exposure class as /v1/config above), no
+      // secrets — just the teaching plan.
+      if (request.method === "GET" && url.pathname === "/v1/curriculum") {
+        if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+        return json(await readCurriculumDoc(env), 200, origin, log);
       }
 
       // ── Public content manifests (R2-backed) ──

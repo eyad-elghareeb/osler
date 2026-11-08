@@ -558,9 +558,15 @@ export const adminApi = {
 
   // Site config (admin only) — full-envelope reads and writes of
   // `_osler.config.json` in R2. The Worker validates top-level keys and
-  // nesting depth; the curriculum editor mutates only `curriculum`.
+  // nesting depth. The curriculum has its own doc (`_osler.curriculum.json`)
+  // — use getCurriculum/putCurriculum for it; a `curriculum` section sent
+  // through putSiteConfig is forwarded to the doc by the Worker.
   getSiteConfig:   () => req<Record<string, unknown>>("/v1/admin/config"),
   putSiteConfig:   (config: Record<string, unknown>) => req<{ ok: boolean }>("/v1/admin/config", "PUT", config),
+
+  // Curriculum (admin + content_admin) — the dedicated R2 document.
+  getCurriculum:   () => req<{ tracks: unknown[]; tree: unknown[]; courses: unknown[]; updatedAt: number | null; updatedBy: string | null }>("/v1/admin/curriculum"),
+  putCurriculum:   (payload: { tracks?: unknown[]; tree: unknown[] }) => req<{ ok: boolean; updatedAt: number | null; lectures: number }>("/v1/admin/curriculum", "PUT", payload),
 
   // Content (admin + content_admin)
   listContent:     (status: string, q?: string, page = 1, limit = 50)  => req<{ items: ContentObject[]; total: number; page: number; limit: number }>(`/v1/admin/content?status=${status}${q ? `&q=${encodeURIComponent(q)}` : ""}&page=${page}&limit=${limit}`),
