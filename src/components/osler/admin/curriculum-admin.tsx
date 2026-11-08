@@ -1,16 +1,15 @@
 "use client";
 
 /**
- * Admin → Curriculum. Full-envelope site-config editing scoped to the
- * `curriculum` section: courses, their lectures (name / subject / date),
- * pre-seeded to-dos and quick links to Osler content.
+ * Admin → Curriculum. Editing for the dedicated curriculum document
+ * (`_osler.curriculum.json` in R2): folders and lectures (name / subject /
+ * date), pre-seeded to-dos and quick links to Osler content.
  *
- * The editor keeps the whole fetched config object in memory, mutates only
- * `curriculum`, and PUTs the envelope back on save — the Worker validates
- * top-level keys and depth. Students receive it through `GET /v1/config`
- * (merged over the static `osler.config.json` at boot), so the bundled
- * static file is only a baseline, not the source of truth, once this
- * has saved.
+ * Reads and writes go to /v1/admin/curriculum — the plan lives outside the
+ * site-config envelope, so saving never touches site identity, engines or
+ * themes, and the Worker returns the stamped doc the Studio shows as the
+ * source of truth. Students receive the plan through `GET /v1/curriculum`
+ * (and the `/v1/config` overlay for loadConfig consumers).
  */
 
 import * as React from "react";
@@ -50,7 +49,7 @@ import { adminApi, AdminApiError, errText } from "@/components/osler/admin/admin
 import type {
   CurriculumConfig, CurriculumLecture, CurriculumLink, CurriculumNode, CurriculumTodo,
 } from "@/lib/osler/config";
-import { coursesFromTree, coursesToTree, flattenCurriculum } from "@/lib/osler/config";
+import { coursesToTree, flattenCurriculum } from "@/lib/osler/config";
 import { DEFAULT_SUBJECTS } from "@/lib/osler/tracker/defaults";
 import type { TrackerLink } from "@/lib/osler/tracker/types";
 import { LinkChip } from "@/components/osler/study-tracker/kanban-card";
@@ -364,7 +363,6 @@ function fmtDate(iso: string): string {
 export function CurriculumAdmin() {
   const { t } = useI18n();
   const { toast } = useToast();
-  const [config, setConfig] = React.useState<Record<string, unknown> | null>(null);
   const [tree, setTree] = React.useState<CurriculumNode[] | null>(null);
   const [expanded, setExpanded] = React.useState<Set<string>>(new Set());
   const [dirty, setDirty] = React.useState(false);
@@ -379,11 +377,10 @@ export function CurriculumAdmin() {
     setLoading(true);
     setError(null);
     try {
-      const cfg = await adminApi.getSiteConfig();
-      const cur = (cfg.curriculum ?? {}) as Partial<CurriculumConfig>;
+      const doc = await adminApi.getCurriculum();
+      const cur = { tree: doc.tree, courses: doc.courses } as Partial<CurriculumConfig>;
       const legacy = Array.isArray(cur.courses) ? cur.courses : [];
       const nodes = Array.isArray(cur.tree) ? cur.tree : coursesToTree(legacy);
-      setConfig(cfg);
       setTree(nodes);
       setExpanded(new Set(nodes.filter((n): n is Extract<CurriculumNode, { type: "folder" }> => n.type === "folder").map((n) => n.id)));
       setDirty(false);
@@ -397,10 +394,10 @@ export function CurriculumAdmin() {
   React.useEffect(() => { void load(); }, [load]);
 
   const save = async () => {
-    if (!config || !tree) return;
+    if (!tree) return;
     setSaving(true);
     try {
-      await adminApi.putSiteConfig({ ...config, curriculum: { tree, courses: coursesFromTree({ tree }) } });
+      await adminApi.putCurriculum({ tree });
       setDirty(false);
       haptic("success");
       toast({ title: t("admin.curriculum.savedToast") });
