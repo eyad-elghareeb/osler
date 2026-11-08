@@ -104,7 +104,7 @@ async function dispatch(ctx: McpCtx, req: JsonRpcRequest): Promise<unknown> {
       return {
         protocolVersion: PROTOCOL_VERSION,
         capabilities: { tools: { listChanged: false }, prompts: { listChanged: false }, logging: {} },
-        serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
+        serverInfo: { name: ctx.scope === "student" ? "osler-study-assistant" : SERVER_NAME, version: SERVER_VERSION },
         // The instructions body is scope-shaped: a student token gets the
         // study-assistant manual, authoring tokens get the content manual.
         instructions: ctx.scope === "student" ? STUDENT_INSTRUCTIONS : SERVER_INSTRUCTIONS,

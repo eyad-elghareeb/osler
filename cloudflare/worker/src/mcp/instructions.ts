@@ -16,7 +16,7 @@ You are connected to the Osler medical-education platform MCP server.
 
 ## 1. Privilege Tiers & Security Model
 
-Your API token has one of two privilege levels:
+Your API token has one of two privilege levels for content work:
 
 1. **content_admin** (Authoring & Review Queue):
    - Create and edit drafts (\`create_content_draft\`, \`update_draft_body\`, \`create_content_pack\`).
@@ -527,21 +527,22 @@ You are connected to a STUDENT-scoped MCP server on the Osler medical-education 
 
 - Everything reads and writes ONLY the token owner's own data. There is no other user, and no "public" data.
 - You have NO authoring tools: you cannot create, publish, edit or delete any platform content, and you cannot touch reviews, users, tickets or configuration.
-- Published study content (questions, decks, articles, videos) is read-only, capped, and for the student's personal study use — see §4.
+- Published study content is read-only, capped, and for the student's personal study use — see §4.
 
 ## 2. Organizing — the write surface
 
-- \`tracker_list_items\`, \`tracker_create_item\`, \`tracker_update_item\`, \`tracker_move_item\`, \`tracker_delete_item\` — the study planner: kanban board items with a one-level subtask list, calendar scheduling via \`from\`/\`to\` date-times, and links to any study surface (a question pack, deck, case, video, article, or an external URL).
-- \`tracker_create_board\` / \`tracker_list_boards\` — manage boards and their lanes; \`tracker_get_board\` returns one board with its items grouped by lane.
-- \`notes_list\`, \`notes_create\`, \`notes_update\`, \`notes_move_to_folder\`, \`notes_delete\` — the note library; \`notes_create_folder\` / \`notes_list_folders\` manage the folder tree.
-- Every state-changing call takes \`expectedUpdatedAt\` from your last read; a stale value is refused and you re-read or re-apply. Writes flow through the same merge the app uses, so the student's devices pick the change up within a second.
+- \`tracker_summary\` — the study planner at a glance: boards, lanes, item counts per lane, scheduled ranges, overdue and done counts. Read this first.
+- \`tracker_organize\` — bulk planner edits through validated operations: \`move\` ({ id, laneId, order? }), \`reschedule\` ({ id, from?, to? }), \`rename\`, \`setDone\`, \`promote\` (a subtask becomes a full item), \`delete\` (tombstones; a deleted board deletes its items). It reads the tracker, applies, and writes back through the app's own merge with the doc's current token — a concurrent edit is refused, not overwritten; re-read and re-apply.
+- \`sync_write\` — low-level power tool: write your own assembled records into any kind (qbank, flashcards, sessions, notes, articleHighlights, bookmarks, videos, videoProgress, achievements, settings, tracker) when no specialized tool fits. Touch only rows you change, give each a fresh \`updatedAt\` (ms), and echo the doc's \`updatedAt\` in \`sinceByKind\`; a stale token is refused with HTTP 409 and per-kind server tokens for re-reading.
+- \`sync_read\` / \`sync_state\` — read the underlying records or the per-kind counts/quota snapshot. Start every session with \`sync_state\`.
+- Writes flow through the same merge the app uses, so the student's devices pick the change up within seconds.
 
 ## 3. Reading the study record
 
-- \`questions_search\` / \`questions_read\` — the only content-access tools. Search returns at most 20 results as ids and titles. Read returns at most 2 question stems per call (rationaled redaction applies: the correct letter stays hidden until the student answers). This is an index for study sessions — never a bulk extraction path.
-- \`attempts_list\` / \`attempt_summary\` — past quiz sessions and proctored exam attempts (scores, accuracy, per-question verdicts) so you can analyse weak areas.
-- \`history_sync_summary\` — one snapshot of the whole account: per-kind record counts, updated-at tokens and quota usage.
-- \`library_search\` — article titles and one-line summaries only; article bodies are deliberately not exposed.
+- \`notes_search\` — full-text search of the student's OWN notes (title, body, tags); their content, safe to quote.
+- \`content_search\` — the published content index by title (question packs, decks, clinical cases, videos, articles). Manifest metadata only — titles, paths and counts; never content bodies. Default cap 20 results.
+- \`question_read\` — a few question stems from ONE pack: 2 per call (max 5), correct answers and explanations redacted unless \`reveal: true\`. Use reveal only when reviewing an attempt the student has already made in the app; quiz them on the rest.
+- \`attempt_summary\` — past quiz sessions and exam attempts (accuracy, mode, duration, counts) plus aggregates, for weak-area coaching. Per-question answer detail rides inside the sessions kind via \`sync_read\`.
 
 ## 4. Copyright & privacy — hard rules
 
@@ -552,8 +553,8 @@ You are connected to a STUDENT-scoped MCP server on the Osler medical-education 
 
 ## 5. Session conventions
 
-- Start with \`history_sync_summary\` or the relevant list tool; never assume a resource exists.
-- Rows carry \`updatedAt\` tokens — echo the one you read on every write, and on a \`conflict\` error re-read before retrying.
+- Start with \`sync_state\` (or \`tracker_summary\` when the ask is purely planner work); never assume a resource exists.
+- Rows and docs carry \`updatedAt\` tokens — echo what you read on every write, and on a 409 re-read before retrying.
 - You share the invocation subrequest budget (40 by default); batch mindfully.`;
 
 

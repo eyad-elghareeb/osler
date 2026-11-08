@@ -10007,8 +10007,7 @@ export default {
                 FROM analytics_events
                 WHERE event_type = 'js_error' AND created_at >= ?
                 GROUP BY message
-                ORDER BY last_seen DESC
-                LIMIT ?`
+                ORDER BY last_seen DESC                LIMIT ?`
             ).bind(opts.since, opts.limit).all<any>();
             return (rows.results || []).map((r: any) => ({
               message: String(r.message).slice(0, 500),
@@ -10019,6 +10018,22 @@ export default {
               affectedSessions: Number(r.affected_sessions),
             }));
           },
+          // ── Student-scope sync store ──
+          // Binds the worker's own sync machinery for the student MCP tools:
+          // reads go through the one-query batch assembler (segmented kinds
+          // included), writes through applySyncPush — the exact merge the app
+          // pushes with, so agent-organized data converges with the client.
+          // Tool scope-gating happens in rpc dispatch; these bindings are
+          // dropped entirely for authoring tokens by the host interface.
+          studentSyncRead: async (e, user, kinds) => {
+            const { docs, usedBytes } = await getDocumentsBatch(e as Env, user, kinds);
+            return { docs, quota: { usedBytes, limitBytes: MAX_USER_STORAGE_BYTES } };
+          },
+          studentSyncWrite: async (e, user, body, opts) =>
+            applySyncPush(e as Env, user, body, {
+              sinceByKind: opts.sinceByKind,
+              waitUntil: (p) => ctx.waitUntil(p),
+            }),
           waitUntil: (p) => ctx.waitUntil(p),
           rateLimitToken: (tokenId) => rateLimit(tokenId, "mcp_token"),
         });

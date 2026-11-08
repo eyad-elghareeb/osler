@@ -15,6 +15,7 @@ import { clampInt, r2KeyTooLong, bytesToDataUri, MAX_DRAFT_BODY_BYTES, ROUNDTRIP
 import { escapeLike, ledgerFrom, listingPageCap, copyPageSize, opReserve, isBackfillCategory, BACKFILL_CATEGORIES, parseBackfillScope, parseCopyPrefix, type OpLedger } from "../backfill-scope";
 import { sha1Hex, syncDraftFromLive } from "../publish-guard";
 import { EXAM_TOOLS } from "./exam-tools";
+import { STUDENT_TOOLS } from "./student-tools";
 
 export interface McpLog {
   info(msg: string, extra?: Record<string, unknown>): void;
@@ -64,6 +65,22 @@ export interface McpCtx {
   origin?: string;
   /** Host waitUntil — keeps post-response exam work (release emails) alive. */
   waitUntil?(promise: Promise<unknown>): void;
+  /** Student-only sync store (host binds the worker's own sync helpers) —
+   *  present ONLY for student-scope tokens. Read returns the requested kind
+   *  documents plus the quota across those kinds; write applies through the
+   *  app's own push path (applySyncPush) and throws a SyncPushError-shaped
+   *  failure ({ status, payload }) when the push is refused. */
+  syncRead?(kinds: readonly string[]): Promise<{
+    docs: Record<string, { records: Record<string, any>; updatedAt: number }>;
+    quota: { usedBytes: number; limitBytes: number };
+  }>;
+  syncWrite?(
+    body: Record<string, Record<string, any>>,
+    opts: { sinceByKind?: Record<string, number> },
+  ): Promise<{
+    response: Record<string, any>;
+    quota: { usedBytes: number; limitBytes: number };
+  }>;
 }
 
 /** Tool-logic failure surfaced to the agent as an isError tool result. */
@@ -3107,8 +3124,9 @@ export const TOOLS: ToolDef[] = [
 ];
 
 export function findTool(name: string): ToolDef | undefined {
-  return TOOLS.find((t) => t.name === name) ?? EXAM_TOOLS.find((t) => t.name === name);
+  return ALL_TOOLS.find((t) => t.name === name);
 }
 
-/** The full catalog: content/sync/admin tools plus the exam-mode suite. */
-export const ALL_TOOLS: ToolDef[] = [...TOOLS, ...EXAM_TOOLS];
+/** The full catalog: content/sync/admin tools plus the exam-mode and
+ *  student-scope suites. */
+export const ALL_TOOLS: ToolDef[] = [...TOOLS, ...EXAM_TOOLS, ...STUDENT_TOOLS];
