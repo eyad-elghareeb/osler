@@ -4,8 +4,8 @@
  * handshake, tools, and prompts; tool execution delegates to tools.ts.
  */
 
-import { PROTOCOL_VERSION, PROMPTS, SERVER_INSTRUCTIONS, SERVER_NAME, SERVER_VERSION } from "./instructions";
-import { findTool, TOOLS, ALL_TOOLS, ToolError, type McpCtx } from "./tools";
+import { PROTOCOL_VERSION, PROMPTS, SERVER_INSTRUCTIONS, STUDENT_INSTRUCTIONS, SERVER_NAME, SERVER_VERSION } from "./instructions";
+import { findTool, toolForScope, TOOLS, ALL_TOOLS, ToolError, type McpCtx } from "./tools";
 
 const JSON_RPC_VERSION = "2.0";
 
@@ -105,19 +105,33 @@ async function dispatch(ctx: McpCtx, req: JsonRpcRequest): Promise<unknown> {
         protocolVersion: PROTOCOL_VERSION,
         capabilities: { tools: { listChanged: false }, prompts: { listChanged: false }, logging: {} },
         serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
-        instructions: SERVER_INSTRUCTIONS,
+        // The instructions body is scope-shaped: a student token gets the
+        // study-assistant manual, authoring tokens get the content manual.
+        instructions: ctx.scope === "student" ? STUDENT_INSTRUCTIONS : SERVER_INSTRUCTIONS,
       };
     case "ping":
       return {};
     case "tools/list":
       // Handlers are not serializable — advertise name/description/schema only.
+      // Scope-filtered: a student token sees only the student suite, authoring
+      // scopes see the full authoring/exam catalog (never the student suite).
       return {
-        tools: ALL_TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
+        tools: ALL_TOOLS.filter((tool) => toolForScope(tool, ctx.scope)).map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
       };
     case "tools/call": {
       const name = typeof req.params?.name === "string" ? req.params.name : "";
       const tool = findTool(name);
-      if (!tool) throw Object.assign(new Error(`Unknown tool: ${name}`), { rpcCode: ERR_METHOD });
+      if (!tool || !toolForScope(tool, ctx.scope)) {
+        // A different-scope tool reports the same shape as an unknown one to a
+        // client that hard-codes a call, but the message makes the real reason
+        // recoverable (mint a token with the right scope instead of debugging
+        // the tool name).
+        const exists = tool && ALL_TOOLS.some((t) => t.name === name);
+        throw Object.assign(
+          new Error(exists ? `Tool '${name}' requires a different token scope (this token is '${ctx.scope}')` : `Unknown tool: ${name}`),
+          { rpcCode: ERR_METHOD },
+        );
+      }
       // Tool-logic failures are results with isError:true so the agent can
       // read and react to them; only protocol problems become JSON-RPC errors.
       let value: unknown;
@@ -133,8 +147,11 @@ async function dispatch(ctx: McpCtx, req: JsonRpcRequest): Promise<unknown> {
       return { content: [{ type: "text", text: toolText(value) }], structuredContent: value };
     }
     case "prompts/list":
+      // Prompt templates drive authoring tour flows; the student scope gets an
+      // empty catalog (capabilities already listChanged:false, so callers don't
+      // wait for a change event).
       return {
-        prompts: PROMPTS.map(({ name, title, description, arguments: args }) => ({
+        prompts: ctx.scope === "student" ? [] : PROMPTS.map(({ name, title, description, arguments: args }) => ({
           name,
           title,
           description,
@@ -143,7 +160,9 @@ async function dispatch(ctx: McpCtx, req: JsonRpcRequest): Promise<unknown> {
       };
     case "prompts/get": {
       const prompt = PROMPTS.find((p) => p.name === req.params?.name);
-      if (!prompt) throw Object.assign(new Error("Unknown prompt"), { rpcCode: ERR_METHOD });
+      if (!prompt || ctx.scope === "student") {
+        throw Object.assign(new Error(prompt ? "Prompt templates require a content_admin or admin token scope" : "Unknown prompt"), { rpcCode: ERR_METHOD });
+      }
       const args: Record<string, string> = {};
       for (const [k, v] of Object.entries(req.params?.arguments ?? {})) args[k] = String(v ?? "");
       return {

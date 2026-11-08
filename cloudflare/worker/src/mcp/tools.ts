@@ -7,7 +7,7 @@
  *      deletion, hotfixes, asset management, smart manifest sync, article metadata, and config updates.
  */
 
-import type { McpEnv } from "./auth";
+import type { McpEnv, TokenScope } from "./auth";
 import { decodePdfInput, extractPdfPages } from "./pdf-text";
 import { parseMcqText, parseWrittenText } from "./pdf-structure";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT } from "../backfill-adopt";
@@ -28,7 +28,7 @@ export interface McpCtx {
   userId: string;
   username: string;
   tokenId: string;
-  scope: "admin" | "content_admin";
+  scope: TokenScope;
   log: McpLog;
   audit(action: string, targetId: string | null, detail: Record<string, unknown> | null): Promise<void>;
   getReviewQueue?(status?: string): Promise<any[]>;
@@ -88,6 +88,16 @@ export interface ToolDef {
   description: string;
   inputSchema: { type: "object"; properties: Record<string, unknown>; required?: string[] };
   run(ctx: McpCtx, args: any): Promise<unknown>;
+  /** Token scopes this tool is visible/callable from. Omit for the default:
+   *  authoring-tier machinery, callable from admin and content_admin only —
+   *  a student token never sees it in tools/list and gets a clear parse
+   *  error on a direct call. Student tools list `["student"]` explicitly. */
+  scopes?: readonly TokenScope[];
+}
+
+/** Scope gate for tools/list and tools/call. */
+export function toolForScope(tool: ToolDef, scope: TokenScope): boolean {
+  return tool.scopes ? tool.scopes.includes(scope) : scope !== "student";
 }
 
 // ─── Shared internals ────────────────────────────────────────────────────────

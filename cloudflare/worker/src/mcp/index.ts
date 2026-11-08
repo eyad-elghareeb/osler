@@ -7,7 +7,7 @@
  * management helpers are consumed by the /v1/admin/tokens routes in index.ts.
  */
 
-import { generateApiToken, touchToken, verifyApiToken, type McpEnv } from "./auth";
+import { generateApiToken, touchToken, verifyApiToken, type McpEnv, type TokenScope } from "./auth";
 import { ledgerFrom, type OpLedger } from "../backfill-scope";
 import { SERVER_NAME, SERVER_VERSION } from "./instructions";
 import { ERR_PARSE, handleRpc, MAX_BODY_BYTES } from "./rpc";
@@ -217,7 +217,7 @@ export interface ApiTokenView {
   id: string;
   name: string;
   prefix: string;
-  scope: "admin" | "content_admin";
+  scope: TokenScope;
   createdAt: number;
   lastUsedAt: number | null;
   expiresAt: number | null;
@@ -234,7 +234,7 @@ export async function listApiTokens(env: McpEnv, userId: string): Promise<ApiTok
     id: r.id,
     name: r.name,
     prefix: r.prefix,
-    scope: (r.scopes === "admin" || r.scopes === "full_admin" ? "admin" : "content_admin") as "admin" | "content_admin",
+    scope: (r.scopes === "admin" || r.scopes === "full_admin" ? "admin" : r.scopes === "student" ? "student" : "content_admin") as TokenScope,
     createdAt: r.created_at,
     lastUsedAt: r.last_used_at ?? null,
     expiresAt: r.expires_at ?? null,
@@ -255,11 +255,14 @@ export async function mintApiToken(
   const tokenId = crypto.randomUUID();
   const t = Date.now();
   const expiresAt = expiresInDays && expiresInDays > 0 ? t + expiresInDays * 86_400_000 : null;
-  // If user is not super admin, they can ONLY mint content_admin tokens.
-  const scope: "admin" | "content_admin" =
-    userRole === "admin" && (requestedScope === "admin" || requestedScope === "full_admin")
-      ? "admin"
-      : "content_admin";
+  // "student" is self-service (any user, own data only). Authoring scopes stay
+  // role-gated: non-super-admins can only mint content_admin.
+  const scope: TokenScope =
+    requestedScope === "student"
+      ? "student"
+      : userRole === "admin" && (requestedScope === "admin" || requestedScope === "full_admin")
+        ? "admin"
+        : "content_admin";
 
   await env.DB.prepare("INSERT INTO api_tokens (id, user_id, name, prefix, token_hash, scopes, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
     .bind(tokenId, userId, name.slice(0, 80), prefix, tokenHash, scope, t, expiresAt)

@@ -8768,7 +8768,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       if (!name || name.length > 80) return json({ error: "Token name required (max 80 chars)" }, 400, origin, log);
       const days = Number(body.expiresInDays);
       const expiresInDays = Number.isFinite(days) && days > 0 ? Math.min(3650, Math.floor(days)) : null;
-      const requestedScope = body.scope === "admin" ? "admin" : "content_admin";
+      const requestedScope = body.scope === "admin" ? "admin" : body.scope === "student" ? "student" : "content_admin";
       const { token, view } = await mintApiToken(env, session.user.id, session.user.role, name, expiresInDays, requestedScope);
       await auditLog(env, session.user.id, "create_api_token", view.id, { name: view.name, scope: view.scope, expiresAt: view.expiresAt }, log);
       return json({ token, ...view }, 201, origin, log);

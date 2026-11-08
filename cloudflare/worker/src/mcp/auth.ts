@@ -2,15 +2,25 @@
  * MCP API-token authentication.
  *
  * Tokens are opaque `osler_mcp_<32 random bytes>` strings. Only the SHA-256
- * hash is stored; the plaintext is returned exactly once at mint time. A
- * token is valid while it is unrevoked, unexpired, and its owning user still
- * exists with an admin-namespace role.
+ * hash is stored; the plaintext is returned exactly once at mint time.
+ * Authoring scopes ("admin" / "content_admin") are valid while the owning user
+ * still exists with an admin-namespace role. The self-service "student" scope
+ * is valid for ANY cloud-account holder and can only ever touch that user's
+ * own data, so the admin-role gate deliberately does not apply to it.
  */
 
 export const TOKEN_PREFIX = "osler_mcp_";
 
-/** Roles allowed to authenticate against /v1/mcp (mirrors ADMIN_ROLES). */
+/** Roles allowed to mint authoring scopes against /v1/mcp (mirrors ADMIN_ROLES). */
 const ADMIN_ROLES = new Set(["admin", "content_admin"]);
+
+/** What a token is allowed to do, resolved at verify time.
+ *  - `admin` / `content_admin` — the content-authoring tiers; only mintable by
+ *    users with an admin-namespace role.
+ *  - `student` — self-service read/organize scope (tracker + notes + capped
+ *    reads of published content and attempts). Grants nothing outside the
+ *    token owner's own data. */
+export type TokenScope = "admin" | "content_admin" | "student";
 
 /** Structural subset of the worker Env that the MCP module touches. */
 export interface McpEnv {
@@ -44,7 +54,7 @@ export interface TokenAuthResult {
   username: string;
   displayName: string;
   role: string;
-  scope: "admin" | "content_admin";
+  scope: TokenScope;
 }
 
 function b64url(bytes: ArrayBuffer | Uint8Array): string {
@@ -83,6 +93,12 @@ export async function verifyApiToken(env: McpEnv, request: Request): Promise<Tok
   if (!row) return null;
   const t = nowMs();
   if (row.revoked_at != null || (row.expires_at != null && row.expires_at < t)) return null;
+  // A "student" token is self-service: any cloud-account holder may mint one
+  // on themselves, and it can only ever read/organize their OWN data — so the
+  // admin-role gate below deliberately does not apply to this scope.
+  if (row.scopes === "student") {
+    return { tokenId: row.token_id, userId: row.id, username: row.username, displayName: row.display_name, role: row.role, scope: "student" };
+  }
   if (!ADMIN_ROLES.has(row.role)) return null;
   const scope: "admin" | "content_admin" =
     row.role === "admin" && (row.scopes === "admin" || row.scopes === "full_admin")
