@@ -498,6 +498,12 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
       quiz: "qbank", bank: "qbank", written: "qbank",
       flashcard: "flashcard", osce: "osce",
       library: "library", video: "videos",
+      // Exam packs never publish (students get them through /v1/exams with
+      // the answer key stripped, or via conversion to quiz/bank), so they own
+      // no R2 prefix of their own — without a home here they'd fall into an
+      // unconsumed "exam" bucket and drop out of every category tree. They
+      // surface where they convert to: qbank's drafts rail.
+      exam: "qbank",
     };
     const managedByCat = new Map<string, ContentObject[]>();
     for (const obj of unifiedObjects) {
