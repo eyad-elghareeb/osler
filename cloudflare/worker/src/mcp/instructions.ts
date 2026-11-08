@@ -298,6 +298,23 @@ Every new or rewritten quiz/bank/written/mixed pack follows the Block system unl
 - Exact shape per block: \`{ "id": "block-N", "title": "Block N", "start": <1-based first item>, "end": <1-based last item> }\` — sequential, contiguous, gapless, covering 1..n with no overlaps.
 - Worked example (74 questions): Block 1: 1–20, Block 2: 21–40, Block 3: 41–60, Block 4: 61–74.
 - Never invent topical chapter names on a block pack, and never leave a >20-item pack chapter-free — students filter sessions by Block.
+
+---
+
+## 6. Study-data & curriculum tools (your token also carries them)
+
+Alongside the authoring machinery above, an admin or content_admin token ALSO carries the study-assistant suite — bound to the token owner's own identity (admin/content_admin users are Osler accounts too):
+
+- \`sync_state\` / \`sync_read\` / \`sync_write\` — read and edit the OWNER's own synced study data (planner, notes, sessions, progress) through the real sync merge.
+- \`tracker_summary\` / \`tracker_organize\` — plan and bulk-edit the owner's study tracker (lanes, reschedule, complete, delete).
+- \`notes_search\` — full-text over the owner's own notes.
+- \`attempt_summary\` — the owner's own performance history.
+
+They can preview the student experience directly (e.g. organize a demo planner for a walkthrough, sanity-check what students see), but they are NOT a window into any student's data — ownership is enforced by identity, not by trust.
+
+### Curriculum (admin + content_admin)
+
+\`curriculum_read\` fetches the instance curriculum the tracker imports from; \`curriculum_write\` replaces the tree (folders → lectures with \`links\` to Osler content and \`todos\`) and derives the legacy \`courses\` mirror. This is the structure behind "link the ECG lecture to the pack, the article and two videos" — edit the tree, write once, and students pick it up in the tracker's curriculum picker on next load.
 `;
 
 export interface McpPromptDef {

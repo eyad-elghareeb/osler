@@ -1,11 +1,12 @@
 /**
  * MCP OAuth 2.1 — browser-based authorization for MCP clients.
  *
- * Lets an admin connect Claude (web/desktop), Cursor, or any spec-compliant
- * MCP client by pasting the server URL: the client discovers this server's
- * OAuth metadata, registers itself dynamically, and opens a browser window
- * where the admin approves access with their normal Osler session — no
- * hand-minted tokens required. Manual tokens (mcp/auth.ts) remain supported.
+ * Lets an admin, a content admin, or any student connect Claude
+ * (web/desktop), Cursor, or any spec-compliant MCP client by pasting the
+ * server URL: the client discovers this server's OAuth metadata, registers
+ * itself dynamically, and opens a browser window where the signed-in user
+ * approves access with their normal Osler session — no hand-minted tokens
+ * required. Manual tokens (mcp/auth.ts) remain supported.
  *
  * Implemented surface (all on the worker origin):
  *   GET  /.well-known/oauth-protected-resource   RFC 9728 resource metadata
@@ -22,13 +23,16 @@
  *  - Codes exchange for rows in the SAME api_tokens table manual tokens use,
  *    so OAuth-granted access shows up (and is revocable) in the existing
  *    admin panel list. The granted scope is chosen by the approver on the
- *    consent page: `content_admin` by default, or the unrestricted `admin`
- *    tier — but only an approver who is themselves `admin` can grant `admin`;
- *    a `content_admin` approver is capped at granting `content_admin`, so
- *    privilege can never escalate through OAuth.
+ *    consent page: `content_admin` requested by default, the unrestricted
+ *    `admin` tier — but only an approver who is themselves `admin` can grant
+ *    `admin`: a `content_admin` approver is capped at granting
+ *    `content_admin`, so privilege can never escalate through OAuth. Students
+ *    (plain user accounts) can only grant `student` — the self-scoped
+ *    client-requested authoring scopes are downgraded server-side — so a
+ *    student's connected agent never sees more than their own study data.
  *  - The consent step reuses the SPA's normal session auth on the Pages
  *    origin: GET authorize redirects there with the original params; the
- *    consent page POSTs them back with the admin's bearer token. Nothing
+ *    consent page POSTs them back with the user's bearer token. Nothing
  *    sensitive travels through the browser — only client_id, redirect_uri,
  *    state, and the PKCE challenge (public by design).
  */
@@ -44,8 +48,8 @@ export interface McpOAuthEnv extends McpEnv {
 
 /** Capabilities index.ts injects (avoids importing the 5k-line index). */
 export interface McpOAuthHost {
-  /** Verifies the interactive session bearer and returns the user, or null. */
-  requireAdminSession(request: Request): Promise<{ id: string; username: string; displayName: string; role: string } | null>;
+  /** Verifies any signed-in session bearer and returns the user, or null. */
+  requireWebSession(request: Request): Promise<{ id: string; username: string; displayName: string; role: string } | null>;
   rateLimit(key: string, bucket: string): boolean;
   sha256(value: string): Promise<string>;
   auditLog(actorId: string, action: string, targetId: string | null, detail: Record<string, unknown> | null): Promise<void>;
@@ -96,7 +100,7 @@ function oauthError(status: number, error: string, description: string, origin: 
   return oauthJson({ error, error_description: description }, status, origin);
 }
 
-const SUPPORTED_SCOPES = ["content_admin", "admin"];
+const SUPPORTED_SCOPES = ["content_admin", "admin", "student"];
 
 /**
  * Redirect URIs we accept at registration:
@@ -296,7 +300,7 @@ export async function handleAuthorizeGet(request: Request, env: McpOAuthEnv, ori
   } else {
     next.set("client_name", check.client_name);
   }
-  return Response.redirect(`${consentBase}/admin/mcp-authorize?${next.toString()}`, 302);
+  return Response.redirect(`${consentBase}/mcp-authorize?${next.toString()}`, 302);
 }
 
 /**
@@ -307,9 +311,8 @@ export async function handleAuthorizeGet(request: Request, env: McpOAuthEnv, ori
  */
 export async function handleAuthorizePost(request: Request, env: McpOAuthEnv, origin: string, ip: string, host: McpOAuthHost): Promise<Response> {
   if (!host.rateLimit(ip, "mcp:authorize")) return oauthError(429, "rate_limited", "Too many attempts", origin);
-  const session = await host.requireAdminSession(request);
-  if (!session) return oauthError(401, "access_denied", "Sign in to the Osler admin site first", origin);
-  if (!["admin", "content_admin"].includes(session.role)) return oauthError(403, "access_denied", "Only admin users can authorize MCP clients", origin);
+  const session = await host.requireWebSession(request);
+  if (!session) return oauthError(401, "access_denied", "Sign in to the Osler site first", origin);
 
   const body = await readBody(request);
   const params = paramsFromSearch(body);
@@ -319,13 +322,21 @@ export async function handleAuthorizePost(request: Request, env: McpOAuthEnv, or
   // The approver picks the granted scope on the consent page (exactly one).
   // Anti-escalation: only an `admin` approver may grant the unrestricted
   // `admin` tier; a `content_admin` approver can only grant `content_admin`.
-  const requested = params.scope ? params.scope.split(/[\s+]/).filter(Boolean) : ["content_admin"];
-  if (requested.length !== 1 || !SUPPORTED_SCOPES.includes(requested[0])) {
-    return oauthError(400, "invalid_scope", "Request exactly one scope: content_admin or admin", origin);
+  // A plain (student) account can only grant `student` — authoring scopes a
+  // client requested are downgraded server-side, so a student's connected
+  // agent never sees more than their own study data.
+  const requested = params.scope ? params.scope.split(/[\s+]/).filter(Boolean) : [];
+  if (requested.length > 1 || (requested.length === 1 && !SUPPORTED_SCOPES.includes(requested[0]))) {
+    return oauthError(400, "invalid_scope", `Request exactly one scope: ${SUPPORTED_SCOPES.join(", ")}`, origin);
   }
-  const scope = requested[0];
+  let scope = requested[0] ?? (["admin", "content_admin"].includes(session.role) ? "content_admin" : "student");
+  let downgraded = false;
   if (scope === "admin" && session.role !== "admin") {
     return oauthError(403, "access_denied", "Only admins can grant full admin access", origin);
+  }
+  if (scope === "content_admin" && !["admin", "content_admin"].includes(session.role)) {
+    scope = "student";
+    downgraded = true;
   }
 
   const code = `osler_ac_${randomId(32)}`;
@@ -334,7 +345,7 @@ export async function handleAuthorizePost(request: Request, env: McpOAuthEnv, or
   )
     .bind(await sha256B64Url(code), params.clientId, session.id, scope, params.redirectUri, params.codeChallenge, host.now() + CODE_TTL_MS, host.now())
     .run();
-  await host.auditLog(session.id, "mcp_oauth_authorize", null, { client_id: params.clientId, client_name: check.client_name, redirect_uri: params.redirectUri, scope });
+  await host.auditLog(session.id, "mcp_oauth_authorize", null, { client_id: params.clientId, client_name: check.client_name, redirect_uri: params.redirectUri, scope, ...(downgraded ? { downgraded: true } : {}) });
 
   // Best-effort cleanup of this client's expired codes (one DELETE, immune to failure).
   void env.DB.prepare("DELETE FROM mcp_oauth_codes WHERE client_id = ? AND expires_at < ?").bind(params.clientId, host.now()).run().catch(() => undefined);
@@ -387,14 +398,16 @@ export async function handleToken(request: Request, env: McpOAuthEnv, origin: st
   }
 
   const user = await env.DB.prepare("SELECT id, role FROM users WHERE id = ?").bind(claimed.user_id).first<any>();
-  if (!user || !["admin", "content_admin"].includes(user.role)) {
-    return deny(400, "invalid_grant", "Authorizing user no longer exists or lost admin access", "user_invalid", clientId);
+  if (!user) {
+    return deny(400, "invalid_grant", "Authorizing user no longer exists", "user_invalid", clientId);
   }
   // The granted scope was role-checked at authorize time; re-check here in
   // case the approver was demoted between approval and exchange, and distrust
-  // any scope value outside the supported set.
+  // any scope value outside the supported set. `student` is grantable by any
+  // signed-in account; `content_admin` needs staff; `admin` needs admin.
   const grantedScope = String(claimed.scope ?? "content_admin");
-  if (!SUPPORTED_SCOPES.includes(grantedScope) || (grantedScope === "admin" && user.role !== "admin")) {
+  const staffScope = grantedScope === "content_admin" && !["admin", "content_admin"].includes(user.role);
+  if (!SUPPORTED_SCOPES.includes(grantedScope) || (grantedScope === "admin" && user.role !== "admin") || staffScope) {
     return deny(400, "invalid_grant", "Granted scope is no longer valid for this user", "scope_invalid", clientId);
   }
 

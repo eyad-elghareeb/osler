@@ -1521,6 +1521,37 @@ export const ar = {
       "أوسلر مفتوح المصدر. أبلغ عن الأخطاء أو ساهم أو قم بعمل نسخة من المشروع على GitHub.",
     "settings.about.configPath": "ملف الإعداد: {path}",
     "settings.section.sync.open": "فتح صفحة المزامنة",
+    "settings.section.agents": "وكلاء الذكاء الاصطناعي",
+    "settings.section.agents.desc": "اربط مساعدًا ذكيًا ببيانات دراستك",
+    "settings.selfTokens.subtitle":
+      "أنشئ رمزًا شخصيًا ووجّه أي عميل MCP (Claude Code أو Cursor وغيرهما) إلى الرابط أدناه. يستطيع المساعد تنظيم مخططك وملاحظاتك، وقراءة محاولاتك وحالة المزامنة، والبحث في المكتبة — وهو يرى بياناتك أنت فقط، لا بيانات الطلاب الآخرين.",
+    "settings.selfTokens.accessName": "اسم الرمز",
+    "settings.selfTokens.namePlaceholder": "مثل: مساعد المذاكرة",
+    "settings.selfTokens.nameRequired": "أدخل اسمًا للرمز أولًا.",
+    "settings.selfTokens.nameDefault": "مساعد {name}",
+    "settings.selfTokens.expiry": "الأيام",
+    "settings.selfTokens.create": "إنشاء رمز",
+    "settings.selfTokens.createdToast": "تم إنشاء الرمز",
+    "settings.selfTokens.createdNotice": "رمز جديد — انسخه الآن، فلن يُعرض مرة أخرى:",
+    "settings.selfTokens.revokedToast": "تم إبطال الرمز",
+    "settings.selfTokens.revoke": "إبطال الرمز",
+    "settings.selfTokens.copy": "نسخ",
+    "settings.selfTokens.copied": "تم النسخ",
+    "settings.selfTokens.scopeStudent": "طالب · بياناته فقط",
+    "settings.selfTokens.status.active": "نشط",
+    "settings.selfTokens.status.revoked": "ملغى",
+    "settings.selfTokens.status.expired": "منتهي",
+    "settings.selfTokens.empty": "لا رموز بعد — أنشئ واحدًا لربط مساعدك.",
+    "settings.selfTokens.error": "تعذّر الوصول إلى خدمة الرموز — حاول مجددًا.",
+    "settings.selfTokens.connect.label": "كيفية ربط عميلك",
+    "settings.selfTokens.connect.claude":
+      "Claude Code: نفّذ `claude mcp add --transport http osler <الرابط> --header \"Authorization: Bearer <الرمز>\"` ثم أعد تشغيل الجلسة.",
+    "settings.selfTokens.connect.cursor":
+      "Cursor: الإعدادات → Models & Tools → إضافة خادم MCP مخصص — ألصق الرابط كـ HTTP مع ترويسة Authorization.",
+    "settings.selfTokens.connect.generic":
+      "أي تطبيق يدعم MCP: وجّهه إلى رابط HTTP مع ترويسة `Authorization: Bearer <الرمز>`.",
+    "settings.selfTokens.connect.approveNote":
+      "الاستخدام الأول يفتح صفحة تفويض داخل التطبيق — وافق عليها هناك وسيبقى العميل متصلًا.",
     "settings.language.uiLang": "لغة الواجهة",
     "settings.language.uiLangDesc":
       "اختر اللغة المستخدمة في التنقل والأزرار والعناوين عبر أوسلر.",
@@ -2438,12 +2469,17 @@ export const ar = {
     "admin.tokens.lastUsed": "آخر استخدام",
     "admin.tokens.neverUsed": "أبداً",
 
-    // ── MCP OAuth consent page (/admin/mcp-authorize) ──────────────────────
+    // ── MCP OAuth consent page (/admin/mcp-authorize + /mcp-authorize) ─────
     "mcp.auth.title": "تفويض عميل MCP",
-    "mcp.auth.subtitle": "يريد تطبيق ذكاء اصطناعي الاتصال بنسخة Osler هذه عبر MCP. الموافقة تتيح له تأليف المحتوى نيابةً عنك.",
+    "mcp.auth.subtitle": "يريد تطبيق ذكاء اصطناعي الاتصال بنسخة Osler هذه عبر MCP. الموافقة تتيح له التصرف نيابةً عنك وفق مستوى الوصول الذي تختاره.",
     "mcp.auth.scopeBadge": "تأليف المحتوى",
     "mcp.auth.scopeDesc":
       "إنشاء المسودات وتعديلها، ورفع الملفات، والتحقق، وإرسال العمل للمراجعة. أما النشر والحذف وتغييرات الإعدادات فتبقى مقفلة خلف أدوات المدير فقط.",
+    "mcp.auth.scopeStudent": "وصول الطالب",
+    "mcp.auth.scopeStudentDesc":
+      "رؤية وتنظيم بياناتك الدراسية الخاصة فقط: مفكرتك، وملاحظاتك، ومحاولاتك وسجل جلساتك، إضافةً إلى البحث في المكتبة وقراءة الأسئلة المحدودة. لا أدوات تأليف، ولا بيانات مستخدمين آخرين، ولا شاشات إدارية.",
+    "mcp.auth.studentOnly":
+      "تتحصل حسابات الطلاب على وصول الطالب فقط لعملائها — يرى الوكيل مفكرتك وملاحظاتك ومحاولاتك ومحتواك الدراسي دون أي شيء أوسع.",
     "mcp.auth.signedInAs": "الموافقة باسم",
     "mcp.auth.scopeLabel": "مستوى الوصول",
     "mcp.auth.scopeAdmin": "إدارة كاملة",
@@ -2451,6 +2487,8 @@ export const ar = {
       "كل ما في تأليف المحتوى، بالإضافة إلى اعتماد المحتوى ونشره وحذف العناصر وتعديل الملفات المنشورة وتغيير إعدادات الموقع. امنح هذا فقط للوكلاء الذين تثق بهم تمامًا.",
     "mcp.auth.allow": "تفويض الوصول",
     "mcp.auth.deny": "رفض",
+    "mcp.auth.needSignIn": "سجّل الدخول إلى حسابك في Osler لتفويض هذا الاتصال.",
+    "mcp.auth.goSignIn": "تسجيل الدخول",
     "mcp.auth.errorTitle": "فشل التفويض",
     "mcp.auth.error.client": "هذا التطبيق غير مسجّل في نسخة Osler لديك. أعد بدء ربطه من التطبيق، أو سجّله أولًا.",
     "mcp.auth.error.invalid": "طلب التفويض غير صالح أو غير مكتمل. أعد بدء الربط من تطبيقك.",
@@ -2458,7 +2496,9 @@ export const ar = {
     "mcp.auth.noRequest": "لم يُعثر على طلب تفويض — تُفتح هذه الصفحة تلقائيًا عند اتصال عميل MCP.",
     "mcp.auth.connectHint": "لربط تطبيق، انسخ نقطة نهاية MCP من الإعدادات ← وكلاء الذكاء الاصطناعي والصقها في تطبيقك.",
     "mcp.auth.openSettings": "فتح إعدادات وكلاء الذكاء الاصطناعي",
+    "mcp.auth.openAgentSettings": "فتح إعدادات وكلاء الذكاء الاصطناعي",
     "mcp.auth.backToAdmin": "العودة إلى لوحة الإدارة",
+    "mcp.auth.backToApp": "العودة إلى التطبيق",
     "mcp.auth.revokeNote":
       "يمكنك إلغاء الوصول في أي وقت — تظهر رموز OAuth الممنوحة في قائمة رموز وكلاء الذكاء الاصطناعي بجانب الرموز اليدوية.",
     "admin.tokens.expires": "ينتهي",

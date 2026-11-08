@@ -108,7 +108,8 @@ export interface ToolDef {
   /** Token scopes this tool is visible/callable from. Omit for the default:
    *  authoring-tier machinery, callable from admin and content_admin only —
    *  a student token never sees it in tools/list and gets a clear parse
-   *  error on a direct call. Student tools list `["student"]` explicitly. */
+   *  error on a direct call. Student-suite tools list all three scopes: the
+   *  suite is a superset every tier can use, always owner-bound. */
   scopes?: readonly TokenScope[];
 }
 
@@ -129,6 +130,23 @@ function requireAdmin(ctx: McpCtx, actionName: string = "This action") {
   if (ctx.scope !== "admin") {
     throw new ToolError(`${actionName} requires an API token with 'admin' privilege (current scope: '${ctx.scope}'). Mint an admin token from Settings → AI Agents.`);
   }
+}
+
+/** Derive the legacy flat `courses` mirror from a curriculum tree — one
+ *  course per root folder, holding every descendant lecture in document
+ *  order (the same rule the app's coursesFromTree applies on save). */
+function deriveCourses(tree: any[]): Array<{ id: string; name: string; lectures: any[] }> {
+  const flat = (nodes: any[]): any[] => {
+    const out: any[] = [];
+    for (const n of nodes) {
+      if (n?.type === "folder") out.push(...flat(Array.isArray(n.children) ? n.children : []));
+      else if (n?.type === "lecture") out.push(n);
+    }
+    return out;
+  };
+  return tree
+    .filter((n) => n?.type === "folder")
+    .map((root) => ({ id: String(root.id), name: String(root.name), lectures: flat(Array.isArray(root.children) ? root.children : []) }));
 }
 
 async function loadOwnedObject(ctx: McpCtx, id: unknown, allowPublished = false) {
@@ -2816,6 +2834,94 @@ export const TOOLS: ToolDef[] = [
       }
       await ctx.audit("mcp_update_config", null, { via: "mcp" });
       return { ok: true };
+    },
+  },
+  {
+    name: "curriculum_read",
+    description: "Read the instance curriculum — the admin-defined folder → lecture tree the Study Tracker imports from, with per-lecture links to Osler content and pre-seeded to-dos. Returns the full tree plus a flat lecture list and counts. (Admin or content_admin only.)",
+    inputSchema: { type: "object", properties: {} },
+    async run(ctx) {
+      if (ctx.scope === "student") throw new ToolError("curriculum_read requires an admin or content_admin API token (current scope: 'student').");
+      const config = ctx.getConfig ? await ctx.getConfig() : JSON.parse((await ctx.r2Get("_osler.config.json")) ?? "{}");
+      const curriculum = (config as any)?.curriculum ?? {};
+      const tree = Array.isArray(curriculum.tree) ? curriculum.tree : [];
+      // Flat walk in document order — an agent links "Lecture 3: Heart
+      // Failure" by name; give it the path + payload without guessing dups.
+      const lectures: Array<Record<string, unknown>> = [];
+      let folders = 0;
+      const walk = (nodes: any[], path: string[]) => {
+        for (const n of nodes) {
+          if (!n || typeof n !== "object") continue;
+          if (n.type === "folder") {
+            folders++;
+            walk(Array.isArray(n.children) ? n.children : [], [...path, String(n.name ?? n.id ?? "folder")]);
+          } else {
+            lectures.push({ id: n.id ?? null, name: n.name ?? null, path: path.join(" › "), subject: n.subject ?? null, date: n.date ?? null, links: n.links ?? [], todos: n.todos ?? [] });
+          }
+        }
+      };
+      walk(tree, []);
+      return { tree, lectures, counts: { folders, lectures: lectures.length, links: lectures.reduce((s, l) => s + (Array.isArray(l.links) ? l.links.length : 0), 0), todos: lectures.reduce((s, l) => s + (Array.isArray(l.todos) ? l.todos.length : 0), 0) } };
+    },
+  },
+  {
+    name: "curriculum_write",
+    description: "Replace the curriculum tree (folders → lectures) and store it, deriving the legacy flat courses mirror. Lecture fields: id, name, optional subject, date (YYYY-MM-DD), todos [{text, link?}], links [{kind qbank|flashcard|osce|video|library|external, uid?, url?, title?}] — link to published Osler content uids (exam packs are never public content). Read curriculum_read first. (Admin or content_admin only.)",
+    inputSchema: {
+      type: "object",
+      properties: { tree: { type: "array", description: "Full replacement tree: nodes are {id, type:'folder', name, children} folders or {id, type:'lecture', name, subject?, date?, todos?, links?} lectures" } },
+      required: ["tree"],
+    },
+    async run(ctx, args) {
+      if (ctx.scope === "student") throw new ToolError("curriculum_write requires an admin or content_admin API token (current scope: 'student').");
+      const tree = args?.tree;
+      if (!Array.isArray(tree)) throw new ToolError("tree must be an array of folder/lecture nodes");
+      // Structural validation — same guards the config envelope gives nesting.
+      const seenIds = new Set<string>();
+      let lectures = 0;
+      const LINK_KINDS = new Set(["qbank", "flashcard", "osce", "video", "library", "external"]);
+      const validate = (nodes: any[], depth: number): void => {
+        if (depth > 6) throw new ToolError("curriculum tree is too deep (max 6 folder levels)");
+        if (nodes.length > 500) throw new ToolError("curriculum tree is too large (max 500 nodes per level)");
+        for (const n of nodes) {
+          if (!n || typeof n !== "object") throw new ToolError("Every curriculum node must be an object");
+          const node = n as any;
+          if (typeof node.id !== "string" || !node.id.trim() || node.id.length > 80) throw new ToolError("Every node needs an id string (≤80 chars)");
+          if (seenIds.has(node.id)) throw new ToolError(`Duplicate curriculum id: ${node.id}`);
+          seenIds.add(node.id);
+          if (node.type === "folder") {
+            if (typeof node.name !== "string" || !node.name.trim()) throw new ToolError(`Folder ${node.id} needs a name`);
+            validate(Array.isArray(node.children) ? node.children : (node.children = []), depth + 1);
+          } else if (node.type === "lecture") {
+            if (typeof node.name !== "string" || !node.name.trim()) throw new ToolError(`Lecture ${node.id} needs a name`);
+            if (node.date != null && !/^\d{4}-\d{2}-\d{2}$/.test(String(node.date))) throw new ToolError(`Lecture ${node.id}: date must be YYYY-MM-DD`);
+            if (node.subject != null && (typeof node.subject !== "string" || node.subject.length > 80)) throw new ToolError(`Lecture ${node.id}: subject must be a short string`);
+            if (Array.isArray(node.links)) {
+              for (const l of node.links) {
+                if (!l || typeof l !== "object" || !LINK_KINDS.has(String((l as any).kind))) {
+                  throw new ToolError(`Lecture ${node.id}: each link needs kind one of ${[...LINK_KINDS].join("|")}`);
+                }
+                if ((l as any).kind === "external" && typeof (l as any).url !== "string") throw new ToolError(`Lecture ${node.id}: external links need a url`);
+              }
+            } else node.links = [];
+            if (!Array.isArray(node.todos)) node.todos = [];
+            lectures++;
+          } else {
+            throw new ToolError(`Node ${node.id}: type must be "folder" or "lecture"`);
+          }
+        }
+      };
+      validate(tree, 0);
+      // Read → merge → put: touching ONLY the curriculum key, leaving site
+      // identity, engines, themes … untouched.
+      const config: any = ctx.getConfig ? await ctx.getConfig() : JSON.parse((await ctx.r2Get("_osler.config.json")) ?? "{}");
+      config.curriculum = { tree, courses: deriveCourses(tree) };
+      const serialized = JSON.stringify(config, null, 2);
+      if (serialized.length > MAX_CONFIG_BYTES) throw new ToolError(`config too large — up to ${MAX_CONFIG_BYTES / 1_000_000} MB serialized`);
+      if (ctx.putConfig) await ctx.putConfig(config);
+      else await ctx.r2Put("_osler.config.json", serialized, "application/json");
+      await ctx.audit("mcp_curriculum_write", null, { via: "mcp", lectures, folders: seenIds.size - lectures });
+      return { ok: true, lectures, folders: seenIds.size - lectures };
     },
   },
 

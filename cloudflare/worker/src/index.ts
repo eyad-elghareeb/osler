@@ -9864,9 +9864,9 @@ export default {
         url.pathname.startsWith("/v1/mcp/oauth/")
       ) {
         const oauthHost: McpOAuthHost = {
-          requireAdminSession: async (req) => {
+          requireWebSession: async (req) => {
             const s = await requireUser(req, env, ctx);
-            return s && isAdminOrContent(s)
+            return s
               ? { id: s.user.id, username: s.user.username, displayName: s.user.display_name, role: s.user.role }
               : null;
           },
@@ -10141,6 +10141,34 @@ export default {
         // can't silently re-authenticate behind the revocation.
         await env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE session_id = ? AND revoked_at IS NULL")
           .bind(now(), targetId).run();
+        return json({ ok: true }, 200, origin, log);
+      }
+
+      // ── Self-service MCP tokens (any signed-in user, own tokens only) ──
+      // Students connect their AI assistant through THESE routes — the /v1/admin
+      // namespace is admin UI territory. The mint hard-forces the student scope:
+      // a study token is bound to the token holder's own identity and data, so
+      // this path can never mint authoring powers for anyone, admins included
+      // (they pick their scope in the admin panel instead).
+      if (request.method === "GET" && url.pathname === "/v1/account/mcp-tokens") {
+        return json({ items: await listApiTokens(env, session.user.id) }, 200, origin, log);
+      }
+      if (request.method === "POST" && url.pathname === "/v1/account/mcp-tokens") {
+        if (!rateLimitUser(session.user.id, "mcp-token")) return json({ error: "Too many token requests — try again in a minute" }, 429, origin, log);
+        const body = await readJson(request);
+        const name = typeof body.name === "string" ? body.name.trim() : "";
+        if (!name || name.length > 80) return json({ error: "Token name required (max 80 chars)" }, 400, origin, log);
+        const days = Number(body.expiresInDays);
+        const expiresInDays = Number.isFinite(days) && days > 0 ? Math.min(3650, Math.floor(days)) : null;
+        const { token, view } = await mintApiToken(env, session.user.id, session.user.role, name, expiresInDays, "student");
+        await auditLog(env, session.user.id, "create_api_token", view.id, { name: view.name, scope: view.scope, expiresAt: view.expiresAt, via: "account" }, log);
+        return json({ token, ...view }, 201, origin, log);
+      }
+      const accToken = request.method === "DELETE" ? url.pathname.match(/^\/v1\/account\/mcp-tokens\/([^/]+)$/) : null;
+      if (accToken) {
+        const ok = await revokeApiToken(env, session.user.id, accToken[1]);
+        if (!ok) return json({ error: "Token not found" }, 404, origin, log);
+        await auditLog(env, session.user.id, "revoke_api_token", accToken[1], null, log);
         return json({ ok: true }, 200, origin, log);
       }
       if (request.method === "PATCH" && url.pathname === "/v1/account") {

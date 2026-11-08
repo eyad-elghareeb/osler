@@ -1,8 +1,10 @@
 import { describe, it, expect } from "vitest";
 import { handleAuthorizePost, handleToken, type McpOAuthHost } from "../mcp/oauth";
 
-// Scope-grant rules: the approver picks content_admin or admin on the consent
-// page, but only an `admin` approver may grant `admin`. These tests pin that
+// Scope-grant rules: the approver picks a scope on the consent page. Staff can
+// grant content_admin/admin (only an `admin` approver may grant `admin`), any
+// signed-in account can grant `student`, and a plain (student) account that
+// requests an authoring scope is downgraded to `student`. These tests pin that
 // anti-escalation boundary plus the scope plumbing into minted tokens.
 
 const CALLBACK = "https://claude.ai/api/mcp/auth_callback";
@@ -58,7 +60,7 @@ function stubDb(opts: StubDbOpts = {}) {
 
 function stubHost(role: string): McpOAuthHost {
   return {
-    requireAdminSession: async () => ({ id: "user-1", username: "approver", displayName: "Approver", role }),
+    requireWebSession: async () => ({ id: "user-1", username: "approver", displayName: "Approver", role }),
     rateLimit: () => true,
     sha256: async (v: string) =>
       [...new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(v)))]
@@ -105,6 +107,41 @@ describe("MCP OAuth scope grants", () => {
     );
     expect(res.status).toBe(403);
     expect(stored).toBe("not-written");
+  });
+
+  it("lets a student account grant the student tier", async () => {
+    let stored: unknown;
+    const res = await handleAuthorizePost(postJson(await authParams("student")), stubDb({ onCodesInsert: (s) => (stored = s) }), "", "127.0.0.1", stubHost("student"));
+    expect(res.status).toBe(200);
+    expect(stored).toBe("student");
+  });
+
+  it("downgrades an authoring scope requested by a student account", async () => {
+    let stored: unknown;
+    const res = await handleAuthorizePost(postJson(await authParams("content_admin")), stubDb({ onCodesInsert: (s) => (stored = s) }), "", "127.0.0.1", stubHost("student"));
+    expect(res.status).toBe(200);
+    expect(stored).toBe("student");
+  });
+
+  it("refuses an admin grant requested by a student account", async () => {
+    let stored: unknown = "not-written";
+    const res = await handleAuthorizePost(postJson(await authParams("admin")), stubDb({ onCodesInsert: (s) => (stored = s) }), "", "127.0.0.1", stubHost("student"));
+    expect(res.status).toBe(403);
+    expect(stored).toBe("not-written");
+  });
+
+  it("defaults a student account's unscoped request to student", async () => {
+    let stored: unknown;
+    const res = await handleAuthorizePost(postJson(await authParams()), stubDb({ onCodesInsert: (s) => (stored = s) }), "", "127.0.0.1", stubHost("student"));
+    expect(res.status).toBe(200);
+    expect(stored).toBe("student");
+  });
+
+  it("defaults a staff approver's unscoped request to content_admin", async () => {
+    let stored: unknown;
+    const res = await handleAuthorizePost(postJson(await authParams()), stubDb({ onCodesInsert: (s) => (stored = s) }), "", "127.0.0.1", stubHost("content_admin"));
+    expect(res.status).toBe(200);
+    expect(stored).toBe("content_admin");
   });
 
   it("defaults to content_admin when no scope is requested", async () => {
