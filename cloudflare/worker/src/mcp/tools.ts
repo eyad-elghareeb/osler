@@ -2823,6 +2823,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "curriculum_read",
     description: "Read the instance curriculum — the admin-defined folder → lecture tree the Study Tracker imports from, with per-lecture links to Osler content and pre-seeded to-dos. Returns the full tree plus a flat lecture list and counts. (Admin or content_admin only.)",
+    scopes: ["admin", "content_admin"],
     inputSchema: { type: "object", properties: {} },
     async run(ctx) {
       if (ctx.scope === "student") throw new ToolError("curriculum_read requires an admin or content_admin API token (current scope: 'student').");
@@ -2850,6 +2851,7 @@ export const TOOLS: ToolDef[] = [
   {
     name: "curriculum_write",
     description: "Replace the curriculum tree (folders → lectures) and store it, deriving the legacy flat courses mirror. Lecture fields: id, name, optional subject, date (YYYY-MM-DD), todos [{text, link?}], links [{kind qbank|flashcard|osce|video|library|external, uid?, url?, title?}] — link to published Osler content uids (exam packs are never public content). Read curriculum_read first. (Admin or content_admin only.)",
+    scopes: ["admin", "content_admin"],
     inputSchema: {
       type: "object",
       properties: { tree: { type: "array", description: "Full replacement tree: nodes are {id, type:'folder', name, children} folders or {id, type:'lecture', name, subject?, date?, todos?, links?} lectures" } },
