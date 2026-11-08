@@ -472,7 +472,7 @@ export function NoteCard({
       .replace(/\[(.*?)\]\(.*?\)/g, "$1")
       .replace(/^\s*[-+]\s+/gm, "")
       .replace(/^\s*\d+\.\s+/gm, "")
-      .replace(/^[ \t]*>[ \t]*\[![a-z-]+\][+-]?\s*/i, "")
+      .replace(/^[ \t]*>[ \t]*\[![a-z-]+\][+-]?\s*/gim, "")
       .replace(/^\s*>\s+/gm, "")
       .replace(/\n+/g, " ")
       .trim()

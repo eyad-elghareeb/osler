@@ -422,9 +422,17 @@ export const STUDENT_TOOLS: ToolDef[] = [
       interface Stem { question: string; options: string[] | null; correct?: number; explanation?: string; id?: string }
       const stems: Stem[] = [];
       let total = 0;
+      let truncated = false;
       for (const key of files) {
         spend(ctx);
-        if (stems.length >= offset + budget && !reveal) break;
+        // Anti-bulk sizing: stop reading pack files as soon as the requested
+        // page window is satisfied — regardless of reveal. A truncated walk is
+        // reported via `truncated` + null `totalStems` instead of a bogus
+        // exhaustive total.
+        if (stems.length >= offset + budget) {
+          truncated = true;
+          break;
+        }
         const raw = await ctx.r2Get(key);
         if (!raw) continue;
         let parsed: any;
@@ -461,11 +469,12 @@ export const STUDENT_TOOLS: ToolDef[] = [
       return {
         category: cat,
         packPath,
-        totalStems: total,
+        ...(truncated ? { truncated: true } : {}),
+        totalStems: truncated ? null : total,
         offset,
         returned: page.length,
         stems: page,
-        note: reveal ? "Revealed — for reviewing an already-attempted item." : "Answers redacted. Set reveal:true only when reviewing something the student already attempted; quiz them on the rest.",
+        note: (truncated ? "Stem count is a lower bound — the pack walk stopped once the requested page was filled; read further offsets for more. " : "") + (reveal ? "Revealed — for reviewing an already-attempted item." : "Answers redacted. Set reveal:true only when reviewing something the student already attempted; quiz them on the rest."),
       };
     },
   },

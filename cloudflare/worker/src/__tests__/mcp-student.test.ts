@@ -65,6 +65,26 @@ function makeEnv() {
   ], "qbank");
   setIntoMap("m2", [{ title: "Pharm deck", uid: "dc-pharm", type: "flashcard", path: "pharm", itemCount: 40 }], "flashcard");
   stored.set("content-files/qbank/cardiology/afib/pack.json", PACK_JSON);
+  stored.set(
+    "content-files/qbank/cardiology/blocks/a.json",
+    JSON.stringify({
+      questions: [
+        { id: "bq1", question: "Mobitz I or II?", options: ["I", "II"], correct: 0 },
+        { id: "bq2", question: "First block PR interval", options: [">200 ms", "<100 ms"], correct: 0 },
+        { id: "bq3", question: "Third-degree block finding", options: ["AV dissociation", "Sinus rhythm"], correct: 0 },
+      ],
+    }),
+  );
+  stored.set(
+    "content-files/qbank/cardiology/blocks/b.json",
+    JSON.stringify({
+      questions: [
+        { id: "bq4", question: "Block needing a pacemaker?", options: ["Complete", "First"], correct: 0 },
+        { id: "bq5", question: "Syncope with block suggests", options: ["High-grade block", "Dehydration"], correct: 0 },
+        { id: "bq6", question: "Ischemia-related block", options: ["Possible", "Never"], correct: 0 },
+      ],
+    }),
+  );
   return {
     CONTENT: {
       get: async (key: string) => (stored.has(key) ? { text: async () => stored.get(key)!, httpMetadata: {} } : null),
@@ -279,14 +299,31 @@ describe("capped content reads", () => {
     const ctx = makeCtx();
     const red = (await tool(ctx, "question_read", { category: "qbank", packPath: "cardiology/afib" })).structuredContent;
     expect(red.returned).toBe(2);
-    expect(red.totalStems).toBe(4); // 2 questions + 2 EMQ stems
+    expect(red.truncated).toBeUndefined(); // one file holds the whole pack — the walk exhausted naturally
+    expect(red.totalStems).toBe(4); // 2 questions + 2 EMQ stems, exhaustively known
     const flat = JSON.stringify(red.stems);
     expect(flat).not.toContain("explanation");
     expect(flat).not.toContain('"correct"');
+    // offset pages keep walking until the window is served: stem 3 is the first EMQ stem
     expect((await tool(ctx, "question_read", { category: "qbank", packPath: "cardiology/afib", offset: 2 })).structuredContent.stems[0].question).toContain("Irregularly irregular");
     const rev = (await tool(ctx, "question_read", { category: "qbank", packPath: "cardiology/afib", count: 99, reveal: true })).structuredContent;
     expect(rev.returned).toBe(4);
+    expect(rev.truncated).toBeUndefined();
     expect(JSON.stringify(rev.stems)).toContain("Beta blockers first");
+  });
+
+  it("question_read stops reading pack files once the page window is filled (anti-bulk)", async () => {
+    const ctx = makeCtx();
+    // blocks/ has two files × 3 stems; a 2-stem page must never see b.json
+    const page = (await tool(ctx, "question_read", { category: "qbank", packPath: "cardiology/blocks", count: 2 })).structuredContent;
+    expect(page.returned).toBe(2);
+    expect(page.truncated).toBe(true);
+    expect(page.totalStems).toBeNull();
+    expect(JSON.stringify(page.stems)).not.toContain("bq4");
+    const full = (await tool(ctx, "question_read", { category: "qbank", packPath: "cardiology/blocks", count: 99 })).structuredContent;
+    expect(full.truncated).toBeUndefined();
+    expect(full.totalStems).toBe(6);
+    expect(full.returned).toBe(5); // hard cap
   });
 
   it("question_read without reveal cannot be turned into a bulk dump (capped at 5)", async () => {
