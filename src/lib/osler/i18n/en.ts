@@ -1520,6 +1520,37 @@ export const en = {
       "Osler is open source. File issues, contribute, or fork the project on GitHub.",
     "settings.about.configPath": "Configuration file: {path}",
     "settings.section.sync.open": "Open Sync Page",
+    "settings.section.agents": "AI Agents",
+    "settings.section.agents.desc": "Connect an AI assistant to your study data",
+    "settings.selfTokens.subtitle":
+      "Mint a personal token and point any MCP client (Claude Code, Cursor, …) at the endpoint below. The agent can organize your planner and notes, read your attempts and sync state, and search the library — it sees only YOUR data, never other students'.",
+    "settings.selfTokens.accessName": "Token name",
+    "settings.selfTokens.namePlaceholder": "e.g. Study assistant",
+    "settings.selfTokens.nameRequired": "Give the token a name first.",
+    "settings.selfTokens.nameDefault": "{name}'s assistant",
+    "settings.selfTokens.expiry": "Days",
+    "settings.selfTokens.create": "Mint token",
+    "settings.selfTokens.createdToast": "Token created",
+    "settings.selfTokens.createdNotice": "New token — copy it now, it won't be shown again:",
+    "settings.selfTokens.revokedToast": "Token revoked",
+    "settings.selfTokens.revoke": "Revoke token",
+    "settings.selfTokens.copy": "Copy",
+    "settings.selfTokens.copied": "Copied",
+    "settings.selfTokens.scopeStudent": "Student · own data",
+    "settings.selfTokens.status.active": "Active",
+    "settings.selfTokens.status.revoked": "Revoked",
+    "settings.selfTokens.status.expired": "Expired",
+    "settings.selfTokens.empty": "No tokens yet — mint one to connect your assistant.",
+    "settings.selfTokens.error": "Couldn't reach the token service — try again.",
+    "settings.selfTokens.connect.label": "How to connect your client",
+    "settings.selfTokens.connect.claude":
+      "Claude Code: run `claude mcp add --transport http osler <endpoint> --header \"Authorization: Bearer <token>\"` and restart the session.",
+    "settings.selfTokens.connect.cursor":
+      "Cursor: Settings → Models & Tools → Add custom MCP server — paste the endpoint as HTTP plus the Authorization header.",
+    "settings.selfTokens.connect.generic":
+      "Any MCP-capable app: point it at the HTTP endpoint with an `Authorization: Bearer <token>` header.",
+    "settings.selfTokens.connect.approveNote":
+      "First use opens an in-app authorize page — approve it there and the client stays connected.",
     "settings.language.uiLang": "Interface language",
     "settings.language.uiLangDesc":
       "Choose the language used for navigation, buttons, and headings across Osler.",

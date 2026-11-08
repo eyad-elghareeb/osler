@@ -1521,6 +1521,37 @@ export const ar = {
       "أوسلر مفتوح المصدر. أبلغ عن الأخطاء أو ساهم أو قم بعمل نسخة من المشروع على GitHub.",
     "settings.about.configPath": "ملف الإعداد: {path}",
     "settings.section.sync.open": "فتح صفحة المزامنة",
+    "settings.section.agents": "وكلاء الذكاء الاصطناعي",
+    "settings.section.agents.desc": "اربط مساعدًا ذكيًا ببيانات دراستك",
+    "settings.selfTokens.subtitle":
+      "أنشئ رمزًا شخصيًا ووجّه أي عميل MCP (Claude Code أو Cursor وغيرهما) إلى الرابط أدناه. يستطيع المساعد تنظيم مخططك وملاحظاتك، وقراءة محاولاتك وحالة المزامنة، والبحث في المكتبة — وهو يرى بياناتك أنت فقط، لا بيانات الطلاب الآخرين.",
+    "settings.selfTokens.accessName": "اسم الرمز",
+    "settings.selfTokens.namePlaceholder": "مثل: مساعد المذاكرة",
+    "settings.selfTokens.nameRequired": "أدخل اسمًا للرمز أولًا.",
+    "settings.selfTokens.nameDefault": "مساعد {name}",
+    "settings.selfTokens.expiry": "الأيام",
+    "settings.selfTokens.create": "إنشاء رمز",
+    "settings.selfTokens.createdToast": "تم إنشاء الرمز",
+    "settings.selfTokens.createdNotice": "رمز جديد — انسخه الآن، فلن يُعرض مرة أخرى:",
+    "settings.selfTokens.revokedToast": "تم إبطال الرمز",
+    "settings.selfTokens.revoke": "إبطال الرمز",
+    "settings.selfTokens.copy": "نسخ",
+    "settings.selfTokens.copied": "تم النسخ",
+    "settings.selfTokens.scopeStudent": "طالب · بياناته فقط",
+    "settings.selfTokens.status.active": "نشط",
+    "settings.selfTokens.status.revoked": "ملغى",
+    "settings.selfTokens.status.expired": "منتهي",
+    "settings.selfTokens.empty": "لا رموز بعد — أنشئ واحدًا لربط مساعدك.",
+    "settings.selfTokens.error": "تعذّر الوصول إلى خدمة الرموز — حاول مجددًا.",
+    "settings.selfTokens.connect.label": "كيفية ربط عميلك",
+    "settings.selfTokens.connect.claude":
+      "Claude Code: نفّذ `claude mcp add --transport http osler <الرابط> --header \"Authorization: Bearer <الرمز>\"` ثم أعد تشغيل الجلسة.",
+    "settings.selfTokens.connect.cursor":
+      "Cursor: الإعدادات → Models & Tools → إضافة خادم MCP مخصص — ألصق الرابط كـ HTTP مع ترويسة Authorization.",
+    "settings.selfTokens.connect.generic":
+      "أي تطبيق يدعم MCP: وجّهه إلى رابط HTTP مع ترويسة `Authorization: Bearer <الرمز>`.",
+    "settings.selfTokens.connect.approveNote":
+      "الاستخدام الأول يفتح صفحة تفويض داخل التطبيق — وافق عليها هناك وسيبقى العميل متصلًا.",
     "settings.language.uiLang": "لغة الواجهة",
     "settings.language.uiLangDesc":
       "اختر اللغة المستخدمة في التنقل والأزرار والعناوين عبر أوسلر.",
