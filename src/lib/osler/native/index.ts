@@ -15,3 +15,4 @@ export * from "./network-info";
 export * from "./wake-lock";
 export * from "./permissions";
 export * from "./blur-effects";
+export * from "./window-controls";

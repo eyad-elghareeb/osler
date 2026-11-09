@@ -16,6 +16,7 @@ import {
   requestMediaPermission,
   type MediaPermissionKind,
   type MediaPermissionState,
+  subscribeWindowControlsOverlay,
 } from "@/lib/osler/native";
 
 /* ── Network Information ──────────────────────────────────────────── */
@@ -74,3 +75,18 @@ export function useDocumentVisibility(): "visible" | "hidden" {
   }, []);
   return state;
 }
+
+/* ── Window Controls Overlay ─────────────────────────────────────── */
+
+/**
+ * Whether the OS title bar is currently fused into the app viewport
+ * (WCO active). Side effect: publishes html[data-wco="on|off"] for
+ * globals.css — see native/window-controls.ts. Inert on unsupported
+ * browsers (always false, flag never set).
+ */
+export function useWindowControlsOverlay(): boolean {
+  const [visible, setVisible] = React.useState(false);
+  React.useEffect(() => subscribeWindowControlsOverlay(setVisible), []);
+  return visible;
+}
+

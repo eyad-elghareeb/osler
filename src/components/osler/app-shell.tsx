@@ -57,6 +57,7 @@ import { VIEW_PLACEHOLDER_KEY } from "@/lib/osler/search";
 import type { StringKey } from "@/lib/osler/i18n";
 import { clearShortcutSequence } from "@/lib/osler/shortcuts";
 import { useShortcutListener, usePendingShortcutSequence } from "@/hooks/use-shortcuts";
+import { useWindowControlsOverlay } from "@/hooks/use-native";
 import { ShortcutCheatsheet } from "@/components/osler/shortcut-cheatsheet";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -171,6 +172,9 @@ export function AppShell({ children }: AppShellProps) {
   const { username, cloudSession: sessionContextCloudSession, logout } = useOslerSession();
   const view = useCurrentView();
   const { navigate, prefetch, prefetchAll } = useOslerRouter();
+  // Window Controls Overlay: publishes the data-wco flag on <html> so the
+  // WCO-capable top bars can absorb the OS title area (see globals.css).
+  useWindowControlsOverlay();
 
   // Warm every top-level route (code + data) once at idle so the first visit
   // to each view commits from cache instead of paying a mid-transition
@@ -425,7 +429,13 @@ export function AppShell({ children }: AppShellProps) {
         // a pointless backdrop-filter pass every frame.
         // Height grows with the top inset (content row stays 56px) so the
         // bar is not crushed on inset tablets; identical to h-14 on desktop.
-        "osler-vt-header z-40 shrink-0 h-[calc(3.5rem+env(safe-area-inset-top,0px))] border-b border-border bg-background safe-pt",
+        // With the Window Controls Overlay active the reserved title area
+        // is absorbed into the bar (globals.css --osler-titlebar-h) and the
+        // whole strip keeps the app's background — the window controls sit
+        // inside our own chrome. safe-pt was replaced by .osler-titlebar-pt
+        // (max of notch inset and titlebar height); .osler-wco-bar marks the
+        // drag surface and .osler-titlebar-safe-x clears the OS controls.
+        "osler-vt-header osler-wco-bar z-40 shrink-0 h-[calc(3.5rem+max(env(safe-area-inset-top,0px),var(--osler-titlebar-h,0px)))] border-b border-border bg-background osler-titlebar-pt",
         // Immersive sessions (quiz, video player, …) hide this bar on ALL
         // form factors. Note the `md:flex` is dropped — not overridden with
         // `hidden` — because the responsive variant wins over `hidden` in
@@ -433,7 +443,7 @@ export function AppShell({ children }: AppShellProps) {
         // still show. `isMobile` intentionally plays no role here.
         immersive ? "hidden" : "hidden md:flex",
       )}>
-        <div className="h-full w-full px-3 sm:px-4 flex items-center gap-2 sm:gap-3">
+        <div className="osler-titlebar-safe-x h-full w-full px-3 sm:px-4 flex items-center gap-2 sm:gap-3">
           {/* Left section: logo + desktop nav */}
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <button

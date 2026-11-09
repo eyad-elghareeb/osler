@@ -1231,6 +1231,48 @@ button.osler-stat-tile--compact:hover {
   padding-left:   env(safe-area-inset-left,   0px);
   padding-right:  env(safe-area-inset-right,  0px);
 }
+
+/* ── Window Controls Overlay ─────────────────────────────────────────────
+ * An installed PWA may opt into drawing inside the OS title bar
+ * (display_override: "window-controls-overlay" in the manifest). The
+ * window's minimise / maximise / close controls then float over the top of
+ * the viewport while our chrome owns the rest of that strip.
+ *
+ * useWindowControlsOverlay() publishes data-wco="on|off" on <html>; the
+ * geometry is never read in JS. WCO-capable top bars (`.osler-wco-bar`)
+ * absorb the reserved area via --osler-titlebar-h so the native controls
+ * sit INSIDE the app's own bar — the app's theme color fills the whole
+ * title region, which is what sells the native look. Bars mark their
+ * interactive controls no-drag; everything else in the bar drags the
+ * window, like an OS-native app toolbar.
+ */
+:root { --osler-titlebar-h: 0px; }
+html[data-wco="on"] { --osler-titlebar-h: env(titlebar-area-height, 38px); }
+
+/* Reserved-area padding: max of the notch inset and the title area. Used
+ * by bars that grow to include the overlay, replacing plain .safe-pt. */
+.osler-titlebar-pt {
+  padding-top: max(env(safe-area-inset-top, 0px), var(--osler-titlebar-h, 0px));
+}
+/* Drag surface: the whole bar grabs the window; interactive controls
+ * opt back out. -webkit- prefix for the long-standing Chromium support. */
+html[data-wco="on"] .osler-wco-bar {
+  -webkit-app-region: drag;
+  app-region: drag;
+}
+html[data-wco="on"] .osler-wco-bar :is(button, input, textarea, select, a, [role="button"]) {
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+/* Clear both OS-controls corners once titlebar-area geometry is live
+ * (gated on data-wco so ordinary windows keep their existing padding).
+ * paddings are PHYSICAL: the window controls always sit at the same
+ * window corners regardless of RTL content direction. */
+html[data-wco="on"] .osler-titlebar-safe-x {
+  padding-left:  env(titlebar-area-x, 0px) !important;
+  padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)) !important;
+}
+
 /* Standalone PWA shell height (iPadOS 26 experiment): the installed app
  * reports 100dvh shorter than its window, leaving a black band below the
  * shell. Standalone has no collapsing browser chrome, so the large viewport
