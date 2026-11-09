@@ -93,6 +93,9 @@ export const MOTION_EASE = {
   standard: [0.32, 0.72, 0, 1] as const,
 } as const;
 
+/** MOTION_EASE.standard as a CSS cubic-bezier() string, for inline style transitions. */
+export const MOTION_EASE_CSS = `cubic-bezier(${MOTION_EASE.standard.join(", ")})`;
+
 export const MOTION_SPRING = {
   /** Layout, tab indicators, nav — snappy and precise. */
   snappy: { type: "spring" as const, stiffness: 380, damping: 30 },

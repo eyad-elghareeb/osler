@@ -3215,6 +3215,9 @@ export interface QuizSettings {
   questionAlign: QuestionAlign;
   /** Question-column fraction of the desktop split view (0.3–0.75). */
   splitRatio: number;
+  /** Split mode only: the explanation sidebar folds to a rail and follows mouse
+   *  proximity; touch devices drive it with a manual toggle. Default false. */
+  proximitySidebar: boolean;
   /**
    * Default answer to the retake popup's question: do a newer attempt
    * override the old wrong/flagged state, or accumulate it?
@@ -3236,6 +3239,7 @@ export const DEFAULT_QUIZ_SETTINGS: QuizSettings = {
   explanationMode: "split",
   questionAlign: "left",
   splitRatio: 0.55,
+  proximitySidebar: false,
   progressResolution: "override",
 };
 

@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { motion, AnimatePresence, useMotionValue, animate } from "framer-motion";
-import { ChevronLeft, ChevronRight, Flag, Check, X, Clock, Pause, Play, GraduationCap, RotateCcw, ListChecks, Timer, Sparkles, Calculator as CalcIcon, FlaskConical, BookOpen, NotebookPen, Sliders, Eye, Keyboard, Wrench, LogOut, MessageSquareWarning } from "lucide-react";
+import { ChevronLeft, ChevronRight, Flag, Check, X, Clock, Pause, Play, GraduationCap, RotateCcw, ListChecks, Timer, Sparkles, Calculator as CalcIcon, FlaskConical, BookOpen, NotebookPen, Sliders, Eye, Keyboard, Wrench, LogOut, MessageSquareWarning, PanelRightClose, PanelRightOpen } from "lucide-react";
 import { ENGINE_META } from "@/lib/osler/content";
 import { randomId } from "@/lib/osler/random";
 import { toast } from "@/hooks/use-toast";
@@ -20,8 +20,9 @@ import { useIsMobile, useIsTablet } from "@/hooks/use-mobile";
 import { VerticalSnapGallery } from "@/components/osler/vertical-snap-gallery";
 import { useSwipeTabs } from "@/hooks/use-swipe-tabs";
 import { useQuizSettings } from "@/hooks/use-quiz-settings";
+import { useProximitySidebar } from "@/hooks/use-proximity-sidebar";
 import { haptic } from "@/lib/osler/native";
-import { MOTION_SPRING, tabIndicator } from "@/lib/osler/motion";
+import { MOTION_EASE, MOTION_EASE_CSS, MOTION_SPRING, tabIndicator } from "@/lib/osler/motion";
 import { gradeWithAI, createManualEvaluation } from "@/lib/osler/grading";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useTitlebarTheme } from "@/hooks/use-native";
@@ -685,8 +686,7 @@ export function QuizView({
     if (rect.width <= 0) return null;
     // In RTL the question column is the FIRST flex child, i.e. on the right.
     const frac = rtl ? (rect.right - clientX) / rect.width : (clientX - rect.left) / rect.width;
-    return Math.min(0.75, Math.max(0.3, frac));
-  }, [rtl]);
+    return Math.min(0.75, Math.max(0.3, frac));  }, [rtl]);
   const persistSplit = React.useCallback((v: number) => {
     updateQuizSettings({ splitRatio: v });
   }, [updateQuizSettings]);
@@ -705,6 +705,20 @@ export function QuizView({
   }, [isSplitDragging]);
   const swipeX = useMotionValue(0);
   const [carouselWidth, setCarouselWidth] = React.useState(0);
+
+  // ── Proximity-collapsible explanation sidebar (opt-in) ────────────────
+  // `desktopSplit && proximitySidebar` arms the hook: the explanation column
+  // folds to a slim rail that expands near the mouse and re-folds when the
+  // pointer persists in the question area. Touch devices get the same
+  // geometry with manual toggles only (the hook never points-follows on a
+  // coarse or small viewport). Off (the default) leaves the plain split.
+  const proximityAcolRef = React.useRef<HTMLDivElement | null>(null);
+  const proximityEnabled =
+    quizSettingsState.explanationMode === "split" && (quizSettingsState.proximitySidebar ?? false) && desktopSplit;
+  const proximity = useProximitySidebar(proximityEnabled, splitContainerRef, proximityAcolRef);
+  const proxExpanded = !proximityEnabled || proximity.expanded;
+  // Shared inline-size transition for the collapse/expand geometry.
+  const proxTransition = proximityEnabled ? { transition: `flex-grow 200ms ${MOTION_EASE_CSS}, flex-basis 200ms ${MOTION_EASE_CSS}, width 200ms ${MOTION_EASE_CSS}` } : undefined;
   // Carousel travel direction: in RTL the answer panel sits to the LEFT
   // of the question panel (flex row flows right-to-left), so revealing
   // it is a +width shift; in LTR it is -width. Every swipeX target and
@@ -1914,7 +1928,14 @@ export function QuizView({
                         : "flex-1",
                       "flex flex-col min-h-0"
                     )}
-                    style={desktopSplit ? { width: `${splitRatio * 100}%` } : undefined}
+                    style={
+                      desktopSplit
+                        ? {
+                            width: proxExpanded ? `${splitRatio * 100}%` : "calc(100% - 2.25rem)",
+                            ...proxTransition,
+                          }
+                        : undefined
+                    }
                   >
                       <div className={cn("flex-1 min-h-0 flex flex-col px-4 sm:px-6", isSplitMode ? "py-4" : "lg:px-8 py-6", contentAlignClass)}>
                       <VerticalSnapGallery
@@ -1947,7 +1968,7 @@ export function QuizView({
                       capture so the drag never loses the pointer), keyboard
                       adjustable, double-click resets. Mounted on desktop only;
                       phones/tablets keep the 2-tab carousel. */}
-                  {desktopSplit && (
+                  {desktopSplit && (proxExpanded ? (
                     <div
                       role="separator"
                       aria-orientation="vertical"
@@ -2016,15 +2037,53 @@ export function QuizView({
                         }
                       />
                     </div>
-                  )}
+                  ) : (
+                    <div aria-hidden className={proximityEnabled ? "w-0 shrink-0 opacity-0" : "w-2 -mx-1 shrink-0"} />
+                  ))}
                   {isSplitMode && (
                     <div
+                      ref={proximityEnabled ? proximityAcolRef : undefined}
                       className={cn(
-                        "osler-qbank-acol",
-                        mobileTabsActive ? "w-full flex-none" : "flex-1 min-w-0",
-                        "flex flex-col min-h-0 bg-muted/20"
+                        "osler-qbank-acol relative",
+                        mobileTabsActive
+                          ? "w-full flex-none"
+                          : proxExpanded ? "flex-1 min-w-0" : "flex-none",
+                        "flex flex-col min-h-0 bg-muted/20",
+                        proximityEnabled && !proxExpanded && "overflow-hidden"
                       )}
+                      style={
+                        mobileTabsActive || !proximityEnabled
+                          ? undefined
+                          : {
+                              flex: proxExpanded ? "1 1 0%" : "0 0 2.25rem",
+                              ...proxTransition,
+                            }
+                      }
                     >
+                      {/* Folded rail — a slim strip at the inline-end screen
+                          edge; expanding slides the explanation panel out of
+                          that side (flex-basis/grow animate together with the
+                          question column's width on the other side). The
+                          chevron is the expand affordance for touch devices
+                          and keyboard-only users; pointer-follow handles the
+                          rest. Content renders underneath, inert (visibility
+                          keeps it out of the focus order and the a11y tree). */}
+                      {proximityEnabled && !proxExpanded && (
+                        <div className="flex flex-col items-center pt-1.5 shrink-0">
+                          <Button
+                            variant="ghost"
+                            size="iconSm"
+                            aria-label={t("qbank.session.proximityExpand")}
+                            title={t("qbank.session.proximityExpand")}
+                            onMouseDown={(e) => { e.preventDefault(); proximity.toggle(); }}
+                          >
+                            <PanelRightOpen className="size-4 rtl-flip-x" />
+                          </Button>
+                        </div>
+                      )}
+                      {/* The two content branches below inert themselves while
+                          folded (fixed rail button stays interactive on top). */}
+
                       {mobileTabsActive ? (
                         <div className="flex-1 min-h-0 flex flex-col">
                           <VerticalSnapGallery
@@ -2084,11 +2143,17 @@ export function QuizView({
                           />
                         </div>
                       ) : !submitted ? (
-                        <div className="flex-1 flex items-center justify-center p-6 text-sm text-muted-foreground">
+                        <div className={cn(
+                          "flex-1 flex items-center justify-center p-6 text-sm text-muted-foreground",
+                          proximityEnabled && !proxExpanded && "invisible pointer-events-none"
+                        )}>
                           {t("qbank.session.selectOne")}
                         </div>
                       ) : (
-                        <div className="flex-1 overflow-y-auto osler-scroll">
+                        <div className={cn(
+                          "flex-1 overflow-y-auto osler-scroll",
+                          proximityEnabled && !proxExpanded && "invisible pointer-events-none"
+                        )} aria-hidden={proximityEnabled && !proxExpanded ? true : undefined}>
                           <div className="px-4 sm:px-6 py-4">
                             {qIsWritten ? (
                               <WrittenEvaluationPanel
@@ -2241,6 +2306,20 @@ export function QuizView({
                   </Button>
                 )}
               </>
+            )}
+
+            {/* Proximity sidebar manual toggle — collapse/expand for touch
+                devices and pointer-free users; the mouse path needs it only
+                as a convenience. Outline = expandable state pin. */}
+            {proximityEnabled && (
+              <Button
+                variant="outline" size="icon" onClick={proximity.toggle}
+                className={`size-9 rounded-lg shrink-0 osler-touch-target ${!proxExpanded ? "border-primary/40 text-primary" : ""}`}
+                title={proxExpanded ? t("qbank.session.proximityCollapse") : t("qbank.session.proximityExpand")}
+                aria-label={proxExpanded ? t("qbank.session.proximityCollapse") : t("qbank.session.proximityExpand")}
+              >
+                {proxExpanded ? <PanelRightClose className="size-4 rtl-flip-x" /> : <PanelRightOpen className="size-4 rtl-flip-x" />}
+              </Button>
             )}
 
             <Button

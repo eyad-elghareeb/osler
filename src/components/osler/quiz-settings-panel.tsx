@@ -12,6 +12,7 @@ import {
   Sliders,
   BookOpenText,
   ScrollText,
+  MousePointer2,
   Zap,
   History,
   Sun,
@@ -337,6 +338,38 @@ export function QuizSettingsPanel({
                   description={t("qbank.settings.explanation.continuous.desc")}
                 />
               </div>
+              {settings.explanationMode === "split" && (
+                <button
+                  onClick={() => { haptic("selection"); update({ proximitySidebar: !settings.proximitySidebar }); }}
+                  className={cn(
+                    "mt-2 flex w-full items-center justify-between gap-3 rounded-lg border px-3 py-2.5 text-start transition-all",
+                    settings.proximitySidebar
+                      ? "border-primary bg-primary/5"
+                      : "border-border hover:border-primary/40"
+                  )}
+                  aria-pressed={settings.proximitySidebar}
+                >
+                  <span className="flex items-start gap-2.5">
+                    <MousePointer2 className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
+                    <span>
+                      <span className={cn("block text-xs font-medium", settings.proximitySidebar && "text-primary")}>
+                        {t("qbank.settings.proximitySidebar")}
+                      </span>
+                      <span className="block text-[11px] text-muted-foreground">
+                        {t("qbank.settings.proximitySidebar.desc")}
+                      </span>
+                    </span>
+                  </span>
+                  <span
+                    className={cn(
+                      "mt-0.5 flex h-5 w-9 shrink-0 items-center rounded-full border px-0.5 transition-colors",
+                      settings.proximitySidebar ? "border-primary/40 bg-primary" : "border-border bg-muted"
+                    )}
+                  >
+                    <span className={cn("size-4 rounded-full bg-background shadow-xs transition-transform", settings.proximitySidebar && "translate-x-4")} />
+                  </span>
+                </button>
+              )}
             </Field>
 
             <Field
