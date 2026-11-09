@@ -151,7 +151,15 @@ function sanitizeUnits(units: unknown): LabUnit[] | undefined {
 }
 
 export function mergeLabsFile(raw: unknown): EffectiveLabs {
-  const labs = { ...DEFAULT_LABS } as Record<LabCategory, LabItem[]>;
+  // Deep-copy every item first: the merge below REPLACES entries in place,
+  // and a shallow spread would share item objects between the module-level
+  // defaults and the result — two merges would then see mutated defaults.
+  const labs = Object.fromEntries(
+    (Object.entries(DEFAULT_LABS) as [LabCategory, LabItem[]][]).map(([k, items]) => [
+      k,
+      items.map((it) => ({ ...it, ...(it.units ? { units: it.units.map((u) => ({ ...u })) } : {}) })),
+    ]),
+  ) as Record<LabCategory, LabItem[]>;
   const labels: Partial<Record<LabCategory, string>> = {};
   const categories = Object.keys(labs) as LabCategory[];
   const file = (raw ?? {}) as LabsConfigFile;

@@ -54,6 +54,12 @@ export function LabValuesSidebar({ open, onClose }: { open?: boolean; onClose: (
   });
   const [tab, setTab] = React.useState<LabCategory>("chem");
   const [query, setQuery] = React.useState("");
+  // An instance config can disable the tab the user was reading: realign
+  // to the first surviving one (the strip below hides removed tabs).
+  const overrideCats = override?.categories;
+  React.useEffect(() => {
+    if (overrideCats && !overrideCats.includes(tab)) setTab(overrideCats[0] ?? "chem");
+  }, [overrideCats, tab]);
   // Unit system: "conv" shows units[0], "si" shows units[1] where available.
   // Per-lab overrides win over the global switch; both persist locally.
   const [unitSystem, setUnitSystem] = React.useState<"conv" | "si">(() => {
