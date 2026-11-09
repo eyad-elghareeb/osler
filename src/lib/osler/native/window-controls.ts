@@ -46,8 +46,34 @@ export function applyWindowControlsOverlayFlag(visible: boolean): void {
   document.documentElement.dataset.wco = visible ? "on" : "off";
 }
 
+/**
+ * Publishes the JS-measured width of the corner column Chromium reserves
+ * for its own UI. env(titlebar-area-x/width) describe only the draggable
+ * span; the caption cluster (extensions/bookmark/⋮ menu icons LEFT of the
+ * three window buttons) is wider than the window-controls rect alone, which
+ * under-reserves and lets the native controls cover the bars' right-hand
+ * tools. getTitlebarAreaRect() returns the viewport-relative draggable
+ * rect, so the exclusion is: right-side controls → innerWidth − rect.right
+ * (left-side platforms are not targeted — the env fallback covers them).
+ */
+function publishControlsWidth(overlay: WindowControlsOverlayWithRect): void {
+  if (typeof document === "undefined") return;
+  try {
+    const rect = overlay.getTitlebarAreaRect?.();
+    const w = rect ? Math.max(0, window.innerWidth - rect.right) : undefined;
+    if (w === undefined) return;
+    document.documentElement.style.setProperty("--osler-controls-w", `${Math.ceil(w)}px`);
+  } catch {
+    // ignore — the env(titlebar-area-*) calc fallback stays in place
+  }
+}
+
+type WindowControlsOverlayWithRect = WindowControlsOverlay & {
+  getTitlebarAreaRect?: () => DOMRect | undefined;
+};
+
 export function subscribeWindowControlsOverlay(listener: (visible: boolean) => void): () => void {
-  const overlay = readOverlay();
+  const overlay = readOverlay() as WindowControlsOverlayWithRect | undefined;
   if (!overlay) {
     // Inert everywhere WCO is unavailable; unflag defensively in case a
     // previous build left the attribute on <html>.
@@ -56,9 +82,11 @@ export function subscribeWindowControlsOverlay(listener: (visible: boolean) => v
   }
   const onGeometryChange = () => {
     applyWindowControlsOverlayFlag(overlay.visible);
+    publishControlsWidth(overlay);
     listener(overlay.visible);
   };
   applyWindowControlsOverlayFlag(overlay.visible);
+  publishControlsWidth(overlay);
   listener(overlay.visible);
   overlay.addEventListener("geometrychange", onGeometryChange);
   return () => {

@@ -1597,12 +1597,14 @@ export function QuizView({
           button) for visual consistency. The mobile-only navigator button uses
           size-8 to give a slightly larger touch target on phones (it's the
           only way to access the navigator on mobile).
-          Height grows with the notch inset (border-box keeps the 48px content
-          row intact) so the bar bleeds under the status bar instead of
-          crushing its controls. */}
+          Height grows with --osler-top-inset (border-box keeps the 48px
+          content row intact) so the bar bleeds under the status bar on
+          notched phones; under WCO the inset collapses to 0 — Chromium
+          aliases the overlay strip into env(safe-area-inset-top) and
+          absorbing it would push the tools under the caption buttons. */}
       <header
         data-walkthrough="qbank-session-bar"
-        className="osler-wco-bar osler-titlebar-safe-x h-[calc(3rem+env(safe-area-inset-top,0px))] flex items-center pl-3 sm:pl-4 pr-1 sm:pr-2 gap-1.5 sm:gap-2 shrink-0 border-b border-primary-foreground/10 safe-pt"
+        className="osler-wco-bar osler-titlebar-safe-x h-[calc(3rem+var(--osler-top-inset,0px))] flex items-center pl-3 sm:pl-4 pr-1 sm:pr-2 gap-1.5 sm:gap-2 shrink-0 border-b border-primary-foreground/10 osler-titlebar-pt"
         style={{ backgroundColor: "var(--primary)", color: "var(--primary-foreground)" }}
       >
         <button onClick={onExitRequest} className="flex items-center gap-2 hover:opacity-80 transition-opacity shrink-0" title={session.isReview && session.completedAt ? t("qbank.results.backToResults") : t("qbank.session.backToHub")}>

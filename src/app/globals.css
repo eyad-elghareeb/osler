@@ -1238,21 +1238,34 @@ button.osler-stat-tile--compact:hover {
  * window's minimise / maximise / close controls then float over the
  * viewport's top-RIGHT corner. App chrome keeps its normal height — the
  * caption strip overlays the bar's corner, so only a narrow corner
- * COLUMN must be kept free of interactive content (titlebar-area-width
- * spans everything but that column; the buttons never mirror in RTL, so
- * the reservation is physical padding-right).
+ * COLUMN must be kept free of interactive content; the buttons never
+ * mirror in RTL, so the reservation is physical padding-right.
  *
- * useWindowControlsOverlay() publishes data-wco="on|off" on <html>; the
- * geometry is never read in JS. Top bars (`.osler-wco-bar`) mark
- * themselves app-region: drag; their interactive controls opt back out,
- * and everything else in the bar drags the window like an OS-native
- * toolbar would.
+ * useWindowControlsOverlay() publishes data-wco="on|off" on <html> plus
+ * two custom properties:
+ *   --osler-top-inset — env(safe-area-inset-top) on mobile, 0 on WCO
+ *     windows (Chromium ALIASES the overlay strip height into
+ *     safe-area-inset-top on desktop; bars must not absorb it twice —
+ *     they keep their normal heights and the strip stays OS chrome).
+ *   --osler-controls-w — the width of the column carrying the caption
+ *     controls (and Chromium's own ⋮/extensions cluster left of them),
+ *     measured from getTitlebarAreaRect(); the env(titlebar-area-*)
+ *     calc is the no-JS fallback.
+ * Top bars (`.osler-wco-bar`) mark themselves app-region: drag; their
+ * interactive controls opt back out, and everything else in the bar
+ * drags the window like an OS-native toolbar would.
  */
-/* Reserve the OS-controls corner: window width minus the draggable span
- * that excludes it (both envs are unset outside WCO, and the calc then
- * cancels to 0 — bars keep their own padding). */
+:root { --osler-top-inset: env(safe-area-inset-top, 0px); }
+html[data-wco="on"] { --osler-top-inset: 0px; }
+/* Reserved-area padding for WCO-aware bars (same value on and off the
+ * overlay — the var already resolves to the right inset for each mode). */
+.osler-titlebar-pt { padding-top: var(--osler-top-inset, 0px); }
+/* Reserve the OS-controls corner: JS-measured width when the geometry
+ * landed, else window width minus the draggable span the envs describe
+ * (both envs are unset outside WCO, and the calc then cancels to 0 —
+ * bars keep their own padding). */
 html[data-wco="on"] .osler-titlebar-safe-x {
-  padding-right: calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)) !important;
+  padding-right: var(--osler-controls-w, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw))) !important;
 }
 /* Drag surface: the whole bar grabs the window; interactive controls
  * opt back out. -webkit- prefix for the long-standing Chromium support. */
