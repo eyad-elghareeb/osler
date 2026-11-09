@@ -17,6 +17,8 @@ import {
   type MediaPermissionKind,
   type MediaPermissionState,
   subscribeWindowControlsOverlay,
+  readWindowControlsOverlayVisible,
+  syncTitlebarTheme,
 } from "@/lib/osler/native";
 
 /* ── Network Information ──────────────────────────────────────────── */
@@ -85,8 +87,22 @@ export function useDocumentVisibility(): "visible" | "hidden" {
  * browsers (always false, flag never set).
  */
 export function useWindowControlsOverlay(): boolean {
-  const [visible, setVisible] = React.useState(false);
+  const [visible, setVisible] = React.useState(() => readWindowControlsOverlayVisible());
   React.useEffect(() => subscribeWindowControlsOverlay(setVisible), []);
   return visible;
+}
+
+/**
+ * Tint the window's title-bar strip to the tone of a named CSS color
+ * variable while the calling surface owns the window's top edge (e.g.
+ * the quiz session's primary bar), restoring --background on teardown.
+ * Only the meta theme-color is rewritten — the same attribute-only
+ * mutation the theme provider performs, so no meta boundary churn.
+ */
+export function useTitlebarTheme(cssVar: string): void {
+  React.useEffect(() => {
+    syncTitlebarTheme(cssVar);
+    return () => syncTitlebarTheme("--background");
+  }, [cssVar]);
 }
 

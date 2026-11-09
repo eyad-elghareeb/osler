@@ -24,6 +24,7 @@ import { haptic } from "@/lib/osler/native";
 import { MOTION_SPRING, tabIndicator } from "@/lib/osler/motion";
 import { gradeWithAI, createManualEvaluation } from "@/lib/osler/grading";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { useTitlebarTheme } from "@/hooks/use-native";
 import { ToolButton, SwipeableSheetContent } from "@/components/osler/ui-primitives";
 import type { StringKey } from "@/lib/osler/i18n";
 import { MarkdownContent } from "./markdown-content";
@@ -275,6 +276,11 @@ export function QuizView({
   const qIsWritten = q ? (q.correct == null || q.correct < 0) && (!!q.rubric?.length || !!q.modelAnswer || !!q.examWritten) : false;
   const isPausedOrLocked = session.examPaused;
   const { t, rtl } = useI18n();
+  // Blend the OS-drawn overlay region carrying the window controls into
+  // the exam-mode navy bar: Windows paints that strip from the meta
+  // theme-color, so it must adopt this bar's tone (restores --background
+  // when the session tears down).
+  useTitlebarTheme("--primary");
   const hasMCQ = session.questions.some((q) => q.correct >= 0);
   const hasWritten = session.questions.some((q) => q.correct < 0 && q.rubric && q.rubric.length > 0);
   const isMixedQSession = hasMCQ && hasWritten;

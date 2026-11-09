@@ -66,3 +66,24 @@ export function subscribeWindowControlsOverlay(listener: (visible: boolean) => v
     applyWindowControlsOverlayFlag(false);
   };
 }
+
+/**
+ * Rewrites the PWA theme-color to the tone of the surface that currently
+ * owns the window's top edge. On desktop Chromium the overlay region that
+ * carries the window controls (and the standalone title bar) is painted
+ * with the resolved <meta name="theme-color">; a bar whose tone differs
+ * from --background (the quiz session's primary bar) therefore leaves a
+ * foreign-colored patch around the native buttons. Same content-only meta
+ * mutation as the theme provider's syncPwaThemeColor, so Next's metadata
+ * reconciliation is untouched.
+ */
+export function syncTitlebarTheme(cssVar: string): void {
+  if (typeof document === "undefined") return;
+  const color = getComputedStyle(document.documentElement).getPropertyValue(cssVar).trim();
+  if (!color) return;
+  try {
+    document.head.querySelectorAll('meta[name="theme-color"]').forEach((m) => m.setAttribute("content", color));
+  } catch {
+    // ignore — the static fallback metas stay in place
+  }
+}
