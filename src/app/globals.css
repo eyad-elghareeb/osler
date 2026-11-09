@@ -1267,6 +1267,13 @@ html[data-wco="on"] { --osler-top-inset: 0px; }
 html[data-wco="on"] .osler-titlebar-safe-x {
   padding-right: var(--osler-controls-w, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw))) !important;
 }
+/* Left-reservation ONLY for platforms that mirror the controls (the
+ * subscriber sets data-wco-left exactly when the exclusion is nonzero):
+ * an unconditional left padding here would zero the bars' own left
+ * padding everywhere else (titlebar-area-x is 0 on right-side builds). */
+html[data-wco-left="on"] .osler-titlebar-safe-x {
+  padding-left: var(--osler-controls-left) !important;
+}
 /* Drag surface: the whole bar grabs the window; interactive controls
  * opt back out. -webkit- prefix for the long-standing Chromium support. */
 html[data-wco="on"] .osler-wco-bar {

@@ -19,6 +19,7 @@ import {
   subscribeWindowControlsOverlay,
   readWindowControlsOverlayVisible,
   syncTitlebarTheme,
+  setActiveTitlebarThemeVar,
 } from "@/lib/osler/native";
 
 /* ── Network Information ──────────────────────────────────────────── */
@@ -101,8 +102,12 @@ export function useWindowControlsOverlay(): boolean {
  */
 export function useTitlebarTheme(cssVar: string): void {
   React.useEffect(() => {
+    setActiveTitlebarThemeVar(cssVar);
     syncTitlebarTheme(cssVar);
-    return () => syncTitlebarTheme("--background");
+    return () => {
+      setActiveTitlebarThemeVar(null);
+      syncTitlebarTheme("--background");
+    };
   }, [cssVar]);
 }
 

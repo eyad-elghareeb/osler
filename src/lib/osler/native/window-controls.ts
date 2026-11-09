@@ -13,11 +13,12 @@
  * geometry re-sizes (user switches window mode, resizes, moves between
  * monitors). This module is framework-agnostic: subscribers get the bare
  * boolean, and `applyWindowControlsOverlayFlag` publishes data-wco="on|off"
- * on <html> so CSS can shape the chrome. The geometry itself never lives
- * in JS: bars read `env(titlebar-area-*)` directly in CSS (see globals.css),
- * reserving the OS-controls CORNER column (.osler-titlebar-safe-x) while
- * keeping their normal heights. On unsupported browsers
- * (non-Chromium, or installed as a plain tab) everything here is inert.
+ * on <html> so CSS can shape the chrome. The measured corner-column widths
+ * ship as CSS custom properties (see globals.css): --osler-controls-w on
+ * the right and --osler-controls-left when the platform mirrors the
+ * controls, each with an env(titlebar-area-*) fallback in the stylesheet.
+ * On unsupported browsers (non-Chromium, or installed as a plain tab)
+ * everything here is inert.
  */
 
 interface WindowControlsOverlay {
@@ -26,9 +27,13 @@ interface WindowControlsOverlay {
   removeEventListener(type: "geometrychange", listener: () => void): void;
 }
 
-function readOverlay(): WindowControlsOverlay | undefined {
+type OverlayWithRect = WindowControlsOverlay & {
+  getTitlebarAreaRect?: () => DOMRect | undefined;
+};
+
+function readOverlay(): OverlayWithRect | undefined {
   if (typeof window === "undefined") return undefined;
-  const nav = window.navigator as unknown as { windowControlsOverlay?: WindowControlsOverlay };
+  const nav = window.navigator as unknown as { windowControlsOverlay?: OverlayWithRect };
   return nav.windowControlsOverlay;
 }
 
@@ -40,59 +45,112 @@ export function readWindowControlsOverlayVisible(): boolean {
   return readOverlay()?.visible ?? false;
 }
 
+/**
+ * The overlay hides while the document is fullscreen (the PWA owns every
+ * pixel; no caption UI floats over it — same guidance as the web.dev
+ * article's "UI considerations"). Chromium leaves `visible` untouched on
+ * the platform, so the flag is ORed down here and restored on exit.
+ */
+export function publicationEffectiveVisible(overlayVisible: boolean): boolean {
+  const fullscreen = typeof document !== "undefined" && !!document.fullscreenElement;
+  return overlayVisible && !fullscreen;
+}
+
 /** Publish the data-wco flag on <html> and resolve once the listener is live. */
 export function applyWindowControlsOverlayFlag(visible: boolean): void {
   if (typeof document === "undefined") return;
   document.documentElement.dataset.wco = visible ? "on" : "off";
 }
 
+function clearControlsVars(root: HTMLElement): void {
+  root.style.removeProperty("--osler-controls-w");
+  root.style.removeProperty("--osler-controls-left");
+  delete root.dataset.wcoLeft;
+}
+
 /**
- * Publishes the JS-measured width of the corner column Chromium reserves
- * for its own UI. env(titlebar-area-x/width) describe only the draggable
- * span; the caption cluster (extensions/bookmark/⋮ menu icons LEFT of the
- * three window buttons) is wider than the window-controls rect alone, which
- * under-reserves and lets the native controls cover the bars' right-hand
- * tools. getTitlebarAreaRect() returns the viewport-relative draggable
- * rect, so the exclusion is: right-side controls → innerWidth − rect.right
- * (left-side platforms are not targeted — the env fallback covers them).
+ * Publishes the JS-measured widths of the corner column(s) Chromium
+ * reserves for its own UI. env(titlebar-area-x/width) describe the
+ * draggable span; the caption cluster (extensions/bookmark/⋮ menu icons
+ * NEXT to the three window buttons) is wider than the window-controls
+ * rect alone, which under-reserves and lets the native controls cover the
+ * bars' tools. getTitlebarAreaRect() returns the viewport-relative
+ * draggable rect, so each exclusion is `viewportEdge − dragSpanEdge`:
+ * right-side controls → innerWidth − rect.right, and mirrored platforms
+ * → rect.x on the left. Either side's var is REMOVED when that side has
+ * no exclusion, so the stylesheet's env fallback takes over cleanly.
  */
-function publishControlsWidth(overlay: WindowControlsOverlayWithRect): void {
-  if (typeof document === "undefined") return;
+function publishControlsGeometry(overlay: OverlayWithRect, root: HTMLElement): void {
   try {
     const rect = overlay.getTitlebarAreaRect?.();
-    const w = rect ? Math.max(0, window.innerWidth - rect.right) : undefined;
-    if (w === undefined) return;
-    document.documentElement.style.setProperty("--osler-controls-w", `${Math.ceil(w)}px`);
+    if (!rect) return;
+    const w = Math.ceil(Math.max(0, window.innerWidth - rect.right));
+    const l = Math.ceil(Math.max(0, rect.x));
+    if (w > 0) root.style.setProperty("--osler-controls-w", `${w}px`);
+    else root.style.removeProperty("--osler-controls-w");
+    // The left reservation rides its own flag (CSS [data-wco-left]) so
+    // right-side platforms keep the bars' own left padding untouched.
+    if (l > 0) {
+      root.style.setProperty("--osler-controls-left", `${l}px`);
+      root.dataset.wcoLeft = "on";
+    } else {
+      root.style.removeProperty("--osler-controls-left");
+      delete root.dataset.wcoLeft;
+    }
   } catch {
     // ignore — the env(titlebar-area-*) calc fallback stays in place
   }
 }
 
-type WindowControlsOverlayWithRect = WindowControlsOverlay & {
-  getTitlebarAreaRect?: () => DOMRect | undefined;
-};
-
 export function subscribeWindowControlsOverlay(listener: (visible: boolean) => void): () => void {
-  const overlay = readOverlay() as WindowControlsOverlayWithRect | undefined;
+  const overlay = readOverlay();
   if (!overlay) {
     // Inert everywhere WCO is unavailable; unflag defensively in case a
-    // previous build left the attribute on <html>.
+    // previous build left the attribute or vars on <html>.
     applyWindowControlsOverlayFlag(false);
+    clearControlsVars(document.documentElement);
     return () => undefined;
   }
-  const onGeometryChange = () => {
-    applyWindowControlsOverlayFlag(overlay.visible);
-    publishControlsWidth(overlay);
-    listener(overlay.visible);
+  let overlayVisible = overlay.visible;
+  const emit = () => {
+    const effective = publicationEffectiveVisible(overlayVisible);
+    applyWindowControlsOverlayFlag(effective);
+    const root = document.documentElement;
+    if (effective) publishControlsGeometry(overlay, root);
+    else clearControlsVars(root);
+    listener(effective);
   };
-  applyWindowControlsOverlayFlag(overlay.visible);
-  publishControlsWidth(overlay);
-  listener(overlay.visible);
+  const onGeometryChange = () => {
+    overlayVisible = overlay.visible;
+    emit();
+  };
+  const onFullscreenChange = () => emit();
+  document.addEventListener("fullscreenchange", onFullscreenChange);
+  emit();
   overlay.addEventListener("geometrychange", onGeometryChange);
   return () => {
+    document.removeEventListener("fullscreenchange", onFullscreenChange);
     overlay.removeEventListener("geometrychange", onGeometryChange);
     applyWindowControlsOverlayFlag(false);
+    clearControlsVars(document.documentElement);
   };
+}
+
+/**
+ * The CSS color variable whose value should paint the OS title-bar strip,
+ * while some surface owns the window's top edge (set by useTitlebarTheme,
+ * cleared on its cleanup). The theme provider consults it so a theme
+ * switch mid-ownership re-tints the strip to the OWNING surface instead
+ * of unconditionally resetting it to --background.
+ */
+let activeTitlebarThemeVar: string | null = null;
+
+export function getActiveTitlebarThemeVar(): string | null {
+  return activeTitlebarThemeVar;
+}
+
+export function setActiveTitlebarThemeVar(cssVar: string | null): void {
+  activeTitlebarThemeVar = cssVar;
 }
 
 /**

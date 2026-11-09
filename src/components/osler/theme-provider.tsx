@@ -8,7 +8,7 @@ import {
   getDefaultTheme,
   type CustomThemeConfig,
 } from "@/lib/osler/config";
-import { withViewTransition } from "@/lib/osler/native";
+import { withViewTransition, getActiveTitlebarThemeVar } from "@/lib/osler/native";
 
 type Theme = "dark" | "light";
 
@@ -104,7 +104,12 @@ const OslerThemeContext = React.createContext<OslerThemeContextValue | null>(nul
 function syncPwaThemeColor() {
   if (typeof document === "undefined") return;
   try {
-    const bg = getComputedStyle(document.documentElement).getPropertyValue("--background").trim();
+    // A tinted surface owns the window's top edge (see useTitlebarTheme):
+    // re-tint to it instead of resetting to --background, so a theme
+    // switch mid-ownership keeps the strip blended with the bar.
+    const ownerVar = getActiveTitlebarThemeVar();
+    const sourceVar = ownerVar ?? "--background";
+    const bg = getComputedStyle(document.documentElement).getPropertyValue(sourceVar).trim();
     if (!bg) return;
     const metas = document.head.querySelectorAll('meta[name="theme-color"]');
     if (metas.length === 0) {

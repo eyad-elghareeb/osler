@@ -72,6 +72,12 @@ const siteShortName = siteConfig.shortName;
 const BOOT_GATE_MS = 10000;
 
 /**
+ * Pre-hydration WCO snapshot (see the script tag below). Mirrors the
+ * subscriber's publication: html[data-wco] plus the measured --osler-controls-*.
+ */
+const WCO_INIT_SCRIPT = `(function(){try{var o=window.navigator.windowControlsOverlay;if(!o)return;var d=document.documentElement;var t=o.visible&&!(document.fullscreenElement);if(t){d.dataset.wco="on";var b=o.getTitlebarAreaRect&&o.getTitlebarAreaRect();if(b){var w=Math.ceil(Math.max(0,window.innerWidth-b.right)),l=Math.ceil(Math.max(0,b.x));if(w>0)d.style.setProperty("--osler-controls-w",w+"px");if(l>0){d.style.setProperty("--osler-controls-left",l+"px");d.dataset.wcoLeft="on";}}}}catch(e){}})();`;
+
+/**
  * Critical CSS for the boot gate, inlined so it renders even when the app
  * stylesheet is one of the files that failed to load. Semantic tokens only —
  * the gate must be legible in all 16 themes without knowing which is active.
@@ -233,6 +239,13 @@ export default function RootLayout({
         <meta name="format-detection" content="telephone=no" />
         <script dangerouslySetInnerHTML={{ __html: LANG_INIT_SCRIPT }} />
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+        {/* WCO pre-init: raw inline script per the boot-scripts contract (constraint
+         * #333) — next/script would defer it and the first WCO frame would paint
+         * with Chromium's env(safe-area-inset-top) alias double-counting into the
+         * bars and no controls reservation yet (bars ~40px too tall, tools under
+         * the caption cluster until React's subscriber catches up). Snapshot only;
+         * the subscriber in native/window-controls.ts re-publishes the same shape. */}
+        <script dangerouslySetInnerHTML={{ __html: WCO_INIT_SCRIPT }} />
         {/* Pre-hydration boot gate.
          *
          * A cached route shell whose JS chunks are missing (offline, a cache
