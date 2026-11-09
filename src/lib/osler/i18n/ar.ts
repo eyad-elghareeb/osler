@@ -975,6 +975,8 @@ export const ar = {
     "qbank.create.tagQuestionLevel": "الوسوم (لكل سؤال)",
     "qbank.create.countStepper": "عدد الأسئلة",
     "qbank.create.availableAfterFilter": "{n} متوفّر بعد التصفية",
+    "qbank.create.countAll": "الكل",
+    "qbank.create.countAllLabel": "تحديد جميع الأسئلة المتوفرة",
     "qbank.create.matchingPacks": "الحزم المطابقة",
     "qbank.create.startCustom": "ابدأ جلسة مخصّصة",
     "qbank.create.chapters": "تصفية حسب الفصل",

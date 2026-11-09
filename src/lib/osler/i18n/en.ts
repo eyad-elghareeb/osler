@@ -974,6 +974,8 @@ export const en = {
     "qbank.create.tagQuestionLevel": "Tags (per question)",
     "qbank.create.countStepper": "Number of questions",
     "qbank.create.availableAfterFilter": "{n} available after filters",
+    "qbank.create.countAll": "All",
+    "qbank.create.countAllLabel": "Select all available questions",
     "qbank.create.matchingPacks": "Matching packs",
     "qbank.create.startCustom": "Start custom session",
     "qbank.create.chapters": "Filter by chapter",

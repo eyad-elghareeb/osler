@@ -895,7 +895,7 @@ export function CreateTestTab({
             {t("qbank.create.countStepper")}
           </SectionHeading>
           <div className="mt-3 flex flex-wrap items-center gap-3">
-            {/* Quick count presets */}
+            {/* Quick count presets + "select-all-available" chip */}
             <div className="flex items-center gap-1">
               {[10, 20, 40].filter((n) => n <= totalAvailable).map((n) => (
                 <button
@@ -909,6 +909,22 @@ export function CreateTestTab({
                   {n}
                 </button>
               ))}
+              {totalAvailable > 0 && (
+                <button
+                  onClick={() => {
+                    haptic("light");
+                    setCountInput(String(totalAvailable));
+                    if (!timerEditedRef.current) setTimerMinutes(String(totalAvailable));
+                  }}
+                  className={cn(
+                    "px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors",
+                    desiredCount === totalAvailable ? "border-primary bg-primary/10 text-primary" : "border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground",
+                  )}
+                  aria-label={t("qbank.create.countAllLabel")}
+                >
+                  {t("qbank.create.countAll")}
+                </button>
+              )}
             </div>
             {/* Stepper */}
             <div className="flex items-center gap-1">
