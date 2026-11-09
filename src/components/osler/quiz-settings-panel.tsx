@@ -86,7 +86,6 @@ export function QuizSettingsPanel({
     maxWidth: 560,
     disabled: isPhone,
   });
-
   // ── Swipe-to-dismiss (mirrors Settings NavigationStack pattern) ──────
   // Phones slide up from the bottom → vertical drag-down to dismiss.
   // Desktop sidebar slides in from the inline-end side → horizontal drag
@@ -423,8 +422,7 @@ export function QuizSettingsPanel({
           {/* Resize handle (desktop only — sits on the inner edge) */}
           {!isPhone && (
             <SidebarResizeHandle
-              onMouseDown={resizable.onDragHandleMouseDown}
-              onTouchStart={resizable.onDragHandleTouchStart}
+              onPointerDown={resizable.onHandlePointerDown}
               active={resizable.isResizing}
               ariaLabel={t("sidebar.resize")}
             />

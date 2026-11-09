@@ -341,8 +341,7 @@ export function LabValuesSidebar({ open, onClose }: { open?: boolean; onClose: (
           >
             {!isPhone && (
               <SidebarResizeHandle
-                onMouseDown={resizable.onDragHandleMouseDown}
-                onTouchStart={resizable.onDragHandleTouchStart}
+                onPointerDown={resizable.onHandlePointerDown}
                 active={resizable.isResizing}
                 ariaLabel="Drag to resize"
               />

@@ -171,6 +171,8 @@ export function NotesPanel({
     // Disable resizing when: on phone, or in fullscreen (maximized) mode,
     // or when embedded (used inside Profile page — sized by parent).
     disabled: isPhone || maximized || variant === "embedded",
+    // RTL mirrors the whole panel (docks inline-start; grow-by-drag flips).
+    rtl,
   });
 
   // ── Swipe-to-dismiss (mirrors Settings NavigationStack pattern) ──────
@@ -701,9 +703,9 @@ export function NotesPanel({
           {/* Resize handle — only when in docked (non-fullscreen) sidebar mode */}
           {!useFullscreen && (
             <SidebarResizeHandle
-              onMouseDown={resizable.onDragHandleMouseDown}
-              onTouchStart={resizable.onDragHandleTouchStart}
+              onPointerDown={resizable.onHandlePointerDown}
               active={resizable.isResizing}
+              rtl={rtl}
               ariaLabel={t("sidebar.resize")}
             />
           )}

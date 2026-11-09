@@ -653,8 +653,7 @@ export function AiAssistant({
           >
             {!isPhone && (
               <SidebarResizeHandle
-                onMouseDown={resizable.onDragHandleMouseDown}
-                onTouchStart={resizable.onDragHandleTouchStart}
+                onPointerDown={resizable.onHandlePointerDown}
                 active={resizable.isResizing}
                 ariaLabel={t("sidebar.resize")}
               />

@@ -1,19 +1,21 @@
 "use client";
 
 import * as React from "react";
+import { cn } from "@/lib/utils";
 
 /**
- * Resizable sidebar hook — manages a persisted pixel width for a right-side
- * docked sidebar. Returns the current width (in px) plus handlers for the
- * drag handle. The width is constrained to [min, max] and persisted to
- * localStorage under the given key.
+ * Resizable sidebar hook — manages a persisted pixel width for a docked
+ * sidebar. Returns the current width (in px) plus the native pointerdown
+ * handler for the drag handle. The width is constrained to [min, max] and
+ * persisted to localStorage under the given key.
  *
  * Use this with a sidebar that has:
  *   - `position: fixed; right: 0; top: <headerHeight>px; bottom: 0`
+ *     (RTL panels may dock `left: 0` — pass `rtl` so the width math flips)
  *   - `width: <width>px` set inline (NOT a Tailwind class — we override at runtime)
  *
- * Drag handle should be a 4-6px wide strip on the LEFT edge of the sidebar
- * (since the sidebar docks to the right). Cursor: `col-resize`.
+ * Drag handle should be a 4-6px wide strip on the sidebar's inner edge
+ * (`SidebarResizeHandle` positions itself and attaches the handler).
  */
 export function useResizableSidebar({
   storageKey,
@@ -21,17 +23,20 @@ export function useResizableSidebar({
   minWidth = 280,
   maxWidth = 720,
   disabled = false,
+  rtl = false,
 }: {
   storageKey: string;
   defaultWidth?: number;
   minWidth?: number;
   maxWidth?: number;
   disabled?: boolean;
+  /** The panel docks on the inline-start side (RTL) — flips the growth direction. */
+  rtl?: boolean;
 }): {
   width: number | null; // null = use default (no inline style)
   isResizing: boolean;
-  onDragHandleMouseDown: (e: React.MouseEvent) => void;
-  onDragHandleTouchStart: (e: React.TouchEvent) => void;
+  /** Native pointerdown for SidebarResizeHandle (see there for the gate). */
+  onHandlePointerDown: (e: PointerEvent) => void;
   reset: () => void;
 } {
   const [width, setWidth] = React.useState<number | null>(() => {
@@ -65,26 +70,34 @@ export function useResizableSidebar({
     [storageKey],
   );
 
-  // Mouse-based resizing
-  const onDragHandleMouseDown = React.useCallback(
-    (e: React.MouseEvent) => {
+  // Native pointerdown for the resize handle (SidebarResizeHandle attaches it
+  // in the capture phase). Claiming the press — stop + preventDefault — keeps
+  // the host overlay's framer-motion pan (swipe-to-dismiss) from ever arming,
+  // so resizing never drags the whole panel toward its dismiss edge. When
+  // disabled, the event flows untouched and swipe-dismiss keeps working.
+  // Mouse, pen and touch all arrive as pointer events; touch pointers get
+  // implicit capture, so document-level move listeners see every sample.
+  const onHandlePointerDown = React.useCallback(
+    (e: PointerEvent) => {
       if (disabled) return;
       e.preventDefault();
       e.stopPropagation();
-      const startWidth = width ?? defaultWidth;
-      dragStateRef.current = { startX: e.clientX, startWidth };
+      dragStateRef.current = { startX: e.clientX, startWidth: width ?? defaultWidth };
       setIsResizing(true);
 
-      const onMove = (ev: MouseEvent) => {
+      const onMove = (ev: PointerEvent) => {
         if (!dragStateRef.current) return;
-        // Right-docked sidebar: dragging LEFT grows the width.
-        const delta = dragStateRef.current.startX - ev.clientX;
-        const next = clamp(dragStateRef.current.startWidth + delta);
-        setWidth(next);
+        // Right-docked sidebar: dragging LEFT grows the width. Left-docked
+        // (RTL) panels invert: dragging RIGHT grows.
+        const growth = rtl
+          ? ev.clientX - dragStateRef.current.startX
+          : dragStateRef.current.startX - ev.clientX;
+        setWidth(clamp(dragStateRef.current.startWidth + growth));
       };
       const onUp = () => {
-        document.removeEventListener("mousemove", onMove);
-        document.removeEventListener("mouseup", onUp);
+        document.removeEventListener("pointermove", onMove);
+        document.removeEventListener("pointerup", onUp);
+        document.removeEventListener("pointercancel", onUp);
         dragStateRef.current = null;
         setIsResizing(false);
         setWidth((w) => {
@@ -92,48 +105,11 @@ export function useResizableSidebar({
           return w;
         });
       };
-      document.addEventListener("mousemove", onMove);
-      document.addEventListener("mouseup", onUp);
+      document.addEventListener("pointermove", onMove);
+      document.addEventListener("pointerup", onUp);
+      document.addEventListener("pointercancel", onUp);
     },
-    [disabled, width, defaultWidth, clamp, persist],
-  );
-
-  // Touch-based resizing
-  const onDragHandleTouchStart = React.useCallback(
-    (e: React.TouchEvent) => {
-      if (disabled) return;
-      e.preventDefault();
-      e.stopPropagation();
-      const touch = e.touches[0];
-      if (!touch) return;
-      const startWidth = width ?? defaultWidth;
-      dragStateRef.current = { startX: touch.clientX, startWidth };
-      setIsResizing(true);
-
-      const onMove = (ev: TouchEvent) => {
-        if (!dragStateRef.current) return;
-        const t = ev.touches[0];
-        if (!t) return;
-        const delta = dragStateRef.current.startX - t.clientX;
-        const next = clamp(dragStateRef.current.startWidth + delta);
-        setWidth(next);
-      };
-      const onEnd = () => {
-        document.removeEventListener("touchmove", onMove);
-        document.removeEventListener("touchend", onEnd);
-        document.removeEventListener("touchcancel", onEnd);
-        dragStateRef.current = null;
-        setIsResizing(false);
-        setWidth((w) => {
-          if (w != null) persist(w);
-          return w;
-        });
-      };
-      document.addEventListener("touchmove", onMove, { passive: false });
-      document.addEventListener("touchend", onEnd);
-      document.addEventListener("touchcancel", onEnd);
-    },
-    [disabled, width, defaultWidth, clamp, persist],
+    [disabled, rtl, width, defaultWidth, clamp, persist],
   );
 
   // Disable text selection while dragging — prevents the underlying text from
@@ -158,40 +134,66 @@ export function useResizableSidebar({
   return {
     width,
     isResizing,
-    onDragHandleMouseDown,
-    onDragHandleTouchStart,
+    onHandlePointerDown,
     reset,
   };
 }
 
 /**
- * Drag handle visual element. Sits on the left edge of a right-docked sidebar.
- * Always rendered (even on mobile, where it's harmless because the panel is
- * fullscreen and the handle sits off-screen).
+ * Drag handle visual element. Sits on the inner edge of a docked sidebar
+ * (left edge of a right-docked panel; right edge of a left-docked/RTL one).
+ *
+ * The resize gesture is attached NATIVELY in the capture phase via the
+ * `onPointerDown` callback from `useResizableSidebar` — mouse, pen and touch
+ * all arrive as pointer events, so one path covers every modality. The
+ * capture claim matters: these handles live inside overlay roots that carry
+ * a framer-motion pan gesture (swipe-to-dismiss), and the handler stops the
+ * press before it reaches the pan so the panel never gets dragged toward
+ * its dismiss edge at the same time the width resizes. When the consumer
+ * leaves resizing disabled, the handler lets the event flow untouched and
+ * swipe-dismiss keeps working.
  */
 export function SidebarResizeHandle({
-  onMouseDown,
-  onTouchStart,
+  onPointerDown,
   active,
-  ariaLabel = "Drag to resize",
+  ariaLabel,
+  rtl = false,
 }: {
-  onMouseDown: (e: React.MouseEvent) => void;
-  onTouchStart: (e: React.TouchEvent) => void;
+  /** Native pointer event (not a React synthetic) attached capture-phase. */
+  onPointerDown?: (e: PointerEvent) => void;
   active?: boolean;
-  ariaLabel?: string;
+  ariaLabel: string;
+  /** The panel docks on the inline-start side (RTL) — flip the inner edge. */
+  rtl?: boolean;
 }) {
+  const elRef = React.useRef<HTMLDivElement | null>(null);
+  const handlerRef = React.useRef(onPointerDown);
+  handlerRef.current = onPointerDown;
+
+  // Attach once — the stable ref keeps a busy panel (typing in an editor)
+  // from re-registering the listener on every render.
+  React.useEffect(() => {
+    const el = elRef.current;
+    if (!el) return;
+    const down = (e: PointerEvent) => handlerRef.current?.(e);
+    el.addEventListener("pointerdown", down, true);
+    return () => el.removeEventListener("pointerdown", down, true);
+  }, []);
+
   return (
     <div
+      ref={elRef}
       role="separator"
       aria-orientation="vertical"
       aria-label={ariaLabel}
-      onMouseDown={onMouseDown}
-      onTouchStart={onTouchStart}
       onDoubleClick={(e) => {
         // Double-click does nothing here; reset is handled by the consumer.
         e.stopPropagation();
       }}
-      className="absolute left-0 top-0 bottom-0 w-1.5 -translate-x-1/2 cursor-col-resize z-[60] group/handle"
+      className={cn(
+        "absolute top-0 bottom-0 w-1.5 cursor-col-resize z-[60] group/handle",
+        rtl ? "right-0 translate-x-1/2" : "left-0 -translate-x-1/2",
+      )}
       style={{ touchAction: "none" }}
     >
       {/* Visible hit strip — only shows on hover or while dragging */}
