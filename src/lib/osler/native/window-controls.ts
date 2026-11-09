@@ -14,8 +14,9 @@
  * monitors). This module is framework-agnostic: subscribers get the bare
  * boolean, and `applyWindowControlsOverlayFlag` publishes data-wco="on|off"
  * on <html> so CSS can shape the chrome. The geometry itself never lives
- * in JS: bars read `env(titlebar-area-*)` plus the `--osler-titlebar-h`
- * variable directly in CSS (see globals.css). On unsupported browsers
+ * in JS: bars read `env(titlebar-area-*)` directly in CSS (see globals.css),
+ * reserving the OS-controls CORNER column (.osler-titlebar-safe-x) while
+ * keeping their normal heights. On unsupported browsers
  * (non-Chromium, or installed as a plain tab) everything here is inert.
  */
 

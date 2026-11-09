@@ -1596,7 +1596,7 @@ export function QuizView({
           crushing its controls. */}
       <header
         data-walkthrough="qbank-session-bar"
-        className="osler-wco-bar osler-titlebar-safe-x h-[calc(3rem+max(env(safe-area-inset-top,0px),var(--osler-titlebar-h,0px)))] flex items-center pl-3 sm:pl-4 pr-1 sm:pr-2 gap-1.5 sm:gap-2 shrink-0 border-b border-primary-foreground/10 osler-titlebar-pt"
+        className="osler-wco-bar osler-titlebar-safe-x h-[calc(3rem+env(safe-area-inset-top,0px))] flex items-center pl-3 sm:pl-4 pr-1 sm:pr-2 gap-1.5 sm:gap-2 shrink-0 border-b border-primary-foreground/10 safe-pt"
         style={{ backgroundColor: "var(--primary)", color: "var(--primary-foreground)" }}
       >
         <button onClick={onExitRequest} className="flex items-center gap-2 hover:opacity-80 transition-opacity shrink-0" title={session.isReview && session.completedAt ? t("qbank.results.backToResults") : t("qbank.session.backToHub")}>

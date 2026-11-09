@@ -429,13 +429,11 @@ export function AppShell({ children }: AppShellProps) {
         // a pointless backdrop-filter pass every frame.
         // Height grows with the top inset (content row stays 56px) so the
         // bar is not crushed on inset tablets; identical to h-14 on desktop.
-        // With the Window Controls Overlay active the reserved title area
-        // is absorbed into the bar (globals.css --osler-titlebar-h) and the
-        // whole strip keeps the app's background — the window controls sit
-        // inside our own chrome. safe-pt was replaced by .osler-titlebar-pt
-        // (max of notch inset and titlebar height); .osler-wco-bar marks the
-        // drag surface and .osler-titlebar-safe-x clears the OS controls.
-        "osler-vt-header osler-wco-bar z-40 shrink-0 h-[calc(3.5rem+max(env(safe-area-inset-top,0px),var(--osler-titlebar-h,0px)))] border-b border-border bg-background osler-titlebar-pt",
+        // Under the Window Controls Overlay the bar keeps this height: the
+        // caption strip overlays its top-right corner — .osler-wco-bar makes
+        // the whole strip draggable, .osler-titlebar-safe-x reserves the
+        // controls column so tools never sit under the native buttons.
+        "osler-wco-bar osler-titlebar-safe-x osler-vt-header z-40 shrink-0 h-[calc(3.5rem+env(safe-area-inset-top,0px))] border-b border-border bg-background safe-pt",
         // Immersive sessions (quiz, video player, …) hide this bar on ALL
         // form factors. Note the `md:flex` is dropped — not overridden with
         // `hidden` — because the responsive variant wins over `hidden` in
