@@ -37,7 +37,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
 import { getChapters, contentToQuestions, filterPoolByChapters, filterPoolByProgress, isProgressFilterActive, toggleProgressFilter, type PoolQuestion, type ProgressFilter } from "@/lib/osler/qbank-pool";
 import type { OnlyMode } from "@/lib/osler/qbank-pool";
-import type { AnyContent, BankContent, ContentTreeNode } from "@/lib/osler/types";
+import type { AnyContent, BankContent, ContentTreeNode, ProgressResolution } from "@/lib/osler/types";
 import type {
   SessionMode,
   SessionOrder,
@@ -64,6 +64,8 @@ interface SessionStartDialogProps {
   onModeChange: (mode: SessionMode) => void;
   onlyMode: OnlyMode;
   onOnlyModeChange: (mode: OnlyMode) => void;
+  /** Default wrong/flagged resolution from quiz settings (mirrors the Create tab). */
+  defaultProgressResolution?: ProgressResolution;
   onStart: (options: SessionStartOptions) => void;
   onMoreOptions?: () => void;
   onClose: () => void;
@@ -93,6 +95,7 @@ export function SessionStartDialog({
   onModeChange,
   onlyMode,
   onOnlyModeChange,
+  defaultProgressResolution,
   onStart,
   onMoreOptions,
   onClose,
@@ -205,6 +208,11 @@ export function SessionStartDialog({
   );
   const [timerMinutes, setTimerMinutes] = React.useState(Math.max(1, isBank ? Math.min(20, totalQuestions) : totalQuestions));
   const timerEditedRef = React.useRef(false);
+  // Wrong/flagged resolution — mirrors the Create tab's control, shown only
+  // while a wrong/flagged progress filter picks the launch pool.
+  const [progressResolution, setProgressResolution] = React.useState<ProgressResolution>(
+    defaultProgressResolution ?? "override"
+  );
 
   React.useEffect(() => {
     if (!open) return;
@@ -244,6 +252,7 @@ export function SessionStartDialog({
         questionCount: autoStartChapter.chapter.count ?? totalQuestions,
         order,
         onlyMode,
+        progressResolution,
         chapters: [autoStartChapter.chapter.id],
         // While the auto relay is armed, an untouched timer field still holds
         // the manual-session default (the stepper count), not this block's
@@ -266,6 +275,7 @@ export function SessionStartDialog({
       questionCount: selectedCount,
       order,
       onlyMode,
+      progressResolution,
       // Only carry a chapter filter for a PARTIAL selection: with every
       // chapter selected (or none declared) the untouched pool — including
       // questions outside any chapter — must reach the session builder.
@@ -627,6 +637,25 @@ export function SessionStartDialog({
                 {onlyMode !== "all" && totalQuestions === 0 && (
                   <p className="mt-2 text-xs text-warning">{t("qbank.launch.filterEmpty")}</p>
                 )}
+                {isProgressFilterActive(onlyMode, "wrong") || isProgressFilterActive(onlyMode, "flagged") ? (
+                  <div className="mt-3">
+                    <p className="mb-1.5 text-xs font-medium text-muted-foreground">{t("qbank.progressResolution")}</p>
+                    <div className="flex flex-wrap gap-2">
+                      <Pill
+                        active={progressResolution === "override"}
+                        onClick={() => { haptic("selection"); setProgressResolution("override"); }}
+                      >
+                        {t("qbank.progressResolutionOverride")}
+                      </Pill>
+                      <Pill
+                        active={progressResolution === "accumulate"}
+                        onClick={() => { haptic("selection"); setProgressResolution("accumulate"); }}
+                      >
+                        {t("qbank.progressResolutionAccumulate")}
+                      </Pill>
+                    </div>
+                  </div>
+                ) : null}
               </div>
             </SectionItem>
 

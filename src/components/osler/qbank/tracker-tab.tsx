@@ -7,8 +7,10 @@ import { Flag, X, Clock, Play, RotateCcw, ListChecks, Loader2, Timer, FileText, 
 import { loadContentByUid, loadNodeByUid, ENGINE_META } from "@/lib/osler/content";
 import { toast } from "@/hooks/use-toast";
 import { contentToQuestions as poolContentToQuestions, filterPoolByProgress, type PoolQuestion, type OnlyMode } from "@/lib/osler/qbank-pool";
+import type { ProgressResolution } from "@/lib/osler/types";
+import { RetakeResolutionDialog } from "@/components/osler/qbank/retake-resolution-dialog";
 import type { AnyContent, EngineType, ContentTreeNode } from "@/lib/osler/types";
-import { storage, sessions, type SavedSession, type WrittenDraft, type HighlightItem, type QuestionRecord } from "@/lib/osler/storage";
+import { storage, sessions, quizSettings, type SavedSession, type WrittenDraft, type HighlightItem, type QuestionRecord } from "@/lib/osler/storage";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -131,6 +133,7 @@ export function TrackerTab({
       dismissAfterCorrect?: boolean;
       isReview?: boolean;
       onlyMode?: OnlyMode;
+      progressResolution?: ProgressResolution;
       savedDrafts?: Record<string, WrittenDraft>;
       savedRubricState?: Record<string, boolean[]>;
       savedAnswers?: Record<number, number>;
@@ -195,6 +198,13 @@ export function TrackerTab({
   const [sessionPdfOpen, setSessionPdfOpen] = React.useState(false);
   const [sessionPdfTargetId, setSessionPdfTargetId] = React.useState<string | null>(null);
   const [busy, setBusy] = React.useState<string | null>(null);
+  // Retake resolution popup: the pending session awaiting the user's
+  // override/accumulate choice before a wrong-only retake starts.
+  const [retakeAsk, setRetakeAsk] = React.useState<SavedSession | null>(null);
+  const [retakeResolution, setRetakeResolution] = React.useState<ProgressResolution>(
+    quizSettings.getSync().progressResolution ?? "override"
+  );
+  const [retakeRemember, setRetakeRemember] = React.useState(true);
   const [sessionError, setSessionError] = React.useState<string | null>(null);
 
   // Build a uid → content map for resolving question text on expand.
@@ -611,7 +621,7 @@ export function TrackerTab({
    * incorrect. Falls back gracefully for legacy sessions without questionRefs.
    */
   const buildPoolForSession = React.useCallback(
-    async (s: SavedSession, wrongOnly: boolean): Promise<PoolQuestion[]> => {
+    async (s: SavedSession, wrongOnly: boolean, resolution: ProgressResolution = "override"): Promise<PoolQuestion[]> => {
       const refs = s.questionRefs;
       const bySource = new Map<string, string[]>();
       if (refs && refs.length > 0) {
@@ -653,7 +663,7 @@ export function TrackerTab({
       }
 
       if (wrongOnly) {
-        return filterPoolByProgress(pool, "wrong");
+        return filterPoolByProgress(pool, "wrong", undefined, resolution);
       }
       return pool;
     },
@@ -695,12 +705,14 @@ export function TrackerTab({
   );
 
   const handleRetakeWrongSession = React.useCallback(
-    async (s: SavedSession) => {
+    async (s: SavedSession, resolution: ProgressResolution, rememberDefault: boolean) => {
       if (!onStartCustomSession) return;
+      setRetakeAsk(null);
+      if (rememberDefault) void quizSettings.save({ progressResolution: resolution });
       setBusy(s.id + "-retake");
       setSessionError(null);
       try {
-        const pool = await buildPoolForSession(s, true);
+        const pool = await buildPoolForSession(s, true, resolution);
         if (pool.length === 0) {
           setSessionError(t("qbank.review.noQuestions"));
           return;
@@ -710,6 +722,7 @@ export function TrackerTab({
           engine: s.engine,
           mode: s.mode,
           onlyMode: "wrong",
+          progressResolution: resolution,
           savedDrafts: s.writtenDrafts,
           savedRubricState: s.rubricState,
         });
@@ -1225,7 +1238,7 @@ export function TrackerTab({
                       <Button
                         variant="ghost"
                         size="iconSm"
-                        onClick={() => handleRetakeWrongSession(s)}
+                        onClick={() => setRetakeAsk(s)}
                         disabled={busy !== null || s.incorrectCount === 0}
                         title={t("qbank.review.retakeWrong")}
                       >
@@ -1364,6 +1377,17 @@ export function TrackerTab({
           const s = sessionList.find((s) => s.id === sessionPdfTargetId);
           if (s) handleExportSession(s, opts);
         }}
+      />
+
+      <RetakeResolutionDialog
+        open={!!retakeAsk}
+        title={retakeAsk?.packTitle ?? ""}
+        resolution={retakeResolution}
+        onResolutionChange={setRetakeResolution}
+        rememberDefault={retakeRemember}
+        onRememberDefaultChange={setRetakeRemember}
+        onConfirm={() => { if (retakeAsk) void handleRetakeWrongSession(retakeAsk, retakeResolution, retakeRemember); }}
+        onCancel={() => setRetakeAsk(null)}
       />
     </div>
   );

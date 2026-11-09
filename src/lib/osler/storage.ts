@@ -3,7 +3,7 @@
  * Powered by IndexedDB for robust, large-capacity local persistence.
  */
 
-import type { EngineType } from "./types";
+import type { EngineType, ProgressResolution } from "./types";
 import type { AchievementRecord } from "./achievements";
 import { randomId } from "./random";
 import { sourceCardId } from "./flashcard-card";
@@ -1141,6 +1141,13 @@ export interface QuestionRecord {
   tags?: string[];
   /** Difficulty denormalized onto the record at first answer. */
   difficulty?: string;
+  /**
+   * Timestamp of the FIRST time this question was flagged — lifetime
+   * fact, never cleared by a later unflag. Backs the "accumulate"
+   * progress resolution, where a historical flag keeps the question
+   * eligible for flagged retakes even after being unflagged.
+   */
+  everFlagged?: number;
 }
 
 export interface PackProgress {
@@ -1250,12 +1257,21 @@ export interface SavedSession {
   /** Tag filters that were active when the session was built. */
   tagsFilter?: string[];
   /** Progress filters that were active when the session was built. */
-  onlyMode?: "all" | "wrong" | "flagged" | "new" | "new+wrong" | "new+flagged" | "wrong+flagged" | "new+wrong+flagged";
+  onlyMode?: "all" | "wrong" | "flagged" | "new" | "new+flagged" | "wrong+flagged" | "new+wrong" | "new+wrong+flagged";
+  /** Progress resolution the session was built with (auto-block runs replay it). */
+  progressResolution?: ProgressResolution;
   /** Session-bound highlights captured per question index. */
   highlights?: Record<number, HighlightItem[]>;
 }
 
 /* ── Progress (question-level) ──────────────────────────────────────── */
+
+/** Earliest non-zero timestamp — growth-only facts (ever-flagged) converge
+ *  to the flag's birth time no matter which device stamped first. */
+function firstMatching(a?: number, b?: number): number | undefined {
+  if (a && b) return Math.min(a, b);
+  return a ?? b;
+}
 
 /**
  * Combine a newer (higher-timestamp) incoming record with the local one
@@ -1288,6 +1304,7 @@ function mergeQuestionRecord(
     tags: incoming.tags ?? local.tags,
     difficulty: incoming.difficulty ?? local.difficulty,
     flagged: local.flagged || incoming.flagged,
+    everFlagged: firstMatching(local.everFlagged, incoming.everFlagged),
     dismissed: incoming.dismissed ?? local.dismissed,
   };
 }
@@ -1333,6 +1350,9 @@ export const storage = {
       selected,
       correct,
       flagged,
+      // When the caller re-flags mid-answer, stamp the flag's birth time once;
+      // an unflagged answer leaves any prior lifetime flag untouched.
+      everFlagged: flagged ? existing?.everFlagged ?? Date.now() : existing?.everFlagged,
       dismissed: finalDismissed,
       timestamp: Date.now(),
       attempts,
@@ -1365,6 +1385,9 @@ export const storage = {
       selected: existing?.selected,
       correct: existing?.correct ?? false,
       flagged,
+      // Lifetime birth-time of the flag: stamped once at the first flag and
+      // preserved on unflag so accumulate-mode retakes can still see it.
+      everFlagged: flagged ? existing?.everFlagged ?? Date.now() : existing?.everFlagged,
       dismissed: existing?.dismissed ?? false,
       timestamp: Date.now(),
       attempts: existing?.attempts ?? 0,
@@ -3192,6 +3215,11 @@ export interface QuizSettings {
   questionAlign: QuestionAlign;
   /** Question-column fraction of the desktop split view (0.3–0.75). */
   splitRatio: number;
+  /**
+   * Default answer to the retake popup's question: do a newer attempt
+   * override the old wrong/flagged state, or accumulate it?
+   */
+  progressResolution: ProgressResolution;
 }
 
 export const DEFAULT_QUIZ_SETTINGS: QuizSettings = {
@@ -3208,6 +3236,7 @@ export const DEFAULT_QUIZ_SETTINGS: QuizSettings = {
   explanationMode: "split",
   questionAlign: "left",
   splitRatio: 0.55,
+  progressResolution: "override",
 };
 
 function getDefaultQuestionAlign(): QuestionAlign {
@@ -3243,6 +3272,10 @@ async function hydrateQuizSettings(): Promise<void> {
     // Older saves predate the resizable split — repair missing/invalid ratios.
     if (typeof cachedQuizSettings.splitRatio !== "number" || !Number.isFinite(cachedQuizSettings.splitRatio)) {
       cachedQuizSettings.splitRatio = DEFAULT_QUIZ_SETTINGS.splitRatio;
+    }
+    // Older saves predate the progress resolution — repair to override.
+    if (cachedQuizSettings.progressResolution !== "accumulate") {
+      cachedQuizSettings.progressResolution = "override";
     }
   } catch (e) {
     console.warn("Failed to hydrate quiz settings:", e);

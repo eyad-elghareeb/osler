@@ -251,6 +251,8 @@ export interface SessionData {
   strikethroughs: Record<number, number[]>;
   tagsFilter?: string[];
   onlyMode?: OnlyMode;
+  /** Progress resolution this session started under (carried into saved sessions + auto-block runs). */
+  progressResolution?: import("@/lib/osler/types").ProgressResolution;
   dismissAfterCorrect?: boolean;
   isReview?: boolean;
   /** Auto-block run state — set only when the session was launched via the
@@ -606,6 +608,7 @@ export function saveSession(s: SessionData) {
     sources,
     tagsFilter: s.tagsFilter,
     onlyMode: s.onlyMode,
+    progressResolution: s.progressResolution,
     highlights: s.highlights,
   };
   sessions.save(saved);

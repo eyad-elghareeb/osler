@@ -7,7 +7,8 @@ import { X, Home, ListChecks } from "lucide-react";
 import { loadContentByUid, loadNodeByUid, nodeUrls } from "@/lib/osler/content";
 import { toast } from "@/hooks/use-toast";
 import { contentToQuestions as poolContentToQuestions, filterPoolByProgress, filterPoolByTags, filterPoolByChapters, filterPoolByQuestionType, filterPoolByDifficulty, pickQuestions, getChapters, type PoolQuestion, type OnlyMode } from "@/lib/osler/qbank-pool";
-import type { AnyContent, EngineType, ContentTreeNode } from "@/lib/osler/types";
+import type { AnyContent, EngineType, ContentTreeNode, ProgressResolution } from "@/lib/osler/types";
+import { RetakeResolutionDialog } from "@/components/osler/qbank/retake-resolution-dialog";
 import { storage, sessions, quizSettings as quizSettingsStore, type SavedSession, type WrittenDraft, type HighlightItem } from "@/lib/osler/storage";
 import { buildArticleDisplayTree, listAllArticles, loadArticleTree } from "@/lib/osler/articles";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -621,7 +622,7 @@ export function QBankStudio({
   );
 
   const startCustomSession = React.useCallback(
-    async (pool: PoolQuestion[], meta: { title: string; engine: EngineType; mode?: TestMode; timerMinutes?: number; dismissAfterCorrect?: boolean; tagsFilter?: string[]; onlyMode?: OnlyMode; autoBlocks?: AutoBlockRun; isReview?: boolean; savedDrafts?: Record<string, WrittenDraft>; savedRubricState?: Record<string, boolean[]>; savedAnswers?: Record<number, number>; savedRevealed?: Record<number, boolean>; savedFlagged?: Record<number, boolean>; savedRatings?: Record<string, "easy" | "hard" | "unknown">; savedQuestionTimes?: Record<string, number>; savedHighlights?: Record<number, HighlightItem[]> }) => {
+    async (pool: PoolQuestion[], meta: { title: string; engine: EngineType; mode?: TestMode; timerMinutes?: number; dismissAfterCorrect?: boolean; tagsFilter?: string[]; onlyMode?: OnlyMode; progressResolution?: ProgressResolution; autoBlocks?: AutoBlockRun; isReview?: boolean; savedDrafts?: Record<string, WrittenDraft>; savedRubricState?: Record<string, boolean[]>; savedAnswers?: Record<number, number>; savedRevealed?: Record<number, boolean>; savedFlagged?: Record<number, boolean>; savedRatings?: Record<string, "easy" | "hard" | "unknown">; savedQuestionTimes?: Record<string, number>; savedHighlights?: Record<number, HighlightItem[]> }) => {
       if (pool.length === 0) return;
       const sessionId = `custom-${Date.now()}`;
       const totalTime = (meta.timerMinutes ?? pool.length) * 60;
@@ -650,6 +651,7 @@ export function QBankStudio({
         strikethroughs: {},
         tagsFilter: meta.tagsFilter,
         onlyMode: meta.onlyMode,
+        progressResolution: meta.progressResolution,
         dismissAfterCorrect: meta.dismissAfterCorrect,
         autoBlocks: meta.autoBlocks,
         isReview: meta.isReview,
@@ -716,20 +718,20 @@ export function QBankStudio({
           }
         }
         if (cancelled) return;
-        const finalPool = isReview ? pool : filterPoolByProgress(pool, "wrong");
-        if (finalPool.length === 0) {
-          toast({ title: t("qbank.review.noQuestions") });
-          return;
-        }
-        const meta: Parameters<typeof startCustomSession>[1] = {
-          title: isReview ? s.packTitle : `${s.packTitle} — ${t("qbank.review.retakeWrong")}`,
-          engine: s.engine,
-          mode: s.mode,
-        };
         if (isReview) {
-          meta.isReview = true;
-          meta.savedDrafts = s.writtenDrafts;
-          meta.savedRubricState = s.rubricState;
+          const finalPool = pool;
+          if (finalPool.length === 0) {
+            toast({ title: t("qbank.review.noQuestions") });
+            return;
+          }
+          const meta: Parameters<typeof startCustomSession>[1] = {
+            title: s.packTitle,
+            engine: s.engine,
+            mode: s.mode,
+            isReview: true,
+            savedDrafts: s.writtenDrafts,
+            savedRubricState: s.rubricState,
+          };
           const remapped = remapSessionIndexMaps(s, finalPool);
           meta.savedAnswers = remapped.answers;
           meta.savedRevealed = remapped.revealed;
@@ -738,13 +740,14 @@ export function QBankStudio({
           meta.savedQuestionTimes = s.questionTimes;
           // Session-bound highlights replay with the session they belong to.
           meta.savedHighlights = remapped.highlights;
+          await archiveDisplacedActive();
+          startCustomSession(finalPool, meta);
         } else {
-          meta.onlyMode = "wrong";
-          meta.savedDrafts = s.writtenDrafts;
-          meta.savedRubricState = s.rubricState;
+          // Retakes of completed sessions ask how to resolve wrong/flagged
+          // progress (override vs accumulate) before starting — the choice
+          // drives both the pool predicate and the session's record mode.
+          setRetakeAsk({ session: s, pool });
         }
-        await archiveDisplacedActive();
-        startCustomSession(finalPool, meta);
         // Clean the URL so a refresh doesn't replay the deep link.
         router.replace("/qbank");
       } catch (e) {
@@ -759,6 +762,35 @@ export function QBankStudio({
 
   // Tools state (calculator, lab values, article modal, AI, quiz settings, notes)
   const [calculatorOpen, setCalculatorOpen] = React.useState(false);
+  // Retake resolution popup — pending deep-link retake awaiting the user's
+  // override/accumulate choice. The pool is prebuilt (source packs already
+  // loaded); confirming applies the chosen predicate and starts the session.
+  const [retakeAsk, setRetakeAsk] = React.useState<{ session: SavedSession; pool: PoolQuestion[] } | null>(null);
+  const [retakeResolution, setRetakeResolution] = React.useState<ProgressResolution>(
+    quizSettingsStore.getSync().progressResolution ?? "override"
+  );
+  const [retakeRemember, setRetakeRemember] = React.useState(true);
+  const confirmRetake = async () => {
+    const ask = retakeAsk;
+    if (!ask) return;
+    setRetakeAsk(null);
+    if (retakeRemember) void quizSettingsStore.save({ progressResolution: retakeResolution });
+    const finalPool = filterPoolByProgress(ask.pool, "wrong", undefined, retakeResolution);
+    if (finalPool.length === 0) {
+      toast({ title: t("qbank.review.noQuestions") });
+      return;
+    }
+    await archiveDisplacedActive();
+    startCustomSession(finalPool, {
+      title: `${ask.session.packTitle} — ${t("qbank.review.retakeWrong")}`,
+      engine: ask.session.engine,
+      mode: ask.session.mode,
+      onlyMode: "wrong",
+      progressResolution: retakeResolution,
+      savedDrafts: ask.session.writtenDrafts,
+      savedRubricState: ask.session.rubricState,
+    });
+  };
   const [labValuesOpen, setLabValuesOpen] = React.useState(false);
   const [articleModalId, setArticleModalId] = React.useState<string | null>(null);
   const [aiAssistantOpen, setAiAssistantOpen] = React.useState(false);
@@ -793,7 +825,7 @@ export function QBankStudio({
     async (
       item: ContentTreeNode,
       content: AnyContent,
-      options: { maxQuestions?: number; order?: SessionOrder; mode?: SessionMode; timerMinutes?: number; onlyMode?: OnlyMode; chapters?: string[]; questionType?: "all" | "mcq" | "written"; difficulty?: "all" | "easy" | "medium" | "hard"; autoBlocks?: boolean } = {},
+      options: { maxQuestions?: number; order?: SessionOrder; mode?: SessionMode; timerMinutes?: number; onlyMode?: OnlyMode; progressResolution?: ProgressResolution; chapters?: string[]; questionType?: "all" | "mcq" | "written"; difficulty?: "all" | "easy" | "medium" | "hard"; autoBlocks?: boolean } = {},
     ) => {
       let questions = contentToQuestions(content, item.uid, item.title, item);
       if (questions.length === 0) return;
@@ -817,7 +849,7 @@ export function QBankStudio({
       // progress records correctly. Empty results remain empty so filtered
       // sessions never silently repeat questions outside the selection.
       if (options.onlyMode && options.onlyMode !== "all") {
-        const filtered = filterPoolByProgress(questions as PoolQuestion[], options.onlyMode, item.uid);
+        const filtered = filterPoolByProgress(questions as PoolQuestion[], options.onlyMode, item.uid, options.progressResolution);
         if (filtered.length === 0) {
           toast({ title: t("qbank.create.filterEmptyTitle"), description: t("qbank.create.filterEmptyDesc") });
           return;
@@ -899,7 +931,7 @@ export function QBankStudio({
                 blockPool = filterPoolByDifficulty(blockPool, options.difficulty);
               }
               if (options.onlyMode && options.onlyMode !== "all") {
-                blockPool = filterPoolByProgress(blockPool, options.onlyMode, item.uid);
+                blockPool = filterPoolByProgress(blockPool, options.onlyMode, item.uid, options.progressResolution);
               }
               const allChapters = getChapters(content);
               const chs = options.onlyMode && options.onlyMode !== "all"
@@ -916,6 +948,7 @@ export function QBankStudio({
                 mode: sessionMode,
                 order: options.order ?? "sequential",
                 onlyMode: options.onlyMode,
+                progressResolution: options.progressResolution,
                 questionType: options.questionType,
                 difficulty: options.difficulty,
                 // Every block in the run plays under the same timer the entry
@@ -1029,6 +1062,7 @@ export function QBankStudio({
       mode: options.mode,
       timerMinutes: options.timerMinutes,
       onlyMode: options.onlyMode ?? "all",
+      progressResolution: options.progressResolution,
       chapters: options.chapters,
       questionType: options.questionType,
       difficulty: options.difficulty,
@@ -1196,6 +1230,7 @@ export function QBankStudio({
       timerMinutes: s.mode === "timed" ? Math.max(1, Math.round(s.examTimeRemaining / 60)) : undefined,
       tagsFilter: s.tagsFilter,
       onlyMode: s.onlyMode,
+      progressResolution: s.progressResolution,
       dismissAfterCorrect: s.dismissAfterCorrect,
       // Keep a block run attached: restarting block 2 then finishing still
       // offers block 3, exactly as a fresh launch would.
@@ -1227,7 +1262,7 @@ export function QBankStudio({
       let chapterPool = poolContentToQuestions(activeContent, activeItem.uid, activeItem.title, activeItem) as PoolQuestion[];
       if (run.questionType && run.questionType !== "all") chapterPool = filterPoolByQuestionType(chapterPool, run.questionType);
       if (run.difficulty && run.difficulty !== "all") chapterPool = filterPoolByDifficulty(chapterPool, run.difficulty);
-      if (run.onlyMode && run.onlyMode !== "all") chapterPool = filterPoolByProgress(chapterPool, run.onlyMode, activeItem.uid);
+      if (run.onlyMode && run.onlyMode !== "all") chapterPool = filterPoolByProgress(chapterPool, run.onlyMode, activeItem.uid, run.progressResolution);
       const chapterIds = run.chapterIds;
       let next = startIndex;
       while (next < chapterIds.length && filterPoolByChapters(chapterPool, [chapterIds[next]]).length === 0) next++;
@@ -1242,6 +1277,7 @@ export function QBankStudio({
         mode: run.mode,
         timerMinutes: run.timerMinutes,
         onlyMode: run.onlyMode ?? "all",
+        progressResolution: run.progressResolution,
         chapters: [chapterIds[next]],
         questionType: run.questionType,
         difficulty: run.difficulty,
@@ -1295,6 +1331,7 @@ export function QBankStudio({
           mode: run.mode,
           timerMinutes: run.timerMinutes,
           onlyMode: run.onlyMode,
+          progressResolution: run.progressResolution,
           autoBlocks: { ...run, index: next },
         });
       } catch (e) {
@@ -1931,6 +1968,16 @@ export function QBankStudio({
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
+        <RetakeResolutionDialog
+          open={!!retakeAsk}
+          title={retakeAsk?.session.packTitle ?? ""}
+          resolution={retakeResolution}
+          onResolutionChange={setRetakeResolution}
+          rememberDefault={retakeRemember}
+          onRememberDefaultChange={setRetakeRemember}
+          onConfirm={() => void confirmRetake()}
+          onCancel={() => setRetakeAsk(null)}
+        />
       </>
     );
   }
@@ -2005,6 +2052,7 @@ export function QBankStudio({
           onModeChange={setTestMode}
           onlyMode={launchOnlyMode}
           onOnlyModeChange={setLaunchOnlyMode}
+          defaultProgressResolution={quizSettingsStore.getSync().progressResolution}
           onStart={handleStartPrompt}
           onMoreOptions={(activeContent.type === "bank" || activeContent.type === "written") ? openBankMoreOptions : undefined}
           onClose={exitToHome}

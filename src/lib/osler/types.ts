@@ -15,6 +15,16 @@
 /** Content language. `en` is the default when omitted. */
 export type ContentLang = "en" | "ar";
 
+/**
+ * How a newer attempt resolves against a question's stored wrong/flagged
+ * state when progress filters (wrong/flagged pools, retakes) read it:
+ * "override" — the latest attempt replaces the outcome (a question answered
+ * correctly in a retake leaves the wrong pool);
+ * "accumulate" — the sets only grow: anything ever wrong (`attempts >
+ * correctCount`) and anything ever flagged (`everFlagged`) stays eligible.
+ */
+export type ProgressResolution = "override" | "accumulate";
+
 export interface ContentMeta {
   uid: string;
   title: string;

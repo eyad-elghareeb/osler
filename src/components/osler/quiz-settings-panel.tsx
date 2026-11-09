@@ -13,6 +13,7 @@ import {
   BookOpenText,
   ScrollText,
   Zap,
+  History,
   Sun,
   Moon,
   Plus,
@@ -335,6 +336,38 @@ export function QuizSettingsPanel({
                   label={t("qbank.settings.explanation.continuous")}
                   description={t("qbank.settings.explanation.continuous.desc")}
                 />
+              </div>
+            </Field>
+
+            <Field
+              label={t("qbank.progressResolution")}
+              description={t("qbank.progressResolutionHint")}
+            >
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  onClick={() => update({ progressResolution: "override" })}
+                  className={cn(
+                    "px-2 py-2.5 rounded-lg border transition-all text-start",
+                    (settings.progressResolution ?? "override") === "override"
+                      ? "border-primary bg-primary/5 text-primary"
+                      : "border-border hover:border-primary/40 text-muted-foreground"
+                  )}
+                >
+                  <Zap className="size-4 mb-1" />
+                  <span className="block text-xs font-medium">{t("qbank.progressResolutionOverride")}</span>
+                </button>
+                <button
+                  onClick={() => update({ progressResolution: "accumulate" })}
+                  className={cn(
+                    "px-2 py-2.5 rounded-lg border transition-all text-start",
+                    settings.progressResolution === "accumulate"
+                      ? "border-primary bg-primary/5 text-primary"
+                      : "border-border hover:border-primary/40 text-muted-foreground"
+                  )}
+                >
+                  <History className="size-4 mb-1" />
+                  <span className="block text-xs font-medium">{t("qbank.progressResolutionAccumulate")}</span>
+                </button>
               </div>
             </Field>
           </Section>

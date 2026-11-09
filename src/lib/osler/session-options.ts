@@ -9,6 +9,7 @@ export interface SessionStartOptions {
   order: SessionOrder;
   timerMinutes?: number;
   onlyMode?: import("./qbank-pool").OnlyMode;
+  progressResolution?: import("./types").ProgressResolution;
   chapters?: string[];
   questionType?: "all" | "mcq" | "written";
   difficulty?: "all" | "easy" | "medium" | "hard";
@@ -25,6 +26,8 @@ export interface AutoBlockRun {
   mode: SessionMode;
   order: SessionOrder;
   onlyMode?: import("./qbank-pool").OnlyMode;
+  /** Progress resolution replayed for every block in the run (accumulate keeps ever-wrong questions). */
+  progressResolution?: import("./types").ProgressResolution;
   questionType?: "all" | "mcq" | "written";
   difficulty?: "all" | "easy" | "medium" | "hard";
   /** Custom runs only: per-session timer. Chapter runs leave it unset so the

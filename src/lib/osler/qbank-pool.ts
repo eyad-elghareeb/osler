@@ -39,6 +39,7 @@ import type {
   WrittenContent,
   WrittenPrompt,
   ContentTreeNode,
+  ProgressResolution,
 } from "./types";
 import { storage } from "./storage";
 
@@ -137,6 +138,7 @@ export type OnlyMode =
   | "wrong+flagged"
   | "new+wrong+flagged";
 export type OrderMode = "sequential" | "random";
+export type { ProgressResolution };
 
 const PROGRESS_FILTER_ORDER: ProgressFilter[] = ["new", "wrong", "flagged"];
 
@@ -718,9 +720,14 @@ export function filterPoolByProgress(
   mode: OnlyMode,
   /** Optional fallback uid when sourceUid is missing (single-pack path). */
   fallbackUid?: string,
+  /** How wrong/flagged resolve against a newer attempt: "override" reads the
+   *  latest attempt's outcome; "accumulate" keeps anything that was ever
+   *  wrong or ever flagged. Defaults to the historic override behavior. */
+  resolution: ProgressResolution = "override",
 ): PoolQuestion[] {
   const filters = progressFiltersForMode(mode);
   if (filters.length === 0) return pool;
+  const everWrong = resolution === "accumulate";
   return pool.filter((q) => {
     const uid = q.sourceUid || fallbackUid;
     if (!uid) return false;
@@ -728,8 +735,9 @@ export function filterPoolByProgress(
     if (filters.includes("new") && (!rec || (!(rec.attempts ?? 0) && !rec.dismissed))) return true;
     if (!rec || rec.dismissed) return false;
     return (
-      (filters.includes("wrong") && (rec.attempts ?? 0) > 0 && !rec.correct) ||
-      (filters.includes("flagged") && rec.flagged)
+      (filters.includes("wrong") &&
+        (everWrong ? (rec.attempts ?? 0) > (rec.correctCount ?? 0) : (rec.attempts ?? 0) > 0 && !rec.correct)) ||
+      (filters.includes("flagged") && (everWrong ? !!(rec.flagged || rec.everFlagged) : !!rec.flagged))
     );
   });
 }

@@ -4,9 +4,9 @@ import * as React from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ChevronRight, Minus, Flag, X, Clock, RotateCcw, Plus, ListChecks, Timer as TimerIcon, Sparkles, FileText, Folder, Layers, ArrowLeft, ArrowUpDown, Tag } from "lucide-react";
 import { ENGINE_META } from "@/lib/osler/content";
-import { buildQuestionPool, filterPoolByTags, filterPoolByProgress, filterPoolByChapters, filterPoolByQuestionType, filterPoolByDifficulty, getChapters, isProgressFilterActive, pickQuestions, poolFamilyForEngine, sharedPoolFamily, canPoolTogether, toggleProgressFilter, type ChapterSummary, type PoolQuestion, type OnlyMode, type OrderMode } from "@/lib/osler/qbank-pool";
+import { buildQuestionPool, filterPoolByTags, filterPoolByProgress, filterPoolByChapters, filterPoolByQuestionType, filterPoolByDifficulty, getChapters, isProgressFilterActive, pickQuestions, poolFamilyForEngine, sharedPoolFamily, canPoolTogether, toggleProgressFilter, type ChapterSummary, type PoolQuestion, type OnlyMode, type OrderMode, type ProgressResolution } from "@/lib/osler/qbank-pool";
 import type { AnyContent, EngineType, ContentTreeNode } from "@/lib/osler/types";
-import { sessions, type WrittenDraft } from "@/lib/osler/storage";
+import { sessions, quizSettings, type WrittenDraft } from "@/lib/osler/storage";
 import { cn } from "@/lib/utils";
 import { toast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
@@ -117,6 +117,7 @@ export function CreateTestTab({
       timerMinutes?: number;
       tagsFilter?: string[];
       onlyMode?: OnlyMode;
+      progressResolution?: ProgressResolution;
       autoBlocks?: AutoBlockRun;
       savedDrafts?: Record<string, WrittenDraft>;
       savedRubricState?: Record<string, boolean[]>;
@@ -158,6 +159,11 @@ export function CreateTestTab({
   // Start splits the filtered pool into back-to-back blocks of `countInput`
   // questions — session-by-session, no repeats — instead of one session.
   const [autoSplit, setAutoSplit] = React.useState(false);
+  // Progress resolution (override | accumulate) — default hydrated from the
+  // user's quiz settings; relevant whenever a wrong/flagged filter is active.
+  const [progressResolution, setProgressResolution] = React.useState<ProgressResolution>(
+    quizSettings.getSync().progressResolution ?? "override"
+  );
   // Ref for scrolling a pre-selected source into view.
   const preselectScrollRef = React.useRef<HTMLElement | null>(null);
 
@@ -325,8 +331,8 @@ export function CreateTestTab({
   }, [mergedPool, selectedTags, selectedChapterIds, selectedSourceUids.length, questionType, difficulty]);
 
   const filteredPool = React.useMemo(() => (
-    filterPoolByProgress(poolBeforeProgress, onlyMode)
-  ), [poolBeforeProgress, onlyMode]);
+    filterPoolByProgress(poolBeforeProgress, onlyMode, undefined, progressResolution)
+  ), [poolBeforeProgress, onlyMode, progressResolution]);
 
   const progressEmptied = poolBeforeProgress.length > 0 && filteredPool.length === 0;
 
@@ -412,6 +418,7 @@ export function CreateTestTab({
     // blocks of `effectiveCount` questions (order applied first), start block
     // 1 now, and hand the run plan to the session so the results screen
     // chains the next block exactly like the packaged chapters Auto run.
+    quizSettings.save({ progressResolution }).catch(() => {});
     if (autoSplit && workingPool.length > effectiveCount) {
       const ordered = pickQuestions(workingPool, workingPool.length, order);
       const blockPools: PoolQuestion[][] = [];
@@ -431,6 +438,7 @@ export function CreateTestTab({
         mode: testMode,
         order,
         onlyMode,
+        progressResolution,
         questionType,
         difficulty,
         timerMinutes: timerFor(),
@@ -448,6 +456,7 @@ export function CreateTestTab({
         timerMinutes: timerFor(),
         tagsFilter: selectedTags,
         onlyMode,
+        progressResolution,
         autoBlocks: run,
       });
       return;
@@ -470,6 +479,7 @@ export function CreateTestTab({
       timerMinutes: timerFor(),
       tagsFilter: selectedTags,
       onlyMode,
+      progressResolution,
     });
   };
 
@@ -792,6 +802,26 @@ export function CreateTestTab({
               </Pill>
             ))}
           </div>
+          {onlyMode !== "all" && (
+            <div className="mt-4">
+              <p className="text-xs font-medium text-foreground">{t("qbank.progressResolution")}</p>
+              <p className="mt-1 text-xs text-muted-foreground">{t("qbank.progressResolutionHint")}</p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {([
+                  { id: "override" as const, label: t("qbank.progressResolutionOverride") },
+                  { id: "accumulate" as const, label: t("qbank.progressResolutionAccumulate") },
+                ]).map((opt) => (
+                  <Pill
+                    key={opt.id}
+                    active={progressResolution === opt.id}
+                    onClick={() => { haptic("selection"); setProgressResolution(opt.id); }}
+                  >
+                    {opt.label}
+                  </Pill>
+                ))}
+              </div>
+            </div>
+          )}
         </OslerCard>
 
         {/* Chapter filter — only shown when selected sources have chapters */}
