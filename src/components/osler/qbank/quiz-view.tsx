@@ -110,6 +110,9 @@ import { FolderTreeNav } from "@/components/osler/folder-tree-nav";
 
 
 
+/** Two-column choice layout is considered from this many options on. */
+const TWO_COL_MIN_OPTIONS = 6;
+
 // Isolated, self-ticking timer. Owns its own interval so the rest of the
 // QuizView (notably the highlighter's DOM/selection) never re-renders per tick.
 // Render it with a `key` tied to the session start so a fresh session resets it.
@@ -390,6 +393,76 @@ export function QuizView({
       : undefined,
     [fontFamilyCss, quizSettingsState.fontSize, quizSettingsState.fontWeight, quizSettingsState.lineHeight, quizSettingsState.textAffectsChoices]
   );
+
+  // ── Two-column choices for short ≥6-option lists ─────────────────────
+  // Long option lists with short labels ("Norwegian", "Portuguese", …)
+  // waste half the screen. Each question's widest option text is measured
+  // against the live cell width; two columns are used only when EVERY
+  // option is comfortably short — text under half the cell AND inside the
+  // letter-chip chrome (padding + border + 28px chip + gap + slack).
+  // Canvas measurement (same font stack as the choices) needs no DOM probe,
+  // so the map covers the swipe-preview cards for free. LaTeX-bearing
+  // choices always stay single column — canvas cannot measure KaTeX.
+  const choicesRowRef = React.useRef<HTMLDivElement | null>(null);
+  const cellWidthRef = React.useRef(0);
+  const [cellTick, setCellTick] = React.useState(0);
+  const [fontsTick, setFontsTick] = React.useState(0);
+  const [windowW, setWindowW] = React.useState(() => (typeof window === "undefined" ? 1200 : window.innerWidth));
+  React.useEffect(() => {
+    let mounted = true;
+    window.addEventListener("resize", () => setWindowW(window.innerWidth));
+    document.fonts?.ready.then(() => {
+      if (mounted) setFontsTick(1);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
+  // The rows wrapper mounts with its ref by the time this runs: measure the
+  // real cell width and re-run the memo below within the same frame (state
+  // set in a layout effect flushes before the browser paints, so the two
+  // columns never flash single-column).
+  React.useLayoutEffect(() => {
+    const w = choicesRowRef.current instanceof HTMLElement ? choicesRowRef.current.clientWidth : 0;
+    if (w && w !== cellWidthRef.current) {
+      cellWidthRef.current = w;
+      setCellTick((t) => t + 1);
+    }
+  }, [session.current, session.questions]);
+  const canvasFont = React.useMemo(() => {
+    if (typeof document === "undefined") return "12px sans-serif";
+    const affects = quizSettingsState.textAffectsChoices;
+    const family = affects ? fontFamilyCss : getComputedStyle(document.body).fontFamily || "sans-serif";
+    return `${affects ? quizSettingsState.fontWeight : 400} ${affects ? quizSettingsState.fontSize : 14}px ${family}`;
+  }, [fontFamilyCss, quizSettingsState.textAffectsChoices, quizSettingsState.fontSize, quizSettingsState.fontWeight]);
+  const twoColMap = React.useMemo<Record<number, boolean>>(() => {
+    const ctx = document.createElement("canvas").getContext("2d");
+    const cell = (cellWidthRef.current - 12) / 2; // gap-3
+    const map: Record<number, boolean> = {};
+    if (!ctx || cell <= 0) return map;
+    ctx.font = canvasFont;
+    for (let qIdx = 0; qIdx < session.questions.length; qIdx++) {
+      const q = session.questions[qIdx];
+      const isMcq = q.correct >= 0 || (!!session.examAttempt && q.choices.length > 0);
+      if (!isMcq || q.choices.length < TWO_COL_MIN_OPTIONS) { map[qIdx] = false; continue; }
+      if (q.choiceImages?.some((imgs) => imageListOf(imgs).length > 0)) { map[qIdx] = false; continue; }
+      // Chrome inside a cell: px padding (12×2) + border (2×2) + 28px chip + gap 12 + slack.
+      const eligible = q.choices.every((choice) => {
+        const plain = choice
+          .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+          .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+          .replace(/\*\*|__|~~|==|`/g, "")
+          .trim();
+        if (!plain) return false;
+        if (choice.includes("$") || choice.includes("\\")) return false; // KaTeX
+        const text = ctx.measureText(plain).width;
+        return text <= cell / 2 && text + 80 <= cell;
+      });
+      map[qIdx] = eligible;
+    }
+    return map;
+  }, [session.questions, session.examAttempt, canvasFont, cellTick, fontsTick, windowW]);
+
 
   // Resolve effective explanation layout. Split mode shows the explanation
   // in a separate column (side-by-side on desktop, stacked with tabs on mobile).
@@ -824,7 +897,14 @@ export function QuizView({
                 </div>
               </div>
             )}
-            {question.choices.map((choice, idx) => {
+            {(() => {
+              const qTwoCol = twoColMap[qIdx] ?? false;
+              return (
+                <div
+                  ref={qIdx === session.current ? choicesRowRef : undefined}
+                  className={qTwoCol ? "grid grid-cols-2 gap-3" : "space-y-3"}
+                >
+                  {question.choices.map((choice, idx) => {
               const isSelected = qSelected === idx;
               const isCorrect = idx === question.correct;
               const showResult = qSubmitted;
@@ -929,7 +1009,10 @@ export function QuizView({
                   )}
                 </motion.button>
               );
-            })}
+                  })}
+                </div>
+              );
+            })()}
           </div>
         ) : null}
 
