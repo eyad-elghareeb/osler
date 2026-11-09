@@ -1275,12 +1275,25 @@ html[data-wco-left="on"] .osler-titlebar-safe-x {
   padding-left: var(--osler-controls-left) !important;
 }
 /* Drag surface: the whole bar grabs the window; interactive controls
- * opt back out. -webkit- prefix for the long-standing Chromium support. */
+ * opt back out. -webkit- prefix for the long-standing Chromium support.
+ * The opt-back list is deliberately defensive: today every interactive
+ * child is a button or link and every popup (menus, popovers, dialogs)
+ * portals OUTSIDE the bar, so none of the extra selectors ever match —
+ * but a future bar child that is a custom clickable div, or a popup
+ * rendered in place instead of a portal, then still receives clicks
+ * instead of being eaten by the drag region. Popovers/menus anchored
+ * over the bar from portals sit on a higher layer entirely and are
+ * unaffected either way. */
 html[data-wco="on"] .osler-wco-bar {
   -webkit-app-region: drag;
   app-region: drag;
 }
-html[data-wco="on"] .osler-wco-bar :is(button, input, textarea, select, a, [role="button"]) {
+html[data-wco="on"] .osler-wco-bar :is(
+  button, input, textarea, select, a, label,
+  [role="button"], [role="option"], [role="checkbox"], [role="switch"],
+  [role="menu"], [role="menuitem"], [role="dialog"], [role="tooltip"],
+  [data-radix-popper-content-wrapper], [data-radix-collection-item]
+) {
   -webkit-app-region: no-drag;
   app-region: no-drag;
 }
