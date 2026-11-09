@@ -1944,6 +1944,12 @@ export const en = {
     "calculator.history": "History",
     "calculator.clearHistory": "Clear history",
     "calculator.emptyHistory": "No calculations yet",
+    "calculator.lastAnswer": "Insert last answer",
+    "calculator.memoryAdd": "Add to memory",
+    "calculator.memoryRecall": "Recall memory",
+    "calculator.memoryClear": "Clear memory",
+    "calculator.angleDeg": "Angle mode: degrees — tap to switch to radians",
+    "calculator.angleRad": "Angle mode: radians — tap to switch to degrees",
 
     /* Lab values */
     "lab.title": "Lab Values",

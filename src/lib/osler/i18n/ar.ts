@@ -1940,6 +1940,12 @@ export const ar = {
     "calculator.history": "السجل",
     "calculator.clearHistory": "مسح السجل",
     "calculator.emptyHistory": "لا حسابات بعد",
+    "calculator.lastAnswer": "إدخال آخر نتيجة",
+    "calculator.memoryAdd": "إضافة إلى الذاكرة",
+    "calculator.memoryRecall": "استدعاء الذاكرة",
+    "calculator.memoryClear": "مسح الذاكرة",
+    "calculator.angleDeg": "وضع الزوايا: درجات — اضغط للتبديل إلى الراديان",
+    "calculator.angleRad": "وضع الزوايا: راديان — اضغط للتبديل إلى الدرجات",
 
     /* Lab values */
     "lab.title": "القيم المختبرية",
