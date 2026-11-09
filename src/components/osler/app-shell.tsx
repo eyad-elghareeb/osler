@@ -436,7 +436,7 @@ export function AppShell({ children }: AppShellProps) {
         // makes the whole strip draggable, .osler-titlebar-safe-x reserves the
         // controls column (JS-measured, env fallback) so tools never sit under
         // the native buttons.
-        "osler-wco-bar osler-titlebar-safe-x osler-vt-header z-40 shrink-0 h-[calc(3.5rem+var(--osler-top-inset,0px))] border-b border-border bg-background osler-titlebar-pt",
+        "osler-wco-bar osler-vt-header z-40 shrink-0 h-[calc(3.5rem+var(--osler-top-inset,0px))] border-b border-border bg-background osler-titlebar-pt",
         // Immersive sessions (quiz, video player, …) hide this bar on ALL
         // form factors. Note the `md:flex` is dropped — not overridden with
         // `hidden` — because the responsive variant wins over `hidden` in
@@ -444,7 +444,12 @@ export function AppShell({ children }: AppShellProps) {
         // still show. `isMobile` intentionally plays no role here.
         immersive ? "hidden" : "hidden md:flex",
       )}>
-        <div className="osler-titlebar-safe-x h-full w-full px-3 sm:px-4 flex items-center gap-2 sm:gap-3">
+        {/* .osler-titlebar-safe-x lives HERE, not on the header above: its
+            !important padding-right replaces this row's own right padding
+            (split below), reserving the caption-controls column exactly
+            once. On the header it would stack with the row's padding and
+            push the tools a whole cluster-width from the buttons. */}
+        <div className="osler-titlebar-safe-x h-full w-full pl-3 sm:pl-4 pr-3 sm:pr-4 flex items-center gap-2 sm:gap-3">
           {/* Left section: logo + desktop nav */}
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <button
