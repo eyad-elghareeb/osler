@@ -1798,7 +1798,16 @@ export function QBankStudio({
             });
           }}
           onHighlightClearAll={() => {
-            setSession((s) => s ? { ...s, highlights: {} } : s);
+            // Question-scoped. The toolbar's clear-all lives in the
+            // per-question top bar, so wiping the entire session map would
+            // silently destroy every other question's highlights; erase
+            // only the current question's list instead.
+            setSession((s) => {
+              if (!s || s.highlights?.[s.current] === undefined) return s;
+              const highlights = { ...s.highlights };
+              delete highlights[s.current];
+              return { ...s, highlights };
+            });
           }}
         />
         {/* Floating tools */}
