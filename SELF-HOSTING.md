@@ -55,6 +55,27 @@ Every white-label decision lives in **`public/osler.config.json`** (schema: [`sr
 
 You can hand-edit the file, or use the Tauri admin's **Config Editor** / **Setup Wizard** (§5).
 
+**Lab reference values are configured separately**, not in `osler.config.json`. An instance ships its own copy at **`public/osler-content/labs/labs.json`** (the manifest generator ignores the folder, so it rides along with your content tree without touching the content pipeline). The file is an *upsert overlay* over the built-in defaults (`src/lib/osler/labs.ts`) — items match on trimmed `name`, omitted fields keep the built-in value, and anything failed-shape is skipped with a console warning rather than breaking the panel:
+
+```json
+{
+  "schemaVersion": 1,
+  "labels": { "chem": "Clinical Chemistry" },
+  "categories": {
+    "chem": {
+      "enabled": false,
+      "items": [
+        { "name": "Sodium (Na)", "range": "135–145 mEq/L", "note": "…", "units": [{ "label": "mEq/L", "range": "…" }, { "label": "mmol/L", "range": "…" }] },
+        { "name": "My Lab", "range": "…" },
+        { "name": "Troponin I", "remove": true }
+      ]
+    }
+  }
+}
+```
+
+No file at all → the built-in defaults render. Removing the file on a live instance → a 404 retires the offline cache (kept from the last successful fetch) so the defaults stand.
+
 ---
 
 ## 4. Deploy a full instance A → Z (Cloudflare, free tier)
