@@ -795,6 +795,7 @@ The admin frontend exposes three new views (registered in
 | `npm run audit:themes` | Run the real `injectCustomThemeStyles` against every palette and assert the emitted `<style>` is well-formed and complete. `-- --print <theme-id>` dumps one block. Run after touching the provider or the palette schema. |
 | `npm run audit:guard` | Assert `isSafeThemeColor` still rejects CSS-breakout attempts while accepting every legitimate palette value. Run after touching that guard. |
 | `npm run audit:button-fills` | Find `<Button>` / `<Badge>` surfaces that render as a filled brand CTA because their className never names a bare `bg-*`. `--all` lists the whole population including real CTAs. |
+| `npm run audit:heavy-libs` | After a build: assert recharts / plyr / epubjs / peerjs never leak into any page's first-load script set (dynamic-import boundary audit against `out/`). |
 | `npm run generate-manifests` | Regenerate content manifests after adding/removing content |
 
 ## Build Quirks
