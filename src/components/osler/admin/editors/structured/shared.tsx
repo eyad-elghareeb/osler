@@ -199,17 +199,26 @@ export function useCollapseState(ids: string[], focusId?: string | null) {
 
   const idsRef = React.useRef(ids);
   idsRef.current = ids;
+  // The deep-linked row, readable by the list-arrival effect below. The
+  // editor mounts EMPTY (the pack body loads a beat later), so the focused
+  // row never exists in the initial state — it arrives with the list, and
+  // that path folded it like every other row. The admin then landed on a
+  // COLLAPSED row: the scroll found it, but the question itself was folded
+  // away. The focused row stays open.
+  const focusRef = React.useRef(focusId);
+  focusRef.current = focusId;
   React.useEffect(() => {
     const list = idsRef.current;
     if (!list.length) return;
     const seen = known.current;
+    const focused = focusRef.current;
     setCollapsed((prev) => {
       const next = { ...prev };
       let changed = false;
       for (const id of list) {
         if (seen.has(id)) continue;
         seen.add(id);
-        next[id] = true;
+        if (id !== focused) next[id] = true;
         changed = true;
       }
       // Forget rows that were deleted so the map cannot grow without bound.
@@ -298,22 +307,67 @@ export const FOCUS_RING_CLASS = "border-primary/60 ring-2 ring-primary/20";
 
 /** Scroll the row tagged `data-focus-id="<id>"` into view on mount. Runs
  *  after a short delay so lazy editors (Milkdown) have mounted and layout
- *  has settled. Respects prefers-reduced-motion. */
+ *  has settled. Respects prefers-reduced-motion.
+ *
+ *  The pack body loads ASYNCHRONOUSLY — the editor mounts empty and the rows
+ *  appear a beat later. A single timer fired before the body landed scrolled
+ *  nowhere, so the deep-link from a support ticket landed on the top of the
+ *  pack instead of the reported question. The hook therefore waits for the
+ *  row (bounded), scrolls it, and then keeps correcting while the rows above
+ *  it grow — their editors mount lazily, so one scroll computed too early
+ *  lands the target off-screen. */
 export function useFocusScroll(focusId?: string | null) {
   React.useEffect(() => {
     if (!focusId) return;
     const reduced = typeof window !== "undefined"
       && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    const timer = setTimeout(() => {
+    const escaped = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(focusId) : focusId;
+    const find = (): HTMLElement | null => {
       try {
-        const escaped = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(focusId) : focusId;
         const el = document.querySelector(`[data-focus-id="${escaped}"]`);
-        el?.scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" });
+        // A hidden match (a collapsed section, another editor instance in
+        // the DOM) is not the row the user needs.
+        return el instanceof HTMLElement && el.getClientRects().length > 0 ? el : null;
       } catch {
-        // Non-critical — the row is still expanded + highlighted.
+        return null;
       }
-    }, 150);
-    return () => clearTimeout(timer);
+    };
+    let attempts = 0;
+    let timer: number | null = null;
+    let settleTimer: number | null = null;
+    let observer: ResizeObserver | null = null;
+    const scrollTo = (el: HTMLElement, smooth: boolean) => {
+      el.scrollIntoView({ block: "center", behavior: smooth && !reduced ? "smooth" : "auto" });
+    };
+    // Keep the target in view while the rows ABOVE it settle: their editors
+    // mount lazily and grow, which shifts the target down the list.
+    const settle = (el: HTMLElement) => {
+      const list = el.parentElement;
+      if (!list || typeof ResizeObserver === "undefined") return;
+      observer = new ResizeObserver(() => {
+        if (settleTimer != null) window.clearTimeout(settleTimer);
+        settleTimer = window.setTimeout(() => scrollTo(el, false), 120);
+      });
+      observer.observe(list);
+      window.setTimeout(() => { observer?.disconnect(); observer = null; }, 2500);
+    };
+    const tick = () => {
+      const el = find();
+      if (el) {
+        scrollTo(el, true);
+        settle(el);
+        return;
+      }
+      attempts += 1;
+      // ~5s of patience — the body load is the only thing being waited on.
+      if (attempts < 50) timer = window.setTimeout(tick, 100);
+    };
+    tick();
+    return () => {
+      if (timer != null) window.clearTimeout(timer);
+      if (settleTimer != null) window.clearTimeout(settleTimer);
+      observer?.disconnect();
+    };
   }, [focusId]);
 }
 
