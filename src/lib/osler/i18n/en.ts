@@ -430,6 +430,8 @@ export const en = {
     "settings.account.syncOffline": "Offline mode",
     "settings.account.syncStorageFullTitle": "Sync paused — storage is full",
     "settings.account.syncStorageFullBody": "Your study progress is safe on this device. Free some cloud storage (Settings → Account) and sync again to upload it.",
+    "settings.account.syncPushRefusedTitle": "Sync retrying — some data was refused",
+    "settings.account.syncPushRefusedBody": "{reason} Your study progress stays safe on this device and syncing keeps retrying.",
     "settings.account.syncOff": "Sync is off",
     "settings.account.lastSynced": "Last synced: {time}",
     "settings.account.syncNow": "Sync Now",

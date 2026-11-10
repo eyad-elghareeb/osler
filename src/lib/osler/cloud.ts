@@ -1738,7 +1738,7 @@ export function startCloudSync(session: CloudSession): () => void {
           // on "offline" with no hint why.
           retryDelayOverrideMs = QUOTA_RETRY_DELAY_MS;
           notifySyncStatus("offline");
-          window.dispatchEvent(new CustomEvent("osler-cloud-sync-error", { detail: { error: error.message } }));
+          window.dispatchEvent(new CustomEvent("osler-cloud-sync-error", { detail: { error: error.message, status: 413 } }));
         } else if (error.status === 429) {
           // Throttled: defer to the server's Retry-After when present (±20%
           // jitter so a herd doesn't return in lockstep), else the backoff
@@ -1755,7 +1755,7 @@ export function startCloudSync(session: CloudSession): () => void {
           for (const kind of attemptedPushKinds) quarantineUntil[kind] = Date.now() + QUARANTINE_RETRY_DELAY_MS;
           if (Date.now() - lastQuarantineNotify > QUARANTINE_RETRY_DELAY_MS) {
             lastQuarantineNotify = Date.now();
-            window.dispatchEvent(new CustomEvent("osler-cloud-sync-error", { detail: { error: error.message } }));
+            window.dispatchEvent(new CustomEvent("osler-cloud-sync-error", { detail: { error: error.message, status: 400 } }));
           }
           notifySyncStatus("offline");
         }

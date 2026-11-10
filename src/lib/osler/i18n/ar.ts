@@ -431,6 +431,8 @@ export const ar = {
     "settings.account.syncOffline": "وضع عدم الاتصال",
     "settings.account.syncStorageFullTitle": "تم إيقاف المزامنة مؤقتًا — المساحة ممتلئة",
     "settings.account.syncStorageFullBody": "تقدم دراستك محفوظ بأمان على هذا الجهاز. قم بتحرير بعض مساحة التخزين السحابي (الإعدادات ← الحساب) ثم أعد المزامنة لرفعه.",
+    "settings.account.syncPushRefusedTitle": "إعادة محاولة المزامنة — تم رفض بعض البيانات",
+    "settings.account.syncPushRefusedBody": "{reason} يبقى تقدم دراستك محفوظًا بأمان على هذا الجهاز وتستمر المزامنة في المحاولة.",
     "settings.account.syncOff": "المزامنة معطّلة",
     "settings.account.lastSynced": "آخر مزامنة: {time}",
     "settings.account.syncNow": "مزامنة الآن",

@@ -241,15 +241,33 @@ export function AppShell({ children }: AppShellProps) {
     return () => window.removeEventListener("osler-cloud-sync-status", onSyncStatus);
   }, []);
 
-  // The sync loop's 413 (storage full) retry backs off for 15 minutes against
-  // a limit that only clears when the user frees space — silently waiting
-  // that long would read as "sync is broken". Toast once per session instead;
-  // repeats while still over the limit stay quiet.
   React.useEffect(() => {
-    let announced = false;
+    // The loop announces a real cause per cooldown — a status tag on the
+    // event tells the shell which message is true. 413 is the storage
+    // ceiling that only clears when the user frees space (toast once per
+    // session; repeats stay quiet). 400 is a structural refusal ("document
+    // too large", "invalid document") whose freed-space advice would mislead
+    // — surface the server's own reason once per session instead. A status-
+    // bare event (quarantine stall) only re-announces kinds the structural
+    // path already covered, so it stays silent.
+    let quotaAnnounced = false;
+    let refusedAnnounced = false;
     const onSyncError = (e: Event) => {
-      if (announced) return;
-      announced = true;
+      const detail = (e as CustomEvent<{ error?: string; status?: number }>).detail;
+      if (!detail?.status) return;
+      if (detail.status === 400) {
+        if (refusedAnnounced) return;
+        refusedAnnounced = true;
+        toast({
+          title: t("settings.account.syncPushRefusedTitle"),
+          description: t("settings.account.syncPushRefusedBody", { reason: detail.error ?? "" }),
+          variant: "destructive",
+          duration: 12000,
+        });
+        return;
+      }
+      if (quotaAnnounced) return;
+      quotaAnnounced = true;
       toast({
         title: t("settings.account.syncStorageFullTitle"),
         description: t("settings.account.syncStorageFullBody"),
