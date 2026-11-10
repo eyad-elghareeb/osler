@@ -254,6 +254,31 @@ describe("sync-backed organizer", () => {
     expect(r.result.content[0].text).toContain("1730100099999");
   });
 
+  it("sync_write normalizes a numeric-string updatedAt to a number", async () => {
+    // The client's normalizer only accepts a NUMBER updatedAt — a string
+    // would be stored on the server and then dropped by every device.
+    const write = vi.fn(async () => ({ response: { updatedAt: 99, accepted: { notes: 1 } }, quota: { usedBytes: 1, limitBytes: 10 } }));
+    const ctx = makeStudentCtx({ syncWrite: write });
+    await tool(ctx, "sync_write", { records: { notes: { "nt-9": { title: "N", updatedAt: "1730000000000" } } } });
+    expect(write).toHaveBeenCalledWith({ notes: { "nt-9": expect.objectContaining({ updatedAt: 1730000000000 }) } }, expect.anything());
+    const sent = write.mock.calls[0][0].notes["nt-9"].updatedAt;
+    expect(typeof sent).toBe("number");
+  });
+
+  it("sync_write refuses a tracker row keyed under another id", async () => {
+    // The client keys a tracker row by the row's OWN id and drops a record
+    // whose key disagrees — such a write would land and never arrive.
+    const write = vi.fn(async () => ({ response: { updatedAt: 1, accepted: {} }, quota: { usedBytes: 1, limitBytes: 10 } }));
+    const ctx = makeStudentCtx({ syncWrite: write });
+    const r = await call(ctx, "tools/call", {
+      name: "sync_write",
+      arguments: { records: { tracker: { "it-1": { id: "it-2", type: "item", boardId: "bd-1", title: "x", updatedAt: 1 } } } },
+    });
+    expect(r.result.isError).toBe(true);
+    expect(r.result.content[0].text).toContain("it-2");
+    expect(write).not.toHaveBeenCalled();
+  });
+
   it("tracker_summary reports the board's own grouping lanes, counts and cards", async () => {
     const out = (await tool(makeCtx(), "tracker_summary")).structuredContent;
     expect(out.boards).toHaveLength(1);
@@ -437,9 +462,21 @@ describe("capped content reads", () => {
       { category: "exam", packPath: "x/" },
       { category: "qbank", packPath: "../escape/" },
       { category: "qbank", packPath: "a//b/" },
+      // An empty path is the CATEGORY ROOT — reading it would sweep every
+      // pack in the category instead of the one the caller named.
+      { category: "qbank", packPath: "" },
     ]) {
       const r = await call(ctx, "tools/call", { name: "question_read", arguments: args });
       expect(r.result.isError).toBe(true);
     }
+  });
+
+  it("question_read stays inside the named pack — a folder path cannot reach the packs below it", async () => {
+    const ctx = makeCtx();
+    // "cardiology/" holds no data files of its own; the packs live in the
+    // folders below it. The listing must not walk into them.
+    const r = await call(ctx, "tools/call", { name: "question_read", arguments: { category: "qbank", packPath: "cardiology" } });
+    expect(r.result.isError).toBe(true);
+    expect(JSON.stringify(r.result.content[0].text)).not.toContain("Mobitz");
   });
 });

@@ -1146,18 +1146,24 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "delete_upload",
-    description: "Delete one staged upload (and its file). Staged files are scratch space — delete them once the pack they fed is written.",
+    description: "Delete one staged upload (and its file). IRREVERSIBLE — requires two-step confirm (call once without confirm to get the continueToken, then re-call with confirm:true). Staged files are scratch space — delete them once the pack they fed is written.",
     inputSchema: {
       type: "object",
-      properties: { uploadId: str("Upload id returned by stage_upload or POST /v1/mcp/upload") },
+      properties: {
+        uploadId: str("Upload id returned by stage_upload or POST /v1/mcp/upload"),
+        confirm: { type: "boolean", description: "Set true on the second call, together with continueToken, to actually delete" },
+        continueToken: str("Token from the first call's warning message"),
+      },
       required: ["uploadId"],
     },
     async run(ctx, args) {
       requireEnv(ctx);
-      const removed = await deleteUpload(ctxUploadStore(ctx), ctx.userId, args?.uploadId);
-      if (!removed) throw new ToolError(`No staged upload '${args?.uploadId}' for this token`);
-      await ctx.audit("mcp_delete_upload", null, { uploadId: String(args?.uploadId), via: "mcp" });
-      return { ok: true, uploadId: String(args?.uploadId) };
+      const uploadId = String(args?.uploadId ?? "").trim();
+      await requireConfirmation(ctx, "delete_upload", uploadId, args, `the staged upload "${uploadId}" will be deleted.`);
+      const removed = await deleteUpload(ctxUploadStore(ctx), ctx.userId, uploadId);
+      if (!removed) throw new ToolError(`No staged upload '${uploadId}' for this token`);
+      await ctx.audit("mcp_delete_upload", null, { uploadId, via: "mcp" });
+      return { ok: true, uploadId };
     },
   },
   {
@@ -1181,6 +1187,12 @@ export const TOOLS: ToolDef[] = [
       const objectId = ctx.uuid();
       const r2Base = `content/${contentType}/${objectId}`;
       const title = typeof args?.title === "string" ? args.title.trim().slice(0, 200) : null;
+      // A body that is present but is not text (an object, a number) is a
+      // mistake, not an absent body — writing a title-only stub would drop
+      // the caller's content without a word.
+      if (args?.content != null && typeof args.content !== "string") {
+        throw new ToolError("content must be a string (or use contentUploadId for a staged file)");
+      }
       const hasBody = typeof args?.content === "string" && args.content.length > 0;
       const hasUpload = typeof args?.contentUploadId === "string" && args.contentUploadId.trim().length > 0;
       // An over-long inline body used to fall back to a stub title document

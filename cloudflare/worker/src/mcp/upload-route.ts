@@ -59,17 +59,25 @@ function envUploadStore(env: any): UploadStore {
  *  raw body with the name in the query string. */
 async function readUploadBody(request: Request, url: URL): Promise<{ filename: string; bytes: Uint8Array; contentType: string }> {
   const contentType = request.headers.get("content-type") ?? "";
-  // A multipart body is parsed whole, so its size is checked against the
-  // declared length FIRST — a 100 MB upload must not be buffered just to be
-  // rejected afterwards.
   const declared = Number(request.headers.get("content-length") || "0");
   if (Number.isFinite(declared) && declared > MAX_UPLOAD_BYTES + 64_000) {
     throw new Error(`Request body is too large — the staging cap is ${MAX_UPLOAD_BYTES} bytes`);
   }
   if (contentType.includes("multipart/form-data")) {
+    // A multipart body is parsed WHOLE, so it must not be handed to
+    // formData() before its size is known: a 100 MB upload would be
+    // buffered in memory before the cap could reject it. Read it under the
+    // cap first (streamed, so an oversized body is refused as it arrives),
+    // then parse the multipart envelope out of the bounded buffer.
+    const raw = await readBinaryBody(request, MAX_UPLOAD_BYTES + 64_000);
+    const bounded = new Request("https://mcp.invalid/upload", {
+      method: "POST",
+      headers: { "content-type": contentType },
+      body: raw,
+    });
     let form: FormData;
     try {
-      form = await request.formData();
+      form = await bounded.formData();
     } catch {
       throw new Error("Malformed multipart body");
     }
@@ -127,7 +135,13 @@ export async function handleMcpUploadRequest(
   }
 
   if (request.method === "DELETE" && url.pathname.startsWith("/v1/mcp/upload/")) {
-    const uploadId = decodeURIComponent(url.pathname.slice("/v1/mcp/upload/".length));
+    let uploadId = "";
+    try {
+      uploadId = decodeURIComponent(url.pathname.slice("/v1/mcp/upload/".length));
+    } catch {
+      // A malformed percent-escape is a bad request, not a server fault.
+      return deps.json({ error: "Malformed upload id" }, 400, origin, log);
+    }
     const removed = await deleteUpload(store, auth.userId, uploadId);
     if (!removed) return deps.json({ error: "No such upload" }, 404, origin, log);
     await deps.auditLog(env, auth.userId, "mcp_delete_upload", null, { uploadId, via: "mcp" });

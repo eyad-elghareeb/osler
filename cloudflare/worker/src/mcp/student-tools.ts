@@ -253,11 +253,16 @@ function boardView(boardId: string, board: any, items: Array<[string, any]>, tod
   const cards: { view: Record<string, unknown>; row: any }[] = [];
   for (const [, row] of own) {
     const lane = laneOf(row, board, today);
-    const bucket = counts.get(lane) ?? { items: 0, done: 0 };
+    // A card whose subject/field was deleted lands in a lane the board no
+    // longer has. The app drops it into the FIRST lane (groupItems falls back
+    // to lanes[0]) — counting it under a lane key that no lane claims would
+    // leave the card in "items" but in no lane at all.
+    const key = counts.has(lane) ? lane : lanes[0]?.lane;
+    if (!key) continue;
+    const bucket = counts.get(key)!;
     bucket.items += 1;
     if (row?.status === "done") bucket.done += 1;
-    counts.set(lane, bucket);
-    cards.push({ view: cardView(row, lane), row });
+    cards.push({ view: cardView(row, key), row });
   }
   cards.sort((a, b) => {
     const byLane = (laneIndex.get(a.view.lane as string) ?? 99) - (laneIndex.get(b.view.lane as string) ?? 99);
@@ -302,12 +307,16 @@ function boardView(boardId: string, board: any, items: Array<[string, any]>, tod
 /** Tolerate a missing/!Array operation list. */
 const asArray = (value: unknown): any[] => (Array.isArray(value) ? value : []);
 
-/** Fresh card id in the app's format (`it-<6 digits><2 digits>`) — the
- *  client's normalizer rejects anything that does not start with it-. */
+/** Fresh card id in the app's format (`it-…`) — the client's normalizer
+ *  rejects anything that does not start with it-. The `mcp` infix keeps
+ *  these ids out of the APP's id space: the app mints `it-<6 digits><2
+ *  digits>` from a counter of its own, so two independent counters can
+ *  produce the same id in the same millisecond — and the sync doc is keyed
+ *  by id, so one card would silently overwrite the other. */
 let trackerIdSeq = 0;
 function newTrackerId(prefix: string, now: number): string {
   trackerIdSeq = (trackerIdSeq + 1) % 100;
-  return `${prefix}-${String(now).slice(-6)}${String(trackerIdSeq).padStart(2, "0")}`;
+  return `${prefix}-mcp-${String(now).slice(-6)}${String(trackerIdSeq).padStart(2, "0")}`;
 }
 
 /** A strict YYYY-MM-DD calendar date (the client's normalizer drops anything
@@ -320,12 +329,37 @@ function isIsoDate(value: unknown): value is string {
 
 
 /** Publish-destination path guard — manifest node paths only. An empty path
- *  is the category root (a pack that lives directly in the category). */
+ *  is the CATEGORY ROOT, not a pack: the published layout puts every pack
+ *  under content-files/<category>/<path>/, so an empty path would sweep the
+ *  whole category instead of one pack. */
 function safePackPath(raw: unknown): string {
   const p = String(raw ?? "").replace(/\\/g, "/").replace(/^\/+/, "");
+  if (!p) throw new ToolError("packPath must name a pack (the content_search result's `path`) — an empty path is the category root, not a pack");
   if (p.includes("..") || p.includes("//")) throw new ToolError("packPath must be a manifest node `path` under the category");
-  if (!p) return "";
   return p.endsWith("/") ? p : `${p}/`;
+}
+
+/**
+ * The data files of ONE published pack, as storage keys.
+ *
+ * The published layout is `content-files/<category>/<path>/<file>`, so a
+ * prefix listing of that folder also returns the packs of every FOLDER
+ * below it — the walk would then cross pack boundaries and report a stem
+ * count that is really a category total. A pack's data files are exactly
+ * the folder's DIRECT children (the manifest generator lists them the same
+ * way), so the listing is narrowed to those.
+ */
+async function resolvePackFiles(ctx: McpCtx, cat: string, packPath: string): Promise<string[]> {
+  spend(ctx);
+  const prefix = `content-files/${cat}/${packPath}`;
+  const listed = await ctx.r2List(prefix, 200);
+  return listed.keys
+    .filter((k) => k.startsWith(prefix))
+    // Direct children only — a key with a "/" left in it belongs to a pack
+    // in a sub-folder, not to this one.
+    .filter((k) => !k.slice(prefix.length).includes("/"))
+    .filter((k) => k.endsWith(".json") && !k.endsWith(".meta.json"))
+    .sort();
 }
 
 export const STUDENT_TOOLS: ToolDef[] = [
@@ -403,20 +437,31 @@ export const STUDENT_TOOLS: ToolDef[] = [
         if (!rows || typeof rows !== "object" || Array.isArray(rows)) throw new ToolError(`records['${kind}'] must be an id → record object`);
         for (const [id, record] of Object.entries(rows as Record<string, unknown>)) {
           if (!record || typeof record !== "object" || Array.isArray(record)) throw new ToolError(`records['${kind}']['${id}'] must be an object`);
+          // The client keys a tracker row by the row's OWN id and drops a
+          // record whose key disagrees with it — so a mismatch here is a
+          // write that would land on the server and never reach the app.
+          if (kind === "tracker") {
+            const own = (record as any).id;
+            if (typeof own === "string" && own && own !== id) {
+              throw new ToolError(`records['${kind}']['${id}'] carries id '${own}' — key the row by its own id`);
+            }
+          }
         }
       }
       // A record with no updatedAt is treated by the merge as infinitely old —
       // it can be stored but never win a later merge, and the client's own
       // normalizer drops it outright. Stamp the missing ones instead of
-      // letting a write vanish.
+      // letting a write vanish. A numeric STRING is normalized to a number
+      // for the same reason: the client's normalizer only accepts a number.
       let stamped = 0;
       const prepared: Record<string, Record<string, any>> = {};
       for (const [kind, rows] of Object.entries(body as Record<string, Record<string, any>>)) {
         prepared[kind] = {};
         for (const [id, record] of Object.entries(rows)) {
-          const updatedAt = Number(record?.updatedAt);
-          if (Number.isFinite(updatedAt) && updatedAt > 0) {
-            prepared[kind][id] = record;
+          const raw = record?.updatedAt;
+          const asNumber = typeof raw === "number" ? raw : typeof raw === "string" ? Number(raw) : Number.NaN;
+          if (Number.isFinite(asNumber) && asNumber > 0) {
+            prepared[kind][id] = { ...record, updatedAt: asNumber };
           } else {
             prepared[kind][id] = { ...record, updatedAt: Date.now() };
             stamped += 1;
@@ -973,9 +1018,9 @@ export const STUDENT_TOOLS: ToolDef[] = [
       const budget = clampIntArg(args.count, 1, 5, 2);
       const offset = clampIntArg(args.offset, 0, 10_000, 0);
       const reveal = !!args.reveal;
-      spend(ctx);
-      const listed = await ctx.r2List(`content-files/${cat}/${packPath}`, 50);
-      const files = listed.keys.filter((k) => k.endsWith(".json") && !k.endsWith(".meta.json")).sort();
+      // ONE pack: the manifest node names its own files, so the walk can
+      // never spill into the packs of the folders below it.
+      const files = await resolvePackFiles(ctx, cat, packPath);
       if (!files.length) throw new ToolError(`No pack files at content-files/${cat}/${packPath} — check content_search for the exact path.`);
       interface Stem { question: string; options: string[] | null; correct?: number; explanation?: string; id?: string }
       const stems: Stem[] = [];

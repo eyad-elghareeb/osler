@@ -131,10 +131,27 @@ describe("staged uploads", () => {
     expect(listed.structuredContent.count).toBe(1);
     expect(listed.structuredContent.uploads[0]).toMatchObject({ uploadId, filename: "pack.json" });
 
-    const deleted = await tool(ctx, "delete_upload", { uploadId });
+    // Deleting a staged file is irreversible — it takes the same two-step
+    // confirm as every other destructive MCP tool.
+    const first = await tool(ctx, "delete_upload", { uploadId });
+    const text = JSON.stringify(first.content[0].text);
+    expect(text).toMatch(/DESTRUCTIVE ACTION/);
+    const token = text.match(/continueToken\\": \\"([0-9a-z]+)\\"/)?.[1];
+    expect(token).toBeTypeOf("string");
+    // Still staged — the first call only warns.
+    expect((await tool(ctx, "list_uploads", {})).structuredContent.count).toBe(1);
+
+    const deleted = await tool(ctx, "delete_upload", { uploadId, confirm: true, continueToken: token });
     expect(deleted.structuredContent.ok).toBe(true);
     const after = await tool(ctx, "list_uploads", {});
     expect(after.structuredContent.count).toBe(0);
+  });
+
+  it("create_content_draft refuses a body that is not text", async () => {
+    const ctx = makeCtx();
+    const res = await tool(ctx, "create_content_draft", { contentType: "quiz", title: "Obj", content: { questions: [] } });
+    const text = JSON.stringify(res.content[0].text);
+    expect(text).toMatch(/content must be a string/);
   });
 
   it("the upload tools are authoring-only — a student token never sees them", () => {
