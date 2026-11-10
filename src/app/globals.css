@@ -1809,6 +1809,42 @@ html[dir="rtl"] .osler-anim-slide-end { animation-name: osler-slide-in-end-rtl; 
   to   { opacity: 1; transform: translateX(0); }
 }
 
+/* ── Proximity sidebar reveal ─────────────────────────────────────────────
+ * The explanation panel fades to full opacity across the same window the
+ * column hand-animates open (use-proximity-sidebar's 280ms), so the content
+ * arrives with the rail instead of popping in fully formed. The class is
+ * present only while the panel is expanded; re-adding it on each expand
+ * restarts the animation, folding removes it (the panel is clipped away
+ * instantly anyway). Opacity only — direction-agnostic, no bleed over the
+ * question column during the growth. */
+@keyframes osler-prox-reveal {
+  from { opacity: 0.4; }
+}
+.osler-prox-reveal { animation: osler-prox-reveal 0.28s cubic-bezier(0.32, 0.72, 0, 1); }
+
+/* The inert twin: content that folded away shouldn't VANISH at the moment
+ * the strip starts closing — that's an in/out path discontinuity. While
+ * this class is ON the content stays visible (dimmed to the same 0.4 floor
+ * the reveal starts from) until the collapse nearly finishes, then clears.
+ * Warning-free asymmetry: transitions run on class ADDITION only — removing
+ * the class (expand) reveals at full opacity instantly, so the easy-reveal
+ * is never blocked behind a visibility delay. */
+.osler-prox-inert {
+  visibility: hidden;
+  pointer-events: none;
+  opacity: 0.4;
+  transition:
+    opacity 0.18s cubic-bezier(0.32, 0.72, 0, 1),
+    visibility 0s 0.26s;
+}
+/* Reduced motion / animations-off: no dim window — the inert content clears
+ * the instant the fold state lands (the global !important duration reset
+ * can't shorten a 0s / 0.26s delay, so state it explicitly). */
+@media (prefers-reduced-motion: reduce) {
+  .osler-prox-inert { transition: none; }
+}
+html[data-animations="off"] .osler-prox-inert { transition: none; }
+
 /* ── View Transitions API (slide transitions between Osler views) ────────
  * When the user navigates between Dashboard / Q-Bank / Learn / Videos etc,
  * we wrap the React state update in `document.startViewTransition()`. The

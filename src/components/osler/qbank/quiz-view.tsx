@@ -22,7 +22,7 @@ import { useSwipeTabs } from "@/hooks/use-swipe-tabs";
 import { useQuizSettings } from "@/hooks/use-quiz-settings";
 import { useProximitySidebar } from "@/hooks/use-proximity-sidebar";
 import { haptic } from "@/lib/osler/native";
-import { MOTION_EASE, MOTION_EASE_CSS, MOTION_SPRING, tabIndicator } from "@/lib/osler/motion";
+import { MOTION_DURATION, MOTION_EASE, MOTION_EASE_CSS, MOTION_SPRING, MOTION_TRANSITION, tabIndicator } from "@/lib/osler/motion";
 import { gradeWithAI, createManualEvaluation } from "@/lib/osler/grading";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useTitlebarTheme } from "@/hooks/use-native";
@@ -717,8 +717,14 @@ export function QuizView({
     quizSettingsState.explanationMode === "split" && (quizSettingsState.proximitySidebar ?? false) && desktopSplit;
   const proximity = useProximitySidebar(proximityEnabled, splitContainerRef, proximityAcolRef);
   const proxExpanded = !proximityEnabled || proximity.expanded;
-  // Shared inline-size transition for the collapse/expand geometry.
-  const proxTransition = proximityEnabled ? { transition: `flex-grow 200ms ${MOTION_EASE_CSS}, flex-basis 200ms ${MOTION_EASE_CSS}, width 200ms ${MOTION_EASE_CSS}` } : undefined;
+  // Shared inline-size transition for the collapse/expand geometry. The
+  // tokenized slow duration (280ms) + one house curve: the fold reads as a
+  // drawer breathing open/closed, never a flap. Both columns + the rail
+  // interpolate the same window, so they move as one object.
+  const proxMs = MOTION_DURATION.slow * 1000;
+  const proxTransition = proximityEnabled
+    ? { transition: `flex-grow ${proxMs}ms ${MOTION_EASE_CSS}, flex-basis ${proxMs}ms ${MOTION_EASE_CSS}, width ${proxMs}ms ${MOTION_EASE_CSS}` }
+    : undefined;
   // Carousel travel direction: in RTL the answer panel sits to the LEFT
   // of the question panel (flex row flows right-to-left), so revealing
   // it is a +width shift; in LTR it is -width. Every swipeX target and
@@ -2049,6 +2055,10 @@ export function QuizView({
                           ? "w-full flex-none"
                           : proxExpanded ? "flex-1 min-w-0" : "flex-none",
                         "flex flex-col min-h-0 bg-muted/20",
+                        // Expand hand-off: panel content fades to full while
+                        // the column hand-animates open (toggles restart the
+                        // keyframe on each expand; fold clips instantly).
+                        proximityEnabled && proxExpanded && "osler-prox-reveal",
                         proximityEnabled && !proxExpanded && "overflow-hidden"
                       )}
                       style={
@@ -2073,19 +2083,31 @@ export function QuizView({
                            flex sibling: the inert branches below keep layout
                            space via visibility:hidden, so flex-1 would center
                            only within the top half). pointer-events none on
-                           the overlay itself; only the button grabs. */
-                        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                          <Button
-                            variant="ghost"
-                            size="iconSm"
-                            className="pointer-events-auto"
-                            aria-label={t("qbank.session.proximityExpand")}
-                            title={t("qbank.session.proximityExpand")}
-                            onMouseDown={(e) => { e.preventDefault(); proximity.toggle(); }}
+                           the overlay itself; only the button grabs.
+                           AnimatePresence + edge slide = the affordance hands
+                           off into the rail as the panel opens (spatial
+                           anchor: it exits toward where the panel emerges). */
+                        <AnimatePresence initial={false}>
+                          <motion.div
+                            key="prox-rail-toggle"
+                            className="absolute inset-0 flex items-center justify-center pointer-events-none"
+                            initial={{ opacity: 0 }}
+                            animate={{ opacity: 1 }}
+                            exit={{ opacity: 0, x: rtl ? -18 : 18 }}
+                            transition={MOTION_TRANSITION.fast}
                           >
-                            <PanelRightOpen className="size-4 rtl-flip-x" />
-                          </Button>
-                        </div>
+                            <Button
+                              variant="ghost"
+                              size="iconSm"
+                              className="pointer-events-auto"
+                              aria-label={t("qbank.session.proximityExpand")}
+                              title={t("qbank.session.proximityExpand")}
+                              onMouseDown={(e) => { e.preventDefault(); proximity.toggle(); }}
+                            >
+                              <PanelRightOpen className="size-4 rtl-flip-x" />
+                            </Button>
+                          </motion.div>
+                        </AnimatePresence>
                       )}
                       {/* The two content branches below inert themselves while
                           folded (fixed rail button stays interactive on top). */}
@@ -2151,14 +2173,14 @@ export function QuizView({
                       ) : !submitted ? (
                         <div className={cn(
                           "flex-1 flex items-center justify-center p-6 text-sm text-muted-foreground",
-                          proximityEnabled && !proxExpanded && "invisible pointer-events-none"
+                          proximityEnabled && !proxExpanded && "osler-prox-inert"
                         )}>
                           {t("qbank.session.selectOne")}
                         </div>
                       ) : (
                         <div className={cn(
                           "flex-1 overflow-y-auto osler-scroll",
-                          proximityEnabled && !proxExpanded && "invisible pointer-events-none"
+                          proximityEnabled && !proxExpanded && "osler-prox-inert"
                         )} aria-hidden={proximityEnabled && !proxExpanded ? true : undefined}>
                           <div className="px-4 sm:px-6 py-4">
                             {qIsWritten ? (
