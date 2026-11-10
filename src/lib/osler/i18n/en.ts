@@ -883,6 +883,10 @@ export const en = {
     "qbank.finishConfirm.body": "You answered {answered} of {total} questions. Ending now grades the test as-is.",
     "qbank.finishConfirm.stay": "Keep going",
     "qbank.finishConfirm.finish": "End test",
+    "qbank.finishConfirm.examTitle": "Submit this exam?",
+    "qbank.finishConfirm.examBody": "You answered {answered} of {total} questions. Submitting sends your attempt for grading — you cannot go back and change your answers afterwards.",
+    "qbank.finishConfirm.examStay": "Keep going",
+    "qbank.finishConfirm.examFinish": "Submit exam",
 
     /* ── Tracker tab ─────────────────────────────────────────────────── */
     "qbank.tracker.title": "Tracker",

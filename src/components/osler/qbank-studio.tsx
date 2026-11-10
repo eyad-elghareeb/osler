@@ -1195,10 +1195,14 @@ export function QBankStudio({
 
   // End-of-test confirmation — honors the quiz setting so a stray tap on
   // the last question can't finish the session. Time-up expiry bypasses it.
+  // An exam attempt ALWAYS confirms: submitting is a graded, server-side
+  // hand-in that cannot be undone, so the "confirm before ending" setting
+  // never gets to skip that gate.
   const requestFinish = React.useCallback(() => {
     haptic("selection");
+    const isExamAttempt = !!sessionRef.current?.examAttempt;
     const s = quizSettingsStore.getSync();
-    if (s.confirmFinish ?? true) {
+    if (isExamAttempt || (s.confirmFinish ?? true)) {
       setFinishConfirmOpen(true);
     } else {
       endSession();
@@ -1953,18 +1957,25 @@ export function QBankStudio({
         <AlertDialog open={finishConfirmOpen} onOpenChange={setFinishConfirmOpen}>
           <AlertDialogContent>
             <AlertDialogHeader>
-              <AlertDialogTitle>{t("qbank.finishConfirm.title")}</AlertDialogTitle>
+              <AlertDialogTitle>
+                {session?.examAttempt ? t("qbank.finishConfirm.examTitle") : t("qbank.finishConfirm.title")}
+              </AlertDialogTitle>
               <AlertDialogDescription>
-                {t("qbank.finishConfirm.body", {
-                  answered: Object.keys(session.answers).length,
-                  total: session.questions.length,
-                })}
+                {session?.examAttempt
+                  ? t("qbank.finishConfirm.examBody", {
+                      answered: Object.keys(session.answers).length,
+                      total: session.questions.length,
+                    })
+                  : t("qbank.finishConfirm.body", {
+                      answered: Object.keys(session.answers).length,
+                      total: session.questions.length,
+                    })}
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter className="flex-col-reverse gap-2 sm:flex-row sm:justify-end">
               <AlertDialogCancel asChild>
                 <Button variant="ghost">
-                  {t("qbank.finishConfirm.stay")}
+                  {session?.examAttempt ? t("qbank.finishConfirm.examStay") : t("qbank.finishConfirm.stay")}
                 </Button>
               </AlertDialogCancel>
               <AlertDialogAction
@@ -1975,7 +1986,7 @@ export function QBankStudio({
                   endSession();
                 }}
               >
-                {t("qbank.finishConfirm.finish")}
+                {session?.examAttempt ? t("qbank.finishConfirm.examFinish") : t("qbank.finishConfirm.finish")}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>

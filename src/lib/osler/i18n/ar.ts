@@ -884,6 +884,10 @@ export const ar = {
     "qbank.finishConfirm.body": "أجبت عن {answered} من {total} سؤالًا. الإنهاء الآن يصحّح الاختبار كما هو.",
     "qbank.finishConfirm.stay": "مواصلة",
     "qbank.finishConfirm.finish": "إنهاء الاختبار",
+    "qbank.finishConfirm.examTitle": "تسليم هذا الامتحان؟",
+    "qbank.finishConfirm.examBody": "أجبت عن {answered} من {total} سؤالًا. التسليم يرسل محاولتك للتصحيح، ولا يمكنك العودة لتغيير إجاباتك بعد ذلك.",
+    "qbank.finishConfirm.examStay": "مواصلة",
+    "qbank.finishConfirm.examFinish": "تسليم الامتحان",
 
     /* ── Tracker tab ─────────────────────────────────────────────────── */
     "qbank.tracker.title": "التتبّع",
