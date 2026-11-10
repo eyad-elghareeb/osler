@@ -550,6 +550,13 @@ export function QBankStudio({
       // navigate away again the auto-pop SHOULD fire (they didn't dismiss
       // it this time, they just left mid-quiz).
       clearSessionDismissed(candidate.sessionId);
+      // The live ref is updated SYNCHRONOUSLY, before the state update
+      // lands: the "no pack selected" reset effect below runs in the same
+      // effect flush and reads the live session to decide whether a quiz is
+      // running. With a stale closure it saw "no session" and wiped the
+      // session this call had just restored — the resume deep-link landed
+      // on the hub instead of the quiz.
+      sessionRef.current = candidate;
       // A session saved mid-pause (or by a build that didn't stamp the pause
       // instant) resumes running: heal the stamp so the pause is credited from
       // here on instead of being silently folded into study time.
@@ -1000,7 +1007,15 @@ export function QBankStudio({
       // dialog (below). Wiping here would quit directly — exactly what the
       // guard exists to prevent. "Stay" walks history forward to restore the
       // uid; Save/Discard run the normal exit flows on the already-clean URL.
-      if (mode === "quiz" && session && !session.completedAt && !session.isReview) {
+      //
+      // The live session is read from the REF, not from this effect's
+      // closure: `session`/`mode` are deliberately not dependencies (the
+      // effect must not re-run on every answer), so the closure is stale by
+      // the time the effect runs — and in the same flush the restore effect
+      // above may have just restored a session that this branch would then
+      // wipe, dropping the user on the hub instead of the quiz.
+      const liveSession = sessionRef.current;
+      if (liveSession && !liveSession.completedAt && !liveSession.isReview) {
         return;
       }
       // Reset unconditionally on `!activeItem` (not gated on `mode`) — by
