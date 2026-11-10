@@ -1884,6 +1884,8 @@ export const arAdmin = {
     "admin.exams.showScoreOnlyOption": "الدرجة فقط",
     "admin.exams.fieldShuffle": "خلط الأسئلة",
     "admin.exams.fieldShuffleHint": "ترتيب مختلف لكل محاولة (ثابت داخل المحاولة الواحدة).",
+    "admin.exams.fieldShuffleChoices": "خلط خيارات الإجابة",
+    "admin.exams.fieldShuffleChoicesHint": "ترتيب مختلف للخيارات في كل محاولة (ثابت داخل المحاولة الواحدة).",
     "admin.exams.fieldFolder": "المجلد",
     "admin.exams.fieldFolderUnfiled": "غير مصنّف (المستوى الأعلى)",
     "admin.exams.moveExam": "نقل إلى مجلد",

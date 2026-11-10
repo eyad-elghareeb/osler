@@ -1012,6 +1012,8 @@ export interface ExamSummary {
   showAnswers: "full" | "score_only";
   passingPercent: number | null;
   shuffleQuestions: boolean;
+  /** Shuffle the answer options within each question, per attempt. */
+  shuffleChoices: boolean;
   questionCount: number;
   releasedAt: number | null;
   released: boolean;
@@ -1091,6 +1093,13 @@ export interface ExamStartPayload {
   questions: ExamQuestionSanitized[];
   /** Autosaved answers for a resumed attempt (questionId → choice | text). */
   savedAnswers: Record<string, ExamAnswerValue>;
+  /**
+   * Option permutation for an attempt whose answer choices are shuffled:
+   * questionId → perm where `perm[displayIndex] = originalIndex`. The
+   * browser works in display space; the server grades in original space, so
+   * the chosen index is converted on the way out.
+   */
+  optionOrder?: Record<string, number[]>;
   assetBase: string;
   assetTicket: string;
   serverTime: number;

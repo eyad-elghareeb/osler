@@ -1693,6 +1693,8 @@ export interface AdminExam {
   showAnswers: "full" | "score_only";
   passingPercent: number | null;
   shuffleQuestions: boolean;
+  /** Shuffle the answer options within each question, per attempt. */
+  shuffleChoices: boolean;
   questionCount: number;
   releasedAt: number | null;
   closedAt: number | null;
@@ -1733,6 +1735,8 @@ export interface AdminExamConfig {
   showAnswers?: "full" | "score_only";
   passingPercent?: number | null;
   shuffleQuestions?: boolean;
+  /** Shuffle the answer options within each question, per attempt. */
+  shuffleChoices?: boolean;
   /** Target folder; null/omitted = unfiled. */
   folderId?: string | null;
 }

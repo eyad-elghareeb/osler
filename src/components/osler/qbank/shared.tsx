@@ -267,6 +267,13 @@ export interface SessionData {
    *  Exam sessions never touch the local sessions store — their persistence
    *  lives in ActiveExamState (exams.ts) and the worker's autosave. */
   examAttempt?: ExamAttemptRef;
+  /**
+   * Exam mode only: the attempt's option permutation (questionId → perm
+   * where `perm[displayIndex] = originalIndex`). Present when the exam
+   * shuffles answer choices — the session's own indexes are DISPLAY space,
+   * the worker grades in ORIGINAL space.
+   */
+  examOptionOrder?: Record<string, number[]>;
 }
 
 /** Exam-mode marker carried on a live session. */

@@ -428,6 +428,88 @@ export function seededOrder(ids: string[], seed: string): string[] {
   return arr;
 }
 
+/* ── Per-attempt option order (shuffled answer choices) ────────────────── */
+
+/**
+ * Option permutation for one attempt: questionId → permutation where
+ * `perm[displayIndex] = originalIndex`.
+ *
+ * The student sees the options in DISPLAY order; everything the server
+ * stores (the answer blob, the graded verdicts, the admin attempt view)
+ * stays in ORIGINAL index space, so the answer key never moves. The client
+ * receives the same permutation and converts its chosen display index back to
+ * the original one before it reaches the wire.
+ */
+export type OptionOrder = Record<string, number[]>;
+
+/**
+ * Build the per-attempt option permutation. Deterministic in the attempt id,
+ * so a resumed attempt sees the option order it started with. The stems of
+ * one EMQ set share a single option list — they share one permutation too.
+ */
+export function buildOptionOrder(pack: ExamItem[], attemptId: string): OptionOrder {
+  const out: OptionOrder = {};
+  const groups = new Map<string, number[]>();
+  for (const item of pack) {
+    if (item.type === "written" || !item.options || item.options.length < 2) continue;
+    const group = item.type === "emq" && item.emq ? `emq:${item.emq.setId}` : `q:${item.id}`;
+    let perm = groups.get(group);
+    if (!perm) {
+      perm = seededOrder(item.options.map((_, i) => String(i)), `${attemptId}:${group}`).map(Number);
+      groups.set(group, perm);
+    }
+    out[item.id] = perm;
+  }
+  return out;
+}
+
+/** Parse a stored `option_order` blob. Absent or garbage → no permutation. */
+export function parseOptionOrder(raw: unknown): OptionOrder | null {
+  if (typeof raw !== "string" || raw.length === 0) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+    const out: OptionOrder = {};
+    for (const [id, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (!Array.isArray(value)) continue;
+      const perm = value.filter((n): n is number => typeof n === "number" && Number.isInteger(n) && n >= 0);
+      if (perm.length > 0) out[id] = perm;
+    }
+    return Object.keys(out).length > 0 ? out : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The item's options in DISPLAY order. A pack edited mid-attempt can grow or
+ * shrink an option list — every option is still shown, the permuted ones
+ * first and the rest appended in authored order.
+ */
+export function displayOptions(item: ExamItem, order: OptionOrder | null): string[] | undefined {
+  const opts = item.options;
+  if (!opts) return undefined;
+  const perm = order?.[item.id];
+  if (!perm) return opts;
+  const used = new Set<number>();
+  const out: string[] = [];
+  for (let d = 0; d < opts.length; d++) {
+    const orig = perm[d];
+    if (typeof orig !== "number" || orig >= opts.length || used.has(orig)) continue;
+    used.add(orig);
+    out.push(opts[orig]);
+  }
+  for (let i = 0; i < opts.length; i++) if (!used.has(i)) out.push(opts[i]);
+  return out;
+}
+
+/** Original index → display index (identity when the item is not permuted). */
+export function toDisplayIndex(perm: number[] | undefined, originalIndex: number): number {
+  if (!perm) return originalIndex;
+  const d = perm.indexOf(originalIndex);
+  return d >= 0 ? d : originalIndex;
+}
+
 /* ── Sanitization: what a student may see BEFORE release ───────────────── */
 
 /**
@@ -435,22 +517,27 @@ export function seededOrder(ids: string[], seed: string): string[] {
  * key (`correct`), never `explanation`(+images), and for written items never
  * `modelAnswer`/`rubric` (they ARE the answer key) nor `wordLimit` leaks
  * nothing but is safe and useful, so it stays.
+ *
+ * `order` is the attempt's option permutation: when the exam shuffles answer
+ * choices the options leave in DISPLAY order, the key stays in ORIGINAL
+ * space.
  */
-function sanitizeItem(item: ExamItem): Record<string, unknown> {
+function sanitizeItem(item: ExamItem, order: OptionOrder | null): Record<string, unknown> {
   const out: Record<string, unknown> = {
     id: item.id,
     type: item.type,
     question: item.question,
   };
   if (item.images != null) out.images = item.images;
-  if (item.type !== "written" && item.options) out.options = item.options;
+  const options = displayOptions(item, order);
+  if (item.type !== "written" && options) out.options = options;
   if (item.type === "emq" && item.emq) out.emq = item.emq;
   if (item.type === "passage" && item.passage) out.passage = item.passage;
   if (item.type === "written" && item.wordLimit != null) out.wordLimit = item.wordLimit;
   return out;
 }
 
-function sanitizeForOrder(pack: ExamItem[], order: string[]): Record<string, unknown>[] {
+function sanitizeForOrder(pack: ExamItem[], order: string[], optionOrder: OptionOrder | null): Record<string, unknown>[] {
   const byId = new Map(pack.map((q) => [q.id, q]));
   const seen = new Set<string>();
   const out: Record<string, unknown>[] = [];
@@ -458,12 +545,12 @@ function sanitizeForOrder(pack: ExamItem[], order: string[]): Record<string, unk
     const q = byId.get(id);
     if (!q || seen.has(id)) continue;
     seen.add(id);
-    out.push(sanitizeItem(q));
+    out.push(sanitizeItem(q, optionOrder));
   }
   // Items added to the draft after the attempt started still appear
   // (appended in authored order) so total > order.length never breaks the UI.
   for (const q of pack) {
-    if (!seen.has(q.id)) out.push(sanitizeItem(q));
+    if (!seen.has(q.id)) out.push(sanitizeItem(q, optionOrder));
   }
   return out;
 }
@@ -756,6 +843,7 @@ function examPublic(row: any, my: { attempts: number; active: any | null; best: 
     showAnswers: row.show_answers,
     passingPercent: row.passing_percent == null ? null : Number(row.passing_percent),
     shuffleQuestions: !!Number(row.shuffle_questions),
+    shuffleChoices: !!Number(row.shuffle_choices),
     questionCount: Number(row.question_count ?? 0),
     releasedAt: row.released_at == null ? null : Number(row.released_at),
     /** Scheduled release instant, when the admin set one and it has not
@@ -840,6 +928,7 @@ const EXAM_SCHEMA_SQL = [
   show_answers       TEXT NOT NULL DEFAULT 'full' CHECK (show_answers IN ('full','score_only')),
   passing_percent    REAL,
   shuffle_questions  INTEGER NOT NULL DEFAULT 0,
+  shuffle_choices    INTEGER NOT NULL DEFAULT 0,
   question_count     INTEGER NOT NULL DEFAULT 0,
   language           TEXT NOT NULL DEFAULT 'en',
   status             TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','closed','converted')),
@@ -861,6 +950,7 @@ const EXAM_SCHEMA_SQL = [
   submitted_at              INTEGER,
   time_spent_ms             INTEGER,
   question_order            TEXT,
+  option_order              TEXT,
   answers                   BLOB,
   answers_compressed        INTEGER,
   question_results          BLOB,
@@ -914,6 +1004,9 @@ const EXAM_SCHEMA_SQL = [
  *  exam-foldering column is added through a checked ALTER instead. */
 const EXAM_FOLDER_COLUMN = "PRAGMA table_info(exams)";
 
+/** Same checked-ALTER dance for the attempt's option-permutation column. */
+const EXAM_ATTEMPT_COLUMNS = "PRAGMA table_info(exam_attempts)";
+
 let examSchemaReady: Promise<void> | null = null;
 
 /** Idempotently create the exam tables on the DEDICATED exams database (once
@@ -930,10 +1023,21 @@ export function ensureExamSchema(env: ExamEnv): Promise<void> {
       // 0002: migrated databases and self-healed fresh ones all
       // reach the folder column through this guarded ALTER.
       const cols = await db.prepare(EXAM_FOLDER_COLUMN).all<any>();
-      if (!(cols.results ?? []).some((c) => c.name === "folder_id")) {
+      const examColumnNames = (cols.results ?? []).map((c) => c.name as string);
+      if (!examColumnNames.includes("folder_id")) {
         await db.prepare("ALTER TABLE exams ADD COLUMN folder_id TEXT").run();
       }
       await db.prepare("CREATE INDEX IF NOT EXISTS exams_folder ON exams(folder_id)").run();
+      // Shuffled answer choices: the per-exam toggle and the per-attempt
+      // permutation column both arrive through guarded ALTERs, so an
+      // existing exams database picks them up without a migration run.
+      if (!examColumnNames.includes("shuffle_choices")) {
+        await db.prepare("ALTER TABLE exams ADD COLUMN shuffle_choices INTEGER NOT NULL DEFAULT 0").run();
+      }
+      const attemptCols = await db.prepare(EXAM_ATTEMPT_COLUMNS).all<any>();
+      if (!(attemptCols.results ?? []).some((c) => c.name === "option_order")) {
+        await db.prepare("ALTER TABLE exam_attempts ADD COLUMN option_order TEXT").run();
+      }
     })().then(() => undefined);
     examSchemaReady.catch(() => {
       examSchemaReady = null;
@@ -1100,12 +1204,25 @@ async function attemptStartPayload(ctx: ExamRouteCtx, exam: any, obj: any, pack:
     order = attempt.question_order ? JSON.parse(attempt.question_order) : [];
   } catch {}
   if (!Array.isArray(order) || order.length === 0) order = pack.map((q) => q.id);
-  const savedAnswers = (await decodeBlob(attempt.answers, attempt.answers_compressed)) ?? {};
+  const optionOrder = parseOptionOrder(attempt.option_order);
+  const saved = (await decodeBlob(attempt.answers, attempt.answers_compressed)) ?? {};
+  // The answer blob is stored in ORIGINAL index space; the client works in
+  // DISPLAY space, so the saved choices travel back permuted.
+  const itemById = new Map(pack.map((q) => [q.id, q]));
+  const savedAnswers: Record<string, number | string> = {};
+  for (const [qid, raw] of Object.entries(saved)) {
+    if (typeof raw !== "number" && typeof raw !== "string") continue;
+    const perm = optionOrder?.[itemById.get(qid)?.id ?? ""];
+    savedAnswers[qid] = typeof raw === "number" && perm ? toDisplayIndex(perm, raw) : raw;
+  }
   return {
     attempt: attemptPublic(attempt),
     exam: examPublic(exam, null),
-    questions: sanitizeForOrder(pack, order),
+    questions: sanitizeForOrder(pack, order, optionOrder),
     savedAnswers,
+    /** The permutation the options were shuffled with — the client converts
+     *  its chosen display index back to the original one before sending. */
+    optionOrder: optionOrder ?? undefined,
     assetBase: `/v1/exams/${exam.id}/assets/`,
     // Ticket outlives the exam deadline + submit grace by an hour, so a
     // resume payload minted seconds before the bell still renders its images.
@@ -1322,9 +1439,13 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
     const attemptId = ctx.id();
     const deadline = t + Number(exam.duration_minutes) * 60_000;
     const order = Number(exam.shuffle_questions) === 1 ? seededOrder(pack.map((q) => q.id), attemptId) : pack.map((q) => q.id);
+    // Answer choices are shuffled per attempt as well — the permutation is
+    // frozen on the attempt row so a resume reproduces the exact option
+    // order the student started with.
+    const optionOrder = Number(exam.shuffle_choices) === 1 ? buildOptionOrder(pack, attemptId) : null;
     await examDb(env).prepare(
-      "INSERT INTO exam_attempts (id, exam_id, user_id, attempt_number, status, started_at, deadline_at, question_order) VALUES (?, ?, ?, ?, 'in_progress', ?, ?, ?)"
-    ).bind(attemptId, exam.id, session.user.id, priorCount + 1, t, deadline, JSON.stringify(order)).run();
+      "INSERT INTO exam_attempts (id, exam_id, user_id, attempt_number, status, started_at, deadline_at, question_order, option_order) VALUES (?, ?, ?, ?, 'in_progress', ?, ?, ?, ?)"
+    ).bind(attemptId, exam.id, session.user.id, priorCount + 1, t, deadline, JSON.stringify(order), optionOrder ? JSON.stringify(optionOrder) : null).run();
     await ctx.auditLog(ctx.env, session.user.id, "exam_attempt_start", exam.id, { attemptId, attemptNumber: priorCount + 1 }, log);
     // The response row is built from the values just written — a hall-full of
     // simultaneous starts must not also pay one re-SELECT (or an exams-row
@@ -1332,6 +1453,7 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
     const attempt = {
       id: attemptId, exam_id: exam.id, user_id: session.user.id, attempt_number: priorCount + 1,
       status: "in_progress", started_at: t, deadline_at: deadline, question_order: JSON.stringify(order),
+      option_order: optionOrder ? JSON.stringify(optionOrder) : null,
       answers: null, answers_compressed: null, question_results: null, question_results_compressed: null,
       score_percent: null, correct_count: null, total_questions: null, time_spent_ms: null,
       submitted_at: null, auto_submitted: 0, grading_status: "auto", graded_at: null, graded_by: null,
@@ -1452,8 +1574,14 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
       const loaded = await loadExamPack(ctx, exam);
       if (loaded) {
         const verdictById = new Map<string, any>((results as any[]).map((r) => [r.id, r]));
+        // The review shows the options in the order the student SAW them:
+        // the verdict stores ORIGINAL index space, so both the option list
+        // and the two indexes travel back through the permutation.
+        const optionOrder = parseOptionOrder(attempt.option_order);
         out.questions = loaded.pack.map((item) => {
           const v = verdictById.get(item.id);
+          const perm = optionOrder?.[item.id];
+          const chosenRaw = v?.chosen ?? null;
           const common = {
             id: item.id,
             type: item.type,
@@ -1461,7 +1589,7 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
             ...(item.images != null ? { images: item.images } : {}),
             ...(item.passage ? { passage: item.passage } : {}),
             ...(item.emq ? { emq: item.emq } : {}),
-            chosen: v?.chosen ?? null,
+            chosen: typeof chosenRaw === "number" && perm ? toDisplayIndex(perm, chosenRaw) : chosenRaw,
             correct: v?.correct ?? null,
             score: v?.score ?? null,
             feedback: v?.feedback ?? null,
@@ -1479,8 +1607,8 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
           }
           return {
             ...common,
-            options: item.options,
-            answer: Number(item.correct),
+            options: displayOptions(item, optionOrder),
+            answer: toDisplayIndex(perm, Number(item.correct)),
             explanation: typeof item.explanation === "string" ? item.explanation : "",
             ...(item.explanationImages != null ? { explanationImages: item.explanationImages } : {}),
           };
@@ -2151,6 +2279,7 @@ function adminExamPublic(row: any, agg: any) {
     showAnswers: row.show_answers,
     passingPercent: row.passing_percent == null ? null : Number(row.passing_percent),
     shuffleQuestions: !!Number(row.shuffle_questions),
+    shuffleChoices: !!Number(row.shuffle_choices),
     questionCount: Number(row.question_count ?? 0),
     releasedAt: row.released_at == null ? null : Number(row.released_at),
     releaseAt: row.release_at == null ? null : Number(row.release_at),
@@ -2209,10 +2338,11 @@ function parseExamConfig(body: any): { ok: true; values: Record<string, unknown>
     if (!Number.isFinite(passingPercent) || passingPercent < 0 || passingPercent > 100) return { ok: false, error: "passingPercent must be 0–100" };
   }
   const shuffleQuestions = body.shuffleQuestions === true || body.shuffleQuestions === 1 ? 1 : 0;
+  const shuffleChoices = body.shuffleChoices === true || body.shuffleChoices === 1 ? 1 : 0;
   const notifyEmail = body.notifyEmail === false || body.notifyEmail === 0 ? 0 : 1;
   return {
     ok: true,
-    values: { durationMinutes, attemptsPolicy, maxAttempts, availableFrom, availableUntil, releasePolicy, releaseAt, showAnswers, passingPercent, shuffleQuestions, notifyEmail },
+    values: { durationMinutes, attemptsPolicy, maxAttempts, availableFrom, availableUntil, releasePolicy, releaseAt, showAnswers, passingPercent, shuffleQuestions, shuffleChoices, notifyEmail },
   };
 }
 
@@ -2294,15 +2424,16 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     const examId = ctx.id();
     await examDb(env).prepare(
       `INSERT INTO exams (id, content_id, title, duration_minutes, attempts_policy, max_attempts, available_from, available_until,
-        release_policy, release_at, notify_email, show_answers, passing_percent, shuffle_questions, question_count, language, folder_id, status, created_by, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)`
+        release_policy, release_at, notify_email, show_answers, passing_percent, shuffle_questions, shuffle_choices, question_count, language, folder_id, status, created_by, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)`
     ).bind(
       examId, contentId, title,
       config.values.durationMinutes, config.values.attemptsPolicy, config.values.maxAttempts,
       config.values.availableFrom, config.values.availableUntil,
       config.values.releasePolicy, config.values.releaseAt, config.values.notifyEmail,
       config.values.showAnswers, config.values.passingPercent,
-      config.values.shuffleQuestions, pack.length, obj.language ?? "en", folder.id,
+      config.values.shuffleQuestions, config.values.shuffleChoices,
+      pack.length, obj.language ?? "en", folder.id,
       session.user.id, t, t,
     ).run();
     await ctx.auditLog(env, session.user.id, "exam_create", examId, { title, contentId, attemptsPolicy: config.values.attemptsPolicy, durationMinutes: config.values.durationMinutes, releaseAt: config.values.releaseAt, folderId: folder.id }, log);
@@ -2609,12 +2740,12 @@ export async function handleExamAdminRoutes(ctx: ExamRouteCtx): Promise<Response
     if (!onlyFolder) {
       await examDb(env).prepare(
         `UPDATE exams SET title = ?, duration_minutes = ?, attempts_policy = ?, max_attempts = ?, available_from = ?, available_until = ?,
-         release_policy = ?, release_at = ?, notify_email = ?, show_answers = ?, passing_percent = ?, shuffle_questions = ?, question_count = ?, updated_at = ? WHERE id = ?`
+         release_policy = ?, release_at = ?, notify_email = ?, show_answers = ?, passing_percent = ?, shuffle_questions = ?, shuffle_choices = ?, question_count = ?, updated_at = ? WHERE id = ?`
       ).bind(
         title, config.values.durationMinutes, config.values.attemptsPolicy, config.values.maxAttempts,
         config.values.availableFrom, config.values.availableUntil, config.values.releasePolicy,
         config.values.releaseAt, config.values.notifyEmail, config.values.showAnswers,
-        config.values.passingPercent, config.values.shuffleQuestions,
+        config.values.passingPercent, config.values.shuffleQuestions, config.values.shuffleChoices,
         questionCount, ctx.now(), examId,
       ).run();
     }
@@ -2865,6 +2996,7 @@ function examConfigFromRow(row: any) {
     showAnswers: row.show_answers,
     passingPercent: row.passing_percent == null ? null : Number(row.passing_percent),
     shuffleQuestions: !!Number(row.shuffle_questions),
+    shuffleChoices: !!Number(row.shuffle_choices),
   };
 }
 

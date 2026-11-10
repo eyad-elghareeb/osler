@@ -352,7 +352,8 @@ This guide provides complete schemas, authoring patterns, MCP tool workflows, sa
   (`images/<name>` beside the JSON).
 - **Lifecycle**: author draft → Admin → Exams → *New exam* (duration, tries,
   window, release policy/schedule, email-on-release, review visibility,
-  pass mark, shuffle) → students run it under a server-issued deadline →
+  pass mark, shuffle questions, shuffle answer choices) → students run it
+  under a server-issued deadline →
   grading (auto + written queue) → release → optionally *Convert & publish*
   back to a normal quiz/bank pack.
 

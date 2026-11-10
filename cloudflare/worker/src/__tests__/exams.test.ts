@@ -7,6 +7,10 @@ import {
   mintExamAssetTicket,
   verifyExamAssetTicket,
   seededOrder,
+  buildOptionOrder,
+  parseOptionOrder,
+  displayOptions,
+  toDisplayIndex,
   normalizeGradingImport,
   type ExamItem,
   type ExamVerdictItem,
@@ -191,6 +195,65 @@ describe("deterministic shuffle", () => {
     expect(a).toEqual(b);
     expect([...a].sort()).toEqual([...ids].sort());
     expect(seededOrder(ids, "attempt-2")).not.toEqual(a);
+  });
+});
+
+describe("option order (shuffled answer choices)", () => {
+  it("permutes every auto-graded item and shares one permutation across an EMQ set", () => {
+    const order = buildOptionOrder(MIXED_PACK, "attempt-1");
+    // Written prompts have no options, so they never enter the permutation.
+    expect(Object.keys(order).sort()).toEqual(["e1", "e2", "pq1", "q1", "q2", "q3"]);
+    // The stems of one EMQ set share a single option list — one permutation.
+    expect(order.e1).toEqual(order.e2);
+    // Independent lists get independent permutations (never one shared one).
+    expect(new Set(Object.values(order).map((p) => p.join(","))).size).toBeGreaterThan(1);
+    for (const perm of Object.values(order)) {
+      expect([...perm].sort((a, b) => a - b)).toEqual([...perm.keys()]);
+    }
+    // Stable per attempt id, different per attempt.
+    expect(buildOptionOrder(MIXED_PACK, "attempt-1")).toEqual(order);
+    const other = buildOptionOrder(MIXED_PACK, "attempt-2");
+    expect(Object.keys(other)).toEqual(Object.keys(order));
+    expect(Object.keys(order).some((id) => order[id].join() !== other[id].join())).toBe(true);
+  });
+
+  it("shows the options in display order and maps both ways without loss", () => {
+    const order = buildOptionOrder(MIXED_PACK, "attempt-1");
+    const item = MIXED_PACK.find((i) => i.id === "q1")!;
+    const perm = order.q1;
+    const display = displayOptions(item, order)!;
+    expect(display).toHaveLength(item.options!.length);
+    perm.forEach((original, d) => {
+      expect(display[d]).toBe(item.options![original]);
+      expect(toDisplayIndex(perm, original)).toBe(d);
+    });
+    // No permutation → the authored order stands.
+    expect(displayOptions(item, null)).toEqual(item.options);
+  });
+
+  it("grades the answer the student picked after the options moved", () => {
+    const order = buildOptionOrder(MIXED_PACK, "attempt-1");
+    const item = MIXED_PACK.find((i) => i.id === "q1")!;
+    const perm = order.q1;
+    // Where the key landed on screen…
+    const correctDisplay = perm.indexOf(item.correct!);
+    // …and what the client sends back: the ORIGINAL index.
+    const sent = perm[correctDisplay];
+    const verdict = gradeAttempt(MIXED_PACK, { q1: sent });
+    expect(verdict.results.find((r) => r.id === "q1")?.correct).toBe(true);
+    expect(verdict.points).toBe(1);
+    // A wrong pick still grades wrong.
+    const wrong = perm.find((o) => o !== item.correct)!;
+    expect(gradeAttempt(MIXED_PACK, { q1: wrong }).results.find((r) => r.id === "q1")?.correct).toBe(false);
+  });
+
+  it("parses a stored permutation and rejects anything else", () => {
+    expect(parseOptionOrder(JSON.stringify({ q1: [2, 0, 1] }))).toEqual({ q1: [2, 0, 1] });
+    expect(parseOptionOrder("not json")).toBeNull();
+    expect(parseOptionOrder("[]")).toBeNull();
+    expect(parseOptionOrder(JSON.stringify({ q1: "nope" }))).toBeNull();
+    expect(parseOptionOrder(null)).toBeNull();
+    expect(parseOptionOrder(undefined)).toBeNull();
   });
 });
 

@@ -90,6 +90,7 @@ const examConfigProps = {
   showAnswers: { type: "string", enum: ["full", "score_only"], description: "full = students see the key, explanations and written feedback; score_only = score ring only." },
   passingPercent: { type: "number", description: "Pass mark 0–100. Omit = no pass/fail split." },
   shuffleQuestions: { type: "boolean", description: "Shuffle question order per attempt." },
+  shuffleChoices: { type: "boolean", description: "Shuffle the answer options within each question per attempt (stable within one attempt)." },
   notifyEmail: { type: "boolean", description: "Email students when grades release (requires the email relay). Default true." },
   folderId: { type: "string", description: "Exam folder id (Admin → Exams folders). Omit = unfiled; updates move the exam without touching its schedule config." },
 };
@@ -140,7 +141,7 @@ export const EXAM_TOOLS: ToolDef[] = [
     run: async (ctx, args) => {
       const body: Record<string, unknown> = { contentId: String(args?.contentId ?? "").trim() };
       if (!body.contentId) throw new ToolError("contentId is required");
-      for (const key of ["title", "durationMinutes", "attemptsPolicy", "maxAttempts", "availableFrom", "availableUntil", "releasePolicy", "releaseAt", "showAnswers", "passingPercent", "shuffleQuestions", "notifyEmail", "folderId"]) {
+      for (const key of ["title", "durationMinutes", "attemptsPolicy", "maxAttempts", "availableFrom", "availableUntil", "releasePolicy", "releaseAt", "showAnswers", "passingPercent", "shuffleQuestions", "shuffleChoices", "notifyEmail", "folderId"]) {
         if (args?.[key] !== undefined) body[key] = args[key];
       }
       return examAdmin(ctx, "/v1/admin/exams", { method: "POST", body });
@@ -159,7 +160,7 @@ export const EXAM_TOOLS: ToolDef[] = [
       const id = String(args?.examId ?? "").trim();
       if (!id) throw new ToolError("examId is required");
       const body: Record<string, unknown> = {};
-      for (const key of ["durationMinutes", "attemptsPolicy", "maxAttempts", "availableFrom", "availableUntil", "releasePolicy", "releaseAt", "showAnswers", "passingPercent", "shuffleQuestions", "notifyEmail", "folderId"]) {
+      for (const key of ["durationMinutes", "attemptsPolicy", "maxAttempts", "availableFrom", "availableUntil", "releasePolicy", "releaseAt", "showAnswers", "passingPercent", "shuffleQuestions", "shuffleChoices", "notifyEmail", "folderId"]) {
         if (args?.[key] !== undefined) body[key] = args[key];
       }
       if (Object.keys(body).length === 0) throw new ToolError("Provide at least one config field to update");

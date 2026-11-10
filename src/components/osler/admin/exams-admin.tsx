@@ -629,6 +629,8 @@ interface ExamFormState {
   showAnswers: "full" | "score_only";
   passingPercent: string;
   shuffleQuestions: boolean;
+  /** Shuffle the answer options within each question, per attempt. */
+  shuffleChoices: boolean;
   /** Target folder; null = unfiled (top level of "All exams"). */
   folderId: string | null;
 }
@@ -648,6 +650,7 @@ function formFromExam(e: AdminExam): ExamFormState {
     showAnswers: e.showAnswers,
     passingPercent: e.passingPercent != null ? String(e.passingPercent) : "",
     shuffleQuestions: e.shuffleQuestions,
+    shuffleChoices: e.shuffleChoices,
     folderId: e.folderId ?? null,
   };
 }
@@ -850,6 +853,14 @@ function ExamFormFields({
         </div>
         <Switch checked={form.shuffleQuestions} onCheckedChange={(v) => setForm((d) => ({ ...d, shuffleQuestions: v }))} />
       </div>
+
+      <div className="flex items-center justify-between rounded-lg border border-border bg-muted/20 px-3 py-2.5">
+        <div>
+          <div className="text-xs font-medium">{t("admin.exams.fieldShuffleChoices")}</div>
+          <div className="text-[11px] text-muted-foreground">{t("admin.exams.fieldShuffleChoicesHint")}</div>
+        </div>
+        <Switch checked={form.shuffleChoices} onCheckedChange={(v) => setForm((d) => ({ ...d, shuffleChoices: v }))} />
+      </div>
     </div>
   );
 }
@@ -870,6 +881,7 @@ function formToConfig(form: ExamFormState): AdminExamConfig {
     showAnswers: form.showAnswers,
     passingPercent: num(form.passingPercent) != null ? Math.max(0, Math.min(100, Math.round(num(form.passingPercent)!))) : null,
     shuffleQuestions: form.shuffleQuestions,
+    shuffleChoices: form.shuffleChoices,
     folderId: form.folderId ?? null,
   };
 }
@@ -905,6 +917,7 @@ function CreateExamDialog({
     showAnswers: "full",
     passingPercent: "",
     shuffleQuestions: false,
+    shuffleChoices: false,
     folderId: null,
   });
 

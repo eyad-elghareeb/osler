@@ -46,10 +46,17 @@ export interface ActiveExamState {
    *  countdown matches the server's grading clock (which is what enforces the
    *  deadline), not this device's wall clock. */
   clockSkewMs: number;
-  /** questionId → chosen option index (MCQ/EMQ/passage) or written text. */
+  /** questionId → chosen option index (MCQ/EMQ/passage) or written text.
+   *  DISPLAY space: the index the student picked on screen. */
   answers: Record<string, ExamAnswerValue>;
   /** questionId → flagged for review. */
   flagged: Record<string, boolean>;
+  /**
+   * Option permutation when the exam shuffles answer choices: questionId →
+   * perm where `perm[displayIndex] = originalIndex`. The server grades in
+   * original space, so the chosen display index is converted on the wire.
+   */
+  optionOrder?: Record<string, number[]>;
   /** 0-based index the student last viewed. */
   currentIndex: number;
   /** Elimination marks: question index → choice indices struck through. */
@@ -114,6 +121,7 @@ export function activeExamFromPayload(payload: ExamStartPayload, previous?: Acti
     clockSkewMs: payload.serverTime - Date.now(),
     answers: sameAttempt && previous ? { ...previous.answers, ...(payload.savedAnswers ?? {}) } : { ...(payload.savedAnswers ?? {}) },
     flagged: sameAttempt && previous ? { ...previous.flagged } : {},
+    optionOrder: payload.optionOrder ?? (sameAttempt && previous ? previous.optionOrder : undefined),
     currentIndex: sameAttempt && previous ? Math.min(previous.currentIndex ?? 0, Math.max(0, payload.questions.length - 1)) : 0,
   };
 }
@@ -205,6 +213,7 @@ export function examSessionFromState(state: ActiveExamState): SessionData {
     strikethroughs: state.strikethroughs ?? {},
     highlights: state.highlights ?? {},
     examAttempt: { examId: state.examId, attemptId: state.attemptId, deadlineAt: state.deadlineAt, clockSkewMs: state.clockSkewMs },
+    examOptionOrder: state.optionOrder,
   };
 }
 
@@ -232,7 +241,12 @@ export function examSessionToState(session: SessionData, base: ActiveExamState):
   };
 }
 
-/** Answers payload for the worker's progress/submit endpoints. */
+/** Answers payload for the worker's progress/submit endpoints.
+ *
+ * The session holds DISPLAY indexes (the option the student picked on
+ * screen); the worker grades against the pack's ORIGINAL option order. When
+ * the exam shuffles answer choices the two differ, so the picked index is
+ * mapped back through the attempt's permutation on the way out. */
 export function examAnswersFromSession(session: SessionData): Record<string, ExamAnswerValue> {
   const out: Record<string, ExamAnswerValue> = {};
   session.questions.forEach((q, i) => {
@@ -241,7 +255,10 @@ export function examAnswersFromSession(session: SessionData): Record<string, Exa
       if (draft?.text?.trim()) out[q.id] = draft.text;
     } else {
       const picked = session.answers[i];
-      if (typeof picked === "number" && picked >= 0) out[q.id] = picked;
+      if (typeof picked === "number" && picked >= 0) {
+        const perm = session.examOptionOrder?.[q.id];
+        out[q.id] = perm && typeof perm[picked] === "number" ? perm[picked] : picked;
+      }
     }
   });
   return out;

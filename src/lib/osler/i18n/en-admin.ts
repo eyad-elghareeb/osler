@@ -1884,6 +1884,8 @@ export const enAdmin = {
     "admin.exams.showScoreOnlyOption": "Score only",
     "admin.exams.fieldShuffle": "Shuffle questions",
     "admin.exams.fieldShuffleHint": "Different order per attempt (stable within one attempt).",
+    "admin.exams.fieldShuffleChoices": "Shuffle answer choices",
+    "admin.exams.fieldShuffleChoicesHint": "Different option order per attempt (stable within one attempt).",
     "admin.exams.fieldFolder": "Folder",
     "admin.exams.fieldFolderUnfiled": "Unfiled (top level)",
     "admin.exams.moveExam": "Move to folder",
