@@ -112,8 +112,10 @@ export function ContentDiff({ id }: ContentDiffProps) {
 
   return (
     <div className="flex h-full flex-col">
-      {/* Top bar */}
-      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-card/60 px-3 sm:px-4 backdrop-blur-md safe-pt">
+      {/* Top bar. Inset is the shell header's job — a safe-pt here
+          double-pads under the WCO env alias and crushes this fixed-height
+          bar's content row. */}
+      <div className="flex h-12 shrink-0 items-center gap-2 border-b border-border bg-card/60 px-3 sm:px-4 backdrop-blur-md">
         <Button
           variant="ghost"
           size="iconSm"

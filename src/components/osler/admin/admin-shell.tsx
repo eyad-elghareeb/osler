@@ -55,6 +55,7 @@ import { isEngineEnabled } from "@/lib/osler/config";
 import { AdminCommandPalette } from "@/components/osler/admin/admin-command-palette";
 import { describeBinding } from "@/lib/osler/shortcuts";
 import { useShortcutBindings } from "@/hooks/use-shortcuts";
+import { useWindowControlsOverlay } from "@/hooks/use-native";
 
 interface AdminShellProps {
   children: React.ReactNode;
@@ -94,6 +95,9 @@ function AdminShellInner({ children }: AdminShellProps) {
   const router = useRouter();
   const pathname = usePathname();
   const { settings, update, theme, toggleTheme } = useAdminSettings();
+  // Publishes html[data-wco] + the overlay geometry for the top bar's WCO
+  // CSS below — the main AppShell runs the same subscriber for /app routes.
+  useWindowControlsOverlay();
 
   const [identity, setIdentity] = React.useState<AdminIdentity | null>(null);
   const [loading, setLoading] = React.useState(true);
@@ -338,9 +342,19 @@ function AdminShellInner({ children }: AdminShellProps) {
       {/* Top bar — opaque like the main AppShell header. The previous
           translucent + backdrop-blur recipe forced a full-screen blur pass
           on every scroll frame (the dominant GPU cost on budget hardware),
-          which read as scroll jank across admin pages. */}
-      <header className="z-40 shrink-0 h-[calc(3.5rem+env(safe-area-inset-top,0px))] border-b border-border bg-background safe-pt">
-        <div className="h-full px-3 sm:px-4 flex items-center gap-2 sm:gap-3">
+          which read as scroll jank across admin pages. Under the Window
+          Controls Overlay the top inset collapses to 0: Chromium ALIASES
+          the overlay strip into env(safe-area-inset-top), and absorbing it
+          here again would double-count. The caption strip overlays the
+          bar's top-right corner, so .osler-wco-bar makes the strip
+          draggable and .osler-titlebar-safe-x reserves the controls
+          column (JS-measured, env fallback). */}
+      <header className="osler-wco-bar z-40 shrink-0 h-[calc(3.5rem+var(--osler-top-inset,0px))] border-b border-border bg-background osler-titlebar-pt">
+        {/* Single carrier of .osler-titlebar-safe-x: its !important
+            padding-right REPLACES this row's own right padding (px split
+            below), reserving the controls column exactly once — on the
+            header it would stack with the row's own padding. */}
+        <div className="osler-titlebar-safe-x h-full w-full pl-3 sm:pl-4 pr-3 sm:pr-4 flex items-center gap-2 sm:gap-3">
           {/* Logo doubles as the sidebar toggle — desktop: collapse/expand;
               mobile: open slide-in sheet. The Dashboard nav item remains the
               route home, so no separate menu button is needed. */}
