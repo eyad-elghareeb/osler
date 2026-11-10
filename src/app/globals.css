@@ -1283,6 +1283,15 @@ html[data-wco="on"] .osler-titlebar-safe-x {
 html[data-wco-left="on"] .osler-titlebar-safe-x {
   padding-left: var(--osler-controls-left) !important;
 }
+/* A right-docked sheet's close button sits in the window's top-right
+ * corner — exactly where the native caption controls float — so under the
+ * overlay it would be drawn beneath them. Shift it clear by the measured
+ * controls column (same fallback the bars use). Left-docked sheets keep
+ * their button where it is: their top-right is mid-window, not under the
+ * controls. */
+html[data-wco="on"] [data-slot="sheet-content"][data-side="right"] .osler-sheet-close {
+  margin-right: var(--osler-controls-w, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)));
+}
 /* Drag surface: the whole bar grabs the window; interactive controls
  * opt back out. -webkit- prefix for the long-standing Chromium support.
  * The opt-back list is deliberately defensive: today every interactive
