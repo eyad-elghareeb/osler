@@ -2142,7 +2142,7 @@ function FlashcardStudioInner({
             height by the top inset, so safe-screen here would double-count
             the top and crush the bar on notched iPhones. */}
         {/* Top bar (height grows with the notch; content row stays 48px) */}
-        <header className="h-[calc(3rem+env(safe-area-inset-top,0px))] flex items-center px-2 sm:px-4 gap-2 shrink-0 border-b border-border bg-card/60 backdrop-blur-md safe-pt">
+        <header className="osler-wco-bar osler-titlebar-safe-x h-[calc(3rem+var(--osler-top-inset,0px))] flex items-center px-2 sm:px-4 gap-2 shrink-0 border-b border-border bg-card/60 backdrop-blur-md osler-titlebar-pt">
           <button
             onClick={closeStudy}
             className="flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground active:text-foreground transition-colors osler-touch-target rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"

@@ -1986,7 +1986,7 @@ function ArticleHeader({
   const canHighlight = article.contentType === "md" || isBook;
 
   return (
-    <header className="shrink-0 h-[calc(3rem+env(safe-area-inset-top,0px))] flex items-center px-3 sm:px-4 gap-2 border-b border-border bg-card/60 backdrop-blur-md safe-pt relative z-20">
+    <header className="osler-wco-bar osler-titlebar-safe-x shrink-0 h-[calc(3rem+var(--osler-top-inset,0px))] flex items-center px-3 sm:px-4 gap-2 border-b border-border bg-card/60 backdrop-blur-md osler-titlebar-pt relative z-20">
       {/* Height grows with the notch (content row stays 48px): h-12 +
           safe-pt alone would crush the bar on inset devices. */}
       <div className="flex-1 min-w-0">

@@ -1937,9 +1937,9 @@ function OsceStudioInner({
         {/* ── Header ────────────────────────────────────────────
             Slimmer, cleaner header. The mic / end-call buttons live here so
             they're always reachable even when the voice overlay is minimised. */}
-        {/* safe-pt keeps the bar below the notch in standalone PWA (no
+        {/* The top inset keeps the bar below the notch in standalone PWA (no
             fixed height here, so the padding just grows the bar). */}
-        <header className="flex items-center gap-2 px-3 md:px-4 py-2.5 bg-card/60 backdrop-blur-md border-b border-border shrink-0 safe-pt">
+        <header className="osler-wco-bar osler-titlebar-safe-x flex items-center gap-2 px-3 md:px-4 py-2.5 bg-card/60 backdrop-blur-md border-b border-border shrink-0 osler-titlebar-pt">
           <button
             onClick={() => { stopTimer(); setPhase("lobby"); }}
             className="size-8 rounded-lg hover:bg-muted/60 active:bg-muted/80 flex items-center justify-center shrink-0 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"

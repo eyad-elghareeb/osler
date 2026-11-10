@@ -89,7 +89,7 @@ export function MermaidModal({ svg, title, onClose }: MermaidModalProps) {
       {/* Header (height grows with the notch; content row stays 56px).
           Solid (not translucent): the overlay behind already owns a
           full-screen blur, and a second blurred layer compounds tints. */}
-      <header className="shrink-0 flex items-center gap-3 px-4 h-[calc(3.5rem+env(safe-area-inset-top,0px))] border-b border-border bg-card safe-pt">
+      <header className="osler-wco-bar osler-titlebar-safe-x shrink-0 flex items-center gap-3 px-4 h-[calc(3.5rem+var(--osler-top-inset,0px))] border-b border-border bg-card osler-titlebar-pt">
         <div className="flex items-center gap-2 flex-1 min-w-0">
           <Maximize2 className="size-4 text-primary shrink-0" />
           {title && (
