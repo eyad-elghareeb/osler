@@ -405,12 +405,10 @@ export function AiAssistant({
 
   const content = (
     <div className="flex flex-col h-full">
-      {/* Header follows the in-session top-bar recipe: the row stays 3rem
-          and the bar grows by the top inset (a fixed h-12 would crush the
-          row to a sliver on a notched phone). The phone overlay owns that
-          inset; on desktop the panel is docked below the session bar, where
-          the inset is 0. */}
-      <div className="h-[calc(3rem+var(--osler-top-inset,0px))] flex items-center px-3 sm:px-4 gap-2 shrink-0 border-b border-border bg-card/60 backdrop-blur-md osler-titlebar-pt">
+      {/* Header follows the in-session top-bar recipe (h-12, standard
+          padding): a custom py-3/padding-grown header stood taller than every
+          other session bar and left a visible step at the panel top. */}
+      <div className="h-12 flex items-center px-3 sm:px-4 gap-2 shrink-0 border-b border-border bg-card/60 backdrop-blur-md safe-pt">
         <div className="size-8 rounded-full bg-primary/15 text-primary flex items-center justify-center shrink-0">
           <Bot className="size-4" />
         </div>
