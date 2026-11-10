@@ -255,6 +255,17 @@ describe("option order (shuffled answer choices)", () => {
     expect(parseOptionOrder(null)).toBeNull();
     expect(parseOptionOrder(undefined)).toBeNull();
   });
+
+  it("drops a permutation that no longer matches the item's option count", () => {
+    const order = buildOptionOrder(MIXED_PACK, "attempt-1");
+    // The pack was edited mid-attempt: one option went away, so the stored
+    // permutation no longer lines up with the option list. Applying it would
+    // shift the options and grade the attempt against the wrong key.
+    const edited = MIXED_PACK.map((i) => (i.id === "q1" ? { ...i, options: (i.options ?? []).slice(0, 2) } : i));
+    const item = edited.find((i) => i.id === "q1")!;
+    expect(order.q1).toHaveLength(3);
+    expect(displayOptions(item, order)).toEqual(item.options);
+  });
 });
 
 describe("exam asset tickets", () => {

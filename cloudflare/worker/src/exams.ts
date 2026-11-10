@@ -489,7 +489,7 @@ export function parseOptionOrder(raw: unknown): OptionOrder | null {
 export function displayOptions(item: ExamItem, order: OptionOrder | null): string[] | undefined {
   const opts = item.options;
   if (!opts) return undefined;
-  const perm = order?.[item.id];
+  const perm = effectivePerm(item, order);
   if (!perm) return opts;
   const used = new Set<number>();
   const out: string[] = [];
@@ -501,6 +501,33 @@ export function displayOptions(item: ExamItem, order: OptionOrder | null): strin
   }
   for (let i = 0; i < opts.length; i++) if (!used.has(i)) out.push(opts[i]);
   return out;
+}
+
+/**
+ * The permutation for an item — but only while it still matches the item's
+ * CURRENT option count. A pack edited mid-attempt (an option added or
+ * removed) leaves a permutation that no longer lines up: the display list
+ * would shift and the index the client sends back would point at a
+ * different option, so the attempt would be graded against the wrong key.
+ * Such an item simply keeps its authored order.
+ */
+function effectivePerm(item: ExamItem, order: OptionOrder | null): number[] | undefined {
+  const perm = order?.[item.id];
+  if (!perm || !item.options || perm.length !== item.options.length) return undefined;
+  return perm;
+}
+
+/** The permutation map with the stale entries dropped — this is what the
+ *  client receives, so its display→original mapping matches the options it
+ *  was shown exactly. */
+function effectiveOptionOrder(pack: ExamItem[], order: OptionOrder | null): OptionOrder | null {
+  if (!order) return null;
+  const out: OptionOrder = {};
+  for (const item of pack) {
+    const perm = effectivePerm(item, order);
+    if (perm) out[item.id] = perm;
+  }
+  return Object.keys(out).length > 0 ? out : null;
 }
 
 /** Original index → display index (identity when the item is not permuted). */
@@ -1204,7 +1231,7 @@ async function attemptStartPayload(ctx: ExamRouteCtx, exam: any, obj: any, pack:
     order = attempt.question_order ? JSON.parse(attempt.question_order) : [];
   } catch {}
   if (!Array.isArray(order) || order.length === 0) order = pack.map((q) => q.id);
-  const optionOrder = parseOptionOrder(attempt.option_order);
+  const optionOrder = effectiveOptionOrder(pack, parseOptionOrder(attempt.option_order));
   const saved = (await decodeBlob(attempt.answers, attempt.answers_compressed)) ?? {};
   // The answer blob is stored in ORIGINAL index space; the client works in
   // DISPLAY space, so the saved choices travel back permuted.
@@ -1212,7 +1239,8 @@ async function attemptStartPayload(ctx: ExamRouteCtx, exam: any, obj: any, pack:
   const savedAnswers: Record<string, number | string> = {};
   for (const [qid, raw] of Object.entries(saved)) {
     if (typeof raw !== "number" && typeof raw !== "string") continue;
-    const perm = optionOrder?.[itemById.get(qid)?.id ?? ""];
+    const item = itemById.get(qid);
+    const perm = item ? effectivePerm(item, optionOrder) : undefined;
     savedAnswers[qid] = typeof raw === "number" && perm ? toDisplayIndex(perm, raw) : raw;
   }
   return {
@@ -1577,10 +1605,10 @@ export async function handleExamRoutes(ctx: ExamRouteCtx): Promise<Response | nu
         // The review shows the options in the order the student SAW them:
         // the verdict stores ORIGINAL index space, so both the option list
         // and the two indexes travel back through the permutation.
-        const optionOrder = parseOptionOrder(attempt.option_order);
+        const optionOrder = effectiveOptionOrder(loaded.pack, parseOptionOrder(attempt.option_order));
         out.questions = loaded.pack.map((item) => {
           const v = verdictById.get(item.id);
-          const perm = optionOrder?.[item.id];
+          const perm = effectivePerm(item, optionOrder);
           const chosenRaw = v?.chosen ?? null;
           const common = {
             id: item.id,
