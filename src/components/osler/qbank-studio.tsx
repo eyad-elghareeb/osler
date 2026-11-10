@@ -1325,8 +1325,20 @@ export function QBankStudio({
         const hasMcq = pool.some((q) => q.correct >= 0);
         const hasWritten = pool.some((q) => q.correct < 0);
         const engine: EngineType = hasMcq && hasWritten ? "mixed" : firstType ?? "quiz";
+        // A chained block's title builds on the previous block's — which
+        // already carries its own "Auto Session N" label. Strip every
+        // labelled tail before appending this block's, or block 5 reads
+        // "8 Source packs — Auto Session 2 — Auto Session 3 — …".
+        // Sessions resumed mid-run can even chain several labels.
+        const labelSep = " — ";
+        let baseTitle = s.itemTitle;
+        for (;;) {
+          const found = run.titles.find((label) => baseTitle.endsWith(labelSep + label));
+          if (!found) break;
+          baseTitle = baseTitle.slice(0, baseTitle.length - (labelSep + found).length);
+        }
         await startCustomSession(pool, {
-          title: run.titles[next] ? `${s.itemTitle} — ${run.titles[next]}` : s.itemTitle,
+          title: run.titles[next] ? `${baseTitle} — ${run.titles[next]}` : baseTitle,
           engine,
           mode: run.mode,
           timerMinutes: run.timerMinutes,
