@@ -745,6 +745,28 @@ export function filterPoolByProgress(
 /* ── Picking / ordering ─────────────────────────────────────────────── */
 
 /**
+ * True when any question in the pool carries stored progress — attempted at
+ * least once or flagged (dismissed records don't count). Gates the
+ * wrong/flagged resolution picker: the choice matters whenever the session
+ * can re-solve content the user has already attempted, not only when the
+ * launch pool is narrowed to the wrong/flagged subsets.
+ */
+export function poolHasSolvedQuestions(
+  pool: PoolQuestion[],
+  /** Optional fallback uid when sourceUid is missing (single-pack path). */
+  fallbackUid?: string,
+): boolean {
+  return pool.some((q) => {
+    const uid = q.sourceUid || fallbackUid;
+    if (!uid) return false;
+    const rec = storage.getRecord(uid, q.id);
+    if (!rec || rec.dismissed) return false;
+    return (rec.attempts ?? 0) > 0 || !!rec.flagged;
+  });
+}
+
+
+/**
  * Pick `count` questions from a pool, optionally shuffled.
  */
 export function pickQuestions(

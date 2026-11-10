@@ -4,7 +4,7 @@ import * as React from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ChevronRight, Minus, Flag, X, Clock, RotateCcw, Plus, ListChecks, Timer as TimerIcon, Sparkles, FileText, Folder, Layers, ArrowLeft, ArrowUpDown, Tag } from "lucide-react";
 import { ENGINE_META } from "@/lib/osler/content";
-import { buildQuestionPool, filterPoolByTags, filterPoolByProgress, filterPoolByChapters, filterPoolByQuestionType, filterPoolByDifficulty, getChapters, isProgressFilterActive, pickQuestions, poolFamilyForEngine, sharedPoolFamily, canPoolTogether, toggleProgressFilter, type ChapterSummary, type PoolQuestion, type OnlyMode, type OrderMode, type ProgressResolution } from "@/lib/osler/qbank-pool";
+import { buildQuestionPool, filterPoolByTags, filterPoolByProgress, filterPoolByChapters, filterPoolByQuestionType, filterPoolByDifficulty, getChapters, isProgressFilterActive, pickQuestions, poolFamilyForEngine, poolHasSolvedQuestions, sharedPoolFamily, canPoolTogether, toggleProgressFilter, type ChapterSummary, type PoolQuestion, type OnlyMode, type OrderMode, type ProgressResolution } from "@/lib/osler/qbank-pool";
 import type { AnyContent, EngineType, ContentTreeNode } from "@/lib/osler/types";
 import { sessions, quizSettings, type WrittenDraft } from "@/lib/osler/storage";
 import { cn } from "@/lib/utils";
@@ -333,6 +333,14 @@ export function CreateTestTab({
   const filteredPool = React.useMemo(() => (
     filterPoolByProgress(poolBeforeProgress, onlyMode, undefined, progressResolution)
   ), [poolBeforeProgress, onlyMode, progressResolution]);
+
+  // Show the wrong/flagged resolution picker whenever the selection includes
+  // previously-solved questions — re-attempts land in those pools regardless
+  // of which progress filter picked the session.
+  const poolHasSolved = React.useMemo(
+    () => poolHasSolvedQuestions(poolBeforeProgress),
+    [poolBeforeProgress],
+  );
 
   const progressEmptied = poolBeforeProgress.length > 0 && filteredPool.length === 0;
 
@@ -802,7 +810,7 @@ export function CreateTestTab({
               </Pill>
             ))}
           </div>
-          {onlyMode !== "all" && (
+          {poolHasSolved && (
             <div className="mt-4">
               <p className="text-xs font-medium text-foreground">{t("qbank.progressResolution")}</p>
               <p className="mt-1 text-xs text-muted-foreground">{t("qbank.progressResolutionHint")}</p>

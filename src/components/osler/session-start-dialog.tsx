@@ -35,7 +35,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
-import { getChapters, contentToQuestions, filterPoolByChapters, filterPoolByProgress, isProgressFilterActive, toggleProgressFilter, type PoolQuestion, type ProgressFilter } from "@/lib/osler/qbank-pool";
+import { getChapters, contentToQuestions, filterPoolByChapters, filterPoolByProgress, isProgressFilterActive, poolHasSolvedQuestions, toggleProgressFilter, type PoolQuestion, type ProgressFilter } from "@/lib/osler/qbank-pool";
 import type { OnlyMode } from "@/lib/osler/qbank-pool";
 import type { AnyContent, BankContent, ContentTreeNode, ProgressResolution } from "@/lib/osler/types";
 import type {
@@ -148,25 +148,34 @@ export function SessionStartDialog({
     return map;
   }, [rawQuestions, chapters.length, item.uid]);
 
+  // Pool BEFORE the progress filter — both the count fallback for an empty
+  // progress selection and the resolve picker's "solved before" gate read it.
+  const preProgressPool = React.useMemo(() => {
+    if (chapters.length === 0) return rawQuestions;
+    if (selectedChapters.length === 0) return [];
+    // Full selection → untouched pool (keeps untagged questions available).
+    if (selectedChapters.length === chapters.length) return rawQuestions;
+    const set = new Set(selectedChapters);
+    return rawQuestions.filter(
+      (q) => (q.chapter && set.has(q.chapter)) || (q.chapterId && set.has(q.chapterId)),
+    );
+  }, [rawQuestions, chapters, selectedChapters]);
+
   const activeQuestions = React.useMemo(() => {
     // Progress (new / wrong / flagged) filter is available for every pack
     // type, so a quiz launch may also drill into a progress subset — the
     // counts below must agree with what startSession will actually build.
-    const applyProgress = (pool: typeof rawQuestions) =>
-      pool.length > 0 && onlyMode !== "all"
-        ? (filterPoolByProgress(pool as PoolQuestion[], onlyMode, item.uid) as typeof rawQuestions)
-        : pool;
-    if (chapters.length === 0) return applyProgress(rawQuestions);
-    if (selectedChapters.length === 0) return [];
-    // Full selection → untouched pool (keeps untagged questions available).
-    if (selectedChapters.length === chapters.length) return applyProgress(rawQuestions);
-    const set = new Set(selectedChapters);
-    return applyProgress(
-      rawQuestions.filter(
-        (q) => (q.chapter && set.has(q.chapter)) || (q.chapterId && set.has(q.chapterId)),
-      ),
-    );
-  }, [rawQuestions, chapters, selectedChapters, onlyMode, item.uid]);
+    if (onlyMode === "all") return preProgressPool;
+    return filterPoolByProgress(preProgressPool as PoolQuestion[], onlyMode, item.uid) as typeof rawQuestions;
+  }, [preProgressPool, onlyMode, item.uid]);
+
+  // The wrong/flagged resolution picker appears whenever the selection can
+  // re-solve previously-attempted content — not only while a wrong/flagged
+  // progress filter narrows the launch pool.
+  const hasSolvedContent = React.useMemo(
+    () => poolHasSolvedQuestions(preProgressPool as PoolQuestion[], item.uid),
+    [preProgressPool, item.uid],
+  );
 
   const allChaptersSelected = selectedChapters.length === chapters.length;
 
@@ -208,8 +217,8 @@ export function SessionStartDialog({
   );
   const [timerMinutes, setTimerMinutes] = React.useState(Math.max(1, isBank ? Math.min(20, totalQuestions) : totalQuestions));
   const timerEditedRef = React.useRef(false);
-  // Wrong/flagged resolution — mirrors the Create tab's control, shown only
-  // while a wrong/flagged progress filter picks the launch pool.
+  // Wrong/flagged resolution — mirrors the Create tab's control, shown while
+  // the launch pool includes previously-solved content.
   const [progressResolution, setProgressResolution] = React.useState<ProgressResolution>(
     defaultProgressResolution ?? "override"
   );
@@ -637,7 +646,7 @@ export function SessionStartDialog({
                 {onlyMode !== "all" && totalQuestions === 0 && (
                   <p className="mt-2 text-xs text-warning">{t("qbank.launch.filterEmpty")}</p>
                 )}
-                {isProgressFilterActive(onlyMode, "wrong") || isProgressFilterActive(onlyMode, "flagged") ? (
+                {hasSolvedContent ? (
                   <div className="mt-3">
                     <p className="mb-1.5 text-xs font-medium text-muted-foreground">{t("qbank.progressResolution")}</p>
                     <div className="flex flex-wrap gap-2">
