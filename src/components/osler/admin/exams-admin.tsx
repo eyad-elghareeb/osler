@@ -324,6 +324,7 @@ export function ExamsAdmin() {
       title={t("admin.exams.title")}
       subtitle={t("admin.exams.subtitle")}
       inlineIcon={FileBadge}
+      stackActions
       actions={
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="ghost" size="icon" aria-label={t("admin.exams.refresh")} onClick={() => { haptic("light"); void load(); }}>
