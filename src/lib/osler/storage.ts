@@ -3219,9 +3219,10 @@ export interface QuizSettings {
    *  proximity; touch devices drive it with a manual toggle. Default false. */
   proximitySidebar: boolean;
   /**
-   * Read the questions as ONE continuous scroll instead of one question per
-   * screen. Default false — the classic pager, moved with the next/previous
-   * buttons.
+   * Scroll between the questions with the vertical snap gallery (one
+   * question per page). Default true — the gallery is what the quiz has
+   * always used. Turn it off for one question at a time, moved with the
+   * next/previous buttons.
    */
   scrolling: boolean;
   /**
@@ -3246,7 +3247,7 @@ export const DEFAULT_QUIZ_SETTINGS: QuizSettings = {
   questionAlign: "left",
   splitRatio: 0.55,
   proximitySidebar: false,
-  scrolling: false,
+  scrolling: true,
   progressResolution: "override",
 };
 
