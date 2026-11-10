@@ -624,7 +624,7 @@ export function AppShell({ children }: AppShellProps) {
           md+ the desktop header owns the inset itself — a second pad here
           left a dead notch-sized strip under the header on every view on
           inset tablets (iPad PWA). */}
-      <main className="flex-1 min-h-0 relative overflow-hidden flex flex-col pt-[env(safe-area-inset-top,0px)] md:pt-0">
+      <main className="flex-1 min-h-0 relative overflow-hidden flex flex-col pt-[var(--osler-top-inset,0px)] md:pt-0">
         {/* Mobile scroll-away top bar — a slim bar with the centered site name
             + search icon that hides when the user scrolls down and reappears
             on scroll up. Instagram-style collapse. Desktop uses the full top

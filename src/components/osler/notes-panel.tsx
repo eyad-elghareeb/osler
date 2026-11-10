@@ -688,7 +688,7 @@ export function NotesPanel({
               : cn(
                   // Docked root starts below the grown session header (3rem +
                   // top inset) so the two never overlap on inset devices.
-                  "fixed top-[calc(3rem+env(safe-area-inset-top,0px))] bottom-0 z-50 border-l border-border bg-card shadow-e4 flex flex-col safe-pb",
+                  "fixed top-[calc(3rem+var(--osler-top-inset,0px))] bottom-0 z-50 border-l border-border bg-card shadow-e4 flex flex-col safe-pb",
                   rtl ? "left-0 border-r border-l-0" : "right-0",
                 )
           }

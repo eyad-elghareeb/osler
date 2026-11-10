@@ -33,6 +33,7 @@
     - Wrap view-level navigation in `withViewTransition()` so the slide transition kicks in. The `app-shell.tsx` `handleViewChange` wrapper already does this — extend the pattern, don't bypass it.
     - Honor `prefers-reduced-motion` — the haptics + VT libs already do this; do not add motion that ignores the OS preference.
     - Use safe-area utilities (`.safe-pt`, `.safe-pb`, `.safe-screen`) for any full-screen overlay so content never sits under the notch.
+    - **Never fold `env(safe-area-inset-top)` directly.** Fold `--osler-top-inset` instead (it equals the env everywhere EXCEPT under the Window Controls Overlay, where Chromium aliases the caption strip into that env — a raw env read double-counts it into a dead band or crushes a fixed-height bar). Write `h-[calc(3rem+var(--osler-top-inset,0px))]` + `.osler-titlebar-pt`, or use the `.safe-pt` utility (already var-backed). A bar that owns the window's top edge also carries `.osler-wco-bar` (drag region) and `.osler-titlebar-safe-x` (reserves the native controls column) — see the WCO pattern in `src/app/globals.css`.
 
 15. **Prefer already-made and tested solutions over handrolling.** Before writing new code, check:
     - **shadcn/ui** (`@/components/ui/*`) — 49 primitives already vendored. Use them for dialogs, dropdowns, popovers, tabs, etc. Never re-implement a shadcn component.

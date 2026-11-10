@@ -644,7 +644,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
     return (
       <div className="flex-1 min-h-0 flex flex-col w-full p-0 sm:p-4 lg:p-6">
         <div className="flex-1 min-h-0 flex flex-col w-full max-w-6xl sm:mx-auto rounded-none sm:rounded-2xl border border-border sm:shadow-e1 overflow-hidden bg-card">
-          <div className="h-12 flex items-center px-3 sm:px-4 gap-2 shrink-0 border-b border-border bg-card/60 backdrop-blur-md safe-pt">
+          <div className="h-12 flex items-center px-3 sm:px-4 gap-2 shrink-0 border-b border-border bg-card/60 backdrop-blur-md">
             <Button variant="ghost" size="sm" onClick={backToGrid}>
               <ArrowLeft className={cn("size-4", rtl && "rtl-flip-x")} />
               {t("qbank.notes.editor.done")}

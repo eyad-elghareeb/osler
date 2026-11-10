@@ -131,7 +131,7 @@ export function LabValuesSidebar({ open, onClose }: { open?: boolean; onClose: (
     <div className="h-full flex flex-col">
       {/* Height grows with the notch (content row stays 48px) so the bar
           is not crushed on notched iPhones. */}
-      <div className="h-[calc(3rem+env(safe-area-inset-top,0px))] px-4 flex items-center justify-between border-b border-border bg-card/60 backdrop-blur-md shrink-0 safe-pt">
+      <div className="h-[calc(3rem+var(--osler-top-inset,0px))] px-4 flex items-center justify-between border-b border-border bg-card/60 backdrop-blur-md shrink-0 safe-pt">
         <div className="flex items-center gap-2">
           <FlaskConical className="size-4 text-primary" />
           <h3 className="text-sm font-semibold text-foreground">{t("lab.title")}</h3>
@@ -275,7 +275,7 @@ export function LabValuesSidebar({ open, onClose }: { open?: boolean; onClose: (
               ? "fixed inset-0 z-50 bg-card flex flex-col safe-pb safe-px"
               // Docked root starts below the grown session header (which is
               // 3rem + top inset) so the two never overlap on inset devices.
-              : "fixed right-0 top-[calc(3rem+env(safe-area-inset-top,0px))] bottom-0 z-50 border-l border-border bg-card shadow-e4 flex flex-col safe-pb"
+              : "fixed right-0 top-[calc(3rem+var(--osler-top-inset,0px))] bottom-0 z-50 border-l border-border bg-card shadow-e4 flex flex-col safe-pb"
             }
             style={
               isPhone

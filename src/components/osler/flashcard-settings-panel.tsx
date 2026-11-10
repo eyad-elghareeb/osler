@@ -154,7 +154,7 @@ export function FlashcardSettingsPanel({
                     : cn(
                         // Below the grown study header (3rem + top inset) so the
                         // two never overlap on an inset display.
-                        "top-[calc(3rem+env(safe-area-inset-top,0px))] bottom-0 border-s border-border shadow-e4",
+                        "top-[calc(3rem+var(--osler-top-inset,0px))] bottom-0 border-s border-border shadow-e4",
                         rtl ? "left-0" : "right-0",
                       ),
                 ),
