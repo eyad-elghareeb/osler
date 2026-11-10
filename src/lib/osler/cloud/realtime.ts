@@ -136,6 +136,24 @@ function closeSocket(deliberate: boolean): void {
     finishClose();
     return;
   }
+  if (sock.readyState === WebSocket.CONNECTING) {
+    // A race window leaves sockets in CONNECTING state here (tab hidden
+    // right after connect started, suspend mid-handshake). Browsers log
+    // "WebSocket is closed before the connection is established" whenever
+    // close() hits one, so abandon it instead: fully detach it from the
+    // module and let its own open event shut it down once the handshake
+    // completes (closing from OPEN is console-clean). finishClose runs
+    // NOW so state and reconnect eligibility are consistent immediately —
+    // the orphan self-destructs in the background.
+    sock.onmessage = null;
+    sock.onerror = null;
+    sock.onclose = null;
+    sock.onopen = () => {
+      try { sock.close(1000, "osler-realtime"); } catch { /* ignore */ }
+    };
+    finishClose();
+    return;
+  }
   try {
     sock.close(1000, "osler-realtime");
   } catch { /* already closed */ }
