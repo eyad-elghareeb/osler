@@ -2069,10 +2069,16 @@ export function QuizView({
                           rest. Content renders underneath, inert (visibility
                           keeps it out of the focus order and the a11y tree). */}
                       {proximityEnabled && !proxExpanded && (
-                        <div className="flex flex-col items-center pt-1.5 shrink-0">
+                        /* Centered over the full rail height (absolute, not a
+                           flex sibling: the inert branches below keep layout
+                           space via visibility:hidden, so flex-1 would center
+                           only within the top half). pointer-events none on
+                           the overlay itself; only the button grabs. */
+                        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                           <Button
                             variant="ghost"
                             size="iconSm"
+                            className="pointer-events-auto"
                             aria-label={t("qbank.session.proximityExpand")}
                             title={t("qbank.session.proximityExpand")}
                             onMouseDown={(e) => { e.preventDefault(); proximity.toggle(); }}
