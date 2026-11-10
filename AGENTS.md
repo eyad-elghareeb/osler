@@ -122,7 +122,7 @@ The Osler design system lives in three places:
 - Use `font-[var(--font-display)]` (or the `--font-display` CSS variable directly) for headings inside `.library-article` and `.osler-prose` — never Geist Sans for editorial headings.
 - Use `font-[var(--font-serif)]` for long-form body text (Library articles). Short UI text stays on Geist Sans.
 - Use `font-[var(--font-code)]` for all code — never raw `ui-monospace` or the system monospace fallback.
-- All five fonts are loaded via `next/font/google` (self-hosted, zero layout shift). Never add a `<link>` to Google fonts.
+- All five fonts are loaded via `next/font/google` (self-hosted, zero layout shift). Never add a `<link>` to Google fonts. The two UI families (Geist Sans, Geist Mono) plus Cairo are preloaded with `display: swap`; the content families (Newsreader, Playfair Display, JetBrains Mono) are `display: "optional"` + `preload: false` — fetched lazily only by pages that render them, never blocking first paint. Keep that split when touching `layout.tsx`.
 - Custom themes cannot override font families — they're structural, not stylistic.
 
 **Rules:**

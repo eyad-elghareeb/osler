@@ -21,29 +21,37 @@ const geistMono = Geist_Mono({
 });
 
 // Editorial serif for Library article body — high readability, warm tone.
+// Content font: NOT preloaded (fetched lazily only by pages that render it)
+// and `optional` — first paint never blocks on it; the service worker caches
+// the files so repeat visits render the real face instantly.
 const newsreader = Newsreader({
   variable: "--font-newsreader",
   subsets: ["latin"],
   weight: ["400"],
   style: ["normal", "italic"],
-  display: "swap",
+  display: "optional",
+  preload: false,
 });
 
 // Display serif for headings, pull quotes, brand moments — high contrast, elegant.
+// Same lazy/optional treatment as Newsreader.
 const playfair = Playfair_Display({
   variable: "--font-playfair",
   subsets: ["latin"],
   weight: ["400", "700", "900"],
   style: ["normal", "italic"],
-  display: "swap",
+  display: "optional",
+  preload: false,
 });
 
 // Purpose-built monospace for code — better legibility than Geist Mono at small sizes.
+// Same lazy/optional treatment as Newsreader.
 const jetbrainsMono = JetBrains_Mono({
   variable: "--font-jetbrains-mono",
   subsets: ["latin"],
   weight: ["400", "500", "700"],
-  display: "swap",
+  display: "optional",
+  preload: false,
 });
 
 // Cairo covers Latin + Arabic; we load it as a variable font so the same family
