@@ -750,8 +750,19 @@ export function QuizView({
   // drawer breathing open/closed, never a flap. Both columns + the rail
   // interpolate the same window, so they move as one object.
   const proxMs = MOTION_DURATION.slow * 1000;
+  // Shared inline-size transition for the collapse/expand geometry. The
+  // tokenized slow duration (280ms) + one house curve: the fold reads as a
+  // drawer breathing open/closed, never a flap. Both columns + the rail
+  // interpolate the same window, so they move as one object.
+  // While the divider is being DRAGGED the transition is off: the drag
+  // follows the pointer 1:1, and a transition would make the column lag
+  // behind the finger (and the panel's width drift out of step with it).
   const proxTransition = proximityEnabled
-    ? { transition: `flex-grow ${proxMs}ms ${MOTION_EASE_CSS}, flex-basis ${proxMs}ms ${MOTION_EASE_CSS}, width ${proxMs}ms ${MOTION_EASE_CSS}` }
+    ? {
+        transition: isSplitDragging
+          ? "none"
+          : `flex-grow ${proxMs}ms ${MOTION_EASE_CSS}, flex-basis ${proxMs}ms ${MOTION_EASE_CSS}, width ${proxMs}ms ${MOTION_EASE_CSS}`,
+      }
     : undefined;
   // The proximity panel's geometry.
   //
@@ -2176,12 +2187,10 @@ export function QuizView({
                         "flex flex-col min-h-0 bg-muted/20",
                         // Proximity mode: the column is the CLIP for the sliding
                         // panel — it stays clipped the whole way so the panel
-                        // can never paint over the question column.
-                        proximityEnabled && "overflow-hidden",
-                        // Expand hand-off: the panel content fades to full
-                        // while it slides in (toggles restart the keyframe on
-                        // each expand).
-                        proximityEnabled && proxExpanded && "osler-prox-reveal"
+                        // can never paint over the question column. Nothing
+                        // fades here: the slide IS the motion (a fade on top
+                        // of it made the content arrive out of a dim).
+                        proximityEnabled && "overflow-hidden"
                       )}
                       style={
                         mobileTabsActive || !proximityEnabled
@@ -2213,7 +2222,11 @@ export function QuizView({
                         <AnimatePresence initial={false}>
                           <motion.div
                             key="prox-rail-toggle"
-                            className="absolute inset-0 flex items-center justify-center pointer-events-none"
+                            /* Opaque: the panel's leading edge sits inside the
+                               rail, so a translucent strip would show a
+                               bright sliver of the explanation's first
+                               line. */
+                            className="absolute inset-0 flex items-center justify-center pointer-events-none bg-background"
                             initial={{ opacity: 0 }}
                             animate={{ opacity: 1 }}
                             exit={{ opacity: 0, x: rtl ? -18 : 18 }}
@@ -2262,8 +2275,12 @@ export function QuizView({
                                 // The width rides the same window and curve as
                                 // the column's flex, so the panel's leading
                                 // edge stays flush with the question column
-                                // through the whole travel.
-                                transition: splitAnimated ? `width ${proxMs}ms ${MOTION_EASE_CSS}` : "none",
+                                // through the whole travel — except while the
+                                // divider is dragged, where both must follow
+                                // the pointer exactly.
+                                transition: splitAnimated && !isSplitDragging
+                                  ? `width ${proxMs}ms ${MOTION_EASE_CSS}`
+                                  : "none",
                               }
                             : undefined
                         }
@@ -2294,17 +2311,11 @@ export function QuizView({
                           )}
                         </div>
                       ) : !submitted ? (
-                        <div className={cn(
-                          "flex-1 flex items-center justify-center p-6 text-sm text-muted-foreground",
-                          proximityEnabled && !proxExpanded && "osler-prox-inert"
-                        )}>
+                        <div className="flex-1 flex items-center justify-center p-6 text-sm text-muted-foreground">
                           {t("qbank.session.selectOne")}
                         </div>
                       ) : (
-                        <div className={cn(
-                          "flex-1 overflow-y-auto osler-scroll",
-                          proximityEnabled && !proxExpanded && "osler-prox-inert"
-                        )}>
+                        <div className="flex-1 overflow-y-auto osler-scroll">
                           <div className="px-4 sm:px-6 py-4">
                             {qIsWritten ? (
                               <WrittenEvaluationPanel
