@@ -473,7 +473,9 @@ export const STUDENT_TOOLS: ToolDef[] = [
         .map(([id, board]) => boardView(id, board, items, today, limit));
       if (only && !boardViews.length) throw new ToolError(`No board '${only}' in the owner's planner`);
       const knownBoards = new Set(boards.map(([id]) => id));
-      const unattached = items.filter(([, row]) => row.boardId && !knownBoards.has(row.boardId));
+      // A card whose board is missing (or whose board was deleted) belongs to
+      // no board — it would be invisible in every board view.
+      const unattached = items.filter(([, row]) => !row.boardId || !knownBoards.has(row.boardId));
       const allCards = boardViews.reduce((s, b) => s + b.items, 0);
       const totals = {
         boards: boardViews.length,
