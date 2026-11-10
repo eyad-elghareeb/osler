@@ -1619,9 +1619,17 @@ export function startCloudSync(session: CloudSession): () => void {
             if (pushableKinds.includes("tracker")) {
               trackerTake = tracker.takeDirty();
               if (serverUpdatedAt.tracker > 0 && Object.keys(trackerTake).length === 0) {
-                // Everything already carried remotely — drop the ghost dirty
-                // kind instead of PUTting an empty records map.
-                pushableKinds.splice(pushableKinds.indexOf("tracker"), 1);
+                // Ghost dirty flag: dirtyKinds says tracker changed but the
+                // per-record queue is empty. Two causes — everything already
+                // carried remotely (typical), or the queue was lost on a
+                // reload (trackerDirty is in-memory, dirtyKinds is persisted).
+                // An empty kind entry used to fall through to a blank body the
+                // worker answers 400 — never self-healing. Push the whole kind
+                // instead: the server merge is a no-op for records that already
+                // match, and either way the response refreshes the baseline and
+                // the kind leaves the dirty set. The (empty) queue is not
+                // cleared, so genuinely new edits still re-enter it after.
+                trackerTake = null;
               }
             }
             const payload = storage.exportSyncSnapshot(
