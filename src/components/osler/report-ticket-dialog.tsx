@@ -119,8 +119,12 @@ export function ReportTicketDialog({
           <DialogDescription>{t("support.desc")}</DialogDescription>
         </DialogHeader>
 
-        <div className="grid gap-3 py-1">
-          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
+        {/* grid-cols-1 pins every track to minmax(0,1fr). An implicit `auto`
+            track sizes to its content's max-content width, so the context
+            lines (nowrap, truncated) would push this column — and the dialog
+            with it — wider than the viewport instead of being clipped. */}
+        <div className="grid grid-cols-1 gap-3 py-1">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
             {/* grid-cols-1 constrains the nested implicit column (auto-sized to
                 the trigger's max-content width) to the wrapper's real track, so
                 a wide select can't overflow into the neighbouring field. */}
@@ -150,7 +154,7 @@ export function ReportTicketDialog({
             </div>
           </div>
 
-          <div className="grid gap-1.5">
+          <div className="grid grid-cols-1 gap-1.5">
             <Label htmlFor="ticket-message">{t("support.messageLabel")}</Label>
             <Textarea
               id="ticket-message"
@@ -162,7 +166,7 @@ export function ReportTicketDialog({
             />
           </div>
 
-          <div className="rounded-lg border border-border bg-muted/40 px-3 py-2">
+          <div className="min-w-0 rounded-lg border border-border bg-muted/40 px-3 py-2">
             <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground mb-1">
               <TriangleAlert className="size-3" />
               {t("support.attachContext")}
