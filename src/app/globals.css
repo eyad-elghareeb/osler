@@ -1829,12 +1829,11 @@ html[dir="rtl"] .osler-anim-slide-end { animation-name: osler-slide-in-end-rtl; 
 
 /* ── Proximity sidebar reveal ─────────────────────────────────────────────
  * The explanation panel fades to full opacity across the same window the
- * column hand-animates open (use-proximity-sidebar's 280ms), so the content
- * arrives with the rail instead of popping in fully formed. The class is
- * present only while the panel is expanded; re-adding it on each expand
- * restarts the animation, folding removes it (the panel is clipped away
- * instantly anyway). Opacity only — direction-agnostic, no bleed over the
- * question column during the growth. */
+ * panel slides in (use-proximity-sidebar's 280ms), so the content arrives
+ * with the rail instead of popping in fully formed. The class is present
+ * only while the panel is expanded; re-adding it on each expand restarts
+ * the animation. Opacity only — direction-agnostic, no bleed over the
+ * question column during the slide. */
 @keyframes osler-prox-reveal {
   from { opacity: 0.4; }
 }
@@ -1844,16 +1843,14 @@ html[dir="rtl"] .osler-anim-slide-end { animation-name: osler-slide-in-end-rtl; 
  * the strip starts closing — that's an in/out path discontinuity. While
  * this class is ON the content stays visible (dimmed to the same 0.4 floor
  * the reveal starts from) until the collapse nearly finishes, then clears.
- * Warning-free asymmetry: transitions run on class ADDITION only — removing
- * the class (expand) reveals at full opacity instantly, so the easy-reveal
- * is never blocked behind a visibility delay. */
+ * The panel itself slides out of the column's clip, so the dim is all that
+ * is left of it; the `inert` attribute on the panel keeps it out of the
+ * focus order and the a11y tree (visibility is deliberately NOT used here —
+ * a hidden element cannot be seen sliding in). */
 .osler-prox-inert {
-  visibility: hidden;
   pointer-events: none;
   opacity: 0.4;
-  transition:
-    opacity 0.18s cubic-bezier(0.32, 0.72, 0, 1),
-    visibility 0s 0.26s;
+  transition: opacity 0.18s cubic-bezier(0.32, 0.72, 0, 1);
 }
 /* Reduced motion / animations-off: no dim window — the inert content clears
  * the instant the fold state lands (the global !important duration reset

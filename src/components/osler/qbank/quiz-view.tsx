@@ -708,6 +708,27 @@ export function QuizView({
   }, [isSplitDragging]);
   const swipeX = useMotionValue(0);
   const [carouselWidth, setCarouselWidth] = React.useState(0);
+  // The split container's width — the proximity panel's own width is derived
+  // from it (the panel keeps a CONSTANT width and slides; the column only
+  // clips it). Measured in a layout effect so the first paint already has
+  // the right geometry and never shows a stretched panel first.
+  const [splitWidth, setSplitWidth] = React.useState(0);
+  // The panel's width transition must not run on its FIRST application — the
+  // panel would visibly grow from the column's width, which is exactly the
+  // stretch this replaces. Armed once the geometry has settled.
+  const [splitAnimated, setSplitAnimated] = React.useState(false);
+  React.useLayoutEffect(() => {
+    const el = splitContainerRef.current;
+    if (!el) return;
+    const measure = () => setSplitWidth(el.getBoundingClientRect().width);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  React.useEffect(() => {
+    if (splitWidth > 0) setSplitAnimated(true);
+  }, [splitWidth]);
 
   // ── Proximity-collapsible explanation sidebar (opt-in) ────────────────
   // `desktopSplit && proximitySidebar` arms the hook: the explanation column
@@ -728,6 +749,22 @@ export function QuizView({
   const proxTransition = proximityEnabled
     ? { transition: `flex-grow ${proxMs}ms ${MOTION_EASE_CSS}, flex-basis ${proxMs}ms ${MOTION_EASE_CSS}, width ${proxMs}ms ${MOTION_EASE_CSS}` }
     : undefined;
+  // The proximity panel's geometry.
+  //
+  // The column used to GROW, squeezing the explanation card wider/narrower
+  // as it folded — the content stretched. Now the column is only the CLIP:
+  // the panel keeps the width it has when expanded (the container minus the
+  // question column's share) and SLIDES in from the inline-end edge. Both
+  // motions run over the same window with the same curve, so the panel's
+  // leading edge stays flush with the question column the whole way — the
+  // panel arrives from the side instead of being resized (Apple §7: enter
+  // and exit along the same path).
+  const PROX_RAIL_PX = 36; // the folded rail's width (2.25rem)
+  const proxPanelWidth = splitWidth > 0 ? Math.max(0, splitWidth * (1 - splitRatio)) : 0;
+  // How far the panel has to travel to clear the rail: its own width minus
+  // the rail it hides behind.
+  const proxSlide = Math.max(0, proxPanelWidth - PROX_RAIL_PX);
+  const proxSlideX = rtl ? -proxSlide : proxSlide;
   // Carousel travel direction: in RTL the answer panel sits to the LEFT
   // of the question panel (flex row flows right-to-left), so revealing
   // it is a +width shift; in LTR it is -width. Every swipeX target and
@@ -2062,11 +2099,14 @@ export function QuizView({
                           ? "w-full flex-none"
                           : proxExpanded ? "flex-1 min-w-0" : "flex-none",
                         "flex flex-col min-h-0 bg-muted/20",
-                        // Expand hand-off: panel content fades to full while
-                        // the column hand-animates open (toggles restart the
-                        // keyframe on each expand; fold clips instantly).
-                        proximityEnabled && proxExpanded && "osler-prox-reveal",
-                        proximityEnabled && !proxExpanded && "overflow-hidden"
+                        // Proximity mode: the column is the CLIP for the sliding
+                        // panel — it stays clipped the whole way so the panel
+                        // can never paint over the question column.
+                        proximityEnabled && "overflow-hidden",
+                        // Expand hand-off: the panel content fades to full
+                        // while it slides in (toggles restart the keyframe on
+                        // each expand).
+                        proximityEnabled && proxExpanded && "osler-prox-reveal"
                       )}
                       style={
                         mobileTabsActive || !proximityEnabled
@@ -2079,21 +2119,22 @@ export function QuizView({
                     >
                       {/* Folded rail — a slim strip at the inline-end screen
                           edge; expanding slides the explanation panel out of
-                          that side (flex-basis/grow animate together with the
-                          question column's width on the other side). The
+                          that side (the panel travels in while the question
+                          column's width animates on the other side). The
                           chevron is the expand affordance for touch devices
                           and keyboard-only users; pointer-follow handles the
-                          rest. Content renders underneath, inert (visibility
-                          keeps it out of the focus order and the a11y tree). */}
+                          rest. The panel content renders underneath, inert
+                          (the `inert` attribute keeps it out of the focus
+                          order and the a11y tree while it is folded away). */}
                       {proximityEnabled && !proxExpanded && (
                         /* Centered over the full rail height (absolute, not a
-                           flex sibling: the inert branches below keep layout
-                           space via visibility:hidden, so flex-1 would center
-                           only within the top half). pointer-events none on
-                           the overlay itself; only the button grabs.
-                           AnimatePresence + edge slide = the affordance hands
-                           off into the rail as the panel opens (spatial
-                           anchor: it exits toward where the panel emerges). */
+                           flex sibling: the panel below is absolutely
+                           positioned, so flex-1 would center only within the
+                           top half). pointer-events none on the overlay
+                           itself; only the button grabs. AnimatePresence +
+                           edge slide = the affordance hands off into the
+                           rail as the panel opens (spatial anchor: it exits
+                           toward where the panel emerges). */
                         <AnimatePresence initial={false}>
                           <motion.div
                             key="prox-rail-toggle"
@@ -2116,9 +2157,43 @@ export function QuizView({
                           </motion.div>
                         </AnimatePresence>
                       )}
-                      {/* The two content branches below inert themselves while
-                          folded (fixed rail button stays interactive on top). */}
-
+                      {/* The panel content — the box that SLIDES.
+                          In proximity mode it is absolutely positioned at the
+                          column's inline-end edge with a CONSTANT width, and
+                          the column (overflow-hidden) is its clip: the content
+                          never resizes, it travels in from the side. Its
+                          leading edge stays flush with the question column
+                          through the whole travel, so it arrives from the edge
+                          rather than being resized (Apple §7: enter and exit
+                          along the same path). Without proximity the wrapper
+                          generates no box (`contents`), so the plain split
+                          lays out exactly as before. */}
+                      <motion.div
+                        className={
+                          proximityEnabled && splitWidth > 0
+                            ? "absolute inset-y-0 end-0 flex min-h-0 flex-col"
+                            : "contents"
+                        }
+                        // The slide itself is a transform (compositor-only,
+                        // Apple §11) — framer drives it, and MotionConfig
+                        // makes it instant when the user turns animations off.
+                        initial={false}
+                        animate={{ x: proxExpanded ? 0 : proxSlideX }}
+                        transition={MOTION_TRANSITION.slow}
+                        style={
+                          proximityEnabled && splitWidth > 0
+                            ? {
+                                width: proxPanelWidth,
+                                // The width rides the same window and curve as
+                                // the column's flex, so the panel's leading
+                                // edge stays flush with the question column
+                                // through the whole travel.
+                                transition: splitAnimated ? `width ${proxMs}ms ${MOTION_EASE_CSS}` : "none",
+                              }
+                            : undefined
+                        }
+                        inert={proximityEnabled && !proxExpanded ? true : undefined}
+                      >
                       {mobileTabsActive ? (
                         <div className="flex-1 min-h-0 flex flex-col">
                           <VerticalSnapGallery
@@ -2188,7 +2263,7 @@ export function QuizView({
                         <div className={cn(
                           "flex-1 overflow-y-auto osler-scroll",
                           proximityEnabled && !proxExpanded && "osler-prox-inert"
-                        )} aria-hidden={proximityEnabled && !proxExpanded ? true : undefined}>
+                        )}>
                           <div className="px-4 sm:px-6 py-4">
                             {qIsWritten ? (
                               <WrittenEvaluationPanel
@@ -2232,6 +2307,7 @@ export function QuizView({
                           </div>
                         </div>
                       )}
+                      </motion.div>
                     </div>
                   )}
                 </motion.div>
