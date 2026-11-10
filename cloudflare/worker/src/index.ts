@@ -36,7 +36,7 @@
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
-import { SYNC_KINDS, RETIRED_SYNC_KINDS, mergeKind, gzipString, gunzipBytes, gunzipBytesBounded, base64ToBytes, MAX_DOCUMENT_BYTES, MAX_STORED_PAYLOAD_BYTES } from "./sync-docs";
+import { SYNC_KINDS, RETIRED_SYNC_KINDS, mergeKind, gzipString, gunzipBytes, gunzipBytesBounded, base64ToBytes, MAX_DOCUMENT_BYTES, MAX_STORED_PAYLOAD_BYTES, type SyncKind } from "./sync-docs";
 import { readCurriculumDoc, writeCurriculumDoc } from "./curriculum";
 import { validateContent } from "./content-validation";
 import { SEGMENTED_KINDS, splitSegmentKind, baseKindOfRow, packKindSegments, projectUserStorageBytes, unchangedSegmentKinds } from "./sync-orchestrator";
@@ -1731,6 +1731,27 @@ export class SyncPushError extends Error {
  * headers. `realtimeConn` mirrors the x-osler-realtime-conn header so a poke
  * can skip the callers' own hub connection.
  */
+/**
+ * Structural per-kind gate for a sync push body, BEFORE any storage fetch: a
+ * kind whose records container is not a plain object is skipped with a
+ * per-kind error instead of failing the whole push — one corrupt kind (a
+ * stale client build, a hand-built MCP payload) must not take down the other
+ * kinds' data. `pushKinds` preserves SYNC_KINDS order; `kindErrors` maps the
+ * refused kind to its reason. Callers refuse outright when nothing is valid.
+ */
+export function splitValidPushKinds(body: any): { pushKinds: SyncKind[]; kindErrors: Record<string, string> } {
+  const pushKinds: SyncKind[] = [];
+  const kindErrors: Record<string, string> = {};
+  for (const kind of SYNC_KINDS) {
+    const entry = body[kind];
+    if (!entry || typeof entry !== "object") continue;
+    const local = entry.records;
+    if (local && typeof local === "object" && !Array.isArray(local)) pushKinds.push(kind);
+    else kindErrors[kind] = "Invalid progress document: records must be a plain object";
+  }
+  return { pushKinds, kindErrors };
+}
+
 export async function applySyncPush(
   env: Env,
   user: SyncUser,
@@ -1744,26 +1765,29 @@ export async function applySyncPush(
   const syncShard = userSyncShard(user);
   await ensureShardSchema(env, "sync", syncShard);
   const statements: any[] = []; const changedKinds: string[] = []; const response: Record<string, any> = {};
-  const bodyKinds = new Set<string>();
-  for (const kind of SYNC_KINDS) if (body[kind] && typeof body[kind] === "object") bodyKinds.add(kind);
-  const kindsToSync = SYNC_KINDS.filter((kind) => bodyKinds.has(kind));
-  if (!kindsToSync.length) throw new SyncPushError(400, { error: "Invalid progress document" });
+  const { pushKinds, kindErrors } = splitValidPushKinds(body);
+  if (!pushKinds.length) {
+    throw new SyncPushError(400, {
+      error: "Invalid progress document",
+      ...(Object.keys(kindErrors).length ? { kindErrors } : {}),
+    });
+  }
   // Fetch the storage budget and every in-flight document in parallel —
   // previously each kind's doc was awaited sequentially inside the loop,
   // stretching a multi-kind push to N round-trips.
   const [sizeRows, ...currentDocs] = await Promise.all([
     syncDb(env, syncShard).prepare("SELECT kind, raw_bytes FROM progress_documents WHERE user_id = ?").bind(user.id).all<{ kind: string; raw_bytes: number }>(),
-    ...kindsToSync.map((kind) => getDocument(env, user, kind)),
+    ...pushKinds.map((kind) => getDocument(env, user, kind)),
   ]);
   const currentByKind = new Map<string, { records: Record<string, any>; updatedAt: number }>();
-  kindsToSync.forEach((kind, i) => { currentByKind.set(kind, currentDocs[i]); });
+  pushKinds.forEach((kind, i) => { currentByKind.set(kind, currentDocs[i]); });
   // All segmented kinds in this push share ONE stored-payload SELECT and
   // one parallel gunzip, built before the merge loop runs. Previously
   // every segmented kind issued its own point-SELECT and gunzipped its
   // rows serially inside the loop — with two segmented kinds that was
   // two round-trips plus N serial decodes standing between the merges
   // and the writes.
-  const segmentedInPush = kindsToSync.filter((kind) => SEGMENTED_KINDS.has(kind));
+  const segmentedInPush = pushKinds.filter((kind) => SEGMENTED_KINDS.has(kind));
   // The trailing .catch keeps a fire-and-forget SELECT (an OCC 409 or an
   // early 400 below) from surfacing as an unhandled rejection; the
   // awaiting site still treats null as "comparison unavailable".
@@ -1814,9 +1838,8 @@ export async function applySyncPush(
     segmented?: { segments: ReturnType<typeof packKindSegments>["segments"]; segmentBytes: number[] };
     encoded: Promise<Array<string | null> | string>;
   }> = [];
-  for (const kind of kindsToSync) {
+  for (const kind of pushKinds) {
     const local = body[kind].records;
-    if (!local || typeof local !== "object" || Array.isArray(local)) throw new SyncPushError(400, { error: "Invalid progress document" });
     const current = currentByKind.get(kind)!;
     // Per-kind optimistic concurrency: each document compares against
     // the updatedAt snapshot the client saw for THAT kind, so a qbank
@@ -1919,7 +1942,7 @@ export async function applySyncPush(
   // check, so a 413 still leaves the pool untouched.
   const projectedBytes = projectUserStorageBytes({
     rows: sizeRows.results || [],
-    pushedKinds: bodyKinds,
+    pushedKinds: new Set<string>(pushKinds),
     retiredKinds: retiredSet,
     changedKindBytes,
   });
@@ -1939,8 +1962,12 @@ export async function applySyncPush(
   }
   // Include the storage budget in the PUT response so push-only sync
   // cycles (which no longer HEAD first) keep the client's quota widget
-  // fresh without an extra request.
-  return { response, quota: { usedBytes: projectedBytes, limitBytes: MAX_USER_STORAGE_BYTES } };
+  // fresh without an extra request. Per-kind structural refusals ride the
+  // same envelope ("errors" is never a valid kind name, so no collision).
+  return {
+    response: Object.keys(kindErrors).length ? { ...response, errors: kindErrors } : response,
+    quota: { usedBytes: projectedBytes, limitBytes: MAX_USER_STORAGE_BYTES },
+  };
 }
 
 async function getSyncHead(env: Env, user: SyncUser): Promise<{ timestamps: Record<string, number>; counts: Record<string, number>; usedBytes: number }> {
@@ -10413,12 +10440,22 @@ export default {
           const since = Number(raw);
           if (raw != null && !isNaN(since)) sinceByKind[kind] = since;
         }
-        const { response, quota } = await applySyncPush(env, session.user, body, {
-          sinceByKind: Object.keys(sinceByKind).length ? sinceByKind : undefined,
-          realtimeConn: request.headers.get("x-osler-realtime-conn"),
-          waitUntil: (promise) => ctx.waitUntil(promise),
-        });
-        return json({ ...response, quota }, 200, origin, log);
+        // applySyncPush throws SyncPushError for client-side faults (invalid
+        // body, conflict, quota) — re-throwing would surface them as a 500
+        // from the catch below and send clients into an endless retry loop.
+        // Convert to the error's own status + payload instead.
+        let pushed: { response: Record<string, any>; quota: { usedBytes: number; limitBytes: number } };
+        try {
+          pushed = await applySyncPush(env, session.user, body, {
+            sinceByKind: Object.keys(sinceByKind).length ? sinceByKind : undefined,
+            realtimeConn: request.headers.get("x-osler-realtime-conn"),
+            waitUntil: (promise) => ctx.waitUntil(promise),
+          });
+        } catch (error: any) {
+          if (error instanceof SyncPushError) return json(error.payload, error.status, origin, log);
+          throw error;
+        }
+        return json({ ...pushed.response, quota: pushed.quota }, 200, origin, log);
       }
 
       return json({ error: "Not found" }, 404, origin, log);

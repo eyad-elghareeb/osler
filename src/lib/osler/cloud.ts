@@ -51,6 +51,10 @@ const ROTATION_RACE_BACKOFF_MS = 750;
 // Storage-quota (413) retry: a permanent limit only clears when the user
 // frees space, so a slow pull-biased cycle beats the expo 30s cap.
 const QUOTA_RETRY_DELAY_MS = 15 * 60_000;
+// Cooldown for kinds structurally refused by a sync push (invalid records
+// container): retrying the unchanged payload can never succeed, so refused
+// kinds park for this long instead of hammering the worker on backoff.
+const QUARANTINE_RETRY_DELAY_MS = 15 * 60_000;
 // Only gzip request bodies that actually benefit from it (large sync snapshots).
 const GZIP_BODY_THRESHOLD = 4 * 1024;
 
@@ -1453,6 +1457,16 @@ export function startCloudSync(session: CloudSession): () => void {
   // Retry-After hint wins over the exponential guess for exactly one retry,
   // so a throttled herd spreads out instead of marching in lockstep.
   let retryDelayOverrideMs = 0;
+  // Quarantine cooldowns for kinds the server structurally refused (invalid
+  // records container → 400 or a per-kind `errors` entry). Refused kinds stay
+  // dirty (nothing is lost) but are excluded from push payloads until the
+  // cooldown lapses — an unchanged payload can never succeed, so backoff
+  // retries would just hammer the worker forever.
+  const quarantineUntil: Partial<Record<SyncKind, number>> = {};
+  let lastQuarantineNotify = 0;
+  // Kinds carried by the most recent push attempt (updated right before the
+  // PUT) — the 400 catch quarantines exactly these, never the whole set.
+  let attemptedPushKinds: SyncKind[] = [];
   let timer: ReturnType<typeof setTimeout> | null = null;
   // Set when a cycle must reconcile against the server's full kind-timestamp
   // list first (startup, Sync Now, offline→online, 401/409 recovery): run the
@@ -1574,46 +1588,70 @@ export function startCloudSync(session: CloudSession): () => void {
         }
 
         if (activeKindsToPush.length > 0) {
-          const headers: Record<string, string> = {};
-          for (const kind of activeKindsToPush) {
-            if (serverUpdatedAt[kind] > 0) headers[`x-sync-since-${kind}`] = String(serverUpdatedAt[kind]);
-          }
-          // Lets the realtime hub skip this connection when poking (it just
-          // pushed; it doesn't need to pull its own change back).
-          headers["x-osler-realtime-conn"] = getRealtimeConnId();
-          // Tracker records push per-record: once the server has a baseline,
-          // carry only the locally-dirtied records instead of the whole kind
-          // doc. Records re-edited between take and clear re-enter the dirty
-          // set (see tracker.takeDirty/clearDirty), so nothing is lost.
-          let trackerTake: Record<string, number> | null = null;
-          if (activeKindsToPush.includes("tracker")) {
-            trackerTake = tracker.takeDirty();
-            if (serverUpdatedAt.tracker > 0 && Object.keys(trackerTake).length === 0) {
-              // Everything already carried remotely — drop the ghost dirty
-              // kind instead of PUTting an empty records map.
-              activeKindsToPush.splice(activeKindsToPush.indexOf("tracker"), 1);
-            }
-          }
-          const payload = storage.exportSyncSnapshot(
-            activeKindsToPush,
-            trackerTake && serverUpdatedAt.tracker > 0 ? { trackerIds: Object.keys(trackerTake) } : undefined,
-          );
-          const pushedResult = await request<Record<string, { records: Record<string, unknown>; updatedAt: number }> & { quota?: { usedBytes: number; limitBytes: number } }>("/v1/sync", {
-            method: "PUT",
-            headers,
-            body: JSON.stringify(payload),
-          }, currentSession.token);
+          // Quarantine filter: structurally-refused kinds sit out this cycle
+          // (still dirty — they retry once per cooldown expiry or when a new
+          // local change re-dirties them).
+          const nowMs = Date.now();
+          const pushableKinds = activeKindsToPush.filter((kind) => (quarantineUntil[kind] ?? 0) <= nowMs);
 
-          for (const kind of activeKindsToPush) {
-            if (pushedResult[kind]?.updatedAt) {
-              serverUpdatedAt[kind] = pushedResult[kind].updatedAt;
+          if (pushableKinds.length === 0) {
+            // Every active kind is quarantined — nothing to send, so the cycle
+            // is done rather than a no-op request. Surface the reason once per
+            // cooldown so the widget doesn't silently claim "synced".
+            if (nowMs - lastQuarantineNotify > QUARANTINE_RETRY_DELAY_MS) {
+              lastQuarantineNotify = nowMs;
+              window.dispatchEvent(new CustomEvent("osler-cloud-sync-error", { detail: { error: "Sync push refused: some data was rejected by the server" } }));
             }
-            dirtyKinds.delete(kind);
+            notifySyncStatus("offline");
+          } else {
+            const headers: Record<string, string> = {};
+            for (const kind of pushableKinds) {
+              if (serverUpdatedAt[kind] > 0) headers[`x-sync-since-${kind}`] = String(serverUpdatedAt[kind]);
+            }
+            // Lets the realtime hub skip this connection when poking (it just
+            // pushed; it doesn't need to pull its own change back).
+            headers["x-osler-realtime-conn"] = getRealtimeConnId();
+            // Tracker records push per-record: once the server has a baseline,
+            // carry only the locally-dirtied records instead of the whole kind
+            // doc. Records re-edited between take and clear re-enter the dirty
+            // set (see tracker.takeDirty/clearDirty), so nothing is lost.
+            let trackerTake: Record<string, number> | null = null;
+            if (pushableKinds.includes("tracker")) {
+              trackerTake = tracker.takeDirty();
+              if (serverUpdatedAt.tracker > 0 && Object.keys(trackerTake).length === 0) {
+                // Everything already carried remotely — drop the ghost dirty
+                // kind instead of PUTting an empty records map.
+                pushableKinds.splice(pushableKinds.indexOf("tracker"), 1);
+              }
+            }
+            const payload = storage.exportSyncSnapshot(
+              pushableKinds,
+              trackerTake && serverUpdatedAt.tracker > 0 ? { trackerIds: Object.keys(trackerTake) } : undefined,
+            );
+            attemptedPushKinds = [...pushableKinds];
+            const pushedResult = await request<Record<string, { records: Record<string, unknown>; updatedAt: number }> & { quota?: { usedBytes: number; limitBytes: number }; errors?: Record<string, string> }>("/v1/sync", {
+              method: "PUT",
+              headers,
+              body: JSON.stringify(payload),
+            }, currentSession.token);
+
+            for (const kind of pushableKinds) {
+              // Per-kind structural refusal rides the 200 envelope: keep the
+              // kind dirty and quarantine it instead of marking it synced.
+              if (pushedResult.errors?.[kind]) {
+                quarantineUntil[kind] = Date.now() + QUARANTINE_RETRY_DELAY_MS;
+                continue;
+              }
+              if (pushedResult[kind]?.updatedAt) {
+                serverUpdatedAt[kind] = pushedResult[kind].updatedAt;
+              }
+              dirtyKinds.delete(kind);
+            }
+            if (trackerTake) tracker.clearDirty(trackerTake);
+            ingestQuota(pushedResult.quota);
+            lastSyncAt = Date.now();
+            notifySyncStatus("synced", lastSyncAt);
           }
-          if (trackerTake) tracker.clearDirty(trackerTake);
-          ingestQuota(pushedResult.quota);
-          lastSyncAt = Date.now();
-          notifySyncStatus("synced", lastSyncAt);
         } else {
           // Every requested kind is gated off on this instance — nothing
           // left to push, so the cycle is done, not stuck.
@@ -1708,6 +1746,17 @@ export function startCloudSync(session: CloudSession): () => void {
           const hint = typeof error.retryAfterMs === "number" ? error.retryAfterMs : Math.min(RETRY_BASE_MS * 2 ** retryCount, RETRY_MAX_MS);
           const jittered = hint * (0.8 + Math.random() * 0.4);
           retryDelayOverrideMs = Math.min(Math.max(1_000, Math.round(jittered)), RETRY_MAX_MS);
+          notifySyncStatus("offline");
+        } else if (error.status === 400) {
+          // Structural refusal (invalid progress document): the unchanged
+          // payload can never succeed, so quarantining beats the 30s backoff
+          // hammer. Kinds stay dirty — the cooldown expiry or the next local
+          // change retries them once per cycle.
+          for (const kind of attemptedPushKinds) quarantineUntil[kind] = Date.now() + QUARANTINE_RETRY_DELAY_MS;
+          if (Date.now() - lastQuarantineNotify > QUARANTINE_RETRY_DELAY_MS) {
+            lastQuarantineNotify = Date.now();
+            window.dispatchEvent(new CustomEvent("osler-cloud-sync-error", { detail: { error: error.message } }));
+          }
           notifySyncStatus("offline");
         }
       } else {
