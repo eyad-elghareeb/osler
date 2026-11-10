@@ -765,6 +765,8 @@ export const en = {
     "qbank.settings.allowRetry.desc": "Show a retry button after answering in tutor mode. Off keeps the test forward-only.",
     "qbank.settings.confirmFinish": "Confirm before ending the test",
     "qbank.settings.confirmFinish.desc": "Show a confirmation step when you tap End Test on the last question, so a stray tap can't finish the session.",
+    "qbank.settings.verticalSnap": "Vertical snap gallery",
+    "qbank.settings.verticalSnap.desc": "Show one question per page and swipe between them. Turn it off to read the questions as one continuous scroll.",
     "qbank.settings.timerWarn": "Low-time warning",
     "qbank.settings.timerWarn.desc": "Timed mode turns the clock red when less than this much time remains.",
     "qbank.settings.timerWarn.minutes": "{n} min",

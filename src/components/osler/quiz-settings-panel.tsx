@@ -296,6 +296,17 @@ export function QuizSettingsPanel({
             </Field>
 
             <Field
+              label={t("qbank.settings.verticalSnap")}
+              description={t("qbank.settings.verticalSnap.desc")}
+              row
+            >
+              <Switch
+                checked={settings.verticalSnap ?? true}
+                onCheckedChange={(v) => update({ verticalSnap: v })}
+              />
+            </Field>
+
+            <Field
               label={t("qbank.settings.timerWarn")}
               description={t("qbank.settings.timerWarn.desc")}
               hint={t("qbank.settings.timerWarn.minutes", { n: Math.round((settings.timerWarnSec ?? 300) / 60) })}

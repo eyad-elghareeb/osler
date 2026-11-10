@@ -311,6 +311,12 @@ export function QuizView({
   const highlightColor = tool !== null && tool !== ERASER_TOOL ? tool : color;
   // Live quiz settings (font, weight, line height, auto-submit, layout, alignment)
   const { settings: quizSettingsState, update: updateQuizSettings } = useQuizSettings();
+  // Vertical snap gallery for the question column. On (the default) the
+  // questions are one page each, Reels-style; off, they are ONE continuous
+  // scroll and the active question is scrolled into view instead.
+  const verticalSnap = quizSettingsState.verticalSnap ?? true;
+  const continuousScrollRef = React.useRef<HTMLDivElement | null>(null);
+  const continuousQuestionRef = React.useRef<HTMLDivElement | null>(null);
   const [articleSearchOpen, setArticleSearchOpen] = React.useState(false);
   const [toolsOpen, setToolsOpen] = React.useState(false);
   const [reportOpen, setReportOpen] = React.useState(false);
@@ -771,6 +777,55 @@ export function QuizView({
   // rubber-band bound below derives from this sign.
   const answerSign = rtl ? 1 : -1;
   const answerX = answerSign * carouselWidth;
+
+  // Continuous mode (vertical snap off): keep the ACTIVE question in view.
+  // The navigator, the next/prev buttons and the keyboard all move
+  // `current`; without this the view would keep showing whatever the reader
+  // last scrolled to.
+  const continuousCurrentRef = React.useRef(session.current);
+  continuousCurrentRef.current = session.current;
+  React.useEffect(() => {
+    if (verticalSnap) return;
+    const el = continuousQuestionRef.current;
+    const container = continuousScrollRef.current;
+    if (!el || !container) return;
+    // Already in view? Then the reader is looking at it — never yank the
+    // scroll (this also stops the scroll-spy below from fighting the scroll
+    // it just caused).
+    const box = container.getBoundingClientRect();
+    const rect = el.getBoundingClientRect();
+    if (rect.top < box.top + box.height * 0.6 && rect.bottom > box.top) return;
+    const reduced = typeof window !== "undefined"
+      && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    // The question's own offset inside the scroller — scrolling the
+    // container directly keeps the sticky question header in place.
+    const top = el.offsetTop - container.offsetTop;
+    container.scrollTo({ top, behavior: reduced ? "auto" : "smooth" });
+  }, [verticalSnap, session.current, session.questions.length]);
+
+  // Continuous mode: the question crossing the middle of the viewport IS
+  // the active one — the explanation column and the navigator follow the
+  // reading position instead of the last button press.
+  React.useEffect(() => {
+    if (verticalSnap) return;
+    const container = continuousScrollRef.current;
+    if (!container || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          const idx = Number((entry.target as HTMLElement).dataset.continuousIndex);
+          if (Number.isInteger(idx) && idx !== continuousCurrentRef.current) onJumpTo(idx);
+          break;
+        }
+      },
+      // A narrow band across the middle of the scroller: the question that
+      // crosses it is the one being read.
+      { root: container, rootMargin: "-45% 0px -45% 0px", threshold: 0 },
+    );
+    container.querySelectorAll("[data-continuous-index]").forEach((el) => observer.observe(el));
+    return () => observer.disconnect();
+  }, [verticalSnap, session.questions.length, onJumpTo]);
 
   // Measure viewport width for the carousel translation target.
   // Using window.innerWidth directly — reliable on mobile and avoids
@@ -1988,20 +2043,46 @@ export function QuizView({
                     }
                   >
                       <div className={cn("flex-1 min-h-0 flex flex-col px-4 sm:px-6", isSplitMode ? "py-4" : "lg:px-8 py-6", contentAlignClass)}>
-                      <VerticalSnapGallery
-                        items={session.questions}
-                        currentIndex={session.current}
-                        onNavigateNext={goNext}
-                        onNavigatePrev={goPrev}
-                        disabled={!canSwipeQuestion}
-                        rtl={rtl}
-                        threshold={90}
-                        className="flex-1 min-h-0 w-full"
-                        cardClassName="w-full h-full"
-                        renderItem={(_item, idx, interactive) =>
-                          renderQuestionContent(idx, interactive)
-                        }
-                      />
+                      {verticalSnap ? (
+                        <VerticalSnapGallery
+                          items={session.questions}
+                          currentIndex={session.current}
+                          onNavigateNext={goNext}
+                          onNavigatePrev={goPrev}
+                          disabled={!canSwipeQuestion}
+                          rtl={rtl}
+                          threshold={90}
+                          className="flex-1 min-h-0 w-full"
+                          cardClassName="w-full h-full"
+                          renderItem={(_item, idx, interactive) =>
+                            renderQuestionContent(idx, interactive)
+                          }
+                        />
+                      ) : (
+                        /* Continuous mode — the questions are ONE scroll, not
+                           one page each. The active question is scrolled into
+                           view when it changes (the navigator, the next/prev
+                           buttons and the keyboard all move `current`). */
+                        <div ref={continuousScrollRef} className="flex-1 min-h-0 overflow-y-auto osler-scroll">
+                          {session.questions.map((question, idx) => (
+                            <div
+                              key={question.id}
+                              ref={idx === session.current ? continuousQuestionRef : undefined}
+                              data-continuous-index={idx}
+                              // The whole pack is in the DOM here, so the
+                              // off-screen questions are skipped by the
+                              // renderer until they scroll near — the layout
+                              // (and the scroll offsets) stays exact.
+                              style={{ contentVisibility: "auto", containIntrinsicSize: "auto 420px" }}
+                              className={cn(
+                                idx < session.questions.length - 1 && "border-b border-border/60 pb-6 mb-6",
+                              )}
+                            >
+                              {renderQuestionContent(idx, true)}
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   </div>
 
