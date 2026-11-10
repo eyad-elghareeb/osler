@@ -776,9 +776,10 @@ export function QuizView({
   // and exit along the same path).
   const PROX_RAIL_PX = 36; // the folded rail's width (2.25rem)
   const proxPanelWidth = splitWidth > 0 ? Math.max(0, splitWidth * (1 - splitRatio)) : 0;
-  // How far the panel has to travel to clear the rail: its own width minus
-  // the rail it hides behind.
-  const proxSlide = Math.max(0, proxPanelWidth - PROX_RAIL_PX);
+  // How far the panel travels: its WHOLE width, so it enters from the side
+  // as a complete drawer — off-screen at the start, whole once it is on
+  // screen. The column only clips what is past the screen's edge.
+  const proxSlide = proxPanelWidth;
   const proxSlideX = rtl ? -proxSlide : proxSlide;
   // Carousel travel direction: in RTL the answer panel sits to the LEFT
   // of the question panel (flex row flows right-to-left), so revealing
@@ -2184,53 +2185,58 @@ export function QuizView({
                         mobileTabsActive
                           ? "w-full flex-none"
                           : proxExpanded ? "flex-1 min-w-0" : "flex-none",
-                        "flex flex-col min-h-0 bg-muted/20",
-                        // Proximity mode: the column is the CLIP for the sliding
-                        // panel — it stays clipped the whole way so the panel
-                        // can never paint over the question column. Nothing
-                        // fades here: the slide IS the motion (a fade on top
-                        // of it made the content arrive out of a dim).
-                        proximityEnabled && "overflow-hidden"
+                        "flex flex-col min-h-0",
+                        // Proximity mode: the column holds NO surface of its
+                        // own — the panel carries it, and the rail strip
+                        // carries it while the panel is away. A surface here
+                        // would show as a growing band between the question
+                        // column and the arriving panel.
+                        proximityEnabled ? "bg-transparent" : "bg-muted/20",
+                        // The panel paints WHOLE: `clip` (not `hidden`) lets
+                        // it overflow the column without creating a scroll
+                        // container, and the clip margin gives it the room
+                        // it needs to render beyond the column's edge.
+                        proximityEnabled && "overflow-clip"
                       )}
                       style={
                         mobileTabsActive || !proximityEnabled
                           ? undefined
                           : {
                               flex: proxExpanded ? "1 1 0%" : "0 0 2.25rem",
+                              overflowClipMargin: `${proxPanelWidth + PROX_RAIL_PX}px`,
                               ...proxTransition,
                             }
                       }
                     >
                       {/* Folded rail — a slim strip at the inline-end screen
-                          edge; expanding slides the explanation panel out of
-                          that side (the panel travels in while the question
-                          column's width animates on the other side). The
-                          chevron is the expand affordance for touch devices
-                          and keyboard-only users; pointer-follow handles the
-                          rest. The panel content renders underneath, inert
-                          (the `inert` attribute keeps it out of the focus
-                          order and the a11y tree while it is folded away). */}
+                          edge; expanding slides the explanation panel in from
+                          that side as a whole drawer (it is off-screen until
+                          it arrives, so it is never clipped or half-drawn).
+                          The chevron is the expand affordance for touch
+                          devices and keyboard-only users; pointer-follow
+                          handles the rest. The panel content renders
+                          underneath, inert (the `inert` attribute keeps it
+                          out of the focus order and the a11y tree while it
+                          is folded away). */}
                       {proximityEnabled && !proxExpanded && (
-                        /* Centered over the full rail height (absolute, not a
-                           flex sibling: the panel below is absolutely
+                        /* A strip pinned to the inline-end edge (absolute,
+                           not a flex sibling: the panel below is absolutely
                            positioned, so flex-1 would center only within the
                            top half). pointer-events none on the overlay
-                           itself; only the button grabs. AnimatePresence +
-                           edge slide = the affordance hands off into the
-                           rail as the panel opens (spatial anchor: it exits
-                           toward where the panel emerges). */
+                           itself; only the button grabs. It clears as the
+                           panel slides over it. */
                         <AnimatePresence initial={false}>
                           <motion.div
                             key="prox-rail-toggle"
-                            /* Opaque: the panel's leading edge sits inside the
-                               rail, so a translucent strip would show a
-                               bright sliver of the explanation's first
-                               line. */
-                            className="absolute inset-0 flex items-center justify-center pointer-events-none bg-background"
+                            /* Pinned to the column's START edge — the side
+                               the question column is on, which is where the
+                               folded rail sits. The panel slides in over it
+                               and covers the handle as it arrives. */
+                            className="absolute inset-y-0 start-0 w-9 flex items-center justify-center pointer-events-none"
                             initial={{ opacity: 0 }}
                             animate={{ opacity: 1 }}
-                            exit={{ opacity: 0, x: rtl ? -18 : 18 }}
-                            transition={MOTION_TRANSITION.fast}
+                            exit={{ opacity: 0 }}
+                            transition={{ duration: 0.1 }}
                           >
                             <Button
                               variant="ghost"
@@ -2259,7 +2265,7 @@ export function QuizView({
                       <motion.div
                         className={
                           proximityEnabled && splitWidth > 0
-                            ? "absolute inset-y-0 end-0 flex min-h-0 flex-col"
+                            ? "absolute inset-y-0 end-0 flex min-h-0 flex-col bg-muted/20"
                             : "contents"
                         }
                         // The slide itself is a transform (compositor-only,
