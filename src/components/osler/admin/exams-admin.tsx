@@ -1533,6 +1533,7 @@ export function ExamScoresPanel({ exam, onBack }: { exam: AdminExam; onBack: () 
       subtitle={t("admin.exams.scoresSubtitle")}
       breadcrumbs={[{ label: t("admin.exams.title"), href: "/admin/exams" }, { label: exam.title }]}
       inlineIcon={FileBadge}
+      stackActions
       actions={
         <div className="flex flex-wrap items-center gap-1.5">
           <Button

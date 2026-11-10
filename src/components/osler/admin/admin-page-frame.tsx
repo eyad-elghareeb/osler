@@ -22,6 +22,9 @@ interface AdminPageFrameProps {
   breadcrumbs?: AdminBreadcrumb[];
   /** Right-aligned header actions (buttons, badges). */
   actions?: React.ReactNode;
+  /** On phones the action row drops to its own line beneath the title, so
+   *  a wide button set (Scores panel ships 7) never squeezes the heading. */
+  stackActions?: boolean;
   children: React.ReactNode;
 }
 
@@ -31,6 +34,7 @@ export function AdminPageFrame({
   inlineIcon,
   breadcrumbs,
   actions,
+  stackActions,
   children,
 }: AdminPageFrameProps) {
   const { t } = useI18n();
@@ -70,6 +74,7 @@ export function AdminPageFrame({
           title={title}
           subtitle={subtitle}
           actions={actions}
+          stackActions={stackActions}
         />
         {children}
       </div>
