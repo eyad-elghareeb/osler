@@ -122,6 +122,19 @@ export const MOTION_SPRING = {
    * page) but equally overshoot-free.
    */
   pager: { type: "spring" as const, stiffness: 500, damping: 40 },
+  /**
+   * The proximity sidebar's reveal. Critically damped (zeta ~1.0: 45 /
+   * 2*sqrt(500)), so it settles in ~220ms with zero overshoot.
+   *
+   * Critically damped is not a taste call here: the panel's travel and the
+   * two columns' widths are driven by ONE progress value, so the panel's
+   * leading edge stays flush with the question column at every frame. An
+   * overshoot would let the panel cross that edge and paint over the
+   * question for a frame or two. One spring, one motion, no drift (Apple
+   * §3: animate from the presentation value, and let a re-target carry the
+   * velocity).
+   */
+  proxReveal: { type: "spring" as const, stiffness: 500, damping: 45 },
 } as const;
 
 export const MOTION_TRANSITION = {

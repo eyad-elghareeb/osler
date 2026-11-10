@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion, AnimatePresence, useMotionValue, animate } from "framer-motion";
+import { motion, AnimatePresence, useMotionValue, useTransform, useSpring, animate } from "framer-motion";
 import { ChevronLeft, ChevronRight, Flag, Check, X, Clock, Pause, Play, GraduationCap, RotateCcw, ListChecks, Timer, Sparkles, Calculator as CalcIcon, FlaskConical, BookOpen, NotebookPen, Sliders, Eye, Keyboard, Wrench, LogOut, MessageSquareWarning, PanelRightClose, PanelRightOpen } from "lucide-react";
 import { ENGINE_META } from "@/lib/osler/content";
 import { randomId } from "@/lib/osler/random";
@@ -745,35 +745,16 @@ export function QuizView({
     quizSettingsState.explanationMode === "split" && (quizSettingsState.proximitySidebar ?? false) && desktopSplit;
   const proximity = useProximitySidebar(proximityEnabled, splitContainerRef, proximityAcolRef);
   const proxExpanded = !proximityEnabled || proximity.expanded;
-  // Shared inline-size transition for the collapse/expand geometry. The
-  // tokenized slow duration (280ms) + one house curve: the fold reads as a
-  // drawer breathing open/closed, never a flap. Both columns + the rail
-  // interpolate the same window, so they move as one object.
-  const proxMs = MOTION_DURATION.slow * 1000;
-  // Shared inline-size transition for the collapse/expand geometry. The
-  // tokenized slow duration (280ms) + one house curve: the fold reads as a
-  // drawer breathing open/closed, never a flap. Both columns + the rail
-  // interpolate the same window, so they move as one object.
-  // While the divider is being DRAGGED the transition is off: the drag
-  // follows the pointer 1:1, and a transition would make the column lag
-  // behind the finger (and the panel's width drift out of step with it).
-  const proxTransition = proximityEnabled
-    ? {
-        transition: isSplitDragging
-          ? "none"
-          : `flex-grow ${proxMs}ms ${MOTION_EASE_CSS}, flex-basis ${proxMs}ms ${MOTION_EASE_CSS}, width ${proxMs}ms ${MOTION_EASE_CSS}`,
-      }
-    : undefined;
   // The proximity panel's geometry.
   //
-  // The column used to GROW, squeezing the explanation card wider/narrower
-  // as it folded — the content stretched. Now the column is only the CLIP:
-  // the panel keeps the width it has when expanded (the container minus the
-  // question column's share) and SLIDES in from the inline-end edge. Both
-  // motions run over the same window with the same curve, so the panel's
-  // leading edge stays flush with the question column the whole way — the
-  // panel arrives from the side instead of being resized (Apple §7: enter
-  // and exit along the same path).
+  // ONE progress value drives the whole reveal: the question column's width,
+  // the explanation column's width and the panel's travel are all read from
+  // it. Driving them from one spring (instead of a CSS transition on the
+  // columns plus a framer tween on the panel) is what keeps the panel's
+  // leading edge flush with the question column at every frame — and it
+  // makes the reveal interruptible: re-targeting the spring carries the
+  // current velocity, so a pointer that comes back mid-flight reverses the
+  // panel instead of restarting it (Apple §3, §5).
   const PROX_RAIL_PX = 36; // the folded rail's width (2.25rem)
   const proxPanelWidth = splitWidth > 0 ? Math.max(0, splitWidth * (1 - splitRatio)) : 0;
   // How far the panel travels: its WHOLE width, so it enters from the side
@@ -781,6 +762,37 @@ export function QuizView({
   // screen. The column only clips what is past the screen's edge.
   const proxSlide = proxPanelWidth;
   const proxSlideX = rtl ? -proxSlide : proxSlide;
+  // The panel's own width only changes when the split is resized; it rides
+  // the house slow duration so it never drifts out of the column.
+  const proxMs = MOTION_DURATION.slow * 1000;
+  // The spring's progress: 0 = folded (rail), 1 = expanded.
+  //
+  // The source MUST be a MotionValue: framer's spring follower only watches
+  // a MotionValue source — a plain number source is read once and never
+  // re-read, so the spring would sit at its initial value and the reveal
+  // would never play (and the columns would keep their first frame's
+  // widths). The MotionValue is set in an effect, and framer carries the
+  // running spring's analytical velocity into the new target, so a pointer
+  // that comes back mid-flight reverses the panel from wherever it is
+  // instead of restarting it (Apple §3, §5).
+  const proxTarget = useMotionValue(proxExpanded ? 1 : 0);
+  React.useEffect(() => {
+    proxTarget.set(proxExpanded ? 1 : 0);
+  }, [proxExpanded, proxTarget]);
+  const proxProgress = useSpring(proxTarget, MOTION_SPRING.proxReveal);
+  // The two columns share the progress, so they can never drift apart: the
+  // question column gives up exactly what the explanation column takes.
+  const proxQcolWidthPx = useTransform(
+    proxProgress,
+    (p) => splitWidth - PROX_RAIL_PX + (splitWidth * splitRatio - (splitWidth - PROX_RAIL_PX)) * p,
+  );
+  const proxAcolWidth = useTransform(
+    proxProgress,
+    (p) => PROX_RAIL_PX + (proxPanelWidth - PROX_RAIL_PX) * p,
+  );
+  // The panel travels with the same progress — its leading edge meets the
+  // question column's edge exactly when the reveal lands.
+  const proxPanelX = useTransform(proxProgress, (p) => proxSlideX * (1 - p));
   // Carousel travel direction: in RTL the answer panel sits to the LEFT
   // of the question panel (flex row flows right-to-left), so revealing
   // it is a +width shift; in LTR it is -width. Every swipeX target and
@@ -2043,7 +2055,7 @@ export function QuizView({
                       In continuous mode: full-width, single column.
                       Always mounted with stable width — solved↔unsolved only
                       swaps panel content, never the structure. */}
-                  <div
+                  <motion.div
                     className={cn(
                       "osler-qbank-qcol",
                       (activeItem.lang ?? "en") === "ar" && "osler-content-ar",
@@ -2055,8 +2067,11 @@ export function QuizView({
                     style={
                       desktopSplit
                         ? {
-                            width: proxExpanded ? `${splitRatio * 100}%` : "calc(100% - 2.25rem)",
-                            ...proxTransition,
+                            // Before the container is measured the share is
+                            // still known as a percentage — the pixel form
+                            // needs the measurement, and a 0-width column
+                            // would flash.
+                            width: splitWidth > 0 ? proxQcolWidthPx : `${splitRatio * 100}%`,
                           }
                         : undefined
                     }
@@ -2090,7 +2105,7 @@ export function QuizView({
                         </div>
                       )}
                     </div>
-                  </div>
+                  </motion.div>
 
                   {/* Right column: explanation / evaluation (split-screen in tutor mode only).
                       In continuous mode the explanation is rendered inside each
@@ -2178,7 +2193,7 @@ export function QuizView({
                     <div aria-hidden className={proximityEnabled ? "w-0 shrink-0 opacity-0" : "w-2 -mx-1 shrink-0"} />
                   ))}
                   {isSplitMode && (
-                    <div
+                    <motion.div
                       ref={proximityEnabled ? proximityAcolRef : undefined}
                       className={cn(
                         "osler-qbank-acol relative",
@@ -2202,9 +2217,12 @@ export function QuizView({
                         mobileTabsActive || !proximityEnabled
                           ? undefined
                           : {
-                              flex: proxExpanded ? "1 1 0%" : "0 0 2.25rem",
+                              // Its width comes from the shared progress, so
+                              // the column and the question column trade
+                              // space in lockstep.
+                              width: proxAcolWidth,
+                              flex: "none",
                               overflowClipMargin: `${proxPanelWidth + PROX_RAIL_PX}px`,
-                              ...proxTransition,
                             }
                       }
                     >
@@ -2268,22 +2286,19 @@ export function QuizView({
                             ? "absolute inset-y-0 end-0 flex min-h-0 flex-col bg-muted/20"
                             : "contents"
                         }
-                        // The slide itself is a transform (compositor-only,
-                        // Apple §11) — framer drives it, and MotionConfig
+                        // The slide is a transform (compositor-only, Apple §11)
+                        // driven by the SAME progress as the two columns, so
+                        // the panel's leading edge stays flush with the
+                        // question column through the whole travel. MotionConfig
                         // makes it instant when the user turns animations off.
-                        initial={false}
-                        animate={{ x: proxExpanded ? 0 : proxSlideX }}
-                        transition={MOTION_TRANSITION.slow}
                         style={
                           proximityEnabled && splitWidth > 0
                             ? {
                                 width: proxPanelWidth,
-                                // The width rides the same window and curve as
-                                // the column's flex, so the panel's leading
-                                // edge stays flush with the question column
-                                // through the whole travel — except while the
-                                // divider is dragged, where both must follow
-                                // the pointer exactly.
+                                x: proxPanelX,
+                                // The width only changes when the split
+                                // itself is resized; it rides the same window
+                                // so the panel never drifts out of the column.
                                 transition: splitAnimated && !isSplitDragging
                                   ? `width ${proxMs}ms ${MOTION_EASE_CSS}`
                                   : "none",
@@ -2366,7 +2381,7 @@ export function QuizView({
                         </div>
                       )}
                       </motion.div>
-                    </div>
+                    </motion.div>
                   )}
                 </motion.div>
               </>
