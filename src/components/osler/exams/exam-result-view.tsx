@@ -337,14 +337,10 @@ function ResultQuestionCard({
       initial={{ opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ delay: Math.min(index * 0.02, 0.3) }}
-      className={cn(
-        "rounded-xl border p-4",
-        isWritten
-          ? "border-border bg-muted/10"
-          : q.correct
-            ? "border-success/30 bg-success-soft"
-            : "border-destructive/30 bg-destructive-soft",
-      )}
+      // The card itself stays neutral — a full red/green wash per question
+      // turned the review into a wall of colour. The verdict badge, the
+      // answer rows and the model-answer block carry the outcome instead.
+      className="rounded-xl border border-border bg-card p-4"
       dir={contentDir}
     >
       <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
