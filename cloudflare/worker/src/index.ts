@@ -1766,11 +1766,27 @@ export async function applySyncPush(
   await ensureShardSchema(env, "sync", syncShard);
   const statements: any[] = []; const changedKinds: string[] = []; const response: Record<string, any> = {};
   const { pushKinds, kindErrors } = splitValidPushKinds(body);
+  // Retired kinds (RETIRED_SYNC_KINDS): legacy per-kind docs are dead
+  // weight now that session-bound data rides inside the sessions doc.
+  // Drop the rows lazily when they appear in a size scan — so they stop
+  // counting against the user's storage budget. Constructed up here so the
+  // no-op branch's projection and the main path below share one constant.
+  const retiredSet = new Set<string>(RETIRED_SYNC_KINDS);
   if (!pushKinds.length) {
-    throw new SyncPushError(400, {
-      error: "Invalid progress document",
-      ...(Object.keys(kindErrors).length ? { kindErrors } : {}),
-    });
+    if (Object.keys(kindErrors).length === 0) {
+      // A body with no kinds and no per-kind errors carries nothing: converge
+      // as a no-op (200 + the storage projection) instead of a 400 the client
+      // cannot act on. The machinery below handles zero kinds safely — no
+      // statements to write, retired-kind cleanup still self-heals, the
+      // response refreshes the caller's quota. This is what older/patched
+      // clients converge on, so the refusal must not exist for it.
+      const sizeRows = await syncDb(env, syncShard).prepare("SELECT kind, raw_bytes FROM progress_documents WHERE user_id = ?").bind(user.id).all<{ kind: string; raw_bytes: number }>();
+      const projected = projectUserStorageBytes({ rows: sizeRows.results || [], pushedKinds: new Set<string>(), retiredKinds: retiredSet, changedKindBytes: new Map() });
+      return { response: {}, quota: { usedBytes: projected, limitBytes: MAX_USER_STORAGE_BYTES } };
+    }
+    // Some kind pushed a structurally invalid records container: refuse so
+    // the caller can quarantine its own payload (the 400 keeps kindErrors).
+    throw new SyncPushError(400, { error: "Invalid progress document", kindErrors });
   }
   // Fetch the storage budget and every in-flight document in parallel —
   // previously each kind's doc was awaited sequentially inside the loop,
@@ -1794,11 +1810,11 @@ export async function applySyncPush(
   const storedRowsPromise = segmentedInPush.length
     ? syncDb(env, syncShard).prepare(`SELECT kind, payload, compressed FROM progress_documents WHERE user_id = ? AND (${segmentedInPush.map(() => "kind = ? OR kind LIKE ?").join(" OR ")})`).bind(user.id, ...segmentedInPush.flatMap((kind) => [kind, `${kind}${":"}%`])).all<{ kind: string; payload: string; compressed: number }>().catch(() => null)
     : null;
-  const retiredSet = new Set<string>(RETIRED_SYNC_KINDS);
   // Retired kinds (RETIRED_SYNC_KINDS): legacy per-kind docs are dead
   // weight now that session-bound data rides inside the sessions doc.
   // Drop the rows lazily — the sizeRows scan above already knows whether
   // they exist — so they stop counting against the user's storage budget.
+  // (The retiredSet constant itself is constructed above the empty-body gate.)
   const retiredCleanup = (sizeRows.results || []).some((row) => retiredSet.has(row?.kind ?? ""))
     ? [syncDb(env, syncShard).prepare("DELETE FROM progress_documents WHERE user_id = ? AND kind IN ('highlights', 'writtenDrafts')").bind(user.id)]
     : [];

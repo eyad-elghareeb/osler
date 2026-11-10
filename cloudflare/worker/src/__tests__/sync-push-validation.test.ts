@@ -56,3 +56,31 @@ describe("splitValidPushKinds", () => {
     expect(Object.keys(kindErrors).sort()).toEqual(["notes", "qbank"]);
   });
 });
+
+/**
+ * The empty-body branch of `PUT /v1/sync` separates two zero-valid-kind
+ * shapes: a CLEAN empty body (no kinds, no per-kind errors — e.g. a client
+ * whose dirty set turned out to be a stale ghost) converges as a no-op 200,
+ * while a body whose every kind is structurally garbage still refuses with
+ * 400 + kindErrors. splitValidPushKinds is the exact input the branch keys
+ * on, so both shapes are pinned here.
+ */
+describe("splitValidPushKinds · empty-body shapes", () => {
+  it("a clean empty body produces no kinds and no errors → no-op 200", () => {
+    const { pushKinds, kindErrors } = splitValidPushKinds({});
+    expect(pushKinds).toEqual([]);
+    expect(kindErrors).toEqual({});
+  });
+
+  it("a body with only unknown keys also stays clean → no-op 200", () => {
+    const { pushKinds, kindErrors } = splitValidPushKinds({ junk: 7 });
+    expect(pushKinds).toEqual([]);
+    expect(kindErrors).toEqual({});
+  });
+
+  it("a garbage-only body errors every kind → still a 400, not a no-op", () => {
+    const { pushKinds, kindErrors } = splitValidPushKinds({ tracker: { records: null } });
+    expect(pushKinds).toEqual([]);
+    expect(Object.keys(kindErrors)).toEqual(["tracker"]);
+  });
+});
