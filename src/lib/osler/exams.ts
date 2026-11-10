@@ -178,8 +178,14 @@ export function examSessionFromState(state: ActiveExamState): SessionData {
     engine: "quiz",
     mode: "timed",
     questions: examSessionQuestions(state.questions),
+    // Only the ANSWERED questions get an entry — the same shape a normal
+    // quiz session has. Seeding every index with -1 made the navigator read
+    // an unanswered question as answered (the cell keys off `!== undefined`).
     answers: Object.fromEntries(
-      state.questions.map((q, i) => [i, typeof state.answers[q.id] === "number" ? (state.answers[q.id] as number) : -1]),
+      state.questions.flatMap((q, i) => {
+        const picked = state.answers[q.id];
+        return typeof picked === "number" && picked >= 0 ? [[i, picked] as const] : [];
+      }),
     ),
     revealed: {},
     flagged: Object.fromEntries(state.questions.map((q, i) => [i, !!state.flagged[q.id]])),

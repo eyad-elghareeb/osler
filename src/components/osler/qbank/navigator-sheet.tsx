@@ -100,6 +100,11 @@ export function QuestionNavigatorSheet(p: QuestionNavigatorSheetProps) {
   // Correct/incorrect is only meaningful when answers have been revealed
   // (tutor mode, or read-only review replays).
   const showOutcome = session.mode === "tutor" || readonly;
+  // An exam attempt is never revealed mid-attempt, so the grid cannot lean on
+  // the correct/wrong colours. There, an unanswered question is the one thing
+  // the student MUST be able to spot before submitting — it gets its own
+  // visible state instead of the quiet "empty" default.
+  const isExamMode = !!session.examAttempt && !readonly;
 
   const jump = (i: number) => {
     haptic("selection");
@@ -146,7 +151,7 @@ export function QuestionNavigatorSheet(p: QuestionNavigatorSheetProps) {
               <NavigatorChip tone="primary" icon={CheckCircle2} value={p.answeredCount} label={t("qbank.home.answeredLabel")} />
             )}
             <NavigatorChip tone="warning" icon={Flag} value={p.flaggedCount} label={t("qbank.home.flaggedLabel")} />
-            <NavigatorChip tone="muted" icon={Circle} value={unansweredCount} label={t("qbank.home.unanswered")} />
+            <NavigatorChip tone={isExamMode ? "destructive" : "muted"} icon={Circle} value={unansweredCount} label={t("qbank.home.unanswered")} />
           </div>
         </div>
 
@@ -165,6 +170,9 @@ export function QuestionNavigatorSheet(p: QuestionNavigatorSheetProps) {
               if (isRevealed && isCorrect) cellClass = "bg-success/15 text-success border-success/30 hover:bg-success/25";
               else if (isRevealed && isIncorrect) cellClass = "bg-destructive/15 text-destructive border-destructive/30 hover:bg-destructive/25";
               else if (ans !== undefined) cellClass = "bg-primary/15 text-primary border-primary/30 hover:bg-primary/25";
+              // Exam mode: an unanswered question is flagged as still owed, not
+              // left as an empty cell the eye skips over.
+              else if (isExamMode) cellClass = "bg-destructive/15 text-destructive border-destructive/30 hover:bg-destructive/25";
 
               return (
                 <button
@@ -189,14 +197,23 @@ export function QuestionNavigatorSheet(p: QuestionNavigatorSheetProps) {
 
           {/* Compact legend */}
           <div className="mt-3 pt-2.5 border-t border-border flex flex-wrap gap-x-3 gap-y-1.5 text-[11px] text-muted-foreground">
-            <LegendSwatch className="bg-sidebar border border-border" label={t("qbank.home.unanswered")} />
             {showOutcome ? (
               <>
                 <LegendSwatch className="bg-success/15 border border-success/30" label={t("qbank.home.correct")} />
                 <LegendSwatch className="bg-destructive/15 border border-destructive/30" label={t("qbank.home.incorrect")} />
+                <LegendSwatch className="bg-primary/15 border border-primary/30" label={t("qbank.home.answeredLabel")} />
+                <LegendSwatch className="bg-sidebar border border-border" label={t("qbank.home.unanswered")} />
+              </>
+            ) : isExamMode ? (
+              <>
+                <LegendSwatch className="bg-primary/15 border border-primary/30" label={t("qbank.home.answeredLabel")} />
+                <LegendSwatch className="bg-destructive/15 border border-destructive/30" label={t("qbank.home.unanswered")} />
               </>
             ) : (
-              <LegendSwatch className="bg-primary/15 border border-primary/30" label={t("qbank.home.answeredLabel")} />
+              <>
+                <LegendSwatch className="bg-sidebar border border-border" label={t("qbank.home.unanswered")} />
+                <LegendSwatch className="bg-primary/15 border border-primary/30" label={t("qbank.home.answeredLabel")} />
+              </>
             )}
             <LegendSwatch className="bg-warning border-2 border-background rounded-full" label={t("qbank.session.flag")} />
             <LegendSwatch className="ring-2 ring-primary ring-offset-1 ring-offset-background rounded-md" label={t("qbank.home.current")} />

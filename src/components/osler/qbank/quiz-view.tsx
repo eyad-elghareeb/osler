@@ -271,6 +271,9 @@ export function QuizView({
   const isLast = session.current >= session.questions.length - 1;
   const readonly = !!session.isReview;
   const isExamMode = session.mode === "timed" && !readonly;
+  /** A scheduled exam attempt (server-graded, never revealed mid-attempt) —
+   *  distinct from a plain timed quiz, which behaves like a normal session. */
+  const isExamAttempt = !!session.examAttempt && !readonly;
   const submitted = readonly || (!isExamMode && session.revealed[session.current]) || false;
   const selected = session.answers[session.current];
   const isMCQ = q ? q.correct >= 0 : false;
@@ -1794,6 +1797,10 @@ export function QuizView({
               else if (isRevealed && isCorrect) bg = "bg-success/15 text-success border-success/30";
               else if (isRevealed && isIncorrect) bg = "bg-destructive/15 text-destructive border-destructive/30";
               else if (ans !== undefined) bg = "bg-primary/15 text-primary border-primary/30";
+              // Exam attempt: nothing is revealed mid-attempt, so an
+              // unanswered question gets its own visible state — the student
+              // must be able to spot what is still owed before submitting.
+              else if (isExamAttempt) bg = "bg-destructive/15 text-destructive border-destructive/30";
               return (
                 <button
                   key={i}
