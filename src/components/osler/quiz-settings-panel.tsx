@@ -296,13 +296,13 @@ export function QuizSettingsPanel({
             </Field>
 
             <Field
-              label={t("qbank.settings.verticalSnap")}
-              description={t("qbank.settings.verticalSnap.desc")}
+              label={t("qbank.settings.scrolling")}
+              description={t("qbank.settings.scrolling.desc")}
               row
             >
               <Switch
-                checked={settings.verticalSnap ?? true}
-                onCheckedChange={(v) => update({ verticalSnap: v })}
+                checked={settings.scrolling ?? false}
+                onCheckedChange={(v) => update({ scrolling: v })}
               />
             </Field>
 

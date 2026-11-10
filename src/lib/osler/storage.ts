@@ -3219,11 +3219,11 @@ export interface QuizSettings {
    *  proximity; touch devices drive it with a manual toggle. Default false. */
   proximitySidebar: boolean;
   /**
-   * Vertical snap gallery for the question column (Reels-style paging).
-   * Default true. Turn it off to read the questions as ONE continuous
-   * scroll instead of one question per page.
+   * Read the questions as ONE continuous scroll instead of one question per
+   * screen. Default false — the classic pager, moved with the next/previous
+   * buttons.
    */
-  verticalSnap: boolean;
+  scrolling: boolean;
   /**
    * Default answer to the retake popup's question: do a newer attempt
    * override the old wrong/flagged state, or accumulate it?
@@ -3246,7 +3246,7 @@ export const DEFAULT_QUIZ_SETTINGS: QuizSettings = {
   questionAlign: "left",
   splitRatio: 0.55,
   proximitySidebar: false,
-  verticalSnap: true,
+  scrolling: false,
   progressResolution: "override",
 };
 
