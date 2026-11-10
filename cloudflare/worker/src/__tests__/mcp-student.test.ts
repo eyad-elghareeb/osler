@@ -19,11 +19,40 @@ const SYNC_DOCS = {
   tracker: {
     updatedAt: 1730100001000,
     records: {
-      "bd-1": { title: "Cardio block", lanes: [{ id: "lane-todo", title: "To do" }, { id: "lane-done", title: "Done" }], updatedAt: 1730000000001 },
-      "it-1": { boardId: "bd-1", laneId: "lane-todo", title: "AFib pack", done: false, from: "2027-01-01T09:00", to: "2027-01-08T10:00", order: 1, updatedAt: 1730000000004 },
-      "it-2": { boardId: "bd-1", laneId: "lane-todo", title: "Old overdue item", done: false, to: "2020-01-01T08:00", order: 2, updatedAt: 1730000000005 },
-      "it-3": { boardId: "bd-1", laneId: "lane-done", title: "Done item", done: true, order: 3, updatedAt: 1730000000006 },
-      "it-4": { boardId: "bd-1", laneId: "lane-todo", title: "Subtask", done: false, parentId: "it-1", updatedAt: 1730000000007 },
+      // The planner's real record shape (src/lib/osler/tracker/types.ts):
+      // a board carries its grouping + subjects + fields, a card carries a
+      // status, ONE due date and its checklist rows inline.
+      "bd-1": {
+        id: "bd-1",
+        type: "board",
+        title: "Cardio block",
+        subjects: [{ id: "sub-1", label: "Medicine", color: "primary" }],
+        fields: [],
+        prefs: { groupBy: "status", view: "kanban" },
+        createdAt: 1730000000000,
+        updatedAt: 1730000000001,
+      },
+      "it-1": { id: "it-1", type: "item", boardId: "bd-1", title: "AFib pack", status: "not_started", subjectId: "sub-1", fieldValues: {}, dueDate: "2099-01-01", todos: [], links: [], notes: "", order: 1, createdAt: 1730000000001, updatedAt: 1730000000004 },
+      "it-2": { id: "it-2", type: "item", boardId: "bd-1", title: "Old overdue item", status: "not_started", subjectId: null, fieldValues: {}, dueDate: "2020-01-01", todos: [{ id: "td-1", text: "Read the chapter", done: false }], links: [], notes: "", order: 2, createdAt: 1730000000002, updatedAt: 1730000000005 },
+      "it-3": { id: "it-3", type: "item", boardId: "bd-1", title: "Done item", status: "done", subjectId: "sub-1", fieldValues: {}, dueDate: null, todos: [], links: [], notes: "", order: 3, createdAt: 1730000000003, updatedAt: 1730000000006 },
+      "it-4": {
+        id: "it-4",
+        type: "item",
+        boardId: "bd-1",
+        title: "Pack with checklist",
+        status: "in_progress",
+        subjectId: null,
+        fieldValues: {},
+        dueDate: null,
+        todos: [
+          { id: "td-2", text: "Watch the lecture", done: false },
+          { id: "td-3", text: "Make flashcards", done: false, parentId: "td-2" },
+        ],
+        links: [],
+        notes: "",
+        createdAt: 1730000000004,
+        updatedAt: 1730000000007,
+      },
     },
   },
   sessions: {
@@ -225,32 +254,102 @@ describe("sync-backed organizer", () => {
     expect(r.result.content[0].text).toContain("1730100099999");
   });
 
-  it("tracker_summary groups lanes with counts and flags overdue items", async () => {
+  it("tracker_summary reports the board's own grouping lanes, counts and cards", async () => {
     const out = (await tool(makeCtx(), "tracker_summary")).structuredContent;
     expect(out.boards).toHaveLength(1);
+    expect(out.boards[0]).toMatchObject({ id: "bd-1", title: "Cardio block", groupBy: "status", items: 4, done: 1 });
     expect(out.boards[0].lanes).toEqual([
-      { laneId: "lane-todo", title: "To do", items: 3, done: 0 },
-      { laneId: "lane-done", title: "Done", items: 1, done: 1 },
+      { lane: "status:not_started", title: "Not started", items: 2, done: 0 },
+      { lane: "status:in_progress", title: "In progress", items: 1, done: 0 },
+      { lane: "status:done", title: "Done", items: 1, done: 1 },
     ]);
-    expect(out.overdueTotal).toBe(1);
+    // The overdue card is flagged by its due date, not by a from/to range.
+    expect(out.totals.overdue).toBe(1);
+    expect(out.totals.cards).toBe(4);
+    const card = out.boards[0].cards.find((c: any) => c.id === "it-4");
+    expect(card).toMatchObject({ lane: "status:in_progress", checklist: { done: 0, total: 2 }, subtasks: 1 });
+    // The cards carry the ids tracker_organize addresses.
+    expect(out.boards[0].cards.map((c: any) => c.id)).toEqual(expect.arrayContaining(["it-1", "it-2", "it-3", "it-4"]));
   });
 
-  it("tracker_organize patches lanes, renames, and tombstones with cascade", async () => {
+  it("tracker_summary derives lanes from the board's grouping (subject / due)", async () => {
+    const ctx = makeStudentCtx({
+      syncRead: async () => ({
+        docs: {
+          tracker: {
+            updatedAt: 1,
+            records: {
+              "bd-2": { id: "bd-2", type: "board", title: "By subject", subjects: [{ id: "sub-9", label: "Cards" }], fields: [], prefs: { groupBy: "subject" }, updatedAt: 1 },
+              "it-9": { id: "it-9", type: "item", boardId: "bd-2", title: "With subject", status: "not_started", subjectId: "sub-9", fieldValues: {}, dueDate: null, todos: [], updatedAt: 1 },
+              "it-8": { id: "it-8", type: "item", boardId: "bd-2", title: "No subject", status: "not_started", subjectId: null, fieldValues: {}, dueDate: null, todos: [], updatedAt: 1 },
+            },
+          },
+        },
+        quota: { usedBytes: 1, limitBytes: 2 },
+      }),
+    });
+    const out = (await tool(ctx, "tracker_summary")).structuredContent;
+    expect(out.boards[0].groupBy).toBe("subject");
+    expect(out.boards[0].lanes).toEqual([
+      { lane: "subject:sub-9", title: "Cards", items: 1, done: 0 },
+      { lane: "subject:unassigned", title: "No subject", items: 1, done: 0 },
+    ]);
+    expect(out.boards[0].cards.map((c: any) => c.lane)).toEqual(["subject:sub-9", "subject:unassigned"]);
+  });
+
+  it("tracker_organize moves a card between lanes, renames, promotes a checklist row and tombstones with cascade", async () => {
     const write = vi.fn(async (body: any) => ({ response: { updatedAt: 1234 }, quota: { usedBytes: 1, limitBytes: 2 } }));
     const ctx = makeStudentCtx({ syncWrite: write });
     const out = (await tool(ctx, "tracker_organize", {
-      move: [{ id: "it-1", laneId: "lane-done" }],
+      move: [{ id: "it-1", lane: "status:done" }],
       rename: [{ id: "it-2", title: "Rescued item" }],
-      promote: ["it-4"],
+      promote: [{ id: "it-4", todoId: "td-2" }],
       delete: ["bd-1"],
     })).structuredContent;
-    expect(out.applied).toEqual(expect.arrayContaining(["it-1", "it-2", "it-4", "bd-1", ...out.applied.filter((id: string) => id.startsWith("it-") && id !== "it-1" && id !== "it-2" && id !== "it-4")]));
+    expect(out.applied).toEqual(expect.arrayContaining(["it-1", "it-2", "it-4", "bd-1"]));
     const body = write.mock.calls[0][0].tracker;
-    expect(body["it-1"]).toMatchObject({ laneId: "lane-done" });
+    // A lane move writes the card's real status (the drag ticks the checklist).
+    expect(body["it-1"].status).toBe("done");
     expect(body["it-2"].title).toBe("Rescued item");
-    expect(body["it-4"].parentId).toBeUndefined();
+    // Promoting a checklist row turns it into its own card — the row leaves
+    // the source card and its own subtasks travel with it (the app's rule).
+    expect(body["it-4"].todos.map((t: any) => t.id)).toEqual([]);
+    const spawned = out.applied.find((id: string) => id.startsWith("it-") && !["it-1", "it-2", "it-3", "it-4"].includes(id));
+    expect(spawned).toBeTruthy();
+    expect(body[spawned]).toMatchObject({ type: "item", boardId: "bd-1", title: "Watch the lecture" });
+    expect(body[spawned].id).toBe(spawned);
+    expect(body[spawned].todos.map((t: any) => t.id)).toEqual(["td-3"]);
+    // Deleting a board cascades to its cards in the SAME write.
     for (const id of ["bd-1", "it-1", "it-2", "it-3", "it-4"]) expect(body[id].deletedAt).toBeTypeOf("number");
     expect(write.mock.calls[0][1]).toEqual({ sinceByKind: { tracker: 1730100001000 } });
+  });
+
+  it("tracker_organize refuses edits that do not fit the planner's model", async () => {
+    const write = vi.fn(async () => ({ response: { updatedAt: 1 }, quota: { usedBytes: 0, limitBytes: 1 } }));
+    const ctx = makeStudentCtx({ syncWrite: write });
+    const out = (await tool(ctx, "tracker_organize", {
+      setDueDate: [{ id: "it-1", dueDate: "next tuesday" }],
+      move: [{ id: "it-2", lane: "subject:sub-1" }],
+      reschedule: [{ id: "it-3", from: "2026-01-01", to: "2026-02-01" }],
+      promote: ["it-4"],
+    })).structuredContent;
+    expect(out.applied).toHaveLength(0);
+    expect(out.skipped.map((s: any) => s.reason).join(" | ")).toContain("YYYY-MM-DD");
+    expect(out.skipped.map((s: any) => s.reason).join(" | ")).toContain("groups by status");
+    expect(out.skipped.map((s: any) => s.reason).join(" | ")).toContain("ONE due date");
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("tracker_organize ticks a checklist row and sets a due date", async () => {
+    const write = vi.fn(async () => ({ response: { updatedAt: 1 }, quota: { usedBytes: 0, limitBytes: 1 } }));
+    const ctx = makeStudentCtx({ syncWrite: write });
+    await tool(ctx, "tracker_organize", {
+      toggleTodo: [{ id: "it-4", todoId: "td-2", done: true }],
+      setDueDate: [{ id: "it-1", dueDate: "2026-12-24" }],
+    });
+    const body = write.mock.calls[0][0].tracker;
+    expect(body["it-4"].todos.find((t: any) => t.id === "td-2").done).toBe(true);
+    expect(body["it-1"].dueDate).toBe("2026-12-24");
   });
 
   it("tracker_organize skips unknown ids instead of inventing records", async () => {

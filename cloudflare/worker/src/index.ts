@@ -43,6 +43,7 @@ import { SEGMENTED_KINDS, splitSegmentKind, baseKindOfRow, packKindSegments, pro
 import { sendEmail, passwordResetEmail, verifyEmail, emailProviderReady, emailProviderName, testEmail } from "./email";
 import { handleMcpRequest, listApiTokens, mintApiToken, revokeApiToken } from "./mcp";
 import { handleAuthorizeGet, handleAuthorizePost, handleProtectedResource, handleRegister, handleServerMetadata, handleToken, type McpOAuthHost } from "./mcp/oauth";
+import { handleMcpUploadRequest } from "./mcp/upload-route";
 import { UserSyncHub, mintRealtimeTicket, verifyRealtimeTicket, REALTIME_TICKET_TTL_MS } from "./realtime-hub";
 import { asTicketSource } from "./support-ticket-sources";
 import { planShed, type ShedCandidate } from "./analytics-shed";
@@ -1750,6 +1751,22 @@ export function splitValidPushKinds(body: any): { pushKinds: SyncKind[]; kindErr
     else kindErrors[kind] = "Invalid progress document: records must be a plain object";
   }
   return { pushKinds, kindErrors };
+}
+
+/**
+ * The MCP write tools speak "kind → { id: record }"; the worker's push path
+ * speaks "kind → { records: { id: record } }" — the same shape the app pushes
+ * (storage.exportSyncSnapshot). Without this translation every student write
+ * is refused as an invalid progress document (the records container is
+ * missing), so the MCP write tools would never land a single row.
+ */
+export function toSyncPushBody(body: Record<string, Record<string, any>>): Record<string, { records: Record<string, any> }> {
+  const out: Record<string, { records: Record<string, any> }> = {};
+  for (const [kind, rows] of Object.entries(body ?? {})) {
+    if (!rows || typeof rows !== "object" || Array.isArray(rows)) continue;
+    out[kind] = { records: rows };
+  }
+  return out;
 }
 
 export async function applySyncPush(
@@ -9987,6 +10004,20 @@ export default {
         return json({ error: "Not found" }, 404, origin, log);
       }
 
+      // ── Direct file uploads for MCP clients ──
+      // The MCP transport carries JSON-RPC over JSON, so a pack body can only
+      // ever arrive inline — through the operator's model context, twice.
+      // This route is the direct path: the client POSTs the file bytes from
+      // disk, the server stages them outside every published keyspace, and
+      // the pack tools then quote the returned upload id.
+      if (url.pathname === "/v1/mcp/upload" || url.pathname.startsWith("/v1/mcp/upload/")) {
+        return handleMcpUploadRequest(request, env, origin, log, ip, {
+          json,
+          rateLimit,
+          auditLog: (e, actor, action, target, detail) => auditLog(e, actor, action, target, detail, log),
+        });
+      }
+
       // ── MCP endpoint for AI agents ──
       // Authenticated with dedicated API tokens (not sessions) minted from
       // the web admin panel; capped at the content-authoring surface —
@@ -10130,7 +10161,7 @@ export default {
             return { docs, quota: { usedBytes, limitBytes: MAX_USER_STORAGE_BYTES } };
           },
           studentSyncWrite: async (e, user, body, opts) =>
-            applySyncPush(e as Env, user, body, {
+            applySyncPush(e as Env, user, toSyncPushBody(body), {
               sinceByKind: opts.sinceByKind,
               waitUntil: (p) => ctx.waitUntil(p),
             }),

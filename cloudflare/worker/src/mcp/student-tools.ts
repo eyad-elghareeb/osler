@@ -80,10 +80,251 @@ function liveRows(doc: SyncDoc | undefined): Array<[string, any]> {
 
 const liveCount = (doc: SyncDoc | undefined) => liveRows(doc).length;
 
-/** Publish-destination path guard — manifest node paths only. */
+/* ── Study tracker — the app's real record model ───────────────────────────
+ *
+ * The planner is NOT a lane board with free-form cards. A card is:
+ *   { id: "it-…", type: "item", boardId, title, status: "not_started" |
+ *     "in_progress" | "done", subjectId, fieldValues, dueDate: "YYYY-MM-DD",
+ *     todos: [{ id, text, done, parentId? }], links, notes, order? }
+ * and a board is:
+ *   { id: "bd-…", type: "board", title, subjects: [{id,label,color}],
+ *     fields: [{id,label,options:[{id,label,color}]}],
+ *     prefs: { groupBy: "status" | "subject" | "due" | "field:<id>", view } }
+ *
+ * Lanes are DERIVED from the board's grouping — a card has no lane field of
+ * its own, and there is one due date per card (not a from/to range). The
+ * helpers below mirror the app's own logic (src/lib/osler/tracker/logic.ts)
+ * so the agent sees exactly what the student sees.
+ */
+
+const TRACKER_STATUSES = ["not_started", "in_progress", "done"] as const;
+const DUE_BUCKETS = ["overdue", "today", "week", "later", "none"] as const;
+
+/** Today's local date (UTC on the worker). The app renders local dates, so a
+ *  card due "today" can read as tomorrow on a device in another zone. */
+function todayIso(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function addDaysIso(iso: string, days: number): string {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+/** The app's due buckets: none → today → week (≤7d) → later (>7d) → overdue. */
+function dueBucket(dueDate: unknown, today: string): string {
+  if (typeof dueDate !== "string" || !dueDate) return "none";
+  if (dueDate === today) return "today";
+  if (dueDate > addDaysIso(today, 7)) return "later";
+  if (dueDate < today) return "overdue";
+  return "week";
+}
+
+/** The date a card takes when it is dropped into a due lane — the app's own
+ *  representative dates. */
+function bucketDate(bucket: string, today: string): string | null {
+  switch (bucket) {
+    case "overdue": return addDaysIso(today, -1);
+    case "today": return today;
+    case "week": return addDaysIso(today, 2);
+    case "later": return addDaysIso(today, 30);
+    default: return null;
+  }
+}
+
+/** A board's grouping. */
+const groupByOf = (board: any): string => (typeof board?.prefs?.groupBy === "string" ? board.prefs.groupBy : "status");
+
+/** Which lane family the grouping produces. */
+const laneFamilyOf = (groupBy: string): string =>
+  groupBy === "subject" ? "subject" : groupBy === "due" ? "due" : groupBy.startsWith("field:") ? "field" : "status";
+
+/** The lanes of a board, in the app's order, with display titles. */
+function boardLanes(board: any): { lane: string; title: string }[] {
+  const groupBy = groupByOf(board);
+  if (groupBy === "subject") {
+    const subjects = Array.isArray(board?.subjects) ? board.subjects : [];
+    return [
+      ...subjects.map((s: any) => ({ lane: `subject:${s.id}`, title: String(s.label ?? s.id) })),
+      { lane: "subject:unassigned", title: "No subject" },
+    ];
+  }
+  if (groupBy === "due") {
+    return [
+      { lane: "due:overdue", title: "Overdue" },
+      { lane: "due:today", title: "Today" },
+      { lane: "due:week", title: "This week" },
+      { lane: "due:later", title: "Later" },
+      { lane: "due:none", title: "No date" },
+    ];
+  }
+  if (groupBy.startsWith("field:")) {
+    const fieldId = groupBy.slice(6);
+    const field = (Array.isArray(board?.fields) ? board.fields : []).find((f: any) => f.id === fieldId);
+    const options = Array.isArray(field?.options) ? field.options : [];
+    return [
+      ...options.map((o: any) => ({ lane: `field:${fieldId}:${o.id}`, title: String(o.label ?? o.id) })),
+      { lane: `field:${fieldId}:unassigned`, title: "Unassigned" },
+    ];
+  }
+  return [
+    { lane: "status:not_started", title: "Not started" },
+    { lane: "status:in_progress", title: "In progress" },
+    { lane: "status:done", title: "Done" },
+  ];
+}
+
+/** The lane a card sits in — mirrors the app's laneOf(). */
+function laneOf(item: any, board: any, today: string): string {
+  const groupBy = groupByOf(board);
+  if (groupBy === "subject") return item?.subjectId ? `subject:${item.subjectId}` : "subject:unassigned";
+  if (groupBy === "due") return `due:${dueBucket(item?.dueDate, today)}`;
+  if (groupBy.startsWith("field:")) {
+    const fieldId = groupBy.slice(6);
+    const value = item?.fieldValues?.[fieldId];
+    return value ? `field:${fieldId}:${value}` : `field:${fieldId}:unassigned`;
+  }
+  return `status:${TRACKER_STATUSES.includes(item?.status) ? item.status : "not_started"}`;
+}
+
+/** Board vs card — the record's own `type`, falling back to the id prefix. */
+function recordType(row: any): "board" | "item" | null {
+  if (row?.type === "board" || row?.type === "item") return row.type;
+  const id = typeof row?.id === "string" ? row.id : "";
+  if (id.startsWith("bd-")) return "board";
+  if (id.startsWith("it-")) return "item";
+  return null;
+}
+
+/** The tracker doc indexed by the record's OWN id. The app keys tracker
+ *  records by id, so a payload that arrives under a different key is still
+ *  addressable by the id inside it — and that id is what the client's merge
+ *  requires (storage.ts refuses a record whose key ≠ its id). */
+function trackerRecords(doc: SyncDoc): Map<string, any> {
+  const out = new Map<string, any>();
+  for (const [key, row] of Object.entries(doc.records ?? {})) {
+    if (!row || typeof row !== "object") continue;
+    const id = typeof row.id === "string" && row.id ? row.id : key;
+    out.set(id, row);
+  }
+  return out;
+}
+
+/** One card, as the summary reports it. */
+function cardView(row: any, lane: string): Record<string, unknown> {
+  const todos = Array.isArray(row?.todos) ? row.todos : [];
+  return {
+    id: row?.id,
+    title: String(row?.title ?? ""),
+    status: TRACKER_STATUSES.includes(row?.status) ? row.status : "not_started",
+    dueDate: typeof row?.dueDate === "string" ? row.dueDate : null,
+    subjectId: typeof row?.subjectId === "string" ? row.subjectId : null,
+    lane,
+    order: typeof row?.order === "number" ? row.order : null,
+    checklist: { done: todos.filter((t: any) => t?.done).length, total: todos.length },
+    subtasks: todos.filter((t: any) => t?.parentId).length,
+  };
+}
+
+/** One board with its lanes, counts and cards. */
+interface TrackerBoardView {
+  id: string;
+  title: string;
+  groupBy: string;
+  view: string;
+  items: number;
+  done: number;
+  due: number;
+  overdue: number;
+  dueToday: number;
+  lanes: { lane: string; title: string; items: number; done: number }[];
+  subjects: { id: string; label: string; items: number }[];
+  fields: { id: string; label: string; options: { id: string; label: string; items: number }[] }[];
+  cards: Record<string, unknown>[];
+  cardsTruncated: boolean;
+}
+
+function boardView(boardId: string, board: any, items: Array<[string, any]>, today: string, limit: number): TrackerBoardView {
+  const lanes = boardLanes(board);
+  const laneIndex = new Map(lanes.map((l, i) => [l.lane, i]));
+  const own = items.filter(([, row]) => row?.boardId === boardId);
+  const counts = new Map(lanes.map((l) => [l.lane, { items: 0, done: 0 }]));
+  const cards: { view: Record<string, unknown>; row: any }[] = [];
+  for (const [, row] of own) {
+    const lane = laneOf(row, board, today);
+    const bucket = counts.get(lane) ?? { items: 0, done: 0 };
+    bucket.items += 1;
+    if (row?.status === "done") bucket.done += 1;
+    counts.set(lane, bucket);
+    cards.push({ view: cardView(row, lane), row });
+  }
+  cards.sort((a, b) => {
+    const byLane = (laneIndex.get(a.view.lane as string) ?? 99) - (laneIndex.get(b.view.lane as string) ?? 99);
+    if (byLane) return byLane;
+    const aOrder = typeof a.row?.order === "number" ? a.row.order : Infinity;
+    const bOrder = typeof b.row?.order === "number" ? b.row.order : Infinity;
+    if (aOrder !== bOrder) return aOrder - bOrder;
+    return (Number(a.row?.createdAt) || 0) - (Number(b.row?.createdAt) || 0);
+  });
+  const scheduled = own.filter(([, row]) => typeof row?.dueDate === "string" && row.dueDate);
+  const open = scheduled.filter(([, row]) => row?.status !== "done");
+  return {
+    id: boardId,
+    title: String(board?.title ?? boardId ?? ""),
+    groupBy: groupByOf(board),
+    view: typeof board?.prefs?.view === "string" ? board.prefs.view : "kanban",
+    items: own.length,
+    done: own.filter(([, row]) => row?.status === "done").length,
+    due: scheduled.length,
+    overdue: open.filter(([, row]) => row.dueDate < today).length,
+    dueToday: open.filter(([, row]) => row.dueDate === today).length,
+    lanes: lanes.map((l) => ({ lane: l.lane, title: l.title, items: counts.get(l.lane)?.items ?? 0, done: counts.get(l.lane)?.done ?? 0 })),
+    subjects: (Array.isArray(board?.subjects) ? board.subjects : []).map((s: any) => ({
+      id: s.id,
+      label: s.label,
+      items: own.filter(([, row]) => row?.subjectId === s.id).length,
+    })),
+    fields: (Array.isArray(board?.fields) ? board.fields : []).map((f: any) => ({
+      id: f.id,
+      label: f.label,
+      options: (Array.isArray(f.options) ? f.options : []).map((o: any) => ({
+        id: o.id,
+        label: o.label,
+        items: own.filter(([, row]) => row?.fieldValues?.[f.id] === o.id).length,
+      })),
+    })),
+    cards: cards.slice(0, limit).map((c) => c.view),
+    cardsTruncated: cards.length > limit,
+  };
+}
+
+/** Tolerate a missing/!Array operation list. */
+const asArray = (value: unknown): any[] => (Array.isArray(value) ? value : []);
+
+/** Fresh card id in the app's format (`it-<6 digits><2 digits>`) — the
+ *  client's normalizer rejects anything that does not start with it-. */
+let trackerIdSeq = 0;
+function newTrackerId(prefix: string, now: number): string {
+  trackerIdSeq = (trackerIdSeq + 1) % 100;
+  return `${prefix}-${String(now).slice(-6)}${String(trackerIdSeq).padStart(2, "0")}`;
+}
+
+/** A strict YYYY-MM-DD calendar date (the client's normalizer drops anything
+ *  else, so a typo must not silently clear the due date). */
+function isIsoDate(value: unknown): value is string {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const d = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;
+}
+
+
+/** Publish-destination path guard — manifest node paths only. An empty path
+ *  is the category root (a pack that lives directly in the category). */
 function safePackPath(raw: unknown): string {
   const p = String(raw ?? "").replace(/\\/g, "/").replace(/^\/+/, "");
-  if (!p || p.includes("..") || p.includes("//")) throw new ToolError("packPath must be a manifest node `path` under the category");
+  if (p.includes("..") || p.includes("//")) throw new ToolError("packPath must be a manifest node `path` under the category");
+  if (!p) return "";
   return p.endsWith("/") ? p : `${p}/`;
 }
 
@@ -144,7 +385,7 @@ export const STUDENT_TOOLS: ToolDef[] = [
     name: "sync_write",
     scopes: ["admin", "content_admin", "student"],
     description:
-      "Write records into the token owner's OWN synced documents through the app's own push path — records merge per-row last-writer-wins and the owner's devices pick the change up within seconds. Touch only the rows you change; give each a fresh updatedAt (ms) and copy the rest verbatim from sync_read, echoing the doc's updatedAt in sinceByKind so a concurrent device write is refused (409) instead of overwritten.",
+      "Write records into the token owner's OWN synced documents through the app's own push path — records merge per-row last-writer-wins and the owner's devices pick the change up within seconds. Touch only the rows you change; give each a fresh updatedAt (ms) and copy the rest verbatim from sync_read, echoing the doc's updatedAt in sinceByKind so a concurrent device write is refused (409) instead of overwritten. A record with no updatedAt is stamped with the current time for you (reported as stampedUpdatedAt) — an unstamped row would be treated as infinitely old and dropped by the app.",
     inputSchema: {
       type: "object",
       properties: {
@@ -160,11 +401,39 @@ export const STUDENT_TOOLS: ToolDef[] = [
       for (const [kind, rows] of Object.entries(body as Record<string, unknown>)) {
         if (!SYNC_KIND_SET.has(kind)) throw new ToolError(`Unknown kind '${kind}' — one of: ${SYNC_KINDS.join(", ")}`);
         if (!rows || typeof rows !== "object" || Array.isArray(rows)) throw new ToolError(`records['${kind}'] must be an id → record object`);
+        for (const [id, record] of Object.entries(rows as Record<string, unknown>)) {
+          if (!record || typeof record !== "object" || Array.isArray(record)) throw new ToolError(`records['${kind}']['${id}'] must be an object`);
+        }
+      }
+      // A record with no updatedAt is treated by the merge as infinitely old —
+      // it can be stored but never win a later merge, and the client's own
+      // normalizer drops it outright. Stamp the missing ones instead of
+      // letting a write vanish.
+      let stamped = 0;
+      const prepared: Record<string, Record<string, any>> = {};
+      for (const [kind, rows] of Object.entries(body as Record<string, Record<string, any>>)) {
+        prepared[kind] = {};
+        for (const [id, record] of Object.entries(rows)) {
+          const updatedAt = Number(record?.updatedAt);
+          if (Number.isFinite(updatedAt) && updatedAt > 0) {
+            prepared[kind][id] = record;
+          } else {
+            prepared[kind][id] = { ...record, updatedAt: Date.now() };
+            stamped += 1;
+          }
+        }
       }
       spend(ctx);
       try {
-        const out = await write(body as Record<string, Record<string, any>>, { sinceByKind: sanitizeSince(args.sinceByKind) });
-        return { ok: true, ...out.response, quota: out.quota };
+        const out = await write(prepared, { sinceByKind: sanitizeSince(args.sinceByKind) });
+        // The push answers with every merged record per kind — that is the
+        // whole document, which is exactly what must NOT land in the
+        // conversation. Report the per-kind tokens instead.
+        const kinds: Record<string, { updatedAt: number | null }> = {};
+        for (const [kind, value] of Object.entries(out.response ?? {})) {
+          kinds[kind] = { updatedAt: Number((value as any)?.updatedAt) || null };
+        }
+        return { ok: true, kinds, quota: out.quota, ...(stamped ? { stampedUpdatedAt: stamped } : {}) };
       } catch (e: any) {
         if (e && typeof e.status === "number" && e.payload) {
           throw new ToolError(
@@ -180,34 +449,46 @@ export const STUDENT_TOOLS: ToolDef[] = [
     name: "tracker_summary",
     scopes: ["admin", "content_admin", "student"],
     description:
-      "Structured view of the token owner's study planner: boards with their lanes, live item counts per lane, scheduled date ranges, overdue items and done counts. Board rows carry ids like 'bd-*' (a lanes[] array), item rows 'it-*' (title, laneId, optional boardId, done, from/to date-times, order for lane sorting, optional parentId for one level of subtasks). Read before organizing.",
-    inputSchema: { type: "object", properties: {} },
-    async run(ctx) {
+      "Structured view of the token owner's study planner: every board with its grouping (status | subject | due | field), the lanes that grouping produces, per-lane card counts, and the cards themselves (id, title, status, due date, lane, checklist progress). One due date per card; checklist rows live inside the card. Read this before organizing — tracker_organize addresses cards by the ids listed here.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        boardId: str("Only this board (default: every board)"),
+        itemLimit: int("Max cards listed per board, 1-200 (default 50)"),
+      },
+    },
+    async run(ctx, args) {
       const { read } = requireSync(ctx);
       spend(ctx);
       const { docs } = await read(["tracker"]);
-      const rows = liveRows(docs.tracker).map(([id, r]) => ({ id, ...r }));
-      const boards = rows.filter((r: any) => Array.isArray(r.lanes));
-      const items = rows.filter((r: any) => typeof r.id === "string" && r.id.startsWith("it-"));
-      const boardViews = boards.map((b: any) => {
-        const boardItems = items.filter((i: any) => i.boardId === b.id || (!i.boardId && boards.length === 1));
-        const lanes = Array.isArray(b.lanes)
-          ? b.lanes.map((lane: any) => {
-              const laneId = typeof lane === "string" ? lane : lane?.id;
-              const inLane = boardItems.filter((i: any) => i.laneId === laneId);
-              return { laneId, title: (typeof lane === "string" ? null : lane?.title) ?? laneId, items: inLane.length, done: inLane.filter((i: any) => i.done).length };
-            })
-          : [];
-        const scheduled = boardItems.filter((i: any) => i.to || i.from);
-        const overdue = scheduled.filter((i: any) => i.to && !i.done && Number(new Date(String(i.to)).getTime() || 0) < Date.now());
-        return { id: b.id, title: b.title ?? b.name ?? b.id, lanes, items: boardItems.length, due: scheduled.length, overdue: overdue.length };
-      });
+      const doc: SyncDoc = docs.tracker ?? { records: {}, updatedAt: 0 };
+      const today = todayIso();
+      const only = typeof args?.boardId === "string" ? args.boardId.trim() : "";
+      const limit = clampIntArg(args?.itemLimit, 1, 200, 50);
+      const records = trackerRecords(doc);
+      const boards = [...records.entries()].filter(([, row]) => recordType(row) === "board" && !row.deletedAt);
+      const items = [...records.entries()].filter(([, row]) => recordType(row) === "item" && !row.deletedAt);
+      const boardViews = boards
+        .filter(([id]) => !only || id === only)
+        .map(([id, board]) => boardView(id, board, items, today, limit));
+      if (only && !boardViews.length) throw new ToolError(`No board '${only}' in the owner's planner`);
+      const knownBoards = new Set(boards.map(([id]) => id));
+      const unattached = items.filter(([, row]) => row.boardId && !knownBoards.has(row.boardId));
+      const allCards = boardViews.reduce((s, b) => s + b.items, 0);
+      const totals = {
+        boards: boardViews.length,
+        cards: allCards,
+        done: boardViews.reduce((s, b) => s + b.done, 0),
+        due: boardViews.reduce((s, b) => s + b.due, 0),
+        overdue: boardViews.reduce((s, b) => s + b.overdue, 0),
+        dueToday: boardViews.reduce((s, b) => s + b.dueToday, 0),
+      };
       return {
         boards: boardViews,
-        totalItems: items.length,
-        overdueTotal: boardViews.reduce((s, b) => s + b.overdue, 0),
-        unattachedItems: items.filter((i: any) => !boards.some((b: any) => i.boardId === b.id) && boards.length > 0 && i.boardId).length,
-        now: Date.now(),
+        totals,
+        unattachedCards: unattached.length,
+        today,
+        note: "Lanes come from each board's grouping. Card ids are what tracker_organize addresses.",
       };
     },
   },
@@ -215,16 +496,41 @@ export const STUDENT_TOOLS: ToolDef[] = [
     name: "tracker_organize",
     scopes: ["admin", "content_admin", "student"],
     description:
-      "Bulk-organize the token owner's planner with validated row edits: move between lanes, reschedule, rename, complete, delete (tombstone), promote a subtask to a full item. Reads the tracker doc, applies the operations, and writes back through the app's own sync path with the doc's current token — no manual record assembly. Item ids look like 'it-*', board ids 'bd-*'. Only set `order` from values read via sync_read (lane items sort by fractional `order`).",
+      "Bulk-edit the token owner's planner with validated card edits: move a card to another lane of its board, set its status / due date / subject / field value, rename it, edit its notes, tick a checklist row, turn a checklist row into its own card, or delete it. Reads the planner, applies the edits, and writes back through the app's own sync path with the doc's current token — no manual record assembly, and a concurrent edit is refused rather than overwritten. Card ids come from tracker_summary.",
     inputSchema: {
       type: "object",
       properties: {
-        move: { type: "array", description: "Re-assign lanes (and optionally order): { id, laneId, order? }", items: { type: "object", additionalProperties: true } },
-        reschedule: { type: "array", description: "Set planner dates: { id, from?, to? } (ISO date-times; omit a field to keep it, null to clear)", items: { type: "object", additionalProperties: true } },
+        move: {
+          type: "array",
+          description: "Move a card to another lane of its board: { id, lane, order? }. The lane is a lane key from tracker_summary (status:done, subject:<id>, due:week, field:<fieldId>:<optionId>) and must match that board's grouping.",
+          items: { type: "object", additionalProperties: true },
+        },
+        setStatus: {
+          type: "array",
+          description: "Set a card's status without touching its checklist: { id, status: 'not_started' | 'in_progress' | 'done' }",
+          items: { type: "object", additionalProperties: true },
+        },
+        setDueDate: {
+          type: "array",
+          description: "Set a card's single due date: { id, dueDate: 'YYYY-MM-DD' } (null clears it)",
+          items: { type: "object", additionalProperties: true },
+        },
+        setSubject: {
+          type: "array",
+          description: "Set a card's subject: { id, subjectId } (null clears it; the id must exist on the board)",
+          items: { type: "object", additionalProperties: true },
+        },
+        setFieldValue: {
+          type: "array",
+          description: "Set a custom field: { id, fieldId, optionId } (null clears it; both must exist on the board)",
+          items: { type: "object", additionalProperties: true },
+        },
         rename: { type: "array", description: "{ id, title }", items: { type: "object", additionalProperties: true } },
-        setDone: { type: "array", description: "{ id, done: boolean }", items: { type: "object", additionalProperties: true } },
-        promote: { type: "array", description: "Subtask ids to promote into full lane items (parentId cleared, gets its own lane/order from its parent)", items: str("subtask record id") },
-        delete: { type: "array", description: "Record ids to delete (tombstones; deleting a board deletes its items too)", items: str("record id") },
+        setNotes: { type: "array", description: "{ id, notes }", items: { type: "object", additionalProperties: true } },
+        setDone: { type: "array", description: "{ id, done: boolean } — marks the card done (or not started) and ticks its checklist, the way a drag into Done does", items: { type: "object", additionalProperties: true } },
+        toggleTodo: { type: "array", description: "Checklist rows live inside a card: { id, todoId, done? }", items: { type: "object", additionalProperties: true } },
+        promote: { type: "array", description: "Turn a checklist row into its own card on the same board: { id, todoId }", items: { type: "object", additionalProperties: true } },
+        delete: { type: "array", description: "Card or board ids to delete (tombstones; deleting a board deletes its cards too)", items: str("record id") },
       },
     },
     async run(ctx, args) {
@@ -232,71 +538,321 @@ export const STUDENT_TOOLS: ToolDef[] = [
       spend(ctx, 2);
       const { docs } = await read(["tracker"]);
       const doc: SyncDoc = docs.tracker ?? { records: {}, updatedAt: 0 };
-      const next: Record<string, any> = { ...doc.records };
       const now = Date.now();
+      const today = todayIso();
+      const records = trackerRecords(doc);
+      const working = new Map<string, any>();
       const applied: string[] = [];
-      const skipped: Array<{ id: string; reason: string }> = [];
+      const skipped: { id: string; reason: string }[] = [];
       const skip = (id: string, reason: string) => skipped.push({ id, reason });
-      const patch = (rawId: unknown, fn: (row: any) => any) => {
+
+      /** The current row for an id — later edits see earlier ones. */
+      const rowOf = (id: string): any => working.get(id) ?? records.get(id);
+      /** Apply an edit to a card; the callback returns null to decline. */
+      const patch = (rawId: unknown, fn: (row: any) => any): void => {
         const id = String(rawId ?? "");
-        const row = next[id];
-        if (!id || !row || row.deletedAt) return skip(id || "(missing)", "no such live record");
-        next[id] = { ...row, ...fn(row), updatedAt: now };
-        applied.push(id);
+        const row = rowOf(id);
+        if (!id || !row || row.deletedAt) {
+          skip(id || "(missing)", "no such live card");
+          return;
+        }
+        const next = fn(row);
+        if (!next) return;
+        working.set(id, next);
+        if (!applied.includes(id)) applied.push(id);
       };
-      for (const op of Array.isArray(args.move) ? args.move : []) {
-        patch(op?.id, () => ({
-          ...(typeof op?.laneId === "string" ? { laneId: op.laneId } : {}),
-          ...(typeof op?.order === "number" && Number.isFinite(op.order) ? { order: op.order } : {}),
-        }));
-      }
-      for (const op of Array.isArray(args.reschedule) ? args.reschedule : []) patch(op?.id, (row) => ({ 
-        from: op.from === undefined ? row.from : op.from, 
-        to: op.to === undefined ? row.to : op.to,
-      }));
-      for (const op of Array.isArray(args.rename) ? args.rename : []) patch(op?.id, () => (typeof op.title === "string" && op.title.trim() ? { title: op.title.trim() } : (skip(op?.id, "rename needs a non-empty title"), {})));
-      for (const op of Array.isArray(args.setDone) ? args.setDone : []) patch(op?.id, () => ({ done: !!op.done }));
-      for (const id of Array.isArray(args.promote) ? args.promote : []) {
-        const parentId = String(id ?? "");
-        const row = next[parentId];
-        if (!row?.parentId) { skip(parentId, "not a subtask (no parentId)"); continue; }
-        const parent = next[row.parentId];
-        next[parentId] = { ...row, parentId: undefined, laneId: row.laneId ?? parent?.laneId, order: (parent?.order ?? 0) * 10 + 5, updatedAt: now, from: parent?.from, to: parent?.to };
-        applied.push(parentId);
-        if (parent) {
-          // Drop the promoted subtask from whichever of the two subtask shapes the row uses.
-          if (Array.isArray(parent.subtasks) && parent.subtasks.includes(parentId)) {
-            next[row.parentId] = { ...parent, subtasks: parent.subtasks.filter((s: string) => s !== parentId), updatedAt: now };
+      /** The board a card belongs to. */
+      const boardOf = (row: any): any => {
+        const boardId = typeof row?.boardId === "string" ? row.boardId : "";
+        if (!boardId) return null;
+        const board = records.get(boardId) ?? working.get(boardId);
+        return board && recordType(board) === "board" ? board : null;
+      };
+      /** Drop the card into a lane of its board (the app's drag semantics). */
+      const applyLane = (row: any, board: any, lane: string): any => {
+        const groupBy = groupByOf(board);
+        if (groupBy === "status") {
+          const status = lane.slice("status:".length);
+          if (!(TRACKER_STATUSES as readonly string[]).includes(status)) return null;
+          const next = { ...row, status, updatedAt: now };
+          const todos = Array.isArray(row.todos) ? row.todos : [];
+          if (todos.length) {
+            next.todos = todos.map((t: any) => ({ ...t, done: status === "done" ? true : status === "not_started" ? false : t.done }));
+            if (status === "in_progress" && !next.todos.some((t: any) => t.done)) next.todos[0] = { ...next.todos[0], done: true };
           }
-          if (Array.isArray(parent.todos) && parent.todos.some((s: any) => s?.id === parentId)) {
-            next[row.parentId] = { ...next[row.parentId], todos: parent.todos.filter((s: any) => s?.id !== parentId), updatedAt: now };
-          }
+          return next;
         }
+        if (groupBy === "subject") {
+          if (lane === "subject:unassigned") return { ...row, subjectId: null, updatedAt: now };
+          const subjectId = lane.slice("subject:".length);
+          const subjects = Array.isArray(board.subjects) ? board.subjects : [];
+          if (!subjects.some((s: any) => s.id === subjectId)) return null;
+          return { ...row, subjectId, updatedAt: now };
+        }
+        if (groupBy === "due") {
+          const bucket = lane.slice("due:".length);
+          if (!(DUE_BUCKETS as readonly string[]).includes(bucket)) return null;
+          return { ...row, dueDate: bucketDate(bucket, today), updatedAt: now };
+        }
+        const rest = lane.slice("field:".length);
+        const sep = rest.indexOf(":");
+        const fieldId = sep === -1 ? rest : rest.slice(0, sep);
+        const optionId = sep === -1 ? "" : rest.slice(sep + 1);
+        const field = (Array.isArray(board.fields) ? board.fields : []).find((f: any) => f.id === fieldId);
+        if (!field) return null;
+        const fieldValues = { ...(row.fieldValues ?? {}) };
+        if (!optionId || optionId === "unassigned") {
+          delete fieldValues[fieldId];
+        } else {
+          const options = Array.isArray(field.options) ? field.options : [];
+          if (!options.some((o: any) => o.id === optionId)) return null;
+          fieldValues[fieldId] = optionId;
+        }
+        return { ...row, fieldValues, updatedAt: now };
+      };
+
+      for (const op of asArray(args?.move)) {
+        const id = String(op?.id ?? "");
+        const lane = typeof op?.lane === "string" ? op.lane.trim() : "";
+        if (!lane) {
+          patch(id, () => null);
+          skip(id, "move needs a lane — a lane key from tracker_summary, e.g. status:done");
+          continue;
+        }
+        patch(id, (row) => {
+          const board = boardOf(row);
+          if (!board) {
+            skip(id, "the card's board is missing");
+            return null;
+          }
+          const groupBy = groupByOf(board);
+          if (laneFamilyOf(groupBy) !== lane.split(":")[0]) {
+            skip(id, `this board groups by ${groupBy} — lane '${lane}' does not apply`);
+            return null;
+          }
+          const next = applyLane(row, board, lane);
+          if (!next) {
+            skip(id, `unknown lane '${lane}' for this board`);
+            return null;
+          }
+          if (typeof op?.order === "number" && Number.isFinite(op.order)) next.order = op.order;
+          return next;
+        });
       }
-      for (const rawId of Array.isArray(args.delete) ? args.delete : []) {
-        const id = String(rawId ?? "");
-        const row = next[id];
-        if (!id || !row) { skip(id, "no such record"); continue; }
-        next[id] = { ...row, deletedAt: now, updatedAt: now };
-        if (typeof id === "string" && (row.lanes || id.startsWith("bd-"))) {
-          for (const [childId, child] of Object.entries(next)) {
-            if (child && !child.deletedAt && (child.boardId === id || child.parentId === id)) {
-              next[childId] = { ...child, deletedAt: now, updatedAt: now };
-              applied.push(childId);
+
+      for (const op of asArray(args?.setStatus)) {
+        patch(op?.id, (row) => {
+          const status = String(op?.status ?? "");
+          if (!(TRACKER_STATUSES as readonly string[]).includes(status)) {
+            skip(String(op?.id ?? ""), `status must be one of ${TRACKER_STATUSES.join(", ")}`);
+            return null;
+          }
+          return { ...row, status, updatedAt: now };
+        });
+      }
+
+      for (const op of asArray(args?.setDueDate)) {
+        patch(op?.id, (row) => {
+          const raw = op?.dueDate;
+          if (raw === null) return { ...row, dueDate: null, updatedAt: now };
+          if (!isIsoDate(raw)) {
+            skip(String(op?.id ?? ""), "dueDate must be a YYYY-MM-DD date (null clears it)");
+            return null;
+          }
+          return { ...row, dueDate: raw, updatedAt: now };
+        });
+      }
+
+      // `reschedule` was the old name for the same edit; a from/to pair has
+      // no meaning here (one due date per card) and is reported, not ignored.
+      for (const op of asArray(args?.reschedule)) {
+        const id = String(op?.id ?? "");
+        if (op?.dueDate !== undefined) {
+          patch(id, (row) => {
+            const raw = op.dueDate;
+            if (raw === null) return { ...row, dueDate: null, updatedAt: now };
+            if (!isIsoDate(raw)) {
+              skip(id, "dueDate must be a YYYY-MM-DD date (null clears it)");
+              return null;
             }
+            return { ...row, dueDate: raw, updatedAt: now };
+          });
+          continue;
+        }
+        patch(id, () => null);
+        skip(id, "the planner keeps ONE due date per card — use setDueDate { id, dueDate: 'YYYY-MM-DD' }");
+      }
+
+      for (const op of asArray(args?.setSubject)) {
+        patch(op?.id, (row) => {
+          const board = boardOf(row);
+          if (!board) {
+            skip(String(op?.id ?? ""), "the card's board is missing");
+            return null;
+          }
+          const subjectId = op?.subjectId;
+          if (subjectId === null || subjectId === undefined || subjectId === "") return { ...row, subjectId: null, updatedAt: now };
+          const subjects = Array.isArray(board.subjects) ? board.subjects : [];
+          if (!subjects.some((s: any) => s.id === subjectId)) {
+            skip(String(op?.id ?? ""), `no subject '${subjectId}' on this board`);
+            return null;
+          }
+          return { ...row, subjectId, updatedAt: now };
+        });
+      }
+
+      for (const op of asArray(args?.setFieldValue)) {
+        patch(op?.id, (row) => {
+          const board = boardOf(row);
+          if (!board) {
+            skip(String(op?.id ?? ""), "the card's board is missing");
+            return null;
+          }
+          const fieldId = String(op?.fieldId ?? "");
+          const field = (Array.isArray(board.fields) ? board.fields : []).find((f: any) => f.id === fieldId);
+          if (!field) {
+            skip(String(op?.id ?? ""), `no field '${fieldId}' on this board`);
+            return null;
+          }
+          const optionId = op?.optionId;
+          const fieldValues = { ...(row.fieldValues ?? {}) };
+          if (optionId === null || optionId === undefined || optionId === "") {
+            delete fieldValues[fieldId];
+          } else {
+            const options = Array.isArray(field.options) ? field.options : [];
+            if (!options.some((o: any) => o.id === optionId)) {
+              skip(String(op?.id ?? ""), `no option '${optionId}' on field '${fieldId}'`);
+              return null;
+            }
+            fieldValues[fieldId] = optionId;
+          }
+          return { ...row, fieldValues, updatedAt: now };
+        });
+      }
+
+      for (const op of asArray(args?.rename)) {
+        patch(op?.id, (row) => {
+          const title = typeof op?.title === "string" ? op.title.trim() : "";
+          if (!title) {
+            skip(String(op?.id ?? ""), "rename needs a non-empty title");
+            return null;
+          }
+          return { ...row, title: title.slice(0, 200), updatedAt: now };
+        });
+      }
+
+      for (const op of asArray(args?.setNotes)) {
+        patch(op?.id, (row) => {
+          const notes = typeof op?.notes === "string" ? op.notes : "";
+          return { ...row, notes: notes.slice(0, 10_000), updatedAt: now };
+        });
+      }
+
+      for (const op of asArray(args?.setDone)) {
+        patch(op?.id, (row) => {
+          const done = op?.done === true;
+          const status = done ? "done" : "not_started";
+          const todos = Array.isArray(row.todos) ? row.todos : [];
+          return {
+            ...row,
+            status,
+            todos: todos.map((t: any) => ({ ...t, done })),
+            updatedAt: now,
+          };
+        });
+      }
+
+      for (const op of asArray(args?.toggleTodo)) {
+        patch(op?.id, (row) => {
+          const todos = Array.isArray(row.todos) ? row.todos : [];
+          const todoId = String(op?.todoId ?? "");
+          if (!todos.some((t: any) => t?.id === todoId)) {
+            skip(String(op?.id ?? ""), `no checklist row '${todoId}' on this card`);
+            return null;
+          }
+          const target = todos.find((t: any) => t?.id === todoId);
+          const nextDone = typeof op?.done === "boolean" ? op.done : !target?.done;
+          return { ...row, todos: todos.map((t: any) => (t?.id === todoId ? { ...t, done: nextDone } : t)), updatedAt: now };
+        });
+      }
+
+      for (const op of asArray(args?.promote)) {
+        const id = typeof op === "string" ? op : String(op?.id ?? "");
+        const todoId = typeof op === "string" ? "" : String(op?.todoId ?? "");
+        if (!todoId) {
+          patch(id, () => null);
+          skip(id, "promote needs { id, todoId } — a checklist row becomes its own card");
+          continue;
+        }
+        patch(id, (row) => {
+          const todos = Array.isArray(row.todos) ? row.todos : [];
+          const target = todos.find((t: any) => t?.id === todoId);
+          if (!target) {
+            skip(id, `no checklist row '${todoId}' on this card`);
+            return null;
+          }
+          const carry = todos.filter((t: any) => t?.parentId === todoId);
+          const removeIds = new Set([todoId, ...carry.map((t: any) => t.id)]);
+          const spawnedId = newTrackerId("it", now);
+          working.set(spawnedId, {
+            id: spawnedId,
+            type: "item",
+            boardId: row.boardId,
+            title: String(target.text ?? "").trim().slice(0, 300),
+            status: "not_started",
+            subjectId: row.subjectId ?? null,
+            fieldValues: { ...(row.fieldValues ?? {}) },
+            dueDate: row.dueDate ?? null,
+            todos: carry.map((t: any) => ({ id: t.id, text: t.text, done: !!t.done, ...(t.link ? { link: t.link } : {}) })),
+            links: target.link ? [target.link] : [],
+            notes: "",
+            createdAt: now,
+            updatedAt: now,
+          });
+          if (!applied.includes(spawnedId)) applied.push(spawnedId);
+          return { ...row, todos: todos.filter((t: any) => !removeIds.has(t.id)), updatedAt: now };
+        });
+      }
+
+      for (const rawId of asArray(args?.delete)) {
+        const id = String(rawId ?? "");
+        const row = rowOf(id);
+        if (!id || !row) {
+          skip(id, "no such record");
+          continue;
+        }
+        if (row.deletedAt) {
+          skip(id, "already deleted");
+          continue;
+        }
+        working.set(id, { ...row, deletedAt: now, updatedAt: now });
+        if (!applied.includes(id)) applied.push(id);
+        // Deleting a board deletes its cards — the cascade has to travel in
+        // the same write, or the cards stay alive on the server. It tombstones
+        // the CURRENT row (an edit made earlier in this call is kept).
+        if (recordType(row) === "board") {
+          for (const [childId, child] of records) {
+            if (childId === id || child?.deletedAt || child?.boardId !== id) continue;
+            const current = working.get(childId) ?? child;
+            working.set(childId, { ...current, deletedAt: now, updatedAt: now });
+            if (!applied.includes(childId)) applied.push(childId);
           }
         }
-        applied.push(id);
       }
+
       if (!applied.length) return { ok: true, applied, skipped, note: "Nothing changed." };
-      const touched: Record<string, any> = {};
-      for (const id of applied) touched[id] = next[id];
+
+      const body: Record<string, any> = {};
+      for (const id of applied) {
+        const row = working.get(id);
+        if (row) body[id] = row;
+      }
       try {
-        const out = await write({ tracker: touched }, { sinceByKind: { tracker: doc.updatedAt } });
-        return { ok: true, applied, skipped, trackerUpdatedAt: out.response?.updatedAt ?? null, quota: out.quota };
+        const out = await write({ tracker: body }, { sinceByKind: { tracker: doc.updatedAt } });
+        return { ok: true, applied, skipped, trackerUpdatedAt: Number((out.response as any)?.tracker?.updatedAt) || null, quota: out.quota };
       } catch (e: any) {
         if (e && typeof e.status === "number" && e.payload) {
-          throw new ToolError(`Sync push refused (HTTP ${e.status}): ${e.message} — someone else wrote to the tracker since your read; re-read with tracker_summary and re-apply.`);
+          throw new ToolError(`Sync push refused (HTTP ${e.status}): ${e.message} — someone else wrote to the planner since your read; re-read with tracker_summary and re-apply.`);
         }
         throw e;
       }

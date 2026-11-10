@@ -17,6 +17,7 @@ import { sha1Hex, syncDraftFromLive } from "../publish-guard";
 import { readCurriculumDoc, writeCurriculumDoc, countTreeNodes, type MinimalEnv } from "../curriculum";
 import { EXAM_TOOLS } from "./exam-tools";
 import { STUDENT_TOOLS } from "./student-tools";
+import { deleteUpload, listUploads, readUpload, stageUpload, type UploadStore } from "./uploads";
 
 export interface McpLog {
   info(msg: string, extra?: Record<string, unknown>): void;
@@ -301,6 +302,74 @@ function checkDraftBody(body: unknown): string {
   return body;
 }
 
+// ─── Staged uploads — direct .json file uploads, not just inline ──────────
+// A pack body can arrive inline (small packs) or as a staged file (a big
+// pack, or anything the operator uploaded straight from disk without
+// pasting it into a tool call). Staged ids are owner-bound by construction:
+// the bytes live under the uploader's own folder, so one operator can never
+// reference another's staged file.
+
+/** The MCP context's storage seen through the staging interface. */
+function ctxUploadStore(ctx: McpCtx): UploadStore {
+  const bucket = ctx.env.CONTENT;
+  return {
+    put: (key, bytes, contentType) => ctx.r2Put(key, bytes, contentType),
+    getBytes: (key) => ctx.r2GetBinary(key),
+    remove: (key) => ctx.r2Delete(key),
+    list: async (prefix) => {
+      // The R2 listing carries sizes and timestamps the key-only host
+      // binding drops — read them straight from the bucket when it exists.
+      if (bucket) {
+        const listed: any = await bucket.list({ prefix, limit: 200 });
+        ctx.ledger.used += 1;
+        return { objects: (listed?.objects ?? []).map((o: any) => ({ key: String(o.key), size: Number(o.size) || 0, uploaded: Number(o.uploaded) || 0 })) };
+      }
+      const listed = await ctx.r2List(prefix, 200);
+      return { objects: (listed.keys ?? []).map((key) => ({ key })) };
+    },
+  };
+}
+
+/** Resolve a body from inline text or from a staged upload id. */
+async function resolveBodyText(ctx: McpCtx, inline: unknown, uploadId: unknown): Promise<string> {
+  const hasInline = typeof inline === "string" && inline.length > 0;
+  const id = typeof uploadId === "string" ? uploadId.trim() : "";
+  if (hasInline && id) throw new ToolError("Pass either body (inline text) or bodyUploadId (a staged file) — not both");
+  if (!hasInline && !id) throw new ToolError("body or bodyUploadId required");
+  if (!id) return checkDraftBody(inline);
+  const staged = await readUpload(ctxUploadStore(ctx), ctx.userId, id);
+  if (!staged) throw new ToolError(`No staged upload '${id}' for this token — upload the file first (POST /v1/mcp/upload, or call stage_upload)`);
+  if (staged.bytes.length > MAX_DRAFT_BODY_BYTES) throw new ToolError(`The staged file is ${staged.bytes.length} bytes — the body cap is ${MAX_DRAFT_BODY_BYTES} bytes`);
+  const text = new TextDecoder().decode(staged.bytes);
+  if (!text) throw new ToolError(`The staged file '${staged.filename}' is empty`);
+  return text;
+}
+
+/** Resolve one asset entry: inline data URI, inline text, or a staged file. */
+async function resolveAssetPayload(ctx: McpCtx, asset: any): Promise<{ payload: Uint8Array | string; contentType: string }> {
+  const rel = safeRelPath(asset?.path);
+  const uploadId = typeof asset?.uploadId === "string" ? asset.uploadId.trim() : "";
+  if (uploadId) {
+    const staged = await readUpload(ctxUploadStore(ctx), ctx.userId, uploadId);
+    if (!staged) throw new ToolError(`No staged upload '${uploadId}' for this token — upload the file first (POST /v1/mcp/upload, or call stage_upload)`);
+    return {
+      payload: staged.bytes,
+      contentType: staged.contentType !== "application/octet-stream" ? staged.contentType : extContentType(rel, "application/octet-stream"),
+    };
+  }
+  if (typeof asset?.dataUri === "string" && asset.dataUri) {
+    const decoded = decodeDataUri(asset.dataUri);
+    return {
+      payload: decoded.bytes,
+      contentType: decoded.mediaType !== "application/octet-stream" ? decoded.mediaType : extContentType(rel, "application/octet-stream"),
+    };
+  }
+  if (typeof asset?.text === "string") {
+    return { payload: asset.text, contentType: extContentType(rel, "text/plain") };
+  }
+  throw new ToolError("asset needs dataUri, text, or uploadId");
+}
+
 async function applyDraftBody(ctx: McpCtx, id: unknown, body: unknown, expectedUpdatedAt?: unknown) {
   const obj = await loadOwnedObject(ctx, id);
   if (obj.status === "pending" && ctx.scope !== "admin") {
@@ -399,6 +468,7 @@ interface PackSpec {
   title?: unknown;
   language?: unknown;
   body?: unknown;
+  bodyUploadId?: unknown;
   assets?: unknown;
   targetPath?: unknown;
   validateFirst?: unknown;
@@ -411,7 +481,7 @@ async function createPack(ctx: McpCtx, spec: PackSpec) {
   const contentType = checkType(spec?.contentType);
   const title = typeof spec?.title === "string" ? spec.title.trim().slice(0, 200) : "";
   if (!title) throw new ToolError("title required");
-  const body = checkDraftBody(spec?.body);
+  const body = await resolveBodyText(ctx, spec?.body, spec?.bodyUploadId);
   const assets: any[] = Array.isArray(spec?.assets) ? spec.assets : [];
   if (assets.length > 50) throw new ToolError("At most 50 assets per batch pack");
 
@@ -445,14 +515,8 @@ async function createPack(ctx: McpCtx, spec: PackSpec) {
     try {
       const rel = safeRelPath(asset?.path);
       const key = `${r2Base}/${rel}`;
-      if (typeof asset?.dataUri === "string" && asset.dataUri) {
-        const decoded = decodeDataUri(asset.dataUri);
-        await bucket.put(key, decoded.bytes, { httpMetadata: { contentType: decoded.mediaType !== "application/octet-stream" ? decoded.mediaType : extContentType(rel, "application/octet-stream") } });
-      } else if (typeof asset?.text === "string") {
-        await bucket.put(key, asset.text, { httpMetadata: { contentType: extContentType(rel, "text/plain") } });
-      } else {
-        throw new ToolError("asset needs dataUri or text");
-      }
+      const resolved = await resolveAssetPayload(ctx, asset);
+      await bucket.put(key, resolved.payload as any, { httpMetadata: { contentType: resolved.contentType } });
       uploaded.push(key);
     } catch (e: any) {
       failed.push({ path: String(asset?.path ?? "?"), error: e instanceof ToolError ? e.message : String(e?.message ?? e) });
@@ -500,7 +564,7 @@ async function createPack(ctx: McpCtx, spec: PackSpec) {
  *  (preferred) or publishedKey, or stage a create. Validation runs before any
  *  write; dryRun resolves + validates without writing anything. */
 async function importOnePack(ctx: McpCtx, spec: Record<string, unknown>, validateFirst: boolean, dryRun: boolean) {
-  const body = checkDraftBody(spec?.body);
+  const body = await resolveBodyText(ctx, spec?.body, spec?.bodyUploadId);
   let obj: any = null;
   let action: "updated" | "created" = "updated";
   const id = typeof spec?.id === "string" && /^[0-9a-f-]{36}$/i.test(spec.id) ? spec.id : null;
@@ -881,19 +945,12 @@ async function writeImportAssets(ctx: McpCtx, r2Base: string, assets: unknown): 
     }
     try {
       const rel = assertImportAssetShape(a);
-      let payload: Uint8Array | string;
-      let contentType: string;
-      if (typeof a?.dataUri === "string" && a.dataUri) {
-        const decoded = decodeDataUri(a.dataUri);
-        if (!decoded.bytes.length) throw new ToolError("Empty asset payload");
-        if (decoded.bytes.length > ROUNDTRIP_ASSET_FILE_BYTES) throw new ToolError("Asset larger than 5 MB");
-        payload = decoded.bytes;
-        contentType = decoded.mediaType !== "application/octet-stream" ? decoded.mediaType : extContentType(rel, "application/octet-stream");
-      } else if (typeof a?.text === "string") {
-        payload = a.text;
-        contentType = extContentType(rel, "text/plain");
-      } else {
-        throw new ToolError("asset needs dataUri or text");
+      const resolved = await resolveAssetPayload(ctx, a);
+      let payload: Uint8Array | string = resolved.payload;
+      const contentType = resolved.contentType;
+      if (typeof payload !== "string") {
+        if (!payload.length) throw new ToolError("Empty asset payload");
+        if (payload.length > ROUNDTRIP_ASSET_FILE_BYTES) throw new ToolError("Asset larger than 5 MB");
       }
       await ctx.r2Put(`${r2Base}/${rel}`, payload, contentType);
       ctx.ledger.used += 1;
@@ -1045,6 +1102,65 @@ export const TOOLS: ToolDef[] = [
     },
   },
   {
+    name: "stage_upload",
+    description: "Stage one file and get its upload id back, for use as a pack body or an asset later. Use it when the file is too big or too awkward to paste inline: upload once, then quote the id in create_content_pack / update_draft_body / import_content_packs / upload_asset. Clients with shell access can skip this and POST the file straight to /v1/mcp/upload instead.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        filename: str('File name, e.g. "cardio-pack.json" — the extension decides the content type'),
+        dataUri: str("data:<mime>;base64,<...> payload for binary files"),
+        text: str("Plain-text alternative for textual files (JSON, markdown)"),
+      },
+      required: ["filename"],
+    },
+    async run(ctx, args) {
+      requireEnv(ctx);
+      const filename = String(args?.filename ?? "").trim();
+      if (!filename) throw new ToolError("filename required");
+      let bytes: Uint8Array;
+      if (typeof args?.dataUri === "string" && args.dataUri) {
+        bytes = decodeDataUri(args.dataUri).bytes;
+      } else if (typeof args?.text === "string") {
+        bytes = new TextEncoder().encode(args.text);
+      } else {
+        throw new ToolError("Provide dataUri or text");
+      }
+      try {
+        const staged = await stageUpload(ctxUploadStore(ctx), ctx.userId, { filename, bytes });
+        await ctx.audit("mcp_stage_upload", null, { filename: staged.filename, size: staged.size, via: "mcp" });
+        return { ok: true, ...staged, note: "Quote this uploadId wherever a body or asset is accepted — the file bytes never have to travel through the conversation." };
+      } catch (e: any) {
+        throw new ToolError(String(e?.message ?? e));
+      }
+    },
+  },
+  {
+    name: "list_uploads",
+    description: "List the files this token has staged (upload ids you can quote in the body-taking tools). Staged files live outside every published keyspace and are never served to students.",
+    inputSchema: { type: "object", properties: {} },
+    async run(ctx) {
+      requireEnv(ctx);
+      const uploads = await listUploads(ctxUploadStore(ctx), ctx.userId);
+      return { count: uploads.length, uploads };
+    },
+  },
+  {
+    name: "delete_upload",
+    description: "Delete one staged upload (and its file). Staged files are scratch space — delete them once the pack they fed is written.",
+    inputSchema: {
+      type: "object",
+      properties: { uploadId: str("Upload id returned by stage_upload or POST /v1/mcp/upload") },
+      required: ["uploadId"],
+    },
+    async run(ctx, args) {
+      requireEnv(ctx);
+      const removed = await deleteUpload(ctxUploadStore(ctx), ctx.userId, args?.uploadId);
+      if (!removed) throw new ToolError(`No staged upload '${args?.uploadId}' for this token`);
+      await ctx.audit("mcp_delete_upload", null, { uploadId: String(args?.uploadId), via: "mcp" });
+      return { ok: true, uploadId: String(args?.uploadId) };
+    },
+  },
+  {
     name: "create_content_draft",
     description: "Create a new draft content object. (Prefer create_content_pack for new packs with assets).",
     inputSchema: {
@@ -1054,6 +1170,7 @@ export const TOOLS: ToolDef[] = [
         title: str("Display title (folder-name convention)"),
         language: str('"en" or "ar"'),
         content: str("Optional initial JSON/markdown body"),
+        contentUploadId: str("Staged upload id to use as the body instead of inline content (POST /v1/mcp/upload, or the stage_upload tool)"),
         targetPath: str('Optional subfolder path inside the category (e.g. "cardiology/acute-coronary")'),
       },
       required: ["contentType"],
@@ -1064,7 +1181,14 @@ export const TOOLS: ToolDef[] = [
       const objectId = ctx.uuid();
       const r2Base = `content/${contentType}/${objectId}`;
       const title = typeof args?.title === "string" ? args.title.trim().slice(0, 200) : null;
-      const initial = typeof args?.content === "string" && args.content.length <= MAX_DRAFT_BODY_BYTES ? args.content : JSON.stringify({ title: title || "Untitled" }, null, 2);
+      const hasBody = typeof args?.content === "string" && args.content.length > 0;
+      const hasUpload = typeof args?.contentUploadId === "string" && args.contentUploadId.trim().length > 0;
+      // An over-long inline body used to fall back to a stub title document
+      // silently — the pack landed with none of the caller's content and no
+      // error. A body that is present but unusable is an error now.
+      const initial = hasBody || hasUpload
+        ? await resolveBodyText(ctx, args?.content, args?.contentUploadId)
+        : JSON.stringify({ title: title || "Untitled" }, null, 2);
       const targetPath = sanitizeTargetPath(args?.targetPath);
       await ctx.r2Put(ctx.draftKey(r2Base), initial);
       try {
@@ -1088,12 +1212,14 @@ export const TOOLS: ToolDef[] = [
       properties: {
         id: str("Content object id"),
         body: str("Full replacement body"),
+        bodyUploadId: str("Staged upload id to use as the body instead of inline text (POST /v1/mcp/upload, or the stage_upload tool)"),
         expectedUpdatedAt: { type: "number", description: "updated_at from your get_content_object read — the write lands only if the pack is unchanged since" },
       },
-      required: ["id", "body"],
+      required: ["id"],
     },
     async run(ctx, args) {
-      return applyDraftBody(ctx, args?.id, args?.body, args?.expectedUpdatedAt);
+      const body = await resolveBodyText(ctx, args?.body, args?.bodyUploadId);
+      return applyDraftBody(ctx, args?.id, body, args?.expectedUpdatedAt);
     },
   },
   {
@@ -1104,15 +1230,16 @@ export const TOOLS: ToolDef[] = [
       properties: {
         updates: {
           type: "array",
-          description: "Items to update: { id, body }. Max 20 per call.",
+          description: "Items to update: { id, body | bodyUploadId }. Max 20 per call.",
           items: {
             type: "object",
             properties: {
               id: str("Content object id"),
               body: str("Full replacement body"),
+              bodyUploadId: str("Staged upload id to use as the body instead of inline text"),
               expectedUpdatedAt: { type: "number", description: "updated_at from your read of this object — stale-based writes are refused per item" },
             },
-            required: ["id", "body"],
+            required: ["id"],
           },
         },
       },
@@ -1123,7 +1250,10 @@ export const TOOLS: ToolDef[] = [
       if (!updates.length || updates.length > 20) throw new ToolError("updates must be an array of 1-20 { id, body } items");
       const results = [];
       for (const u of updates) {
-        results.push(await batchItem((u as any)?.id, () => applyDraftBody(ctx, (u as any)?.id, (u as any)?.body, (u as any)?.expectedUpdatedAt)));
+        results.push(await batchItem((u as any)?.id, async () => {
+          const body = await resolveBodyText(ctx, (u as any)?.body, (u as any)?.bodyUploadId);
+          return applyDraftBody(ctx, (u as any)?.id, body, (u as any)?.expectedUpdatedAt);
+        }));
       }
       const succeeded = results.filter((r: any) => r.ok !== false).length;
       return { total: results.length, succeeded, failed: results.length - succeeded, results };
@@ -1249,7 +1379,7 @@ export const TOOLS: ToolDef[] = [
       properties: {
         packs: {
           type: "array",
-          description: "Bundle entries: { id?, publishedKey?, targetPath?, contentType?, title?, language?, body, expectedUpdatedAt? }. Max 10 per call.",
+          description: "Bundle entries: { id?, publishedKey?, targetPath?, contentType?, title?, language?, body | bodyUploadId, expectedUpdatedAt? }. Max 10 per call.",
           items: {
             type: "object",
             properties: {
@@ -1260,18 +1390,18 @@ export const TOOLS: ToolDef[] = [
               title: str("Required for newly created packs"),
               language: str('"en" or "ar"'),
               body: str("Full replacement body (max 2 MB)"),
+              bodyUploadId: str("Staged upload id to use as the body instead of inline text"),
               expectedUpdatedAt: { type: "number", description: "updatedAt from the export — stale-based writes are refused" },
               assets: {
                 type: "array",
-                description: "Pack images/media as { path, dataUri } (or { path, text }); written into the draft, max 50 per pack",
+                description: "Pack images/media as { path, dataUri } | { path, text } | { path, uploadId } (staged file); written into the draft, max 50 per pack",
                 items: {
                   type: "object",
-                  properties: { path: str("Relative path, e.g. images/fig-1.png"), dataUri: str("data:<mime>;base64 payload"), text: str("Plain-text alternative") },
+                  properties: { path: str("Relative path, e.g. images/fig-1.png"), dataUri: str("data:<mime>;base64 payload"), text: str("Plain-text alternative"), uploadId: str("Staged upload id holding the file bytes") },
                   required: ["path"],
                 },
               },
             },
-            required: ["body"],
           },
         },
         validateFirst: { type: "boolean", description: "Validate each body before writing (default true; library packs skip schema validation)" },
@@ -1294,13 +1424,14 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "upload_asset",
-    description: "Upload one asset file (image, audio, diagram) into a content pack. Send binary data as base64 data URI.",
+    description: "Upload one asset file (image, audio, diagram) into a content pack. Send binary data as a base64 data URI, or point at a staged upload.",
     inputSchema: {
       type: "object",
       properties: {
         id: str("Content object id"),
         path: str('Relative path inside the pack, e.g. "diagram.png" or "images/fig-1.png"'),
         dataUri: str("data:<mime>;base64,<...> payload for binary assets"),
+        uploadId: str("Staged upload id holding the file bytes (instead of dataUri)"),
         text: str("Plain-text alternative for textual assets"),
       },
       required: ["id", "path"],
@@ -1310,19 +1441,8 @@ export const TOOLS: ToolDef[] = [
       const obj = await loadOwnedObject(ctx, args?.id);
       const rel = safeRelPath(args?.path);
       const key = `${obj.r2_key_base}/${rel}`;
-      let payload: Uint8Array | string;
-      let contentType: string;
-      if (typeof args?.dataUri === "string" && args.dataUri) {
-        const decoded = decodeDataUri(args.dataUri);
-        payload = decoded.bytes;
-        contentType = decoded.mediaType !== "application/octet-stream" ? decoded.mediaType : extContentType(rel, "application/octet-stream");
-      } else if (typeof args?.text === "string") {
-        payload = args.text;
-        contentType = extContentType(rel, "text/plain");
-      } else {
-        throw new ToolError("Provide dataUri or text");
-      }
-      await bucket.put(key, payload, { httpMetadata: { contentType } });
+      const resolved = await resolveAssetPayload(ctx, args);
+      await bucket.put(key, resolved.payload as any, { httpMetadata: { contentType: resolved.contentType } });
       await ctx.env.DB.prepare("UPDATE content_objects SET updated_at = ? WHERE id = ?").bind(now(), obj.id).run();
       await ctx.audit("mcp_upload_asset", obj.id, { key, via: "mcp" });
       return { ok: true, key, relPath: rel };
@@ -1358,6 +1478,7 @@ export const TOOLS: ToolDef[] = [
         contentType: { type: "string", enum: [...CONTENT_TYPES], description: "Required when no id is given" },
         id: str("Validate stored draft of this object"),
         body: str("Inline JSON body to validate"),
+        bodyUploadId: str("Staged upload id to validate instead of inline text"),
       },
     },
     async run(ctx, args) {
@@ -1369,8 +1490,10 @@ export const TOOLS: ToolDef[] = [
         body = (await ctx.r2Get(ctx.draftKey(obj.r2_key_base))) ?? "";
       } else {
         contentType = checkType(args?.contentType);
-        body = typeof args?.body === "string" ? args.body : null;
-        if (body == null) throw new ToolError("Provide id or body");
+        const hasBody = typeof args?.body === "string" && args.body.length > 0;
+        const hasUpload = typeof args?.bodyUploadId === "string" && args.bodyUploadId.trim().length > 0;
+        if (!hasBody && !hasUpload) throw new ToolError("Provide id, body, or bodyUploadId");
+        body = await resolveBodyText(ctx, args?.body, args?.bodyUploadId);
       }
       if (contentType === "library") return { errors: [], valid: true };
       let parsed: unknown;
@@ -1642,7 +1765,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "create_content_pack",
-    description: "One-call batch upload: creates draft, writes body, uploads all assets (data URIs), optionally validates, and optionally submits/publishes.",
+    description: "One-call batch upload: creates draft, writes body, uploads all assets (data URIs or staged uploads), optionally validates, and optionally submits/publishes.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1650,12 +1773,13 @@ export const TOOLS: ToolDef[] = [
         title: str("Display title"),
         language: str('"en" or "ar"'),
         body: str("Main JSON/markdown body (max 2 MB)"),
+        bodyUploadId: str("Staged upload id to use as the body instead of inline text (POST /v1/mcp/upload, or the stage_upload tool)"),
         assets: {
           type: "array",
-          description: 'Asset files. Each: { "path": "images/fig-1.png", "dataUri": "data:image/png;base64,..." }',
+          description: 'Asset files. Each: { "path": "images/fig-1.png", "dataUri": "data:image/png;base64,..." } or { "path": ..., "uploadId": "<staged file>" }',
           items: {
             type: "object",
-            properties: { path: str("Relative path"), dataUri: str("Data URI for binary"), text: str("Plain-text") },
+            properties: { path: str("Relative path"), dataUri: str("Data URI for binary"), text: str("Plain-text"), uploadId: str("Staged upload id holding the file bytes") },
             required: ["path"],
           },
         },
@@ -1678,7 +1802,7 @@ export const TOOLS: ToolDef[] = [
       properties: {
         packs: {
           type: "array",
-          description: "Pack specs: { contentType, title, body, language?, assets?, targetPath?, validateFirst?, submit?, publishImmediately? (admin only) }. Max 10 per call.",
+          description: "Pack specs: { contentType, title, body | bodyUploadId, language?, assets?, targetPath?, validateFirst?, submit?, publishImmediately? (admin only) }. Max 10 per call.",
           items: {
             type: "object",
             properties: {
@@ -1686,12 +1810,13 @@ export const TOOLS: ToolDef[] = [
               title: str("Display title"),
               language: str('"en" or "ar"'),
               body: str("Main JSON/markdown body (max 2 MB)"),
+              bodyUploadId: str("Staged upload id to use as the body instead of inline text"),
               assets: {
                 type: "array",
                 description: "Asset files (max 50 per pack)",
                 items: {
                   type: "object",
-                  properties: { path: str("Relative path"), dataUri: str("Data URI for binary"), text: str("Plain-text") },
+                  properties: { path: str("Relative path"), dataUri: str("Data URI for binary"), text: str("Plain-text"), uploadId: str("Staged upload id holding the file bytes") },
                   required: ["path"],
                 },
               },
@@ -1700,7 +1825,7 @@ export const TOOLS: ToolDef[] = [
               submit: { type: "boolean", description: "Submit for review after upload" },
               publishImmediately: { type: "boolean", description: "Directly publish (admin scope only)" },
             },
-            required: ["contentType", "title", "body"],
+            required: ["contentType", "title"],
           },
         },
       },

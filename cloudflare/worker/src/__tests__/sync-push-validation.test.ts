@@ -1,5 +1,30 @@
 import { describe, it, expect } from "vitest";
-import { splitValidPushKinds } from "../index";
+import { splitValidPushKinds, toSyncPushBody } from "../index";
+
+/**
+ * The MCP write tools hand the worker "kind → { id: record }"; the push path
+ * speaks "kind → { records: { id: record } }". The translation is what makes
+ * the student MCP's writes land at all — without it every write is refused as
+ * an invalid progress document.
+ */
+describe("toSyncPushBody", () => {
+  it("wraps each kind's records the way the app pushes them", () => {
+    const body = toSyncPushBody({ tracker: { "it-1": { title: "Card" } }, notes: { "nt-1": { title: "Note" } } });
+    expect(body).toEqual({
+      tracker: { records: { "it-1": { title: "Card" } } },
+      notes: { records: { "nt-1": { title: "Note" } } },
+    });
+    // The wrapped body passes the worker's own structural gate.
+    const { pushKinds, kindErrors } = splitValidPushKinds(body);
+    expect(pushKinds).toEqual(["notes", "tracker"]);
+    expect(kindErrors).toEqual({});
+  });
+
+  it("drops malformed kinds instead of pushing a broken container", () => {
+    expect(toSyncPushBody({ tracker: null as any, notes: { "nt-1": {} } })).toEqual({ notes: { records: { "nt-1": {} } } });
+    expect(toSyncPushBody({ tracker: ["it-1"] as any })).toEqual({});
+  });
+});
 
 /**
  * The structural per-kind gate behind `PUT /v1/sync`. Locked-down behavior:

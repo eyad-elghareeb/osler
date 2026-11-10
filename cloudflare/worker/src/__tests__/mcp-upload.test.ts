@@ -1,0 +1,226 @@
+import { describe, it, expect } from "vitest";
+import { handleRpc } from "../mcp/rpc";
+import { findTool, type McpCtx } from "../mcp/tools";
+import { handleMcpUploadRequest } from "../mcp/upload-route";
+import { ledgerFrom } from "../backfill-scope";
+
+// Direct file uploads: a pack body can arrive as a staged file instead of
+// inline text. The staged bytes live under the uploader's own folder, so one
+// operator can never reference another's upload.
+
+const PACK_JSON = JSON.stringify({ questions: [{ id: "q1", question: "2+2?", options: ["3", "4"], correct: 1 }] });
+
+function makeCtx(overrides: Partial<McpCtx> = {}): McpCtx {
+  const stored = new Map<string, Uint8Array>();
+  const encoder = new TextEncoder();
+  const ownedObject = { id: "11111111-1111-4111-8111-111111111111", r2_key_base: "content/quiz/obj1", content_type: "quiz", title: "T", language: "en", status: "draft", created_by: "user-1" };
+  const db = {
+    prepare: (_sql: string) => ({
+      bind: (..._args: unknown[]) => ({ first: async () => ownedObject, all: async () => ({ results: [] }), run: async () => ({ meta: { changes: 1 } }) }),
+    }),
+  } as unknown as McpCtx["env"]["DB"];
+  const bucket = {
+    put: async (key: string, value: any) => void stored.set(key, typeof value === "string" ? encoder.encode(value) : value),
+    get: async (key: string) => (stored.has(key) ? { text: async () => new TextDecoder().decode(stored.get(key)!), arrayBuffer: async () => stored.get(key)!.buffer, httpMetadata: {} } : null),
+    delete: async (key: string) => void stored.delete(key),
+    list: async ({ prefix }: { prefix: string }) => ({
+      objects: [...stored.keys()].filter((k) => k.startsWith(prefix)).map((key) => ({ key, size: stored.get(key)!.length, uploaded: 1700000000000 })),
+      truncated: false,
+    }),
+  } as unknown as McpCtx["env"]["CONTENT"];
+  let counter = 0;
+  return {
+    env: { DB: db, CONTENT: bucket },
+    userId: "user-1",
+    username: "tester",
+    tokenId: "tok-1",
+    scope: "content_admin",
+    log: { info() {}, warn() {}, error() {} },
+    audit: async () => {},
+    r2Get: async (key) => (stored.has(key) ? new TextDecoder().decode(stored.get(key)!) : null),
+    r2GetBinary: async (key) => stored.get(key) ?? null,
+    r2Put: async (key, text) => void stored.set(key, typeof text === "string" ? encoder.encode(text) : text),
+    r2Delete: async (key) => void stored.delete(key),
+    r2List: async (prefix: string) => ({ keys: [...stored.keys()].filter((k) => k.startsWith(prefix)), truncated: false }),
+    ledger: ledgerFrom({}),
+    draftKey: (base) => `${base}/draft.json`,
+    pendingKey: (base) => `${base}/pending.json`,
+    publishedKey: (base) => `${base}/published.json`,
+    validateContent: () => [],
+    uuid: () => `obj-${++counter}`,
+    ...overrides,
+  } as McpCtx;
+}
+
+async function tool(ctx: McpCtx, name: string, args?: any) {
+  const response = (await handleRpc(ctx, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args ?? {} } })) as any;
+  return response.result;
+}
+
+describe("staged uploads", () => {
+  it("stage_upload hands back an upload id the body tools accept", async () => {
+    const ctx = makeCtx();
+    const staged = await tool(ctx, "stage_upload", { filename: "cardio.json", text: PACK_JSON });
+    expect(staged.structuredContent).toMatchObject({ ok: true, filename: "cardio.json", contentType: "application/json" });
+    const uploadId = staged.structuredContent.uploadId;
+    expect(uploadId).toBeTypeOf("string");
+
+    const created = await tool(ctx, "create_content_pack", { contentType: "quiz", title: "Cardio", bodyUploadId: uploadId });
+    expect(created.structuredContent.ok).toBe(true);
+    const id = created.structuredContent.id;
+    const body = await ctx.r2Get(`content/quiz/${id}/draft.json`);
+    expect(body).toBe(PACK_JSON);
+  });
+
+  it("create_content_draft and update_draft_body take a staged body", async () => {
+    const ctx = makeCtx();
+    const staged = await tool(ctx, "stage_upload", { filename: "pack.json", text: PACK_JSON });
+    const uploadId = staged.structuredContent.uploadId;
+
+    const draft = await tool(ctx, "create_content_draft", { contentType: "quiz", title: "From file", contentUploadId: uploadId });
+    expect(draft.structuredContent.status).toBe("draft");
+    expect(await ctx.r2Get(`content/quiz/${draft.structuredContent.id}/draft.json`)).toBe(PACK_JSON);
+
+    const updated = await tool(ctx, "update_draft_body", { id: "11111111-1111-4111-8111-111111111111", bodyUploadId: uploadId });
+    expect(updated.structuredContent.ok).toBe(true);
+    expect(await ctx.r2Get("content/quiz/obj1/draft.json")).toBe(PACK_JSON);
+  });
+
+  it("validate_content reads a staged body", async () => {
+    const ctx = makeCtx();
+    const staged = await tool(ctx, "stage_upload", { filename: "pack.json", text: PACK_JSON });
+    const out = await tool(ctx, "validate_content", { contentType: "quiz", bodyUploadId: staged.structuredContent.uploadId });
+    expect(out.structuredContent).toMatchObject({ valid: true, errors: [] });
+  });
+
+  it("a staged file is owner-bound — another user cannot reference it", async () => {
+    const ctx = makeCtx();
+    const staged = await tool(ctx, "stage_upload", { filename: "pack.json", text: PACK_JSON });
+    const other = makeCtx({ userId: "user-2" });
+    const out = await tool(other, "create_content_pack", { contentType: "quiz", title: "Stolen", bodyUploadId: staged.structuredContent.uploadId });
+    expect(out.isError).toBe(true);
+    expect(out.content[0].text).toContain("No staged upload");
+  });
+
+  it("refuses both an inline body and a staged body at once, and reports unknown ids", async () => {
+    const ctx = makeCtx();
+    const staged = await tool(ctx, "stage_upload", { filename: "pack.json", text: PACK_JSON });
+    const both = await tool(ctx, "create_content_pack", { contentType: "quiz", title: "Both", body: PACK_JSON, bodyUploadId: staged.structuredContent.uploadId });
+    expect(both.isError).toBe(true);
+    expect(both.content[0].text).toContain("not both");
+
+    const missing = await tool(ctx, "create_content_pack", { contentType: "quiz", title: "Missing", bodyUploadId: "11111111-1111-4111-8111-111111111111" });
+    expect(missing.isError).toBe(true);
+    expect(missing.content[0].text).toContain("No staged upload");
+  });
+
+  it("an asset can be a staged file too", async () => {
+    const ctx = makeCtx();
+    const staged = await tool(ctx, "stage_upload", { filename: "fig-1.png", dataUri: "data:image/png;base64,aGVsbG8=" });
+    const out = await tool(ctx, "upload_asset", { id: "11111111-1111-4111-8111-111111111111", path: "images/fig-1.png", uploadId: staged.structuredContent.uploadId });
+    expect(out.structuredContent.ok).toBe(true);
+    expect(out.structuredContent.key).toBe("content/quiz/obj1/images/fig-1.png");
+  });
+
+  it("list_uploads and delete_upload manage the caller's staged files", async () => {
+    const ctx = makeCtx();
+    const staged = await tool(ctx, "stage_upload", { filename: "pack.json", text: PACK_JSON });
+    const uploadId = staged.structuredContent.uploadId;
+
+    const listed = await tool(ctx, "list_uploads", {});
+    expect(listed.structuredContent.count).toBe(1);
+    expect(listed.structuredContent.uploads[0]).toMatchObject({ uploadId, filename: "pack.json" });
+
+    const deleted = await tool(ctx, "delete_upload", { uploadId });
+    expect(deleted.structuredContent.ok).toBe(true);
+    const after = await tool(ctx, "list_uploads", {});
+    expect(after.structuredContent.count).toBe(0);
+  });
+
+  it("the upload tools are authoring-only — a student token never sees them", () => {
+    expect(findTool("stage_upload")!.scopes).toBeUndefined();
+    expect(findTool("list_uploads")!.scopes).toBeUndefined();
+    expect(findTool("delete_upload")!.scopes).toBeUndefined();
+  });
+});
+
+describe("the upload route", () => {
+  const log = { info() {}, warn() {}, error() {} };
+
+  function makeRouteEnv(scope: "student" | "content_admin" = "content_admin") {
+    const stored = new Map<string, Uint8Array>();
+    const encoder = new TextEncoder();
+    const tokenRow = {
+      token_id: "tok-1",
+      scopes: scope,
+      expires_at: null,
+      revoked_at: null,
+      id: "user-1",
+      username: "tester",
+      display_name: "Tester",
+      role: scope === "student" ? "student" : "content_admin",
+      sync_shard: null,
+    };
+    const db = { prepare: () => ({ bind: () => ({ first: async () => tokenRow }) }) } as unknown as McpCtx["env"]["DB"];
+    const bucket = {
+      put: async (key: string, value: any) => void stored.set(key, typeof value === "string" ? encoder.encode(value) : value),
+      get: async (key: string) => (stored.has(key) ? { text: async () => new TextDecoder().decode(stored.get(key)!), arrayBuffer: async () => stored.get(key)!.buffer } : null),
+      delete: async (key: string) => void stored.delete(key),
+      list: async ({ prefix }: { prefix: string }) => ({
+        objects: [...stored.keys()].filter((k) => k.startsWith(prefix)).map((key) => ({ key, size: stored.get(key)!.length, uploaded: 1700000000000 })),
+        truncated: false,
+      }),
+    } as unknown as McpCtx["env"]["CONTENT"];
+    return { env: { DB: db, CONTENT: bucket }, stored };
+  }
+
+  const deps = {
+    json: (body: unknown, status: number) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } }),
+    rateLimit: () => true,
+    auditLog: async () => {},
+  };
+
+  const auth = { authorization: "Bearer osler_mcp_test-token" };
+
+  it("stages a multipart upload and lists it", async () => {
+    const { env } = makeRouteEnv();
+    const form = new FormData();
+    form.append("file", new File([PACK_JSON], "cardio-pack.json", { type: "application/json" }));
+    const res = await handleMcpUploadRequest(new Request("https://host/v1/mcp/upload", { method: "POST", headers: auth, body: form }), env, "https://host", log, "1.2.3.4", deps);
+    expect(res.status).toBe(200);
+    const staged = await res.json() as any;
+    expect(staged).toMatchObject({ ok: true, filename: "cardio-pack.json", contentType: "application/json", size: PACK_JSON.length });
+    expect(staged.uploadId).toBeTypeOf("string");
+
+    const listed = await handleMcpUploadRequest(new Request("https://host/v1/mcp/upload", { headers: auth }), env, "https://host", log, "1.2.3.4", deps);
+    expect((await listed.json() as any).count).toBe(1);
+
+    const deleted = await handleMcpUploadRequest(new Request(`https://host/v1/mcp/upload/${staged.uploadId}`, { method: "DELETE", headers: auth }), env, "https://host", log, "1.2.3.4", deps);
+    expect(deleted.status).toBe(200);
+    const after = await handleMcpUploadRequest(new Request("https://host/v1/mcp/upload", { headers: auth }), env, "https://host", log, "1.2.3.4", deps);
+    expect((await after.json() as any).count).toBe(0);
+  });
+
+  it("stages a raw body with the name in the query string", async () => {
+    const { env } = makeRouteEnv();
+    const res = await handleMcpUploadRequest(
+      new Request("https://host/v1/mcp/upload?filename=pack.json", { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: PACK_JSON }),
+      env,
+      "https://host",
+      log,
+      "1.2.3.4",
+      deps,
+    );
+    const staged = await res.json() as any;
+    expect(staged).toMatchObject({ ok: true, filename: "pack.json", size: PACK_JSON.length });
+  });
+
+  it("refuses a student token and an unauthenticated request", async () => {
+    const { env } = makeRouteEnv("student");
+    const student = await handleMcpUploadRequest(new Request("https://host/v1/mcp/upload?filename=pack.json", { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: PACK_JSON }), env, "https://host", log, "1.2.3.4", deps);
+    expect(student.status).toBe(403);
+
+    const anon = await handleMcpUploadRequest(new Request("https://host/v1/mcp/upload", { method: "POST" }), env, "https://host", log, "1.2.3.4", deps);
+    expect(anon.status).toBe(401);
+  });
+});

@@ -30,6 +30,7 @@ Your API token has one of two privilege levels for content work:
    - Review support: \`get_object_diff\` shows draft/pending/published side by side (owner or admin) — bodies are capped at 20000 chars per slot by default with lengths/truncated flags, pass maxChars 0 only for full text.
    - Find packs with \`search_content\` (title query plus contentType/status/language/limit filters) or filtered \`list_content_objects\`.
    - Upload and delete pack assets (\`upload_asset\`, \`delete_asset\`).
+   - **Direct file uploads — a body does not have to be inline.** Post the file to \`/v1/mcp/upload\` (multipart \`file\` field, or a raw body with \`?filename=\`); it answers with an \`uploadId\`. The \`stage_upload\` tool does the same for clients with no shell access, and \`list_uploads\` / \`delete_upload\` manage what is staged. Every body-taking tool then accepts \`bodyUploadId\` instead of inline text (\`create_content_draft\`, \`create_content_pack\`, \`bulk_create_content_packs\`, \`update_draft_body\`, \`bulk_update_draft_bodies\`, \`import_content_packs\`, \`validate_content\`), and assets accept \`uploadId\` (\`upload_asset\`, pack \`assets[]\`). Prefer it for a big .json pack: the bytes go straight from disk to storage instead of through the conversation. Staged files live outside every published keyspace and are owner-bound.
    - Validate JSON payloads against engine schemas (\`validate_content\`).
    - Submit drafts for human admin review (\`submit_for_review\`).
    - Read published student files and manifests (\`read_content_file\` — pass a JSON \`jsonPointer\` to slice big JSON files instead of reading them whole — \`list_content_files\`, \`get_content_manifest\`), including library article bodies plus sidecars via \`get_article_details\`.
@@ -306,7 +307,7 @@ Every new or rewritten quiz/bank/written/mixed pack follows the Block system unl
 Alongside the authoring machinery above, an admin or content_admin token ALSO carries the study-assistant suite — bound to the token owner's own identity (admin/content_admin users are Osler accounts too):
 
 - \`sync_state\` / \`sync_read\` / \`sync_write\` — read and edit the OWNER's own synced study data (planner, notes, sessions, progress) through the real sync merge.
-- \`tracker_summary\` / \`tracker_organize\` — plan and bulk-edit the owner's study tracker (lanes, reschedule, complete, delete).
+- \`tracker_summary\` / \`tracker_organize\` — plan and bulk-edit the owner's study tracker (move a card between lanes, set its status / due date / subject / field, rename, tick a checklist row, promote a checklist row to its own card, delete).
 - \`notes_search\` — full-text over the owner's own notes.
 - \`attempt_summary\` — the owner's own performance history.
 
@@ -548,8 +549,8 @@ You are connected to a STUDENT-scoped MCP server on the Osler medical-education 
 
 ## 2. Organizing — the write surface
 
-- \`tracker_summary\` — the study planner at a glance: boards, lanes, item counts per lane, scheduled ranges, overdue and done counts. Read this first.
-- \`tracker_organize\` — bulk planner edits through validated operations: \`move\` ({ id, laneId, order? }), \`reschedule\` ({ id, from?, to? }), \`rename\`, \`setDone\`, \`promote\` (a subtask becomes a full item), \`delete\` (tombstones; a deleted board deletes its items). It reads the tracker, applies, and writes back through the app's own merge with the doc's current token — a concurrent edit is refused, not overwritten; re-read and re-apply.
+- \`tracker_summary\` — the study planner at a glance: every board with its grouping (status | subject | due | field:<id>), the lanes that grouping produces, per-lane card counts, and the cards themselves (id, title, status, due date, lane, checklist progress). One due date per card; checklist rows live INSIDE a card, they are not separate cards. Read this first — the card ids it lists are what \`tracker_organize\` addresses.
+- \`tracker_organize\` — bulk planner edits through validated operations: \`move\` ({ id, lane, order? } — a lane key from tracker_summary, e.g. \`status:done\`), \`setStatus\` ({ id, status }), \`setDueDate\` ({ id, dueDate: 'YYYY-MM-DD' }), \`setSubject\`, \`setFieldValue\`, \`rename\`, \`setNotes\`, \`setDone\` (marks the card done and ticks its checklist, the way a drag into Done does), \`toggleTodo\` ({ id, todoId }), \`promote\` ({ id, todoId } — a checklist row becomes its own card), \`delete\` (tombstones; a deleted board deletes its cards). It reads the planner, applies, and writes back through the app's own merge with the doc's current token — a concurrent edit is refused, not overwritten; re-read and re-apply.
 - \`sync_write\` — low-level power tool: write your own assembled records into any kind (qbank, flashcards, sessions, notes, articleHighlights, bookmarks, videos, videoProgress, achievements, settings, tracker) when no specialized tool fits. Touch only rows you change, give each a fresh \`updatedAt\` (ms), and echo the doc's \`updatedAt\` in \`sinceByKind\`; a stale token is refused with HTTP 409 and per-kind server tokens for re-reading.
 - \`sync_read\` / \`sync_state\` — read the underlying records or the per-kind counts/quota snapshot. Start every session with \`sync_state\`.
 - Writes flow through the same merge the app uses, so the student's devices pick the change up within seconds.

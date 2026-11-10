@@ -1,0 +1,174 @@
+/**
+ * Direct file uploads for the MCP server — POST /v1/mcp/upload.
+ *
+ * The MCP transport is JSON-RPC over JSON, so a pack body can only arrive
+ * inline — which means the whole file passes through the operator's model
+ * context on the way in and back out again. This route is the direct path:
+ * the client PUT/POSTs the file bytes straight from disk, the server stages
+ * them outside every published keyspace, and the pack tools then quote the
+ * returned upload id instead of inline text.
+ *
+ *   curl -X POST https://host/v1/mcp/upload \
+ *        -H "Authorization: Bearer osler_mcp_..." \
+ *        -F "file=@cardio-pack.json"
+ *   → { "ok": true, "uploadId": "…", "filename": "cardio-pack.json", … }
+ *
+ *   create_content_pack({ contentType: "quiz", title: "Cardio",
+ *                         bodyUploadId: "<uploadId>" })
+ *
+ * Auth is the same bearer API token the MCP itself uses. Staging is
+ * owner-bound: the bytes live under the uploader's own folder, so one
+ * operator can never read or reference another's staged file.
+ */
+
+import { verifyApiToken } from "./auth";
+import { MAX_UPLOAD_BYTES, deleteUpload, listUploads, stageUpload, type UploadStore } from "./uploads";
+import { readBinaryBody } from "../upload-multipart";
+
+export interface UploadRouteDeps {
+  json(body: unknown, status: number, origin: string, log: any): Response;
+  /** Shared rate-limit gate (per-IP "admin" bucket, per-token "mcp_token"). */
+  rateLimit(key: string, bucket: string): boolean;
+  auditLog(env: any, actorId: string, action: string, targetId: string | null, detail: Record<string, unknown> | null): Promise<void>;
+}
+
+/** The R2 binding seen through the staging interface. */
+function envUploadStore(env: any): UploadStore {
+  return {
+    put: async (key, bytes, contentType) => {
+      await env.CONTENT.put(key, bytes as any, { httpMetadata: { contentType } });
+    },
+    getBytes: async (key) => {
+      const obj = await env.CONTENT.get(key);
+      if (!obj) return null;
+      return new Uint8Array(await obj.arrayBuffer());
+    },
+    remove: async (key) => {
+      await env.CONTENT.delete(key);
+    },
+    list: async (prefix) => {
+      const listed: any = await env.CONTENT.list({ prefix, limit: 200 });
+      return {
+        objects: (listed?.objects ?? []).map((o: any) => ({ key: String(o.key), size: Number(o.size) || 0, uploaded: Number(o.uploaded) || 0 })),
+      };
+    },
+  };
+}
+
+/** Read the uploaded file out of the request — multipart (`file` field) or a
+ *  raw body with the name in the query string. */
+async function readUploadBody(request: Request, url: URL): Promise<{ filename: string; bytes: Uint8Array; contentType: string }> {
+  const contentType = request.headers.get("content-type") ?? "";
+  // A multipart body is parsed whole, so its size is checked against the
+  // declared length FIRST — a 100 MB upload must not be buffered just to be
+  // rejected afterwards.
+  const declared = Number(request.headers.get("content-length") || "0");
+  if (Number.isFinite(declared) && declared > MAX_UPLOAD_BYTES + 64_000) {
+    throw new Error(`Request body is too large — the staging cap is ${MAX_UPLOAD_BYTES} bytes`);
+  }
+  if (contentType.includes("multipart/form-data")) {
+    let form: FormData;
+    try {
+      form = await request.formData();
+    } catch {
+      throw new Error("Malformed multipart body");
+    }
+    const entry = form.get("file") ?? form.get("upload");
+    if (!entry || typeof entry === "string") throw new Error("multipart body needs a 'file' field");
+    const file = entry as File;
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const filename = file.name || url.searchParams.get("filename") || "upload.json";
+    return { filename, bytes, contentType: file.type || contentType };
+  }
+  const bytes = await readBinaryBody(request, MAX_UPLOAD_BYTES);
+  const filename = url.searchParams.get("filename") || "upload.json";
+  return { filename, bytes, contentType };
+}
+
+/**
+ * Handles one upload request: POST stages a file, GET lists the caller's
+ * staged files, DELETE removes one.
+ */
+export async function handleMcpUploadRequest(
+  request: Request,
+  env: any,
+  origin: string,
+  log: any,
+  ip: string,
+  deps: UploadRouteDeps,
+): Promise<Response> {
+  const url = new URL(request.url);
+  if (!deps.rateLimit(ip, "admin")) return deps.json({ error: "Too many requests" }, 429, origin, log);
+
+  const auth = await verifyApiToken(env, request);
+  if (!auth) {
+    return deps.json(
+      { error: "Valid API token required (Authorization: Bearer osler_mcp_...)" },
+      401,
+      origin,
+      log,
+    );
+  }
+  // Staging is an authoring-surface affordance: a student token must not be
+  // able to park bytes on the instance.
+  if (auth.scope === "student") {
+    return deps.json({ error: "File uploads require a content_admin or admin token" }, 403, origin, log);
+  }
+  if (!deps.rateLimit(auth.tokenId, "mcp_token")) {
+    return deps.json({ error: "Too many requests for this token" }, 429, origin, log);
+  }
+  if (!env.CONTENT) return deps.json({ error: "Content storage not configured" }, 503, origin, log);
+
+  const store = envUploadStore(env);
+
+  if (request.method === "GET" && url.pathname === "/v1/mcp/upload") {
+    const uploads = await listUploads(store, auth.userId);
+    return deps.json({ count: uploads.length, uploads }, 200, origin, log);
+  }
+
+  if (request.method === "DELETE" && url.pathname.startsWith("/v1/mcp/upload/")) {
+    const uploadId = decodeURIComponent(url.pathname.slice("/v1/mcp/upload/".length));
+    const removed = await deleteUpload(store, auth.userId, uploadId);
+    if (!removed) return deps.json({ error: "No such upload" }, 404, origin, log);
+    await deps.auditLog(env, auth.userId, "mcp_delete_upload", null, { uploadId, via: "mcp" });
+    return deps.json({ ok: true, uploadId }, 200, origin, log);
+  }
+
+  if (request.method === "POST" && url.pathname === "/v1/mcp/upload") {
+    let payload: { filename: string; bytes: Uint8Array; contentType: string };
+    try {
+      payload = await readUploadBody(request, url);
+    } catch (e: any) {
+      const message = String(e?.message ?? e);
+      const tooBig = message.includes("too large");
+      return deps.json({ error: message }, tooBig ? 413 : 400, origin, log);
+    }
+    try {
+      const staged = await stageUpload(store, auth.userId, {
+        filename: payload.filename,
+        bytes: payload.bytes,
+        contentType: payload.contentType,
+      });
+      await deps.auditLog(env, auth.userId, "mcp_stage_upload", null, { filename: staged.filename, size: staged.size, via: "mcp" });
+      return deps.json(
+        {
+          ok: true,
+          uploadId: staged.uploadId,
+          filename: staged.filename,
+          contentType: staged.contentType,
+          size: staged.size,
+          uploadedAt: staged.uploadedAt,
+          note: "Pass this uploadId as bodyUploadId (or uploadId for an asset) to the pack tools.",
+        },
+        200,
+        origin,
+        log,
+      );
+    } catch (e: any) {
+      const message = String(e?.message ?? e);
+      return deps.json({ error: message }, message.includes("cap") || message.includes("empty") ? 400 : 500, origin, log);
+    }
+  }
+
+  return deps.json({ error: "Method not allowed" }, 405, origin, log);
+}

@@ -227,13 +227,16 @@ export const ROUNDTRIP_ASSET_FILE_BYTES = 5_000_000;
 
 /** Validate one bundle asset's shape, returning its normalized rel path.
  *  Used by dry-runs (which must catch malformed assets before apply-time)
- *  and by the write loops. Decoding/size checks stay with the writers. */
+ *  and by the write loops. Decoding/size checks stay with the writers.
+ *  Three payload forms are accepted: an inline data URI, inline text, or the
+ *  id of a staged upload (the MCP's direct-file-upload path). */
 export function assertImportAssetShape(asset: unknown): string {
   const rel = typeof (asset as any)?.path === "string" ? String((asset as any).path).trim().replace(/^\/+|\/+$/g, "") : "";
   if (!rel || rel.includes("..") || rel.includes("\\")) throw new Error("Invalid asset path");
   const full = rel.includes("/") ? rel : `images/${rel}`;
   const a = asset as Record<string, unknown>;
-  if (typeof a?.dataUri !== "string" && typeof a?.text !== "string") throw new Error("asset needs dataUri or text");
+  const hasPayload = typeof a?.dataUri === "string" || typeof a?.text === "string" || (typeof a?.uploadId === "string" && a.uploadId.trim().length > 0);
+  if (!hasPayload) throw new Error("asset needs dataUri, text, or uploadId");
   return full;
 }
 

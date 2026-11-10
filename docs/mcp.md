@@ -27,7 +27,7 @@ token. Higher tiers are additive on top of that baseline.
 | Student token can | Student token cannot |
 |---|---|
 | read + write the owner's own synced study data through the worker's real sync merge | see any other user's data |
-| `tracker_summary` / `tracker_organize` (bulk move/rename/reschedule/done/delete with tombstone cascade) | publish, author, or edit platform content |
+| `tracker_summary` / `tracker_organize` (bulk lane moves, status/due/subject/field edits, checklist ticks, row→card promotion, delete with tombstone cascade) | publish, author, or edit platform content |
 | `notes_search`, `attempt_summary` (own sessions: accuracy, mode, duration) | see exams or any attempt payloads beyond aggregates |
 | `content_search` (manifest indexes: titles/paths/counts only) | download pack bodies or explanations en masse |
 | `question_read` (one pack, 2 stems per call, ≤5; answers/explanations redacted until `reveal: true` for an already-made attempt) | |
@@ -204,12 +204,34 @@ bearer_token_env_var = "OSLER_MCP_TOKEN"
 |---|---|
 | `sync_state` / `sync_read` | Read the owner's own synced study data through the worker's real sync merge (`getDocumentsBatch`) — per-kind incremental tokens, 409s carry the server `updatedAt` |
 | `sync_write` | Write the owner's own data through the real merge path (`applySyncPush`) — concurrent device writes surface as recoverable `SyncPushError`, never clobbered |
-| `tracker_summary` | Planner overview: boards, lanes, items, counts, overdue flags |
-| `tracker_organize` | Bulk planner edits: move / rename / reschedule / set-done / promote / delete (tombstone cascade), pushed through the sync write path |
+| `tracker_summary` | Planner overview: boards with their grouping, the lanes that grouping produces, per-lane card counts, and the cards themselves (id, title, status, due date, lane, checklist progress) |
+| `tracker_organize` | Bulk planner edits: move between lanes / set status / set due date / set subject / set field value / rename / notes / tick a checklist row / promote a row to its own card / delete (tombstone cascade), pushed through the sync write path |
 | `notes_search` | Full-text search over the owner's own notes |
 | `content_search` | Content catalog search over manifest indexes — titles, paths, counts; never bodies |
 | `question_read` | Read up to 5 stems of ONE pack (`2` default per call); `correct`/`explanation` redacted unless `reveal: true`, and reveal only reflects what the owner already attempted |
 | `attempt_summary` | The owner's own session history: accuracy, tutor/timed mode, duration; per-attempt rows + aggregates |
+
+### The planner's record model
+
+The study planner is not a free-form lane board, and the MCP tools speak the
+app's own model (`src/lib/osler/tracker/`):
+
+- A **board** (`bd-…`) carries a grouping (`prefs.groupBy`: `status`,
+  `subject`, `due`, or `field:<fieldId>`), its subjects and its custom
+  fields.
+- A **card** (`it-…`) carries a `status` (`not_started` / `in_progress` /
+  `done`), ONE `dueDate` (`YYYY-MM-DD`), an optional `subjectId`, its
+  `fieldValues`, a fractional `order`, and its checklist rows (`todos[]` —
+  rows live *inside* the card, they are not separate cards).
+- **Lanes are derived** from the board's grouping — a card has no lane field
+  of its own. `tracker_summary` reports the lane keys
+  (`status:done`, `subject:<id>`, `due:week`, `field:<fieldId>:<optionId>`)
+  and `tracker_organize` moves a card with exactly that key; a lane that does
+  not match the board's grouping is refused with a reason rather than
+  silently ignored.
+- Dropping a card into a status lane keeps the app's drag semantics (→ Done
+  ticks every checklist row, → Not started unticks them), while `setStatus`
+  changes the status alone.
 
 Authoring surface (default `content_admin` scope):
 
@@ -221,13 +243,14 @@ Authoring surface (default `content_admin` scope):
 | `get_content_object` | Fetch one object with its body |
 | `bulk_get_content_objects` | Fetch up to 50 objects by id, one bad id fails inline |
 | `create_content_draft` | Create an empty draft (prefer the batch tool for new packs) |
-| `create_content_pack` | **Batch:** draft + body (≤2 MB) + up to 50 assets + optional validation + optional submit/publish |
+| `create_content_pack` | **Batch:** draft + body (≤2 MB, inline or `bodyUploadId`) + up to 50 assets + optional validation + optional submit/publish |
 | `bulk_create_content_packs` | Up to 10 packs per call, one bad pack fails inline |
-| `update_draft_body` | Replace a draft's body (≤2 MB) |
+| `update_draft_body` | Replace a draft's body (≤2 MB, inline or `bodyUploadId`) |
 | `bulk_update_draft_bodies` | Up to 20 bodies per call, one bad item fails inline |
+| `stage_upload` / `list_uploads` / `delete_upload` | Stage a file for later use as a body or an asset; list and remove staged files |
 | `bulk_set_titles` / `bulk_set_target_paths` | Rename / re-path up to 20 packs per call |
-| `upload_asset` / `delete_asset` | Manage one pack asset each (data URI or text) |
-| `validate_content` | Server-side schema validation (all 8 engine types), inline or stored |
+| `upload_asset` / `delete_asset` | Manage one pack asset each (data URI, text, or a staged upload) |
+| `validate_content` | Server-side schema validation (all 8 engine types), inline, staged, or stored |
 | `bulk_validate` | Validate up to 20 stored drafts with per-pack content counts |
 | `duplicate_content_object` | Remix any readable pack into your own new draft (body + assets) |
 | `submit_for_review` / `bulk_submit_for_review` | Draft(s) → pending approval queue (up to 20 in bulk) |
@@ -260,6 +283,54 @@ The server also exposes **prompts** — these surface in the client's slash
 
 The `instructions` field on `initialize` describes every engine's JSON shape
 (`quiz`, `bank`, `written`, `mixed`, `flashcard`, `osce`, `video`, `library`).
+
+## Direct file uploads (a body does not have to be inline)
+
+MCP is JSON-RPC over JSON, so a pack body passed as a tool argument travels
+through the model: the agent reads the file, holds it in context, and emits it
+again inside the call. For a small pack that is fine; for a 2 MB `.json` file
+it is slow, expensive and fragile.
+
+**Stage the file instead.** `POST /v1/mcp/upload` takes the file bytes
+directly — multipart (`file` field) or a raw body with `?filename=` — and
+answers with an `uploadId`:
+
+```bash
+curl -X POST https://<worker-host>/v1/mcp/upload \
+  -H "Authorization: Bearer osler_mcp_..." \
+  -F "file=@cardio-pack.json"
+# → { "ok": true, "uploadId": "6f1c…", "filename": "cardio-pack.json",
+#     "contentType": "application/json", "size": 184320 }
+```
+
+Every body-taking tool then accepts `bodyUploadId` instead of inline text —
+`create_content_draft`, `create_content_pack`, `bulk_create_content_packs`,
+`update_draft_body`, `bulk_update_draft_bodies`, `import_content_packs` and
+`validate_content` — and assets accept `uploadId` (`upload_asset`, and the
+`assets[]` array of a pack):
+
+```jsonc
+// create_content_pack
+{ "contentType": "quiz", "title": "Cardio block", "bodyUploadId": "6f1c…" }
+```
+
+Clients with no shell access use the `stage_upload` tool instead (same
+result, the bytes ride in the tool call); `list_uploads` and `delete_upload`
+manage what is staged.
+
+Rules:
+
+- **Owner-bound.** A staged file lives under the uploader's own folder, so
+  one operator can never read or reference another's upload.
+- **Never published.** Staged files live in `mcp-uploads/`, outside
+  `content-files/`, `content-staging/` and `content-manifests/` — a staged
+  draft body is never served to students and never walked by the manifest
+  generators.
+- **Bounded.** 10 MB per staged file; the body tools keep their own 2 MB cap,
+  and staging never widens a limit.
+- **Authoring-only.** A student token cannot stage files (403).
+- **Same auth.** The bearer token that talks to `/v1/mcp` is the one that
+  talks to `/v1/mcp/upload`.
 
 ## Content standards (defaults the server instructs every agent to follow)
 
