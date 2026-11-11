@@ -66,6 +66,7 @@ import {
   type ActiveExamState,
 } from "@/lib/osler/exams";
 import { examsInSubtree, folderChildren, folderExamCounts, folderPath, folderSubtreeIds } from "@/lib/osler/exam-folders";
+import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
 import { accountScopedKey, getAccountScopedSetting, settings as idbSettings } from "@/lib/osler/storage";
 import { EmptyState, SectionHeading, SkeletonCard } from "@/components/osler/ui-primitives";
 import { ExamResultView } from "@/components/osler/exams/exam-result-view";
@@ -131,6 +132,24 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
       setMode("result");
     }
   }, [examFocus?.examId, examFocus?.attemptId]);
+
+  /* ── Leaving the result screen. The back button and the swipe gesture
+   *  share one action, and the deep-link focus is stripped from the URL so
+   *  tab-switching back and forth can't reopen the same result. ── */
+  const closeResult = React.useCallback(() => {
+    setMode("list");
+    setResultTarget(null);
+    router.replace("/qbank/", { scroll: false });
+  }, [router]);
+
+  /* ── Swipe back: the result screen is a full-screen page, so it takes the
+   *  same edge-drag gesture the folder navigation uses — NavigationStack
+   *  runs on this very hook, so the two feel identical. ── */
+  const resultSwipeProps = useSwipeBackDismiss({
+    onDismiss: closeResult,
+    direction: "horizontal",
+    rtl,
+  });
 
   const cloudOn = session != null;
 
@@ -304,17 +323,16 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
   /* ── Render: one result ── */
   if (mode === "result" && resultTarget) {
     return (
-      <ExamResultView
-        examId={resultTarget.examId}
-        attemptId={resultTarget.attemptId}
-        onBack={() => {
-          setMode("list");
-          setResultTarget(null);
-          // Strip the ?exam=&attempt= focus from the URL so tab-switching back
-          // and forth can't reopen the same result (deep link consumed).
-          router.replace("/qbank/", { scroll: false });
-        }}
-      />
+      <motion.div
+        {...resultSwipeProps}
+        className="flex min-h-0 flex-1 flex-col bg-background"
+      >
+        <ExamResultView
+          examId={resultTarget.examId}
+          attemptId={resultTarget.attemptId}
+          onBack={closeResult}
+        />
+      </motion.div>
     );
   }
 
@@ -323,47 +341,46 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
   // Folder position (Content-tab style): the deepest selFolders entry is the
   // current folder; the root is the layer above the top-level folders.
   const folderId = selFolders.length > 0 ? selFolders[selFolders.length - 1].id : null;
-  // Folder scoping: every layer shows only what lives AT that layer. The root
-  // lists the exams that belong to no folder; a folder lists its subtree. A
-  // foldered exam shows ONLY inside its folder — the root already carries the
-  // folder card, so listing its exams there too double-counts them and makes
-  // the tree meaningless.
-  const scopedExams = folderId == null
-    ? exams.filter((e) => e.folderId == null)
-    : examsInSubtree(exams, folders, folderId);
   const examById = new Map(exams.map((e) => [e.id, e]));
   // My results = submitted/expired tries of released exams. In-progress
   // rows ride the same feed (the tracker shares the cache) but surface in
   // the exam cards' Resume affordance, never as results.
   const scoredResults = results.filter((r) => r.status !== "in_progress" && r.examReleased !== false);
-  // The results follow the exam list: the root shows the results of the
-  // unfiled exams, a folder the results of its subtree. A released score for
-  // a foldered exam is reached by opening that folder — and either way the
-  // notification centre announces it.
-  const releasedResults =
-    folderId == null
-      ? scoredResults.filter((r) => {
+  /* ── One scope per layer. The root lists the exams that belong to no
+   *  folder; a folder lists its subtree. A foldered exam shows ONLY inside
+   *  its folder — the root already carries the folder card, so listing its
+   *  exams there too double-counts them and makes the tree meaningless.
+   *
+   *  Every layer renders ITS OWN scope. Sharing one scope (the deepest
+   *  selected folder) made the root morph into the folder's content the
+   *  moment a folder was opened: the home layer sits fixed behind the
+   *  sliding page, so the folder's exams flashed in for a split second
+   *  before the page covered them. ── */
+  const scopeFor = (id: string | null) => {
+    if (id == null) {
+      return {
+        exams: exams.filter((e) => e.folderId == null),
+        // The results follow the exam list: the root shows the results of the
+        // unfiled exams, a folder the results of its subtree. A released score
+        // for a foldered exam is reached by opening that folder — and either
+        // way the notification centre announces it.
+        results: scoredResults.filter((r) => {
           const exam = examById.get(r.examId);
           return exam == null || exam.folderId == null;
-        })
-      : (() => {
-          const ids = new Set(folderSubtreeIds(folders, folderId));
-          return scoredResults.filter((r) => {
-            const exam = examById.get(r.examId);
-            return exam != null && exam.folderId != null && ids.has(exam.folderId);
-          });
-        })();
-  // In-progress: regardless of exam state (closing the exam never strands a
-  // running attempt — the server resumes it); "converted" can't happen with
-  // an attempt in flight (convert refuses while attempts are in progress).
-  const inProgress = scopedExams.filter((e) => e.myActiveAttempt && e.status !== "converted");
-  // Available: active AND startable. Released ≠ finished: an exam whose
-  // grades were already released can still be re-takeable while its window
-  // is open, so "released" does NOT exclude it here.
-  const openExams = scopedExams.filter((e) => !e.myActiveAttempt && e.status === "active");
-  const awaiting = scopedExams.filter(
-    (e) => e.myAttempts > 0 && !e.myActiveAttempt && !e.released && (e.status === "active" || e.status === "closed"),
-  );
+        }),
+      };
+    }
+    const ids = new Set(folderSubtreeIds(folders, id));
+    return {
+      exams: examsInSubtree(exams, folders, id),
+      results: scoredResults.filter((r) => {
+        const exam = examById.get(r.examId);
+        return exam != null && exam.folderId != null && ids.has(exam.folderId);
+      }),
+    };
+  };
+  const currentScope = scopeFor(folderId);
+  const releasedResults = currentScope.results;
 
   const canStart = (e: ExamSummary): boolean => {
     if (e.myActiveAttempt) return false;
@@ -424,18 +441,37 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
    *  every selected folder pushes one slide-in subpage (NavigationStack).
    *  Folder cards mirror the QBank Content tab's folder cards exactly. ── */
   const rootChildren = folderChildren(folders, null);
-  // The folders that belong to the CURRENT layer: the root's top-level
-  // folders, or the selected folder's own subfolders. A layer that holds only
-  // folders is not empty, so the empty state has to know about them.
-  const currentFolderChildren = folderId == null ? rootChildren : folderChildren(folders, folderId);
   const directCounts = folderExamCounts<ExamSummary>(exams);
   const subtreeCount = (id: string) =>
     folderSubtreeIds(folders, id).reduce((n, fid) => n + (directCounts.get(fid) ?? 0), 0);
 
-  /* ── Shared exam sections: the home layer and every folder page render
-   *  the same state-grouped rows, scoped to their own subtree. ── */
-  const examSections = (
-    <>
+  /* ── The exam sections of ONE layer: the state-grouped rows of that
+   *  layer's own scope. Every layer renders its own — the home layer sits
+   *  fixed behind the sliding folder page, so a shared element made the root
+   *  morph into the folder's content mid-transition (the folder's exams
+   *  flashed in for a split second behind the page). ── */
+  const renderExamSections = (
+    scope: { exams: ExamSummary[]; results: ExamResultSummary[] },
+    layerFolders: ExamFolderInfo[],
+    isCurrentLayer: boolean,
+  ) => {
+    // In-progress: regardless of exam state (closing the exam never strands a
+    // running attempt — the server resumes it); "converted" can't happen with
+    // an attempt in flight (convert refuses while attempts are in progress).
+    const inProgress = scope.exams.filter((e) => e.myActiveAttempt && e.status !== "converted");
+    // Available: active AND startable. Released ≠ finished: an exam whose
+    // grades were already released can still be re-takeable while its window
+    // is open, so "released" does NOT exclude it here.
+    const openExams = scope.exams.filter((e) => !e.myActiveAttempt && e.status === "active");
+    const awaiting = scope.exams.filter(
+      (e) => e.myAttempts > 0 && !e.myActiveAttempt && !e.released && (e.status === "active" || e.status === "closed"),
+    );
+    // The My-results opener belongs to the visible layer only: it opens the
+    // results of the CURRENT scope, and a stale copy riding a layer behind
+    // the stack would flash the wrong count during the slide.
+    const layerResults = isCurrentLayer ? scope.results : [];
+    return (
+      <>
       {/* ── In progress ── */}
           {inProgress.length > 0 && (
             <section className="flex flex-col gap-2.5">
@@ -458,7 +494,7 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
           {/* ── Available ── */}
           {openExams.length > 0 && (
             <section className="flex flex-col gap-2.5">
-              <SectionHeading icon={Lock} actions={releasedResults.length > 0 ? resultsButton : undefined}>{t("exam.hub.available")}</SectionHeading>
+              <SectionHeading icon={Lock} actions={layerResults.length > 0 ? resultsButton : undefined}>{t("exam.hub.available")}</SectionHeading>
               {openExams.map((e) => {
                 const startable = canStart(e);
                 const ws = windowState(e);
@@ -528,13 +564,13 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
 
           {/* ── No Available section but graded tries exist: keep the results
                submenu reachable (it normally rides the Available heading). ── */}
-          {openExams.length === 0 && releasedResults.length > 0 && (
+          {openExams.length === 0 && layerResults.length > 0 && (
             <div className="flex justify-end">{resultsButton}</div>
           )}
 
           {/* A layer holding only folders is not empty — the folder cards
               above already show what it contains. */}
-          {scopedExams.length === 0 && currentFolderChildren.length === 0 && (
+          {scope.exams.length === 0 && layerFolders.length === 0 && (
             <div className="mt-6 flex justify-center">
               {notConfigured ? (
                 <EmptyState icon={FileBadge} title={t("exam.hub.notConfiguredTitle")} description={t("exam.hub.notConfiguredBody")} />
@@ -553,8 +589,9 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
               )}
             </div>
           )}
-    </>
-  );
+      </>
+    );
+  };
 
   const renderFolderGrid = (children: ExamFolderInfo[]) => (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -614,7 +651,7 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
   const homeLayer = (
     <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 px-4 py-6 md:px-6 md:py-8 lg:px-8">
       {rootChildren.length > 0 && renderFolderGrid(rootChildren)}
-      {examSections}
+      {renderExamSections(scopeFor(null), rootChildren, selFolders.length === 0)}
     </div>
   );
 
@@ -676,7 +713,7 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
           </p>
         </div>
         {children.length > 0 && renderFolderGrid(children)}
-        {examSections}
+        {renderExamSections(scopeFor(folder.id), children, depth === selFolders.length - 1)}
       </div>
     );
   };
