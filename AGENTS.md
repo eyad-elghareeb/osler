@@ -822,6 +822,22 @@ Navigation goes through `useOslerRouter()` / `routeFor()` in `@/lib/osler/naviga
 - `useCurrentView()` derives the active `OslerView` from the pathname.
 - `navigate(view, params?)` fires `haptic("selection")`, wraps the `router.push` in `withViewTransition(direction)`, and intentionally does NOT maintain a custom history stack (the browser's real history is the single source of truth).
 
+### Deep links into content
+
+Two id spaces reach the app, and **both must resolve**:
+
+| Param | Names | Opens |
+|---|---|---|
+| `?uid=` | a content **PACK** (engine-prefixed manifest leaf uid: `quiz-…`, `bank-…`, `written-…`, `flashcard-…`, `video-…`, `library-…`, `osce-…`) | that pack — for videos/library, the pack's **first** item |
+| `?video=` / `?article=` | an **ITEM** inside a pack (a video's stable id `<packUid>::<rawId>`, a library article's file path) | that exact item |
+
+`@/lib/osler/deep-link.ts` is the single place that turns a content link (`{kind, uid}` — the shape the study tracker, the admin curriculum editor and the global search all carry) into a route:
+
+- `isPackUid(id)` tells the two id spaces apart. A stable video id STARTS with a pack uid, so the `::` check must come first.
+- `linkToRoute(link)` → `{view, params}`; `contentHref(link)` → the shareable path. Use these instead of hand-writing `navigate("videos", {video})` — the tracker chip and the global search both go through them, so a link attached in one place opens the same content everywhere.
+- `routeForContentNode(node)` → the `data-ctx-link` route for a content card (right-click / long-press → Copy link). A library card links its exact article; a video card links its pack.
+- `syncUrlParam(param, value)` writes the open content into the address bar with `history.replaceState` (never a router push — the hubs stay mounted by design, so a push would add a history entry per item glanced at). The URL mirrors what is on screen, which is what "Copy link" in the global context menu shares. A reload reopens the same item.
+
 Route gating is enforced **client-side** by `RouteGuard` (`src/components/osler/route-guard.tsx`) — there is no server middleware (static export has no server runtime). Cloud sessions are stored in `sessionStorage` (per-tab fast path) mirrored to `localStorage` (cross-tab / cross-restart persistence) so an active account never silently degrades to a local-only session; local guest sessions use `osler-local-session` in both tiers. Session lifetime is sliding: the client rotates the token via `POST /v1/auth/refresh` before expiry and on 401 (`refreshCloudSession()` in `src/lib/osler/cloud.ts`), and the sync loop retries transient failures/conflicts with exponential backoff. **Cloud sync is enabled by default per device** (`getCloudSyncEnabled()` / Settings → Sync): every signed-in device syncs automatically and only an explicit opt-out (a stored `false`) stops it — an opted-out device makes zero sync requests, no push, pull, or socket. Cross-device convergence is driven by the realtime WebSocket hub (`src/lib/osler/cloud/realtime.ts`): pokes trigger pulls, local changes trigger pushes, and a foreground pull covers pokes missed while hidden — there is no idle polling. Cross-tab logins/logouts sync via `BroadcastChannel` (see `src/lib/osler/cloud.ts`). There is deliberately no "logged in by name only" half-state — a user is either fully authenticated or on `/login`. Unauthenticated requests redirect to `/login?next=<path>`; the `next` param is validated with `isSafeLocalPath()` to prevent open redirect. See [`docs/cloudflare-static-worker.md`](docs/cloudflare-static-worker.md) for the architecture notes.
 
 Available views: `dashboard`, `learn`, `library`, `qbank`, `flashcards`, `osce`, `videos`, `profile`, `settings`.

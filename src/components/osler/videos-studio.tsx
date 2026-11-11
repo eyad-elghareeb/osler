@@ -198,11 +198,15 @@ function fmtTime(s: number): string {
 /* ── Component ─────────────────────────────────────────────────────── */
 
 import { useOslerRouter, routeFor } from "@/lib/osler/navigation";
-import { ctxLinkAttrs } from "@/lib/osler/deep-link";
+import { ctxLinkAttrs, syncUrlParam } from "@/lib/osler/deep-link";
 
 interface VideosStudioProps {
-  /** Pre-selected video (used for deep links). */
+  /** Pre-selected video (used for deep links) — the video's stable id. */
   initialVideoId?: string;
+  /** Pre-selected video PACK (deep link `?uid=`) — opens the pack's first
+   *  video. A pack is what the content tree and the tracker attach, so it
+   *  has to resolve to something. */
+  initialPackUid?: string;
   /** Optional callback to open a library article. */
   onOpenArticle?: (id: string) => void;
   /** Called when the user swipes back to navigate to the Learn hub. */
@@ -211,6 +215,7 @@ interface VideosStudioProps {
 
 export function VideosStudio({
   initialVideoId,
+  initialPackUid,
   onOpenArticle: propOnOpenArticle,
   onNavigateBack: propOnNavigateBack,
 }: VideosStudioProps = {}) {
@@ -407,6 +412,26 @@ export function VideosStudio({
     };
   }, [initialVideoId]);
 
+  // Open a video PACK (`?uid=`) — the id the content tree, the tracker and
+  // the curriculum attach. A pack holds one or more videos; the first one is
+  // the pack's entry point (the same rule the library hub uses for an
+  // article pack). Without this the pack link landed on the hub grid and
+  // the shared link opened nothing.
+  React.useEffect(() => {
+    if (!initialPackUid) return;
+    let cancelled = false;
+    listAllVideos()
+      .then((all) => {
+        if (cancelled) return;
+        const inPack = all.filter((v) => v.nodeUid === initialPackUid);
+        if (inPack[0]) openVideo(inPack[0]);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [initialPackUid]);
+
   // Hide the global mobile tab bar while a video is playing.
   React.useEffect(() => {
     setImmersiveMode(!!activeVideo);
@@ -422,6 +447,11 @@ export function VideosStudio({
       nodePath: video.nodePath ?? "",
     };
     setActiveVideo(item);
+    // Keep the URL on the open video: the address bar is what "Copy link"
+    // shares, and a reload must reopen the same video. The pack param is
+    // dropped — the item id is the stronger, exact form.
+    syncUrlParam("video", item.id);
+    syncUrlParam("uid", null);
     // Keep the API preload in flight for deep-link opens that skipped the
     // hub mount preload (single-flight — free when already loaded).
     void ensureYouTubeApiLoaded();
@@ -453,6 +483,9 @@ export function VideosStudio({
   function closeVideo() {
     setActiveVideo(null);
     setPlaylist([]);
+    // The address bar is the share target — leaving `?video=` behind would
+    // make "Copy link" point at a video that is no longer on screen.
+    syncUrlParam("video", null);
   }
 
   function playNext() {

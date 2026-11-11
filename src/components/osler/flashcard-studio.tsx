@@ -107,7 +107,7 @@ import { useOslerSession } from "@/lib/osler/session-context";
 import { NavigationStack } from "./navigation-stack";
 import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
 import { useOslerRouter, routeFor } from "@/lib/osler/navigation";
-import { ctxLinkAttrs } from "@/lib/osler/deep-link";
+import { ctxLinkAttrs, syncUrlParam } from "@/lib/osler/deep-link";
 import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/walkthrough";
 import { downloadBlob } from "@/lib/osler/download";
 
@@ -1164,6 +1164,27 @@ function FlashcardStudioInner({
     deepLinkOpenedRef.current = uid;
     void openSessionDialog(node);
   }, [uid, tree, deepLinkError, mode]);
+
+  /**
+   * The address bar mirrors the selected deck.
+   *
+   * A shared link then points at the DECK, not at the hub, and a reload
+   * reopens the same sheet. The ref guard matters on mount: the deep link
+   * above is still opening the deck at that point, so clearing `?uid=` on
+   * the first render would strip the link the user just followed.
+   */
+  const syncedDeckRef = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    if (studyNodeUid) {
+      syncedDeckRef.current = studyNodeUid;
+      syncUrlParam("uid", studyNodeUid);
+      return;
+    }
+    if (syncedDeckRef.current) {
+      syncedDeckRef.current = null;
+      syncUrlParam("uid", null);
+    }
+  }, [studyNodeUid]);
 
   /**
    * Re-run the current deck.

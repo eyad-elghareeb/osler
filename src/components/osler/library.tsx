@@ -112,12 +112,18 @@ import { ReportTicketDialog } from "@/components/osler/report-ticket-dialog";
 import type { TicketContext } from "@/lib/osler/support";
 
 import { useOslerRouter, routeFor } from "@/lib/osler/navigation";
-import { ctxLinkAttrs, absoluteDeepLink } from "@/lib/osler/deep-link";
+import { ctxLinkAttrs, absoluteDeepLink, syncUrlParam } from "@/lib/osler/deep-link";
+import { findNodeByUid } from "@/lib/osler/content";
 import { MOTION_TRANSITION, MOTION_SPRING } from "@/lib/osler/motion";
 import { PdfViewer } from "./pdf-viewer";
 
 interface LibraryProps {
+  /** The article to open on arrival (its file path, e.g. "Amboss/…/x.md"). */
   initialArticleId?: string;
+  /** A library PACK to open on arrival (deep link `?uid=`) — the pack's
+   *  first article. A pack is what the content tree, the tracker and the
+   *  curriculum attach, so it has to resolve to something. */
+  initialPackUid?: string;
   /** Called when the user swipes back to navigate to the Learn hub. */
   onNavigateBack?: () => void;
 }
@@ -174,7 +180,7 @@ function saveDisplayPrefs(prefs: ReaderDisplayPrefs): void {
   }
 }
 
-export function Library({ initialArticleId, onNavigateBack: propOnNavigateBack }: LibraryProps = {}) {
+export function Library({ initialArticleId, initialPackUid, onNavigateBack: propOnNavigateBack }: LibraryProps = {}) {
   const { rtl, t } = useI18n();
   const { navigate } = useOslerRouter();
   const onNavigateBack = propOnNavigateBack || (() => navigate("learn"));
@@ -382,14 +388,29 @@ export function Library({ initialArticleId, onNavigateBack: propOnNavigateBack }
     }
   }, [initialArticleId]);
 
+  // Open a library PACK (`?uid=`) — the id the content tree, the tracker and
+  // the curriculum attach. A pack leaf holds one article file; open it.
+  React.useEffect(() => {
+    if (!initialPackUid || tree.length === 0) return;
+    const node = findNodeByUid(tree, initialPackUid);
+    const file = node?.files?.find((f) => /\.(md|html|pdf|epub)$/i.test(f));
+    if (!node || !file) return;
+    setActiveFile(`${node.path}${file}`);
+    setSidebarOpen(false);
+  }, [initialPackUid, tree]);
+
   const openArticleByFile = React.useCallback((filePath: string) => {
     setActiveFile(filePath);
     setSidebarOpen(false);
+    // The address bar is the share target: a reload must reopen the same
+    // article and "Copy link" must point at it.
+    syncUrlParam("article", filePath);
   }, []);
 
   const closeArticle = React.useCallback(() => {
     setActiveFile(null);
     setActiveArticle(null);
+    syncUrlParam("article", null);
   }, []);
 
   const toggleBookmark = (filePath: string) => {

@@ -12,6 +12,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
 import { useOslerRouter } from "@/lib/osler/navigation";
+import { contentHref, linkToRoute } from "@/lib/osler/deep-link";
 import {
   type TrackerItem,
   type TrackerLink,
@@ -208,22 +209,20 @@ export function LinkChip({ link, small }: { link: TrackerLink; small?: boolean }
   const { t } = useI18n();
   const { navigate } = useOslerRouter();
   const title = link.title || (link.kind === "external" ? t("studyTracker.link.external") : t(`studyTracker.link.${link.kind}`));
+  // One mapping for every surface: the tracker chip, the curriculum editor
+  // and the global search all resolve a (kind, uid) pair the same way, so a
+  // link attached here opens exactly what it names.
+  const route = linkToRoute(link);
   return (
     <a
-      href={linkHref(link)}
+      href={contentHref(link)}
       target={link.kind === "external" ? "_blank" : undefined}
       rel="noopener noreferrer"
       onClick={(e) => {
-        if (link.kind === "external") return;
+        if (link.kind === "external" || !route) return;
         e.preventDefault();
         haptic("selection");
-        switch (link.kind) {
-          case "qbank": navigate("qbank", { uid: link.uid }); break;
-          case "flashcard": navigate("flashcards", { uid: link.uid }); break;
-          case "osce": navigate("osce", { uid: link.uid }); break;
-          case "video": navigate("videos", { video: link.uid }); break;
-          case "library": navigate("library", { article: link.uid }); break;
-        }
+        navigate(route.view, route.params);
       }}
       onPointerDown={(e) => e.stopPropagation()}
       className={cn(
@@ -236,18 +235,4 @@ export function LinkChip({ link, small }: { link: TrackerLink; small?: boolean }
       <span className="truncate">{title}</span>
     </a>
   );
-}
-
-/** Real URL for middle-click / open-in-tab; SPA clicks preventDefault and
- *  router-push above so the shell never full-reloads. */
-function linkHref(link: TrackerLink): string {
-  if (link.kind === "external") return link.url ?? "#";
-  const v = encodeURIComponent(link.uid ?? "");
-  switch (link.kind) {
-    case "qbank": return `/qbank/?uid=${v}`;
-    case "flashcard": return `/flashcards/?uid=${v}`;
-    case "osce": return `/osce/?uid=${v}`;
-    case "video": return `/videos/?video=${v}`;
-    case "library": return `/library/?article=${v}`;
-  }
 }

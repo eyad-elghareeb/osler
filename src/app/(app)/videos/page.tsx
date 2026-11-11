@@ -10,7 +10,8 @@ import { withChunkBoundary } from "@/components/osler/lazy-tools";
 import { RouteReady } from "@/components/osler/route-ready";
 
 /**
- * Videos hub + player, driven by `?video=<id>`.
+ * Videos hub + player, driven by `?video=<video id>` (an exact video) or
+ * `?uid=<pack uid>` (a pack — opens its first video).
  * Static export friendly: no dynamic route, no `_redirects` fallback needed.
  * `useSearchParams` is wrapped in `<Suspense>` so the page prerenders cleanly.
  */
@@ -35,5 +36,6 @@ const VideosStudio = withChunkBoundary(dynamic(
 function VideosView() {
   const params = useSearchParams();
   const video = params.get("video");
-  return <VideosStudio initialVideoId={video ?? undefined} />;
+  const uid = params.get("uid");
+  return <VideosStudio initialVideoId={video ?? undefined} initialPackUid={uid ?? undefined} />;
 }

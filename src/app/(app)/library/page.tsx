@@ -7,7 +7,8 @@ import { Library } from "@/components/osler/library";
 import { RouteReady } from "@/components/osler/route-ready";
 
 /**
- * Library hub + reader, driven by `?article=<file>`.
+ * Library hub + reader, driven by `?article=<file>` (an exact article) or
+ * `?uid=<pack uid>` (a pack — opens its first article).
  * Static export friendly: no dynamic route, no `_redirects` fallback needed.
  * `useSearchParams` is wrapped in `<Suspense>` so the page prerenders cleanly.
  */
@@ -23,5 +24,6 @@ export default function LibraryPage() {
 function LibraryView() {
   const params = useSearchParams();
   const article = params.get("article");
-  return <Library initialArticleId={article ?? undefined} />;
+  const uid = params.get("uid");
+  return <Library initialArticleId={article ?? undefined} initialPackUid={uid ?? undefined} />;
 }

@@ -145,6 +145,7 @@ function directionFor(from: OslerView, to: OslerView): ViewTransitionDirection {
 import { useOslerSession } from "@/lib/osler/session-context";
 import { useNotifications } from "@/hooks/use-notifications";
 import { useCurrentView, useOslerRouter } from "@/lib/osler/navigation";
+import { linkToRoute } from "@/lib/osler/deep-link";
 import { startContentVersionSync, refreshContentVersion } from "@/lib/osler/content-version";
 import { AutoResumeSessionDialog, warmLazySurfaces, withChunkBoundary } from "./lazy-tools";
 import { AchievementToasts } from "./achievement-toasts";
@@ -385,25 +386,31 @@ export function AppShell({ children }: AppShellProps) {
   const handleSearchSelect = React.useCallback(async (r: SearchResult) => {
     setSearchOpen(false);
     // The panel owns its query and unmounts on close, so it resets itself.
+    // Every content row resolves through the shared link→route mapping, so
+    // a search result and a tracker link open the same thing.
     switch (r.payload.type) {
-      case "article":
-        navigate("library", { article: r.payload.file });
+      case "article": {
+        const route = linkToRoute({ kind: "library", uid: r.payload.file, title: "" });
+        if (route) navigate(route.view, route.params);
         return;
+      }
       case "pack": {
         try {
           const { loadContentByUid } = await import("@/lib/osler/content");
           const content = await loadContentByUid(r.payload.uid);
-          if (content.type === "osce") navigate("osce", { uid: r.payload.uid });
-          else if (content.type === "flashcard") navigate("flashcards", { uid: r.payload.uid });
-          else navigate("qbank", { uid: r.payload.uid });
+          const kind = content.type === "osce" ? "osce" : content.type === "flashcard" ? "flashcard" : "qbank";
+          const route = linkToRoute({ kind, uid: r.payload.uid, title: "" });
+          if (route) navigate(route.view, route.params);
         } catch (e) {
           console.error("Search: failed to open pack", e);
         }
         return;
       }
-      case "video":
-        navigate("videos", { video: r.payload.id });
+      case "video": {
+        const route = linkToRoute({ kind: "video", uid: r.payload.id, title: "" });
+        if (route) navigate(route.view, route.params);
         return;
+      }
       case "note":
         navigate("notes", { note: r.payload.id });
         return;

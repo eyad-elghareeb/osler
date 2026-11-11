@@ -115,8 +115,14 @@ export function routeFor(
       return "/";
     case "learn":
       return "/learn/";
-    case "library":
-      return params?.article ? `/library/?article=${encodeURIComponent(params.article)}` : "/library/";
+    case "library": {
+      // `uid` = a library PACK (opens its first article); `article` = the
+      // article's file path (opens that exact article).
+      const q = new URLSearchParams();
+      if (params?.uid) q.set("uid", params.uid);
+      if (params?.article) q.set("article", params.article);
+      return q.size > 0 ? `/library/?${q.toString()}` : "/library/";
+    }
     case "qbank": {
       const q = new URLSearchParams();
       if (params?.uid) q.set("uid", params.uid);
@@ -137,8 +143,14 @@ export function routeFor(
       return params?.uid ? `/flashcards/?uid=${encodeURIComponent(params.uid)}` : "/flashcards/";
     case "osce":
       return params?.uid ? `/osce/?uid=${encodeURIComponent(params.uid)}` : "/osce/";
-    case "videos":
-      return params?.video ? `/videos/?video=${encodeURIComponent(params.video)}` : "/videos/";
+    case "videos": {
+      // `uid` = a video PACK (opens its first video); `video` = the video's
+      // stable id (opens that exact video).
+      const q = new URLSearchParams();
+      if (params?.uid) q.set("uid", params.uid);
+      if (params?.video) q.set("video", params.video);
+      return q.size > 0 ? `/videos/?${q.toString()}` : "/videos/";
+    }
     case "study-tracker":
       return "/study-tracker/";
     case "notes": {
