@@ -18,13 +18,18 @@ import {
   ArrowUp,
   BookOpen,
   ChevronDown,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Folder,
+  FolderPlus,
   GraduationCap,
   Loader2,
+  MoreHorizontal,
   Pencil,
   Plus,
   RefreshCw,
   Save,
+  Search,
   Trash2,
   X,
 } from "lucide-react";
@@ -33,6 +38,9 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -347,6 +355,38 @@ function countLecturesUnder(nodes: CurriculumNode[]): number {
   return nodes.reduce((n, x) => n + (x.type === "folder" ? countLecturesUnder(x.children) : 1), 0);
 }
 
+/** Ids of every folder in the tree — "expand all" needs them all. */
+function allFolderIds(nodes: CurriculumNode[]): string[] {
+  const out: string[] = [];
+  const walk = (list: CurriculumNode[]) => {
+    for (const n of list) {
+      if (n.type === "folder") {
+        out.push(n.id);
+        walk(n.children);
+      }
+    }
+  };
+  walk(nodes);
+  return out;
+}
+
+/**
+ * Keep only the nodes whose name matches, plus the folders that lead to a
+ * match. A curriculum of a few hundred lectures is not browsable by
+ * scrolling — the filter is what makes one editable.
+ */
+function filterCurriculum(nodes: CurriculumNode[], query: string): CurriculumNode[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return nodes;
+  const keep = (list: CurriculumNode[]): CurriculumNode[] =>
+    list.flatMap((n): CurriculumNode[] => {
+      if (n.type === "lecture") return n.name.toLowerCase().includes(needle) ? [n] : [];
+      const children = keep(n.children);
+      return n.name.toLowerCase().includes(needle) || children.length ? [{ ...n, children }] : [];
+    });
+  return keep(nodes);
+}
+
 const openedLabel = (
   open: boolean,
   t: (key: import("@/lib/osler/i18n").StringKey) => string,
@@ -365,6 +405,7 @@ export function CurriculumAdmin() {
   const { toast } = useToast();
   const [tree, setTree] = React.useState<CurriculumNode[] | null>(null);
   const [expanded, setExpanded] = React.useState<Set<string>>(new Set());
+  const [query, setQuery] = React.useState("");
   const [dirty, setDirty] = React.useState(false);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
@@ -436,6 +477,36 @@ export function CurriculumAdmin() {
     [tree],
   );
 
+  /** The tree the editor draws — the full tree, or only what the filter
+   *  matches. The filter never mutates the document: it is a view over it. */
+  const visibleTree = React.useMemo(() => filterCurriculum(tree ?? [], query), [tree, query]);
+  const visibleCount = React.useMemo(() => countLecturesUnder(visibleTree), [visibleTree]);
+
+  const addRootFolder = () => {
+    haptic("selection");
+    mutate(appendCurriculum(tree ?? [], null, {
+      type: "folder",
+      id: `folder-${randomId()}`,
+      name: t("admin.curriculum.newFolderName"),
+      children: [],
+    }));
+  };
+
+  const addRootLecture = () => {
+    haptic("selection");
+    setLectureEdit({ draft: { id: "", name: "" }, insertInto: null });
+  };
+
+  const expandAll = () => {
+    haptic("selection");
+    setExpanded(new Set(allFolderIds(tree ?? [])));
+  };
+
+  const collapseAll = () => {
+    haptic("selection");
+    setExpanded(new Set());
+  };
+
   if (loading) {
     return (
       <div className="flex items-center justify-center py-16 text-muted-foreground">
@@ -468,40 +539,69 @@ export function CurriculumAdmin() {
 
   return (
     <div className="grid gap-4">
-      <OslerCard padding="compact" className="flex flex-wrap items-center gap-2">
-        <GraduationCap className="size-4 text-primary" aria-hidden />
-        <p className="text-xs text-muted-foreground">{t("admin.curriculum.pipelineDesc")}</p>
-        <span className="rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
-          {t("admin.curriculum.lectureCount", { n: lectureCount })}
+      {/* Command bar — sticky on desktop so Save stays in reach in a long
+          curriculum; on a phone it wraps into rows instead of pinning a
+          tall bar over the content. */}
+      <OslerCard padding="compact" className="flex flex-wrap items-center gap-2 sm:sticky sm:top-0 sm:z-20 sm:bg-card/95 sm:backdrop-blur-md">
+        <GraduationCap className="size-4 shrink-0 text-primary" aria-hidden />
+        <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
+          {query
+            ? t("admin.curriculum.lectureCountFiltered", { n: visibleCount, total: lectureCount })
+            : t("admin.curriculum.lectureCount", { n: lectureCount })}
         </span>
-        <div className="grow" />
-        <Button variant="ghost" size="sm" onClick={() => void load()}>
-          <RefreshCw className="size-3.5" />{t("common.refresh")}
-        </Button>
-        <Button size="sm" onClick={() => mutate(appendCurriculum(tree, null, { type: "folder", id: `folder-${randomId()}`, name: t("admin.curriculum.newFolderName"), children: [] }))}>
-          <Plus className="size-3.5" />{t("admin.curriculum.addFolder")}
-        </Button>
-        <Button
-          size="sm"
-          disabled={saving || !dirty}
-          onClick={() => void save()}
-        >
-          {saving ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Save className="size-3.5" />}
-          {dirty ? t("admin.curriculum.saveChanges") : t("admin.curriculum.saved")}
-        </Button>
+        <p className="hidden text-xs text-muted-foreground lg:block">{t("admin.curriculum.pipelineDesc")}</p>
+        <div className="relative min-w-[180px] flex-1">
+          <Search className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+          <Input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={t("admin.curriculum.filterPlaceholder")}
+            className="h-9 ps-9"
+            aria-label={t("admin.curriculum.filterPlaceholder")}
+          />
+        </div>
+        {query && (
+          <Button variant="ghost" size="iconSm" onClick={() => setQuery("")} aria-label={t("admin.curriculum.clearFilter")}>
+            <X className="size-3.5" />
+          </Button>
+        )}
+        <div className="flex shrink-0 flex-wrap items-center gap-1">
+          <Button variant="ghost" size="iconSm" onClick={() => void load()} aria-label={t("common.refresh")}>
+            <RefreshCw className="size-3.5" />
+          </Button>
+          <Button variant="ghost" size="iconSm" onClick={expandAll} aria-label={t("admin.curriculum.expandAll")}>
+            <ChevronsDownUp className="size-3.5" />
+          </Button>
+          <Button variant="ghost" size="iconSm" onClick={collapseAll} aria-label={t("admin.curriculum.collapseAll")}>
+            <ChevronsUpDown className="size-3.5" />
+          </Button>
+          <Button variant="outline" size="sm" onClick={addRootLecture}>
+            <Plus className="size-3.5" />{t("admin.curriculum.addLecture")}
+          </Button>
+          <Button variant="outline" size="sm" onClick={addRootFolder}>
+            <FolderPlus className="size-3.5" />{t("admin.curriculum.addFolder")}
+          </Button>
+          <Button size="sm" disabled={saving || !dirty} onClick={() => void save()}>
+            {saving ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : <Save className="size-3.5" />}
+            {dirty ? t("admin.curriculum.saveChanges") : t("admin.curriculum.saved")}
+          </Button>
+        </div>
       </OslerCard>
 
-      {tree.length === 0 ? (
-        <div className="py-10 text-center text-sm text-muted-foreground">{t("admin.curriculum.empty")}</div>
+      {visibleTree.length === 0 ? (
+        <div className="py-10 text-center text-sm text-muted-foreground">
+          {query ? t("admin.curriculum.noMatches") : t("admin.curriculum.empty")}
+        </div>
       ) : (
         <OslerCard padding="compact">
           <div className="grid gap-0.5">
-            {tree.map((node) => (
+            {visibleTree.map((node) => (
               <CurriculumRow
                 key={node.id}
                 node={node}
                 depth={0}
                 expanded={expanded}
+                forceExpand={!!query}
                 onToggle={toggleFolder}
                 onAddLecture={(parentId) => setLectureEdit({ draft: { id: "", name: "" }, insertInto: parentId })}
                 onRename={(n, name) => mutate(patchCurriculum(tree, n.id, (m) => ({ ...m, name: name.trim() || m.name })))}
@@ -558,11 +658,14 @@ const ROW_ACTIONS = "opacity-0 transition-opacity group-hover:opacity-100 focus-
 /** One recursive row: folders expand (chevron + inline rename + child
  *  actions), lectures render as leaves with their edit affordances. */
 function CurriculumRow({
-  node, depth, expanded, onToggle, onAddLecture, onRename, onMove, onDelete, onEditLecture,
+  node, depth, expanded, forceExpand = false, onToggle, onAddLecture, onRename, onMove, onDelete, onEditLecture,
 }: {
   node: CurriculumNode;
   depth: number;
   expanded: Set<string>;
+  /** While a filter is active every surviving folder is open — a match
+   *  hidden behind a collapsed folder reads as "not found". */
+  forceExpand?: boolean;
   onToggle: (id: string) => void;
   onAddLecture: (parentId: string) => void;
   onRename: (node: CurriculumNode, name: string) => void;
@@ -573,7 +676,7 @@ function CurriculumRow({
   const { t } = useI18n();
   const [renaming, setRenaming] = React.useState(false);
   const isFolder = node.type === "folder";
-  const isOpen = isFolder && expanded.has(node.id);
+  const isOpen = isFolder && (forceExpand || expanded.has(node.id));
 
   const readout = node.type === "folder"
     ? t("admin.curriculum.folderCount", { n: countLecturesUnder(node.children) })
@@ -589,9 +692,12 @@ function CurriculumRow({
       <div
         className={cn(
           "group flex items-center gap-1 rounded-lg px-2 py-1.5",
+          "osler-tree-row",
           isFolder ? "bg-muted/30" : "hover:bg-muted/40",
         )}
-        style={{ paddingInlineStart: 8 + depth * 18 }}
+        // The indent shrinks on phones (see .osler-tree-row) and is capped, so
+        // a deeply nested curriculum still fits a 360px viewport.
+        style={{ "--osler-indent": Math.min(depth, 5) } as React.CSSProperties}
       >
         {isFolder && (
           <>
@@ -611,43 +717,71 @@ function CurriculumRow({
               onActivate={() => setRenaming(true)}
               onCommit={(name) => { setRenaming(false); onRename(node, name); }}
               onCancel={() => setRenaming(false)}
-              className="h-7 w-56 text-[13px] font-semibold"
-            />          </>
+              className="h-7 min-w-0 flex-1 text-[13px] font-semibold"
+            />
+          </>
         )}
         {!isFolder && (
           <>
             <span className="size-4 shrink-0" aria-hidden />
-            <span className="inline-flex items-center gap-1.5">
-              <BookOpen className="size-3.5 text-primary/60" aria-hidden />
-              <span className="text-[13px] font-medium">{node.name}</span>
+            <span className="inline-flex min-w-0 flex-1 items-center gap-1.5">
+              <BookOpen className="size-3.5 shrink-0 text-primary/60" aria-hidden />
+              <span className="truncate text-[13px] font-medium">{node.name}</span>
             </span>
           </>
         )}
 
-        <span className="hidden min-w-0 flex-1 truncate text-xs text-muted-foreground sm:inline">{readout}</span>
-        <span className="grow sm:hidden" />
-        {!isFolder && (
-          <div className={cn("flex items-center gap-0.5", ROW_ACTIONS)}>
+        <span className="hidden max-w-[45%] truncate text-xs text-muted-foreground sm:inline">{readout}</span>
+        <div className={cn("flex shrink-0 items-center gap-0.5", ROW_ACTIONS)}>
+          {!isFolder && (
             <Button variant="ghost" size="iconSm" onClick={() => onEditLecture(node)} aria-label={t("admin.curriculum.editLecture")}>
               <Pencil className="size-3.5" />
             </Button>
-          </div>
-        )}
-        <div className={cn("flex items-center gap-0.5", ROW_ACTIONS)}>
-          <Button variant="ghost" size="iconSm" onClick={() => onMove(node.id, -1)} aria-label={t("admin.curriculum.moveUp")}>
-            <ArrowUp className="size-3.5" />
-          </Button>
-          <Button variant="ghost" size="iconSm" onClick={() => onMove(node.id, 1)} aria-label={t("admin.curriculum.moveDown")}>
-            <ArrowDown className="size-3.5" />
-          </Button>
-          {isFolder && (
-            <Button variant="ghost" size="iconSm" onClick={() => onAddLecture(node.id)} aria-label={t("admin.curriculum.addLectureHere")}>
-              <Plus className="size-4" />
-            </Button>
           )}
-          <Button variant="ghost" size="iconSm" onClick={() => onDelete(node)} aria-label={t("admin.curriculum.deleteNode")}>
-            <Trash2 className="size-3.5 text-destructive" />
-          </Button>
+          {/* Desktop: the full action row, revealed on hover. */}
+          <div className="hidden items-center gap-0.5 sm:flex">
+            <Button variant="ghost" size="iconSm" onClick={() => onMove(node.id, -1)} aria-label={t("admin.curriculum.moveUp")}>
+              <ArrowUp className="size-3.5" />
+            </Button>
+            <Button variant="ghost" size="iconSm" onClick={() => onMove(node.id, 1)} aria-label={t("admin.curriculum.moveDown")}>
+              <ArrowDown className="size-3.5" />
+            </Button>
+            {isFolder && (
+              <Button variant="ghost" size="iconSm" onClick={() => onAddLecture(node.id)} aria-label={t("admin.curriculum.addLectureHere")}>
+                <Plus className="size-4" />
+              </Button>
+            )}
+            <Button variant="ghost" size="iconSm" onClick={() => onDelete(node)} aria-label={t("admin.curriculum.deleteNode")}>
+              <Trash2 className="size-3.5 text-destructive" />
+            </Button>
+          </div>
+          {/* Phone: one overflow menu instead of four buttons. Four 28px
+              buttons plus a 224px name did not fit a 360px viewport — the row
+              pushed the lecture name off-screen. */}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button variant="ghost" size="iconSm" className="sm:hidden" aria-label={t("admin.curriculum.moreActions")}>
+                <MoreHorizontal className="size-4" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => onMove(node.id, -1)}>
+                <ArrowUp className="size-4" />{t("admin.curriculum.moveUp")}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => onMove(node.id, 1)}>
+                <ArrowDown className="size-4" />{t("admin.curriculum.moveDown")}
+              </DropdownMenuItem>
+              {isFolder && (
+                <DropdownMenuItem onSelect={() => onAddLecture(node.id)}>
+                  <Plus className="size-4" />{t("admin.curriculum.addLectureHere")}
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem variant="destructive" onSelect={() => onDelete(node)}>
+                <Trash2 className="size-4" />{t("admin.curriculum.deleteNode")}
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       </div>
 
@@ -657,6 +791,7 @@ function CurriculumRow({
           node={child}
           depth={depth + 1}
           expanded={expanded}
+          forceExpand={forceExpand}
           onToggle={onToggle}
           onAddLecture={onAddLecture}
           onRename={onRename}

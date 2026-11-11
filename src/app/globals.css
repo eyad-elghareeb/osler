@@ -624,6 +624,20 @@
   @apply text-xs;
 }
 
+/* Admin tree rows (curriculum editor) — the depth indent is a CSS variable
+ * so it can shrink on phones: a fixed 18px per level ate the whole width of a
+ * 360px viewport by the third level and pushed the lecture name off-screen.
+ * The row sets --osler-indent (the capped depth); the media query halves the
+ * step so a nested curriculum still fits a small screen. */
+.osler-tree-row {
+  padding-inline-start: calc(0.5rem + var(--osler-indent, 0) * 1.125rem);
+}
+@media (max-width: 639px) {
+  .osler-tree-row {
+    padding-inline-start: calc(0.5rem + var(--osler-indent, 0) * 0.625rem);
+  }
+}
+
 /* Display serif — one utility for premium brand moments outside page
  * headers (login wordmark, streak hero). Same Arabic fallback chain. */
 .osler-display {
