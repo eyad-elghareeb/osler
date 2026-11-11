@@ -707,6 +707,7 @@ every field is optional and the app always boots.
 | `defaults.quiz.*` | Default quiz builder options (question count, sec/question, tutor, shuffle) |
 | `defaults.ai.*` | Default AI assistant model + enabled + temperature |
 | `defaults.sync.*` | Default sync transport + room name |
+| `worker.paidPlan` | Declares the account's Cloudflare plan to the Worker: `true` widens every per-invocation budget (ledger 40 → 900, listing/copy page ceilings, per-run file caps 40 → 300, staged-publish head 14 → 300). The Worker reads the flag from the LIVE config document (`_osler.config.json` in R2), so publish it there for it to take effect |
 | `wizard.{completed,completedAt,version}` | First-time wizard state |
 
 ### Engine plugin system

@@ -12,7 +12,7 @@ import { decodePdfInput, extractPdfPages } from "./pdf-text";
 import { parseMcqText, parseWrittenText } from "./pdf-structure";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT } from "../backfill-adopt";
 import { clampInt, r2KeyTooLong, bytesToDataUri, MAX_DRAFT_BODY_BYTES, ROUNDTRIP_MAX_ASSETS, ROUNDTRIP_ASSET_FILE_BYTES, assertImportAssetShape } from "../r2-keys";
-import { escapeLike, ledgerFrom, listingPageCap, copyPageSize, opReserve, isBackfillCategory, BACKFILL_CATEGORIES, parseBackfillScope, parseCopyPrefix, type OpLedger } from "../backfill-scope";
+import { escapeLike, filesPerRunCeiling, listingPageCap, copyPageSize, opReserve, isBackfillCategory, BACKFILL_CATEGORIES, parseBackfillScope, parseCopyPrefix, type OpLedger } from "../backfill-scope";
 import { sha1Hex, syncDraftFromLive } from "../publish-guard";
 import { readCurriculumDoc, writeCurriculumDoc, countTreeNodes, type MinimalEnv } from "../curriculum";
 import { EXAM_TOOLS } from "./exam-tools";
@@ -2507,7 +2507,7 @@ export const TOOLS: ToolDef[] = [
       if (!parsedScope) throw new ToolError("prefix required, e.g. content-files/qbank/cardio/");
       const scope = parsedScope.scope;
       const seg = parsedScope.cat;
-      const perRun = clampInt(args?.limit, 20, 40);
+      const perRun = clampInt(args?.limit, 20, filesPerRunCeiling(ctx.ledger));
       // Generous, because a Workers Free instance adopts only a handful of packs per
       // run where a paid one adopts 40 — a 200-pack folder needs ~50 runs there.
       // Each run is one HTTP round trip and the whole point of this tool is that
@@ -2623,7 +2623,7 @@ export const TOOLS: ToolDef[] = [
       if (!parsedScope) throw new ToolError("prefix required, e.g. content-files/qbank/cardio/");
       const scope = parsedScope.scope;
       const seg = parsedScope.cat;
-      const maxFiles = clampInt(args?.limit, 20, 40);
+      const maxFiles = clampInt(args?.limit, 20, filesPerRunCeiling(ctx.ledger));
       const reserve = opReserve(ctx.ledger.cap);
       const keys: string[] = [];
       // Cursor-resumed listing: rescan-from-top only when something seen was
@@ -2727,7 +2727,7 @@ export const TOOLS: ToolDef[] = [
       }
       const from = parsed.from;
       const to = parsed.to;
-      const maxKeys = clampInt(args?.limit, 15, 40);
+      const maxKeys = clampInt(args?.limit, 15, filesPerRunCeiling(ctx.ledger));
       const reserve = opReserve(ctx.ledger.cap);
       let copied = 0;
       let skippedLongKeys = 0;

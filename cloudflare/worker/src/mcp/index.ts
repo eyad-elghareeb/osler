@@ -8,7 +8,7 @@
  */
 
 import { generateApiToken, touchToken, verifyApiToken, type McpEnv, type TokenScope } from "./auth";
-import { ledgerFrom, type OpLedger } from "../backfill-scope";
+import { planLedger, type OpLedger } from "../backfill-scope";
 import { SERVER_NAME, SERVER_VERSION } from "./instructions";
 import { ERR_PARSE, handleRpc, MAX_BODY_BYTES } from "./rpc";
 import type { McpCtx } from "./tools";
@@ -165,7 +165,7 @@ export async function handleMcpRequest(request: Request, env: any & McpEnv, orig
     return rpcResponse({ jsonrpc: "2.0", id: null, error: { code: ERR_PARSE, message: "Invalid JSON body" } }, origin);
   }
 
-  const mcpLedger: OpLedger = ledgerFrom(env as any);
+  const mcpLedger: OpLedger = await planLedger(env as any);
   const ctx: McpCtx = {
     env,
     userId: auth.userId,

@@ -16,6 +16,14 @@
 /** One run moves at most this many keys (3 R2 ops each, under the cap). */
 export const MAX_PUBLISH_PER_RUN = 14;
 
+/**
+ * The same ceiling on a paid plan (~1000 subrequests per invocation instead
+ * of ~50). The free figure is a subrequest cap in disguise: 14 keys × 3 ops
+ * is the whole Workers Free budget. A paid instance can move hundreds of
+ * staged keys in one invocation.
+ */
+export const MAX_PUBLISH_PER_RUN_PAID = 300;
+
 /** Minimal R2 surface the batch needs (real binding satisfies this).
  *
  *  Streams object bodies end to end: a staged video pack can be hundreds of

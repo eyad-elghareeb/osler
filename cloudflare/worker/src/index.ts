@@ -54,7 +54,8 @@ import { handleExamRoutes, handleExamAdminRoutes, handleExamAssetRequest, sweepE
 import { supportThreadsWithMessages } from "./support-threads";
 import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-head";
 import { aggregateClsRoutes, aggregateMetrics, aggregateShiftSources, type VitalRow } from "./web-vitals";
-import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, copyPageSize, isBackfillCategory, escapeLike, BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, type OpLedger } from "./backfill-scope";
+import { parseBackfillScope, parseCopyPrefix, planLedger, opReserve, listingPageCap, copyPageSize, filesPerRun, filesPerRunCeiling, isBackfillCategory, escapeLike, BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, type OpLedger } from "./backfill-scope";
+import { invalidatePlan } from "./worker-plan";
 import { checkLiveDivergence, liveDivergenceMessage, sha1Hex, syncDraftFromLive } from "./publish-guard";
 import { adoptOneBackfillFile, ADOPT_IMAGE_LIMIT, metadataForDataFile, mergeFileMetas, type FileMeta } from "./backfill-adopt";
 import { CATEGORY_TO_DEFAULT_TYPE, CATEGORY_TYPE_MAP, clampInt, guessImageContentType, isArticleMetaFileName, r2KeyTooLong, resolvePublishDestination, assertNoSilentMove, folderNodeTitle, MAX_DRAFT_BODY_BYTES, ROUNDTRIP_MAX_ASSETS, ROUNDTRIP_ASSET_FILE_BYTES, assertImportAssetShape } from "./r2-keys";
@@ -77,6 +78,7 @@ import {
   dedupeStagedKeys,
   publishStagedBatch,
   MAX_PUBLISH_PER_RUN,
+  MAX_PUBLISH_PER_RUN_PAID,
 } from "./publish-staged";
 // Durable Object classes must be reachable from the entry module for the
 // wrangler migration to bind them.
@@ -2762,7 +2764,7 @@ async function hybridPublish(env: Env, obj: any, body: string, targetPath?: stri
   // Asset listing + per-asset get/put draw from this one ledger, so a pack
   // with hundreds of images stops with headroom left for the DB writes and
   // manifest rebuild rather than dying on the invocation cap.
-  const hybridLog: OpLedger = ledgerFrom(env);
+  const hybridLog: OpLedger = await planLedger(env);
 
   // ── Copy images (and any other asset files) from the draft's `images/`
   //    and `media/` folders to the published location so they're reachable
@@ -3022,7 +3024,7 @@ function staleManifestFolders(manifest: any): string[] {
 }
 
 async function regenerateManifestForCategory(env: Env, category: string, ledger?: OpLedger): Promise<any> {
-  const log = ledger ?? ledgerFrom(env);
+  const log = ledger ?? await planLedger(env);
   const reserve = opReserve(log.cap);
   if (!env.CONTENT) return null;
   const prefix = `content-files/${category}/`;
@@ -3490,7 +3492,7 @@ async function buildFolderNode(
 }
 
 async function updateManifestIncremental(env: Env, category: string, touchedPaths?: string[], ledger?: OpLedger): Promise<any> {
-  const log = ledger ?? ledgerFrom(env);
+  const log = ledger ?? await planLedger(env);
   const reserve = opReserve(log.cap);
   if (!env.CONTENT) return null;
   if (!touchedPaths || touchedPaths.length === 0) {
@@ -3747,7 +3749,7 @@ async function regenerateManifestForScope(
    *  the caller has none (standalone regen calls). */
   ledger?: OpLedger,
 ): Promise<{ manifest: any; partial: boolean; staleFolders: string[]; listingTruncated: boolean }> {
-  const log = ledger ?? ledgerFrom(env);
+  const log = ledger ?? await planLedger(env);
   const reserve = opReserve(log.cap);
   const emptyResult = { manifest: null, partial: false, staleFolders: [] as string[], listingTruncated: false };
   if (!env.CONTENT) return emptyResult;
@@ -7233,10 +7235,11 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       // Head-batch sized from the invocation ledger (3 R2 ops per key):
       // free-safe runs move a few keys and converge via pending-only
       // re-sends; the manifest regen below shares the same ledger.
-      const pubLedger: OpLedger = ledgerFrom(env);
+      const pubLedger: OpLedger = await planLedger(env);
       const pubReserve = opReserve(pubLedger.cap);
+      const pubHard = pubLedger.plan === "paid" ? MAX_PUBLISH_PER_RUN_PAID : MAX_PUBLISH_PER_RUN;
       const outcome = await publishStagedBatch(env.CONTENT, keys, {
-        maxPerRun: Math.min(MAX_PUBLISH_PER_RUN, Math.max(1, Math.floor((pubLedger.cap - pubReserve - 12) / 3))),
+        maxPerRun: Math.min(pubHard, Math.max(1, Math.floor((pubLedger.cap - pubReserve - 12) / 3))),
         isCategory: (cat) => cat in CATEGORY_TYPE_MAP,
         contentTypeFor: (rel) => guessImageContentType(rel),
         onError: (key, e) => console.error("publish-staged copy failed:", key, e),
@@ -7258,8 +7261,8 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       if (!keys.length) return json({ error: "keys required" }, 400, origin, log);
       // One delete subrequest per key — sized from the invocation ledger
       // (free-safe by default) with the remainder reported for re-invoke.
-      const disLedger: OpLedger = ledgerFrom(env);
-      const MAX_DISCARD_PER_RUN = Math.min(40, Math.max(1, disLedger.cap - opReserve(disLedger.cap) - 4));
+      const disLedger: OpLedger = await planLedger(env);
+      const MAX_DISCARD_PER_RUN = filesPerRun(disLedger, disLedger.cap - opReserve(disLedger.cap) - 4);
       let deleted = 0;
       for (const key of [...new Set(keys)].slice(0, MAX_DISCARD_PER_RUN)) {
         await env.CONTENT.delete(key);
@@ -7368,9 +7371,9 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       // already-deleted keys vanish from the list, so resuming is
       // idempotent. The manifest regenerates (sharing the ledger) only once
       // the run completes.
-      const runLedger: OpLedger = ledgerFrom(env);
+      const runLedger: OpLedger = await planLedger(env);
       const runReserve = opReserve(runLedger.cap);
-      const MAX_DELETE_PER_RUN = Math.min(35, Math.max(0, runLedger.cap - runReserve - 12));
+      const MAX_DELETE_PER_RUN = Math.min(filesPerRunCeiling(runLedger), Math.max(0, runLedger.cap - runReserve - 12));
       let deleted = 0;
       let remaining = 0;
       for (const scope of ["content-files", "content-staging"]) {
@@ -7444,9 +7447,13 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       // until complete. Moved keys leave the source prefix, so resuming is
       // idempotent. The manifest regenerates (sharing the ledger) only once
       // the run completes.
-      const runLedger: OpLedger = ledgerFrom(env);
+      const runLedger: OpLedger = await planLedger(env);
       const runReserve = opReserve(runLedger.cap);
-      const MAX_RENAME_PER_RUN = Math.min(12, Math.max(0, Math.floor((runLedger.cap - runReserve - 12) / 3)));
+      // Three R2 ops per renamed key (get + put + delete), so the head is a
+      // third of what is left. The hard ceiling is the plan's: 12 keys is the
+      // whole Workers Free budget, a paid instance can move hundreds.
+      const renameHard = runLedger.plan === "paid" ? filesPerRunCeiling(runLedger) : 12;
+      const MAX_RENAME_PER_RUN = Math.min(renameHard, Math.max(0, Math.floor((runLedger.cap - runReserve - 12) / 3)));
       let moved = 0;
       let skippedLongKeys = 0;
       let remaining = 0;
@@ -7500,6 +7507,15 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
       if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
 
+      // Invocation ledger: each adopted file costs a get, two puts, an image
+      // listing and one op per image. Stop cleanly with remaining:1 while
+      // headroom is left — a run that dies mid-loop on the subrequest cap
+      // returns a 500 with the DB half-written instead. Sized from the
+      // instance's declared plan (free-safe default), so free plans converge
+      // in small runs and paid plans in large ones.
+      const ledger: OpLedger = await planLedger(env);
+      const reserve = opReserve(ledger.cap);
+
       // Optional folder scope: { prefix: "content-files/qbank/cardio/", limit: 20 }.
       // The library outgrew whole-bucket sweeps — every full run re-lists all
       // five categories from scratch, so adopting one exploded folder at a
@@ -7516,7 +7532,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
           scopeCat = parsed.cat;
         }
         const lim = raw?.limit;
-        if (Number.isInteger(lim)) maxFilesThisRun = Math.min(40, Math.max(1, lim));
+        if (Number.isInteger(lim)) maxFilesThisRun = filesPerRun(ledger, lim);
       } catch (err: any) {
         // Empty / non-JSON body: full-bucket run with defaults. A *validation*
         // failure is a real 400 — its message matches below, while a
@@ -7545,9 +7561,6 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       // returns a 500 with the DB half-written instead. Sized from
       // BULK_OP_BUDGET (free-safe default), so free plans converge in small
       // runs and paid plans in large ones.
-      const ledger: OpLedger = ledgerFrom(env);
-      const reserve = opReserve(ledger.cap);
-
       const walkPrefixes: { prefix: string; cat: string }[] = scope
         ? [{ prefix: scope, cat: scopeCat }]
          : [...BACKFILL_CATEGORIES].map((cat) => ({ prefix: `content-files/${cat}/`, cat }));
@@ -7662,9 +7675,9 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       // Deletes and list scans share one invocation ledger (free-safe by
       // default); already-deleted orphans vanish from the list, so
       // re-invoking until complete is idempotent.
-      const gcLedger: OpLedger = ledgerFrom(env);
+      const gcLedger: OpLedger = await planLedger(env);
       const gcReserve = opReserve(gcLedger.cap);
-      const MAX_ORPHAN_DELETES = Math.min(30, Math.max(0, gcLedger.cap - gcReserve - 10));
+      const MAX_ORPHAN_DELETES = Math.min(filesPerRunCeiling(gcLedger), Math.max(0, gcLedger.cap - gcReserve - 10));
       const prefixes = ["content/quiz/", "content/bank/", "content/written/", "content/mixed/", "content/flashcard/", "content/osce/", "content/library/", "content/video/", "content/exam/"];
       let scanned = 0;
       let deleted = 0;
@@ -7723,7 +7736,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       // Read-only preflight, but a 20-page walk is still 20 subrequests —
       // budget it so verify can never be the call that exhausts an
       // invocation mid-adopt.
-      const vLedger = ledgerFrom(env);
+      const vLedger = await planLedger(env);
       const vReserve = opReserve(vLedger.cap);
       // truncated means the walk STOPPED with R2 pages unseen — not merely
       // that it took several pages. Setting it on every continued page cried
@@ -7791,7 +7804,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       // One ledger shared across categories: later categories draw from what
       // is left (converging via the per-file cache) instead of each spending
       // a full free-plan budget and dying together.
-      const routeLedger: OpLedger = ledgerFrom(env);
+      const routeLedger: OpLedger = await planLedger(env);
       const categories = cat === "all" ? [...BACKFILL_CATEGORIES] : [cat];
       const results: Record<string, string> = {};
       const details: Record<string, { status: "complete" | "partial" | "incomplete" | "error"; staleFolderCount: number; staleFolders: string[] }> = {};
@@ -7826,13 +7839,13 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         return json({ error: err instanceof Error ? err.message : "Invalid prefix" }, 400, origin, log);
       }
       if (!scope) return json({ error: "prefix required, e.g. content-files/qbank/cardio/" }, 400, origin, log);
-      const lim = raw?.limit;
-      const maxFilesThisRun = Number.isInteger(lim) ? Math.min(40, Math.max(1, lim)) : 20;
       // Shared invocation ledger (free-safe by default): listing, registry,
       // adopts and the manifest rebuild below all draw from it, so a free
       // plan adopts a few files per run and converges instead of 500ing.
-      const ledger: OpLedger = ledgerFrom(env);
+      const ledger: OpLedger = await planLedger(env);
       const reserve = opReserve(ledger.cap);
+      const lim = raw?.limit;
+      const maxFilesThisRun = Number.isInteger(lim) ? filesPerRun(ledger, lim) : 20;
       const keys: string[] = [];
       // Cursor-resumed listing: enormous prefixes converge across runs
       // instead of re-scanning the same head forever. The registry check
@@ -7949,12 +7962,12 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         return json({ error: err instanceof Error ? err.message : "Invalid prefix" }, 400, origin, log);
       }
       const lim = raw?.limit;
-      const maxKeys = Number.isInteger(lim) ? Math.min(40, Math.max(1, lim)) : 15;
       // Shared invocation ledger: get+put per key plus listing pages draw
       // from it, so free plans copy a few keys per run and converge via the
       // cursor instead of dying on the cap.
-      const cpLedger: OpLedger = ledgerFrom(env);
+      const cpLedger: OpLedger = await planLedger(env);
       const cpReserve = opReserve(cpLedger.cap);
+      const maxKeys = Number.isInteger(lim) ? filesPerRun(cpLedger, lim) : 15;
       let copied = 0;
       let skippedLongKeys = 0;
       let cursor: string | undefined = typeof raw?.cursor === "string" && raw.cursor ? raw.cursor : undefined;
@@ -8414,7 +8427,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       const originFolder = key.slice(0, key.lastIndexOf("/") + 1);
       let adoptedAssetKeys: string[] = [];
       let adoptAssetsTruncated = false;
-      const adoptLedger: OpLedger = ledgerFrom(env);
+      const adoptLedger: OpLedger = await planLedger(env);
       try {
         const copied = await copyPackAssets(env, originFolder, `${r2Base}/`, PACK_ASSET_FOLDERS, adoptLedger);
         adoptedAssetKeys = copied.written;
@@ -8862,7 +8875,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       const body = await readJson(request);
       const text = JSON.stringify(body ?? {});
       if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "Config must be a JSON object" }, 400, origin, log);
-      const CONFIG_KEYS = new Set(["site", "engines", "themes", "defaults", "cloud", "email", "wizard", "sync", "curriculum", "schemaVersion", "$schema", "$comment"]);
+      const CONFIG_KEYS = new Set(["site", "engines", "themes", "defaults", "cloud", "email", "worker", "wizard", "sync", "curriculum", "schemaVersion", "$schema", "$comment"]);
       for (const key of Object.keys(body)) {
         if (!CONFIG_KEYS.has(key)) return json({ error: `Unknown config section: ${key}` }, 400, origin, log);
       }
@@ -8880,6 +8893,9 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         await auditLog(env, session.user.id, "update_curriculum", null, { via: "config_put" }, log);
       }
       await env.CONTENT.put("_osler.config.json", JSON.stringify(stored, null, 2), { httpMetadata: { contentType: "application/json" } });
+      // The plan flag lives in this file: drop the cached plan so the next
+      // bulk call reads the new value instead of waiting out the TTL.
+      invalidatePlan();
       await auditLog(env, session.user.id, "update_config", null, { updatedKeys: Object.keys(stored) }, log);
       return json({ ok: true }, 200, origin, log);
     }
@@ -10051,6 +10067,9 @@ export default {
           putConfig: async (e, cfg) => {
             if (!e.CONTENT) throw new Error("Content storage not configured");
             await e.CONTENT.put("_osler.config.json", JSON.stringify(cfg, null, 2), { httpMetadata: { contentType: "application/json" } });
+            // Same as the HTTP config route: a plan toggle must not wait out
+            // the cache TTL.
+            invalidatePlan();
           },
           readContentVersion: async (e) => readContentVersion(e),
           getAuditTrail: async (e, opts) => {
