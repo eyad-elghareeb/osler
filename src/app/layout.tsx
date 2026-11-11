@@ -22,35 +22,44 @@ const geistMono = Geist_Mono({
 
 // Editorial serif for Library article body — high readability, warm tone.
 // Content font: NOT preloaded (fetched lazily only by pages that render it)
-// and `optional` — first paint never blocks on it; the service worker caches
-// the files so repeat visits render the real face instantly.
+// and `swap` — first paint never blocks on it; the service worker caches the
+// files so repeat visits render the real face instantly.
+//
+// WHY `swap` AND NOT `optional`: `optional` gives the font a ~100ms block
+// period and then PERMANENTLY drops it for that page load — the browser
+// never swaps it in later. On a slow connection the download was skipped and
+// the heading silently fell back to Georgia for the whole session ("Welcome
+// back," on the dashboard rendering in the wrong face, intermittently, on
+// exactly the slow devices that notice). `swap` always fetches the face and
+// swaps it in when it arrives; next/font's metric-adjusted local fallback
+// keeps the reflow invisible.
 const newsreader = Newsreader({
   variable: "--font-newsreader",
   subsets: ["latin"],
   weight: ["400"],
   style: ["normal", "italic"],
-  display: "optional",
+  display: "swap",
   preload: false,
 });
 
 // Display serif for headings, pull quotes, brand moments — high contrast, elegant.
-// Same lazy/optional treatment as Newsreader.
+// Same lazy/swap treatment as Newsreader (see the note above).
 const playfair = Playfair_Display({
   variable: "--font-playfair",
   subsets: ["latin"],
   weight: ["400", "700", "900"],
   style: ["normal", "italic"],
-  display: "optional",
+  display: "swap",
   preload: false,
 });
 
 // Purpose-built monospace for code — better legibility than Geist Mono at small sizes.
-// Same lazy/optional treatment as Newsreader.
+// Same lazy/swap treatment as Newsreader (see the note above).
 const jetbrainsMono = JetBrains_Mono({
   variable: "--font-jetbrains-mono",
   subsets: ["latin"],
   weight: ["400", "500", "700"],
-  display: "optional",
+  display: "swap",
   preload: false,
 });
 
