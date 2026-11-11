@@ -321,20 +321,31 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
   /* ── Render: list ── */
   const now = Date.now();
   // Folder position (Content-tab style): the deepest selFolders entry is the
-  // current folder; the root shows everything, unfiled exams included.
+  // current folder; the root is the layer above the top-level folders.
   const folderId = selFolders.length > 0 ? selFolders[selFolders.length - 1].id : null;
-  // Folder scoping (0002): every section below shows only what lives in the
-  // selected subtree; the root ("All exams") shows everything. Unfiled exams
-  // surface in "All exams" only — they belong to no folder.
-  const scopedExams = folderId == null ? exams : examsInSubtree(exams, folders, folderId);
+  // Folder scoping: every layer shows only what lives AT that layer. The root
+  // lists the exams that belong to no folder; a folder lists its subtree. A
+  // foldered exam shows ONLY inside its folder — the root already carries the
+  // folder card, so listing its exams there too double-counts them and makes
+  // the tree meaningless.
+  const scopedExams = folderId == null
+    ? exams.filter((e) => e.folderId == null)
+    : examsInSubtree(exams, folders, folderId);
   const examById = new Map(exams.map((e) => [e.id, e]));
   // My results = submitted/expired tries of released exams. In-progress
   // rows ride the same feed (the tracker shares the cache) but surface in
   // the exam cards' Resume affordance, never as results.
   const scoredResults = results.filter((r) => r.status !== "in_progress" && r.examReleased !== false);
+  // The results follow the exam list: the root shows the results of the
+  // unfiled exams, a folder the results of its subtree. A released score for
+  // a foldered exam is reached by opening that folder — and either way the
+  // notification centre announces it.
   const releasedResults =
     folderId == null
-      ? scoredResults
+      ? scoredResults.filter((r) => {
+          const exam = examById.get(r.examId);
+          return exam == null || exam.folderId == null;
+        })
       : (() => {
           const ids = new Set(folderSubtreeIds(folders, folderId));
           return scoredResults.filter((r) => {
@@ -374,7 +385,10 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
    *  seen. Opening the submenu marks everything released so far as seen ── */
   const resultsSeenTs = (r: ExamResultSummary): number =>
     examById.get(r.examId)?.releasedAt ?? r.submittedAt ?? 0;
-  const newestReleasedTs = scoredResults.reduce<number>(
+  // The watermark follows the scope: the root marks the releases it shows as
+  // seen, a folder the releases of its subtree. Marking the root seen must
+  // not swallow the dot of a folder that has a newer release waiting.
+  const newestReleasedTs = releasedResults.reduce<number>(
     (max, r) => Math.max(max, resultsSeenTs(r)),
     0,
   );
@@ -405,6 +419,18 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
       )}
     </Button>
   );
+
+  /* ── Content-tab style layering: the home layer is the root level and
+   *  every selected folder pushes one slide-in subpage (NavigationStack).
+   *  Folder cards mirror the QBank Content tab's folder cards exactly. ── */
+  const rootChildren = folderChildren(folders, null);
+  // The folders that belong to the CURRENT layer: the root's top-level
+  // folders, or the selected folder's own subfolders. A layer that holds only
+  // folders is not empty, so the empty state has to know about them.
+  const currentFolderChildren = folderId == null ? rootChildren : folderChildren(folders, folderId);
+  const directCounts = folderExamCounts<ExamSummary>(exams);
+  const subtreeCount = (id: string) =>
+    folderSubtreeIds(folders, id).reduce((n, fid) => n + (directCounts.get(fid) ?? 0), 0);
 
   /* ── Shared exam sections: the home layer and every folder page render
    *  the same state-grouped rows, scoped to their own subtree. ── */
@@ -506,7 +532,9 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
             <div className="flex justify-end">{resultsButton}</div>
           )}
 
-          {scopedExams.length === 0 && (
+          {/* A layer holding only folders is not empty — the folder cards
+              above already show what it contains. */}
+          {scopedExams.length === 0 && currentFolderChildren.length === 0 && (
             <div className="mt-6 flex justify-center">
               {notConfigured ? (
                 <EmptyState icon={FileBadge} title={t("exam.hub.notConfiguredTitle")} description={t("exam.hub.notConfiguredBody")} />
@@ -527,14 +555,6 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
           )}
     </>
   );
-
-  /* ── Content-tab style layering: the home layer is the root level and
-   *  every selected folder pushes one slide-in subpage (NavigationStack).
-   *  Folder cards mirror the QBank Content tab's folder cards exactly. ── */
-  const rootChildren = folderChildren(folders, null);
-  const directCounts = folderExamCounts<ExamSummary>(exams);
-  const subtreeCount = (id: string) =>
-    folderSubtreeIds(folders, id).reduce((n, fid) => n + (directCounts.get(fid) ?? 0), 0);
 
   const renderFolderGrid = (children: ExamFolderInfo[]) => (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
