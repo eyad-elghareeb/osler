@@ -27,6 +27,12 @@ export interface CoverConfig {
    * vector mark — the cover never breaks offline.
    */
   logoDataUrl?: string;
+  /**
+   * The noun for the cover's first stat tile. The default counts CHAPTERS;
+   * the advanced booklet's top level is a SOURCE, so it overrides this.
+   * The forms mirror English one/many and Arabic one/dual/paucal/plural.
+   */
+  countUnit?: { one: string; two: string; few: string; many: string };
 }
 
 export interface ScoreSummaryData {
@@ -113,6 +119,63 @@ export interface PdfExportConfig {
     description?: string;
     questions: FullQuestion[];
   }>;
+}
+
+/**
+ * One chapter (a block of questions) inside a source part.
+ */
+export interface AdvancedPdfChapter {
+  id: string;
+  title: string;
+  description?: string;
+  questions: FullQuestion[];
+}
+
+/**
+ * The id of the synthetic chapter that collects the questions no declared
+ * chapter claimed. It is a data carrier, not a real chapter: it gets no
+ * numbered opener and no table-of-contents entry — its questions simply
+ * continue the flow of the chapter before it.
+ */
+export const UNASSIGNED_CHAPTER_ID = "chapter-unassigned";
+
+/**
+ * One selected source — a content pack — and the chapters inside it.
+ *
+ * A part is the top level of the booklet: the admin picks several packs and
+ * each becomes a numbered part with its own chapters (the pack's own block
+ * structure). The table of contents lists both levels.
+ */
+export interface AdvancedPdfPart {
+  id: string;
+  title: string;
+  description?: string;
+  /** Small meta line under the part title (question count, category, …). */
+  meta?: string;
+  chapters: AdvancedPdfChapter[];
+}
+
+/**
+ * Config for the advanced booklet: several sources, a two-level table of
+ * contents with real page numbers, and answer keys placed inline, at the end
+ * of each chapter, at the end of the book, or not at all.
+ */
+export interface AdvancedPdfConfig {
+  page: PdfPageConfig;
+  cover: CoverConfig;
+  includeCover: boolean;
+  includeToc: boolean;
+  /** 1 = parts only, 2 = parts and their chapters. */
+  tocDepth: 1 | 2;
+  styleMode: StyleMode;
+  answersMode: "inline" | "endchapter" | "endbook" | "none";
+  showExplanations: boolean;
+  twoCol: boolean;
+  author?: string;
+  fontSize?: "small" | "medium" | "large";
+  fontType?: "serif" | "sans";
+  lang?: PdfLang;
+  parts: AdvancedPdfPart[];
 }
 
 export interface ResultsPdfConfig {

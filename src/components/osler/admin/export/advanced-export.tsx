@@ -1,0 +1,562 @@
+"use client";
+
+/**
+ * Advanced export — the panel.
+ *
+ * One screen that answers "what do I want printed, and how?":
+ *
+ *   1. SOURCES  — pick the packs (published or drafts), grouped by
+ *      category, searchable.
+ *   2. TAGS     — narrow the selection to the clinical topics you want.
+ *   3. OPTIONS  — the document's shape: cover, contents, answer key,
+ *      columns, page, font, language, and how questions are grouped.
+ *   4. EXPORT   — a PDF booklet or a CSV, from the same selection.
+ *
+ * The selection and the tag filter are shared by both formats — an admin
+ * who has narrowed the content once should not have to narrow it again to
+ * take a spreadsheet instead of a booklet.
+ */
+
+import * as React from "react";
+import { FileSpreadsheet, FileText, Loader2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { useI18n } from "@/components/osler/i18n-provider";
+import { SegmentedControl } from "@/components/osler/ui-primitives";
+import { haptic } from "@/lib/osler/native";
+import { useToast } from "@/hooks/use-toast";
+import { ensureUiLang } from "@/lib/osler/i18n";
+import {
+  buildPart,
+  countTagsAcross,
+  regroupIntoFixedSize,
+  type TagFacet,
+} from "@/lib/osler/pdf/advanced-sources";
+import {
+  downloadPdf,
+  generateAdvancedPdf,
+  type AdvancedPdfPart,
+  type PdfPageConfig,
+} from "@/lib/osler/pdf";
+import { SourcePicker } from "./source-picker";
+import { TagFilter } from "./tag-filter";
+import { buildCsv, downloadCsv } from "./csv";
+import { useExportCatalog, useSourceBodies, type ExportSource } from "./use-export-sources";
+
+/** The export formats on offer. */
+type ExportFormat = "pdf" | "csv";
+
+/** How the questions of a pack are grouped into chapters. */
+type ChapterMode = "pack" | "fixed";
+
+const PAGE_SIZES = ["a4", "a3", "a5", "letter"] as const;
+const ANSWER_MODES = ["inline", "endchapter", "endbook", "none"] as const;
+const STYLE_MODES = ["standard", "compact", "mcqnotes"] as const;
+const CHAPTER_SIZES = [10, 20, 50] as const;
+
+/**
+ * A segmented control that scrolls horizontally instead of squeezing its
+ * labels.
+ *
+ * `fullWidth` splits the row evenly between the options, which is right for
+ * short labels ("A4", "Serif") and wrong for long ones: "Keep the pack's
+ * own chapters" in half a phone's width overflows its own pill. This
+ * variant sizes the control to its content and lets the row scroll.
+ */
+function ScrollSegment<T extends string>({
+  label,
+  value,
+  onChange,
+  options,
+}: {
+  label: string;
+  value: T;
+  onChange: (v: T) => void;
+  options: Array<{ value: T; label: string }>;
+}) {
+  return (
+    <div className="-mx-1 overflow-x-auto px-1 pb-0.5 osler-scroll">
+      <SegmentedControl<T>
+        label={label}
+        value={value}
+        onChange={onChange}
+        options={options}
+        className="min-w-max"
+      />
+    </div>
+  );
+}
+
+export function AdvancedExport() {
+  const { t } = useI18n();
+  const { toast } = useToast();
+
+  // ── Selection state ──
+  const [format, setFormat] = React.useState<ExportFormat>("pdf");
+  const [selectedIds, setSelectedIds] = React.useState<Set<string>>(new Set());
+  const [tags, setTags] = React.useState<string[]>([]);
+
+  // ── Document options ──
+  const [title, setTitle] = React.useState("");
+  const [subtitle, setSubtitle] = React.useState("");
+  const [author, setAuthor] = React.useState("");
+  const [includeCover, setIncludeCover] = React.useState(true);
+  const [includeToc, setIncludeToc] = React.useState(true);
+  const [tocDepth, setTocDepth] = React.useState<"1" | "2">("2");
+  const [answersMode, setAnswersMode] = React.useState<(typeof ANSWER_MODES)[number]>("endbook");
+  const [showExplanations, setShowExplanations] = React.useState(true);
+  const [twoCol, setTwoCol] = React.useState(false);
+  const [styleMode, setStyleMode] = React.useState<(typeof STYLE_MODES)[number]>("standard");
+  const [pageSize, setPageSize] = React.useState<(typeof PAGE_SIZES)[number]>("a4");
+  const [orientation, setOrientation] = React.useState<"portrait" | "landscape">("portrait");
+  const [fontSize, setFontSize] = React.useState<"small" | "medium" | "large">("medium");
+  const [fontType, setFontType] = React.useState<"serif" | "sans">("serif");
+  const [lang, setLang] = React.useState<"en" | "ar">("en");
+  const [chapterMode, setChapterMode] = React.useState<ChapterMode>("pack");
+  const [chapterSize, setChapterSize] = React.useState<number>(20);
+
+  const [busy, setBusy] = React.useState(false);
+  const [titleTouched, setTitleTouched] = React.useState(false);
+
+  const { sources, loading, error, reload } = useExportCatalog();
+  const selectedSources = React.useMemo(
+    () => sources.filter((s) => selectedIds.has(s.id)),
+    [sources, selectedIds],
+  );
+  const { loaded } = useSourceBodies(selectedSources);
+
+  // The title defaults to a sensible booklet name until the admin edits it.
+  const effectiveTitle = titleTouched ? title : t("admin.export.defaultTitle");
+  const effectiveSubtitle = subtitle.trim();
+  const effectiveAuthor = author.trim() || t("admin.export.defaultAuthor");
+
+  // ── Tag facets across the selected sources ──
+  const facets = React.useMemo<TagFacet[]>(() => {
+    const pools = selectedSources
+      .map((s) => loaded.get(s.id)?.pool)
+      .filter((p): p is NonNullable<typeof p> => !!p);
+    return countTagsAcross(pools);
+  }, [selectedSources, loaded]);
+
+  // ── The parts (the booklet's structure) ──
+  const parts = React.useMemo<AdvancedPdfPart[]>(() => {
+    const fallback = t("admin.export.chapters.all");
+    const built: AdvancedPdfPart[] = [];
+    for (const source of selectedSources) {
+      const content = loaded.get(source.id)?.content;
+      if (!content) continue;
+      const part = buildPart(source, content, tags, fallback);
+      if (part.chapters.length === 0) continue;
+      built.push(chapterMode === "fixed" ? regroupIntoFixedSize(part, chapterSize) : part);
+    }
+    return built;
+  }, [selectedSources, loaded, tags, chapterMode, chapterSize, t]);
+
+  const totalQuestions = React.useMemo(
+    () => parts.reduce((n, p) => n + p.chapters.reduce((m, c) => m + c.questions.length, 0), 0),
+    [parts],
+  );
+
+  // Questions matching the tag filter, before the chapter regrouping.
+  const matchedQuestions = React.useMemo(() => {
+    const selected = new Set(tags);
+    let n = 0;
+    for (const source of selectedSources) {
+      const pool = loaded.get(source.id)?.pool ?? [];
+      n += selected.size === 0
+        ? pool.length
+        : pool.filter((q) => q.tags?.some((tag) => selected.has(tag))).length;
+    }
+    return n;
+  }, [selectedSources, loaded, tags]);
+
+  const canExport = parts.length > 0 && totalQuestions > 0 && !busy;
+
+  const handleExport = async () => {
+    if (!canExport) {
+      haptic("error");
+      toast({ title: t("admin.export.nothingToExport"), variant: "destructive" });
+      return;
+    }
+    setBusy(true);
+    haptic("light");
+    try {
+      if (format === "csv") {
+        downloadCsv(buildCsv(parts), effectiveTitle);
+        haptic("success");
+        toast({ title: t("admin.export.csvReady"), description: t("admin.export.csvReadyDesc", { n: String(totalQuestions) }) });
+        return;
+      }
+
+      // The PDF engines translate with an explicit language, so make sure
+      // that dictionary is in memory first. A failed load only degrades to
+      // the English fallback table — never block the export on it.
+      await ensureUiLang(lang).catch(() => {});
+
+      const page: PdfPageConfig = { pageSize, orientation };
+      const doc = await generateAdvancedPdf({
+        page,
+        cover: {
+          title: effectiveTitle,
+          subtitle: effectiveSubtitle || undefined,
+          author: effectiveAuthor,
+          date: undefined,
+        },
+        includeCover,
+        includeToc,
+        tocDepth: tocDepth === "2" ? 2 : 1,
+        styleMode,
+        answersMode,
+        showExplanations,
+        twoCol,
+        author: effectiveAuthor,
+        fontSize,
+        fontType,
+        lang,
+        parts,
+      });
+      downloadPdf(doc, effectiveTitle);
+      haptic("success");
+      toast({
+        title: t("admin.export.pdfReady"),
+        description: t("admin.export.pdfReadyDesc", {
+          parts: String(parts.length),
+          n: String(totalQuestions),
+        }),
+      });
+    } catch (err) {
+      haptic("error");
+      toast({
+        title: t("admin.export.failed"),
+        description: err instanceof Error ? err.message : String(err),
+        variant: "destructive",
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const tabButton = (value: ExportFormat, label: string, Icon: React.ComponentType<{ className?: string }>) => {
+    const active = format === value;
+    return (
+      <button
+        key={value}
+        type="button"
+        role="tab"
+        aria-selected={active}
+        onClick={() => { haptic("selection"); setFormat(value); }}
+        className={
+          active
+            ? "inline-flex items-center gap-1.5 border-b-2 border-primary px-3 py-2 text-sm font-semibold text-primary"
+            : "inline-flex items-center gap-1.5 border-b-2 border-transparent px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
+        }
+      >
+        <Icon className="size-4" />
+        {label}
+      </button>
+    );
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Format tabs — the selection and the tag filter are shared by both. */}
+      <div role="tablist" aria-label={t("admin.export.format")} className="flex gap-1 border-b border-border">
+        {tabButton("pdf", t("admin.export.format.pdf"), FileText)}
+        {tabButton("csv", t("admin.export.format.csv"), FileSpreadsheet)}
+      </div>
+
+      {error && (
+        <div className="rounded-xl border border-destructive/30 bg-destructive-soft px-4 py-3 text-sm text-destructive">
+          {error}
+          <Button variant="link" size="sm" onClick={reload} className="ms-2">
+            {t("common.retry")}
+          </Button>
+        </div>
+      )}
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <div className="space-y-4">
+          <SourcePicker
+            sources={sources}
+            selected={selectedIds}
+            onChange={setSelectedIds}
+            loading={loading}
+            disabled={busy}
+          />
+
+          <TagFilter
+            facets={facets}
+            selected={tags}
+            onChange={setTags}
+            matched={matchedQuestions}
+            total={selectedSources.reduce((n, s) => n + (loaded.get(s.id)?.pool.length ?? 0), 0)}
+            disabled={busy}
+          />
+        </div>
+
+        <div className="space-y-4">
+          {/* ── Document ── */}
+          <section className="osler-card--default">
+            <h3 className="mb-3 text-sm font-semibold">{t("admin.export.options.document")}</h3>
+            <div className="space-y-3">
+              <div className="space-y-1">
+                <Label className="text-xs" htmlFor="adv-export-title">{t("pdf.coverTitle")}</Label>
+                <Input
+                  id="adv-export-title"
+                  value={titleTouched ? title : effectiveTitle}
+                  onChange={(e) => { setTitleTouched(true); setTitle(e.target.value); }}
+                  disabled={busy}
+                />
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-1">
+                  <Label className="text-xs" htmlFor="adv-export-subtitle">{t("pdf.coverSubtitle")}</Label>
+                  <Input
+                    id="adv-export-subtitle"
+                    value={subtitle}
+                    onChange={(e) => setSubtitle(e.target.value)}
+                    disabled={busy}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs" htmlFor="adv-export-author">{t("pdf.author")}</Label>
+                  <Input
+                    id="adv-export-author"
+                    value={author}
+                    onChange={(e) => setAuthor(e.target.value)}
+                    placeholder={t("admin.export.defaultAuthor")}
+                    disabled={busy}
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between">
+                <Label className="text-xs">{t("pdf.includeCover")}</Label>
+                <Switch
+                  checked={includeCover}
+                  onCheckedChange={(v) => { haptic("selection"); setIncludeCover(v); }}
+                  disabled={busy}
+                  aria-label={t("pdf.includeCover")}
+                />
+              </div>
+            </div>
+          </section>
+
+          {/* ── Structure ── */}
+          <section className="osler-card--default">
+            <h3 className="mb-3 text-sm font-semibold">{t("admin.export.options.structure")}</h3>
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <Label className="text-xs">{t("admin.export.options.toc")}</Label>
+                <Switch
+                  checked={includeToc}
+                  onCheckedChange={(v) => { haptic("selection"); setIncludeToc(v); }}
+                  disabled={busy}
+                  aria-label={t("admin.export.options.toc")}
+                />
+              </div>
+
+              {includeToc && (
+                <div className="space-y-1">
+                  <Label className="text-xs">{t("admin.export.options.tocDepth")}</Label>
+                  <ScrollSegment
+                    label={t("admin.export.options.tocDepth")}
+                    value={tocDepth}
+                    onChange={(v) => { haptic("selection"); setTocDepth(v); }}
+                    options={[
+                      { value: "1" as const, label: t("admin.export.options.tocDepth.parts") },
+                      { value: "2" as const, label: t("admin.export.options.tocDepth.chapters") },
+                    ]}
+                  />
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <Label className="text-xs">{t("admin.export.options.chapters")}</Label>
+                <ScrollSegment
+                  label={t("admin.export.options.chapters")}
+                  value={chapterMode}
+                  onChange={(v) => { haptic("selection"); setChapterMode(v); }}
+                  options={[
+                    { value: "pack" as const, label: t("admin.export.options.chapters.pack") },
+                    { value: "fixed" as const, label: t("admin.export.options.chapters.fixed") },
+                  ]}
+                />
+              </div>
+
+              {chapterMode === "fixed" && (
+                <div className="space-y-1">
+                  <Label className="text-xs">{t("admin.export.options.chapters.size")}</Label>
+                  <SegmentedControl
+                    label={t("admin.export.options.chapters.size")}
+                    value={String(chapterSize)}
+                    onChange={(v) => { haptic("selection"); setChapterSize(Number(v)); }}
+                    options={CHAPTER_SIZES.map((n) => ({ value: String(n), label: String(n) }))}
+                    fullWidth
+                  />
+                </div>
+              )}
+            </div>
+          </section>
+
+          {/* ── Answer key ── */}
+          {format === "pdf" && (
+            <section className="osler-card--default">
+              <h3 className="mb-3 text-sm font-semibold">{t("admin.export.options.answerKey")}</h3>
+              <div className="space-y-3">
+                <div className="space-y-1">
+                  <Label className="text-xs">{t("admin.export.options.answerPlacement")}</Label>
+                  <ScrollSegment
+                    label={t("pdf.answersMode")}
+                    value={answersMode}
+                    onChange={(v) => { haptic("selection"); setAnswersMode(v); }}
+                    options={ANSWER_MODES.map((m) => ({ value: m, label: t(`pdf.answer.${m}` as "pdf.answer.inline") }))}
+                  />
+                </div>
+                <div className="flex items-center justify-between">
+                  <Label className="text-xs">{t("pdf.showExplanations")}</Label>
+                  <Switch
+                    checked={showExplanations}
+                    onCheckedChange={(v) => { haptic("selection"); setShowExplanations(v); }}
+                    disabled={busy}
+                    aria-label={t("pdf.showExplanations")}
+                  />
+                </div>
+              </div>
+            </section>
+          )}
+
+          {/* ── Layout ── */}
+          {format === "pdf" && (
+            <section className="osler-card--default">
+              <h3 className="mb-3 text-sm font-semibold">{t("admin.export.options.layout")}</h3>
+              <div className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <Label className="text-xs">{t("pdf.twoColumn")}</Label>
+                  <Switch
+                    checked={twoCol}
+                    onCheckedChange={(v) => { haptic("selection"); setTwoCol(v); }}
+                    disabled={busy}
+                    aria-label={t("pdf.twoColumn")}
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <Label className="text-xs">{t("pdf.styleMode")}</Label>
+                  <SegmentedControl
+                    label={t("pdf.styleMode")}
+                    value={styleMode}
+                    onChange={(v) => { haptic("selection"); setStyleMode(v); }}
+                    options={STYLE_MODES.map((m) => ({ value: m, label: t(`pdf.style.${m}` as "pdf.style.standard") }))}
+                    fullWidth
+                  />
+                </div>
+
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1">
+                    <Label className="text-xs">{t("pdf.pageSize")}</Label>
+                    <SegmentedControl
+                      label={t("pdf.pageSize")}
+                      value={pageSize}
+                      onChange={(v) => { haptic("selection"); setPageSize(v); }}
+                      options={PAGE_SIZES.map((p) => ({ value: p, label: t(`pdf.pageSize.${p}` as "pdf.pageSize.a4") }))}
+                      fullWidth
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">{t("pdf.orientation")}</Label>
+                    <SegmentedControl
+                      label={t("pdf.orientation")}
+                      value={orientation}
+                      onChange={(v) => { haptic("selection"); setOrientation(v); }}
+                      options={[
+                        { value: "portrait" as const, label: t("pdf.portrait") },
+                        { value: "landscape" as const, label: t("pdf.landscape") },
+                      ]}
+                      fullWidth
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">{t("pdf.fontSize")}</Label>
+                    <SegmentedControl
+                      label={t("pdf.fontSize")}
+                      value={fontSize}
+                      onChange={(v) => { haptic("selection"); setFontSize(v); }}
+                      options={(["small", "medium", "large"] as const).map((s) => ({
+                        value: s,
+                        label: t(`pdf.fontSize.${s}` as "pdf.fontSize.medium"),
+                      }))}
+                      fullWidth
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="text-xs">{t("pdf.fontType")}</Label>
+                    <SegmentedControl
+                      label={t("pdf.fontType")}
+                      value={fontType}
+                      onChange={(v) => { haptic("selection"); setFontType(v); }}
+                      options={[
+                        { value: "serif" as const, label: t("pdf.fontType.serif") },
+                        { value: "sans" as const, label: t("pdf.fontType.sans") },
+                      ]}
+                      fullWidth
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <Label className="text-xs">{t("pdf.lang")}</Label>
+                  <SegmentedControl
+                    label={t("pdf.lang")}
+                    value={lang}
+                    onChange={(v) => { haptic("selection"); setLang(v); }}
+                    options={[
+                      { value: "en" as const, label: t("pdf.lang.en") },
+                      { value: "ar" as const, label: t("pdf.lang.ar") },
+                    ]}
+                    fullWidth
+                  />
+                </div>
+              </div>
+            </section>
+          )}
+        </div>
+      </div>
+
+      {/* ── Action bar ── */}
+      <div className="osler-card--default sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-3 py-3 shadow-e1">
+        <div className="text-sm">
+          {parts.length === 0 ? (
+            <span className="text-muted-foreground">{t("admin.export.nothingSelected")}</span>
+          ) : (
+            <span className="font-medium tabular-nums">
+              {t("admin.export.summary", {
+                parts: String(parts.length),
+                n: String(totalQuestions),
+              })}
+            </span>
+          )}
+        </div>
+        <Button onClick={handleExport} loading={busy} disabled={!canExport}>
+          {busy ? (
+            <Loader2 className="size-4 me-1.5 animate-spin" />
+          ) : format === "pdf" ? (
+            <FileText className="size-4 me-1.5" />
+          ) : (
+            <FileSpreadsheet className="size-4 me-1.5" />
+          )}
+          {busy
+            ? t("pdf.generating")
+            : format === "pdf"
+              ? t("admin.export.action.pdf")
+              : t("admin.export.action.csv")}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** The source list, re-exported for the panel's own use. */
+export type { ExportSource };

@@ -24,6 +24,7 @@ import {
   Mail,
   Search,
   GraduationCap,
+  FileDown,
 } from "lucide-react";
 import { AdminAccessDenied } from "./admin-route-guard";
 import {
@@ -279,6 +280,10 @@ function AdminShellInner({ children }: AdminShellProps) {
       ? [{ href: "/admin/dashboard", icon: LayoutDashboard, labelKey: "admin.nav.dashboard" }]
       : []),
     { href: "/admin/content", icon: FileText, labelKey: "admin.nav.content" },
+    // Export is a read-only surface over the content library — it reads
+    // packs and writes a file into the admin's own browser, so a
+    // content_admin may use it (it needs no publishing rights).
+    { href: "/admin/export", icon: FileDown, labelKey: "admin.nav.export" },
     // The role-conditional branches are annotated so TypeScript does not infer
     // each spread as its own object-literal union; without it a branch that
     // carries `badgeTone` stops being assignable to `NavItemDef[]`.

@@ -789,7 +789,7 @@ button.osler-stat-tile--compact:hover {
   @apply inline-flex items-center gap-1 p-1 rounded-lg bg-muted/60 border border-border;
 }
 .osler-segmented__item {
-  @apply inline-flex items-center justify-center gap-1.5 h-7 px-3 rounded-md text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 cursor-pointer select-none;
+  @apply inline-flex items-center justify-center gap-1.5 h-7 px-3 rounded-md text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 cursor-pointer select-none whitespace-nowrap;
 }
 .osler-segmented__item[aria-checked="true"] {
   @apply text-foreground;

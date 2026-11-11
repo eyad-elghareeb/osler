@@ -937,7 +937,15 @@ export class PdfDoc {
 
     const tiles: Array<{ value: string; label: string }> = [];
     if (chCount > 0) {
-      tiles.push({ value: String(chCount), label: tlabel(this.countNoun(chCount, { one: this.t("pdf.tpl.chapterSingular"), two: this.t("pdf.tpl.chapterDual"), few: this.t("pdf.tpl.chapters"), many: this.t("pdf.tpl.chapterMany") }).toUpperCase()) });
+      // The tile's noun is the cover's own: a plain booklet counts CHAPTERS,
+      // the advanced booklet's top level is a SOURCE and overrides it.
+      const unit = cfg.countUnit ?? {
+        one: this.t("pdf.tpl.chapterSingular"),
+        two: this.t("pdf.tpl.chapterDual"),
+        few: this.t("pdf.tpl.chapters"),
+        many: this.t("pdf.tpl.chapterMany"),
+      };
+      tiles.push({ value: String(chCount), label: tlabel(this.countNoun(chCount, unit).toUpperCase()) });
     }
     if (totalQ > 0) {
       tiles.push({ value: String(totalQ), label: tlabel(this.countNoun(totalQ, { one: this.t("pdf.tpl.questionSingular"), two: this.t("pdf.tpl.questionDual"), few: this.t("pdf.tpl.questionsPlural"), many: this.t("pdf.tpl.questionMany") }).toUpperCase()) });
@@ -1156,6 +1164,49 @@ export class PdfDoc {
     this.y += sp(0.5, density);
   }
 
+  /**
+   * A second-level contents row — a chapter nested under its part.
+   *
+   * The part row is a numbered chip with a heavy title; the chapter row is
+   * deliberately quieter: an indent, a hairline dot, and the title in the
+   * medium weight, so the two levels never compete for attention.
+   */
+  drawTocSubEntry(title: string, qCount: number, targetPage: number): void {
+    const d = this.doc;
+    const density = this.L.density;
+    const ts = this.L.typeScale;
+    const fw = this.L.fw;
+    const ms = this.L.ms;
+    this.checkPage(sp(5, density));
+
+    const indent = 9;
+    const entryTop = this.y;
+    const titleAr = hasArabic(title);
+    const titleSize = 9.2 * ts;
+
+    // Hairline dot — the level marker, no chip.
+    d.setFillColor(...C.RULE_SOFT);
+    d.circle(ms + indent - 3.2, this.y - 1.2, 0.7, "F");
+
+    d.setFont(titleAr ? "Cairo" : F.Hm, hs("normal"));
+    d.setFontSize(titleSize);
+    d.setTextColor(...C.SLATE);
+    const titleX = titleAr ? ms + fw : ms + indent;
+    d.text(trunc(title, 64), titleX, this.y, { align: titleAr ? "right" : "left" });
+
+    // The question count sits on the trailing edge, on the same baseline.
+    d.setFont(F.Hn, hs("normal"));
+    d.setFontSize(7.2 * ts);
+    d.setTextColor(...C.MUTED);
+    const qLabel = `${qCount} ${this.t("pdf.tpl.q")}`;
+    d.text(qLabel, titleAr ? ms : ms + fw, this.y, { align: titleAr ? "left" : "right" });
+
+    // The link covers the row's text area, not the whole frame width — a
+    // full-width click target would swallow the part row's own link.
+    d.link(ms + indent, entryTop - 3.4, fw - indent, 8, { pageNumber: targetPage });
+    this.y += sp(2.6, density);
+  }
+
   // ── Chapter header ──
 
   /**
@@ -1235,6 +1286,55 @@ export class PdfDoc {
       this.accentRule(this.y, fw, ms, this.T.accent, 1.2);
       this.y += 1.2 + sp(2.5, density);
     }
+  }
+
+  /**
+   * The chapter title shown beneath a part opener.
+   *
+   * A part with several chapters opens with the part's title (the numbered
+   * section heading), and each chapter inside it needs its own name — but a
+   * full chapter opener page per chapter would triple the page count for a
+   * two-chapter pack. This is the in-flow variant: a smaller title with a
+   * rule, drawn where the questions begin.
+   */
+  drawChapterSubHeader(title: string, desc: string): void {
+    const d = this.doc;
+    const fw = this.L.fw;
+    const ms = this.L.ms;
+    const density = this.L.density;
+    const ts = this.L.typeScale;
+
+    this.checkPage(20);
+    this.y += sp(1.5, density);
+
+    const titleAr = hasArabic(title);
+    const size = 12.5 * ts;
+    d.setFont(titleAr ? "Cairo" : F.H, hs("bold"));
+    d.setFontSize(size);
+    d.setTextColor(...C.INK);
+    if (titleAr) {
+      const lines = d.splitTextToSize(title, fw);
+      d.text(lines, ms + fw, this.y, { align: "right", lineHeightFactor: 1.3 });
+      this.y += lines.length * lh(size, 1.3);
+    } else {
+      d.text(title, ms, this.y, { charSpace: -size * 0.02 });
+      this.y += lh(size, 1.15);
+    }
+    this.y += sp(0.8, density);
+
+    if (desc) {
+      const descAr = hasArabic(desc);
+      d.setFont(descAr ? "Cairo" : F.Bi, hs(descAr ? "normal" : "italic"));
+      d.setFontSize(8.6 * ts);
+      d.setTextColor(...C.MUTED);
+      const lines = d.splitTextToSize(stripMd(desc), fw - 10);
+      if (descAr) d.text(lines, ms + fw - 5, this.y, { align: "right" });
+      else d.text(lines, ms, this.y);
+      this.y += lines.length * lh(8.6 * ts, descAr ? 1.3 : 1.45) + sp(1.2, density);
+    }
+
+    this.accentRule(this.y, fw * 0.35, ms, this.T.accent, 1.0);
+    this.y += 1.0 + sp(1.8, density);
   }
 
   // ── Question rendering ──

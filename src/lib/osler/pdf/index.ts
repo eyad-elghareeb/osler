@@ -18,10 +18,13 @@
  * `@/lib/osler/pdf` — never from the internal files.
  */
 import type { jsPDF } from "jspdf";
-import type { ArticlePdfConfig, CoverConfig, DashboardPdfConfig, PdfExportConfig, PdfExportOptions, ResultsPdfConfig } from "./types";
+import type { AdvancedPdfConfig, ArticlePdfConfig, CoverConfig, DashboardPdfConfig, PdfExportConfig, PdfExportOptions, ResultsPdfConfig } from "./types";
 
 export type { PdfPageConfig } from "./layout";
 export type {
+  AdvancedPdfChapter,
+  AdvancedPdfConfig,
+  AdvancedPdfPart,
   ArticlePdfConfig,
   CoverConfig,
   DashboardPdfConfig,
@@ -115,5 +118,17 @@ export async function generateArticlePdf(cfg: ArticlePdfConfig): Promise<jsPDF> 
   await ensurePdfFonts();
   await withCoverLogo(cfg);
   const { generateArticlePdf: generate } = await import("./generators/article");
+  return generate(cfg);
+}
+
+/**
+ * Advanced multi-source booklet — several packs, a two-level table of
+ * contents with real page numbers, and answer keys placed inline, per
+ * chapter, at the end of the book, or not at all.
+ */
+export async function generateAdvancedPdf(cfg: AdvancedPdfConfig): Promise<jsPDF> {
+  await ensurePdfFonts();
+  await withCoverLogo(cfg);
+  const { generateAdvancedPdf: generate } = await import("./generators/advanced");
   return generate(cfg);
 }

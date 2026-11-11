@@ -25,6 +25,7 @@ import {
   Settings as SettingsIcon,
   CornerDownLeft,
   Search as SearchIcon,
+  FileDown,
   type LucideIcon,
 } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -45,6 +46,7 @@ interface AdminPage {
 const ADMIN_PAGES: AdminPage[] = [
   { href: "/admin/dashboard", icon: LayoutDashboard, labelKey: "admin.nav.dashboard", adminOnly: true },
   { href: "/admin/content", icon: FileText, labelKey: "admin.nav.content", adminOnly: false },
+  { href: "/admin/export", icon: FileDown, labelKey: "admin.nav.export", adminOnly: false },
   { href: "/admin/review", icon: ClipboardList, labelKey: "admin.nav.review", adminOnly: true },
   { href: "/admin/exams", icon: GraduationCap, labelKey: "admin.nav.exams", adminOnly: true },
   { href: "/admin/tickets", icon: LifeBuoy, labelKey: "admin.nav.tickets", adminOnly: true },

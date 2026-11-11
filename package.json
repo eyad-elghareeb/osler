@@ -41,6 +41,8 @@
     "generate-social-images": "node scripts/generate-social-images.js",
     "db:push": "echo 'Osler does not use Prisma — skipping db:push'",
     "smoke:pdf": "esbuild scripts/pdf-smoke.ts --bundle --platform=node --format=cjs --outfile=out/.pdf-smoke.cjs --log-level=error && node out/.pdf-smoke.cjs",
+    "smoke:pdf:advanced": "esbuild scripts/pdf-advanced-smoke.ts --bundle --platform=node --format=cjs --outfile=out/.pdf-advanced-smoke.cjs --log-level=error && node out/.pdf-advanced-smoke.cjs",
+    "smoke:export:sources": "esbuild scripts/export-sources-smoke.ts --bundle --platform=node --format=cjs --outfile=out/.export-sources-smoke.cjs --log-level=error && node out/.export-sources-smoke.cjs",
     "test:safari-compat": "node scripts/fix-safari-lookbehind.mjs --check && node scripts/test-safari-lookbehind-fix.mjs",
     "test:flashcard-text": "node scripts/test-flashcard-note-text.mjs",
     "postinstall": "node scripts/fix-safari-lookbehind.mjs",
