@@ -231,26 +231,6 @@ export interface EmailConfig {
   enabled: boolean;
 }
 
-/**
- * Worker deployment limits.
- *
- * The Worker sizes every per-invocation budget from the Cloudflare plan it
- * runs on: Workers Free allows ~50 subrequests per invocation (10ms of CPU),
- * a paid plan allows ~1000 (30s of CPU). The bulk admin surface - adopt,
- * backfill, folder copy, publish, manifest rebuilds - draws from ONE shared
- * ledger per invocation, so on a free plan a large import converges over many
- * small runs, while a paid plan finishes it in one.
- *
- * `paidPlan` is the instance's DECLARATION of that fact. The worker reads it
- * from the live config document and sizes itself accordingly; a missing or
- * malformed flag means the free-safe budget. Nothing here changes what
- * students see.
- */
-export interface WorkerConfig {
-  /** True when the Worker runs on a paid Cloudflare plan. */
-  paidPlan: boolean;
-}
-
 /** First-time wizard state. */
 export interface WizardConfig {
   /** Has the wizard been completed (either in admin or in-app)? */
@@ -448,8 +428,6 @@ export interface OslerConfig {
   cloud: CloudConfig;
   /** Optional transactional email service (password resets + verification). */
   email: EmailConfig;
-  /** Worker deployment limits (the instance's declared Cloudflare plan). */
-  worker: WorkerConfig;
   /** First-time wizard state. */
   wizard: WizardConfig;
   /** Admin-defined course → lecture structure imported into the study
@@ -952,9 +930,6 @@ export const DEFAULT_CONFIG: OslerConfig = {
   email: {
     enabled: true,
   },
-  worker: {
-    paidPlan: false,
-  },
   wizard: {
     completed: false,
     version: 1,
@@ -1077,13 +1052,6 @@ function mergeConfig(user: unknown): OslerConfig {
   // email
   if (u.email && typeof u.email === "object") {
     out.email = { ...out.email, ...u.email };
-  }
-
-  // worker — the declared Cloudflare plan. Only an explicit boolean counts:
-  // a malformed value leaves the free-safe default in place.
-  if (u.worker && typeof u.worker === "object") {
-    const paidPlan = (u.worker as Partial<WorkerConfig>).paidPlan;
-    out.worker = { ...out.worker, ...(typeof paidPlan === "boolean" ? { paidPlan } : {}) };
   }
 
   // wizard
@@ -1436,17 +1404,6 @@ export function isEngineEnabled(type: EngineType): boolean {
 /** List of enabled engine ids (in canonical order). */
 export function enabledEngines(): EngineType[] {
   return ENGINE_PLUGIN_IDS.filter(isEngineEnabled);
-}
-
-/**
- * True when the instance declares a paid Cloudflare plan.
- *
- * The worker reads the same flag from the live config document and sizes its
- * per-invocation budgets accordingly; this accessor is the app-side view of
- * the same declaration (it changes no student-facing behaviour).
- */
-export function isPaidPlan(): boolean {
-  return getConfig().worker.paidPlan === true;
 }
 
 /** Get the site name (falls back to default if config not loaded yet). */

@@ -555,43 +555,7 @@ First-time wizard state. Written by either the Tauri admin's setup wizard or the
 | `completedAt` | `string` | No | _(none)_ | ISO 8601 timestamp of completion. |
 | `version` | `number` | No | `1` | Schema version for forward migrations. |
 
-### 4.8 `worker`
-
-Deployment limits for the Cloudflare Worker, declared by the instance.
-
-```jsonc
-"worker": {
-  "paidPlan": false
-}
-```
-
-| Field | Type | Required | Default | Description |
-| --- | --- | --- | --- | --- |
-| `paidPlan` | `boolean` | No | `false` | `true` when the Worker runs on a paid Cloudflare plan. |
-
-Workers Free allows ~50 subrequests per invocation (10ms of CPU); a paid plan
-allows ~1000 (30s of CPU). Every bounded loop in the bulk surface (adopt,
-backfill, folder copy, publish, manifest rebuilds) draws from ONE shared
-ledger per invocation, so on a free plan a large import converges over many
-small runs, while a paid instance finishes it in one. With `paidPlan` on, the
-ledger budget is 900 instead of 40, the listing/copy page ceilings and the
-per-run file caps widen accordingly (40 → 300 files per run), and the staged
-publish head grows from 14 to 300 keys.
-
-Only an explicit `true` counts - a malformed value keeps the free-safe
-budget. The flag is read by the Worker from the **admin-only** copy of the
-config (`_osler.config.json` in the R2 `CONTENT` bucket), so publish it there
-(Admin panel → Config, or the `update_config` MCP tool) for it to take
-effect; the public `osler.config.json` copy only carries the declaration for
-the app and for reference. The Worker caches the resolved plan for a minute
-and re-reads it immediately after the config is written.
-
-`BULK_OP_BUDGET` in `wrangler.toml [vars]` still overrides the budget
-*number* for an operator who wants a different figure, but it can never
-exceed the paid ceiling (900) - a budget above the ~1000 subrequests a paid
-invocation may make would die mid-loop instead of converging.
-
-### 4.9 Loading & caching behavior
+### 4.8 Loading & caching behavior
 
 The config is loaded by `loadConfig()` in `src/lib/osler/config.ts`:
 

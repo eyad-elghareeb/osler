@@ -121,16 +121,9 @@ WORKER_URL = "http://localhost:8787"
 # Per-invocation subrequest budget for bulk admin work (adopt/backfill/copy/
 # publish/manifest rebuilds). Every bulk loop draws from ONE shared ledger
 # per invocation and stops while headroom is left, so the same code converges
-# slowly on Workers Free (~50 subrequests/invocation) and fast on paid plans
-# (~1000).
-#
-# The PREFERRED way to declare a paid plan is the osler config:
-#   "worker": { "paidPlan": true }
-# The Worker reads that flag from the live config document and sizes the
-# budget (900) and the per-run ceilings for a paid account. This variable is
-# the operator's numeric OVERRIDE for that budget, and it can never exceed
-# the paid ceiling of 900 - a budget above the ~1000 subrequests a paid
-# invocation may make would die mid-loop instead of converging.
+# slowly on Workers Free (~50 subrequests/invocation — leave this commented
+# out for the free-safe default of 40) and fast on paid plans (~1000).
+# Paid instances handling large libraries should set:
 # BULK_OP_BUDGET = "800"
 # Frontend origin used for password-reset / email-verify links and required
 # by the admin email test endpoint. Must match the Pages/custom-domain origin

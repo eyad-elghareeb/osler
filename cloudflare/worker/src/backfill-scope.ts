@@ -5,8 +5,6 @@
 // accepts an optional folder prefix and walks only that subtree. This module
 // holds the pure parsing so it can be unit-tested without the Worker runtime.
 
-import { currentPlan, refreshPlan, type WorkerPlan } from "./worker-plan";
-
 /** Categories the backfill is allowed to walk. */
 export const BACKFILL_CATEGORIES = ["qbank", "flashcard", "osce", "library", "videos"] as const;
 
@@ -109,48 +107,16 @@ export function escapeLike(value: string): string {
  * about one); paid plans allow ~1000. Every bounded loop in the bulk surface
  * sizes itself from ONE ledger per invocation and stops while headroom is
  * left, so the same code converges slowly on free and fast on paid instead
- * of dying mid-loop on the cap.
- *
- * The budget follows the plan the instance declares (`worker.paidPlan` in
- * the osler config — see worker-plan.ts). `BULK_OP_BUDGET` in wrangler
- * `[vars]` still overrides the number for an operator who wants a different
- * figure, but it can never exceed the paid ceiling: a budget above the
- * subrequest cap would die mid-loop instead of converging.
+ * of dying mid-loop on the cap. Set BULK_OP_BUDGET in wrangler `[vars]`
+ * (or dashboard) for paid instances; the default (40) is free-safe.
  */
 export const FREE_SAFE_BUDGET = 40;
 
-/** Paid plans allow ~1000 subrequests per invocation; stay under it. */
-export const PAID_SAFE_BUDGET = 900;
-
-/** Pages one walk may list on Workers Free. */
-export const FREE_LIST_PAGE_CAP = 40;
-
-/** Pages one walk may list on a paid plan (each page is one subrequest). */
-export const PAID_LIST_PAGE_CAP = 250;
-
-/** Keys one copy page may take on Workers Free. */
-export const FREE_COPY_PAGE_CAP = 50;
-
-/** Keys one copy page may take on a paid plan. */
-export const PAID_COPY_PAGE_CAP = 250;
-
-/** Files one run may touch on Workers Free. */
-export const FREE_FILES_PER_RUN = 40;
-
-/** Files one run may touch on a paid plan. */
-export const PAID_FILES_PER_RUN = 300;
-
-/**
- * The per-invocation budget for `env` under `plan`.
- *
- * An explicit `BULK_OP_BUDGET` wins over the plan (it is the operator's
- * escape hatch), clamped to a sane band and to the paid ceiling.
- */
-export function opBudget(env: unknown, plan: WorkerPlan = "free"): number {
+export function opBudget(env: unknown): number {
   const raw = (env as Record<string, unknown> | null | undefined)?.BULK_OP_BUDGET;
   const n = typeof raw === "string" ? Number(raw) : typeof raw === "number" ? raw : NaN;
-  if (Number.isFinite(n)) return Math.min(PAID_SAFE_BUDGET, Math.max(20, Math.floor(n)));
-  return plan === "paid" ? PAID_SAFE_BUDGET : FREE_SAFE_BUDGET;
+  if (!Number.isFinite(n)) return FREE_SAFE_BUDGET;
+  return Math.min(2000, Math.max(20, Math.floor(n)));
 }
 
 /** Shared spend ledger: `used` counts logical R2/D1 ops, `cap` is the wall.
@@ -158,33 +124,14 @@ export function opBudget(env: unknown, plan: WorkerPlan = "free"): number {
 export interface OpLedger {
   used: number;
   cap: number;
-  /** Which per-invocation limits the cap was sized for. Absent = free. */
-  plan?: WorkerPlan;
 }
 
 export function opReserve(cap: number): number {
   return Math.min(32, Math.max(8, Math.floor(cap / 8)));
 }
 
-/**
- * A fresh ledger for `env` under the given plan.
- *
- * Defaults to the plan this isolate last resolved, so a caller that already
- * refreshed it does not have to pass it again.
- */
-export function ledgerFrom(env: unknown, plan: WorkerPlan = currentPlan()): OpLedger {
-  return { used: 0, cap: opBudget(env, plan), plan };
-}
-
-/**
- * Resolve the instance's plan, then build its ledger.
- *
- * The plan comes from the osler config (`worker.paidPlan`); the read is
- * cached for a minute, so this is cheap after the first call.
- */
-export async function planLedger(env: unknown): Promise<OpLedger> {
-  const plan = await refreshPlan(env as { CONTENT?: R2Bucket });
-  return ledgerFrom(env, plan);
+export function ledgerFrom(env: unknown): OpLedger {
+  return { used: 0, cap: opBudget(env) };
 }
 
 /**
@@ -205,8 +152,7 @@ export function listingPageCap(ledger: OpLedger, reserve: number): number {
   // breaks without spending. Returning 0 instead would skip the loop entirely
   // and report a complete scan of nothing — a false-complete that can rewrite
   // a manifest from an empty listing.
-  const ceiling = ledger.plan === "paid" ? PAID_LIST_PAGE_CAP : FREE_LIST_PAGE_CAP;
-  return Math.max(1, Math.min(ceiling, Math.floor(avail / 4)));
+  return Math.max(1, Math.min(40, Math.floor(avail / 4)));
 }
 
 /**
@@ -228,26 +174,10 @@ export const COPY_PAGE_MIN_COST = 3;
  * committing to a page it cannot afford. The invariant callers rely on: after
  * this call, `1 + 2 * pageSize` never exceeds `cap - reserve - used`.
  */
-export function copyPageSize(ledger: OpLedger, reserve: number, maxPage?: number): number {
+export function copyPageSize(ledger: OpLedger, reserve: number, maxPage: number = 50): number {
   const avail = ledger.cap - reserve - ledger.used;
   if (avail < COPY_PAGE_MIN_COST) return 0;
-  const ceiling = maxPage ?? (ledger.plan === "paid" ? PAID_COPY_PAGE_CAP : FREE_COPY_PAGE_CAP);
-  return Math.min(ceiling, Math.max(1, Math.floor((avail - 1) / 2)));
-}
-
-/**
- * How many files one run may touch.
- *
- * The per-run ceiling is what makes a free instance converge in small steps;
- * a paid instance can afford many more files in one invocation.
- */
-export function filesPerRun(ledger: OpLedger, requested: number): number {
-  return Math.min(filesPerRunCeiling(ledger), Math.max(1, Math.floor(requested)));
-}
-
-/** The most files one run may touch on this plan. */
-export function filesPerRunCeiling(ledger: OpLedger): number {
-  return ledger.plan === "paid" ? PAID_FILES_PER_RUN : FREE_FILES_PER_RUN;
+  return Math.min(maxPage, Math.max(1, Math.floor((avail - 1) / 2)));
 }
 
 export interface CopyPrefix {

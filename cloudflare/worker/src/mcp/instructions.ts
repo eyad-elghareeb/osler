@@ -49,7 +49,7 @@ Your API token has one of two privilege levels for content work:
    - Read and modify platform site configuration (\`read_config\`, \`update_config\`).
    - Trigger smart incremental manifest updates (\`smart_update_manifest\`).
    - **rclone-first bulk workflow (admin only):** upload large folders out-of-band with rclone into \`content-files/\`, then \`verify_prefix\` (preflight), \`adopt_folder\` (one-shot: verify plus adopt plus folder manifest — re-call until complete:true) or \`backfill_folder\` plus \`regenerate_manifest_folder\`, \`copy_prefix\` for server-side folder copies. Recipe: verify, adopt until complete:true, get_content_version.
-   - **Bulk runs are budget-bounded, not time-bounded.** Every bulk tool spends from one per-invocation subrequest ledger (40 on Workers Free — free-safe; 900 when the instance declares \`worker.paidPlan\` in the osler config). A run that hits the budget returns \`complete:false\` and more work remains: re-call, do NOT report success. On a Workers Free instance one run adopts only a handful of packs, so prefer \`adopt_folder\` with a high \`maxRuns\` over calling repeatedly yourself.
+   - **Bulk runs are budget-bounded, not time-bounded.** Every bulk tool spends from one per-invocation subrequest ledger (default 40 — free-safe; \`BULK_OP_BUDGET\` raises it on paid plans). A run that hits the budget returns \`complete:false\` and more work remains: re-call, do NOT report success. On a Workers Free instance one run adopts only a handful of packs, so prefer \`adopt_folder\` with a high \`maxRuns\` over calling repeatedly yourself.
    - Admin-only: inspect full audit trails (\`get_audit_trail\`).
    - Admin-only observability: traffic/health aggregates (\`get_analytics_overview\`) and grouped client-side JS errors (\`get_js_errors\`).
 
@@ -573,6 +573,6 @@ You are connected to a STUDENT-scoped MCP server on the Osler medical-education 
 
 - Start with \`sync_state\` (or \`tracker_summary\` when the ask is purely planner work); never assume a resource exists.
 - Rows and docs carry \`updatedAt\` tokens — echo what you read on every write, and on a 409 re-read before retrying.
-- You share the invocation subrequest budget (40 on Workers Free, 900 on a paid plan); batch mindfully.`;
+- You share the invocation subrequest budget (40 by default); batch mindfully.`;
 
 

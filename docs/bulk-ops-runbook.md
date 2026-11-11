@@ -5,19 +5,12 @@ and what to do when something still does. All bulk endpoints are **admin
 only** (`content_admin` → 403).
 
 Every bounded loop below sizes itself against a **shared per-invocation
-ledger** (`planLedger`/`opReserve`/`listingPageCap` in
+ledger** (`ledgerFrom`/`opReserve`/`listingPageCap` in
 `src/backfill-scope.ts`): each R2/D1 call counts about one, and a loop stops
-while headroom is left rather than dying mid-loop. The budget follows the
-plan the instance declares: the free-safe **40** on Workers Free (≈50
-subrequests per invocation) and **900** on a paid plan (≈1000 subrequests).
-The flag is `worker.paidPlan` in the osler config — the Worker reads it from
-the live config document (`_osler.config.json` in R2), so publish it there
-(Admin panel → Config, or the `update_config` MCP tool) for it to take
-effect. `BULK_OP_BUDGET` in `wrangler.toml [vars]` still overrides the budget
-*number* (never above the paid ceiling of 900).
-
-Every flow below works unchanged on both plans; the ceilings that depend on
-the plan are marked **Free / paid** in the table.
+while headroom is left rather than dying mid-loop. The default budget is the
+free-safe **40** — Workers Free allows only ≈50 subrequests per invocation —
+so every flow below works unchanged on Free, just slower; a paid instance
+sets `BULK_OP_BUDGET = "800"` in `wrangler.toml [vars]`.
 
 Three ledger rules the loops depend on (each has a test):
 
@@ -43,13 +36,13 @@ Three ledger rules the loops depend on (each has a test):
 | Single request JSON body | 30 MB | `readJsonLarge` | 413; managed packs must fit (see below) |
 | Managed pack file | 30 MB | Must parse/validate/serve as JSON | Adopt refuses with a clear error — split the pack or host as library PDF |
 | Adopt images/pack | 200 files | Op budget | Pack is NOT adopted; retried whole next run (idempotent puts) with `imagesTruncated` in `errors` — never silently imageless |
-| Adopt files/run | 40 Free / 300 paid (default 20) | Ledger budget | `complete:false` + `remaining`; re-call (auto-loopers do) |
-| Adopt listing/run | `listingPageCap` (8 pages Free, 217 paid) | Ledger budget | Cursor-resumed (`nextCursor`); limit-cut leftovers rescan from the top - the exact-match registry makes re-seen keys harmless |
+| Adopt files/run | 40 (default 20) | Ledger budget | `complete:false` + `remaining`; re-call (auto-loopers do) |
+| Adopt listing/run | `listingPageCap` (8 pages Free, 40 paid) | Ledger budget | Cursor-resumed (`nextCursor`); limit-cut leftovers rescan from the top — the exact-match registry makes re-seen keys harmless |
 | Manifest metadata/run | 60 files (incremental/scope), 200 (full) | 1 GET per uncached file | Nodes flag `countsStale`; manifest `"partial"`; re-run converges via the persisted per-file cache |
 | Folder listing (incremental) | 10 pages ≈ 10k direct children | Subrequest budget | Wider than any sane pack folder; past it, narrow the layout |
 | Verify listing | 20 pages ≈ 20k keys | Read-only preflight | `truncated:true` — counts are a floor, not a census |
-| Copy keys/call | 15 (max 40 Free / 300 paid) | get+put per key | Cursor resume; manifests regen only on `complete` |
-| Publish staged/run | ledger-sized head (14 Free / 300 paid) | get+put+delete per key | Pending-only re-sends; `skippedKeys` drop cleanly |
+| Copy keys/call | 15 (max 40) | get+put per key | Cursor resume; manifests regen only on `complete` |
+| Publish staged/run | ledger-sized head (14 paid) | get+put+delete per key | Pending-only re-sends; `skippedKeys` drop cleanly |
 | Rename/delete/orphan runs | ledger-sized head | Same arithmetic | Same loop-until-`complete` contract |
 | Publish/adopt asset copy | ledger-sized head | 1 list + get+put per asset | `assetsTruncated:true` in the response/audit — body is live, images are not all there yet |
 

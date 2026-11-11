@@ -15,7 +15,7 @@
  */
 
 import { describe, it, expect } from "vitest";
-import { parseBackfillScope, parseCopyPrefix, opBudget, opReserve, ledgerFrom, listingPageCap, copyPageSize, filesPerRun, COPY_PAGE_MIN_COST, isBackfillCategory, escapeLike, FREE_SAFE_BUDGET, PAID_SAFE_BUDGET, FREE_LIST_PAGE_CAP, PAID_LIST_PAGE_CAP, FREE_FILES_PER_RUN, PAID_FILES_PER_RUN, BACKFILL_CATEGORIES, MAX_PREFIX_CHARS } from "../backfill-scope";
+import { parseBackfillScope, parseCopyPrefix, opBudget, opReserve, ledgerFrom, listingPageCap, copyPageSize, COPY_PAGE_MIN_COST, isBackfillCategory, escapeLike, FREE_SAFE_BUDGET, BACKFILL_CATEGORIES, MAX_PREFIX_CHARS } from "../backfill-scope";
 
 describe("isBackfillCategory", () => {
   // This is the single membership test behind nine route and MCP checks, which
@@ -154,7 +154,7 @@ describe("opBudget / ledgerFrom", () => {
     expect(opBudget({})).toBe(FREE_SAFE_BUDGET);
     expect(opBudget(null)).toBe(FREE_SAFE_BUDGET);
     expect(opBudget(undefined)).toBe(FREE_SAFE_BUDGET);
-    expect(ledgerFrom({})).toEqual({ used: 0, cap: FREE_SAFE_BUDGET, plan: "free" });
+    expect(ledgerFrom({})).toEqual({ used: 0, cap: FREE_SAFE_BUDGET });
   });
 
   it("reads BULK_OP_BUDGET for paid instances, clamped to sanity", () => {
@@ -162,18 +162,7 @@ describe("opBudget / ledgerFrom", () => {
     expect(opBudget({ BULK_OP_BUDGET: 800 })).toBe(800);
     expect(opBudget({ BULK_OP_BUDGET: "nope" })).toBe(FREE_SAFE_BUDGET);
     expect(opBudget({ BULK_OP_BUDGET: 5 })).toBe(20);
-    // The clamp is the paid subrequest ceiling (900), not an arbitrary 2000:
-    // a budget above the ~1000 subrequests a paid invocation may make dies
-    // mid-loop instead of converging.
-    expect(opBudget({ BULK_OP_BUDGET: 99999 })).toBe(PAID_SAFE_BUDGET);
-  });
-
-  it("follows the declared plan when no explicit budget is set", () => {
-    expect(opBudget({}, "free")).toBe(FREE_SAFE_BUDGET);
-    expect(opBudget({}, "paid")).toBe(PAID_SAFE_BUDGET);
-    // An explicit override still wins over the plan.
-    expect(opBudget({ BULK_OP_BUDGET: "120" }, "paid")).toBe(120);
-    expect(ledgerFrom({}, "paid")).toEqual({ used: 0, cap: PAID_SAFE_BUDGET, plan: "paid" });
+    expect(opBudget({ BULK_OP_BUDGET: 99999 })).toBe(2000);
   });
 
   it("reserve scales with the cap but never starves small budgets", () => {
@@ -257,33 +246,9 @@ describe("listingPageCap", () => {
   });
 
   it("scales the ceiling with the plan: free walks less than paid", () => {
-    const free = listingPageCap({ used: 0, cap: 40, plan: "free" }, 8);
-    const paid = listingPageCap({ used: 0, cap: PAID_SAFE_BUDGET, plan: "paid" }, 32);
+    const free = listingPageCap({ used: 0, cap: 40 }, 8);
+    const paid = listingPageCap({ used: 0, cap: 800 }, 32);
     expect(free).toBeLessThan(paid);
-    // The ceiling follows the DECLARED plan, not the size of the budget: a
-    // ledger with a big cap but no plan declared still walks in free-safe
-    // pages, so an operator who only set BULK_OP_BUDGET cannot widen a walk
-    // past what the plan actually allows.
-    expect(listingPageCap({ used: 0, cap: 800 }, 32)).toBe(FREE_LIST_PAGE_CAP);
-  });
-});
-
-describe("the paid plan widens every per-run ceiling", () => {
-  it("lists more pages and copies more keys per page", () => {
-    const free = listingPageCap({ used: 0, cap: FREE_SAFE_BUDGET, plan: "free" }, 8);
-    const paid = listingPageCap({ used: 0, cap: PAID_SAFE_BUDGET, plan: "paid" }, 32);
-    expect(paid).toBeGreaterThan(free);
-    expect(copyPageSize({ used: 0, cap: FREE_SAFE_BUDGET, plan: "free" }, 8)).toBeLessThan(
-      copyPageSize({ used: 0, cap: PAID_SAFE_BUDGET, plan: "paid" }, 32),
-    );
-  });
-
-  it("touches more files per run", () => {
-    expect(filesPerRun({ used: 0, cap: FREE_SAFE_BUDGET, plan: "free" }, 500)).toBe(FREE_FILES_PER_RUN);
-    expect(filesPerRun({ used: 0, cap: PAID_SAFE_BUDGET, plan: "paid" }, 500)).toBe(PAID_FILES_PER_RUN);
-    // A request below the ceiling is honoured as asked.
-    expect(filesPerRun({ used: 0, cap: PAID_SAFE_BUDGET, plan: "paid" }, 7)).toBe(7);
-    expect(filesPerRun({ used: 0, cap: FREE_SAFE_BUDGET, plan: "free" }, 0)).toBe(1);
   });
 });
 

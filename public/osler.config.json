@@ -463,10 +463,6 @@
     "turnstileSiteKey": ""
   },
 
-  "worker": {
-    "paidPlan": false
-  },
-
   "wizard": {
     "completed": false,
     "version": 1
