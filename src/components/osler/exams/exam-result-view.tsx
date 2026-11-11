@@ -19,6 +19,7 @@ import {
   BookOpen,
   CheckCircle2,
   ChevronLeft,
+  CircleDashed,
   Clock,
   FileBadge,
   FileText,
@@ -325,10 +326,18 @@ function ResultQuestionCard({
       <CheckCircle2 className="size-3.5" />
       {t("exam.result.correct")}
     </span>
+  ) : chosen == null ? (
+    // A question nobody answered was never wrong — it was skipped. It gets
+    // the neutral "owed" tone, so the destructive red stays the exclusive
+    // signal for an answer that was given and marked wrong.
+    <span className="inline-flex items-center gap-1 font-semibold text-info">
+      <CircleDashed className="size-3.5" />
+      {t("exam.result.skipped")}
+    </span>
   ) : (
     <span className="inline-flex items-center gap-1 font-semibold text-destructive">
       <XCircle className="size-3.5" />
-      {chosen == null ? t("exam.result.skipped") : t("exam.result.wrong")}
+      {t("exam.result.wrong")}
     </span>
   );
 

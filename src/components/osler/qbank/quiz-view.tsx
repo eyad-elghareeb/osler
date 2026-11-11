@@ -1912,18 +1912,26 @@ export function QuizView({
               const isCurrent = i === session.current;
               const isFlagged = session.flagged[i];
               const isRevealed = session.revealed[i];
+              const isAnswered = ans !== undefined;
               const isCorrect = ans !== undefined && session.questions[i]?.correct === ans;
               const isIncorrect = ans !== undefined && !isCorrect;
               let bg = "bg-sidebar text-muted-foreground border-transparent";
               if (isCurrent) bg = "ring-2 ring-primary bg-sidebar-accent text-foreground";
-              else if (isFlagged) bg = "bg-warning/15 text-warning border-warning/30";
+              // A flagged question keeps the amber, but a DASHED border still
+              // says "not answered" — the flag must not hide what is owed.
+              else if (isFlagged) bg = isExamAttempt && !isAnswered
+                ? "bg-warning/15 text-warning border-warning/30 border-dashed"
+                : "bg-warning/15 text-warning border-warning/30";
               else if (isRevealed && isCorrect) bg = "bg-success/15 text-success border-success/30";
               else if (isRevealed && isIncorrect) bg = "bg-destructive/15 text-destructive border-destructive/30";
-              else if (ans !== undefined) bg = "bg-primary/15 text-primary border-primary/30";
+              else if (isAnswered) bg = "bg-primary/15 text-primary border-primary/30";
               // Exam attempt: nothing is revealed mid-attempt, so an
               // unanswered question gets its own visible state — the student
               // must be able to spot what is still owed before submitting.
-              else if (isExamAttempt) bg = "bg-destructive/15 text-destructive border-destructive/30";
+              // Cyan + dashed, never the destructive red: red is the app's
+              // graded-wrong answer, and it must not accuse an unanswered
+              // question of a mistake the student hasn't made yet.
+              else if (isExamAttempt) bg = "bg-info-soft text-info border-info/30 border-dashed";
               return (
                 <button
                   key={i}

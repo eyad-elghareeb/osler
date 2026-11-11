@@ -104,6 +104,11 @@ export function QuestionNavigatorSheet(p: QuestionNavigatorSheetProps) {
   // the correct/wrong colours. There, an unanswered question is the one thing
   // the student MUST be able to spot before submitting — it gets its own
   // visible state instead of the quiet "empty" default.
+  //
+  // That state is the INFO tone with a dashed border: cyan says "not done
+  // yet", the dash says "empty slot". It must NEVER wear the destructive
+  // red — red is the app's graded-wrong answer, and painting an unanswered
+  // question in it accuses the student of a mistake they haven't made yet.
   const isExamMode = !!session.examAttempt && !readonly;
 
   const jump = (i: number) => {
@@ -151,7 +156,7 @@ export function QuestionNavigatorSheet(p: QuestionNavigatorSheetProps) {
               <NavigatorChip tone="primary" icon={CheckCircle2} value={p.answeredCount} label={t("qbank.home.answeredLabel")} />
             )}
             <NavigatorChip tone="warning" icon={Flag} value={p.flaggedCount} label={t("qbank.home.flaggedLabel")} />
-            <NavigatorChip tone={isExamMode ? "destructive" : "muted"} icon={Circle} value={unansweredCount} label={t("qbank.home.unanswered")} />
+            <NavigatorChip tone={isExamMode ? "info" : "muted"} icon={Circle} value={unansweredCount} label={t("qbank.home.unanswered")} />
           </div>
         </div>
 
@@ -171,8 +176,9 @@ export function QuestionNavigatorSheet(p: QuestionNavigatorSheetProps) {
               else if (isRevealed && isIncorrect) cellClass = "bg-destructive/15 text-destructive border-destructive/30 hover:bg-destructive/25";
               else if (ans !== undefined) cellClass = "bg-primary/15 text-primary border-primary/30 hover:bg-primary/25";
               // Exam mode: an unanswered question is flagged as still owed, not
-              // left as an empty cell the eye skips over.
-              else if (isExamMode) cellClass = "bg-destructive/15 text-destructive border-destructive/30 hover:bg-destructive/25";
+              // left as an empty cell the eye skips over — and it is never
+              // painted in the destructive red, which reads as "graded wrong".
+              else if (isExamMode) cellClass = "bg-info-soft text-info border-info/30 border-dashed hover:bg-info/20";
 
               return (
                 <button
@@ -207,7 +213,7 @@ export function QuestionNavigatorSheet(p: QuestionNavigatorSheetProps) {
             ) : isExamMode ? (
               <>
                 <LegendSwatch className="bg-primary/15 border border-primary/30" label={t("qbank.home.answeredLabel")} />
-                <LegendSwatch className="bg-destructive/15 border border-destructive/30" label={t("qbank.home.unanswered")} />
+                <LegendSwatch className="bg-info-soft border border-dashed border-info/30" label={t("qbank.home.unanswered")} />
               </>
             ) : (
               <>
@@ -252,7 +258,7 @@ function NavigatorChip({
   value,
   label,
 }: {
-  tone: "success" | "destructive" | "primary" | "warning" | "muted";
+  tone: "success" | "destructive" | "primary" | "warning" | "info" | "muted";
   icon: LucideIcon;
   value: number;
   label: string;
@@ -266,7 +272,9 @@ function NavigatorChip({
           ? "bg-warning/15 text-warning border-warning/30"
           : tone === "primary"
             ? "bg-primary/15 text-primary border-primary/30"
-            : "bg-sidebar text-muted-foreground border-border";
+            : tone === "info"
+              ? "bg-info-soft text-info border-info/30"
+              : "bg-sidebar text-muted-foreground border-border";
   return (
     <span className={cn("inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[11px] font-semibold tabular-nums", toneClass)}>
       <Icon className="size-3 shrink-0" />
