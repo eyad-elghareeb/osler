@@ -72,3 +72,6 @@ output/playwright
 .cortexkit/.gitignore
 screenshots
 .eslintcache
+
+# Q-Bank Lite prototype artifacts
+lite/.verify/
