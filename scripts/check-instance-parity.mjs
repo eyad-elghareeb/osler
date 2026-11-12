@@ -112,6 +112,7 @@ const SHARED = [
   "scripts/audit-admin-jargon.mjs",
   "scripts/check-instance-parity.mjs",
   "scripts/mirror-commit-to-instance.mjs",
+  "scripts/mirror-commit-to-instance-staged.mjs",
   "scripts/rewrite-admin-jargon.mjs",
   "scripts/test-publish-key-unique.py",
   "docs/bulk-ops-runbook.md",
@@ -147,6 +148,37 @@ const SHARED = [
   "src/lib/osler/pdf/generators/compilation.ts",
   "src/lib/osler/pdf/generators/dashboard.ts",
   "src/lib/osler/pdf/generators/results.ts",
+  // The advanced booklet: a second PDF engine, the image pipeline it needs
+  // (jsPDF embeds raster formats only, so an SVG figure has to be
+  // rasterized in the browser), and the content logic that turns a pack
+  // into a part with chapters.
+  "src/lib/osler/pdf/generators/advanced.ts",
+  "src/lib/osler/pdf/advanced-sources.ts",
+  "src/lib/osler/pdf/images.ts",
+  // The admin export module — the route, the panel, the picker, the tag
+  // filter and the spreadsheet writer.
+  "src/app/admin/export/page.tsx",
+  "src/components/osler/admin/export/advanced-export.tsx",
+  "src/components/osler/admin/export/csv.ts",
+  "src/components/osler/admin/export/index.ts",
+  "src/components/osler/admin/export/source-picker.tsx",
+  "src/components/osler/admin/export/tag-filter.tsx",
+  "src/components/osler/admin/export/use-export-sources.ts",
+  // The shared folder browser. It lives in the student bundle (the QBank's
+  // Custom tab uses it) AND in the admin export, so a change to one side
+  // that is not mirrored to the other breaks a surface the parity check
+  // would otherwise call identical.
+  "src/components/osler/content-folder-browser.tsx",
+  "src/components/osler/qbank/create-test-tab.tsx",
+  "src/lib/osler/i18n/en-admin.ts",
+  "src/lib/osler/i18n/ar-admin.ts",
+  "src/components/osler/admin/admin-shell.tsx",
+  "src/components/osler/admin/admin-command-palette.tsx",
+  "src/app/globals.css",
+  // The smoke tests that cover the booklet engine and the content logic.
+  "scripts/pdf-advanced-smoke.ts",
+  "scripts/export-sources-smoke.ts",
+  "scripts/png-fixture.ts",
   "src/lib/osler/pdf-fonts.ts",
   "src/lib/osler/arabic.ts",
   "src/components/osler/pdf-export-dialog.tsx",
