@@ -369,9 +369,11 @@ function paintSquare(
   paintClusterGlow(ctx, palette, w / 2, h - pad.bottom - 10, w * 0.48, 70);
 
   const headlineWidth = w - pad.side * 2;
-  const clusterTop = h - pad.bottom - deviceHeight("phone", w * 0.2);
+  // With no device frames the copy owns the whole card.
+  const hasDevices = spec.devices.some((device) => device.src);
+  const clusterTop = hasDevices ? h - pad.bottom - deviceHeight("phone", w * 0.2) : h - pad.bottom;
   const freeTop = pad.top + 58 + 30;
-  const freeBottom = clusterTop - 40;
+  const freeBottom = clusterTop - (hasDevices ? 40 : 0);
   const layout = layoutHeadline(ctx, spec, SQUARE_TYPE, headlineWidth, freeBottom - freeTop);
   const headlineY = freeTop + Math.max(0, (freeBottom - freeTop - layout.totalHeight) / 2);
 
@@ -425,7 +427,8 @@ function paintSlide(
   paintClusterGlow(ctx, palette, mirror(0.75, direction) * w, h * 0.86, w * 0.28, 90);
 
   const freeTop = pad.top + 60;
-  const freeBottom = h * 0.66;
+  const hasDevices = spec.devices.some((device) => device.src);
+  const freeBottom = hasDevices ? h * 0.66 : h - pad.bottom;
   const layout = layoutHeadline(ctx, spec, SLIDE_TYPE, copyWidth, freeBottom - freeTop);
   const headlineY = freeTop + Math.max(0, (freeBottom - freeTop - layout.totalHeight) / 2);
 
@@ -474,8 +477,9 @@ function paintStory(
   paintClusterGlow(ctx, palette, w / 2, h - pad.bottom - w * 0.2, w * 0.62, 120);
 
   const headlineWidth = w - pad.side * 2;
+  const hasDevices = spec.devices.some((device) => device.src);
   const freeTop = pad.top + 70 + 40;
-  const freeBottom = h * 0.48;
+  const freeBottom = hasDevices ? h * 0.48 : h - pad.bottom;
   const layout = layoutHeadline(ctx, spec, STORY_TYPE, headlineWidth, freeBottom - freeTop);
   // The story is tall: the copy sits high, the devices take the rest.
   const headlineY = freeTop + Math.max(0, (freeBottom - freeTop - layout.totalHeight) * 0.45);
