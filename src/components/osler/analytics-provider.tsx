@@ -46,6 +46,25 @@ function readServerTiming(header: string | null): number | null {
 }
 
 /**
+ * Errors thrown by a BROWSER EXTENSION, not by Osler.
+ *
+ * Extensions inject their own scripts into the page, and their failures land
+ * in `window.onerror` like any other: a wallet extension writing to
+ * `window.ethereum`, a Firefox extension reaching for `window.__firefox__`.
+ * They are not Osler defects, but they arrive on our route and land in the
+ * client-error panel — on the live instance they were the majority of the
+ * recorded errors, which is exactly what hides a real one.
+ *
+ * Matched on the extension's own global rather than on the message shape, so
+ * a genuine Osler failure is never swallowed.
+ */
+const EXTENSION_ERROR_RE = /\b(__firefox__|ethereum)\b/;
+
+function isExtensionError(message: string): boolean {
+  return EXTENSION_ERROR_RE.test(message);
+}
+
+/**
  * Name the element that shifted, tightly enough to paste into a query and
  * short enough to fit the 512-byte telemetry detail cap.
  *
@@ -375,6 +394,10 @@ export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
       if (event.message.includes("skipTransition() was called")) {
         return;
       }
+      // A browser extension's own failure, not ours. See EXTENSION_ERROR_RE.
+      if (isExtensionError(event.message)) {
+        return;
+      }
       analytics.jsError(event.message || "(unknown error)", {
         filename: event.filename?.split("/").slice(-2).join("/"),
         lineno: event.lineno,
@@ -392,6 +415,8 @@ export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
       // Same benign view-transition skip as onError — it can surface as a
       // rejection too when a superseded transition drops its `finished`.
       if (message.includes("skipTransition() was called")) return;
+      // A browser extension's own failure, not ours. See EXTENSION_ERROR_RE.
+      if (isExtensionError(message)) return;
       analytics.jsError(message, {
         type: reason?.name || "PromiseRejection",
       });

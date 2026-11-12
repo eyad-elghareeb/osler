@@ -75,6 +75,15 @@ export interface AnalyticsEvent {
   value?: number;
   detail?: Record<string, unknown> | string;
   ts?: number;
+  /**
+   * Stable client-side id for this event. A batch whose POST fails is
+   * re-queued and sent again — but the server may already have stored it
+   * (a dropped response is indistinguishable from a dropped request), so the
+   * same event can arrive twice. The worker keys the row on this id and
+   * discards the repeat, which keeps the panels counting events, not
+   * deliveries.
+   */
+  id?: string;
 }
 
 export interface AnalyticsBatch {
@@ -334,7 +343,10 @@ export function track(event: AnalyticsEvent): void {
     // Drop oldest — keep recent events.
     buffer.shift();
   }
-  buffer.push({ ...event, ts: event.ts ?? Date.now() });
+  // The id is minted ONCE, here, so a re-queued batch carries the same id as
+  // the batch the server may already hold — that is what lets the worker
+  // recognise the repeat.
+  buffer.push({ ...event, id: event.id ?? randomId(), ts: event.ts ?? Date.now() });
   if (buffer.length >= FLUSH_THRESHOLD) {
     void flush();
   }

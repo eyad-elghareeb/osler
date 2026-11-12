@@ -168,10 +168,24 @@ export function FloatingArticleModal({
       setArticle(null);
       return;
     }
+    let cancelled = false;
     (async () => {
-      const loaded = await loadArticleContent(activeId);
-      setArticle(loaded);
+      try {
+        const loaded = await loadArticleContent(activeId);
+        if (cancelled) return;
+        setArticle(loaded);
+      } catch {
+        // A stalled or failed fetch must NOT escape as an unhandled rejection:
+        // the floating IIFE's promise has no handler, so the rejection reached
+        // window.onunhandledrejection and was reported as an Osler client
+        // error on the page that hosts the modal (the QBank). Swallow it here
+        // — the modal simply has nothing to show.
+        if (!cancelled) setArticle(null);
+      }
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [activeId]);
 
   // Load bookmarks
@@ -185,7 +199,14 @@ export function FloatingArticleModal({
 
   // Load all articles for sidebar
   React.useEffect(() => {
-    listAllArticles().then(setAllArticles);
+    listAllArticles()
+      .then(setAllArticles)
+      .catch(() => {
+        // Best-effort sidebar list. The walk fetches every library article and
+        // rejects as a whole when one of them stalls, so without a catch the
+        // rejection floated as an unhandled rejection and landed in the
+        // client-error panel on whichever page opened the modal.
+      });
   }, []);
 
   const handleOpen = (id: string) => {

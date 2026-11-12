@@ -52,10 +52,45 @@ export { fetchWithLocalFallback as fetchWithLocalFallback };
  */
 const CONTENT_FETCH_STALL_MS = 15_000;
 
+/**
+ * How far past its deadline a timer may fire before it is read as "the tab
+ * was suspended" rather than "the request stalled". A backgrounded or frozen
+ * tab does not run timers, so the callback fires the instant the tab comes
+ * back — minutes late. At that point the student was never waiting on the
+ * request, and aborting it produced a burst of AbortErrors on the next page
+ * they opened. A generous multiple keeps a live-but-slow page on the bound
+ * while a suspended one never trips it.
+ */
+const STALL_SUSPEND_SLACK = 2;
+
 function fetchWithStallBound(url: string, timeoutMs: number = CONTENT_FETCH_STALL_MS): Promise<Response> {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-  return fetch(url, { signal: ctrl.signal }).finally(() => clearTimeout(timer));
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let armedAt = Date.now();
+
+  const arm = () => {
+    if (timer !== null) clearTimeout(timer);
+    armedAt = Date.now();
+    timer = setTimeout(onDeadline, timeoutMs);
+  };
+
+  const onDeadline = () => {
+    timer = null;
+    // The deadline fired long after it was due, so the page was suspended and
+    // the elapsed wall time was never spent waiting on this request. Re-arm
+    // the full budget instead of aborting a healthy fetch.
+    if (Date.now() - armedAt > timeoutMs * STALL_SUSPEND_SLACK) {
+      arm();
+      return;
+    }
+    ctrl.abort();
+  };
+
+  arm();
+  return fetch(url, { signal: ctrl.signal }).finally(() => {
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+  });
 }
 
 async function fetchWithLocalFallback(primaryUrl: string, fallbackUrl: string): Promise<Response> {

@@ -259,7 +259,27 @@ function canonicalNavigationUrl(href: string): string {
 
 function fetchWithTimeout(req: RequestInfo, ms: number): Promise<Response> {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), ms);
+  // The bound measures ACTIVE waiting time, not wall-clock time. A suspended
+  // page freezes the worker too, so the timer fires the instant the device
+  // comes back — long after it was due — and would abort a request that was
+  // perfectly healthy. Re-arm instead of aborting when the deadline is
+  // missed by more than the slack factor.
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let armedAt = Date.now();
+  const arm = () => {
+    if (timer !== null) clearTimeout(timer);
+    armedAt = Date.now();
+    timer = setTimeout(onDeadline, ms);
+  };
+  const onDeadline = () => {
+    timer = null;
+    if (Date.now() - armedAt > ms * 2) {
+      arm();
+      return;
+    }
+    ctrl.abort();
+  };
+  arm();
   // `new Request(navigateRequest, { signal })` rewrites a navigation into a
   // same-origin request in WebKit and follows redirects, producing a
   // `redirected` response. For navigations, fetch the URL explicitly with
@@ -274,7 +294,12 @@ function fetchWithTimeout(req: RequestInfo, ms: number): Promise<Response> {
         cache: (req as Request).cache === "reload" ? "reload" : "default",
       })
     : fetch(req, { signal: ctrl.signal });
-  return call.then(cleanResponse).finally(() => clearTimeout(timer));
+  return call
+    .then(cleanResponse)
+    .finally(() => {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+    });
 }
 
 /** Cache key for a route SHELL: canonical pathname, query dropped.

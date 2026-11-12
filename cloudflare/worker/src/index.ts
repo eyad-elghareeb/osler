@@ -3957,6 +3957,14 @@ async function handleSearch(request: Request, env: Env, session: Session, log: L
 const ANALYTICS_VALID_EVENT_TYPES = new Set([
   "page_view", "web_vital", "js_error", "api_call", "route_change", "ping",
 ]);
+/**
+ * Shape of the client-minted event id. The client sends a stable uuid per
+ * event so a re-queued batch (one whose POST failed after the server had
+ * already stored it) is recognised as a repeat and dropped instead of
+ * double-counting every panel. Strictly a uuid: a client must not be able to
+ * name another session's row.
+ */
+const ANALYTICS_EVENT_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ANALYTICS_VALID_METRICS = new Set([
   "LCP", "INP", "CLS", "TTFB", "FCP", "FID",
 ]);
@@ -4212,8 +4220,25 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
 
     candidates.push({
       item: telemetryDb(env).prepare(
-        "INSERT INTO analytics_events (id, session_id, event_type, path, metric_name, value, detail, browser, device, connection, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-      ).bind(id(), clientSessionId, eventType, path, metricName, value, detail, browser, device, connection, clientTs),
+        "INSERT OR IGNORE INTO analytics_events (id, session_id, event_type, path, metric_name, value, detail, browser, device, connection, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+      ).bind(
+        // The client's own id when it sent one, so a re-delivered batch is
+        // ignored instead of stored twice. Older clients send no id and fall
+        // back to a server-generated one.
+        ANALYTICS_EVENT_ID_RE.test(typeof (ev as any).id === "string" ? (ev as any).id : "")
+          ? (ev as any).id
+          : id(),
+        clientSessionId,
+        eventType,
+        path,
+        metricName,
+        value,
+        detail,
+        browser,
+        device,
+        connection,
+        clientTs,
+      ),
       // Ping rows never reach this statement branch - they were routed to
       // analytics_presence above - so the only shed class left here is js_error.
       cls: eventType === "js_error" ? eventType : null,

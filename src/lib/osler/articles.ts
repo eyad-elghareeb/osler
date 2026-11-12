@@ -522,6 +522,28 @@ export function looksLikeHtmlDocument(text: string): boolean {
   return /^\s*(<!DOCTYPE\s+html|<html[\s>])/i.test(text);
 }
 
+/**
+ * Read one library file's text, or null when it cannot be read.
+ *
+ * The library index walks every article file, and a single unreachable file
+ * must not fail the whole walk: the walk rejects as one promise, so one
+ * stalled fetch used to empty the entire list — and, at the call sites that
+ * do not guard the promise, escape as an unhandled rejection that the
+ * analytics panel recorded as an Osler client error.
+ */
+async function fetchLibraryText(filePath: string): Promise<string | null> {
+  try {
+    const res = await fetchWithLocalFallback(
+      contentFileUrl("library", filePath),
+      localContentUrl("library", filePath),
+    );
+    if (!res.ok) return null;
+    return await res.text();
+  } catch {
+    return null;
+  }
+}
+
 /** Fetch and parse metadata from files in a leaf node (md, pdf, html). */
 async function loadLeafMeta(node: ContentTreeNode): Promise<ArticleMeta[]> {
   await loadConfig();
@@ -556,9 +578,8 @@ async function loadLeafMeta(node: ContentTreeNode): Promise<ArticleMeta[]> {
       }
 
       if (ext === "html") {
-        const res = await fetchWithLocalFallback(contentFileUrl("library", filePath), localContentUrl("library", filePath));
-        if (!res.ok) return null;
-        const text = await res.text();
+        const text = await fetchLibraryText(filePath);
+        if (text === null) return null;
         // Extract <title> from HTML if present
         const titleMatch = text.match(/<title[^>]*>([^<]+)<\/title>/i);
         return {
@@ -573,9 +594,8 @@ async function loadLeafMeta(node: ContentTreeNode): Promise<ArticleMeta[]> {
       // Default: markdown — list view uses frontmatter only (no sidecar fetch)
       // to avoid N× 404s for articles without a sidecar. Full sidecar merge
       // happens in loadArticleContent() when the article is actually opened.
-      const res = await fetchWithLocalFallback(contentFileUrl("library", filePath), localContentUrl("library", filePath));
-      if (!res.ok) return null;
-      const text = await res.text();
+      const text = await fetchLibraryText(filePath);
+      if (text === null) return null;
       // A complete HTML document saved with a .md name is an HTML article, and
       // it has to be listed as one or the reader picks the wrong renderer.
       if (looksLikeHtmlDocument(text)) {
@@ -793,9 +813,8 @@ export async function loadArticleContent(filePath: string): Promise<Article | nu
   }
 
   if (ext === "html") {
-    const res = await fetchWithLocalFallback(contentFileUrl("library", filePath), localContentUrl("library", filePath));
-    if (!res.ok) return null;
-    const text = await res.text();
+    const text = await fetchLibraryText(filePath);
+    if (text === null) return null;
     const titleMatch = text.match(/<title[^>]*>([^<]+)<\/title>/i);
     return cacheParsedArticle(key, {
       file: filePath.split("/").pop() ?? "",
@@ -809,9 +828,8 @@ export async function loadArticleContent(filePath: string): Promise<Article | nu
   }
 
   // Default: markdown
-  const res = await fetchWithLocalFallback(contentFileUrl("library", filePath), localContentUrl("library", filePath));
-  if (!res.ok) return null;
-  const text = await res.text();
+  const text = await fetchLibraryText(filePath);
+  if (text === null) return null;
   // An HTML document saved under a .md name (an interactive calculator, an
   // exported figure) is not markdown. Classified by extension it went to the
   // markdown reader, where the sanitizer strips its inline <script> — so it
