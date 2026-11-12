@@ -21,7 +21,6 @@ export {
   applyPackToSpec,
   engineChips,
   loadCardPrefill,
-  type CardPackOption,
   type CardPrefill,
 } from "./prefill";
 export { deleteCardDraft, getCardDraft, listCardDrafts, saveCardDraft } from "./drafts";

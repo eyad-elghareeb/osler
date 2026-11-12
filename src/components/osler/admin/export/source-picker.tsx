@@ -30,13 +30,23 @@ interface SourcePickerProps {
   sources: ExportSource[];
   /** The folder tree the sources live in. */
   tree: ContentTreeNode[];
-  /** The selected packs, IN ORDER — the booklet prints them in this order. */
+  /** The selected packs, IN ORDER - the booklet prints them in this order. */
   selected: string[];
   onChange: (next: string[]) => void;
   loading: boolean;
   disabled?: boolean;
-  /** Sources whose body could not be read — they export nothing. */
+  /** Sources whose body could not be read - they export nothing. */
   failed?: Set<string>;
+  /**
+   * "multi" picks a set of packs (the booklet); "single" picks exactly one
+   * (the card studio announces a single pack, so the order and the
+   * select-all affordance would be noise).
+   */
+  mode?: "multi" | "single";
+  /** The heading. The card studio passes its own. */
+  title?: React.ReactNode;
+  /** Shown when the tree is empty. The card studio passes its own. */
+  emptyText?: string;
 }
 
 export function SourcePicker({
@@ -47,19 +57,27 @@ export function SourcePicker({
   loading,
   disabled,
   failed,
+  mode = "multi",
+  title,
+  emptyText,
 }: SourcePickerProps) {
   const { t } = useI18n();
   const [query, setQuery] = React.useState("");
+  const single = mode === "single";
 
   const byUid = React.useMemo(() => new Map(sources.map((s) => [s.id, s])), [sources]);
   const selectedSet = React.useMemo(() => new Set(selected), [selected]);
 
-  /** The tree with the search applied — a folder survives if it or any of
+  /** The tree with the search applied - a folder survives if it or any of
    *  its descendants matches. */
   const filtered = React.useMemo(() => prune(tree, query), [tree, query]);
 
   const toggle = (id: string) => {
     haptic("selection");
+    if (single) {
+      onChange(selected.includes(id) ? [] : [id]);
+      return;
+    }
     onChange(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
   };
 
@@ -94,9 +112,9 @@ export function SourcePicker({
     <section className="osler-card--default">
       <header className="mb-3 flex items-center justify-between gap-2">
         <h3 className="text-sm font-semibold">
-          {t("admin.export.sources.title", { n: String(sources.length) })}
+          {title ?? t("admin.export.sources.title", { n: String(sources.length) })}
         </h3>
-        {visibleIds.length > 0 && (
+        {!single && visibleIds.length > 0 && (
           <Button variant="link" size="sm" onClick={toggleAll} disabled={disabled}>
             {allSelected ? t("admin.export.sources.clear") : t("admin.export.sources.selectAll")}
           </Button>
@@ -119,7 +137,7 @@ export function SourcePicker({
         <p className="py-8 text-center text-sm text-muted-foreground">{t("common.loading")}</p>
       ) : tree.length === 0 ? (
         <p className="py-8 text-center text-sm text-muted-foreground">
-          {t("admin.export.sources.empty")}
+          {emptyText ?? t("admin.export.sources.empty")}
         </p>
       ) : (
         <ContentFolderBrowser
@@ -160,13 +178,16 @@ export function SourcePicker({
         />
       )}
 
-      {/* The selected packs — in booklet order, and visible even when the
-          search hides them. The arrows reorder the booklet. */}
+      {/* The selected packs - in booklet order, and visible even when the
+          search hides them. The arrows reorder the booklet. In single mode
+          there is one pack and nothing to reorder. */}
       {selectedSources.length > 0 && (
         <div className="mt-3 space-y-1.5">
-          <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-            {t("admin.export.sources.bookletOrder", { n: String(selectedSources.length) })}
-          </p>
+          {!single && (
+            <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+              {t("admin.export.sources.bookletOrder", { n: String(selectedSources.length) })}
+            </p>
+          )}
           <ol className="space-y-1">
             {selectedSources.map((source, index) => (
               <li
@@ -178,9 +199,11 @@ export function SourcePicker({
                     : "border-border bg-muted/30",
                 )}
               >
-                <span className="w-5 shrink-0 text-center text-[11px] font-medium tabular-nums text-muted-foreground">
-                  {index + 1}
-                </span>
+                {!single && (
+                  <span className="w-5 shrink-0 text-center text-[11px] font-medium tabular-nums text-muted-foreground">
+                    {index + 1}
+                  </span>
+                )}
                 <span
                   className={cn(
                     "min-w-0 flex-1 truncate text-xs font-medium",
@@ -189,26 +212,30 @@ export function SourcePicker({
                 >
                   {source.title}
                 </span>
-                <Button
-                  variant="ghost"
-                  size="iconSm"
-                  onClick={() => move(source.id, -1)}
-                  disabled={disabled || index === 0}
-                  aria-label={t("admin.export.sources.moveUp")}
-                  title={t("admin.export.sources.moveUp")}
-                >
-                  <ArrowUp className="size-3.5" />
-                </Button>
-                <Button
-                  variant="ghost"
-                  size="iconSm"
-                  onClick={() => move(source.id, 1)}
-                  disabled={disabled || index === selectedSources.length - 1}
-                  aria-label={t("admin.export.sources.moveDown")}
-                  title={t("admin.export.sources.moveDown")}
-                >
-                  <ArrowDown className="size-3.5" />
-                </Button>
+                {!single && (
+                  <>
+                    <Button
+                      variant="ghost"
+                      size="iconSm"
+                      onClick={() => move(source.id, -1)}
+                      disabled={disabled || index === 0}
+                      aria-label={t("admin.export.sources.moveUp")}
+                      title={t("admin.export.sources.moveUp")}
+                    >
+                      <ArrowUp className="size-3.5" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="iconSm"
+                      onClick={() => move(source.id, 1)}
+                      disabled={disabled || index === selectedSources.length - 1}
+                      aria-label={t("admin.export.sources.moveDown")}
+                      title={t("admin.export.sources.moveDown")}
+                    >
+                      <ArrowDown className="size-3.5" />
+                    </Button>
+                  </>
+                )}
                 <Button
                   variant="ghost"
                   size="iconSm"

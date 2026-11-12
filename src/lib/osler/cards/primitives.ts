@@ -212,9 +212,13 @@ export function paintChips(
   let cursorY = y;
   for (const line of rows) {
     const total = line.reduce((sum, item) => sum + item.width, 0) + gap * (line.length - 1);
-    let cursorX = align === "center" ? x - total / 2 : direction === "rtl" ? x - total : x;
+    // The row's left edge. In a right-to-left card the FIRST pill sits at
+    // the row's right edge, so the row itself is anchored by its end.
+    const rowLeft =
+      align === "center" ? x - total / 2 : direction === "rtl" ? x - total : x;
+    let offset = 0;
     for (const item of line) {
-      const pillX = direction === "rtl" ? cursorX - item.width : cursorX;
+      const pillX = direction === "rtl" ? rowLeft + total - offset - item.width : rowLeft + offset;
       roundRect(ctx, pillX, cursorY, item.width, size + padY * 2, radius);
       ctx.fillStyle = palette.chipBg;
       ctx.fill();
@@ -232,7 +236,7 @@ export function paintChips(
         weight: 700,
         color: item.chip.accent ?? palette.chipInk,
       });
-      cursorX += direction === "rtl" ? -(item.width + gap) : item.width + gap;
+      offset += item.width + gap;
     }
     cursorY += size + padY * 2 + gap * 0.5;
   }

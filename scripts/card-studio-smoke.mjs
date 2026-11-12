@@ -24,6 +24,7 @@ const arg = (name, fallback) => {
 
 const BASE = arg("base", "http://localhost:3000").replace(/\/$/, "");
 const SIZES = arg("sizes", "square,slide,story,link").split(",").filter(Boolean);
+const LANG = arg("lang", "en");
 const OUT_ROOT = path.resolve("out/.card-smoke");
 
 const SESSION_KEY = "osler-cloud-session-v1";
@@ -92,7 +93,7 @@ async function main() {
   await mkdir(OUT_ROOT, { recursive: true });
   const browser = await chromium.launch({ channel: "chrome", headless: true });
   const context = await browser.newContext({ viewport: { width: 1600, height: 1000 }, deviceScaleFactor: 2 });
-  await context.addInitScript(initScript("en"));
+  await context.addInitScript(initScript(LANG));
   await context.route("**/v1/**", (route) => {
     const p = new URL(route.request().url()).pathname;
     const mocked = ["/v1/admin/", "/v1/account/", "/v1/auth/", "/v1/analytics", "/v1/sync/", "/v1/tickets"].some((pre) =>
@@ -112,10 +113,11 @@ async function main() {
   await page.waitForSelector("canvas", { timeout: 60000 });
   await page.waitForTimeout(2500);
 
-  for (const size of SIZES) {
+  for (const [index, size] of SIZES.entries()) {
     const label = SIZE_LABELS[size] ?? size;
     const clicked = await page
-      .getByRole("radio", { name: label, exact: true })
+      .getByRole("radio")
+      .nth(index)
       .click({ timeout: 5000 })
       .then(() => true)
       .catch(() => false);
@@ -125,22 +127,25 @@ async function main() {
     }
     await page.waitForTimeout(1200);
     const canvas = page.locator("canvas").first();
-    const file = path.join(OUT_ROOT, `${size}.png`);
+    const file = path.join(OUT_ROOT, `${LANG}-${size}.png`);
     await canvas.screenshot({ path: file });
     console.log(`[cards] ${file}`);
   }
 
-  await page.screenshot({ path: path.join(OUT_ROOT, "studio.png"), fullPage: false });
-  console.log(`[cards] ${path.join(OUT_ROOT, "studio.png")}`);
+  await page.screenshot({ path: path.join(OUT_ROOT, `studio-${LANG}.png`), fullPage: false });
+  console.log(`[cards] ${path.join(OUT_ROOT, `studio-${LANG}.png`)}`);
 
-  // The pack picker is the studio's "fill from live data" path: it has to
-  // list the instance's published packs.
-  const packButton = page.getByRole("combobox").first();
-  await packButton.click({ timeout: 5000 }).catch(() => undefined);
+  // The pack picker is the export tab's folder browser: it has to render the
+  // instance's published packs.
+  const rows = await page.locator('[role="button"]').count();
+  console.log(`[cards] pack browser rows listed: ${rows}`);
+
+  // A look at the picker itself.
+  await page.locator(".osler-page").evaluate((el) => el.scrollTo({ top: 1500 })).catch(() => undefined);
   await page.waitForTimeout(600);
-  const packCount = await page.getByRole("option").count();
-  console.log(`[cards] published packs listed: ${packCount}`);
-  await page.keyboard.press("Escape");
+  await page.screenshot({ path: path.join(OUT_ROOT, `studio-packs-${LANG}.png`), fullPage: false });
+  console.log(`[cards] ${path.join(OUT_ROOT, `studio-packs-${LANG}.png`)}`);
+  await page.locator(".osler-page").evaluate((el) => el.scrollTo({ top: 0 })).catch(() => undefined);
 
   // An Arabic card: the direction follows the copy, so the layout mirrors and
   // the type has to shape right-to-left.

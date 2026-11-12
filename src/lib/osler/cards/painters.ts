@@ -215,12 +215,9 @@ function drawHeadline(
   cursor += layout.title.height + type.title.gap;
 
   // The accent line carries the gradient: a horizontal ramp across the box.
-  const gradient = ctx.createLinearGradient(
-    align === "center" ? x : direction === "rtl" ? x + width : x,
-    0,
-    align === "center" ? x + width : direction === "rtl" ? x : x + width,
-    0,
-  );
+  // The ramp does NOT mirror with the direction - the reference posters keep
+  // the same light-to-dark run in Arabic and in Latin.
+  const gradient = ctx.createLinearGradient(x, 0, x + width, 0);
   gradient.addColorStop(0, palette.accentFrom);
   gradient.addColorStop(1, palette.accentTo);
   drawLines(ctx, layout.accent.lines, {

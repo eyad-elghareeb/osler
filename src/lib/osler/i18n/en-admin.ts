@@ -2154,15 +2154,16 @@ export const enAdmin = {
     "admin.cards.devices.clear": "Clear the frame",
 
     "admin.cards.pack.title": "Fill from a published pack",
-    "admin.cards.pack.select": "Choose a pack",
     "admin.cards.pack.none": "No published packs",
     "admin.cards.pack.apply": "Use this pack",
     "admin.cards.pack.applied": "The card now announces “{title}”.",
+    "admin.cards.pack.questions": "{n} questions",
 
     "admin.cards.export.title": "Export",
     "admin.cards.export.dimensions": "{w} × {h} px",
     "admin.cards.export.png": "Download PNG",
     "admin.cards.export.png2x": "Download PNG (2×)",
+    "admin.cards.export.downloaded": "The card was downloaded.",
     "admin.cards.export.copy": "Copy image",
     "admin.cards.export.copied": "The card is on your clipboard.",
     "admin.cards.export.failed": "The card could not be exported.",
@@ -2180,6 +2181,7 @@ export const enAdmin = {
 
     "admin.cards.reset": "Reset",
     "admin.cards.resetDone": "The card is back to the template defaults.",
+    "admin.cards.undoReset": "Undo",
 
     "admin.cards.preview": "Preview",
 

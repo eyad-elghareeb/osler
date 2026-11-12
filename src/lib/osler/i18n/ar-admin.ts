@@ -2154,15 +2154,16 @@ export const arAdmin = {
     "admin.cards.devices.clear": "أفرغ الإطار",
 
     "admin.cards.pack.title": "املأ من حزمة منشورة",
-    "admin.cards.pack.select": "اختر حزمة",
     "admin.cards.pack.none": "لا توجد حزم منشورة",
     "admin.cards.pack.apply": "استخدم هذه الحزمة",
     "admin.cards.pack.applied": "أصبحت البطاقة تعلن عن «{title}».",
+    "admin.cards.pack.questions": "{n} سؤالًا",
 
     "admin.cards.export.title": "التصدير",
     "admin.cards.export.dimensions": "{w} × {h} بكسل",
     "admin.cards.export.png": "نزّل PNG",
     "admin.cards.export.png2x": "نزّل PNG (٢×)",
+    "admin.cards.export.downloaded": "تم تنزيل البطاقة.",
     "admin.cards.export.copy": "انسخ الصورة",
     "admin.cards.export.copied": "البطاقة على الحافظة.",
     "admin.cards.export.failed": "تعذّر تصدير البطاقة.",
@@ -2180,6 +2181,7 @@ export const arAdmin = {
 
     "admin.cards.reset": "إعادة ضبط",
     "admin.cards.resetDone": "عادت البطاقة إلى إعدادات القالب.",
+    "admin.cards.undoReset": "تراجع",
 
     "admin.cards.preview": "معاينة",
 

@@ -8,25 +8,20 @@ import {
   LayoutTemplate,
   RotateCcw,
   Save,
-  Sparkles,
   Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { ToastAction } from "@/components/ui/toast";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useToast } from "@/hooks/use-toast";
 import { FormField, SectionHeading, SegmentedControl } from "@/components/osler/ui-primitives";
 import { errText } from "@/components/osler/admin/admin-api";
+import { SourcePicker } from "@/components/osler/admin/export/source-picker";
+import { useExportCatalog } from "@/components/osler/admin/export/use-export-sources";
 import { haptic } from "@/lib/osler/native";
 import {
   CARD_PRESETS,
@@ -46,7 +41,6 @@ import {
   type CardChip,
   type CardDevice,
   type CardDraft,
-  type CardPackOption,
   type CardPaletteId,
   type CardPrefill,
   type CardSizeId,
@@ -108,12 +102,16 @@ export function CardStudio() {
 
   const [captures, setCaptures] = React.useState<CaptureEntry[]>([]);
   const [prefill, setPrefill] = React.useState<CardPrefill | null>(null);
-  const [packs, setPacks] = React.useState<CardPackOption[]>([]);
   const [drafts, setDrafts] = React.useState<CardDraft[]>([]);
   const [draftName, setDraftName] = React.useState("");
   const [packUid, setPackUid] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const capturesApplied = React.useRef(false);
+
+  // The pack catalog is the admin export's own: one read of the published
+  // content index, no pack bodies, and the same folder tree the export tab
+  // browses.
+  const catalog = useExportCatalog({ includeDrafts: false });
 
   // ── Load the instance's own data once ─────────────────────────────────
   React.useEffect(() => {
@@ -123,7 +121,6 @@ export function CardStudio() {
       if (cancelled) return;
       setCaptures(library.entries);
       setPrefill(data);
-      setPacks(data.packs);
       setDrafts(listCardDrafts());
       // Prefill the copy from the instance: site name, tagline, engine chips.
       setSpec((prev) => ({
@@ -138,25 +135,36 @@ export function CardStudio() {
     };
   }, []);
 
+  /** The device frames a template shows, reusing the shots already picked. */
+  const devicesFor = React.useCallback(
+    (size: CardSizeId, previous: CardDevice[]) => {
+      const phone = captures.find((entry) => entry.form === "phone");
+      const desktop = captures.find((entry) => entry.form === "desktop");
+      const devices: CardDevice[] = [];
+      for (const kind of CARD_PRESETS[size].devices) {
+        const kept = previous.find((device) => device.kind === kind);
+        // A phone frame crops a desktop capture just as well - the reference
+        // posters do exactly that.
+        const entry = kind === "phone" ? (phone ?? desktop) : desktop;
+        devices.push({
+          kind,
+          src: kept?.src ?? entry?.src ?? "",
+          tag: kept?.tag ?? t(DEVICE_LABEL_KEYS[kind]),
+        });
+      }
+      return devices;
+    },
+    [captures, t],
+  );
+
   // Fill the device frames with the instance's own press-kit captures.
   React.useEffect(() => {
     if (capturesApplied.current || captures.length === 0) return;
     capturesApplied.current = true;
-    setSpec((prev) => {
-      if (prev.devices.length > 0) return prev;
-      const phone = captures.find((entry) => entry.form === "phone");
-      const desktop = captures.find((entry) => entry.form === "desktop");
-      const devices: CardDevice[] = [];
-      for (const kind of CARD_PRESETS[prev.size].devices) {
-        // A phone frame crops a desktop capture just as well - the reference
-        // posters do exactly that.
-        const entry = kind === "phone" ? (phone ?? desktop) : desktop;
-        if (!entry) continue;
-        devices.push({ kind, src: entry.src, tag: t(DEVICE_LABEL_KEYS[kind]) });
-      }
-      return { ...prev, devices };
-    });
-  }, [captures, t]);
+    setSpec((prev) =>
+      prev.devices.length > 0 ? prev : { ...prev, devices: devicesFor(prev.size, prev.devices) },
+    );
+  }, [captures, devicesFor]);
 
   // ── Spec helpers ───────────────────────────────────────────────────────
   const patch = React.useCallback((partial: Partial<CardSpec>) => {
@@ -169,19 +177,13 @@ export function CardStudio() {
 
   const setSize = (size: CardSizeId) => {
     haptic("selection");
-    setSpec((prev) => {
-      const kinds = CARD_PRESETS[size].devices;
-      const devices = kinds
-        .map((kind) => prev.devices.find((device) => device.kind === kind))
-        .filter((device): device is CardDevice => Boolean(device));
-      return {
-        ...prev,
-        size,
-        palette: CARD_PRESETS[size].palette,
-        showEcg: CARD_PRESETS[size].showEcg,
-        devices,
-      };
-    });
+    setSpec((prev) => ({
+      ...prev,
+      size,
+      palette: CARD_PRESETS[size].palette,
+      showEcg: CARD_PRESETS[size].showEcg,
+      devices: devicesFor(size, prev.devices),
+    }));
   };
 
   const setDevice = (kind: DeviceKind, patchDevice: Partial<CardDevice>) => {
@@ -199,20 +201,34 @@ export function CardStudio() {
       if (!on) return { ...prev, devices: prev.devices.filter((device) => device.kind !== kind) };
       if (prev.devices.some((device) => device.kind === kind)) return prev;
       const order = CARD_PRESETS[prev.size].devices;
-      const next = [...prev.devices, { kind, src: "", tag: t(`admin.cards.devices.${kind}` as "admin.cards.devices.phone") }];
+      const next = [...prev.devices, { kind, src: "", tag: t(DEVICE_LABEL_KEYS[kind]) }];
       return { ...prev, devices: next.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind)) };
     });
   };
 
   const applyPack = () => {
-    const pack = packs.find((candidate) => candidate.uid === packUid);
-    if (!pack || !prefill) return;
-    setSpec((prev) => applyPackToSpec(prev, pack, prefill.engines));
-    toast({ title: t("admin.cards.pack.applied", { title: pack.title }) });
+    const source = catalog.sources.find((candidate) => candidate.id === packUid);
+    if (!source) return;
+    setSpec((prev) =>
+      applyPackToSpec(
+        prev,
+        {
+          uid: source.id,
+          title: source.title,
+          type: source.type,
+          questions: source.questionCount,
+        },
+        prefill?.engines ?? [],
+        (count) => t("admin.cards.pack.questions", { n: count }),
+      ),
+    );
+    toast({ title: t("admin.cards.pack.applied", { title: source.title }) });
+    haptic("success");
   };
 
   const reset = () => {
     haptic("light");
+    const previous = spec;
     setSpec((prev) => ({
       ...prev,
       headline: {
@@ -223,7 +239,15 @@ export function CardStudio() {
       },
       chips: [],
     }));
-    toast({ title: t("admin.cards.resetDone") });
+    // A reset throws away the copy, so it offers the way back.
+    toast({
+      title: t("admin.cards.resetDone"),
+      action: (
+        <ToastAction altText={t("admin.cards.undoReset")} onClick={() => setSpec(previous)}>
+          {t("admin.cards.undoReset")}
+        </ToastAction>
+      ),
+    });
   };
 
   // ── Export ─────────────────────────────────────────────────────────────
@@ -241,6 +265,7 @@ export function CardStudio() {
       const blob = await exportCardPng(spec, { scale });
       downloadCard(blob, cardFileName(spec));
       haptic("success");
+      toast({ title: t("admin.cards.export.downloaded") });
     } catch (error) {
       toast({
         title: t(exportFailure(error)),
@@ -313,47 +338,47 @@ export function CardStudio() {
           <p className="text-xs text-muted-foreground">{t("admin.cards.template.hint")}</p>
 
           <div className="pt-2">
-            <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-              {t("admin.cards.palette.title")}
-            </p>
-            <SegmentedControl<CardPaletteId>
-              label={t("admin.cards.palette.title")}
-              value={spec.palette}
-              onChange={(palette) => {
-                haptic("selection");
-                patch({ palette });
-              }}
-              options={(["brand", "midnight", "light"] as CardPaletteId[]).map((id) => ({
-                value: id,
-                label: t(PALETTE_LABEL_KEYS[id]),
-              }))}
-              fullWidth
-            />
+            <FormField label={t("admin.cards.palette.title")}>
+              <SegmentedControl<CardPaletteId>
+                label={t("admin.cards.palette.title")}
+                value={spec.palette}
+                onChange={(palette) => {
+                  haptic("selection");
+                  patch({ palette });
+                }}
+                options={(["brand", "midnight", "light"] as CardPaletteId[]).map((id) => ({
+                  value: id,
+                  label: t(PALETTE_LABEL_KEYS[id]),
+                }))}
+                fullWidth
+              />
+            </FormField>
           </div>
 
           <div className="pt-2">
-            <p className="mb-1.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-              {t("admin.cards.direction.title")}
-            </p>
-            <SegmentedControl
+            <FormField
               label={t("admin.cards.direction.title")}
-              value={spec.directionMode ?? "auto"}
-              onChange={(mode) => {
-                haptic("selection");
-                patch({ directionMode: mode });
-              }}
-              options={[
-                { value: "auto", label: t("admin.cards.direction.auto") },
-                { value: "rtl", label: t("admin.cards.direction.rtl") },
-                { value: "ltr", label: t("admin.cards.direction.ltr") },
-              ]}
-              fullWidth
-            />
-            <p className="mt-1.5 text-xs text-muted-foreground">{t("admin.cards.direction.hint")}</p>
+              hint={t("admin.cards.direction.hint")}
+            >
+              <SegmentedControl
+                label={t("admin.cards.direction.title")}
+                value={spec.directionMode ?? "auto"}
+                onChange={(mode) => {
+                  haptic("selection");
+                  patch({ directionMode: mode });
+                }}
+                options={[
+                  { value: "auto", label: t("admin.cards.direction.auto") },
+                  { value: "rtl", label: t("admin.cards.direction.rtl") },
+                  { value: "ltr", label: t("admin.cards.direction.ltr") },
+                ]}
+                fullWidth
+              />
+            </FormField>
           </div>
 
           <div className="flex items-center justify-between gap-3 pt-1">
-            <Label htmlFor="cards-ecg" className="text-sm">
+            <Label htmlFor="cards-ecg" className="text-sm font-medium text-foreground">
               {t("admin.cards.ecg")}
             </Label>
             <Switch
@@ -415,7 +440,7 @@ export function CardStudio() {
             />
           </FormField>
           <div className="flex items-center justify-between gap-3">
-            <Label htmlFor="cards-mark" className="text-sm">
+            <Label htmlFor="cards-mark" className="text-sm font-medium text-foreground">
               {t("admin.cards.mark")}
             </Label>
             <Switch
@@ -488,27 +513,20 @@ export function CardStudio() {
         )}
 
         <section className="space-y-3">
-          <SectionHeading icon={Sparkles}>{t("admin.cards.pack.title")}</SectionHeading>
-          {packs.length === 0 ? (
-            <p className="text-xs text-muted-foreground">{t("admin.cards.pack.none")}</p>
-          ) : (
-            <div className="space-y-2">
-              <Select value={packUid} onValueChange={setPackUid}>
-                <SelectTrigger className="h-9 w-full">
-                  <SelectValue placeholder={t("admin.cards.pack.select")} />
-                </SelectTrigger>
-                <SelectContent>
-                  {packs.slice(0, 40).map((pack) => (
-                    <SelectItem key={pack.uid} value={pack.uid}>
-                      {pack.title}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <Button type="button" variant="outline" size="sm" onClick={applyPack} disabled={!packUid}>
-                {t("admin.cards.pack.apply")}
-              </Button>
-            </div>
+          <SourcePicker
+            mode="single"
+            title={t("admin.cards.pack.title")}
+            emptyText={t("admin.cards.pack.none")}
+            sources={catalog.sources}
+            tree={catalog.tree}
+            selected={packUid ? [packUid] : []}
+            onChange={(next) => setPackUid(next[0] ?? "")}
+            loading={catalog.loading}
+          />
+          {packUid && (
+            <Button type="button" variant="outline" size="sm" onClick={applyPack} className="w-full">
+              {t("admin.cards.pack.apply")}
+            </Button>
           )}
         </section>
 

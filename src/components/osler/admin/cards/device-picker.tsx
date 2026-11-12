@@ -4,6 +4,7 @@ import * as React from "react";
 import { Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { Pressable } from "@/components/osler/motion-primitives";
 import { groupCaptures, type CaptureEntry } from "@/lib/osler/cards";
 import { cn } from "@/lib/utils";
 
@@ -81,14 +82,14 @@ export function DevicePicker({ entries, value, onChange, className }: DevicePick
                   {group.list.map((entry) => {
                     const selected = entry.src === value;
                     return (
-                      <button
+                      <Pressable
                         key={entry.id}
                         type="button"
                         onClick={() => onChange(entry.src)}
                         aria-pressed={selected}
                         title={entry.label}
                         className={cn(
-                          "group relative overflow-hidden rounded-lg border transition-all",
+                          "group relative overflow-hidden rounded-lg border transition-colors",
                           "focus-visible:ring-2 focus-visible:ring-primary/40",
                           selected
                             ? "border-primary ring-1 ring-primary/40"
@@ -104,7 +105,7 @@ export function DevicePicker({ entries, value, onChange, className }: DevicePick
                         <span className="absolute inset-x-0 bottom-0 truncate bg-background/85 px-1.5 py-0.5 text-[10px] text-muted-foreground">
                           {entry.label}
                         </span>
-                      </button>
+                      </Pressable>
                     );
                   })}
                 </div>
