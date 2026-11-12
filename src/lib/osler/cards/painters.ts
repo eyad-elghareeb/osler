@@ -398,7 +398,9 @@ function paintSlide(
   const direction = effectiveDirection(spec);
 
   paintBackground(ctx, palette, w, h);
-  if (spec.showEcg) paintEcg(ctx, palette, w, h * 0.5 - 120, 240, 0.12);
+  // The pulse line sits in the lower band, behind the device cluster, so it
+  // never cuts through the type.
+  if (spec.showEcg) paintEcg(ctx, palette, w, h * 0.68, 240, 0.12);
 
   paintBrandLockup(ctx, {
     x: direction === "rtl" ? w - pad.side : pad.side,
@@ -504,7 +506,9 @@ function paintLink(
   const direction = effectiveDirection(spec);
 
   paintBackground(ctx, palette, w, h);
-  if (spec.showEcg) paintEcg(ctx, palette, w, h * 0.52 - 110, 220, 0.1);
+  // The link card carries no device frames, so the pulse line runs under the
+  // copy instead of through it.
+  if (spec.showEcg) paintEcg(ctx, palette, w, h * 0.74, 220, 0.1);
 
   paintBrandLockup(ctx, {
     x: direction === "rtl" ? w - pad.side : pad.side,
