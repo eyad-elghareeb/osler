@@ -2096,4 +2096,95 @@ export const arAdmin = {
     "admin.export.csvReadyDesc": "تم تصدير {n} سؤالًا.",
     "admin.export.failed": "فشل التصدير",
 
+    // ── Social cards ─────────────────────────────────────────────────────
+    "admin.nav.cards": "بطاقات التواصل",
+
+    "admin.cards.title": "بطاقات التواصل",
+    "admin.cards.subtitle": "صمّم منشورًا لأي منصة ثم صدّره كملف PNG.",
+
+    "admin.cards.template.title": "القالب",
+    "admin.cards.template.square": "مربّع",
+    "admin.cards.template.slide": "عرض",
+    "admin.cards.template.story": "عمودي",
+    "admin.cards.template.link": "بطاقة رابط",
+    "admin.cards.template.hint": "القالب يحدّد المقاس وموضع إطارات الأجهزة.",
+
+    "admin.cards.palette.title": "الألوان",
+    "admin.cards.palette.brand": "الهوية",
+    "admin.cards.palette.midnight": "منتصف الليل",
+    "admin.cards.palette.light": "فاتح",
+
+    "admin.cards.direction.title": "اتجاه النص",
+    "admin.cards.direction.auto": "تلقائي",
+    "admin.cards.direction.rtl": "من اليمين إلى اليسار",
+    "admin.cards.direction.ltr": "من اليسار إلى اليمين",
+    "admin.cards.direction.hint": "التلقائي يقرأ الاتجاه من النص نفسه.",
+
+    "admin.cards.ecg": "خط النبض",
+    "admin.cards.mark": "إظهار الشعار",
+    "admin.cards.brandName": "اسم العلامة",
+
+    "admin.cards.copy.title": "النص",
+    "admin.cards.copy.eyebrow": "السطر العلوي",
+    "admin.cards.copy.headline": "العنوان",
+    "admin.cards.copy.accent": "السطر البطل",
+    "admin.cards.copy.support": "السطر المساند",
+    "admin.cards.copy.hint": "السطر البطل هو المتدرّج. النص الطويل يتقلّص ليدخل في مكانه.",
+
+    "admin.cards.chips.title": "شرائح المزايا",
+    "admin.cards.chips.add": "أضف شريحة",
+    "admin.cards.chips.placeholder": "ميزة",
+    "admin.cards.chips.label": "نص الشريحة",
+    "admin.cards.chips.remove": "احذف الشريحة",
+    "admin.cards.chips.moveUp": "حرّك الشريحة لأعلى",
+    "admin.cards.chips.moveDown": "حرّك الشريحة لأسفل",
+    "admin.cards.chips.empty": "لا توجد شرائح بعد - أضف المزايا التي تريد الترويج لها.",
+
+    "admin.cards.devices.title": "إطارات الأجهزة",
+    "admin.cards.devices.phone": "موبايل",
+    "admin.cards.devices.tablet": "تابلت",
+    "admin.cards.devices.laptop": "لابتوب",
+    "admin.cards.devices.tag": "الوسم",
+    "admin.cards.devices.show": "إظهار",
+    "admin.cards.devices.groupPhone": "لقطات الموبايل",
+    "admin.cards.devices.groupDesktop": "لقطات سطح المكتب",
+    "admin.cards.devices.upload": "ارفع لقطة شاشة",
+    "admin.cards.devices.uploading": "جارٍ التحضير…",
+    "admin.cards.devices.empty": "لا توجد مكتبة لقطات في هذه النسخة بعد. ارفع لقطة شاشة لملء الإطار.",
+    "admin.cards.devices.clear": "أفرغ الإطار",
+
+    "admin.cards.pack.title": "املأ من حزمة منشورة",
+    "admin.cards.pack.select": "اختر حزمة",
+    "admin.cards.pack.none": "لا توجد حزم منشورة",
+    "admin.cards.pack.apply": "استخدم هذه الحزمة",
+    "admin.cards.pack.applied": "أصبحت البطاقة تعلن عن «{title}».",
+
+    "admin.cards.export.title": "التصدير",
+    "admin.cards.export.dimensions": "{w} × {h} بكسل",
+    "admin.cards.export.png": "نزّل PNG",
+    "admin.cards.export.png2x": "نزّل PNG (٢×)",
+    "admin.cards.export.copy": "انسخ الصورة",
+    "admin.cards.export.copied": "البطاقة على الحافظة.",
+    "admin.cards.export.failed": "تعذّر تصدير البطاقة.",
+    "admin.cards.export.clipboardUnsupported": "هذا المتصفح لا يدعم نسخ الصور - نزّل ملف PNG بدلًا من ذلك.",
+    "admin.cards.export.tainted": "إحدى اللقطات من موقع آخر، لذلك لا يمكن تصديرها. ارفعها هنا بدلًا من ذلك.",
+
+    "admin.cards.drafts.title": "المسودّات",
+    "admin.cards.drafts.name": "اسم المسودّة",
+    "admin.cards.drafts.namePlaceholder": "بطاقة بلا اسم",
+    "admin.cards.drafts.save": "احفظ المسودّة",
+    "admin.cards.drafts.saved": "حُفظت المسودّة في هذا المتصفّح.",
+    "admin.cards.drafts.empty": "لا توجد مسودّات محفوظة بعد.",
+    "admin.cards.drafts.open": "افتح",
+    "admin.cards.drafts.delete": "احذف",
+
+    "admin.cards.reset": "إعادة ضبط",
+    "admin.cards.resetDone": "عادت البطاقة إلى إعدادات القالب.",
+
+    "admin.cards.preview": "معاينة",
+
+    "admin.cards.defaults.title": "كل ما تراجعه في مكان واحد",
+    "admin.cards.defaults.accent": "أوسلر معك أينما ذهبت",
+    "admin.cards.defaults.support": "أسئلة وبطاقات مراجعة ومحطات OSCE ومكتبة سريرية.",
+
 } as const;

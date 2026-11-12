@@ -25,6 +25,7 @@ import {
   Search,
   GraduationCap,
   FileDown,
+  Share2,
 } from "lucide-react";
 import { AdminAccessDenied } from "./admin-route-guard";
 import {
@@ -284,6 +285,9 @@ function AdminShellInner({ children }: AdminShellProps) {
     // packs and writes a file into the admin's own browser, so a
     // content_admin may use it (it needs no publishing rights).
     { href: "/admin/export", icon: FileDown, labelKey: "admin.nav.export" },
+    // The card studio reads the content library and writes a file into the
+    // admin's own browser, so it needs no publishing rights either.
+    { href: "/admin/cards", icon: Share2, labelKey: "admin.nav.cards" },
     // The role-conditional branches are annotated so TypeScript does not infer
     // each spread as its own object-literal union; without it a branch that
     // carries `badgeTone` stops being assignable to `NavItemDef[]`.

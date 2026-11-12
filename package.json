@@ -50,7 +50,8 @@
     "test:migrations": "python scripts/test-publish-key-unique.py",
     "prebuild": "npm run test:route-ready && npm run audit:i18n && npm run audit:prefix && npm run audit:admin-errors && npm run audit:admin-jargon && npm run audit:bundle",
     "audit:bundle": "node scripts/audit-bundle-roundtrip.mjs",
-  "audit:heavy-libs": "node scripts/verify-heavy-libs.mjs"
+    "audit:heavy-libs": "node scripts/verify-heavy-libs.mjs",
+    "smoke:cards": "node scripts/card-studio-smoke.mjs"
   },
   "dependencies": {
     "@milkdown/crepe": "^7.22.1",

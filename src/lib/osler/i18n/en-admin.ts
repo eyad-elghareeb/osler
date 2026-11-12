@@ -2096,4 +2096,95 @@ export const enAdmin = {
     "admin.export.csvReadyDesc": "{n} questions exported.",
     "admin.export.failed": "Export failed",
 
+    // ── Social cards ─────────────────────────────────────────────────────
+    "admin.nav.cards": "Social Cards",
+
+    "admin.cards.title": "Social cards",
+    "admin.cards.subtitle": "Design a post for any platform, then export it as a PNG.",
+
+    "admin.cards.template.title": "Template",
+    "admin.cards.template.square": "Square",
+    "admin.cards.template.slide": "Slide",
+    "admin.cards.template.story": "Story",
+    "admin.cards.template.link": "Link card",
+    "admin.cards.template.hint": "The template sets the size and where the device frames sit.",
+
+    "admin.cards.palette.title": "Palette",
+    "admin.cards.palette.brand": "Brand",
+    "admin.cards.palette.midnight": "Midnight",
+    "admin.cards.palette.light": "Light",
+
+    "admin.cards.direction.title": "Text direction",
+    "admin.cards.direction.auto": "Auto",
+    "admin.cards.direction.rtl": "Right to left",
+    "admin.cards.direction.ltr": "Left to right",
+    "admin.cards.direction.hint": "Auto reads the direction off the copy.",
+
+    "admin.cards.ecg": "Pulse line",
+    "admin.cards.mark": "Show the logo",
+    "admin.cards.brandName": "Brand name",
+
+    "admin.cards.copy.title": "Copy",
+    "admin.cards.copy.eyebrow": "Eyebrow",
+    "admin.cards.copy.headline": "Headline",
+    "admin.cards.copy.accent": "Hero line",
+    "admin.cards.copy.support": "Support line",
+    "admin.cards.copy.hint": "The hero line is the gradient one. Long copy shrinks to fit its box.",
+
+    "admin.cards.chips.title": "Feature chips",
+    "admin.cards.chips.add": "Add a chip",
+    "admin.cards.chips.placeholder": "Feature",
+    "admin.cards.chips.label": "Chip label",
+    "admin.cards.chips.remove": "Remove chip",
+    "admin.cards.chips.moveUp": "Move chip up",
+    "admin.cards.chips.moveDown": "Move chip down",
+    "admin.cards.chips.empty": "No chips yet - add the features you want to shout about.",
+
+    "admin.cards.devices.title": "Device frames",
+    "admin.cards.devices.phone": "Phone",
+    "admin.cards.devices.tablet": "Tablet",
+    "admin.cards.devices.laptop": "Laptop",
+    "admin.cards.devices.tag": "Tag",
+    "admin.cards.devices.show": "Show",
+    "admin.cards.devices.groupPhone": "Phone captures",
+    "admin.cards.devices.groupDesktop": "Desktop captures",
+    "admin.cards.devices.upload": "Upload a screenshot",
+    "admin.cards.devices.uploading": "Preparing…",
+    "admin.cards.devices.empty": "This instance has no capture library yet. Upload a screenshot to fill a frame.",
+    "admin.cards.devices.clear": "Clear the frame",
+
+    "admin.cards.pack.title": "Fill from a published pack",
+    "admin.cards.pack.select": "Choose a pack",
+    "admin.cards.pack.none": "No published packs",
+    "admin.cards.pack.apply": "Use this pack",
+    "admin.cards.pack.applied": "The card now announces “{title}”.",
+
+    "admin.cards.export.title": "Export",
+    "admin.cards.export.dimensions": "{w} × {h} px",
+    "admin.cards.export.png": "Download PNG",
+    "admin.cards.export.png2x": "Download PNG (2×)",
+    "admin.cards.export.copy": "Copy image",
+    "admin.cards.export.copied": "The card is on your clipboard.",
+    "admin.cards.export.failed": "The card could not be exported.",
+    "admin.cards.export.clipboardUnsupported": "This browser cannot copy images - download the PNG instead.",
+    "admin.cards.export.tainted": "One of the screenshots comes from another site, so it cannot be exported. Upload it here instead.",
+
+    "admin.cards.drafts.title": "Drafts",
+    "admin.cards.drafts.name": "Draft name",
+    "admin.cards.drafts.namePlaceholder": "Untitled card",
+    "admin.cards.drafts.save": "Save draft",
+    "admin.cards.drafts.saved": "Draft saved in this browser.",
+    "admin.cards.drafts.empty": "No saved drafts yet.",
+    "admin.cards.drafts.open": "Open",
+    "admin.cards.drafts.delete": "Delete",
+
+    "admin.cards.reset": "Reset",
+    "admin.cards.resetDone": "The card is back to the template defaults.",
+
+    "admin.cards.preview": "Preview",
+
+    "admin.cards.defaults.title": "Everything you revise, in one place",
+    "admin.cards.defaults.accent": "Osler travels with you",
+    "admin.cards.defaults.support": "Questions, flashcards, OSCE stations and a clinical library.",
+
 } as const;

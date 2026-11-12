@@ -13,11 +13,32 @@
  */
 
 import { chromium } from "playwright-core";
-import { mkdir } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const BASE = (process.env.OSLER_BASE_URL || "https://osler-demo.pages.dev").replace(/\/$/, "");
 const OUT_ROOT = path.resolve("screenshots");
+
+/**
+ * The card capture library.
+ *
+ * The social card studio fills its device frames with real screens of the
+ * product, so a curated subset of the captures is also written into
+ * `public/press-kit/` (as WebP, at CSS pixel size) next to a manifest the
+ * studio reads. Re-run this script against your own instance to refresh it.
+ */
+const LIBRARY_OUT = path.resolve("public/press-kit");
+const LIBRARY_SURFACES = new Set([
+  "dashboard",
+  "qbank-hub",
+  "qbank-pack",
+  "library-article",
+  "flashcards-hub",
+  "osce-station",
+  "videos-hub",
+  "profile",
+]);
+const LIBRARY_THEME = "dark";
 
 const args = process.argv.slice(2);
 const arg = (name, def) => {
@@ -576,6 +597,8 @@ async function settle(page, extraWaitMs = 2000) {
 
 async function main() {
   const browser = await chromium.launch({ channel: "chrome", headless: true });
+  const libraryEntries = [];
+  await mkdir(LIBRARY_OUT, { recursive: true });
 
   for (const form of FORMS) {
     const cfg = FORMS_CFG[form];
@@ -627,6 +650,24 @@ async function main() {
           await settle(page, surface.guest ? 2500 : 2200);
           if (surface.steps) await runSteps(page, surface);
           await page.screenshot({ path: path.join(outDir, `${surface.name}.png`) });
+          // The card library keeps a WebP copy at CSS pixel size - small
+          // enough to ship with the app, sharp enough for a poster.
+          if (LIBRARY_SURFACES.has(surface.name) && theme === LIBRARY_THEME) {
+            const file = `${form}-${surface.name}.webp`;
+            await page.screenshot({
+              path: path.join(LIBRARY_OUT, file),
+              type: "webp",
+              quality: 82,
+              scale: "css",
+            });
+            libraryEntries.push({
+              id: `${form}-${surface.name}`,
+              label: surface.name,
+              form,
+              theme,
+              src: `/press-kit/${file}`,
+            });
+          }
           console.log(`[ok] ${form}/${theme}/${surface.name}.png`);
         } catch (err) {
           console.error(`[FAIL] ${form}/${theme}/${surface.name}: ${err.message.split("\n")[0]}`);
@@ -640,6 +681,13 @@ async function main() {
   }
 
   await browser.close();
+  if (libraryEntries.length > 0) {
+    await writeFile(
+      path.join(LIBRARY_OUT, "manifest.json"),
+      `${JSON.stringify({ version: 1, generatedAt: new Date().toISOString(), entries: libraryEntries }, null, 2)}\n`,
+    );
+    console.log(`[library] ${libraryEntries.length} captures written to public/press-kit/`);
+  }
   console.log("Done.");
 }
 
