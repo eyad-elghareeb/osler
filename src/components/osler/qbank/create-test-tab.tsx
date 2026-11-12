@@ -13,11 +13,15 @@ import { Button } from "@/components/ui/button";
 import { haptic } from "@/lib/osler/native";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { SectionHeading, HubSkeleton, OslerCard, SelectableCard, Pill } from "@/components/osler/ui-primitives";
+import { ContentFolderBrowser } from "@/components/osler/content-folder-browser";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Progress } from "@/components/ui/progress";
 import { TestMode, PackEntry, ENGINE_ICONS, findNodeByUid, Lightbulb, SummaryRow, countQuestions } from "./shared";
 import type { AutoBlockRun } from "@/lib/osler/session-options";
 import { Switch } from "@/components/ui/switch";
+
+/** The engine families QBank owns — the source browser only offers these. */
+const QBANK_LEAF_TYPES = ["quiz", "bank", "written", "mixed"] as const;
 
 
 
@@ -147,8 +151,6 @@ export function CreateTestTab({
   const [timerMinutes, setTimerMinutes] = React.useState("20");
   const timerEditedRef = React.useRef(false);
   // Tree search (mirrors the Content tab pattern).
-  // Folder navigation for source picker (flashcard-style deck browser).
-  const [selectedFolders, setSelectedFolders] = React.useState<ContentTreeNode[]>([]);
   // Chapter filter — populated when selected sources have chapters defined.
   const [selectedChapterIds, setSelectedChapterIds] = React.useState<string[]>([]);
   // Question type filter for mixed/chapterized packs.
@@ -164,9 +166,6 @@ export function CreateTestTab({
   const [progressResolution, setProgressResolution] = React.useState<ProgressResolution>(
     quizSettings.getSync().progressResolution ?? "override"
   );
-  // Ref for scrolling a pre-selected source into view.
-  const preselectScrollRef = React.useRef<HTMLElement | null>(null);
-
   // uid → {node, content} map for O(1) lookup.
   const entryByUid = React.useMemo(() => {
     const map = new Map<string, PackEntry>();
@@ -209,8 +208,8 @@ export function CreateTestTab({
     return walk(qbankTree);
   }, [qbankTree]);
 
-  // P2-2: when `initialSourceUid` changes, pre-check that source and scroll
-  // it into view. Consume the prop so a remount doesn't re-trigger.
+  // P2-2: when `initialSourceUid` changes, pre-check that source and load
+  // it. Consume the prop so a remount doesn't re-trigger.
   //
   // `qbankTree` comes from an async fetch (HomeView's `data` state) and is
   // empty on first mount — which is exactly when this fires, since "More
@@ -222,6 +221,11 @@ export function CreateTestTab({
   // silently dropped. Instead, bail out and let the effect re-run (via the
   // `qbankTree` dependency) once the tree has loaded far enough to contain
   // this node.
+  //
+  // The SCROLL and the consume belong to the shared browser, which opens the
+  // folders that hold the pack and scrolls it into view — the old inline
+  // picker could only scroll the root view, so a nested pack was never
+  // actually revealed.
   React.useEffect(() => {
     if (!initialSourceUid) return;
     const node = findNodeByUid(qbankTree, initialSourceUid);
@@ -230,15 +234,7 @@ export function CreateTestTab({
       prev.includes(initialSourceUid) ? prev : [...prev, initialSourceUid],
     );
     void onLoadPack(node);
-    // Defer the scroll until after the DOM updates.
-    requestAnimationFrame(() => {
-      preselectScrollRef.current?.scrollIntoView({
-        behavior: reduceMotion ? "auto" : "smooth",
-        block: "center",
-      });
-    });
-    onConsumeInitialSource?.();
-  }, [initialSourceUid, onConsumeInitialSource, onLoadPack, qbankTree, reduceMotion]);
+  }, [initialSourceUid, onLoadPack, qbankTree]);
 
   // Selected pack entries (resolved from uids).
   const selectedEntries = React.useMemo(
@@ -538,201 +534,26 @@ export function CreateTestTab({
             {t("qbank.create.sources")}
           </SectionHeading>
           <motion.div layout={!reduceMotion} transition={sourceTransition} className="mt-4 space-y-3">
-            {/* Folder hierarchy browser — local search removed; the unified
-                global search bar handles content discovery. */}
-            <motion.div
-              layout={!reduceMotion}
-              transition={sourceTransition}
-              className="rounded-xl border border-border bg-card max-h-80 overflow-y-auto osler-scroll"
-            >
-              {selectedFolders.length > 0 ? (
-                /* Subfolder view — children of the selected folder */
-                <motion.div
-                  key={`folder-${selectedFolders.map((folder) => folder.uid).join("/")}`}
-                  initial={{ opacity: 0, y: sourceOffset }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={sourceTransition}
-                  className="p-3"
-                >
-                  <button
-                    onClick={() => { haptic("selection"); setSelectedFolders((folders) => folders.slice(0, -1)); }}
-                    className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors mb-3"
-                  >
-                    <ArrowLeft className={cn("size-3.5", rtl && "rtl-flip-x")} />
-                    {t("qbank.home.allPacks")}
-                  </button>
-                  <div className="grid grid-cols-1 gap-2">
-                    {selectedFolders.at(-1)?.items
-                      .filter((child) => {
-                        const qbankTypes = new Set(["quiz", "bank", "written", "mixed"]);
-                        return qbankTypes.has(child.type);
-                      })
-                      .map((child) => {
-                        const isLeaf = child.items.length === 0;
-                        const childType = child.type as EngineType;
-                        const childMeta = ENGINE_META[childType];
-                        const ChildIcon = ENGINE_ICONS[childType] ?? ListChecks;
-                        if (isLeaf) {
-                          const entry = entryByUid.get(child.uid);
-                          const isChecked = selectedSourceUids.includes(child.uid);
-                          const qCount = entry?.content ? countQuestions(entry.content) : child.questionCount ?? 0;
-                          // role=button div, not <button>: Radix's Checkbox
-                          // renders its own <button role=checkbox>, and a
-                          // button nested in a button is invalid HTML — the
-                          // hydration pass re-parents it (React #7419).
-                          // In-house pattern: folder-tree-nav, content-tab.
-                          return (
-                            <div
-                              key={child.uid}
-                              role="button"
-                              tabIndex={0}
-                              onClick={() => toggleSource(child.uid)}
-                              onKeyDown={(e) => {
-                                if (e.key === "Enter" || e.key === " ") {
-                                  e.preventDefault();
-                                  toggleSource(child.uid);
-                                }
-                              }}
-                              className={cn(
-                                "flex items-center gap-3 p-3 rounded-xl border transition-colors text-start cursor-pointer",
-                                isChecked ? "border-primary bg-primary/5" : "border-border hover:border-primary/30",
-                                "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                              )}
-                              ref={child.uid === initialSourceUid ? preselectScrollRef as React.Ref<HTMLDivElement> : undefined}
-                            >
-                              <div
-                                className="size-9 rounded-lg flex items-center justify-center shrink-0"
-                                style={{ backgroundColor: `color-mix(in oklch, ${childMeta.color} 12%, transparent)`, color: childMeta.color }}
-                              >
-                                <ChildIcon className="size-4" />
-                              </div>
-                              <div className="min-w-0 flex-1">
-                                <h4 className="text-sm font-medium truncate">{child.title}</h4>
-                                <p className="text-[11px] text-muted-foreground">{qCount} {t("qbank.home.questions", { n: qCount }).split(" ").slice(1).join(" ")}</p>
-                              </div>
-                              <Checkbox
-                                checked={isChecked}
-                                onCheckedChange={() => toggleSource(child.uid)}
-                                onClick={(e) => e.stopPropagation()}
-                                className="size-4 shrink-0"
-                              />
-                            </div>
-                          );
-                        }
-                        return (
-                          <button
-                            key={child.uid}
-                            onClick={() => { haptic("selection"); setSelectedFolders((folders) => [...folders, child]); }}
-                            className="flex items-center gap-3 p-3 rounded-xl border border-border"
-                          >
-                            <div
-                              className="size-9 rounded-lg flex items-center justify-center shrink-0"
-                              style={{ backgroundColor: `color-mix(in oklch, ${childMeta.color} 12%, transparent)`, color: childMeta.color }}
-                            >
-                              <Folder className="size-4" />
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <h4 className="text-sm font-medium truncate">{child.title}</h4>
-                              <p className="text-[11px] text-muted-foreground">{child.items.length} {t("qbank.home.packs", { n: child.items.length }).split(" ").slice(1).join(" ")}</p>
-                            </div>
-                          </button>
-                        );
-                      })}
-                  </div>
-                </motion.div>
-              ) : (
-                /* Root view — top-level folders and packs */
-                <motion.div
-                  key="source-root"
-                  initial={{ opacity: 0, y: sourceOffset }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={sourceTransition}
-                  className="p-3 grid grid-cols-1 gap-2"
-                >
-                  {filteredTree.length === 0 ? (
-                    <p className="text-xs text-muted-foreground text-center py-6">
-                      {t("qbank.home.noItems")}
-                    </p>
-                  ) : (
-                    filteredTree.map((node, idx) => {
-                      const isBranch = node.items.length > 0;
-                      const nodeType = node.type as EngineType;
-                      const meta = ENGINE_META[nodeType];
-                      const NodeIcon = ENGINE_ICONS[nodeType] ?? ListChecks;
-
-                      if (isBranch) {
-                        const childCount = node.items.length;
-                        return (
-                          <button
-                            key={node.uid}
-                            onClick={() => { haptic("selection"); setSelectedFolders([node]); }}
-                            className="flex items-center gap-3 p-3 rounded-xl border border-border hover:border-primary/30 hover:bg-primary/[0.02] transition-colors text-start group"
-                          >
-                            <div
-                              className="size-9 rounded-lg flex items-center justify-center shrink-0"
-                              style={{ backgroundColor: `color-mix(in oklch, ${meta.color} 12%, transparent)`, color: meta.color }}
-                            >
-                              <Folder className="size-4" />
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <h4 className="text-sm font-medium truncate">{node.title}</h4>
-                              <p className="text-[11px] text-muted-foreground">
-                                {childCount} {t("qbank.home.packs", { n: childCount }).split(" ").slice(1).join(" ")}
-                              </p>
-                            </div>
-                            <ChevronRight className="size-4 text-muted-foreground/40 group-hover:text-muted-foreground transition-colors shrink-0" />
-                          </button>
-                        );
-                      }
-
-                      // Leaf — pack with checkbox (role=button div: Radix's
-                      // Checkbox renders its own <button role=checkbox>; a
-                      // button inside a button is invalid HTML, see above).
-                      const entry = entryByUid.get(node.uid);
-                      const isChecked = selectedSourceUids.includes(node.uid);
-                      const qCount = entry?.content ? countQuestions(entry.content) : node.questionCount ?? 0;
-                      return (
-                        <div
-                          key={node.uid}
-                          role="button"
-                          tabIndex={0}
-                          onClick={() => toggleSource(node.uid)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              toggleSource(node.uid);
-                            }
-                          }}
-                          className={cn(
-                            "flex items-center gap-3 p-3 rounded-xl border transition-colors text-start cursor-pointer",
-                            isChecked ? "border-primary bg-primary/5" : "border-border hover:border-primary/30",
-                            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                          )}
-                          ref={node.uid === initialSourceUid ? preselectScrollRef as React.Ref<HTMLDivElement> : undefined}
-                        >
-                          <div
-                            className="size-9 rounded-lg flex items-center justify-center shrink-0"
-                            style={{ backgroundColor: `color-mix(in oklch, ${meta.color} 12%, transparent)`, color: meta.color }}
-                          >
-                            <NodeIcon className="size-4" />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <h4 className="text-sm font-medium truncate">{node.title}</h4>
-                            <p className="text-[11px] text-muted-foreground">{qCount} {t("qbank.home.questions", { n: qCount }).split(" ").slice(1).join(" ")}</p>
-                          </div>
-                          <Checkbox
-                            checked={isChecked}
-                            onCheckedChange={() => toggleSource(node.uid)}
-                            onClick={(e) => e.stopPropagation()}
-                            className="size-4 shrink-0"
-                          />
-                        </div>
-                      );
-                    })
-                  )}
-                </motion.div>
-              )}
-            </motion.div>
+            {/* Folder hierarchy browser — shared with the admin export so both
+                surfaces navigate the content tree the same way. */}
+            <ContentFolderBrowser
+              tree={filteredTree}
+              selected={selectedSourceUids}
+              onToggle={toggleSource}
+              leafTypes={QBANK_LEAF_TYPES}
+              questionCount={(node) => {
+                const entry = entryByUid.get(node.uid);
+                return entry?.content ? countQuestions(entry.content) : node.questionCount ?? 0;
+              }}
+              revealUid={initialSourceUid}
+              onRevealHandled={onConsumeInitialSource}
+              labels={{
+                back: t("qbank.home.allPacks"),
+                empty: t("qbank.home.noItems"),
+                folderCount: (n) => t("qbank.home.packsCount", { n }),
+                questionCount: (n) => t("qbank.home.questions", { n }),
+              }}
+            />
 
             {selectedEntries.length > 0 && (
               <motion.div layout={!reduceMotion} transition={sourceTransition} className="flex flex-wrap gap-1.5">

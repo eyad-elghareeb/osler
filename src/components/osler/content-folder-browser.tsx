@@ -1,0 +1,334 @@
+"use client";
+
+/**
+ * ContentFolderBrowser — the app's one folder-navigation picker.
+ *
+ * A drill-down browser over the content tree: the root shows the top-level
+ * folders and the packs sitting directly in it, and opening a folder shows
+ * its children with a way back. Folders carry their child count; packs
+ * carry a question count and a checkbox.
+ *
+ * It exists because two surfaces need exactly this shape and neither
+ * should own its own copy:
+ *   - the QBank's Custom tab, which picks the packs a session draws from;
+ *   - the admin export, which picks the packs a booklet prints.
+ *
+ * The browser owns the drill-down stack and nothing else — the selection
+ * lives with the caller, which is what lets the two surfaces differ (the
+ * QBank selects by uid; the export selects by pack id and reads a tree
+ * that also carries drafts).
+ */
+
+import * as React from "react";
+import { motion, useReducedMotion } from "framer-motion";
+import { ArrowLeft, ChevronRight, Folder, ListChecks, type LucideIcon } from "lucide-react";
+import { Checkbox } from "@/components/ui/checkbox";
+import { haptic } from "@/lib/osler/native";
+import { cn } from "@/lib/utils";
+import { ENGINE_META } from "@/lib/osler/content";
+import type { ContentTreeNode, EngineType } from "@/lib/osler/types";
+
+/** The engine's own icon — the same mapping the QBank uses. */
+const ENGINE_ICONS: Partial<Record<EngineType, LucideIcon>> = {
+  quiz: ListChecks,
+  bank: ListChecks,
+  written: ListChecks,
+  mixed: ListChecks,
+};
+
+export interface ContentFolderBrowserLabels {
+  /** The control that goes back up one level. */
+  back: string;
+  /** Shown when the folder holds nothing. */
+  empty: string;
+  /** The count line under a folder — e.g. "3 packs". */
+  folderCount: (n: number) => string;
+  /** The count line under a pack — e.g. "12 questions". */
+  questionCount: (n: number) => string;
+}
+
+export interface ContentFolderBrowserProps {
+  /** The tree to browse. */
+  tree: ContentTreeNode[];
+  /** The uids of the selected packs. */
+  selected: string[] | ReadonlySet<string>;
+  /** Toggle a pack's selection. */
+  onToggle: (uid: string) => void;
+  /** The engine types that count as selectable packs; others are skipped. */
+  leafTypes?: readonly string[];
+  /** The count shown under a pack — the tree's own count by default. */
+  questionCount?: (node: ContentTreeNode) => number;
+  /** An extra line under a pack's title (a warning, a draft marker). */
+  leafNote?: (node: ContentTreeNode) => React.ReactNode;
+  /** An extra line under a folder's title. */
+  folderNote?: (node: ContentTreeNode) => React.ReactNode;
+  /** A pack to open and scroll into view. */
+  revealUid?: string | null;
+  /** Called once the revealed pack has been handled. */
+  onRevealHandled?: () => void;
+  labels: ContentFolderBrowserLabels;
+  className?: string;
+}
+
+/** Every ancestor folder of `uid`, outermost first. */
+function pathToUid(nodes: ContentTreeNode[], uid: string, trail: ContentTreeNode[] = []): ContentTreeNode[] | null {
+  for (const node of nodes) {
+    if (node.uid === uid) return trail;
+    if (node.items.length > 0) {
+      const found = pathToUid(node.items, uid, [...trail, node]);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
+export function ContentFolderBrowser({
+  tree,
+  selected,
+  onToggle,
+  leafTypes,
+  questionCount,
+  leafNote,
+  folderNote,
+  revealUid,
+  onRevealHandled,
+  labels,
+  className,
+}: ContentFolderBrowserProps) {
+  const reduceMotion = useReducedMotion() ?? false;
+  const transition = reduceMotion
+    ? { duration: 0.12 }
+    : { type: "spring" as const, bounce: 0, duration: 0.24 };
+  const offset = reduceMotion ? 0 : 4;
+
+  /** The folders currently open, outermost first. */
+  const [stack, setStack] = React.useState<ContentTreeNode[]>([]);
+  const revealRef = React.useRef<HTMLDivElement | null>(null);
+
+  const selectedSet = React.useMemo(
+    () => (selected instanceof Set ? selected : new Set(selected)),
+    [selected],
+  );
+
+  // Reveal a pack: open the folders that hold it, then scroll it into view.
+  // Without this the pack stays buried inside a collapsed folder and the
+  // scroll has nothing to scroll to.
+  React.useEffect(() => {
+    if (!revealUid) return;
+    const path = pathToUid(tree, revealUid);
+    if (!path) return; // the tree has not loaded it yet — try again later
+    setStack(path);
+    requestAnimationFrame(() => {
+      revealRef.current?.scrollIntoView({
+        behavior: reduceMotion ? "auto" : "smooth",
+        block: "center",
+      });
+    });
+    onRevealHandled?.();
+  }, [revealUid, onRevealHandled, tree, reduceMotion]);
+
+  const current = stack.length > 0 ? stack[stack.length - 1] : null;
+  const children = current ? current.items : tree;
+
+  const openFolder = (node: ContentTreeNode) => {
+    haptic("selection");
+    setStack((s) => [...s, node]);
+  };
+
+  const goBack = () => {
+    haptic("selection");
+    setStack((s) => s.slice(0, -1));
+  };
+
+  const toggle = (uid: string) => {
+    haptic("selection");
+    onToggle(uid);
+  };
+
+  const countFor = (node: ContentTreeNode) =>
+    questionCount ? questionCount(node) : node.questionCount ?? 0;
+
+  return (
+    <div
+      className={cn(
+        "rounded-xl border border-border bg-card max-h-80 overflow-y-auto osler-scroll",
+        className,
+      )}
+    >
+      {current ? (
+        /* Subfolder view — the children of the folder that is open. */
+        <motion.div
+          key={`folder-${stack.map((f) => f.uid).join("/")}`}
+          initial={{ opacity: 0, y: offset }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={transition}
+          className="p-3"
+        >
+          <button
+            onClick={goBack}
+            className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors mb-3"
+          >
+            <ArrowLeft className="size-3.5" />
+            {labels.back}
+          </button>
+          <div className="grid grid-cols-1 gap-2">
+            {children.map((child) => (
+              <BrowserRow
+                key={child.uid}
+                node={child}
+                isFolder={child.items.length > 0}
+                checked={selectedSet.has(child.uid)}
+                countLabel={labels.questionCount(countFor(child))}
+                folderCountLabel={labels.folderCount(child.items.length)}
+                leafNote={leafNote?.(child)}
+                folderNote={folderNote?.(child)}
+                onOpen={openFolder}
+                onToggle={toggle}
+                rowRef={child.uid === revealUid ? revealRef : undefined}
+                isRevealTarget={child.uid === revealUid}
+              />
+            ))}
+          </div>
+        </motion.div>
+      ) : (
+        /* Root view — the top-level folders and the packs in them. */
+        <motion.div
+          key="source-root"
+          initial={{ opacity: 0, y: offset }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={transition}
+          className="p-3 grid grid-cols-1 gap-2"
+        >
+          {children.length === 0 ? (
+            <p className="text-xs text-muted-foreground text-center py-6">{labels.empty}</p>
+          ) : (
+            children.map((node) => (
+              <BrowserRow
+                key={node.uid}
+                node={node}
+                isFolder={node.items.length > 0}
+                checked={selectedSet.has(node.uid)}
+                countLabel={labels.questionCount(countFor(node))}
+                folderCountLabel={labels.folderCount(node.items.length)}
+                leafNote={leafNote?.(node)}
+                folderNote={folderNote?.(node)}
+                onOpen={openFolder}
+                onToggle={toggle}
+                rowRef={node.uid === revealUid ? revealRef : undefined}
+                isRevealTarget={node.uid === revealUid}
+                leafTypes={leafTypes}
+              />
+            ))
+          )}
+        </motion.div>
+      )}
+    </div>
+  );
+}
+
+/** One row: a folder you can open, or a pack you can select. */
+function BrowserRow({
+  node,
+  isFolder,
+  checked,
+  countLabel,
+  folderCountLabel,
+  leafNote,
+  folderNote,
+  onOpen,
+  onToggle,
+  rowRef,
+  isRevealTarget,
+  leafTypes,
+}: {
+  node: ContentTreeNode;
+  isFolder: boolean;
+  checked: boolean;
+  countLabel: string;
+  folderCountLabel: string;
+  leafNote?: React.ReactNode;
+  folderNote?: React.ReactNode;
+  onOpen: (node: ContentTreeNode) => void;
+  onToggle: (uid: string) => void;
+  rowRef?: React.Ref<HTMLDivElement>;
+  isRevealTarget?: boolean;
+  leafTypes?: readonly string[];
+}) {
+  const meta = ENGINE_META[node.type];
+  const NodeIcon = ENGINE_ICONS[node.type as EngineType] ?? ListChecks;
+
+  // A leaf whose engine this browser does not own is not selectable.
+  const selectable = !leafTypes || leafTypes.includes(node.type);
+
+  if (isFolder) {
+    return (
+      <button
+        onClick={() => onOpen(node)}
+        className="flex items-center gap-3 p-3 rounded-xl border border-border hover:border-primary/30 hover:bg-primary/[0.02] transition-colors text-start group"
+      >
+        <div
+          className="size-9 rounded-lg flex items-center justify-center shrink-0"
+          style={{ backgroundColor: `color-mix(in oklch, ${meta.color} 12%, transparent)`, color: meta.color }}
+        >
+          <Folder className="size-4" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <h4 className="text-sm font-medium truncate">{node.title}</h4>
+          <p className="text-[11px] text-muted-foreground">{folderCountLabel}</p>
+          {folderNote}
+        </div>
+        <ChevronRight className="size-4 text-muted-foreground/40 group-hover:text-muted-foreground transition-colors shrink-0" />
+      </button>
+    );
+  }
+
+  // role=button div, not <button>: Radix's Checkbox renders its own
+  // <button role=checkbox>, and a button nested in a button is invalid HTML
+  // — the hydration pass re-parents it (React #7419).
+  return (
+    <div
+      ref={rowRef}
+      role="button"
+      tabIndex={0}
+      aria-pressed={selectable ? checked : undefined}
+      aria-disabled={!selectable}
+      onClick={() => selectable && onToggle(node.uid)}
+      onKeyDown={(e) => {
+        if (!selectable) return;
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onToggle(node.uid);
+        }
+      }}
+      className={cn(
+        "flex items-center gap-3 p-3 rounded-xl border transition-colors text-start",
+        !selectable && "opacity-50 cursor-not-allowed",
+        selectable && "cursor-pointer",
+        checked ? "border-primary bg-primary/5" : "border-border hover:border-primary/30",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        isRevealTarget && "ring-2 ring-primary/40",
+      )}
+    >
+      <div
+        className="size-9 rounded-lg flex items-center justify-center shrink-0"
+        style={{ backgroundColor: `color-mix(in oklch, ${meta.color} 12%, transparent)`, color: meta.color }}
+      >
+        <NodeIcon className="size-4" />
+      </div>
+      <div className="min-w-0 flex-1">
+        <h4 className="text-sm font-medium truncate">{node.title}</h4>
+        <p className="text-[11px] text-muted-foreground">{countLabel}</p>
+        {leafNote}
+      </div>
+      {selectable && (
+        <Checkbox
+          checked={checked}
+          onCheckedChange={() => onToggle(node.uid)}
+          onClick={(e) => e.stopPropagation()}
+          className="size-4 shrink-0"
+          aria-label={node.title}
+        />
+      )}
+    </div>
+  );
+}
