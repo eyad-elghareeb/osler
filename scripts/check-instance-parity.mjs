@@ -164,6 +164,30 @@ const SHARED = [
   "src/components/osler/admin/export/source-picker.tsx",
   "src/components/osler/admin/export/tag-filter.tsx",
   "src/components/osler/admin/export/use-export-sources.ts",
+  // The social card engine and the studio that drives it. The engine is the
+  // ONLY renderer — the preview and the exported PNG are the same painter —
+  // so a layout change that reaches one instance and not the other makes the
+  // two posts look different for no visible reason.
+  "src/lib/osler/cards/captures.ts",
+  "src/lib/osler/cards/color.ts",
+  "src/lib/osler/cards/drafts.ts",
+  "src/lib/osler/cards/export.ts",
+  "src/lib/osler/cards/images.ts",
+  "src/lib/osler/cards/index.ts",
+  "src/lib/osler/cards/painters.ts",
+  "src/lib/osler/cards/prefill.ts",
+  "src/lib/osler/cards/presets.ts",
+  "src/lib/osler/cards/primitives.ts",
+  "src/lib/osler/cards/text.ts",
+  "src/lib/osler/cards/tokens.ts",
+  "src/lib/osler/cards/types.ts",
+  "src/components/osler/admin/cards/card-preview.tsx",
+  "src/components/osler/admin/cards/card-studio.tsx",
+  "src/components/osler/admin/cards/chip-editor.tsx",
+  "src/components/osler/admin/cards/device-picker.tsx",
+  "src/app/admin/cards/page.tsx",
+  "public/press-kit/manifest.json",
+  "scripts/card-studio-smoke.mjs",
   // The shared folder browser. It lives in the student bundle (the QBank's
   // Custom tab uses it) AND in the admin export, so a change to one side
   // that is not mirrored to the other breaks a surface the parity check
