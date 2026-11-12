@@ -133,6 +133,15 @@ async function main() {
   await page.screenshot({ path: path.join(OUT_ROOT, "studio.png"), fullPage: false });
   console.log(`[cards] ${path.join(OUT_ROOT, "studio.png")}`);
 
+  // The pack picker is the studio's "fill from live data" path: it has to
+  // list the instance's published packs.
+  const packButton = page.getByRole("combobox").first();
+  await packButton.click({ timeout: 5000 }).catch(() => undefined);
+  await page.waitForTimeout(600);
+  const packCount = await page.getByRole("option").count();
+  console.log(`[cards] published packs listed: ${packCount}`);
+  await page.keyboard.press("Escape");
+
   // An Arabic card: the direction follows the copy, so the layout mirrors and
   // the type has to shape right-to-left.
   await page.fill("#cards-title", "المحتوى قريب؟");
