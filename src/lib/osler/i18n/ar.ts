@@ -2403,6 +2403,7 @@ export const ar = {
     "pdf.tpl.answerKey": "مفتاح الإجابة",
     "pdf.tpl.completeAnswerKey": "مفتاح الإجابات الكامل",
     "pdf.tpl.chapterAnswerKey": "الفصل {n} — مفتاح الإجابة",
+    "pdf.tpl.partAnswerKey": "مفتاح الإجابة",
     "pdf.tpl.tableOfContents": "جدول المحتويات",
     "pdf.tpl.cover": "الغلاف",
     "pdf.tpl.contents": "المحتويات",

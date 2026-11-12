@@ -143,17 +143,17 @@ export function buildChapters(
   }
 
   // Anything no chapter claimed — including every question when the pack
-  // declares no chapters at all.
+  // declares no chapters at all. This is a flow segment, not a section:
+  // its questions continue the chapter before it.
   const rest = pool.map((_, i) => i).filter((i) => !claimed.has(i));
   if (rest.length > 0) {
-    take(rest, { id: UNASSIGNED_CHAPTER_ID, title: fallbackTitle, questions: [] });
+    take(rest, { id: UNASSIGNED_CHAPTER_ID, title: fallbackTitle, questions: [], hidden: true });
   }
 
   // A declared chapter that ended up empty carries no content — dropping it
   // keeps the table of contents honest (no entry pointing at nothing).
   return out.filter((ch) => ch.questions.length > 0);
 }
-
 /** A question belongs to the filter when it carries ANY of the chosen tags.
  *  An empty selection keeps everything. */
 export function filterPoolByTags(pool: PoolQuestion[], tags: string[]): PoolQuestion[] {
@@ -202,6 +202,34 @@ export function buildPart(
     description: source.description,
     meta: `${qCount} questions`,
     chapters,
+  };
+}
+
+/**
+ * Flatten a part's chapters into one continuous run of questions.
+ *
+ * "Strip chapters" is for the packs that carry a block structure the
+ * reader does not want in print — an exam pack split into ten blocks, a
+ * deck split by system. The questions keep their order; the block
+ * boundaries, the block titles and the contents entries all go away, and
+ * the part reads as one continuous section.
+ *
+ * The merged chapter is marked HIDDEN: it is a flow segment, so it gets no
+ * numbered opener and no line in the table of contents.
+ */
+export function stripChapters(part: AdvancedPdfPart): AdvancedPdfPart {
+  const questions = part.chapters.flatMap((c) => c.questions);
+  if (questions.length === 0) return { ...part, chapters: [] };
+  return {
+    ...part,
+    chapters: [
+      {
+        id: `${part.id}-flat`,
+        title: part.title,
+        questions,
+        hidden: true,
+      },
+    ],
   };
 }
 

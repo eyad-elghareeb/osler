@@ -13,7 +13,7 @@
  */
 
 import * as React from "react";
-import { Search, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useI18n } from "@/components/osler/i18n-provider";
@@ -30,8 +30,9 @@ interface SourcePickerProps {
   sources: ExportSource[];
   /** The folder tree the sources live in. */
   tree: ContentTreeNode[];
-  selected: Set<string>;
-  onChange: (next: Set<string>) => void;
+  /** The selected packs, IN ORDER — the booklet prints them in this order. */
+  selected: string[];
+  onChange: (next: string[]) => void;
   loading: boolean;
   disabled?: boolean;
   /** Sources whose body could not be read — they export nothing. */
@@ -51,6 +52,7 @@ export function SourcePicker({
   const [query, setQuery] = React.useState("");
 
   const byUid = React.useMemo(() => new Map(sources.map((s) => [s.id, s])), [sources]);
+  const selectedSet = React.useMemo(() => new Set(selected), [selected]);
 
   /** The tree with the search applied — a folder survives if it or any of
    *  its descendants matches. */
@@ -58,25 +60,33 @@ export function SourcePicker({
 
   const toggle = (id: string) => {
     haptic("selection");
-    const next = new Set(selected);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    onChange(next);
+    onChange(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
+  };
+
+  /** Move a selected pack up or down the booklet's order. */
+  const move = (id: string, delta: number) => {
+    haptic("selection");
+    const index = selected.indexOf(id);
+    const next = index + delta;
+    if (index < 0 || next < 0 || next >= selected.length) return;
+    const reordered = [...selected];
+    [reordered[index], reordered[next]] = [reordered[next], reordered[index]];
+    onChange(reordered);
   };
 
   const selectedSources = React.useMemo(
-    () => [...selected].map((id) => byUid.get(id)).filter((s): s is ExportSource => !!s),
+    () => selected.map((id) => byUid.get(id)).filter((s): s is ExportSource => !!s),
     [selected, byUid],
   );
 
   const visibleIds = React.useMemo(() => collectLeafIds(filtered), [filtered]);
-  const allSelected = visibleIds.length > 0 && visibleIds.every((id) => selected.has(id));
+  const allSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedSet.has(id));
 
   const toggleAll = () => {
     haptic("selection");
-    const next = new Set(selected);
-    if (allSelected) visibleIds.forEach((id) => next.delete(id));
-    else visibleIds.forEach((id) => next.add(id));
+    const next = allSelected
+      ? selected.filter((id) => !visibleIds.includes(id))
+      : [...selected, ...visibleIds.filter((id) => !selectedSet.has(id))];
     onChange(next);
   };
 
@@ -114,7 +124,7 @@ export function SourcePicker({
       ) : (
         <ContentFolderBrowser
           tree={filtered}
-          selected={selected}
+          selected={selectedSet}
           onToggle={toggle}
           leafTypes={EXPORT_LEAF_TYPES}
           questionCount={(node) => byUid.get(node.uid)?.questionCount ?? node.questionCount ?? 0}
@@ -150,29 +160,68 @@ export function SourcePicker({
         />
       )}
 
-      {/* The selected packs — visible even when the search hides them. */}
+      {/* The selected packs — in booklet order, and visible even when the
+          search hides them. The arrows reorder the booklet. */}
       {selectedSources.length > 0 && (
-        <div className="mt-3 flex flex-wrap gap-1.5">
-          {selectedSources.map((source) => (
-            <span
-              key={source.id}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-full px-2 py-1 text-xs font-medium",
-                failed?.has(source.id) ? "bg-destructive-soft text-destructive" : "bg-primary/10 text-primary",
-              )}
-            >
-              <span className="max-w-[12rem] truncate">{source.title}</span>
-              <button
-                type="button"
-                onClick={() => { haptic("selection"); toggle(source.id); }}
-                disabled={disabled}
-                className="rounded-full size-4 flex items-center justify-center hover:bg-primary/20"
-                aria-label={t("common.remove")}
+        <div className="mt-3 space-y-1.5">
+          <p className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+            {t("admin.export.sources.bookletOrder", { n: String(selectedSources.length) })}
+          </p>
+          <ol className="space-y-1">
+            {selectedSources.map((source, index) => (
+              <li
+                key={source.id}
+                className={cn(
+                  "flex items-center gap-2 rounded-lg border px-2 py-1.5",
+                  failed?.has(source.id)
+                    ? "border-destructive/30 bg-destructive-soft"
+                    : "border-border bg-muted/30",
+                )}
               >
-                <X className="size-3" />
-              </button>
-            </span>
-          ))}
+                <span className="w-5 shrink-0 text-center text-[11px] font-medium tabular-nums text-muted-foreground">
+                  {index + 1}
+                </span>
+                <span
+                  className={cn(
+                    "min-w-0 flex-1 truncate text-xs font-medium",
+                    failed?.has(source.id) && "text-destructive",
+                  )}
+                >
+                  {source.title}
+                </span>
+                <Button
+                  variant="ghost"
+                  size="iconSm"
+                  onClick={() => move(source.id, -1)}
+                  disabled={disabled || index === 0}
+                  aria-label={t("admin.export.sources.moveUp")}
+                  title={t("admin.export.sources.moveUp")}
+                >
+                  <ArrowUp className="size-3.5" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="iconSm"
+                  onClick={() => move(source.id, 1)}
+                  disabled={disabled || index === selectedSources.length - 1}
+                  aria-label={t("admin.export.sources.moveDown")}
+                  title={t("admin.export.sources.moveDown")}
+                >
+                  <ArrowDown className="size-3.5" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="iconSm"
+                  onClick={() => toggle(source.id)}
+                  disabled={disabled}
+                  aria-label={t("common.remove")}
+                  title={t("common.remove")}
+                >
+                  <X className="size-3.5" />
+                </Button>
+              </li>
+            ))}
+          </ol>
         </div>
       )}
     </section>

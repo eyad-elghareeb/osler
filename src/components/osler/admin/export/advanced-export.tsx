@@ -33,6 +33,7 @@ import {
   chaptersOf,
   countTagsAcross,
   regroupIntoFixedSize,
+  stripChapters,
   type TagFacet,
 } from "@/lib/osler/pdf/advanced-sources";
 import {
@@ -50,7 +51,10 @@ import { useExportCatalog, useSourceBodies, type ExportSource } from "./use-expo
 type ExportFormat = "pdf" | "csv";
 
 /** How the questions of a pack are grouped into chapters. */
-type ChapterMode = "pack" | "fixed";
+type ChapterMode = "pack" | "fixed" | "strip";
+
+/** How the questions are numbered across the booklet. */
+type NumberingMode = "continuous" | "perSource";
 
 const PAGE_SIZES = ["a4", "a3", "a5", "letter"] as const;
 const ANSWER_MODES = ["inline", "endchapter", "endbook", "none"] as const;
@@ -96,7 +100,8 @@ export function AdvancedExport() {
 
   // ── Selection state ──
   const [format, setFormat] = React.useState<ExportFormat>("pdf");
-  const [selectedIds, setSelectedIds] = React.useState<Set<string>>(new Set());
+  /** The selected packs, IN ORDER — the booklet prints them in this order. */
+  const [selectedIds, setSelectedIds] = React.useState<string[]>([]);
   const [tags, setTags] = React.useState<string[]>([]);
 
   // ── Document options ──
@@ -117,13 +122,14 @@ export function AdvancedExport() {
   const [lang, setLang] = React.useState<"en" | "ar">("en");
   const [chapterMode, setChapterMode] = React.useState<ChapterMode>("pack");
   const [chapterSize, setChapterSize] = React.useState<number>(20);
+  const [numbering, setNumbering] = React.useState<NumberingMode>("continuous");
 
   const [busy, setBusy] = React.useState(false);
   const [titleTouched, setTitleTouched] = React.useState(false);
 
   const { sources, tree, loading, error, reload } = useExportCatalog();
   const selectedSources = React.useMemo(
-    () => sources.filter((s) => selectedIds.has(s.id)),
+    () => selectedIds.map((id) => sources.find((s) => s.id === id)).filter((s): s is ExportSource => !!s),
     [sources, selectedIds],
   );
   const { loaded } = useSourceBodies(selectedSources);
@@ -157,7 +163,11 @@ export function AdvancedExport() {
         images: loadedSource.images,
       });
       if (part.chapters.length === 0) continue;
-      built.push(chapterMode === "fixed" ? regroupIntoFixedSize(part, chapterSize) : part);
+      // "Strip" flattens a pack's blocks into one continuous run — the
+      // pack's own chapter structure is dropped, not just its titles.
+      if (chapterMode === "strip") built.push(stripChapters(part));
+      else if (chapterMode === "fixed") built.push(regroupIntoFixedSize(part, chapterSize));
+      else built.push(part);
     }
     return built;
   }, [selectedSources, loaded, tags, chapterMode, chapterSize, t]);
@@ -221,10 +231,14 @@ export function AdvancedExport() {
           subtitle: effectiveSubtitle || undefined,
           author: effectiveAuthor,
           date: undefined,
+          // The booklet says where it came from: the instance the admin is
+          // standing on, linked from the cover.
+          instanceUrl: typeof window !== "undefined" ? window.location.origin : undefined,
         },
         includeCover,
         includeToc,
         tocDepth: tocDepth === "2" ? 2 : 1,
+        questionNumbering: numbering,
         styleMode,
         answersMode,
         showExplanations,
@@ -402,6 +416,7 @@ export function AdvancedExport() {
                   options={[
                     { value: "pack" as const, label: t("admin.export.options.chapters.pack") },
                     { value: "fixed" as const, label: t("admin.export.options.chapters.fixed") },
+                    { value: "strip" as const, label: t("admin.export.options.chapters.strip") },
                   ]}
                 />
               </div>
@@ -418,6 +433,23 @@ export function AdvancedExport() {
                   />
                 </div>
               )}
+
+              {chapterMode === "strip" && (
+                <p className="text-xs text-muted-foreground">{t("admin.export.options.chapters.stripHint")}</p>
+              )}
+
+              <div className="space-y-1">
+                <Label className="text-xs">{t("admin.export.options.numbering")}</Label>
+                <ScrollSegment
+                  label={t("admin.export.options.numbering")}
+                  value={numbering}
+                  onChange={(v) => { haptic("selection"); setNumbering(v); }}
+                  options={[
+                    { value: "continuous" as const, label: t("admin.export.options.numbering.continuous") },
+                    { value: "perSource" as const, label: t("admin.export.options.numbering.perSource") },
+                  ]}
+                />
+              </div>
             </div>
           </section>
 

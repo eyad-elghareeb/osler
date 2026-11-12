@@ -48,6 +48,7 @@ const baseConfig: AdvancedPdfConfig = {
   includeCover: true,
   includeToc: true,
   tocDepth: 2,
+  questionNumbering: "continuous",
   styleMode: "standard",
   answersMode: "endbook",
   showExplanations: true,
@@ -148,7 +149,7 @@ async function main(): Promise<void> {
   //
   // Both variants need TWO parts, because a single-part booklet with one
   // chapter per part has no contents page at all.
-  const twoParts = (aSecondChapterId: string) => ({
+  const twoParts = (aSecondChapter: { id: string; hidden?: boolean }) => ({
     ...baseConfig,
     answersMode: "none" as const,
     includeToc: true,
@@ -159,7 +160,9 @@ async function main(): Promise<void> {
         meta: "4 questions",
         chapters: [
           { id: "real-a", title: "Block 1", questions: [q(), q()] },
-          { id: aSecondChapterId, title: "All questions", questions: [q(), q()] },
+          // The synthetic chapter — the one that collects the questions no
+          // declared chapter claimed — is a flow segment: `hidden`.
+          { id: aSecondChapter.id, title: "All questions", questions: [q(), q()], hidden: aSecondChapter.hidden },
         ],
       },
       {
@@ -170,13 +173,16 @@ async function main(): Promise<void> {
       },
     ],
   });
-  const syntheticOnly = await generateAdvancedPdf(twoParts("chapter-unassigned"));
-  const realChapter = await generateAdvancedPdf(twoParts("real-a2"));
+  const syntheticOnly = await generateAdvancedPdf(twoParts({ id: "chapter-unassigned", hidden: true }));
+  const realChapter = await generateAdvancedPdf(twoParts({ id: "real-a2" }));
   const destCount = (doc: jsPDF) =>
     [...Buffer.from(doc.output("arraybuffer")).toString("latin1").matchAll(/\/Dest\s*\[\s*(\d+)\s+0\s+R/g)].length;
+  // Two links fewer, and both are accounted for: the contents entry the
+  // hidden chapter would have had, and the outline bookmark that goes with
+  // it (a hidden chapter is not a section, so it gets no bookmark either).
   assert(
-    destCount(syntheticOnly) === destCount(realChapter) - 1,
-    `the synthetic chapter adds no contents entry (${destCount(syntheticOnly)} vs ${destCount(realChapter)})`,
+    destCount(realChapter) - destCount(syntheticOnly) === 2,
+    `the synthetic chapter adds no contents entry and no bookmark (${destCount(syntheticOnly)} vs ${destCount(realChapter)})`,
   );
   assert(
     syntheticOnly.getNumberOfPages() < realChapter.getNumberOfPages(),
@@ -249,6 +255,109 @@ async function main(): Promise<void> {
   assert(
     withFigure.getNumberOfPages() >= withoutFigure.getNumberOfPages(),
     "the figure's height is reserved, never overrunning the page",
+  );
+
+  // ── Stripping the chapters flattens a part ──
+  // A part whose chapters were stripped is ONE flow segment: no contents
+  // entry for it, no numbered opener, and the questions run on.
+  const stripped = await generateAdvancedPdf({
+    ...baseConfig,
+    answersMode: "none",
+    parts: [
+      {
+        id: "s1",
+        title: "Stripped",
+        meta: "4 questions",
+        chapters: [
+          {
+            id: "s1-flat",
+            title: "Stripped block",
+            hidden: true,
+            questions: [q(), q(), q(), q()],
+          },
+        ],
+      },
+      {
+        id: "s2",
+        title: "Second",
+        meta: "2 questions",
+        chapters: [{ id: "s2c1", title: "Second block", questions: [q(), q()] }],
+      },
+    ],
+  });
+  const strippedRaw = Buffer.from(stripped.output("arraybuffer")).toString("latin1");
+  assert(
+    !strippedRaw.includes("Stripped block"),
+    "a stripped part contributes no chapter title",
+  );
+  assert(
+    strippedRaw.includes("Second block"),
+    "a part that kept its chapters still shows them",
+  );
+
+  // ── Per-source numbering ──
+  // Two sources, two questions each: continuous prints 1,2,3,4; per-source
+  // restarts, so it prints 1,2,1,2.
+  //
+  // The numbers are read back out of the PDF's content stream: a question
+  // heading is the number chip drawn immediately before the label, so the
+  // chip's text is the number. (In a browser export the text is subset-font
+  // encoded and unreadable — but the numbering is decided before the
+  // encoding, so the core-font document proves the engine's behaviour.)
+  const questionNumbers = (doc: jsPDF): string[] => {
+    const raw = Buffer.from(doc.output("arraybuffer")).toString("latin1");
+    const out: string[] = [];
+    const pair = /\((\d{1,3})\)\s*Tj[\s\S]{0,200}?\(Q U E S T I O N\)\s*Tj/g;
+    let hit: RegExpExecArray | null;
+    while ((hit = pair.exec(raw))) out.push(hit[1]);
+    return out;
+  };
+  const numberedBooklet = async (mode: "continuous" | "perSource") => {
+    const doc = await generateAdvancedPdf({
+      ...baseConfig,
+      includeCover: false,
+      includeToc: false,
+      answersMode: "none",
+      questionNumbering: mode,
+      parts: [
+        {
+          id: "n1",
+          title: "First",
+          meta: "2 questions",
+          chapters: [{ id: "n1c1", title: "Block 1", questions: [q(), q()] }],
+        },
+        {
+          id: "n2",
+          title: "Second",
+          meta: "2 questions",
+          chapters: [{ id: "n2c1", title: "Block 1", questions: [q(), q()] }],
+        },
+      ],
+    });
+    return questionNumbers(doc);
+  };
+  assert(
+    (await numberedBooklet("continuous")).join(" ") === "1 2 3 4",
+    "the booklet numbers the questions across the whole book",
+  );
+  assert(
+    (await numberedBooklet("perSource")).join(" ") === "1 2 1 2",
+    "the booklet restarts the numbering in every source",
+  );
+
+  // ── The instance link ──
+  const withLink = await generateAdvancedPdf({
+    ...baseConfig,
+    cover: { ...baseConfig.cover, instanceUrl: "https://osler-mu61.pages.dev" },
+  });
+  const linkRaw = Buffer.from(withLink.output("arraybuffer")).toString("latin1");
+  assert(
+    linkRaw.includes("osler-mu61.pages.dev"),
+    "the cover carries the instance address",
+  );
+  assert(
+    linkRaw.includes("/URI") && linkRaw.includes("osler-mu61.pages.dev"),
+    "the instance address is a clickable link",
   );
 
   console.log("\nadvanced booklet smoke test done");

@@ -62,7 +62,6 @@ export class PdfDoc {
    * pointing at that question's answer directly.
    */
   pendingAnswerKeyLinks: Array<{ page: number; x: number; y: number; w: number; h: number; chapterIdx: number; qNum: number }> = [];
-
   /** Question number → page + vertical anchor of its answer block. */
   answerPages: Record<number, { page: number; top: number }> = {};
 
@@ -1097,6 +1096,28 @@ export class PdfDoc {
       }
     }
 
+    // The instance link, in a small box above the footer note. The booklet
+    // was printed FROM an instance and the reader may want to open it —
+    // so the box carries the URL and the URL is clickable.
+    if (cfg.instanceUrl) {
+      const boxW = Math.min(pw * 0.56, 100);
+      const boxH = 9.2;
+      const boxY = ph - 28;
+      const bx = pw / 2 - boxW / 2;
+      d.setFillColor(...this.T.accentTint);
+      d.setDrawColor(...edge(this.T.accent, this.T.accentTint));
+      d.setLineWidth(0.35);
+      d.roundedRect(bx, boxY, boxW, boxH, 2.4, 2.4, "FD");
+
+      // The scheme is noise in a printed box; the host is the address.
+      const label = cfg.instanceUrl.replace(/^https?:\/\//, "").replace(/\/$/, "");
+      d.setFont(F.Hn, hs("normal"));
+      d.setFontSize(7.8 * ts);
+      d.setTextColor(...C.SLATE);
+      d.text(trunc(label, 52), pw / 2, boxY + boxH / 2 + 1.4, { align: "center" });
+      d.link(bx, boxY, boxW, boxH, { url: cfg.instanceUrl });
+    }
+
     // Footer note, whispered.
     const foot = cfg.footerNote ?? this.t("pdf.tpl.preparedByOsler");
     const footAr = hasArabic(foot);
@@ -1319,22 +1340,27 @@ export class PdfDoc {
     const density = this.L.density;
     const ts = this.L.typeScale;
 
-    this.checkPage(20);
+    this.checkPage(26);
     this.y += sp(1.5, density);
 
     // The section label ("CHAPTER 01") sits above the title, in the muted
     // tracked caps the heading row uses — quieter than the full heading,
     // because the part's own heading already dominates this block.
+    //
+    // The label gets a FULL line box. Advancing by less than its own line
+    // height put the title's cap height inside the label's body, and the
+    // two read as one collided line.
     if (opts?.num != null) {
       const label = opts.label ?? this.t("pdf.tpl.chapter");
       const num = String(opts.num).padStart(2, "0");
       const isAr = hasArabic(label);
+      const labelSize = 7.2 * ts;
       d.setFont(isAr ? "Cairo" : F.H, hs("bold"));
-      d.setFontSize(7.2 * ts);
+      d.setFontSize(labelSize);
       d.setTextColor(...C.MUTED);
       const text = isAr ? `${label} ${num}` : tracked(`${label} ${num}`);
       d.text(text, ms, this.y);
-      this.y += sp(2.2, density);
+      this.y += lh(labelSize, 1.5) + sp(0.4, density);
     }
 
     const titleAr = hasArabic(title);
@@ -1363,8 +1389,12 @@ export class PdfDoc {
       this.y += lines.length * lh(8.6 * ts, descAr ? 1.3 : 1.45) + sp(1.2, density);
     }
 
-    this.accentRule(this.y, fw * 0.35, ms, this.T.accent, 1.0);
-    this.y += 1.0 + sp(1.8, density);
+    // The rule closes the block. The question that follows starts with its
+    // own number chip, so the gap after the rule has to clear the chip's
+    // height — a smaller advance put the chip on the rule.
+    const ruleY = this.y + sp(0.6, density);
+    this.accentRule(ruleY, fw * 0.35, ms, this.T.accent, 1.0);
+    this.y = ruleY + 1.0 + sp(2.2, density);
   }
 
   // ── Question rendering ──
@@ -1715,7 +1745,10 @@ export class PdfDoc {
         w: textW + 2,
         h: 5,
         chapterIdx: opts.chapterIdx ?? -1,
-        qNum,
+        // The link is keyed by the question's LINK key, not its printed
+        // number: when the numbering restarts per source, two questions
+        // can carry the same number and the keys must stay distinct.
+        qNum: opts.linkKey ?? qNum,
       });
       d.text(fullText, x + cw, this.y, { align: "right" });
       this.y += sp(1.5, density);
@@ -1799,7 +1832,7 @@ export class PdfDoc {
     this.colTopY = this.y;
   }
 
-  drawAnswerBlock(q: FullQuestion, qNum: number, showExpl: boolean): void {
+  drawAnswerBlock(q: FullQuestion, qNum: number, showExpl: boolean, key?: number): void {
     const d = this.doc;
     const density = this.L.density;
 
@@ -1811,7 +1844,11 @@ export class PdfDoc {
     // Remember where THIS question's answer landed (page + vertical anchor)
     // so its "See Answer Key" link can jump to the block itself. A little
     // headroom above the header line keeps the label in view.
-    this.answerPages[qNum] = { page: this.page, top: Math.max(this.L.mt - 4, this.y - 8) };
+    //
+    // The key is the question's LINK key, not its printed number: a booklet
+    // that numbers per source prints "1" twice, and the second "1" would
+    // otherwise overwrite the first one's anchor.
+    this.answerPages[key ?? qNum] = { page: this.page, top: Math.max(this.L.mt - 4, this.y - 8) };
 
     this.y = this.headingRow(this.t("pdf.tpl.answers"), String(qNum), x, this.y, cw, C.SUCCESS_DEEP, C.SUCCESS_SOFT);
     this.y = this.baseAt(this.y, 8);

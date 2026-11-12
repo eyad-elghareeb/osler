@@ -28,6 +28,14 @@ export interface CoverConfig {
    */
   logoDataUrl?: string;
   /**
+   * The instance the document was printed from.
+   *
+   * Drawn in a small box at the foot of the cover, and clickable: a
+   * booklet that leaves the building should say where it came from.
+   */
+  instanceUrl?: string;
+
+  /**
    * The noun for the cover's first stat tile. The default counts CHAPTERS;
    * the advanced booklet's top level is a SOURCE, so it overrides this.
    * The forms mirror English one/many and Arabic one/dual/paucal/plural.
@@ -118,6 +126,14 @@ export interface QuestionDrawOpts {
   twoCol: boolean;
   /** Index of the chapter this question belongs to (for answer-key links). */
   chapterIdx?: number;
+  /**
+   * The key the answer-key link is filed under.
+   *
+   * Defaults to the question's printed number. A booklet that numbers per
+   * source prints "1" in every source, so the link needs a key of its own
+   * — the document-wide question index.
+   */
+  linkKey?: number;
   /** Index of the user's chosen choice (session reports) — undefined when untaken. */
   userAnswer?: number;
   /** Whether the question was submitted/revealed in the exported session. */
@@ -145,12 +161,21 @@ export interface PdfExportConfig {
 
 /**
  * One chapter (a block of questions) inside a source part.
+ *
+ * A chapter is normally a SECTION of the book: it gets a numbered opener
+ * and a line in the table of contents. A chapter marked `hidden` is only a
+ * FLOW SEGMENT — its questions continue whatever came before it, with no
+ * opener and no contents entry. Two things produce one: the synthetic
+ * chapter that collects the questions no declared chapter claimed, and a
+ * pack whose chapters were stripped (the admin asked for a flat booklet).
  */
 export interface AdvancedPdfChapter {
   id: string;
   title: string;
   description?: string;
   questions: FullQuestion[];
+  /** A flow segment, not a section of the book. */
+  hidden?: boolean;
 }
 
 /**
@@ -189,6 +214,14 @@ export interface AdvancedPdfConfig {
   includeToc: boolean;
   /** 1 = parts only, 2 = parts and their chapters. */
   tocDepth: 1 | 2;
+  /**
+   * How the questions are numbered.
+   *
+   * `continuous` numbers them 1..N across the whole booklet. `perSource`
+   * restarts at 1 in every source — the numbering a student sees in the
+   * app, where each pack is its own quiz.
+   */
+  questionNumbering: "continuous" | "perSource";
   styleMode: StyleMode;
   answersMode: "inline" | "endchapter" | "endbook" | "none";
   showExplanations: boolean;

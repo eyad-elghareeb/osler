@@ -26,8 +26,7 @@ import { lh, sp } from "../layout";
 import { F, hs } from "../fonts";
 import { tlabel } from "../text";
 import { PdfDoc } from "../doc";
-import { UNASSIGNED_CHAPTER_ID, type AdvancedPdfConfig, type FullQuestion, type QuestionDrawOpts } from "../types";
-
+import type { AdvancedPdfConfig, FullQuestion, QuestionDrawOpts } from "../types";
 /** Where each part and chapter started, learned in the measure pass. */
 interface TocTargets {
   /** Part index → the physical page its opener is on. */
@@ -70,8 +69,7 @@ function renderBooklet(cfg: AdvancedPdfConfig, known: TocTargets | null): { doc:
       },
       totalQ,
       cfg.parts.length,
-    );
-    doc.addBookmark(t("pdf.tpl.cover"));
+    );    doc.addBookmark(t("pdf.tpl.cover"));
     doc.newPage({
       header: showToc ? { label: t("pdf.tpl.contents").toUpperCase(), section: "contents" } : { label: t("pdf.tpl.questions"), section: "questions" },
     });
@@ -96,7 +94,11 @@ function renderBooklet(cfg: AdvancedPdfConfig, known: TocTargets | null): { doc:
       // the contents with nothing behind it.
       if (cfg.tocDepth > 1) {
         part.chapters.forEach((ch, ci) => {
-          if (ch.id === UNASSIGNED_CHAPTER_ID) return;
+          // A HIDDEN chapter is a flow segment, not a section of the book:
+          // it gets no contents entry. Two things produce one — the
+          // synthetic chapter that collects the questions no declared
+          // chapter claimed, and a pack whose chapters were stripped.
+          if (ch.hidden) return;
           const chTarget = known ? known.chapterPages[pi]?.[ci] : doc.page;
           doc.drawTocSubEntry(ch.title, ch.questions.length, chTarget);
         });
@@ -114,7 +116,7 @@ function renderBooklet(cfg: AdvancedPdfConfig, known: TocTargets | null): { doc:
   /** The printed chapter number, also global so two parts never show the
    *  same "CHAPTER 02". */
   let chapterNo = 0;
-  const allAnswers: Array<{ num: number; q: FullQuestion }> = [];
+  const allAnswers: Array<{ num: number; q: FullQuestion; key: number }> = [];
 
   cfg.parts.forEach((part, pi) => {
     // The part opener is full width — suspend the column flow so the fresh
@@ -135,11 +137,16 @@ function renderBooklet(cfg: AdvancedPdfConfig, known: TocTargets | null): { doc:
 
     /**
      * The chapter whose answer key is still open — the key page is drawn
-     * when the NEXT chapter starts (or when the part ends), so a
-     * synthetic chapter's questions land in the key of the chapter they
-     * continue.
+     * when the NEXT chapter starts (or when the part ends), so a hidden
+     * chapter's questions land in the key of the chapter they continue.
      */
-    let openChapter: { idx: number; no: number; title: string; item: unknown; answers: Array<{ num: number; q: FullQuestion }> } | null = null;
+    let openChapter: {
+      idx: number;
+      no: number | null;
+      title: string;
+      item: unknown;
+      answers: Array<{ num: number; q: FullQuestion; key: number }>;
+    } | null = null;
 
     const closeChapter = () => {
       if (!openChapter) return;
@@ -148,22 +155,33 @@ function renderBooklet(cfg: AdvancedPdfConfig, known: TocTargets | null): { doc:
       if (cfg.answersMode !== "endchapter" || pending.answers.length === 0) return;
       doc.newPage({ header: { label: t("pdf.tpl.answerKey").toUpperCase(), section: "answers" } });
       doc.addBookmark(t("pdf.tpl.answerKey"), pending.item);
-      doc.drawAnswerKeyBanner(t("pdf.tpl.chapterAnswerKey", { n: pending.no }));
-      for (const entry of pending.answers) doc.drawAnswerBlock(entry.q, entry.num, cfg.showExplanations);
+      doc.drawAnswerKeyBanner(
+        pending.no != null
+          ? t("pdf.tpl.chapterAnswerKey", { n: pending.no })
+          : t("pdf.tpl.partAnswerKey"),
+      );
+      for (const entry of pending.answers) {
+        doc.drawAnswerBlock(entry.q, entry.num, cfg.showExplanations, entry.key);
+      }
       // Resolve AFTER the blocks are drawn — each block records the page it
       // landed on, so every question's link can target its own answer.
       doc.resolveAnswerKeyLinks(pending.idx);
     };
 
+    // The question number: per source it restarts at 1, across the booklet
+    // it runs 1..N. The LINK key stays document-wide either way — two
+    // sources can both print "1".
+    let partQ = 0;
+
     part.chapters.forEach((ch, ci) => {
       const isFirstOfPart = ci === 0;
-      const isSynthetic = ch.id === UNASSIGNED_CHAPTER_ID;
+      const isHidden = ch.hidden === true;
 
       // A chapter inside a multi-chapter part gets its own opener; the first
       // chapter of a part shares the part's opener, so it is not repeated.
-      // The synthetic chapter gets NEITHER — its questions simply continue
-      // the flow of the chapter before it.
-      if (!isSynthetic) {
+      // A HIDDEN chapter gets NEITHER — its questions simply continue the
+      // flow of the chapter before it.
+      if (!isHidden) {
         closeChapter();
         if (!isFirstOfPart) {
           doc.twoColEnabled = false;
@@ -189,13 +207,20 @@ function renderBooklet(cfg: AdvancedPdfConfig, known: TocTargets | null): { doc:
       chapterPages[pi] = chapterPages[pi] ?? [];
       chapterPages[pi][ci] = doc.page;
 
-      // The synthetic chapter continues the previous one, so its questions
-      // link to THAT chapter's key — and it shares its link index.
-      const chapterIdx = isSynthetic ? (openChapter?.idx ?? chapterSeq) : chapterSeq++;
-      const chItem = doc.addBookmark(
-        multiPart && part.chapters.length > 1 ? `${String(pi + 1)}.${String(ci + 1)} ${ch.title}` : ch.title,
-        chapterItem,
-      );
+      // A hidden chapter continues the previous one, so its questions link
+      // to THAT chapter's key — and it shares its link index. When it
+      // starts a part there is no chapter to continue, so it opens one of
+      // its own: the questions still need a key to point at.
+      const chapterIdx = isHidden && openChapter ? openChapter.idx : chapterSeq++;
+      // A hidden chapter gets NO bookmark of its own — its title is gone
+      // from the booklet, so it must be gone from the outline too. Its
+      // answer key hangs under the part instead.
+      const chItem = isHidden
+        ? chapterItem
+        : doc.addBookmark(
+            multiPart && part.chapters.length > 1 ? `${String(pi + 1)}.${String(ci + 1)} ${ch.title}` : ch.title,
+            chapterItem,
+          );
 
       const drawOpts: QuestionDrawOpts = {
         answersMode: cfg.answersMode,
@@ -203,23 +228,38 @@ function renderBooklet(cfg: AdvancedPdfConfig, known: TocTargets | null): { doc:
         styleMode: cfg.styleMode,
         twoCol: cfg.twoCol,
         chapterIdx,
+        linkKey: globalQ + 1,
       };
       doc.beginFlow(cfg.twoCol);
 
-      const chapterAnswers: Array<{ num: number; q: FullQuestion }> = [];
+      const chapterAnswers: Array<{ num: number; q: FullQuestion; key: number }> = [];
       for (const q of ch.questions) {
         globalQ++;
-        doc.drawQuestion(q, globalQ, drawOpts);
+        partQ++;
+        const printed = cfg.questionNumbering === "perSource" ? partQ : globalQ;
+        doc.drawQuestion(q, printed, drawOpts);
         if (cfg.answersMode !== "inline" && cfg.answersMode !== "none" && !q.isWritten) {
-          const entry = { num: globalQ, q };
+          const entry = { num: printed, q, key: globalQ };
           allAnswers.push(entry);
           chapterAnswers.push(entry);
         }
       }
 
-      if (isSynthetic) {
-        // Fold into the chapter being continued.
-        if (openChapter) openChapter.answers.push(...chapterAnswers);
+      if (isHidden) {
+        // Fold into the chapter being continued. When it starts the part
+        // there is none, so it opens a chapter of its own — with no
+        // printed number, because a stripped part has no chapters.
+        if (openChapter) {
+          openChapter.answers.push(...chapterAnswers);
+        } else {
+          openChapter = {
+            idx: chapterIdx,
+            no: null,
+            title: ch.title,
+            item: chItem,
+            answers: chapterAnswers,
+          };
+        }
       } else {
         openChapter = {
           idx: chapterIdx,
@@ -238,7 +278,9 @@ function renderBooklet(cfg: AdvancedPdfConfig, known: TocTargets | null): { doc:
     doc.newPage({ header: { label: t("pdf.tpl.answerKey").toUpperCase(), section: "answers" } });
     doc.addBookmark(t("pdf.tpl.answerKey"));
     doc.drawAnswerKeyBanner(t("pdf.tpl.completeAnswerKey"));
-    for (const entry of allAnswers) doc.drawAnswerBlock(entry.q, entry.num, cfg.showExplanations);
+    for (const entry of allAnswers) {
+      doc.drawAnswerBlock(entry.q, entry.num, cfg.showExplanations, entry.key);
+    }
     doc.resolveAnswerKeyLinks(-1);
   }
 
