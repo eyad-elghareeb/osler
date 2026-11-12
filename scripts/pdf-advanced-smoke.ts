@@ -7,8 +7,10 @@
  * page count, contents links pointing at real pages, and the bookmarks.
  */
 import { generateAdvancedPdf } from "../src/lib/osler/pdf/index";
+import { imageBox } from "../src/lib/osler/pdf/images";
 import type { jsPDF } from "jspdf";
 import type { AdvancedPdfConfig, AdvancedPdfPart } from "../src/lib/osler/pdf/types";
+import { solidPng } from "./png-fixture";
 
 function assert(cond: unknown, msg: string): void {
   if (!cond) {
@@ -179,6 +181,74 @@ async function main(): Promise<void> {
   assert(
     syntheticOnly.getNumberOfPages() < realChapter.getNumberOfPages(),
     `the synthetic chapter costs no opener page (${syntheticOnly.getNumberOfPages()} < ${realChapter.getNumberOfPages()})`,
+  );
+
+  // ── Figures ──
+  // The sizing box is what the page layout and the estimate both use, so
+  // it gets its own contract: fit the column, respect the height cap, and
+  // never enlarge a small figure past its natural size.
+  assert(
+    imageBox({ width: 400, height: 200 }, 100, 100).w === 100 &&
+      imageBox({ width: 400, height: 200 }, 100, 100).h === 50,
+    "a wide figure is scaled to the column width",
+  );
+  assert(
+    imageBox({ width: 400, height: 400 }, 100, 100).h === 100,
+    "a tall figure respects the height cap",
+  );
+  assert(
+    imageBox({ width: 40, height: 40 }, 100, 100).w === 40,
+    "a small figure is never enlarged",
+  );
+
+  // A question with a figure must print it — and the figure's height has
+  // to be RESERVED, or the page overflows its footer.
+  const png = solidPng(320, 200);
+  const withFigure = await generateAdvancedPdf({
+    ...baseConfig,
+    answersMode: "none",
+    parts: [
+      {
+        id: "fig",
+        title: "With a figure",
+        meta: "2 questions",
+        chapters: [
+          {
+            id: "fig-1",
+            title: "Figure",
+            questions: [
+              {
+                ...q(),
+                images: [{ data: png, width: 320, height: 200, alt: "A 12-lead ECG" }],
+              },
+              q(),
+            ],
+          },
+        ],
+      },
+    ],
+  });
+  const withoutFigure = await generateAdvancedPdf({
+    ...baseConfig,
+    answersMode: "none",
+    parts: [
+      {
+        id: "fig",
+        title: "With a figure",
+        meta: "2 questions",
+        chapters: [{ id: "fig-1", title: "Figure", questions: [q(), q()] }],
+      },
+    ],
+  });
+  const figureSize = withFigure.output("arraybuffer").byteLength;
+  const plainSize = withoutFigure.output("arraybuffer").byteLength;
+  assert(
+    figureSize > plainSize + 500,
+    `the figure is embedded in the page (${figureSize} vs ${plainSize} bytes)`,
+  );
+  assert(
+    withFigure.getNumberOfPages() >= withoutFigure.getNumberOfPages(),
+    "the figure's height is reserved, never overrunning the page",
   );
 
   console.log("\nadvanced booklet smoke test done");

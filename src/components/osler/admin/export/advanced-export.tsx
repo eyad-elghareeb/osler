@@ -30,6 +30,7 @@ import { useToast } from "@/hooks/use-toast";
 import { ensureUiLang } from "@/lib/osler/i18n";
 import {
   buildPart,
+  chaptersOf,
   countTagsAcross,
   regroupIntoFixedSize,
   type TagFacet,
@@ -120,15 +121,17 @@ export function AdvancedExport() {
   const [busy, setBusy] = React.useState(false);
   const [titleTouched, setTitleTouched] = React.useState(false);
 
-  const { sources, loading, error, reload } = useExportCatalog();
+  const { sources, tree, loading, error, reload } = useExportCatalog();
   const selectedSources = React.useMemo(
     () => sources.filter((s) => selectedIds.has(s.id)),
     [sources, selectedIds],
   );
   const { loaded } = useSourceBodies(selectedSources);
 
-  // The title defaults to a sensible booklet name until the admin edits it.
-  const effectiveTitle = titleTouched ? title : t("admin.export.defaultTitle");
+  // The title defaults to a sensible booklet name until the admin edits it,
+  // and falls back to it again if the admin clears the field — an empty
+  // title would otherwise be saved as "export.pdf".
+  const effectiveTitle = (titleTouched ? title : "").trim() || t("admin.export.defaultTitle");
   const effectiveSubtitle = subtitle.trim();
   const effectiveAuthor = author.trim() || t("admin.export.defaultAuthor");
 
@@ -145,14 +148,29 @@ export function AdvancedExport() {
     const fallback = t("admin.export.chapters.all");
     const built: AdvancedPdfPart[] = [];
     for (const source of selectedSources) {
-      const content = loaded.get(source.id)?.content;
-      if (!content) continue;
-      const part = buildPart(source, content, tags, fallback);
+      const loadedSource = loaded.get(source.id);
+      if (!loadedSource?.content) continue;
+      const part = buildPart(source, loadedSource.pool, {
+        tags,
+        fallbackChapterTitle: fallback,
+        chapters: chaptersOf(loadedSource.content),
+        images: loadedSource.images,
+      });
       if (part.chapters.length === 0) continue;
       built.push(chapterMode === "fixed" ? regroupIntoFixedSize(part, chapterSize) : part);
     }
     return built;
   }, [selectedSources, loaded, tags, chapterMode, chapterSize, t]);
+
+  /** Sources whose body could not be read — they contribute nothing and
+   *  the admin must be told which, or a pack silently vanishes. */
+  const failedSources = React.useMemo(
+    () => selectedSources.filter((s) => {
+      const entry = loaded.get(s.id);
+      return entry ? !!entry.error : false;
+    }),
+    [selectedSources, loaded],
+  );
 
   const totalQuestions = React.useMemo(
     () => parts.reduce((n, p) => n + p.chapters.reduce((m, c) => m + c.questions.length, 0), 0),
@@ -280,10 +298,12 @@ export function AdvancedExport() {
         <div className="space-y-4">
           <SourcePicker
             sources={sources}
+            tree={tree}
             selected={selectedIds}
             onChange={setSelectedIds}
             loading={loading}
             disabled={busy}
+            failed={new Set(failedSources.map((s) => s.id))}
           />
 
           <TagFilter

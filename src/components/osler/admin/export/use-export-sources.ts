@@ -23,8 +23,12 @@
 
 import * as React from "react";
 import { loadCategoryTree, loadNodeContent, flattenTree } from "@/lib/osler/content";
+import { localContentUrl } from "@/lib/osler/content-url";
 import { contentToQuestions, type PoolQuestion } from "@/lib/osler/qbank-pool";
-import type { AnyContent, ContentTreeNode } from "@/lib/osler/types";
+import { resolveContentAsset } from "@/lib/osler/richtext";
+import { fetchPdfImage } from "@/lib/osler/pdf/images";
+import type { PdfImage } from "@/lib/osler/pdf";
+import type { AnyContent, ContentTreeNode, EngineType } from "@/lib/osler/types";
 import { adminApi, type ContentObject } from "@/components/osler/admin/admin-api";
 import { CATEGORIES } from "@/components/osler/admin/content-studio/types";
 import type { PartSource } from "@/lib/osler/pdf/advanced-sources";
@@ -53,10 +57,33 @@ export interface ExportSource extends PartSource {
 /** The catalog plus its load state. */
 export interface ExportCatalog {
   sources: ExportSource[];
+  /** The folder tree the sources live in — the same structure the content
+   *  index publishes, so the admin navigates by folder like everywhere else. */
+  tree: ContentTreeNode[];
   loading: boolean;
   error: string | null;
   /** Re-read the catalog (after a publish). */
   reload: () => void;
+}
+
+/**
+ * Keep only the nodes that can be exported, and the folders that hold them.
+ *
+ * A folder's own type is inherited from the category, so the filter runs on
+ * the type, not on the folder's shape.
+ */
+function pruneToTypes(nodes: ContentTreeNode[], types: Set<string>): ContentTreeNode[] {
+  const out: ContentTreeNode[] = [];
+  for (const node of nodes) {
+    if (!types.has(node.type)) continue;
+    if (node.items.length === 0) {
+      out.push(node);
+      continue;
+    }
+    const children = pruneToTypes(node.items, types);
+    if (children.length > 0) out.push({ ...node, items: children });
+  }
+  return out;
 }
 
 /** Question-bearing engine types — the ones a booklet can print. */
@@ -97,6 +124,66 @@ function isExportableDraft(obj: ContentObject): boolean {
 }
 
 /**
+ * Resolve and rasterize a pack's clinical figures.
+ *
+ * A figure is part of the question — an ECG trace without it asks the
+ * reader to guess what they would have seen — so the figures are fetched
+ * with the pack and printed above the stem.
+ *
+ * Only published packs carry a student-facing image URL; a draft's assets
+ * live behind the admin API and are not addressable from the browser.
+ */
+async function resolveSourceImages(
+  source: ExportSource,
+  pool: PoolQuestion[],
+): Promise<Map<string, PdfImage[]>> {
+  const out = new Map<string, PdfImage[]>();
+  if (source.origin !== "published") return out;
+  for (const q of pool) {
+    const list = normalizeImages(q.images);
+    if (!list.length) continue;
+    const images: PdfImage[] = [];
+    for (const img of list) {
+      const { primary, fallback } = figureUrls(img.src, source.category, source.path);
+      let resolved = await fetchPdfImage(primary, img.alt ?? img.caption);
+      // The remote copy may be absent (a pack published without its
+      // figures); the bundled copy is the same asset.
+      if (!resolved && fallback !== primary) resolved = await fetchPdfImage(fallback, img.alt ?? img.caption);
+      if (resolved) images.push(resolved);
+    }
+    if (images.length) out.set(q.id, images);
+  }
+  return out;
+}
+
+/**
+ * Where a figure lives: the published URL, and the bundled copy behind it.
+ *
+ * A bare filename resolves against the pack's own `images/` folder, the
+ * same rule the on-screen renderer uses.
+ */
+function figureUrls(
+  src: string,
+  category: string,
+  packPath: string,
+): { primary: string; fallback: string } {
+  const absolute = /^(https?:)?\/\//.test(src) || src.startsWith("data:") || src.startsWith("/");
+  const primary = resolveContentAsset(src, category, packPath);
+  if (absolute) return { primary, fallback: primary };
+  const base = src.includes("/") ? src : `images/${src}`;
+  return { primary, fallback: localContentUrl(category, `${packPath}${base}`) };
+}
+
+/** A question's figures as a list — the field is a single image or an array. */
+function normalizeImages(field: unknown): Array<{ src: string; alt?: string; caption?: string }> {
+  if (!field) return [];
+  const list = Array.isArray(field) ? field : [field];
+  return list
+    .map((item) => (typeof item === "string" ? { src: item } : item))
+    .filter((item): item is { src: string; alt?: string; caption?: string } => Boolean(item?.src));
+}
+
+/**
  * The catalog of exportable sources.
  *
  * The published list comes from the public content index (the same
@@ -107,6 +194,7 @@ function isExportableDraft(obj: ContentObject): boolean {
 export function useExportCatalog(options?: { includeDrafts?: boolean }): ExportCatalog {
   const includeDrafts = options?.includeDrafts ?? true;
   const [sources, setSources] = React.useState<ExportSource[]>([]);
+  const [tree, setTree] = React.useState<ContentTreeNode[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
   const [nonce, setNonce] = React.useState(0);
@@ -135,11 +223,18 @@ export function useExportCatalog(options?: { includeDrafts?: boolean }): ExportC
         for (const { cat, nodes } of trees) {
           for (const leaf of flattenTree(nodes)) {
             if (!QUESTION_TYPES.has(leaf.type)) continue;
+            // A folder with no data files is a branch the index still
+            // lists — offering it as a source would select a pack that
+            // silently exports nothing.
+            if (!(leaf.files ?? []).some((f) => f.endsWith(".json"))) continue;
             published.push({
               id: leaf.uid,
               title: leaf.title,
               category: cat.folder,
-              path: leaf.path.replace(/\/$/, ""),
+              // The path KEEPS its trailing slash: the content URL builder
+              // appends the file name to it, and dropping the slash welds
+              // "acute-coronary" and "images/" into one broken segment.
+              path: leaf.path,
               type: leaf.type,
               questionCount: leaf.questionCount ?? 0,
               tags: leaf.tags ?? [],
@@ -182,7 +277,34 @@ export function useExportCatalog(options?: { includeDrafts?: boolean }): ExportC
         // A published pack and its draft twin are the same content; the
         // published copy is the one students see, so it wins.
         const publishedIds = new Set(published.map((p) => p.id));
-        setSources([...published, ...drafts.filter((d) => !publishedIds.has(d.id))]);
+        const visibleDrafts = drafts.filter((d) => !publishedIds.has(d.id));
+        setSources([...published, ...visibleDrafts]);
+
+        // The folder tree: the published packs keep the structure the
+        // content index gives them, and the drafts sit under one folder of
+        // their own (they have no published location yet).
+        const publishedTree = pruneToTypes(
+          trees.flatMap(({ nodes }) => nodes),
+          QUESTION_TYPES,
+        ).filter((node) => node.items.length > 0 || publishedIds.has(node.uid));
+        const draftTree: ContentTreeNode[] = visibleDrafts.length
+          ? [
+              {
+                uid: "export-drafts",
+                title: "Drafts",
+                type: "quiz",
+                path: "",
+                items: visibleDrafts.map((d) => ({
+                  uid: d.id,
+                  title: d.title,
+                  type: d.type as EngineType,
+                  path: d.path,
+                  items: [] as ContentTreeNode[],
+                })),
+              },
+            ]
+          : [];
+        setTree([...publishedTree, ...draftTree]);
       } catch (err) {
         if (!cancelled) setError(err instanceof Error ? err.message : String(err));
       } finally {
@@ -198,7 +320,7 @@ export function useExportCatalog(options?: { includeDrafts?: boolean }): ExportC
 
   const reload = React.useCallback(() => setNonce((n) => n + 1), []);
 
-  return { sources, loading, error, reload };
+  return { sources, tree, loading, error, reload };
 }
 
 /**
@@ -213,6 +335,8 @@ export interface LoadedSource {
   content: AnyContent | null;
   /** The question pool for this source (unfiltered). */
   pool: PoolQuestion[];
+  /** Rasterized clinical figures, keyed by the pool question's id. */
+  images: Map<string, PdfImage[]>;
   error: string | null;
 }
 
@@ -250,12 +374,14 @@ export function useSourceBodies(selected: ExportSource[]): {
         try {
           const content = await source.load();
           const pool = content ? contentToQuestions(content, source.id, source.title) : [];
-          cacheRef.current.set(source.id, { source, content, pool, error: content ? null : "unavailable" });
+          const images = await resolveSourceImages(source, pool);
+          cacheRef.current.set(source.id, { source, content, pool, images, error: content ? null : "unavailable" });
         } catch (err) {
           cacheRef.current.set(source.id, {
             source,
             content: null,
             pool: [],
+            images: new Map(),
             error: err instanceof Error ? err.message : String(err),
           });
         }

@@ -54,6 +54,26 @@ export interface QuestionReviewItem {
   unanswered: boolean;
 }
 
+/**
+ * A rasterized image, ready for the page.
+ *
+ * jsPDF embeds raster formats only, so an SVG asset (an ECG trace, a
+ * diagram) is rasterized to PNG before it reaches the document. The pixel
+ * dimensions are carried alongside the data so the layout can size the
+ * image WITHOUT measuring it again — the estimate and the draw must agree
+ * on the box, or the page overflows.
+ */
+export interface PdfImage {
+  /** PNG or JPEG data URL. */
+  data: string;
+  /** Natural pixel width. */
+  width: number;
+  /** Natural pixel height. */
+  height: number;
+  /** Caption text drawn under the image. */
+  alt?: string;
+}
+
 export interface FullQuestion {
   stem: string;
   choices: string[];
@@ -64,6 +84,8 @@ export interface FullQuestion {
   difficulty?: string;
   tags?: string[];
   rubric?: string[];
+  /** Images shown above the stem (a clinical figure, an ECG trace). */
+  images?: PdfImage[];
 }
 
 export interface PdfExportOptions {

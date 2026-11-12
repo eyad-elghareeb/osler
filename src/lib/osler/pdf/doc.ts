@@ -12,6 +12,7 @@ import type { StringKey } from "@/lib/osler/i18n";
 import { C, DOC_THEMES, R, edge, type PdfDocTheme, type RGB, type SectionKey, type ThemePalette } from "./tokens";
 import { computeLayout, lh, sp, type Layout, type PdfPageConfig, type StyleMode } from "./layout";
 import { choiceLetter, clamp, makeT, normalizeText, ordinalSuffix, stripMd, tracked, tlabel, trunc, truncWords } from "./text";
+import { imageBox } from "./images";
 import { F, hs, resolveFonts } from "./fonts";
 import { drawCheck, drawCross, drawInfo, drawPulseMark, drawWarning } from "./icons";
 import type {
@@ -1215,7 +1216,13 @@ export class PdfDoc {
    * app's numbered section heading above the title, so the chapter is
    * addressable the same way a section is on screen.
    */
-  drawChapterHeader(chNum: number, title: string, desc: string, isSingle: boolean): void {
+  drawChapterHeader(
+    chNum: number,
+    title: string,
+    desc: string,
+    isSingle: boolean,
+    opts?: { label?: string },
+  ): void {
     const d = this.doc;
     const fw = this.L.fw;
     const ms = this.L.ms;
@@ -1253,7 +1260,11 @@ export class PdfDoc {
       this.y += 1.0 + sp(1.5, density);
     } else {
       this.checkPage(34);
-      this.y = this.headingRow(this.t("pdf.tpl.chapter"), String(chNum).padStart(2, "0"), ms, this.y, fw, this.T.accent, this.T.accentTint, false);
+      // The section label is the document's own word for this level: a
+      // single-chapter booklet calls it a CHAPTER, the advanced booklet's
+      // top level is a SOURCE.
+      const sectionLabel = opts?.label ?? this.t("pdf.tpl.chapter");
+      this.y = this.headingRow(sectionLabel, String(chNum).padStart(2, "0"), ms, this.y, fw, this.T.accent, this.T.accentTint, false);
       // The heading returns a top, not a baseline: place the title's em-box
       // there so its ascenders clear the chip instead of rising into it.
       this.y = this.baseAt(this.y, 16 * ts);
@@ -1297,7 +1308,11 @@ export class PdfDoc {
    * two-chapter pack. This is the in-flow variant: a smaller title with a
    * rule, drawn where the questions begin.
    */
-  drawChapterSubHeader(title: string, desc: string): void {
+  drawChapterSubHeader(
+    title: string,
+    desc: string,
+    opts?: { num?: number; label?: string },
+  ): void {
     const d = this.doc;
     const fw = this.L.fw;
     const ms = this.L.ms;
@@ -1306,6 +1321,21 @@ export class PdfDoc {
 
     this.checkPage(20);
     this.y += sp(1.5, density);
+
+    // The section label ("CHAPTER 01") sits above the title, in the muted
+    // tracked caps the heading row uses — quieter than the full heading,
+    // because the part's own heading already dominates this block.
+    if (opts?.num != null) {
+      const label = opts.label ?? this.t("pdf.tpl.chapter");
+      const num = String(opts.num).padStart(2, "0");
+      const isAr = hasArabic(label);
+      d.setFont(isAr ? "Cairo" : F.H, hs("bold"));
+      d.setFontSize(7.2 * ts);
+      d.setTextColor(...C.MUTED);
+      const text = isAr ? `${label} ${num}` : tracked(`${label} ${num}`);
+      d.text(text, ms, this.y);
+      this.y += sp(2.2, density);
+    }
 
     const titleAr = hasArabic(title);
     const size = 12.5 * ts;
@@ -1361,6 +1391,24 @@ export class PdfDoc {
       // headingRowH() is the exact height headingRow() consumes; the extra
       // 0.6mm is the same slack the previous fixed estimate carried.
       h += this.headingRowH() + 0.6;
+    }
+
+    // ── Figures ──
+    // The figures sit above the stem, so their height is reserved BEFORE
+    // the stem is measured. The box is computed through the same helper
+    // the draw uses — a disagreement here is how a page overruns its
+    // footer.
+    for (const img of q.images ?? []) {
+      const box = imageBox(img, cw - 2, this.L.ph * 0.42);
+      if (!box.w || !box.h) continue;
+      h += box.h + sp(1.6, density);
+      if (img.alt) {
+        const altAr = hasArabic(img.alt);
+        d.setFont(altAr ? "Cairo" : F.Bi, hs(altAr ? "normal" : "italic"));
+        d.setFontSize(7.6 * ts);
+        const lines = d.splitTextToSize(normalizeText(stripMd(img.alt)), cw - 12).length;
+        h += lines * lh(7.6 * ts, altAr ? 1.3 : 1.35) + sp(0.5, density);
+      }
     }
 
     // ── Stem ──
@@ -1427,6 +1475,68 @@ export class PdfDoc {
     return h;
   }
 
+  /**
+   * The box a question's figures occupy, in millimetres.
+   *
+   * The estimate and the draw MUST agree on this box or the page
+   * overflows its footer — so both go through this one function.
+   */
+  private imageBoxFor(q: FullQuestion, cw: number): { w: number; h: number }[] {
+    if (!q.images?.length) return [];
+    const maxW = cw - 2;
+    const maxH = this.L.ph * 0.42;
+    return q.images.map((img) => imageBox(img, maxW, maxH)).filter((b) => b.w > 0 && b.h > 0);
+  }
+
+  /**
+   * Draw a question's figures above the stem.
+   *
+   * A clinical figure is part of the question — an ECG trace without it
+   * asks the reader to guess what they would have seen. Each figure is
+   * framed in a hairline (print has no drop shadow) with its caption
+   * beneath, in the muted italic the article body uses for captions.
+   */
+  private drawQuestionImages(q: FullQuestion, cw: number): void {
+    if (!q.images?.length) return;
+    const d = this.doc;
+    const density = this.L.density;
+    const ts = this.L.typeScale;
+
+    q.images.forEach((img, i) => {
+      const box = imageBox(img, cw - 2, this.L.ph * 0.42);
+      if (!box.w || !box.h) return;
+      this.checkPage(box.h + 8);
+      // checkPage may have flipped to the other column — draw where the
+      // content actually is now.
+      const x = this.colX + (cw - box.w) / 2;
+      const y = this.y;
+
+      d.setFillColor(255, 255, 255);
+      d.setDrawColor(...C.RULE);
+      d.setLineWidth(0.3);
+      d.rect(x, y, box.w, box.h, "FD");
+      try {
+        d.addImage(img.data, "PNG", x + 0.3, y + 0.3, box.w - 0.6, box.h - 0.6);
+      } catch {
+        // An undecodable raster leaves an empty frame rather than breaking
+        // the page.
+      }
+      this.y += box.h;
+
+      if (img.alt) {
+        const altAr = hasArabic(img.alt);
+        d.setFont(altAr ? "Cairo" : F.Bi, hs(altAr ? "normal" : "italic"));
+        d.setFontSize(7.6 * ts);
+        d.setTextColor(...C.MUTED);
+        const lines = d.splitTextToSize(normalizeText(stripMd(img.alt)), cw - 12);
+        if (altAr) d.text(lines, x + box.w, this.y + 2, { align: "right" });
+        else d.text(lines, x, this.y + 2);
+        this.y += lines.length * lh(7.6 * ts, altAr ? 1.3 : 1.35) + sp(0.5, density);
+      }
+      this.y += sp(i === q.images!.length - 1 ? 1.6 : 0.8, density);
+    });
+  }
+
   drawQuestion(q: FullQuestion, qNum: number, opts: QuestionDrawOpts): void {
     const d = this.doc;
     const density = this.L.density;
@@ -1475,6 +1585,9 @@ export class PdfDoc {
         else this.badge(word, x, pillCy, tone, tint, 7.2, x + cw);
       }
     }
+
+    // ── Figures ──
+    this.drawQuestionImages(q, cw);
 
     // ── Stem ──
     if (q.stem) {

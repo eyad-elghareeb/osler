@@ -31,6 +31,7 @@ export type {
   FullQuestion,
   PdfExportConfig,
   PdfExportOptions,
+  PdfImage,
   PdfLang,
   QuestionReviewItem,
   ResultsPdfConfig,

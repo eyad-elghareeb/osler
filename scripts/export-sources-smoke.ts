@@ -117,7 +117,10 @@ function main(): void {
   );
 
   // ── A part carries its own title, meta and questions ──
-  const part = buildPart(source("p1", "Cardiology"), packWithChapters, [], "All questions");
+  const part = buildPart(source("p1", "Cardiology"), contentToQuestions(packWithChapters, "p1", "Cardiology"), {
+    fallbackChapterTitle: "All questions",
+    chapters: chaptersOf(packWithChapters),
+  });
   assert(part.title === "Cardiology", "the part carries the pack's title");
   assert(part.chapters.length === 2, "the part carries the pack's chapters");
   assert(/\d+ questions/.test(part.meta ?? ""), "the part carries a question count");
@@ -161,7 +164,10 @@ function main(): void {
       },
     ],
   } as unknown as AnyContent;
-  const writtenPart = buildPart(source("p3", "Written"), writtenPack, [], "All questions");
+  const writtenPart = buildPart(source("p3", "Written"), contentToQuestions(writtenPack, "p3", "Written"), {
+    fallbackChapterTitle: "All questions",
+    chapters: chaptersOf(writtenPack),
+  });
   assert(writtenPart.chapters.length === 1, "the written pack becomes one chapter");
   assert(writtenPart.chapters[0].questions.length === 1, "the written prompt is kept");
   assert(
@@ -189,7 +195,10 @@ function main(): void {
       },
     ],
   } as unknown as AnyContent;
-  const emqPart = buildPart(source("p4", "EMQ"), emqPack, [], "All questions");
+  const emqPart = buildPart(source("p4", "EMQ"), contentToQuestions(emqPack, "p4", "EMQ"), {
+    fallbackChapterTitle: "All questions",
+    chapters: chaptersOf(emqPack),
+  });
   assert(emqPart.chapters[0].questions.length === 2, "the EMQ set expanded into its 2 stems");
   assert(
     emqPart.chapters[0].questions[0].choices.length === 4,

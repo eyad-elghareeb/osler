@@ -23,9 +23,9 @@
  */
 
 import type { AnyContent, ContentChapter, ContentTreeNode } from "@/lib/osler/types";
-import { contentToQuestions, type PoolQuestion } from "@/lib/osler/qbank-pool";
+import type { PoolQuestion } from "@/lib/osler/qbank-pool";
 import { UNASSIGNED_CHAPTER_ID } from "./types";
-import type { AdvancedPdfChapter, AdvancedPdfPart, FullQuestion } from "./types";
+import type { AdvancedPdfChapter, AdvancedPdfPart, FullQuestion, PdfImage } from "./types";
 
 /**
  * The minimum a part builder needs to know about its source.
@@ -42,7 +42,10 @@ export interface PartSource {
 }
 
 /** Flatten a pack body into printable questions, keeping the tags. */
-export function poolToFullQuestions(pool: PoolQuestion[]): FullQuestion[] {
+export function poolToFullQuestions(
+  pool: PoolQuestion[],
+  images?: Map<string, PdfImage[]>,
+): FullQuestion[] {
   return pool.map((q) => ({
     stem: q.stem,
     choices: q.choices ?? [],
@@ -55,6 +58,7 @@ export function poolToFullQuestions(pool: PoolQuestion[]): FullQuestion[] {
     difficulty: q.difficulty,
     tags: q.tags,
     rubric: q.rubric,
+    images: images?.get(q.id),
   }));
 }
 
@@ -94,13 +98,14 @@ export function buildChapters(
   pool: PoolQuestion[],
   chapters: ContentChapter[] | undefined,
   fallbackTitle: string,
+  images?: Map<string, PdfImage[]>,
 ): AdvancedPdfChapter[] {
   const out: AdvancedPdfChapter[] = [];
   const claimed = new Set<number>();
 
   const take = (indexes: number[], chapter: AdvancedPdfChapter) => {
     indexes.forEach((i) => claimed.add(i));
-    out.push({ ...chapter, questions: poolToFullQuestions(indexes.sort((a, b) => a - b).map((i) => pool[i])) });
+    out.push({ ...chapter, questions: poolToFullQuestions(indexes.sort((a, b) => a - b).map((i) => pool[i]), images) });
   };
 
   if (Array.isArray(chapters) && chapters.length > 0) {
@@ -164,21 +169,32 @@ export function chaptersOf(content: AnyContent): ContentChapter[] | undefined {
   return Array.isArray(chapters) ? chapters : undefined;
 }
 
+/** How one part is assembled from its source's question pool. */
+export interface BuildPartOptions {
+  /** The topics to keep — empty keeps everything. */
+  tags?: string[];
+  /** The title of the single fallback chapter, for a pack with no chapters. */
+  fallbackChapterTitle: string;
+  /** The pack's own declared chapters (titles, descriptions, order). */
+  chapters?: ContentChapter[];
+  /** Rasterized figures, keyed by the pool question's id. */
+  images?: Map<string, PdfImage[]>;
+}
+
 /**
- * Build one part (one source pack) from a loaded body.
+ * Build one part (one source pack) from its question pool.
  *
- * `chapterTitle` is the title of the single fallback chapter when the pack
- * declares no chapters of its own.
+ * The pool is passed in rather than the body: the caller already built it
+ * (it needs the pool to resolve the pack's figures), and building it twice
+ * would mean asking the same questions twice.
  */
 export function buildPart(
   source: PartSource,
-  content: AnyContent,
-  selectedTags: string[],
-  fallbackChapterTitle: string,
+  pool: PoolQuestion[],
+  opts: BuildPartOptions,
 ): AdvancedPdfPart {
-  const pool = contentToQuestions(content, source.id, source.title);
-  const filtered = filterPoolByTags(pool, selectedTags);
-  const chapters = buildChapters(filtered, chaptersOf(content), fallbackChapterTitle);
+  const filtered = filterPoolByTags(pool, opts.tags ?? []);
+  const chapters = buildChapters(filtered, opts.chapters, opts.fallbackChapterTitle, opts.images);
   const qCount = chapters.reduce((n, c) => n + c.questions.length, 0);
   return {
     id: source.id,
