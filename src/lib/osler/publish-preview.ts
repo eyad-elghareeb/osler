@@ -23,12 +23,21 @@ const FIELD_KEYS: Array<{ field: string; keys: string[] }> = [
   { field: "rubric", keys: ["rubric"] },
 ];
 
+/** Sort object keys so a raw-JSON reformat is not reported as a change;
+ *  array order is preserved because option order is meaningful. */
+function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
+  const obj = value as Record<string, unknown>;
+  return `{${Object.keys(obj).sort().map((key) => `${JSON.stringify(key)}:${stableStringify(obj[key])}`).join(",")}}`;
+}
+
 function asText(value: unknown): string | null {
   if (value == null) return null;
   if (typeof value === "string") return value;
   if (typeof value === "number" || typeof value === "boolean") return String(value);
   if (Array.isArray(value)) return value.map(asText).filter((v): v is string => v != null).join("\n");
-  try { return JSON.stringify(value); } catch { return null; }
+  try { return stableStringify(value); } catch { return null; }
 }
 
 function firstField(source: Record<string, unknown>, keys: string[]): string | null {
@@ -76,7 +85,7 @@ export function previewPublishChanges(
   const questions: PublishPreview["questions"] = [];
   for (const [qid, next] of draft) {
     const prev = published.get(qid);
-    if (!prev || JSON.stringify(prev) === JSON.stringify(next)) continue;
+    if (!prev || stableStringify(prev) === stableStringify(next)) continue;
     const fields = FIELD_KEYS
       .filter(({ keys }) => firstField(prev, keys) !== firstField(next, keys))
       .map(({ field }) => field);

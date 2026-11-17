@@ -12,5 +12,5 @@ CREATE TABLE IF NOT EXISTS content_edit_events (
   created_at      INTEGER NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS idx_content_edit_events_seq ON content_edit_events(id);
+-- id is already INTEGER PRIMARY KEY; only the pack lookup needs an index.
 CREATE INDEX IF NOT EXISTS idx_content_edit_events_pack ON content_edit_events(pack_uid, id);

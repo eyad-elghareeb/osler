@@ -106,10 +106,9 @@ export async function fetchContentEditEvents(
   if (!baseUrl || typeof fetch === "undefined") return null;
   try {
     const url = `${baseUrl.replace(/\/$/, "")}/v1/content/edit-events?since=${encodeURIComponent(String(since))}`;
-    const res = await fetch(url, {
-      cache: "no-store",
-      headers: since > 0 ? { "If-None-Match": `"${since}"` } : undefined,
-    });
+    // The worker answers 304 from its cheap MAX(id) probe when the cursor is
+    // current, so no conditional header is needed here.
+    const res = await fetch(url, { cache: "no-store" });
     if (res.status === 304) return { events: [], latestId: since };
     if (!res.ok) return null;
     const doc = (await res.json()) as Record<string, unknown>;

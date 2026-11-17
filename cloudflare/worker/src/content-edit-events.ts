@@ -69,6 +69,15 @@ const FIELD_KEYS: Array<{ field: Exclude<EditField, "other">; keys: string[] }> 
   { field: "rubric", keys: ["rubric"] },
 ];
 
+/** Key order is not content: a raw-JSON reformat must not look like an edit.
+ *  Array order IS content (option order matters), so only object keys sort. */
+function stableStringify(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(",")}]`;
+  const obj = value as Record<string, unknown>;
+  return `{${Object.keys(obj).sort().map((key) => `${JSON.stringify(key)}:${stableStringify(obj[key])}`).join(",")}}`;
+}
+
 function asText(value: unknown): string | null {
   if (value == null) return null;
   if (typeof value === "string") return value;
@@ -77,7 +86,7 @@ function asText(value: unknown): string | null {
     return value.map(asText).filter((v): v is string => v != null).join("\n");
   }
   try {
-    return JSON.stringify(value);
+    return stableStringify(value);
   } catch {
     return null;
   }
@@ -145,7 +154,7 @@ export async function diffPublishedBodies(
   for (const [qid, next] of after) {
     const prev = before.get(qid);
     if (!prev) continue; // newly added — no one could have solved it
-    if ((await sha1Hex(JSON.stringify(prev))) === (await sha1Hex(JSON.stringify(next)))) continue;
+    if ((await sha1Hex(stableStringify(prev))) === (await sha1Hex(stableStringify(next)))) continue;
 
     const changes: QuestionEdit["changes"] = [];
     for (const { field, keys } of FIELD_KEYS) {
@@ -218,19 +227,23 @@ export async function recordContentEditEvent(
   }
 }
 
-/** Public, cursor-based read used by the client notification refresh. */
+/** Public, cursor-based read used by the client notification refresh.
+ *  The common case (nothing new) costs ONE cheap indexed D1 query: the row
+ *  window is only read when a newer event actually exists. */
 export async function listContentEditEvents(
   env: EditEnv,
   since: number,
-): Promise<{ events: ContentEditEventRow[]; latestId: number } | null> {
+): Promise<{ events: ContentEditEventRow[]; latestId: number; unchanged: boolean } | null> {
   try {
+    const max = await env.DB.prepare("SELECT MAX(id) AS id FROM content_edit_events").first<{ id: number | null }>();
+    const latestId = max?.id ?? since;
+    if (latestId <= since) return { events: [], latestId: since, unchanged: true };
     const rows = await env.DB.prepare(
       "SELECT * FROM content_edit_events WHERE id > ? ORDER BY id ASC LIMIT ?",
     )
       .bind(since, MAX_LIST)
       .all<ContentEditEventRow>();
-    const max = await env.DB.prepare("SELECT MAX(id) AS id FROM content_edit_events").first<{ id: number | null }>();
-    return { events: rows.results ?? [], latestId: max?.id ?? since };
+    return { events: rows.results ?? [], latestId, unchanged: false };
   } catch {
     return null;
   }

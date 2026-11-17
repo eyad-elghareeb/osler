@@ -9038,13 +9038,53 @@ export default {
         return json({ ok: true, googleEnabled: googleReady(env), turnstileEnabled: env.TURNSTILE_ENABLED === "true" }, 200, origin, { requestId: log.requestId, cacheControl: "public, max-age=60" });
       }
 
+      // ── Published-content edit events ──
+      // Registered BEFORE the catch-all /v1/content/* handler below: that
+      // handler would otherwise 404 this path as a nonexistent R2 object.
+      // Students pull this on the same triggers as their notification refresh
+      // (focus/visibility, foreground timer, content-version change). Cursor
+      // based and tiny; 304 when nothing new landed. A silent publish writes
+      // no rows, so this stays empty for minor fixes.
+      if (request.method === "GET" && url.pathname === "/v1/content/edit-events") {
+        if (!rateLimit(clientIp(request), "content")) {
+          return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
+        }
+        const since = Math.max(0, Math.min(Number.parseInt(url.searchParams.get("since") ?? "0", 10) || 0, 2_000_000_000));
+        const result = await listContentEditEvents(env, since);
+        if (!result) return json({ error: "Edit events unavailable" }, 503, origin, log);
+        // Scoped to the requested window: two different cursors must not
+        // share one validator. An unchanged cursor answers 304 before any row
+        // is read, which is the common case on focus/visibility refreshes.
+        const etag = `"${since}-${result.latestId}"`;
+        if (result.unchanged || request.headers.get("if-none-match") === etag) {
+          return new Response(null, {
+            status: 304,
+            headers: { etag, "cache-control": "no-store", ...cors(origin), ...SECURITY_HEADERS },
+          });
+        }
+        const editEventsResponse = new Response(JSON.stringify(result), {
+          status: 200,
+          headers: {
+            "content-type": "application/json",
+            "cache-control": "no-store",
+            etag,
+            ...cors(origin),
+            ...SECURITY_HEADERS,
+            "cross-origin-resource-policy": "cross-origin",
+          },
+        });
+        return stampServerTiming(editEventsResponse, log.startedAt, "MISS");
+      }
+
       // ── Public content serving (R2-backed and CDN-cacheable) ──
       // These endpoints are fetched cross-origin from the Pages site, so the
       // response must include `Access-Control-Allow-Origin` (via cors(origin))
       // AND must relax `Cross-Origin-Resource-Policy` to `cross-origin` so
       // the browser allows the Pages site to read the body. The default
       // SECURITY_HEADERS has CORP=same-origin, which would block these reads.
-      if (request.method === "GET" && url.pathname.startsWith("/v1/content/")) {
+      // edit-events has its own dedicated handler below — do not let the
+      // catch-all below treat it as an R2 object path (and 404 it).
+      if (request.method === "GET" && url.pathname.startsWith("/v1/content/") && url.pathname !== "/v1/content/edit-events") {
         let contentPath = url.pathname.slice("/v1/content/".length).replace(/\/{2,}/g, "/");
         // Paths can carry percent-encoded characters (folder names with spaces,
         // e.g. "Cardiology AR" → "Cardiology%20AR"). Decode BEFORE validating so
@@ -9380,36 +9420,6 @@ export default {
         });
         ctx.waitUntil(caches.default.put(versionCacheKey, versionResponse.clone()).catch(() => {}));
         return stampServerTiming(versionResponse, log.startedAt, "MISS");
-      }
-
-      // ── Published-content edit events ──
-      // Students pull this on the same triggers as their notification refresh
-      // (focus/visibility, foreground timer, content-version change). Cursor
-      // based and tiny; 304 when nothing new landed. A silent publish writes
-      // no rows, so this stays empty for minor fixes.
-      if (request.method === "GET" && url.pathname === "/v1/content/edit-events") {
-        const since = Math.max(0, Math.min(Number.parseInt(url.searchParams.get("since") ?? "0", 10) || 0, 2_000_000_000));
-        const result = await listContentEditEvents(env, since);
-        if (!result) return json({ error: "Edit events unavailable" }, 503, origin, log);
-        const etag = `"${result.latestId}"`;
-        if (request.headers.get("if-none-match") === etag) {
-          return new Response(null, {
-            status: 304,
-            headers: { etag, "cache-control": "no-store", ...cors(origin), ...SECURITY_HEADERS },
-          });
-        }
-        const editEventsResponse = new Response(JSON.stringify(result), {
-          status: 200,
-          headers: {
-            "content-type": "application/json",
-            "cache-control": "no-store",
-            etag,
-            ...cors(origin),
-            ...SECURITY_HEADERS,
-            "cross-origin-resource-policy": "cross-origin",
-          },
-        });
-        return stampServerTiming(editEventsResponse, log.startedAt, "MISS");
       }
 
       // ── Public site config (R2-backed) ──
