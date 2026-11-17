@@ -205,6 +205,18 @@ export function collectLeafUids(node: ContentTreeNode): string[] {
 const manifestTreeMemo = new Map<string, Promise<ContentTreeNode[]>>();
 const manifestTreeSyncCache = new Map<string, ContentTreeNode[]>();
 
+/**
+ * Content version that was actually used to fetch each pack. Answers must be
+ * stamped with THIS, not the version current at answer time: a session can
+ * stay open across a publish, so the global stamp may have moved while the
+ * questions on screen are still the old ones.
+ */
+const contentVersionByUid = new Map<string, string>();
+
+export function contentVersionForUid(uid: string): string | null {
+  return contentVersionByUid.get(uid) ?? null;
+}
+
 async function loadManifestTree(folder: string): Promise<ContentTreeNode[]> {
   await loadConfig();
   const cachedSync = manifestTreeSyncCache.get(folder);
@@ -388,6 +400,10 @@ export async function loadNodeContent(node: ContentTreeNode): Promise<AnyContent
   // carry `?v=` when a publish has bumped the content version. Using the
   // per-file contentFileUrl (not base+file) guarantees the `?v=` lands after
   // the filename and the SW CacheFirst path treats it as immutable.
+  // The version baked into the URLs below is the one the student actually
+  // sees. Record it against the pack so answers can be stamped with it even
+  // if the global stamp moves while a session is still open.
+  const loadedVersion = currentContentVersion();
   const results = await Promise.all(
     dataFiles.map(async (file) => {
       const primary = contentFileUrl(folder, `${node.path}${file}`);
@@ -413,7 +429,10 @@ export async function loadNodeContent(node: ContentTreeNode): Promise<AnyContent
   }
 
   const content = buildContent(node, merged, effectiveType);
-  if (gen === contentCacheGeneration) cacheSet(node.uid, content);
+  if (gen === contentCacheGeneration) {
+    if (loadedVersion) contentVersionByUid.set(node.uid, loadedVersion);
+    cacheSet(node.uid, content);
+  }
   return content;
 }
 

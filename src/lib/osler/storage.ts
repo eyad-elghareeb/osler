@@ -106,7 +106,7 @@ function mergeNotificationSettingValue(remote: unknown, local: unknown, key: str
     }
     const remoteVersion = String(remoteMeta.lastContentVersion ?? "");
     const localVersion = String(localMeta.lastContentVersion ?? "");
-    value = JSON.stringify({ ...remoteMeta, ...localMeta, dismissedIds: union(remoteMeta.dismissedIds, localMeta.dismissedIds), seenAnnouncementIds: union(remoteMeta.seenAnnouncementIds, localMeta.seenAnnouncementIds), ticketSnap, lastContentVersion: remoteVersion >= localVersion ? remoteMeta.lastContentVersion ?? localMeta.lastContentVersion ?? null : localMeta.lastContentVersion ?? null });
+    value = JSON.stringify({ ...remoteMeta, ...localMeta, dismissedIds: union(remoteMeta.dismissedIds, localMeta.dismissedIds), seenAnnouncementIds: union(remoteMeta.seenAnnouncementIds, localMeta.seenAnnouncementIds), ticketSnap, lastContentVersion: remoteVersion >= localVersion ? remoteMeta.lastContentVersion ?? localMeta.lastContentVersion ?? null : localMeta.lastContentVersion ?? null, lastEditEventSeq: Math.max(Number(remoteMeta.lastEditEventSeq) || 0, Number(localMeta.lastEditEventSeq) || 0) });
   }
   return { value, changed: JSON.stringify(value) !== JSON.stringify(remote) };
 }
@@ -1142,6 +1142,13 @@ export interface QuestionRecord {
   /** Difficulty denormalized onto the record at first answer. */
   difficulty?: string;
   /**
+   * Content-version stamp observed when this question was last answered.
+   * Compared with the version on a server-side edit event to decide whether
+   * the student saw the question before or after a fix, without wall-clock
+   * skew. Legacy records without it fall back to their answer timestamp.
+   */
+  answeredVersion?: string;
+  /**
    * Timestamp of the FIRST time this question was flagged — lifetime
    * fact, never cleared by a later unflag. Backs the "accumulate"
    * progress resolution, where a historical flag keeps the question
@@ -1303,6 +1310,9 @@ function mergeQuestionRecord(
     avgTimeMs: incoming.avgTimeMs ?? local.avgTimeMs,
     tags: incoming.tags ?? local.tags,
     difficulty: incoming.difficulty ?? local.difficulty,
+    // mergeCloudProgress only calls this when incoming.timestamp is newer,
+    // so incoming owns the current answer and its version stamp with it.
+    answeredVersion: incoming.answeredVersion ?? local.answeredVersion,
     flagged: local.flagged || incoming.flagged,
     everFlagged: firstMatching(local.everFlagged, incoming.everFlagged),
     dismissed: incoming.dismissed ?? local.dismissed,
@@ -1324,9 +1334,11 @@ export const storage = {
       /** Topic tags to denormalize onto the record on its first answer. */
       tags?: string[];
       difficulty?: string;
+      /** Content-version stamp at answer time (see QuestionRecord.answeredVersion). */
+      answeredVersion?: string;
     }
   ) {
-    const { selected, correct, flagged = false, dismissed, timeMs, tags, difficulty } = options;
+    const { selected, correct, flagged = false, dismissed, timeMs, tags, difficulty, answeredVersion } = options;
     const key = `${uid}:${qid}`;
     // Preserve existing dismissed flag if caller doesn't explicitly pass one
     // (so a wrong answer during a "remove on correct" review doesn't accidentally
@@ -1363,6 +1375,7 @@ export const storage = {
       avgTimeMs,
       tags: existing?.tags ?? tags,
       difficulty: existing?.difficulty ?? difficulty,
+      answeredVersion,
     };
     setCached("progress", key, record);
     idbPut("progress", key, record).catch(console.warn);
@@ -1398,6 +1411,7 @@ export const storage = {
       avgTimeMs: existing?.avgTimeMs,
       tags: existing?.tags ?? metadata.tags,
       difficulty: existing?.difficulty ?? metadata.difficulty,
+      answeredVersion: existing?.answeredVersion,
     };
     setCached("progress", key, record);
     idbPut("progress", key, record).catch(console.warn);

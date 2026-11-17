@@ -22,13 +22,34 @@
 import { getConfig, enabledEngines } from "@/lib/osler/config";
 import { readCloudSession } from "@/lib/osler/cloud";
 import { currentContentVersion, onContentVersionChange } from "@/lib/osler/content-version";
+import {
+  answeredBeforeEdit,
+  fetchContentEditEvents,
+  type ContentEditFeed,
+  type ContentEditQuestionChange,
+} from "@/lib/osler/content-edits";
 import { categoryFolder, loadCategoryTree } from "@/lib/osler/content";
 import { loadArticleTree } from "@/lib/osler/articles";
-import { accountScopedKey, getAccountScopedSetting, settings } from "@/lib/osler/storage";
+import { accountScopedKey, getAccountScopedSetting, settings, storage } from "@/lib/osler/storage";
 import { groupTicketsIntoThreads, listMyTickets, ticketThreadId, type TicketStatus } from "@/lib/osler/support";
 import type { ContentTreeNode, EngineType } from "@/lib/osler/types";
 
-export type NotificationKind = "content" | "ticket" | "announcement" | "exam";
+export type NotificationKind = "content" | "ticket" | "announcement" | "exam" | "content-edit";
+
+/** Payload of a "questions you solved have changed" alert, produced by the
+ *  client from the worker's publish-time edit event. Self-contained so the
+ *  popup renders offline and on any device. */
+export interface ContentEditAlert {
+  packUid: string;
+  packTitle: string;
+  category: string;
+  changedTotal: number;
+  questions: ContentEditQuestionChange[];
+}
+
+/** Fired when a fresh content-edit notification is pushed, so the app shell
+ *  can raise the transient "View changes" toast. */
+export const CONTENT_EDIT_ALERT_EVENT = "osler-content-edit-alert";
 
 export interface NotificationLink {
   /** Settings section to open (ticket alerts use "support"). */
@@ -58,6 +79,8 @@ export interface OslerNotification {
    *  + title). The panel deep-links each entry straight into its hub and
    *  shows its parent-folder chain. */
   contentPacks?: ContentPackRef[];
+  /** Content-edit alerts: the changed questions and their before → after diff. */
+  contentEdit?: ContentEditAlert;
   /** New-content alerts: category folders that gained at least one pack
    *  ("qbank", "flashcard", …), so the alert can say WHERE the content is
    *  even when individual refs are capped (MAX_PACK_REFS). Absent on
@@ -100,6 +123,30 @@ export interface Announcement {
   createdAt: number;
 }
 
+/** A focus/visibility storm must not turn into one D1 read per alt-tab.
+ *  Like the announcements file, throttle to a minute — except when the
+ *  content version moves, which forces the next read (see invalidate below). */
+const EDIT_EVENTS_FETCH_THROTTLE_MS = 60_000;
+let editEventsLastFetchAt = 0;
+let editEventsLastCursor = -1;
+
+export function invalidateEditEventsThrottle(): void {
+  editEventsLastFetchAt = 0;
+  editEventsLastCursor = -1;
+}
+
+async function fetchEditEventsThrottled(since: number): Promise<ContentEditFeed | null> {
+  if (since === editEventsLastCursor && Date.now() - editEventsLastFetchAt < EDIT_EVENTS_FETCH_THROTTLE_MS) {
+    return { events: [], latestId: since };
+  }
+  const feed = await fetchContentEditEvents(resolvedApiUrl(), since);
+  if (feed) {
+    editEventsLastFetchAt = Date.now();
+    editEventsLastCursor = since;
+  }
+  return feed;
+}
+
 const STORE_KEY = "osler-notifications-v1";
 const META_KEY = "osler-notifications-meta-v1";
 const MAX_ITEMS = 100;
@@ -125,6 +172,9 @@ interface NotificationsMeta {
   /** Released exam attempts already alerted (attempt ids). Mirrors the
    *  announcements pattern: deterministic ids, capped, unioned on merge. */
   seenExamResults: string[];
+  /** Highest publish-time edit-event id already processed. Monotonic cursor;
+   *  silent publishes create no rows so this stays put for minor fixes. */
+  lastEditEventSeq: number;
   dismissedIds: string[];
 }
 
@@ -152,6 +202,7 @@ async function readMeta(): Promise<NotificationsMeta> {
     ticketSnap: {},
     seenAnnouncementIds: [],
     seenExamResults: [],
+    lastEditEventSeq: 0,
     dismissedIds: [],
   };
   try {
@@ -163,6 +214,7 @@ async function readMeta(): Promise<NotificationsMeta> {
       ticketSnap: parsed.ticketSnap && typeof parsed.ticketSnap === "object" ? parsed.ticketSnap : {},
       seenAnnouncementIds: Array.isArray(parsed.seenAnnouncementIds) ? parsed.seenAnnouncementIds : [],
       seenExamResults: Array.isArray(parsed.seenExamResults) ? parsed.seenExamResults : [],
+      lastEditEventSeq: Number.isFinite(parsed.lastEditEventSeq) ? Math.max(0, Number(parsed.lastEditEventSeq)) : 0,
       dismissedIds: Array.isArray(parsed.dismissedIds) ? parsed.dismissedIds : [],
     };
   } catch {
@@ -717,6 +769,74 @@ async function runRefreshNotifications(): Promise<OslerNotification[]> {
     }
   } catch {}
 
+  // 5. Publish-time content edits. The worker records one event per changed
+  //    pack; a "silent" publish records nothing, so minor fixes cost neither
+  //    a server diff nor a client fetch. Each question is checked against the
+  //    student's own progress — never answered, or answered after the fix,
+  //    stays completely silent.
+  try {
+    const feed = await fetchEditEventsThrottled(meta.lastEditEventSeq);
+    if (feed) {
+      // getRecord reads only the in-memory cache. On boot the notification
+      // refresh can start before IndexedDB hydration finishes; processing an
+      // event then would see every record as absent and advance the cursor,
+      // losing the alert forever.
+      await storage.ensureCacheHydrated();
+      if (meta.lastEditEventSeq === 0) {
+        // First run / upgrade: seed silently instead of re-telling the whole
+        // edit history. New edits get their own events after this cursor.
+        meta.lastEditEventSeq = feed.latestId;
+        changed = true;
+      } else {
+        const alerts: ContentEditAlert[] = [];
+        for (const ev of feed.events) {
+          const questions = ev.questions.filter((q) => answeredBeforeEdit(storage.getRecord(ev.packUid, q.qid), ev));
+          if (questions.length === 0) continue;
+          const notifId = `content-edit-${ev.packUid}-${ev.contentVersion}`;
+          const pushed = await pushNotification({
+            id: notifId,
+            kind: "content-edit",
+            contentEdit: {
+              packUid: ev.packUid,
+              packTitle: ev.packTitle,
+              category: ev.category,
+              changedTotal: ev.changedTotal,
+              questions,
+            },
+            createdAt: ev.createdAt,
+          });
+          if (pushed) {
+            changed = true;
+            alerts.push({
+              packUid: ev.packUid,
+              packTitle: ev.packTitle,
+              category: ev.category,
+              changedTotal: ev.changedTotal,
+              questions,
+            });
+          }
+        }
+        // One toast for the whole batch — the toast viewport holds only one
+        // item, so N dispatches would just replace each other and waste work.
+        if (alerts.length > 0 && typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent(CONTENT_EDIT_ALERT_EVENT, {
+            detail: { ...alerts[0], alertCount: alerts.length },
+          }));
+        }
+        // Advance only as far as the rows actually processed — the server
+        // caps a feed at 50 events, so jumping straight to latestId would
+        // silently skip the rest of a large backlog.
+        const nextCursor = feed.events.length > 0
+          ? Math.max(...feed.events.map((event) => event.id))
+          : feed.latestId;
+        if (nextCursor > meta.lastEditEventSeq) {
+          meta.lastEditEventSeq = nextCursor;
+          changed = true;
+        }
+      }
+    }
+  } catch {}
+
   if (changed) {
     try {
       // Merge with the freshly stored meta instead of blindly overwriting:
@@ -730,6 +850,7 @@ async function runRefreshNotifications(): Promise<OslerNotification[]> {
       meta.dismissedIds = union(stored.dismissedIds, meta.dismissedIds);
       meta.seenAnnouncementIds = union(stored.seenAnnouncementIds, meta.seenAnnouncementIds);
       meta.seenExamResults = union(stored.seenExamResults, meta.seenExamResults);
+      meta.lastEditEventSeq = Math.max(meta.lastEditEventSeq, stored.lastEditEventSeq);
       // ticketSnap: this refresh just derived its entries from live tickets,
       // so local wins per ticket; keep stored entries for tickets absent here.
       for (const [id, snap] of Object.entries(stored.ticketSnap)) {
@@ -773,6 +894,9 @@ export function startNotificationsSync(): void {
     if (document.visibilityState === "visible") void refreshNotifications();
   }, 5 * 60 * 1000);
   onContentVersionChange(() => {
+    // A publish is the one moment a fresh read matters — bypass the throttle
+    // so a fix reaches students immediately instead of up to a minute later.
+    invalidateEditEventsThrottle();
     void refreshNotifications();
   });
 }

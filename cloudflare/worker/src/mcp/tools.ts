@@ -53,7 +53,7 @@ export interface McpCtx {
   pendingKey(base: string): string;
   publishedKey(base: string): string;
   validateContent(contentType: string, parsed: unknown): string[];
-  publishObject?(objectId: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean }): Promise<{ ok: boolean; hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string }>;
+  publishObject?(objectId: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean; silent?: boolean }): Promise<{ ok: boolean; hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string }>;
   unpublishObject?(objectId: string): Promise<{ ok: boolean }>;
   deleteObject?(objectId: string): Promise<{ ok: boolean }>;
   updateManifestIncremental?(category: string, touchedPaths?: string[]): Promise<any>;
@@ -1939,6 +1939,7 @@ export const TOOLS: ToolDef[] = [
         targetPath: str('Optional destination path inside category (e.g. "cardiology/acute-coronary")'),
         allowMove: { type: "boolean", description: "Consent to relocate the student-facing file when the destination differs from the current key" },
         force: { type: "boolean", description: "Publish even though the live file changed since the last publish, discarding the live-only content. Prefer syncing the draft from the live file instead." },
+        silent: { type: "boolean", description: "Skip edit detection: students are not told that questions in this pack changed. Use for minor fixes to save server work." },
       },
       required: ["id"],
     },
@@ -1947,8 +1948,8 @@ export const TOOLS: ToolDef[] = [
       if (!ctx.publishObject) throw new ToolError("Host publishObject not wired");
       const obj = await loadOwnedObject(ctx, args?.id, true);
       const targetPath = sanitizeTargetPath(args?.targetPath) ?? obj.target_path ?? null;
-      const res = await ctx.publishObject(obj.id, targetPath, { allowMove: args?.allowMove === true, force: args?.force === true });
-      await ctx.audit("mcp_publish_content", obj.id, { title: obj.title, hybridKeys: res.hybridKeys, moved: res.moved, previousKey: res.previousKey, forced: args?.force === true, via: "mcp" });
+      const res = await ctx.publishObject(obj.id, targetPath, { allowMove: args?.allowMove === true, force: args?.force === true, silent: args?.silent === true });
+      await ctx.audit("mcp_publish_content", obj.id, { title: obj.title, hybridKeys: res.hybridKeys, moved: res.moved, previousKey: res.previousKey, forced: args?.force === true, silent: args?.silent === true, via: "mcp" });
       return { ok: true, status: "published", hybridKeys: res.hybridKeys, moved: res.moved, previousKey: res.previousKey, publishedKey: res.publishedKey };
     },
   },

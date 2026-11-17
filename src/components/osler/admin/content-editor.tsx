@@ -28,10 +28,15 @@ import {
   AlertTriangle,
   Repeat2,
   X,
+  Bell,
+  BellOff,
+  FilePenLine,
+  MessageSquareWarning,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import {
   Tabs,
@@ -86,7 +91,9 @@ import {
   type ContentObject,
   type AdminCapabilities,
   type ContentType,
+  type AdminSupportTicket,
 } from "@/components/osler/admin/admin-api";
+import { previewPublishChanges, type PublishPreview } from "@/lib/osler/publish-preview";
 import { useToast } from "@/hooks/use-toast";
 import { JsonCodeEditor } from "@/components/osler/admin/editors/json-code-editor";
 import {
@@ -218,6 +225,11 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   // collapsed into one info-button panel.
   const [metaOpen, setMetaOpen] = React.useState(false);
   const [publishTargetPath, setPublishTargetPath] = React.useState("");
+  const [publishSilent, setPublishSilent] = React.useState(false);
+  const [publishPreview, setPublishPreview] = React.useState<PublishPreview | null>(null);
+  const [publishPreviewLoading, setPublishPreviewLoading] = React.useState(false);
+  const [linkedTicket, setLinkedTicket] = React.useState<AdminSupportTicket | null>(null);
+  const [resolveReport, setResolveReport] = React.useState(true);
   // Unsaved-changes-on-back confirmation — replaces the old `confirm()` so
   // the prompt is a proper modal (dismissible, focus-trapped, keyboard-
   // accessible) rather than a blocking native dialog.
@@ -298,6 +310,41 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   // Each shortcut shows only while its direction can actually scroll, so
   // short packs show nothing and long ones show exactly what's useful.
   const [scrollEdges, setScrollEdges] = React.useState({ top: false, bottom: false });
+
+  // When the editor was opened from a support ticket, load that ticket so the
+  // publish dialog can offer to close the loop after the fix lands.
+  React.useEffect(() => {
+    if (!returnTicketId) return;
+    let live = true;
+    adminApi.getTicketThread(returnTicketId)
+      .then((res) => {
+        if (!live) return;
+        const rows = res.tickets ?? [];
+        setLinkedTicket(rows.find((row) => row.id === returnTicketId) ?? rows[0] ?? null);
+      })
+      .catch(() => {});
+    return () => { live = false; };
+  }, [returnTicketId]);
+
+  // A read-only change summary is fetched only when the publish dialog opens.
+  React.useEffect(() => {
+    if (!publishOpen || !id || isRawMode) return;
+    let live = true;
+    setPublishPreviewLoading(true);
+    flushFormBody();
+    const draftBody = bodyRef.current;
+    if (!draftBody) {
+      setPublishPreview(null);
+      setPublishPreviewLoading(false);
+      return;
+    }
+    adminApi.getDiff(id)
+      .then((diff) => { if (live) setPublishPreview(previewPublishChanges(diff.published, draftBody)); })
+      .catch(() => { if (live) setPublishPreview(null); })
+      .finally(() => { if (live) setPublishPreviewLoading(false); });
+    return () => { live = false; };
+  }, [publishOpen, id, isRawMode]);
+
   // NOTE: no `body.length` dep — every keystroke used to remove/re-add the
   // scroll listener and recompute edges. The listener itself updates edges
   // on scroll. `loading` stays: the effect first runs while the spinner is
@@ -1197,7 +1244,27 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
     }
   }
 
-  async function doPublish(targetPath?: string, force = false): Promise<boolean> {
+  /** Close the report loop: resolve the ticket and tell the reporter the fix
+   *  is live. Best-effort — a ticket sync failure must not undo a publish. */
+  async function resolveLinkedReport(silent: boolean) {
+    if (!returnTicketId || !resolveReport) return;
+    try {
+      const thread = await adminApi.getTicketThread(returnTicketId);
+      const ticket = thread.tickets.find((row) => row.id === returnTicketId) ?? thread.tickets[0];
+      if (!ticket || ticket.status === "resolved") return;
+      await adminApi.updateTicket(ticket.id, {
+        status: "resolved",
+        reply: t(silent ? "admin.content.reportFixedReplySilent" : "admin.content.reportFixedReply"),
+        expectedVersion: ticket.version ?? 1,
+      });
+      haptic("success");
+      toast({ title: t("admin.content.reportResolved") });
+    } catch (err) {
+      toast({ title: t("admin.content.reportResolveFailed"), description: errText(err), variant: "destructive" });
+    }
+  }
+
+  async function doPublish(targetPath?: string, force = false, silent = false): Promise<boolean> {
     if (!id || !canEdit) return false;
     haptic("light");
     flushFormBody();
@@ -1217,7 +1284,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
       await persistArticleMeta();
     }
     try {
-      const res = await adminApi.publishDirect(id, { ...(targetPath ? { targetPath } : {}), ...(force ? { force: true } : {}) });
+      const res = await adminApi.publishDirect(id, { ...(targetPath ? { targetPath } : {}), ...(force ? { force: true } : {}), ...(silent ? { silent: true } : {}) });
       if (res.updatedAt !== undefined) draftTokenRef.current = res.updatedAt;
       // Mirror the sidecar next to the freshly published article so the
       // student app merges it over frontmatter without a republish.
@@ -1235,6 +1302,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
           ? t("admin.content.syncedToStudent", { count: res.hybridKeys.length })
           : undefined,
       });
+      void resolveLinkedReport(silent);
       return true;
     } catch (err) {
       const msg = errText(err);
@@ -1274,7 +1342,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
     const targetPath = diverged?.targetPath;
     setDivergedBusy("force");
     try {
-      if (await doPublish(targetPath, true)) setDiverged(null);
+      if (await doPublish(targetPath, true, publishSilent)) setDiverged(null);
     } finally {
       setDivergedBusy(null);
     }
@@ -1693,7 +1761,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
                 {t("admin.content.submit")}
               </Button>}
               {showPublish && (
-                <Button size="xs" onClick={() => { setPublishTargetPath(suggestedPath); setPublishOpen(true); }} title={t("admin.content.publishDirect")} className="hidden sm:inline-flex">
+                <Button size="xs" onClick={() => { setPublishTargetPath(suggestedPath); setPublishSilent(false); setPublishOpen(true); }} title={t("admin.content.publishDirect")} className="hidden sm:inline-flex">
                   <Upload className="size-3 me-1" />
                   {t("admin.content.publishDirect")}
                 </Button>
@@ -1742,7 +1810,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
                   </DropdownMenuItem>
                 )}
                 {showPublish && (
-                  <DropdownMenuItem onSelect={() => { setPublishTargetPath(suggestedPath); setPublishOpen(true); }}>
+                  <DropdownMenuItem onSelect={() => { setPublishTargetPath(suggestedPath); setPublishSilent(false); setPublishOpen(true); }}>
                     <Upload className="size-3.5" />
                     {t("admin.content.publishDirect")}
                   </DropdownMenuItem>
@@ -1794,6 +1862,23 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
           )}
         </div>
       </div>
+
+      {!!returnTicketId && (
+        <div className="flex shrink-0 items-center gap-2.5 border-b border-info/20 bg-info-soft px-4 py-2 sm:px-5">
+          <MessageSquareWarning className="size-4 shrink-0 text-info" />
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-semibold text-foreground">{t("admin.content.reportBannerTitle")}</div>
+            <div className="truncate text-xs text-muted-foreground">
+              {linkedTicket
+                ? `${linkedTicket.subject}${focusId ? ` · ${focusId}` : ""}`
+                : t("admin.content.reportBannerLoading")}
+            </div>
+          </div>
+          <Button variant="ghost" size="xs" onClick={goBackToStudio} className="shrink-0">
+            {t("admin.content.backToReport")}
+          </Button>
+        </div>
+      )}
 
       {/* Breadcrumb: Studio › path › title › focused question. Only the
           Studio root (back to the hub) and the focused question (scrolls
@@ -2316,16 +2401,38 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
       </AlertDialog>
       )}
 
-      {/* Publish dialog — lets admin choose the target path */}
+      {/* Publish dialog — review the change, choose notify vs silent, publish */}
       <Dialog open={publishOpen} onOpenChange={setPublishOpen}>
-        <DialogContent className="max-w-md">
+        <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle>{t("admin.content.publishDialogTitle")}</DialogTitle>
           </DialogHeader>
-          <div className="space-y-3 py-2">
-            <p className="text-sm text-muted-foreground">
-              {t("admin.content.publishDialogDesc")}
-            </p>
+          <div className="space-y-4 py-2">
+            {/* Read-only change summary — the same diff the worker will apply */}
+            <div className="rounded-xl border border-border bg-muted/20 p-3">
+              <div className="flex items-center gap-2 text-sm font-medium">
+                <FilePenLine className="size-4 shrink-0 text-primary" />
+                {publishPreviewLoading
+                  ? t("admin.content.previewLoading")
+                  : publishPreview
+                    ? publishPreview.firstPublish
+                      ? t("admin.content.previewFirst")
+                      : t("admin.content.previewChanged", { count: publishPreview.changedCount })
+                    : t("admin.content.previewUnavailable")}
+              </div>
+              {!!publishPreview?.questions.length && (
+                <ul className="mt-2 space-y-1">
+                  {publishPreview.questions.map((question) => (
+                    <li key={question.qid} className="flex items-start gap-2 text-xs text-muted-foreground">
+                      <span className="mt-1.5 size-1 shrink-0 rounded-full bg-warning" />
+                      <span className="min-w-0 flex-1 truncate" dir="auto" title={question.stem}>{question.stem}</span>
+                      <span className="shrink-0 font-mono text-[11px]">{question.qid}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+
             <div>
               <label className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-muted-foreground">
                 {t("admin.content.publishDialogTargetPath")}
@@ -2340,6 +2447,39 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
                 {t("admin.content.publishDialogAutoPath")} <code className="break-all">{suggestedPath}</code>
               </p>
             </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-medium uppercase tracking-wider text-muted-foreground">
+                {t("admin.content.publishModeLabel")}
+              </label>
+              <SegmentedControl
+                fullWidth
+                label={t("admin.content.publishModeLabel")}
+                value={publishSilent ? "silent" : "notify"}
+                onChange={(value) => { haptic("selection"); setPublishSilent(value === "silent"); }}
+                options={[
+                  { value: "notify", label: t("admin.content.publishModeNotify"), icon: Bell },
+                  { value: "silent", label: t("admin.content.publishModeSilent"), icon: BellOff },
+                ]}
+              />
+              <p className="mt-2 text-xs text-muted-foreground">
+                {publishSilent ? t("admin.content.publishSilentHint") : t("admin.content.publishNotifyHint")}
+              </p>
+            </div>
+
+            {!!returnTicketId && (
+              <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-muted/20 px-3 py-2.5 transition-colors hover:border-primary/40">
+                <Checkbox
+                  checked={resolveReport}
+                  onCheckedChange={(value) => { haptic("selection"); setResolveReport(value === true); }}
+                  className="mt-0.5"
+                />
+                <span className="min-w-0">
+                  <span className="block text-sm font-medium">{t("admin.content.resolveReport")}</span>
+                  <span className="mt-0.5 block text-xs text-muted-foreground">{t("admin.content.resolveReportHint")}</span>
+                </span>
+              </label>
+            )}
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setPublishOpen(false)}>
@@ -2348,11 +2488,13 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
             <Button
               onClick={() => {
                 setPublishOpen(false);
-                void doPublish(publishTargetPath.trim() || undefined);
+                void doPublish(publishTargetPath.trim() || undefined, false, publishSilent);
               }}
             >
-              <Upload className="size-3.5 me-1.5" />
-              {t("admin.content.publishButton")}
+              {publishSilent
+                ? <BellOff className="size-3.5 me-1.5" />
+                : <Bell className="size-3.5 me-1.5" />}
+              {publishSilent ? t("admin.content.publishSilently") : t("admin.content.publishNotify")}
             </Button>
           </DialogFooter>
         </DialogContent>

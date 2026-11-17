@@ -149,6 +149,9 @@ import { linkToRoute } from "@/lib/osler/deep-link";
 import { startContentVersionSync, refreshContentVersion } from "@/lib/osler/content-version";
 import { AutoResumeSessionDialog, warmLazySurfaces, withChunkBoundary } from "./lazy-tools";
 import { AchievementToasts } from "./achievement-toasts";
+import { ContentChangeDialog } from "./content-change-dialog";
+import { CONTENT_EDIT_ALERT_EVENT } from "@/lib/osler/notifications";
+import { OPEN_CONTENT_CHANGES_EVENT } from "@/lib/osler/content-edits";
 import { isConstrainedDevice } from "@/lib/osler/performance";
 
 const GlobalSearchPanel = withChunkBoundary(dynamic(
@@ -307,6 +310,38 @@ export function AppShell({ children }: AppShellProps) {
     };
     window.addEventListener(APP_UPDATE_EVENT, onAppUpdate);
     return () => window.removeEventListener(APP_UPDATE_EVENT, onAppUpdate);
+  }, [t]);
+
+  // A content fix landed for a question this student already answered —
+  // surface it immediately with a transient action, without waiting for them
+  // to open the notification centre.
+  React.useEffect(() => {
+    const onContentEdit = (event: Event) => {
+      const detail = (event as CustomEvent<{ packTitle?: string; changedTotal?: number; alertCount?: number }>).detail;
+      const packTitle = detail?.packTitle ?? "";
+      const count = detail?.changedTotal ?? 1;
+      const alertCount = detail?.alertCount ?? 1;
+      toast({
+        title: t("contentChange.toastTitle"),
+        description: alertCount > 1
+          ? t("contentChange.toastBodyMulti", { count: alertCount })
+          : t("contentChange.toastBody", { pack: packTitle, count }),
+        duration: 30000,
+        action: (
+          <ToastAction
+            altText={t("contentChange.viewChanges")}
+            onClick={() => {
+              haptic("light");
+              window.dispatchEvent(new CustomEvent(OPEN_CONTENT_CHANGES_EVENT, { detail }));
+            }}
+          >
+            {t("contentChange.viewChanges")}
+          </ToastAction>
+        ),
+      });
+    };
+    window.addEventListener(CONTENT_EDIT_ALERT_EVENT, onContentEdit);
+    return () => window.removeEventListener(CONTENT_EDIT_ALERT_EVENT, onContentEdit);
   }, [t]);
 
 
@@ -694,6 +729,7 @@ export function AppShell({ children }: AppShellProps) {
       <ShortcutSequenceHint />
       <ShortcutCheatsheet />
       <AchievementToasts />
+      <ContentChangeDialog />
     </div>
   );
 }
