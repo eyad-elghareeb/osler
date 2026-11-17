@@ -589,7 +589,7 @@ export const adminApi = {
    *  `targetPath` lets you choose where the content lands inside the category
    *  folder (e.g. "cardiology/acute-coronary/questions.json"). Pass `hybrid:
    *  false` to skip the student-facing copy. */
-  publishDirect:   (id: string, opts?: { targetPath?: string; hybrid?: boolean; force?: boolean }) =>
+  publishDirect:   (id: string, opts?: { targetPath?: string; hybrid?: boolean; force?: boolean; silent?: boolean }) =>
                                                     req<{ ok: boolean; status: string; hybridKeys: string[]; moved?: boolean; previousKey?: string | null; publishedKey?: string; updatedAt?: number }>(`/v1/admin/content/${id}/publish`, "POST", opts ?? {}),
   /** Heal a draft that fell behind its live student file: the worker copies
    *  the published bytes into the draft slot. Discards unsaved draft edits
@@ -1117,8 +1117,8 @@ export const adminApi = {
   // Review (admin only)
   pendingQueue:    ()                            => req<{ items: ContentObject[] }>("/v1/admin/content/pending"),
   getDiff:         (id: string)                  => req<{ pending: string | null; published: string | null }>(`/v1/admin/content/${id}/diff`),
-  approveContent:  (id: string, targetPath?: string, opts?: { force?: boolean }) =>
-                                                    req<{ ok: boolean; status: string; hybridKeys: string[] }>(`/v1/admin/content/${id}/approve`, "POST", { ...(targetPath ? { targetPath } : {}), ...(opts?.force ? { force: true } : {}) }),
+  approveContent:  (id: string, targetPath?: string, opts?: { force?: boolean; silent?: boolean }) =>
+                                                    req<{ ok: boolean; status: string; hybridKeys: string[] }>(`/v1/admin/content/${id}/approve`, "POST", { ...(targetPath ? { targetPath } : {}), ...(opts?.force ? { force: true } : {}), ...(opts?.silent ? { silent: true } : {}) }),
   rejectContent:   (id: string, reason: string)  => req<{ ok: boolean; status: string }>(`/v1/admin/content/${id}/reject`, "POST", { reason }),
 
   // Support tickets (admin + content_admin)

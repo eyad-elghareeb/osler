@@ -5,6 +5,7 @@ import { AnimatePresence } from "framer-motion";
 import { useRouter } from "next/navigation";
 import { X, Home, ListChecks } from "lucide-react";
 import { loadContentByUid, loadNodeByUid, nodeUrls } from "@/lib/osler/content";
+import { currentContentVersion } from "@/lib/osler/content-version";
 import { toast } from "@/hooks/use-toast";
 import { contentToQuestions as poolContentToQuestions, filterPoolByProgress, filterPoolByTags, filterPoolByChapters, filterPoolByQuestionType, filterPoolByDifficulty, pickQuestions, getChapters, type PoolQuestion, type OnlyMode } from "@/lib/osler/qbank-pool";
 import type { AnyContent, EngineType, ContentTreeNode, ProgressResolution } from "@/lib/osler/types";
@@ -1129,6 +1130,7 @@ export function QBankStudio({
         timeMs: stampQuestionTime(i, q) ?? s.questionTimes?.[q.id],
         tags: q.tags,
         difficulty: q.difficulty,
+        answeredVersion: currentContentVersion() ?? undefined,
       });
       // Peer stats, same as the reveal path — endSession flushes the buffer
       // right after this, and the worker dedupes per contributor.
@@ -1559,6 +1561,7 @@ export function QBankStudio({
       timeMs: stampQuestionTime(idx, q),
       tags: q.tags,
       difficulty: q.difficulty,
+      answeredVersion: currentContentVersion() ?? undefined,
     });
     // Peer stats: report every answered MCQ — the worker dedupes per
     // contributor, so repeats never inflate the aggregates.
@@ -1647,6 +1650,7 @@ export function QBankStudio({
                 timeMs: stampQuestionTime(session.current, q),
                 tags: q.tags,
                 difficulty: q.difficulty,
+                answeredVersion: currentContentVersion() ?? undefined,
               });
               queueChoiceStat(uid, q.id, idx, q.choices.length);
               force();
@@ -1710,6 +1714,7 @@ export function QBankStudio({
                 timeMs: stampQuestionTime(session.current, q),
                 tags: q.tags,
                 difficulty: q.difficulty,
+                answeredVersion: currentContentVersion() ?? undefined,
               });
               force();
             }
@@ -1769,6 +1774,7 @@ export function QBankStudio({
                 timeMs: stampQuestionTime(qIdx, q),
                 tags: q.tags,
                 difficulty: q.difficulty,
+                answeredVersion: currentContentVersion() ?? undefined,
               });
             }
             force();

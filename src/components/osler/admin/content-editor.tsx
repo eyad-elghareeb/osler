@@ -32,6 +32,7 @@ import {
 import { useRouter } from "next/navigation";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import {
   Tabs,
@@ -218,6 +219,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   // collapsed into one info-button panel.
   const [metaOpen, setMetaOpen] = React.useState(false);
   const [publishTargetPath, setPublishTargetPath] = React.useState("");
+  const [publishSilent, setPublishSilent] = React.useState(false);
   // Unsaved-changes-on-back confirmation — replaces the old `confirm()` so
   // the prompt is a proper modal (dismissible, focus-trapped, keyboard-
   // accessible) rather than a blocking native dialog.
@@ -1197,7 +1199,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
     }
   }
 
-  async function doPublish(targetPath?: string, force = false): Promise<boolean> {
+  async function doPublish(targetPath?: string, force = false, silent = false): Promise<boolean> {
     if (!id || !canEdit) return false;
     haptic("light");
     flushFormBody();
@@ -1217,7 +1219,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
       await persistArticleMeta();
     }
     try {
-      const res = await adminApi.publishDirect(id, { ...(targetPath ? { targetPath } : {}), ...(force ? { force: true } : {}) });
+      const res = await adminApi.publishDirect(id, { ...(targetPath ? { targetPath } : {}), ...(force ? { force: true } : {}), ...(silent ? { silent: true } : {}) });
       if (res.updatedAt !== undefined) draftTokenRef.current = res.updatedAt;
       // Mirror the sidecar next to the freshly published article so the
       // student app merges it over frontmatter without a republish.
@@ -1274,7 +1276,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
     const targetPath = diverged?.targetPath;
     setDivergedBusy("force");
     try {
-      if (await doPublish(targetPath, true)) setDiverged(null);
+      if (await doPublish(targetPath, true, publishSilent)) setDiverged(null);
     } finally {
       setDivergedBusy(null);
     }
@@ -1693,7 +1695,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
                 {t("admin.content.submit")}
               </Button>}
               {showPublish && (
-                <Button size="xs" onClick={() => { setPublishTargetPath(suggestedPath); setPublishOpen(true); }} title={t("admin.content.publishDirect")} className="hidden sm:inline-flex">
+                <Button size="xs" onClick={() => { setPublishTargetPath(suggestedPath); setPublishSilent(false); setPublishOpen(true); }} title={t("admin.content.publishDirect")} className="hidden sm:inline-flex">
                   <Upload className="size-3 me-1" />
                   {t("admin.content.publishDirect")}
                 </Button>
@@ -2340,6 +2342,17 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
                 {t("admin.content.publishDialogAutoPath")} <code className="break-all">{suggestedPath}</code>
               </p>
             </div>
+            <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-muted/20 px-3 py-2.5 transition-colors hover:border-primary/40">
+              <Checkbox
+                checked={publishSilent}
+                onCheckedChange={(v) => { haptic("selection"); setPublishSilent(v === true); }}
+                className="mt-0.5"
+              />
+              <span className="min-w-0">
+                <span className="block text-sm font-medium">{t("admin.content.publishSilent")}</span>
+                <span className="mt-0.5 block text-xs text-muted-foreground">{t("admin.content.publishSilentHint")}</span>
+              </span>
+            </label>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setPublishOpen(false)}>
@@ -2348,7 +2361,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
             <Button
               onClick={() => {
                 setPublishOpen(false);
-                void doPublish(publishTargetPath.trim() || undefined);
+                void doPublish(publishTargetPath.trim() || undefined, false, publishSilent);
               }}
             >
               <Upload className="size-3.5 me-1.5" />

@@ -11,6 +11,7 @@ import {
   ClipboardList,
   Clock,
   FileBadge,
+  FilePenLine,
   Layers,
   LifeBuoy,
   Megaphone,
@@ -42,6 +43,7 @@ import { getEngineMeta } from "@/lib/osler/content";
 import type { EngineType } from "@/lib/osler/types";
 import type { StringKey } from "@/lib/osler/i18n";
 import { isContentMuted, setContentMuted } from "@/lib/osler/notifications";
+import { OPEN_CONTENT_CHANGES_EVENT } from "@/lib/osler/content-edits";
 import type { ContentPackRef, OslerNotification } from "@/lib/osler/notifications";
 
 const STATUS_BADGE_CLASS: Record<string, string> = {
@@ -59,6 +61,7 @@ const KIND_ICON = {
   ticket: LifeBuoy,
   announcement: Megaphone,
   exam: FileBadge,
+  "content-edit": FilePenLine,
 } as const;
 
 /* ── Studio (hub) labels for "where does this live" ─────────────────────
@@ -189,6 +192,15 @@ export function NotificationsPanel({
     }
   };
 
+  const openContentEdit = (n: OslerNotification) => {
+    haptic("light");
+    markRead(n.id);
+    onOpenChange(false);
+    if (n.contentEdit) {
+      window.dispatchEvent(new CustomEvent(OPEN_CONTENT_CHANGES_EVENT, { detail: n.contentEdit }));
+    }
+  };
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-md max-h-[85dvh] flex flex-col p-0 overflow-hidden">
@@ -255,6 +267,7 @@ export function NotificationsPanel({
                   onOpen={() => {
                     if (n.kind === "ticket") openTicket(n);
                     else if (n.kind === "exam") openExam(n);
+                    else if (n.kind === "content-edit") openContentEdit(n);
                     else {
                       haptic("light");
                       markRead(n.id);
@@ -290,6 +303,7 @@ function NotificationRow({
 }) {
   const { t } = useI18n();
   const isTicket = item.kind === "ticket";
+  const isContentEdit = item.kind === "content-edit";
   const isResolved = isTicket && item.ticketStatus === "resolved";
   const isInProgress = isTicket && item.ticketStatus === "in_progress";
   // New-content alerts name the packs that landed (older alerts predate
@@ -317,7 +331,9 @@ function NotificationRow({
       : "bg-muted text-muted-foreground";
 
   const title =
-    item.kind === "content"
+    item.kind === "content-edit"
+      ? t("notif.contentEditTitle")
+      : item.kind === "content"
       ? t("notif.contentTitle")
       : item.kind === "exam"
         ? t("notif.examTitle")
@@ -340,7 +356,12 @@ function NotificationRow({
               : "";
 
   const body =
-    item.kind === "content"
+    item.kind === "content-edit"
+      ? t("notif.contentEditBody", {
+          count: item.contentEdit?.changedTotal ?? item.contentEdit?.questions.length ?? 0,
+          pack: item.contentEdit?.packTitle ?? "",
+        })
+      : item.kind === "content"
       ? // The pack rows below carry the payload; a sentence would only
         // repeat the title ("New content available") back to the reader.
         // The generic one-liner just covers legacy alerts without refs.
@@ -429,6 +450,12 @@ function NotificationRow({
               {isTicket && (
                 <span className="inline-flex items-center gap-0.5 font-medium text-primary">
                   <span>{t("notif.viewInSettings")}</span>
+                  <ArrowRight className="size-3 rtl-flip-x" />
+                </span>
+              )}
+              {isContentEdit && (
+                <span className="inline-flex items-center gap-0.5 font-medium text-primary">
+                  <span>{t("contentChange.viewChanges")}</span>
                   <ArrowRight className="size-3 rtl-flip-x" />
                 </span>
               )}

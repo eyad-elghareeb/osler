@@ -584,6 +584,8 @@ export const enAdmin = {
     "admin.content.publishDialogDesc": "Publishing also puts the content where students read it, so the change is visible immediately. Adjust the location if needed.",
     "admin.content.publishDialogTargetPath": "Target path inside content-files/",
     "admin.content.publishDialogAutoPath": "Leave blank to use the auto-generated path:",
+    "admin.content.publishSilent": "Silent publish",
+    "admin.content.publishSilentHint": "Skip student change alerts. Use for minor fixes, typos and formatting.",
     "admin.content.publishButton": "Publish",
     "admin.content.renderingDiagram": "Rendering diagram…",
     "admin.settings.gemini.title": "Gemini API key (account-scoped)",

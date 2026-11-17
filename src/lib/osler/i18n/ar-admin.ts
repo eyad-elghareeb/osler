@@ -584,6 +584,8 @@ export const arAdmin = {
     "admin.content.publishDialogDesc": "يضع النشر المحتوى أيضًا في المكان الذي يقرأه الطلاب، فيظهر التغيير فورًا. عدّل الموقع إذا لزم الأمر.",
     "admin.content.publishDialogTargetPath": "المسار المستهدف داخل content-files/",
     "admin.content.publishDialogAutoPath": "اتركه فارغاً لاستخدام المسار المولّد تلقائياً:",
+    "admin.content.publishSilent": "نشر صامت",
+    "admin.content.publishSilentHint": "تخطي تنبيهات التغيير للطلاب. استخدمه للإصلاحات البسيطة والأخطاء المطبعية والتنسيق.",
     "admin.content.publishButton": "نشر",
     "admin.content.renderingDiagram": "جارٍ رسم المخطط…",
     "admin.settings.gemini.title": "مفتاح Gemini API (مرتبط بالحساب)",

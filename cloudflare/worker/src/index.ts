@@ -53,6 +53,7 @@ import { buildAdminUsersListQuery } from "./admin-users";
 import { handleExamRoutes, handleExamAdminRoutes, handleExamAssetRequest, sweepExpiredExamAttempts, examAdminStats, examAttemptsForUser, type ExamRouteCtx } from "./exams";
 import { supportThreadsWithMessages } from "./support-threads";
 import { countHeadPayload, summarizeHeadMeta, type HeadMetaRow } from "./sync-head";
+import { diffPublishedBodies, recordContentEditEvent, listContentEditEvents } from "./content-edit-events";
 import { aggregateClsRoutes, aggregateMetrics, aggregateShiftSources, type VitalRow } from "./web-vitals";
 import { parseBackfillScope, parseCopyPrefix, ledgerFrom, opReserve, listingPageCap, copyPageSize, isBackfillCategory, escapeLike, BACKFILL_CATEGORIES, MAX_PREFIX_CHARS, type OpLedger } from "./backfill-scope";
 import { checkLiveDivergence, liveDivergenceMessage, sha1Hex, syncDraftFromLive } from "./publish-guard";
@@ -2680,7 +2681,7 @@ const CATEGORY_TYPE_TO_TYPE: Record<string, string[]> = {
 
 /** Publish-location tables live in r2-keys.ts (resolvePublishDestination). */
 
-async function hybridPublish(env: Env, obj: any, body: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean }): Promise<{ hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string }> {
+async function hybridPublish(env: Env, obj: any, body: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean; silent?: boolean }): Promise<{ hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string }> {
   const category = CONTENT_TYPE_TO_CATEGORY[obj.content_type] ?? obj.content_type;
   // One resolver for derivation, guards, and the write itself — the key the
   // guards check is always the key the publish writes (see r2-keys.ts).
@@ -2729,15 +2730,27 @@ async function hybridPublish(env: Env, obj: any, body: string, targetPath?: stri
   } catch (e: any) {
     if (e?.message?.startsWith("Refusing to publish")) throw e;
   }
+  // A silent publish skips the edit-event pipeline entirely — that is the
+  // resource saving for minor fixes: no old-body read (unless the divergence
+  // guard needs it), no per-question hashes, no manifest lookup, no D1 write.
+  // Library packs are Markdown, not question JSON, so nothing to diff there.
+  // Exam packs carry the answer key and are never published to the public
+  // content routes; a diff payload on the public edit-events endpoint would
+  // leak question text, so they are excluded here too.
+  // Only QBank questions write the progress records the client checks.
+  // Flashcards/OSCE/library/video would produce events no student could match.
+  const wantsEditEvents = opts?.silent !== true && category === "qbank" && !!env.CONTENT;
+  let priorBody: string | null = null;
+  if (wantsEditEvents || (opts?.force !== true && (obj as any).published_body_sha1)) {
+    try { priorBody = await r2Get(env, r2Key); } catch { priorBody = null; }
+  }
   // Live-divergence guard: a hotfix (or any out-of-band write) that landed
   // after the last publish must not be silently reverted by publishing a
   // stale draft. Rows without a recorded baseline (pre-migration, adopted)
   // only record it here. A byte-identical re-publish always passes — there
   // is nothing to lose, which is also what lets publish-after-sync through.
   if (opts?.force !== true && (obj as any).published_body_sha1) {
-    let live: string | null = null;
-    try { live = await r2Get(env, r2Key); } catch { live = null; }
-    const check = await checkLiveDivergence({ storedSha: (obj as any).published_body_sha1, liveBody: live, newBody: body });
+    const check = await checkLiveDivergence({ storedSha: (obj as any).published_body_sha1, liveBody: priorBody, newBody: body });
     if (check.diverged) throw new Error(liveDivergenceMessage(r2Key, check));
   }
   const ct = obj.content_type === "library" ? "text/markdown" : "application/json";
@@ -2809,12 +2822,40 @@ async function hybridPublish(env: Env, obj: any, body: string, targetPath?: stri
   } catch (e) {
     try { await regenerateManifestForCategory(env, category, hybridLog); } catch (e2) { console.error("manifest regen failed:", e2); }
   }
+  // Record what changed for students who solved it before this publish.
+  // Runs after the manifest write so the leaf uid/title are the ones students
+  // actually see, and is best-effort — a diff failure must never fail a publish.
+  if (wantsEditEvents && priorBody) {
+    try {
+      const edits = await diffPublishedBodies(priorBody, body);
+      if (edits) {
+        const fp = fileSegment.includes("/") ? fileSegment.slice(0, fileSegment.lastIndexOf("/")) : "";
+        const version = await readContentVersion(env);
+        // The client compares version stamps; an empty one would make every
+        // edit permanently invisible (Number("") === 0). Skip the event —
+        // the publish itself still succeeded.
+        if (version) {
+          const leaf = await findManifestLeaf(env, category, fp);
+          await recordContentEditEvent(env, {
+            packUid: leaf?.uid ?? buildUid(CATEGORY_TYPE_MAP[category] ?? obj.content_type, fp ? fp.split("/") : []),
+            packTitle: leaf?.title ?? String(obj.title ?? ""),
+            category,
+            contentVersion: version,
+            edits,
+            changedTotal: edits.length,
+          });
+        }
+      }
+    } catch (e) {
+      console.error("content edit event hook failed:", e);
+    }
+  }
   if (assetCopyTruncated) lastAssetCopyTruncated.set(obj.id, true);
   return { hybridKeys, moved, previousKey, publishedKey: r2Key };
 }
 
 /** Helper for publishing a content object from MCP or API. */
-async function publishContentObject(env: Env, objectId: string, reviewerId: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean }): Promise<{ ok: boolean; hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string }> {
+async function publishContentObject(env: Env, objectId: string, reviewerId: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean; silent?: boolean }): Promise<{ ok: boolean; hybridKeys: string[]; moved: boolean; previousKey: string | null; publishedKey: string }> {
   if (!env.CONTENT) throw new Error("Content storage not configured");
   const obj = await env.DB.prepare("SELECT * FROM content_objects WHERE id = ?").bind(objectId).first<any>();
   if (!obj) throw new Error("Content object not found");
@@ -2922,6 +2963,41 @@ async function inferTypeFromContent(env: Env, category: string, folderPath: stri
 
 function sanitizeSeg(s: string): string { return s.replace(/\s+/g, "-").replace(/[^a-zA-Z0-9_-]/g, "").toLowerCase() || s; }
 function buildUid(type: string, segments: string[]): string { return [type, ...segments.map(sanitizeSeg)].filter(Boolean).join("-"); }
+
+/**
+ * Resolve the exact manifest leaf a published file belongs to. Reading the
+ * manifest (rather than re-deriving the uid) guarantees the edit event uses
+ * the same uid the student's progress record was keyed by — qbank node types
+ * are inferred from content, so deriving it locally could pick a different
+ * prefix. One extra R2 read per non-silent publish.
+ */
+async function findManifestLeaf(env: Env, category: string, fp: string): Promise<{ uid: string; title: string } | null> {
+  if (!env.CONTENT) return null;
+  try {
+    const obj = await env.CONTENT.get(`content-manifests/${category}/manifest.json`);
+    if (!obj) return null;
+    const doc = JSON.parse(await obj.text()) as { items?: any[] };
+    const target = fp.replace(/\/+$/, "");
+    let found: { uid: string; title: string } | null = null;
+    const walk = (nodes: any[]) => {
+      for (const node of nodes ?? []) {
+        const path = typeof node?.path === "string" ? node.path.replace(/\/+$/, "") : "";
+        if (path === target && node.uid && Array.isArray(node.items) && node.items.length === 0) {
+          found = { uid: String(node.uid), title: String(node.title ?? "") };
+          return;
+        }
+        if (Array.isArray(node?.items)) {
+          walk(node.items);
+          if (found) return;
+        }
+      }
+    };
+    walk(Array.isArray(doc?.items) ? doc.items : []);
+    return found;
+  } catch {
+    return null;
+  }
+}
 
 /* ── Content versioning ──
  * Every manifest write bumps a tiny version document. Students poll
@@ -8691,13 +8767,13 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
         const draft = await r2Get(env, r2Draft(obj.r2_key_base));
         if (!draft) return json({ error: "Draft is empty" }, 400, origin, log);
-        let targetPath: string | null = null; let doHybrid = true; let allowMove = false; let force = false;
-        try { const b: any = await request.clone().json(); if (typeof b.targetPath === "string") targetPath = b.targetPath.trim().replace(/^\/+|\/+$/g, ""); if (targetPath && (targetPath.includes("..") || targetPath.includes("\\"))) return json({ error: "Invalid targetPath" }, 400, origin, log); if (b.hybrid === false) doHybrid = false; if (b.allowMove === true) allowMove = true; if (b.force === true) force = true; } catch {}
+        let targetPath: string | null = null; let doHybrid = true; let allowMove = false; let force = false; let silent = false;
+        try { const b: any = await request.clone().json(); if (typeof b.targetPath === "string") targetPath = b.targetPath.trim().replace(/^\/+|\/+$/g, ""); if (targetPath && (targetPath.includes("..") || targetPath.includes("\\"))) return json({ error: "Invalid targetPath" }, 400, origin, log); if (b.hybrid === false) doHybrid = false; if (b.allowMove === true) allowMove = true; if (b.force === true) force = true; if (b.silent === true) silent = true; } catch {}
         if (targetPath) { try { await env.DB.prepare("UPDATE content_objects SET target_path = ? WHERE id = ?").bind(targetPath, objectId).run(); (obj as any).target_path = targetPath; } catch {} }
         let pub = { hybridKeys: [] as string[], moved: false, previousKey: obj.published_r2_key ?? null, publishedKey: obj.published_r2_key ?? "" };
         if (doHybrid) {
           try {
-            pub = await hybridPublish(env, obj, draft, targetPath, { allowMove, force });
+            pub = await hybridPublish(env, obj, draft, targetPath, { allowMove, force, silent });
           } catch (e: any) {
             const msg = String(e?.message ?? "Publish failed");
             if (msg.startsWith("Refusing to ")) return json({ error: msg }, 409, origin, log);
@@ -8716,7 +8792,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         const publishStamp = now();
         await env.DB.prepare("UPDATE content_objects SET status = 'published', reviewed_by = ?, reviewed_at = ?, rejection_reason = NULL, updated_at = ? WHERE id = ?").bind(session.user.id, publishStamp, publishStamp, objectId).run();
         const assetsTruncated = lastAssetCopyTruncated.get(objectId) === true;
-        await auditLog(env, session.user.id, "publish_direct", objectId, { title: obj.title, hybridKeys, moved: pub.moved, previousKey: pub.previousKey, assetsTruncated }, log);
+        await auditLog(env, session.user.id, "publish_direct", objectId, { title: obj.title, hybridKeys, moved: pub.moved, previousKey: pub.previousKey, assetsTruncated, silent }, log);
         return json({ ok: true, status: "published", hybridKeys, moved: pub.moved, previousKey: pub.previousKey, publishedKey: pub.publishedKey, assetsTruncated, updatedAt: publishStamp }, 200, origin, log);
       }
       if (request.method === "POST" && action === "approve") {
@@ -8726,12 +8802,12 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
         const pending = await r2Get(env, r2Pending(obj.r2_key_base));
         if (!pending) return json({ error: "No pending snapshot found" }, 400, origin, log);
-        let targetPath: string | null = null; let allowMove = false; let force = false;
-        try { const b: any = await request.clone().json(); if (typeof b.targetPath === "string") targetPath = b.targetPath.trim().replace(/^\/+|\/+$/g, ""); if (targetPath && (targetPath.includes("..") || targetPath.includes("\\"))) return json({ error: "Invalid targetPath" }, 400, origin, log); if (b.allowMove === true) allowMove = true; if (b.force === true) force = true; } catch {}
+        let targetPath: string | null = null; let allowMove = false; let force = false; let silent = false;
+        try { const b: any = await request.clone().json(); if (typeof b.targetPath === "string") targetPath = b.targetPath.trim().replace(/^\/+|\/+$/g, ""); if (targetPath && (targetPath.includes("..") || targetPath.includes("\\"))) return json({ error: "Invalid targetPath" }, 400, origin, log); if (b.allowMove === true) allowMove = true; if (b.force === true) force = true; if (b.silent === true) silent = true; } catch {}
         if (targetPath) { try { await env.DB.prepare("UPDATE content_objects SET target_path = ? WHERE id = ?").bind(targetPath, objectId).run(); (obj as any).target_path = targetPath; } catch {} }
         let hybridKeys: string[] = []; let moved = false; let previousKey: string | null = obj.published_r2_key ?? null; let publishedKey = obj.published_r2_key ?? "";
         try {
-          const pub = await hybridPublish(env, obj, pending, targetPath, { allowMove, force });
+          const pub = await hybridPublish(env, obj, pending, targetPath, { allowMove, force, silent });
           hybridKeys = pub.hybridKeys; moved = pub.moved; previousKey = pub.previousKey; publishedKey = pub.publishedKey;
         } catch (e: any) {
           const msg = String(e?.message ?? "Approve failed");
@@ -8743,7 +8819,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         await r2Put(env, r2Published(obj.r2_key_base), pending);
         await env.DB.prepare("UPDATE content_objects SET status = 'published', reviewed_by = ?, reviewed_at = ?, rejection_reason = NULL, updated_at = ? WHERE id = ?").bind(session.user.id, now(), now(), objectId).run();
         const assetsTruncated = lastAssetCopyTruncated.get(objectId) === true;
-        await auditLog(env, session.user.id, "approve", objectId, { title: obj.title, hybridKeys, moved, previousKey, assetsTruncated }, log);
+        await auditLog(env, session.user.id, "approve", objectId, { title: obj.title, hybridKeys, moved, previousKey, assetsTruncated, silent }, log);
         return json({ ok: true, status: "published", hybridKeys, moved, previousKey, publishedKey, assetsTruncated }, 200, origin, log);
       }
       if (request.method === "POST" && action === "validate") {
@@ -9304,6 +9380,36 @@ export default {
         });
         ctx.waitUntil(caches.default.put(versionCacheKey, versionResponse.clone()).catch(() => {}));
         return stampServerTiming(versionResponse, log.startedAt, "MISS");
+      }
+
+      // ── Published-content edit events ──
+      // Students pull this on the same triggers as their notification refresh
+      // (focus/visibility, foreground timer, content-version change). Cursor
+      // based and tiny; 304 when nothing new landed. A silent publish writes
+      // no rows, so this stays empty for minor fixes.
+      if (request.method === "GET" && url.pathname === "/v1/content/edit-events") {
+        const since = Math.max(0, Math.min(Number.parseInt(url.searchParams.get("since") ?? "0", 10) || 0, 2_000_000_000));
+        const result = await listContentEditEvents(env, since);
+        if (!result) return json({ error: "Edit events unavailable" }, 503, origin, log);
+        const etag = `"${result.latestId}"`;
+        if (request.headers.get("if-none-match") === etag) {
+          return new Response(null, {
+            status: 304,
+            headers: { etag, "cache-control": "no-store", ...cors(origin), ...SECURITY_HEADERS },
+          });
+        }
+        const editEventsResponse = new Response(JSON.stringify(result), {
+          status: 200,
+          headers: {
+            "content-type": "application/json",
+            "cache-control": "no-store",
+            etag,
+            ...cors(origin),
+            ...SECURITY_HEADERS,
+            "cross-origin-resource-policy": "cross-origin",
+          },
+        });
+        return stampServerTiming(editEventsResponse, log.startedAt, "MISS");
       }
 
       // ── Public site config (R2-backed) ──

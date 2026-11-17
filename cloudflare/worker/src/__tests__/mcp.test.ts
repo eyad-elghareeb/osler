@@ -765,17 +765,30 @@ describe("MCP placement guards", () => {
     const row = { id: OID, r2_key_base: BASE, content_type: "quiz", title: "T", language: "en", status: "draft", created_by: "user-1", updated_at: 100 };
     let seen: any = null;
     const ctx = ctxWithDb(row, [], {
-      publishObject: (async (objectId: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean }) => {
+      publishObject: (async (objectId: string, targetPath?: string | null, opts?: { allowMove?: boolean; force?: boolean; silent?: boolean }) => {
         seen = { objectId, targetPath, opts };
         return { ok: true, hybridKeys: ["content-files/qbank/new/questions.json"], moved: true, previousKey: "content-files/qbank/old/questions.json", publishedKey: "content-files/qbank/new/questions.json" };
       }) as any,
     });
     const r = await call(ctx, "tools/call", { name: "publish_content", arguments: { id: OID, allowMove: true, force: true } });
     const out = r.result.structuredContent;
-    expect(seen.opts).toEqual({ allowMove: true, force: true });
+    expect(seen.opts).toEqual({ allowMove: true, force: true, silent: false });
     expect(out.moved).toBe(true);
     expect(out.previousKey).toBe("content-files/qbank/old/questions.json");
     expect(out.publishedKey).toBe("content-files/qbank/new/questions.json");
+  });
+
+  it("publish_content forwards the silent flag for minor fixes", async () => {
+    const row = { id: OID, r2_key_base: BASE, content_type: "quiz", title: "T", language: "en", status: "published", created_by: "user-1", updated_at: 100 };
+    let seen: any = null;
+    const ctx = ctxWithDb(row, [], {
+      publishObject: (async (_objectId: string, _targetPath?: string | null, opts?: any) => {
+        seen = opts;
+        return { ok: true, hybridKeys: [], moved: false, previousKey: null, publishedKey: FILE_KEY };
+      }) as any,
+    });
+    await call(ctx, "tools/call", { name: "publish_content", arguments: { id: OID, silent: true } });
+    expect(seen).toEqual({ allowMove: false, force: false, silent: true });
   });
 
   it("sync_draft_from_published heals the draft from the live file", async () => {
