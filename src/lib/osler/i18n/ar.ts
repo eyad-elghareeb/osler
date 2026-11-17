@@ -120,6 +120,7 @@ export const ar = {
     "contentChange.markReviewed": "تمت المراجعة",
     "contentChange.toastTitle": "إجابة قدمتها قد تغيّرت",
     "contentChange.toastBody": "تم تحديث {count} سؤال في {pack}.",
+    "contentChange.toastBodyMulti": "تم تحديث {count} من حزمك.",
     "contentChange.field.stem": "نص السؤال",
     "contentChange.field.choices": "الخيارات",
     "contentChange.field.correct": "الإجابة الصحيحة",

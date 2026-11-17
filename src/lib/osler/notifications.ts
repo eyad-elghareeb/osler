@@ -25,6 +25,7 @@ import { currentContentVersion, onContentVersionChange } from "@/lib/osler/conte
 import {
   answeredBeforeEdit,
   fetchContentEditEvents,
+  type ContentEditFeed,
   type ContentEditQuestionChange,
 } from "@/lib/osler/content-edits";
 import { categoryFolder, loadCategoryTree } from "@/lib/osler/content";
@@ -120,6 +121,30 @@ export interface Announcement {
    *  on device). Absent/blank = broadcast to everyone. */
   targetUsername?: string;
   createdAt: number;
+}
+
+/** A focus/visibility storm must not turn into one D1 read per alt-tab.
+ *  Like the announcements file, throttle to a minute — except when the
+ *  content version moves, which forces the next read (see invalidate below). */
+const EDIT_EVENTS_FETCH_THROTTLE_MS = 60_000;
+let editEventsLastFetchAt = 0;
+let editEventsLastCursor = -1;
+
+export function invalidateEditEventsThrottle(): void {
+  editEventsLastFetchAt = 0;
+  editEventsLastCursor = -1;
+}
+
+async function fetchEditEventsThrottled(since: number): Promise<ContentEditFeed | null> {
+  if (since === editEventsLastCursor && Date.now() - editEventsLastFetchAt < EDIT_EVENTS_FETCH_THROTTLE_MS) {
+    return { events: [], latestId: since };
+  }
+  const feed = await fetchContentEditEvents(resolvedApiUrl(), since);
+  if (feed) {
+    editEventsLastFetchAt = Date.now();
+    editEventsLastCursor = since;
+  }
+  return feed;
 }
 
 const STORE_KEY = "osler-notifications-v1";
@@ -750,7 +775,7 @@ async function runRefreshNotifications(): Promise<OslerNotification[]> {
   //    student's own progress — never answered, or answered after the fix,
   //    stays completely silent.
   try {
-    const feed = await fetchContentEditEvents(resolvedApiUrl(), meta.lastEditEventSeq);
+    const feed = await fetchEditEventsThrottled(meta.lastEditEventSeq);
     if (feed) {
       // getRecord reads only the in-memory cache. On boot the notification
       // refresh can start before IndexedDB hydration finishes; processing an
@@ -763,6 +788,7 @@ async function runRefreshNotifications(): Promise<OslerNotification[]> {
         meta.lastEditEventSeq = feed.latestId;
         changed = true;
       } else {
+        const alerts: ContentEditAlert[] = [];
         for (const ev of feed.events) {
           const questions = ev.questions.filter((q) => answeredBeforeEdit(storage.getRecord(ev.packUid, q.qid), ev));
           if (questions.length === 0) continue;
@@ -781,18 +807,21 @@ async function runRefreshNotifications(): Promise<OslerNotification[]> {
           });
           if (pushed) {
             changed = true;
-            if (typeof window !== "undefined") {
-              window.dispatchEvent(new CustomEvent(CONTENT_EDIT_ALERT_EVENT, {
-                detail: {
-                  packUid: ev.packUid,
-                  packTitle: ev.packTitle,
-                  category: ev.category,
-                  changedTotal: ev.changedTotal,
-                  questions,
-                },
-              }));
-            }
+            alerts.push({
+              packUid: ev.packUid,
+              packTitle: ev.packTitle,
+              category: ev.category,
+              changedTotal: ev.changedTotal,
+              questions,
+            });
           }
+        }
+        // One toast for the whole batch — the toast viewport holds only one
+        // item, so N dispatches would just replace each other and waste work.
+        if (alerts.length > 0 && typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent(CONTENT_EDIT_ALERT_EVENT, {
+            detail: { ...alerts[0], alertCount: alerts.length },
+          }));
         }
         // Advance only as far as the rows actually processed — the server
         // caps a feed at 50 events, so jumping straight to latestId would
@@ -865,6 +894,9 @@ export function startNotificationsSync(): void {
     if (document.visibilityState === "visible") void refreshNotifications();
   }, 5 * 60 * 1000);
   onContentVersionChange(() => {
+    // A publish is the one moment a fresh read matters — bypass the throttle
+    // so a fix reaches students immediately instead of up to a minute later.
+    invalidateEditEventsThrottle();
     void refreshNotifications();
   });
 }

@@ -317,12 +317,15 @@ export function AppShell({ children }: AppShellProps) {
   // to open the notification centre.
   React.useEffect(() => {
     const onContentEdit = (event: Event) => {
-      const detail = (event as CustomEvent<{ packTitle?: string; changedTotal?: number }>).detail;
+      const detail = (event as CustomEvent<{ packTitle?: string; changedTotal?: number; alertCount?: number }>).detail;
       const packTitle = detail?.packTitle ?? "";
       const count = detail?.changedTotal ?? 1;
+      const alertCount = detail?.alertCount ?? 1;
       toast({
         title: t("contentChange.toastTitle"),
-        description: t("contentChange.toastBody", { pack: packTitle, count }),
+        description: alertCount > 1
+          ? t("contentChange.toastBodyMulti", { count: alertCount })
+          : t("contentChange.toastBody", { pack: packTitle, count }),
         duration: 30000,
         action: (
           <ToastAction

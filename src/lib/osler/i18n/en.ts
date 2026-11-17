@@ -120,6 +120,7 @@ export const en = {
     "contentChange.markReviewed": "Mark as reviewed",
     "contentChange.toastTitle": "An answer you gave has changed",
     "contentChange.toastBody": "{count} question(s) in {pack} were updated.",
+    "contentChange.toastBodyMulti": "{count} of your packs were updated.",
     "contentChange.field.stem": "Question text",
     "contentChange.field.choices": "Options",
     "contentChange.field.correct": "Correct answer",
