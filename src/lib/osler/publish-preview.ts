@@ -1,0 +1,96 @@
+/**
+ * Read-only "what would this publish change?" summary for the admin dialog.
+ *
+ * Runs entirely in the browser over the already-available published body and
+ * the live editor buffer, so it reflects unsaved edits and adds no worker
+ * surface. Mirrors the worker's publish-time diff closely enough to answer
+ * the only question that matters here: how many answered questions changed.
+ */
+
+export interface PublishPreview {
+  firstPublish: boolean;
+  changedCount: number;
+  total: number;
+  questions: Array<{ qid: string; stem: string; fields: string[] }>;
+}
+
+const FIELD_KEYS: Array<{ field: string; keys: string[] }> = [
+  { field: "stem", keys: ["question", "stem", "prompt", "text"] },
+  { field: "choices", keys: ["options", "choices"] },
+  { field: "correct", keys: ["correct"] },
+  { field: "explanation", keys: ["explanation"] },
+  { field: "modelAnswer", keys: ["modelAnswer", "back"] },
+  { field: "rubric", keys: ["rubric"] },
+];
+
+function asText(value: unknown): string | null {
+  if (value == null) return null;
+  if (typeof value === "string") return value;
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (Array.isArray(value)) return value.map(asText).filter((v): v is string => v != null).join("\n");
+  try { return JSON.stringify(value); } catch { return null; }
+}
+
+function firstField(source: Record<string, unknown>, keys: string[]): string | null {
+  for (const key of keys) {
+    const value = asText(source[key]);
+    if (value != null) return value;
+  }
+  return null;
+}
+
+function collectQuestions(body: string): Map<string, Record<string, unknown>> {
+  const out = new Map<string, Record<string, unknown>>();
+  let doc: any;
+  try { doc = JSON.parse(body); } catch { return out; }
+  if (!doc || typeof doc !== "object") return out;
+  const add = (item: any) => {
+    if (item && typeof item === "object" && typeof item.id === "string" && item.id) {
+      out.set(item.id, item as Record<string, unknown>);
+    }
+  };
+  if (Array.isArray(doc.questions)) doc.questions.forEach(add);
+  if (Array.isArray(doc.passages)) {
+    for (const passage of doc.passages) {
+      if (passage && Array.isArray(passage.questions)) passage.questions.forEach(add);
+    }
+  }
+  if (Array.isArray(doc.emqs)) {
+    for (const set of doc.emqs) {
+      if (set && Array.isArray(set.stems)) set.stems.forEach(add);
+    }
+  }
+  if (Array.isArray(doc.prompts)) doc.prompts.forEach(add);
+  return out;
+}
+
+export function previewPublishChanges(
+  publishedBody: string | null,
+  draftBody: string | null,
+): PublishPreview {
+  if (!draftBody) return { firstPublish: !publishedBody, changedCount: 0, total: 0, questions: [] };
+  const draft = collectQuestions(draftBody);
+  if (!publishedBody) return { firstPublish: true, changedCount: 0, total: draft.size, questions: [] };
+  const published = collectQuestions(publishedBody);
+
+  const questions: PublishPreview["questions"] = [];
+  for (const [qid, next] of draft) {
+    const prev = published.get(qid);
+    if (!prev || JSON.stringify(prev) === JSON.stringify(next)) continue;
+    const fields = FIELD_KEYS
+      .filter(({ keys }) => firstField(prev, keys) !== firstField(next, keys))
+      .map(({ field }) => field);
+    if (fields.length === 0) fields.push("other");
+    questions.push({
+      qid,
+      stem: (firstField(next, FIELD_KEYS[0].keys) ?? qid).slice(0, 140),
+      fields,
+    });
+  }
+  return {
+    firstPublish: false,
+    changedCount: questions.length,
+    total: draft.size,
+    questions: questions.slice(0, 8),
+  };
+}
