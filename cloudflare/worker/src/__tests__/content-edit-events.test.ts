@@ -129,6 +129,21 @@ describe("diffPublishedBodies", () => {
     expect(edit.changes[0].before).toBe("What is the diagnosis? [image]");
   });
 
+  it("keeps bare comparison operators in clinical text", () => {
+    const before = pack([{ id: "q1", question: "Give a dose < 5 mg and recheck > 10%." }]);
+    const after = pack([{ id: "q1", question: "Give a dose < 5 mg and recheck > 20%." }]);
+    const change = diffPublishedBodies(before, after)![0].changes[0];
+    expect(change.before).toBe("Give a dose < 5 mg and recheck > 10%.");
+    expect(change.after).toBe("Give a dose < 5 mg and recheck > 20%.");
+  });
+
+  it("names the option position when no option text is available", () => {
+    const before = pack([{ id: "q1", question: "Stem", correct: 0 }]);
+    const after = pack([{ id: "q1", question: "Stem", correct: 2 }]);
+    const change = diffPublishedBodies(before, after)![0].changes[0];
+    expect(change).toEqual({ field: "correct", before: "Option 1", after: "Option 3" });
+  });
+
   it("adds a wildcard once the payload can no longer list every qid", () => {
     const edits = Array.from({ length: 260 }, (_, i) => ({
       qid: `q${i}`,

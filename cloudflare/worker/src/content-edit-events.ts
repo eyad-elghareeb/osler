@@ -111,7 +111,9 @@ function canonical(value: unknown): string | null {
 function displayString(value: string): string {
   return value
     .replace(/<img\b[^>]*>/gi, " [image] ")
-    .replace(/<[^>]*>/g, " ")
+    // Only real HTML tags: a bare "< 5 mg" or "> 10%" in clinical text must
+    // survive intact. The old /<[^>]*>/ ate anything between two brackets.
+    .replace(/<\/?[a-zA-Z][^>]*>/g, " ")
     .replace(/\s+/g, " ")
     .replace(/\s+([?.!,;:])/g, "$1")
     .trim();
@@ -144,6 +146,13 @@ function displayText(value: unknown): string | null {
     return lines.length > 0 ? lines.join("\n") : null;
   }
   return null;
+}
+
+/** The "correct" field displays option text when a label could be resolved.
+ *  Without one, "0 -> 1" is meaningless — name the option position instead. */
+function correctDisplay(raw: unknown): string | null {
+  if (typeof raw === "number" && Number.isInteger(raw) && raw >= 0) return `Option ${raw + 1}`;
+  return displayText(raw);
 }
 
 function clip(value: string | null, max = MAX_FIELD_CHARS): string {
@@ -256,8 +265,8 @@ export function diffPublishedBodies(
       if (beforeValue !== afterValue) {
         changes.push({
           field,
-          before: clip(displayText(prevField?.raw)),
-          after: clip(displayText(nextField?.raw)),
+          before: clip(field === "correct" ? correctDisplay(prevField?.raw) : displayText(prevField?.raw)),
+          after: clip(field === "correct" ? correctDisplay(nextField?.raw) : displayText(nextField?.raw)),
         });
       }
     }
