@@ -98,6 +98,37 @@ describe("diffPublishedBodies", () => {
     expect(capped[20]).toEqual({ qid: "q21", stem: "Stem", changes: [] });
   });
 
+  it("renders the answer OPTION TEXT, not the raw numeric key", () => {
+    const before = pack([{ id: "q1", question: "Stem", options: ["Pneumothorax", "Pulmonary embolism"], correct: 0 }]);
+    const after = pack([{ id: "q1", question: "Stem", options: ["Pneumothorax", "Pulmonary embolism"], correct: 1 }]);
+    const change = diffPublishedBodies(before, after)![0].changes.find((c) => c.field === "correct");
+    expect(change).toEqual({
+      field: "correct",
+      before: "Pneumothorax",
+      after: "Pulmonary embolism",
+    });
+  });
+
+  it("renders structured fields as labelled text, never raw JSON", () => {
+    const rubric = (points: number) => [{ id: "r1", criterion: "Identified the diagnosis", maxPoints: points }];
+    const before = pack([{ id: "w1", prompt: "Outline the workup", rubric: rubric(5) }]);
+    const after = pack([{ id: "w1", prompt: "Outline the workup", rubric: rubric(8) }]);
+    const change = diffPublishedBodies(before, after)![0].changes[0];
+    expect(change.field).toBe("rubric");
+    expect(change.before).not.toContain("{");
+    expect(change.after).not.toContain("{");
+    expect(change.before).toContain("Criterion: Identified the diagnosis");
+    expect(change.after).toContain("Max Points: 8");
+  });
+
+  it("strips rich-text markup from the displayed question text", () => {
+    const before = pack([{ id: "q1", question: "What is <b>the diagnosis</b>? <img src=\"x.png\">" }]);
+    const after = pack([{ id: "q1", question: "What is the diagnosis?" }]);
+    const edit = diffPublishedBodies(before, after)![0];
+    expect(edit.stem).toBe("What is the diagnosis?");
+    expect(edit.changes[0].before).toBe("What is the diagnosis? [image]");
+  });
+
   it("adds a wildcard once the payload can no longer list every qid", () => {
     const edits = Array.from({ length: 260 }, (_, i) => ({
       qid: `q${i}`,

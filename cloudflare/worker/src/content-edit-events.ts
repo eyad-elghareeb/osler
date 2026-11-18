@@ -61,6 +61,9 @@ const MAX_LIST = 50;
  *  passage or an EMQ option list can be compared through the same field loop. */
 const CONTEXT_KEY = "__context";
 const EMQ_OPTIONS_KEY = "__emqOptions";
+/** The answer OPTION TEXT, resolved from the numeric `correct` index at walk
+ *  time. A student cannot read "0 → 1"; they need "Pneumothorax → PE". */
+const CORRECT_LABEL_KEY = "__correctLabel";
 
 /** Marks a pack where more questions changed than the payload carries; the
  *  client expands it against its own solved records. */
@@ -73,7 +76,7 @@ const FIELD_KEYS: Array<{ field: EditField; keys: string[] }> = [
   // Editing those changes what every sub-question means, so they must count.
   { field: "context", keys: [CONTEXT_KEY] },
   { field: "choices", keys: ["options", "choices", EMQ_OPTIONS_KEY] },
-  { field: "correct", keys: ["correct"] },
+  { field: "correct", keys: [CORRECT_LABEL_KEY, "correct"] },
   { field: "explanation", keys: ["explanation"] },
   { field: "modelAnswer", keys: ["modelAnswer", "sampleAnswer", "back"] },
   { field: "rubric", keys: ["rubric"] },
@@ -88,13 +91,14 @@ function stableStringify(value: unknown): string {
   return `{${Object.keys(obj).sort().map((key) => `${JSON.stringify(key)}:${stableStringify(obj[key])}`).join(",")}}`;
 }
 
-function asText(value: unknown): string | null {
+/** Canonical comparison form. Key order is not content: a raw-JSON reformat
+ *  must not look like an edit. Array order IS content (option order matters),
+ *  so only object keys sort. Never shown to a student — see displayText(). */
+function canonical(value: unknown): string | null {
   if (value == null) return null;
   if (typeof value === "string") return value;
   if (typeof value === "number" || typeof value === "boolean") return String(value);
-  if (Array.isArray(value)) {
-    return value.map(asText).filter((v): v is string => v != null).join("\n");
-  }
+  if (Array.isArray(value)) return value.map(canonical).filter((v): v is string => v != null).join("\n");
   try {
     return stableStringify(value);
   } catch {
@@ -102,24 +106,74 @@ function asText(value: unknown): string | null {
   }
 }
 
+/** Rich text can carry <img>/<b> markup. Keep an image as a visible placeholder
+ *  (an image-only edit must still read as a change), strip the rest. */
+function displayString(value: string): string {
+  return value
+    .replace(/<img\b[^>]*>/gi, " [image] ")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/\s+([?.!,;:])/g, "$1")
+    .trim();
+}
+
+function humanKey(key: string): string {
+  return key
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ")
+    .replace(/^./, (c) => c.toUpperCase());
+}
+
+/** Student-facing form of the SAME value `canonical()` compared. Objects become
+ *  labelled lines, never `{"criterion":"…","maxPoints":5}` JSON. Deterministic
+ *  (keys sorted) but used only for display, never for change detection. */
+function displayText(value: unknown): string | null {
+  if (value == null) return null;
+  if (typeof value === "string") return displayString(value);
+  if (typeof value === "number" || typeof value === "boolean") return String(value);
+  if (Array.isArray(value)) {
+    return value.map(displayText).filter((v): v is string => v != null).join("\n");
+  }
+  if (typeof value === "object") {
+    const obj = value as Record<string, unknown>;
+    const lines = Object.keys(obj)
+      .sort()
+      .filter((key) => key !== "id" && key !== "qid")
+      .map((key) => `${humanKey(key)}: ${displayText(obj[key]) ?? ""}`)
+      .filter((line) => !line.endsWith(": "));
+    return lines.length > 0 ? lines.join("\n") : null;
+  }
+  return null;
+}
+
 function clip(value: string | null, max = MAX_FIELD_CHARS): string {
   if (value == null) return "";
   return value.length > max ? `${value.slice(0, max)}…` : value;
 }
 
-function firstField(source: Record<string, unknown>, keys: string[]): string | null {
+/** First present raw value, so a change can show BOTH its comparable form and
+ *  its human form without re-deriving which key won. */
+function firstField(source: Record<string, unknown>, keys: string[]): { raw: unknown } | null {
   for (const key of keys) {
-    const value = asText(source[key]);
-    if (value != null) return value;
+    const raw = source[key];
+    if (raw != null) return { raw };
   }
   return null;
+}
+
+/** Resolve a numeric answer index against the option list into readable text. */
+function correctLabel(item: any, options: unknown): string | null {
+  const index = Number(item?.correct);
+  if (!Number.isInteger(index) || index < 0 || !Array.isArray(options)) return null;
+  const text = options[index];
+  return typeof text === "string" && text.trim() ? displayString(text) : null;
 }
 
 /** Join the parts of a question's container (passage vignette, EMQ theme)
  *  into one comparable string. */
 function contextText(...parts: unknown[]): string | null {
   const text = parts
-    .map((part) => asText(part))
+    .map((part) => canonical(part))
     .filter((part): part is string => !!part)
     .join("\n\n");
   return text || null;
@@ -139,7 +193,11 @@ export function collectQuestions(body: string): Map<string, Record<string, unkno
   if (!doc || typeof doc !== "object") return out;
   const add = (item: any, extra?: Record<string, unknown>) => {
     if (!item || typeof item !== "object" || typeof item.id !== "string" || !item.id) return;
-    out.set(item.id, extra ? { ...item, ...extra } : (item as Record<string, unknown>));
+    const merged = { ...item, ...extra } as Record<string, unknown>;
+    const options = item.options ?? item.choices ?? extra?.[EMQ_OPTIONS_KEY];
+    const label = correctLabel(item, options);
+    if (label) merged[CORRECT_LABEL_KEY] = label;
+    out.set(item.id, merged);
   };
   if (Array.isArray(doc.questions)) doc.questions.forEach((item: any) => add(item));
   if (Array.isArray(doc.passages)) {
@@ -191,16 +249,22 @@ export function diffPublishedBodies(
 
     const changes: QuestionEdit["changes"] = [];
     for (const { field, keys } of FIELD_KEYS) {
-      const beforeValue = firstField(prev, keys);
-      const afterValue = firstField(next, keys);
+      const prevField = firstField(prev, keys);
+      const nextField = firstField(next, keys);
+      const beforeValue = prevField ? canonical(prevField.raw) : null;
+      const afterValue = nextField ? canonical(nextField.raw) : null;
       if (beforeValue !== afterValue) {
-        changes.push({ field, before: clip(beforeValue), after: clip(afterValue) });
+        changes.push({
+          field,
+          before: clip(displayText(prevField?.raw)),
+          after: clip(displayText(nextField?.raw)),
+        });
       }
     }
     if (changes.length === 0) continue;
     edits.push({
       qid,
-      stem: clip(firstField(next, FIELD_KEYS[0].keys) ?? qid, MAX_STEM_CHARS),
+      stem: clip(displayText(firstField(next, FIELD_KEYS[0].keys)?.raw) ?? qid, MAX_STEM_CHARS),
       changes,
     });
   }
