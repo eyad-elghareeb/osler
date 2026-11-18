@@ -23,8 +23,8 @@ import { getConfig, enabledEngines } from "@/lib/osler/config";
 import { readCloudSession } from "@/lib/osler/cloud";
 import { currentContentVersion, onContentVersionChange } from "@/lib/osler/content-version";
 import {
-  answeredBeforeEdit,
   fetchContentEditEvents,
+  selectAnsweredChanges,
   type ContentEditFeed,
   type ContentEditQuestionChange,
 } from "@/lib/osler/content-edits";
@@ -43,7 +43,9 @@ export interface ContentEditAlert {
   packUid: string;
   packTitle: string;
   category: string;
-  changedTotal: number;
+  /** Questions of the pack THIS student answered before the edit. May exceed
+   *  `questions.length`, which is capped so one alert cannot bloat the store. */
+  matchTotal: number;
   questions: ContentEditQuestionChange[];
 }
 
@@ -150,6 +152,9 @@ async function fetchEditEventsThrottled(since: number): Promise<ContentEditFeed 
 const STORE_KEY = "osler-notifications-v1";
 const META_KEY = "osler-notifications-meta-v1";
 const MAX_ITEMS = 100;
+/** Upper bound on the question diffs carried inside one stored notification.
+ *  Matches the popup's own render cap; anything beyond is a count. */
+const MAX_STORED_ALERT_QUESTIONS = 12;
 
 function storeKey(): string {
   return accountScopedKey(STORE_KEY);
@@ -785,35 +790,43 @@ async function runRefreshNotifications(): Promise<OslerNotification[]> {
       if (meta.lastEditEventSeq === 0) {
         // First run / upgrade: seed silently instead of re-telling the whole
         // edit history. New edits get their own events after this cursor.
-        meta.lastEditEventSeq = feed.latestId;
-        changed = true;
+        // Only write when there is actually a history to skip past — an empty
+        // table must not trigger a settings write on every cold start.
+        if (feed.latestId > 0) {
+          meta.lastEditEventSeq = feed.latestId;
+          changed = true;
+        }
       } else {
         const alerts: ContentEditAlert[] = [];
         for (const ev of feed.events) {
-          const questions = ev.questions.filter((q) => answeredBeforeEdit(storage.getRecord(ev.packUid, q.qid), ev));
-          if (questions.length === 0) continue;
+          const matched = selectAnsweredChanges(
+            ev,
+            (uid, qid) => storage.getRecord(uid, qid),
+            (uids) => storage.recordsForUids(uids),
+          );
+          if (matched.length === 0) continue;
+          // Store only what the popup can show. The count of the rest rides
+          // along as matchTotal, so a 200-match alert stays one small row
+          // instead of a multi-hundred-KB blob in the settings store (every
+          // push rewrites the whole notification list).
+          const questions = matched.slice(0, MAX_STORED_ALERT_QUESTIONS);
+          const alert = {
+            packUid: ev.packUid,
+            packTitle: ev.packTitle,
+            category: ev.category,
+            matchTotal: matched.length,
+            questions,
+          };
           const notifId = `content-edit-${ev.packUid}-${ev.contentVersion}`;
           const pushed = await pushNotification({
             id: notifId,
             kind: "content-edit",
-            contentEdit: {
-              packUid: ev.packUid,
-              packTitle: ev.packTitle,
-              category: ev.category,
-              changedTotal: ev.changedTotal,
-              questions,
-            },
+            contentEdit: alert,
             createdAt: ev.createdAt,
           });
           if (pushed) {
             changed = true;
-            alerts.push({
-              packUid: ev.packUid,
-              packTitle: ev.packTitle,
-              category: ev.category,
-              changedTotal: ev.changedTotal,
-              questions,
-            });
+            alerts.push(alert);
           }
         }
         // One toast for the whole batch — the toast viewport holds only one
@@ -835,7 +848,11 @@ async function runRefreshNotifications(): Promise<OslerNotification[]> {
         }
       }
     }
-  } catch {}
+  } catch (e) {
+    // Never fail the whole refresh on this step — but don't hide it either, or
+    // a broken feed looks like "no edits" forever.
+    console.warn("[notifications] content-edit refresh failed:", e);
+  }
 
   if (changed) {
     try {

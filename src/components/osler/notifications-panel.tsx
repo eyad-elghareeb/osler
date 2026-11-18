@@ -358,7 +358,8 @@ function NotificationRow({
   const body =
     item.kind === "content-edit"
       ? t("notif.contentEditBody", {
-          count: item.contentEdit?.changedTotal ?? item.contentEdit?.questions.length ?? 0,
+          // Their own affected answers — matches the popup's count.
+          count: item.contentEdit?.matchTotal ?? item.contentEdit?.questions.length ?? 0,
           pack: item.contentEdit?.packTitle ?? "",
         })
       : item.kind === "content"

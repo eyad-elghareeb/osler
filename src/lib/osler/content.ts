@@ -429,8 +429,12 @@ export async function loadNodeContent(node: ContentTreeNode): Promise<AnyContent
   }
 
   const content = buildContent(node, merged, effectiveType);
+  // Record the version even for a load that landed after a publish cleared
+  // the memo: the bytes the caller now holds are the ones on screen, and an
+  // answer stamped without this entry would fall back to the MOVED global
+  // stamp and look like it was given after the fix.
+  if (loadedVersion) contentVersionByUid.set(node.uid, loadedVersion);
   if (gen === contentCacheGeneration) {
-    if (loadedVersion) contentVersionByUid.set(node.uid, loadedVersion);
     cacheSet(node.uid, content);
   }
   return content;

@@ -18,15 +18,23 @@ import type { StringKey } from "@/lib/osler/i18n";
 import type { ContentEditAlert } from "@/lib/osler/notifications";
 import { OPEN_CONTENT_CHANGES_EVENT, type ContentEditField } from "@/lib/osler/content-edits";
 
-const FIELD_KEY: Record<ContentEditField, StringKey> = {
+/** Partial on purpose: the server's field set can grow, and an unknown field
+ *  must render a generic label rather than a missing-translation key. */
+const FIELD_KEY: Partial<Record<string, StringKey>> = {
   stem: "contentChange.field.stem",
+  context: "contentChange.field.context",
   choices: "contentChange.field.choices",
   correct: "contentChange.field.correct",
   explanation: "contentChange.field.explanation",
   modelAnswer: "contentChange.field.modelAnswer",
   rubric: "contentChange.field.rubric",
-  other: "contentChange.field.other",
 };
+
+const FALLBACK_FIELD_KEY: StringKey = "contentChange.field.other";
+
+/** Render cap, matching the stored payload cap (MAX_STORED_ALERT_QUESTIONS).
+ *  The slice is a safety net for an alert written by an older build. */
+const MAX_RENDERED_QUESTIONS = 12;
 
 /**
  * Global "what changed" popup for a publish-time content edit. Mounted once
@@ -94,7 +102,9 @@ export function ContentChangeDialog() {
               <DialogDescription className="mt-0.5 truncate text-xs text-muted-foreground">
                 {t("contentChange.subtitle", {
                   pack: alert?.packTitle ?? "",
-                  count: alert?.changedTotal ?? alert?.questions.length ?? 0,
+                  // The student's own answers, not the pack's total edits: this
+                  // popup is about what changed in answers *they* gave.
+                  count: alert?.matchTotal ?? alert?.questions.length ?? 0,
                 })}
               </DialogDescription>
             </div>
@@ -102,7 +112,7 @@ export function ContentChangeDialog() {
         </DialogHeader>
 
         <div className="osler-scroll-y min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4 sm:px-5">
-          {alert?.questions.map((question, index) => (
+          {(alert?.questions ?? []).slice(0, MAX_RENDERED_QUESTIONS).map((question, index) => (
             <FadeIn key={question.qid} y={4} delay={Math.min(index, 6) * 0.03}>
               <section className="rounded-xl border border-border bg-card p-3.5 sm:p-4">
                 <div className="mb-2.5 flex items-start gap-2.5">
@@ -110,41 +120,55 @@ export function ContentChangeDialog() {
                     {index + 1}
                   </span>
                   <p className="min-w-0 flex-1 text-sm font-medium leading-snug text-foreground" dir="auto">
-                    {question.stem}
+                    {question.stem || t("contentChange.unknownQuestion")}
                   </p>
                 </div>
-                <div className="space-y-2.5">
-                  {question.changes.map((change, changeIndex) => (
-                    <div key={`${change.field}-${changeIndex}`}>
-                      <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                        {t(FIELD_KEY[change.field])}
-                      </div>
-                      <div className="grid gap-2 sm:grid-cols-2">
-                        <div className="rounded-lg border border-destructive/20 bg-destructive-soft px-2.5 py-2">
-                          <div className="mb-1 text-[11px] font-semibold text-destructive">
-                            <span aria-hidden className="me-1">−</span>
-                            {t("contentChange.before")}
-                          </div>
-                          <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-foreground" dir="auto">
-                            {change.before || "—"}
-                          </p>
+                {question.changes.length === 0 ? (
+                  // Marker entry: the server listed the id but not the diff
+                  // (a very large edit), so hedge rather than claim a change
+                  // we cannot show.
+                  <p className="text-xs text-muted-foreground">{t("contentChange.noDetail")}</p>
+                ) : (
+                  <div className="space-y-2.5">
+                    {question.changes.map((change, changeIndex) => (
+                      <div key={`${change.field}-${changeIndex}`}>
+                        <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                          {t(FIELD_KEY[change.field] ?? FALLBACK_FIELD_KEY)}
                         </div>
-                        <div className="rounded-lg border border-success/20 bg-success-soft px-2.5 py-2">
-                          <div className="mb-1 text-[11px] font-semibold text-success">
-                            <span aria-hidden className="me-1">+</span>
-                            {t("contentChange.after")}
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          <div className="rounded-lg border border-destructive/20 bg-destructive-soft px-2.5 py-2">
+                            <div className="mb-1 text-[11px] font-semibold text-destructive">
+                              <span aria-hidden className="me-1">−</span>
+                              {t("contentChange.before")}
+                            </div>
+                            <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-foreground" dir="auto">
+                              {change.before || "—"}
+                            </p>
                           </div>
-                          <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-foreground" dir="auto">
-                            {change.after || "—"}
-                          </p>
+                          <div className="rounded-lg border border-success/20 bg-success-soft px-2.5 py-2">
+                            <div className="mb-1 text-[11px] font-semibold text-success">
+                              <span aria-hidden className="me-1">+</span>
+                              {t("contentChange.after")}
+                            </div>
+                            <p className="whitespace-pre-wrap break-words text-xs leading-relaxed text-foreground" dir="auto">
+                              {change.after || "—"}
+                            </p>
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </div>
+                )}
               </section>
             </FadeIn>
           ))}
+          {(alert?.matchTotal ?? 0) > (alert?.questions ?? []).length && (
+            <p className="px-1 text-xs text-muted-foreground">
+              {t("contentChange.moreQuestions", {
+                count: (alert?.matchTotal ?? 0) - (alert?.questions ?? []).length,
+              })}
+            </p>
+          )}
         </div>
 
         <div className="safe-pb flex items-center justify-end gap-2 border-t border-border bg-card/60 px-4 py-3 backdrop-blur-md sm:px-5">

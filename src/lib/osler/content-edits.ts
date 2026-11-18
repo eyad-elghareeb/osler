@@ -10,12 +10,12 @@
 
 export type ContentEditField =
   | "stem"
+  | "context"
   | "choices"
   | "correct"
   | "explanation"
   | "modelAnswer"
-  | "rubric"
-  | "other";
+  | "rubric";
 
 export interface ContentEditFieldChange {
   field: ContentEditField;
@@ -47,6 +47,16 @@ export interface ContentEditFeed {
 
 /** Window event that opens the global "what changed" dialog. */
 export const OPEN_CONTENT_CHANGES_EVENT = "osler-open-content-changes";
+
+/** Server marker meaning "more questions changed than the payload lists".
+ *  The client expands it against its own solved records for that pack. */
+export const WILDCARD_QID = "*";
+
+/** Upper bound on questions this function will enumerate for one event. The
+ *  event itself lists at most ~201 qids, and the caller stores only the first
+ *  12 with the rest carried as a count, so a 200-question rewrite stays cheap
+ *  while `matchTotal` remains exact. */
+const MAX_ALERT_QUESTIONS = 250;
 
 /** Legacy records have no answeredVersion; allow this much clock skew before
  *  trusting their answer timestamp against the server's edit timestamp. */
@@ -139,4 +149,41 @@ export function answeredBeforeEdit(
   // Legacy record: the earliest content-version stamps predate this field,
   // so fall back to a skew-guarded wall-clock comparison.
   return rec.timestamp < event.createdAt - SKEW_MARGIN_MS;
+}
+
+type ProgressLike = { qid: string; answeredVersion?: string; timestamp: number; attempts?: number };
+
+/**
+ * The questions in `event` this student answered before the edit — the only
+ * ones worth telling them about. Never answered or answered after the fix
+ * yields nothing, which is why the feature is silent for most students.
+ *
+ * `WILDCARD_QID` covers a rewrite too large to enumerate: without it a student
+ * who solved only question 240 of a 300-question edit would never hear.
+ */
+export function selectAnsweredChanges(
+  event: ContentEditEvent,
+  getRecord: (uid: string, qid: string) => ProgressLike | null | undefined,
+  recordsForUids: (uids: string[]) => ProgressLike[],
+): ContentEditQuestionChange[] {
+  const out: ContentEditQuestionChange[] = [];
+  const seen = new Set<string>();
+  for (const question of event.questions) {
+    if (question.qid === WILDCARD_QID) continue;
+    if (!answeredBeforeEdit(getRecord(event.packUid, question.qid), event)) continue;
+    out.push(question);
+    seen.add(question.qid);
+    if (out.length >= MAX_ALERT_QUESTIONS) return out;
+  }
+  if (event.questions.some((question) => question.qid === WILDCARD_QID)) {
+    const records = recordsForUids([event.packUid]).sort((a, b) => b.timestamp - a.timestamp);
+    for (const rec of records) {
+      if (seen.has(rec.qid) || !answeredBeforeEdit(rec, event)) continue;
+      // The server sent only the marker, so this question's id and diff are
+      // unknown here — never claim more than "this may have changed".
+      out.push({ qid: rec.qid, stem: "", changes: [] });
+      if (out.length >= MAX_ALERT_QUESTIONS) break;
+    }
+  }
+  return out;
 }

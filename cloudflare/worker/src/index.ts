@@ -136,6 +136,10 @@ const RATE_LIMIT_MAX: Record<string, number> = {
   // lecture-hall-sized room work normally.
   "ip:global": 6000,
   "content": 240,
+  // The publish-time edit-event poll. Separated from `content` because it runs
+  // on a client timer and would otherwise compete with the manifest/asset
+  // fetches that actually paint the page.
+  "content:edits": 600,
   // Media Range requests (video seeking). Deliberately separate from
   // `content` and far more generous: one lecture issues dozens of ranges
   // (initial probe + one per seek + re-probes after every stall), and an
@@ -2827,7 +2831,7 @@ async function hybridPublish(env: Env, obj: any, body: string, targetPath?: stri
   // actually see, and is best-effort — a diff failure must never fail a publish.
   if (wantsEditEvents && priorBody) {
     try {
-      const edits = await diffPublishedBodies(priorBody, body);
+      const edits = diffPublishedBodies(priorBody, body);
       if (edits) {
         const fp = fileSegment.includes("/") ? fileSegment.slice(0, fileSegment.lastIndexOf("/")) : "";
         const version = await readContentVersion(env);
@@ -9046,17 +9050,21 @@ export default {
       // based and tiny; 304 when nothing new landed. A silent publish writes
       // no rows, so this stays empty for minor fixes.
       if (request.method === "GET" && url.pathname === "/v1/content/edit-events") {
-        if (!rateLimit(clientIp(request), "content")) {
+        // Its own bucket: this polls on a timer, so charging it to `content`
+        // would let a lecture hall's polls starve its own manifest fetches.
+        if (!rateLimit(clientIp(request), "content:edits")) {
           return json({ error: "Too many requests" }, 429, origin, { ...log, retryAfterSec: RATE_LIMIT_WINDOW_MS / 1000 });
         }
         const since = Math.max(0, Math.min(Number.parseInt(url.searchParams.get("since") ?? "0", 10) || 0, 2_000_000_000));
         const result = await listContentEditEvents(env, since);
         if (!result) return json({ error: "Edit events unavailable" }, 503, origin, log);
         // Scoped to the requested window: two different cursors must not
-        // share one validator. An unchanged cursor answers 304 before any row
-        // is read, which is the common case on focus/visibility refreshes.
+        // share one validator. `unchanged` still reports 200 — the body is a
+        // handful of bytes, and answering 304 unconditionally would turn a
+        // non-conditional request into a network error for any client that
+        // (or any proxy that) treated it as one.
         const etag = `"${since}-${result.latestId}"`;
-        if (result.unchanged || request.headers.get("if-none-match") === etag) {
+        if (request.headers.get("if-none-match") === etag) {
           return new Response(null, {
             status: 304,
             headers: { etag, "cache-control": "no-store", ...cors(origin), ...SECURITY_HEADERS },

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { capEdits, collectQuestions, diffPublishedBodies } from "../content-edit-events";
+import { capEdits, collectQuestions, diffPublishedBodies, WILDCARD_QID } from "../content-edit-events";
 
 const pack = (questions: any[]) => JSON.stringify({ questions });
 
@@ -20,19 +20,19 @@ describe("collectQuestions", () => {
 });
 
 describe("diffPublishedBodies", () => {
-  it("is silent on a first publish", async () => {
-    expect(await diffPublishedBodies(null, pack([{ id: "q1" }]))).toBeNull();
+  it("is silent on a first publish", () => {
+    expect(diffPublishedBodies(null, pack([{ id: "q1" }]))).toBeNull();
   });
 
-  it("is silent on a byte-identical re-publish", async () => {
+  it("is silent on a byte-identical re-publish", () => {
     const body = pack([{ id: "q1", question: "Stem", correct: 0 }]);
-    expect(await diffPublishedBodies(body, body)).toBeNull();
+    expect(diffPublishedBodies(body, body)).toBeNull();
   });
 
-  it("reports only the changed field of an existing question", async () => {
+  it("reports only the changed field of an existing question", () => {
     const before = pack([{ id: "q1", question: "Stem", options: ["A", "B"], correct: 0, explanation: "old" }]);
     const after = pack([{ id: "q1", question: "Stem", options: ["A", "B"], correct: 0, explanation: "new" }]);
-    const edits = await diffPublishedBodies(before, after);
+    const edits = diffPublishedBodies(before, after);
     expect(edits).toHaveLength(1);
     expect(edits![0].qid).toBe("q1");
     expect(edits![0].changes).toEqual([
@@ -40,34 +40,72 @@ describe("diffPublishedBodies", () => {
     ]);
   });
 
-  it("catches an answer-key correction", async () => {
+  it("catches an answer-key correction", () => {
     const before = pack([{ id: "q1", question: "Stem", correct: 0 }]);
     const after = pack([{ id: "q1", question: "Stem", correct: 1 }]);
-    const edits = await diffPublishedBodies(before, after);
+    const edits = diffPublishedBodies(before, after);
     expect(edits![0].changes.map((c) => c.field)).toContain("correct");
   });
 
-  it("ignores newly added questions (no one could have solved them)", async () => {
+  it("ignores newly added questions (no one could have solved them)", () => {
     const before = pack([{ id: "q1", question: "Stem" }]);
     const after = pack([{ id: "q1", question: "Stem" }, { id: "q2", question: "New" }]);
-    expect(await diffPublishedBodies(before, after)).toBeNull();
+    expect(diffPublishedBodies(before, after)).toBeNull();
   });
 
-  it("emits an 'other' change when an unlisted field changes", async () => {
-    const before = pack([{ id: "q1", question: "Stem", tags: ["old"] }]);
-    const after = pack([{ id: "q1", question: "Stem", tags: ["new"] }]);
-    const edits = await diffPublishedBodies(before, after);
-    expect(edits![0].changes).toEqual([{ field: "other", before: "", after: "" }]);
+  it("ignores metadata-only edits instead of raising an opaque alert", () => {
+    const before = pack([{ id: "q1", question: "Stem", tags: ["old"], difficulty: "easy" }]);
+    const after = pack([{ id: "q1", question: "Stem", tags: ["new"], difficulty: "hard" }]);
+    expect(diffPublishedBodies(before, after)).toBeNull();
   });
 
-  it("reports every changed question and caps only the stored payload", async () => {
+  it("ignores a key reorder / reformat of the same content", () => {
+    const before = pack([{ id: "q1", question: "Stem", options: ["A", "B"], correct: 1 }]);
+    const after = JSON.stringify({
+      questions: [{ correct: 1, options: ["A", "B"], question: "Stem", id: "q1" }],
+    });
+    expect(diffPublishedBodies(before, after)).toBeNull();
+  });
+
+  it("catches an edited passage vignette for every sub-question", () => {
+    const body = (content: string) => JSON.stringify({
+      passages: [{ id: "p1", content, questions: [{ id: "q1", question: "Sub one" }, { id: "q2", question: "Sub two" }] }],
+    });
+    const edits = diffPublishedBodies(body("Old vignette"), body("Corrected vignette"));
+    expect(edits?.map((e) => e.qid)).toEqual(["q1", "q2"]);
+    expect(edits?.[0].changes[0]).toMatchObject({ field: "context", before: "Old vignette", after: "Corrected vignette" });
+  });
+
+  it("catches an edited EMQ option list", () => {
+    const body = (options: string[]) => JSON.stringify({
+      emqs: [{ id: "e1", theme: "Chest pain", options, stems: [{ id: "s1", question: "Scenario", correct: 0 }] }],
+    });
+    const edits = diffPublishedBodies(body(["A", "B"]), body(["A", "C"]));
+    expect(edits).toHaveLength(1);
+    expect(edits![0].changes.map((c) => c.field)).toContain("choices");
+  });
+
+  it("reports every changed question and caps only the stored payload", () => {
     const before = pack(Array.from({ length: 25 }, (_, i) => ({ id: `q${i}`, question: "Stem", explanation: "old" })));
     const after = pack(Array.from({ length: 25 }, (_, i) => ({ id: `q${i}`, question: "Stem", explanation: i === 0 ? "old" : "new" })));
-    const edits = await diffPublishedBodies(before, after);
+    const edits = diffPublishedBodies(before, after);
     expect(edits).toHaveLength(24);
     const capped = capEdits(edits!);
     expect(capped).toHaveLength(24);
     expect(capped[0].changes[0].field).toBe("explanation");
-    expect(capped[20].changes[0].field).toBe("other");
+    // Past the detail cap the entry keeps the id (so the student can still be
+    // matched) but carries no diff to render.
+    expect(capped[20]).toEqual({ qid: "q21", stem: "Stem", changes: [] });
+  });
+
+  it("adds a wildcard once the payload can no longer list every qid", () => {
+    const edits = Array.from({ length: 260 }, (_, i) => ({
+      qid: `q${i}`,
+      stem: "Stem",
+      changes: [{ field: "explanation" as const, before: "a", after: "b" }],
+    }));
+    const capped = capEdits(edits);
+    expect(capped).toHaveLength(201);
+    expect(capped[capped.length - 1].qid).toBe(WILDCARD_QID);
   });
 });

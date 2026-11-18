@@ -3,23 +3,37 @@
  *
  * Runs entirely in the browser over the already-available published body and
  * the live editor buffer, so it reflects unsaved edits and adds no worker
- * surface. Mirrors the worker's publish-time diff closely enough to answer
- * the only question that matters here: how many answered questions changed.
+ * surface.
+ *
+ * IMPORTANT: this mirrors the worker's publish-time diff
+ * (`cloudflare/worker/src/content-edit-events.ts`) and the two must agree on
+ * which questions count as changed — otherwise the dialog can promise (or
+ * hide) a notification the publish will not produce. Field keys, the
+ * container context (passage vignette / EMQ theme + shared options), and the
+ * "no comparable field changed" rule below are the shared contract; change
+ * both files together.
  */
 
 export interface PublishPreview {
   firstPublish: boolean;
+  /** Questions present in both bodies whose student-visible fields changed. */
   changedCount: number;
+  /** Questions in the draft (added ones included; they cannot be "changed"). */
   total: number;
   questions: Array<{ qid: string; stem: string; fields: string[] }>;
 }
 
+/** Synthetic keys carrying a question's container into the field loop. */
+const CONTEXT_KEY = "__context";
+const EMQ_OPTIONS_KEY = "__emqOptions";
+
 const FIELD_KEYS: Array<{ field: string; keys: string[] }> = [
   { field: "stem", keys: ["question", "stem", "prompt", "text"] },
-  { field: "choices", keys: ["options", "choices"] },
+  { field: "context", keys: [CONTEXT_KEY] },
+  { field: "choices", keys: ["options", "choices", EMQ_OPTIONS_KEY] },
   { field: "correct", keys: ["correct"] },
   { field: "explanation", keys: ["explanation"] },
-  { field: "modelAnswer", keys: ["modelAnswer", "back"] },
+  { field: "modelAnswer", keys: ["modelAnswer", "sampleAnswer", "back"] },
   { field: "rubric", keys: ["rubric"] },
 ];
 
@@ -48,28 +62,44 @@ function firstField(source: Record<string, unknown>, keys: string[]): string | n
   return null;
 }
 
+function contextText(...parts: unknown[]): string | null {
+  const text = parts
+    .map((part) => asText(part))
+    .filter((part): part is string => !!part)
+    .join("\n\n");
+  return text || null;
+}
+
 function collectQuestions(body: string): Map<string, Record<string, unknown>> {
   const out = new Map<string, Record<string, unknown>>();
   let doc: any;
   try { doc = JSON.parse(body); } catch { return out; }
   if (!doc || typeof doc !== "object") return out;
-  const add = (item: any) => {
-    if (item && typeof item === "object" && typeof item.id === "string" && item.id) {
-      out.set(item.id, item as Record<string, unknown>);
-    }
+  const add = (item: any, extra?: Record<string, unknown>) => {
+    if (!item || typeof item !== "object" || typeof item.id !== "string" || !item.id) return;
+    out.set(item.id, extra ? { ...item, ...extra } : (item as Record<string, unknown>));
   };
-  if (Array.isArray(doc.questions)) doc.questions.forEach(add);
+  if (Array.isArray(doc.questions)) doc.questions.forEach((item: any) => add(item));
   if (Array.isArray(doc.passages)) {
     for (const passage of doc.passages) {
-      if (passage && Array.isArray(passage.questions)) passage.questions.forEach(add);
+      if (!passage || !Array.isArray(passage.questions)) continue;
+      const context = contextText(passage.title, passage.content);
+      const extra = context ? { [CONTEXT_KEY]: context } : undefined;
+      passage.questions.forEach((item: any) => add(item, extra));
     }
   }
   if (Array.isArray(doc.emqs)) {
     for (const set of doc.emqs) {
-      if (set && Array.isArray(set.stems)) set.stems.forEach(add);
+      if (!set || !Array.isArray(set.stems)) continue;
+      const extra: Record<string, unknown> = {};
+      const context = contextText(set.theme, set.instruction);
+      if (context) extra[CONTEXT_KEY] = context;
+      if (Array.isArray(set.options)) extra[EMQ_OPTIONS_KEY] = set.options;
+      const hasExtra = Object.keys(extra).length > 0;
+      set.stems.forEach((item: any) => add(item, hasExtra ? extra : undefined));
     }
   }
-  if (Array.isArray(doc.prompts)) doc.prompts.forEach(add);
+  if (Array.isArray(doc.prompts)) doc.prompts.forEach((item: any) => add(item));
   return out;
 }
 
@@ -85,11 +115,13 @@ export function previewPublishChanges(
   const questions: PublishPreview["questions"] = [];
   for (const [qid, next] of draft) {
     const prev = published.get(qid);
-    if (!prev || stableStringify(prev) === stableStringify(next)) continue;
+    if (!prev) continue; // newly added — nobody answered it yet
     const fields = FIELD_KEYS
       .filter(({ keys }) => firstField(prev, keys) !== firstField(next, keys))
       .map(({ field }) => field);
-    if (fields.length === 0) fields.push("other");
+    // A tags/difficulty/formatting-only edit produces no event on the worker
+    // and must not produce a change here either.
+    if (fields.length === 0) continue;
     questions.push({
       qid,
       stem: (firstField(next, FIELD_KEYS[0].keys) ?? qid).slice(0, 140),

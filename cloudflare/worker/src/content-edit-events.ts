@@ -11,20 +11,18 @@
  *    only the changed fields are kept, capped);
  *  - no per-user state on the server (each client checks its own progress).
  *
- * A `silent` publish skips this module entirely: no extra R2 read, no hashes,
- * no D1 write — that is the resource saving for minor fixes.
+ * A `silent` publish skips this module entirely: no extra R2 read, no diff, no
+ * D1 write — that is the resource saving for minor fixes.
  */
-
-import { sha1Hex } from "./publish-guard";
 
 export type EditField =
   | "stem"
+  | "context"
   | "choices"
   | "correct"
   | "explanation"
   | "modelAnswer"
-  | "rubric"
-  | "other";
+  | "rubric";
 
 export interface QuestionEdit {
   qid: string;
@@ -59,13 +57,25 @@ const MAX_STORED_QIDS = 200;
 const MAX_STORED_EVENTS = 10_000;
 const MAX_LIST = 50;
 
+/** Synthetic keys attached to a question while walking its container, so a
+ *  passage or an EMQ option list can be compared through the same field loop. */
+const CONTEXT_KEY = "__context";
+const EMQ_OPTIONS_KEY = "__emqOptions";
+
+/** Marks a pack where more questions changed than the payload carries; the
+ *  client expands it against its own solved records. */
+export const WILDCARD_QID = "*";
+
 /** Logical field → raw keys, first present key wins (raw bodies vary by engine). */
-const FIELD_KEYS: Array<{ field: Exclude<EditField, "other">; keys: string[] }> = [
+const FIELD_KEYS: Array<{ field: EditField; keys: string[] }> = [
   { field: "stem", keys: ["question", "stem", "prompt", "text"] },
-  { field: "choices", keys: ["options", "choices"] },
+  // Synthetic: a bank passage's vignette / an EMQ set's theme+instructions.
+  // Editing those changes what every sub-question means, so they must count.
+  { field: "context", keys: [CONTEXT_KEY] },
+  { field: "choices", keys: ["options", "choices", EMQ_OPTIONS_KEY] },
   { field: "correct", keys: ["correct"] },
   { field: "explanation", keys: ["explanation"] },
-  { field: "modelAnswer", keys: ["modelAnswer", "back"] },
+  { field: "modelAnswer", keys: ["modelAnswer", "sampleAnswer", "back"] },
   { field: "rubric", keys: ["rubric"] },
 ];
 
@@ -105,6 +115,16 @@ function firstField(source: Record<string, unknown>, keys: string[]): string | n
   return null;
 }
 
+/** Join the parts of a question's container (passage vignette, EMQ theme)
+ *  into one comparable string. */
+function contextText(...parts: unknown[]): string | null {
+  const text = parts
+    .map((part) => asText(part))
+    .filter((part): part is string => !!part)
+    .join("\n\n");
+  return text || null;
+}
+
 /** Walk the QBank engines' question arrays, keyed by the stable item id.
  *  Flashcards/OSCE keep their own review state and are intentionally out of
  *  scope — generating events no student could match would waste the diff. */
@@ -117,34 +137,48 @@ export function collectQuestions(body: string): Map<string, Record<string, unkno
     return out;
   }
   if (!doc || typeof doc !== "object") return out;
-  const add = (item: any) => {
-    if (item && typeof item === "object" && typeof item.id === "string" && item.id) {
-      out.set(item.id, item as Record<string, unknown>);
-    }
+  const add = (item: any, extra?: Record<string, unknown>) => {
+    if (!item || typeof item !== "object" || typeof item.id !== "string" || !item.id) return;
+    out.set(item.id, extra ? { ...item, ...extra } : (item as Record<string, unknown>));
   };
-  if (Array.isArray(doc.questions)) doc.questions.forEach(add);
+  if (Array.isArray(doc.questions)) doc.questions.forEach((item: any) => add(item));
   if (Array.isArray(doc.passages)) {
     for (const passage of doc.passages) {
-      if (passage && Array.isArray(passage.questions)) passage.questions.forEach(add);
+      if (!passage || !Array.isArray(passage.questions)) continue;
+      const context = contextText(passage.title, passage.content);
+      const extra = context ? { [CONTEXT_KEY]: context } : undefined;
+      passage.questions.forEach((item: any) => add(item, extra));
     }
   }
   if (Array.isArray(doc.emqs)) {
     for (const set of doc.emqs) {
-      if (set && Array.isArray(set.stems)) set.stems.forEach(add);
+      if (!set || !Array.isArray(set.stems)) continue;
+      const extra: Record<string, unknown> = {};
+      const context = contextText(set.theme, set.instruction);
+      if (context) extra[CONTEXT_KEY] = context;
+      // Every stem answers from the set's shared option list, so an option
+      // edit changes what all of them mean.
+      if (Array.isArray(set.options)) extra[EMQ_OPTIONS_KEY] = set.options;
+      const hasExtra = Object.keys(extra).length > 0;
+      set.stems.forEach((item: any) => add(item, hasExtra ? extra : undefined));
     }
   }
-  if (Array.isArray(doc.prompts)) doc.prompts.forEach(add);
+  if (Array.isArray(doc.prompts)) doc.prompts.forEach((item: any) => add(item));
   return out;
 }
 
 /**
  * Return the changed questions between two published bodies, or null when
- * nothing meaningful changed (including a first publish with no old body).
+ * nothing a student would recognise changed (including a first publish).
+ *
+ * Comparison is per field rather than a whole-object hash on purpose: a
+ * tags/difficulty/formatting edit is noise, and reporting it as an opaque
+ * "something changed" alert trains students to ignore the feature.
  */
-export async function diffPublishedBodies(
+export function diffPublishedBodies(
   oldBody: string | null,
   newBody: string,
-): Promise<QuestionEdit[] | null> {
+): QuestionEdit[] | null {
   if (!oldBody) return null;
   const before = collectQuestions(oldBody);
   const after = collectQuestions(newBody);
@@ -154,7 +188,6 @@ export async function diffPublishedBodies(
   for (const [qid, next] of after) {
     const prev = before.get(qid);
     if (!prev) continue; // newly added — no one could have solved it
-    if ((await sha1Hex(stableStringify(prev))) === (await sha1Hex(stableStringify(next)))) continue;
 
     const changes: QuestionEdit["changes"] = [];
     for (const { field, keys } of FIELD_KEYS) {
@@ -164,7 +197,7 @@ export async function diffPublishedBodies(
         changes.push({ field, before: clip(beforeValue), after: clip(afterValue) });
       }
     }
-    if (changes.length === 0) changes.push({ field: "other", before: "", after: "" });
+    if (changes.length === 0) continue;
     edits.push({
       qid,
       stem: clip(firstField(next, FIELD_KEYS[0].keys) ?? qid, MAX_STEM_CHARS),
@@ -175,19 +208,21 @@ export async function diffPublishedBodies(
 }
 
 /** Keep the stored/served payload bounded while preserving every changed qid.
- *  The first 20 carry a field-level diff; the rest carry a lightweight marker
- *  so nobody who solved a changed question is silently skipped. */
+ *  The first 20 carry a field-level diff; the next 180 carry just the id so a
+ *  student who solved only q24 still gets an alert; past that a single
+ *  wildcard tells the client to check the pack's own records. */
 export function capEdits(edits: QuestionEdit[]): QuestionEdit[] {
   if (edits.length <= MAX_CHANGED_QUESTIONS) return edits;
   const head = edits.slice(0, MAX_CHANGED_QUESTIONS);
-  const tail = edits
-    .slice(MAX_CHANGED_QUESTIONS, MAX_STORED_QIDS)
-    .map((edit) => ({
-      qid: edit.qid,
-      stem: edit.stem,
-      changes: [{ field: "other" as const, before: "", after: "" }],
-    }));
-  return [...head, ...tail];
+  const tail: QuestionEdit[] = edits.slice(MAX_CHANGED_QUESTIONS, MAX_STORED_QIDS).map((edit) => ({
+    qid: edit.qid,
+    stem: clip(edit.stem, 80),
+    changes: [],
+  }));
+  const overflow: QuestionEdit[] = edits.length > MAX_STORED_QIDS
+    ? [{ qid: WILDCARD_QID, stem: "", changes: [] }]
+    : [];
+  return [...head, ...tail, ...overflow];
 }
 
 /** Persist one edit event and keep the table bounded. Best-effort. */

@@ -88,6 +88,14 @@ const SESSION_URL_PARAMS = ["uid", "resume", "review", "retake", "session"];
  *  (immediately on tab-hide/unmount via force). Mirrors the old runner. */
 const EXAM_PUSH_INTERVAL_MS = 20_000;
 
+/** Content version the student is actually answering against: the stamp baked
+ *  into the pack's fetched URLs, falling back to the global stamp. Recording
+ *  it on the progress record is what lets a later publish tell "answered
+ *  before the fix" from "already saw the fix". */
+function answeredAtVersion(uid: string): string | undefined {
+  return contentVersionForUid(uid) ?? currentContentVersion() ?? undefined;
+}
+
 export function QBankStudio({
   activeItem: activeItemProp,
   activeContent: activeContentProp,
@@ -1130,7 +1138,7 @@ export function QBankStudio({
         timeMs: stampQuestionTime(i, q) ?? s.questionTimes?.[q.id],
         tags: q.tags,
         difficulty: q.difficulty,
-        answeredVersion: contentVersionForUid(uid) ?? currentContentVersion() ?? undefined,
+        answeredVersion: answeredAtVersion(uid),
       });
       // Peer stats, same as the reveal path — endSession flushes the buffer
       // right after this, and the worker dedupes per contributor.
@@ -1561,7 +1569,7 @@ export function QBankStudio({
       timeMs: stampQuestionTime(idx, q),
       tags: q.tags,
       difficulty: q.difficulty,
-      answeredVersion: contentVersionForUid(uid) ?? currentContentVersion() ?? undefined,
+      answeredVersion: answeredAtVersion(uid),
     });
     // Peer stats: report every answered MCQ — the worker dedupes per
     // contributor, so repeats never inflate the aggregates.
@@ -1650,7 +1658,7 @@ export function QBankStudio({
                 timeMs: stampQuestionTime(session.current, q),
                 tags: q.tags,
                 difficulty: q.difficulty,
-                answeredVersion: contentVersionForUid(uid) ?? currentContentVersion() ?? undefined,
+                answeredVersion: answeredAtVersion(uid),
               });
               queueChoiceStat(uid, q.id, idx, q.choices.length);
               force();
@@ -1714,7 +1722,7 @@ export function QBankStudio({
                 timeMs: stampQuestionTime(session.current, q),
                 tags: q.tags,
                 difficulty: q.difficulty,
-                answeredVersion: contentVersionForUid(uid) ?? currentContentVersion() ?? undefined,
+                answeredVersion: answeredAtVersion(uid),
               });
               force();
             }
@@ -1774,7 +1782,7 @@ export function QBankStudio({
                 timeMs: stampQuestionTime(qIdx, q),
                 tags: q.tags,
                 difficulty: q.difficulty,
-                answeredVersion: contentVersionForUid(uid) ?? currentContentVersion() ?? undefined,
+                answeredVersion: answeredAtVersion(uid),
               });
             }
             force();

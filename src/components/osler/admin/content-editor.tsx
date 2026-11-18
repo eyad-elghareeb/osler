@@ -2417,7 +2417,9 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
                   : publishPreview
                     ? publishPreview.firstPublish
                       ? t("admin.content.previewFirst")
-                      : t("admin.content.previewChanged", { count: publishPreview.changedCount })
+                      : publishPreview.changedCount === 0
+                        ? t("admin.content.previewNoChanges")
+                        : t("admin.content.previewChanged", { count: publishPreview.changedCount })
                     : t("admin.content.previewUnavailable")}
               </div>
               {!!publishPreview?.questions.length && (
