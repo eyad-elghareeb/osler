@@ -108,7 +108,7 @@ export function ContentChangeDialog() {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent className="flex max-h-[85dvh] max-w-2xl flex-col overflow-hidden p-0">
-        <DialogHeader className="safe-pt border-b border-border bg-card/60 px-4 py-3 pe-12 text-start backdrop-blur-md sm:px-5">
+        <DialogHeader className="safe-pt border-b border-border bg-card/60 px-4 py-3.5 pe-12 text-start backdrop-blur-md sm:px-5">
           <div className="flex items-center gap-3">
             <span className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-primary/20 bg-primary-soft">
               <FilePenLine className="size-4 text-primary" />
@@ -129,10 +129,10 @@ export function ContentChangeDialog() {
           </div>
         </DialogHeader>
 
-        <div className="osler-scroll-y min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4 sm:px-5">
+        <div className="osler-scroll-y min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-5 sm:px-5">
           {shown.map((question, index) => (
             <FadeIn key={question.qid} y={4} delay={Math.min(index, 6) * 0.03}>
-              <section className="rounded-xl border border-border bg-card p-3.5 sm:p-4">
+              <section className="rounded-xl border border-border bg-card p-4 sm:p-5">
                 <div className="mb-2.5 flex items-start gap-2.5">
                   <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-md bg-muted text-[11px] font-semibold tabular-nums text-muted-foreground">
                     {index + 1}
@@ -153,8 +153,8 @@ export function ContentChangeDialog() {
                         <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                           {t(FIELD_KEY[change.field] ?? FALLBACK_FIELD_KEY)}
                         </div>
-                        <div className="grid gap-2 sm:grid-cols-2">
-                          <div className="rounded-lg border border-destructive/20 bg-destructive-soft px-2.5 py-2">
+                        <div className="grid gap-2.5 sm:grid-cols-2">
+                          <div className="rounded-lg border border-destructive/20 bg-destructive-soft px-3 py-2.5">
                             <div className="mb-1 text-[11px] font-semibold text-destructive">
                               <span aria-hidden className="me-1">−</span>
                               {t("contentChange.before")}
@@ -163,7 +163,7 @@ export function ContentChangeDialog() {
                               {change.before || "—"}
                             </p>
                           </div>
-                          <div className="rounded-lg border border-success/20 bg-success-soft px-2.5 py-2">
+                          <div className="rounded-lg border border-success/20 bg-success-soft px-3 py-2.5">
                             <div className="mb-1 text-[11px] font-semibold text-success">
                               <span aria-hidden className="me-1">+</span>
                               {t("contentChange.after")}
@@ -187,7 +187,7 @@ export function ContentChangeDialog() {
           )}
         </div>
 
-        <div className="safe-pb flex items-center justify-end gap-2 border-t border-border bg-card/60 px-4 py-3 backdrop-blur-md sm:px-5">
+        <div className="safe-pb flex items-center justify-end gap-2 border-t border-border bg-card/60 px-4 py-3.5 backdrop-blur-md sm:px-5">
           <Button variant="outline" size="sm" onClick={openPack} className="shrink-0">
             <span>{t("contentChange.openPack")}</span>
             <ArrowRight className="ms-1.5 size-3.5 rtl-flip-x" />
