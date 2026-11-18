@@ -277,6 +277,14 @@ export async function markThreadNotificationsRead(threadId: string): Promise<voi
   await writeItems(items.map((n) => !n.readAt && n.kind === "ticket" && (n.link?.threadId ?? n.ticketId) === threadId ? { ...n, readAt } : n));
 }
 
+export async function markContentEditNotificationsRead(packUid: string): Promise<void> {
+  const items = await readItems();
+  const isTarget = (n: OslerNotification) => !n.readAt && n.kind === "content-edit" && n.contentEdit?.packUid === packUid;
+  if (!items.some(isTarget)) return;
+  const readAt = Date.now();
+  await writeItems(items.map((n) => (isTarget(n) ? { ...n, readAt } : n)));
+}
+
 export async function markAllNotificationsRead(): Promise<void> {
   const items = await readItems();
   if (!items.some((n) => !n.readAt)) return;

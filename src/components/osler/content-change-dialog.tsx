@@ -16,6 +16,7 @@ import { haptic } from "@/lib/osler/native";
 import { FadeIn } from "@/components/osler/motion-primitives";
 import type { StringKey } from "@/lib/osler/i18n";
 import type { ContentEditAlert } from "@/lib/osler/notifications";
+import { markContentEditNotificationsRead } from "@/lib/osler/notifications";
 import { OPEN_CONTENT_CHANGES_EVENT, type ContentEditField } from "@/lib/osler/content-edits";
 
 /** Partial on purpose: the server's field set can grow, and an unknown field
@@ -36,6 +37,19 @@ const FALLBACK_FIELD_KEY: StringKey = "contentChange.field.other";
  *  The slice is a safety net for an alert written by an older build. */
 const MAX_RENDERED_QUESTIONS = 12;
 
+/** Questions this popup will actually show, and how many the student's alert
+ *  covers beyond them. Derived together so the "+N more" line can never
+ *  miscount against the render cap — `questions` is the stored (already
+ *  capped) slice, `matchTotal` is the true number of their affected answers. */
+function visibleQuestions(alert: ContentEditAlert | null): {
+  shown: ContentEditAlert["questions"];
+  hidden: number;
+} {
+  const stored = alert?.questions ?? [];
+  const shown = stored.slice(0, MAX_RENDERED_QUESTIONS);
+  return { shown, hidden: Math.max(0, (alert?.matchTotal ?? 0) - shown.length) };
+}
+
 /**
  * Global "what changed" popup for a publish-time content edit. Mounted once
  * in the app shell and driven by a window event, so both the toast action and
@@ -47,6 +61,7 @@ export function ContentChangeDialog() {
   const { navigate } = useOslerRouter();
   const [alert, setAlert] = React.useState<ContentEditAlert | null>(null);
   const [open, setOpen] = React.useState(false);
+  const { shown, hidden } = visibleQuestions(alert);
 
   React.useEffect(() => {
     const onOpen = (event: Event) => {
@@ -85,6 +100,9 @@ export function ContentChangeDialog() {
   const reviewed = () => {
     haptic("success");
     setOpen(false);
+    // Reading the diffs IS the acknowledgement: the alert is done, so a later
+    // visit to the notification centre should not still flag it unread.
+    if (alert) void markContentEditNotificationsRead(alert.packUid).catch(() => {});
   };
 
   return (
@@ -104,7 +122,7 @@ export function ContentChangeDialog() {
                   pack: alert?.packTitle ?? "",
                   // The student's own answers, not the pack's total edits: this
                   // popup is about what changed in answers *they* gave.
-                  count: alert?.matchTotal ?? alert?.questions.length ?? 0,
+                  count: alert?.matchTotal ?? shown.length,
                 })}
               </DialogDescription>
             </div>
@@ -112,7 +130,7 @@ export function ContentChangeDialog() {
         </DialogHeader>
 
         <div className="osler-scroll-y min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4 sm:px-5">
-          {(alert?.questions ?? []).slice(0, MAX_RENDERED_QUESTIONS).map((question, index) => (
+          {shown.map((question, index) => (
             <FadeIn key={question.qid} y={4} delay={Math.min(index, 6) * 0.03}>
               <section className="rounded-xl border border-border bg-card p-3.5 sm:p-4">
                 <div className="mb-2.5 flex items-start gap-2.5">
@@ -162,11 +180,9 @@ export function ContentChangeDialog() {
               </section>
             </FadeIn>
           ))}
-          {(alert?.matchTotal ?? 0) > (alert?.questions ?? []).length && (
+          {hidden > 0 && (
             <p className="px-1 text-xs text-muted-foreground">
-              {t("contentChange.moreQuestions", {
-                count: (alert?.matchTotal ?? 0) - (alert?.questions ?? []).length,
-              })}
+              {t("contentChange.moreQuestions", { count: hidden })}
             </p>
           )}
         </div>
