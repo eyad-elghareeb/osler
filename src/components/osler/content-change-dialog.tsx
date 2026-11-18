@@ -108,7 +108,7 @@ export function ContentChangeDialog() {
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent className="flex max-h-[85dvh] max-w-2xl flex-col overflow-hidden p-0">
-        <DialogHeader className="safe-pt border-b border-border bg-card/60 px-4 py-3.5 pe-12 text-start backdrop-blur-md sm:px-5">
+        <DialogHeader className="border-b border-border bg-card/60 px-4 pb-3.5 pt-[calc(1.5rem+var(--osler-top-inset,0px))] pe-12 text-start backdrop-blur-md sm:px-5">
           <div className="flex items-center gap-3">
             <span className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-primary/20 bg-primary-soft">
               <FilePenLine className="size-4 text-primary" />
@@ -187,7 +187,7 @@ export function ContentChangeDialog() {
           )}
         </div>
 
-        <div className="safe-pb flex items-center justify-end gap-2 border-t border-border bg-card/60 px-4 py-3.5 backdrop-blur-md sm:px-5">
+        <div className="flex items-center justify-end gap-2 border-t border-border bg-card/60 px-4 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] pt-3.5 backdrop-blur-md sm:px-5">
           <Button variant="outline" size="sm" onClick={openPack} className="shrink-0">
             <span>{t("contentChange.openPack")}</span>
             <ArrowRight className="ms-1.5 size-3.5 rtl-flip-x" />
