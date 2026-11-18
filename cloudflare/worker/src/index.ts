@@ -9067,7 +9067,16 @@ export default {
         if (request.headers.get("if-none-match") === etag) {
           return new Response(null, {
             status: 304,
-            headers: { etag, "cache-control": "no-store", ...cors(origin), ...SECURITY_HEADERS },
+            headers: {
+              etag,
+              "cache-control": "no-store",
+              ...cors(origin),
+              ...SECURITY_HEADERS,
+              // Same CORP relaxation as the 200 below: on revalidation these
+              // headers replace the cached ones, so the student's browser must
+              // still be allowed to read the merged cross-origin response.
+              "cross-origin-resource-policy": "cross-origin",
+            },
           });
         }
         const editEventsResponse = new Response(JSON.stringify(result), {
