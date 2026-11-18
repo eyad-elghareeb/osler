@@ -197,7 +197,13 @@ export function NotificationsPanel({
     markRead(n.id);
     onOpenChange(false);
     if (n.contentEdit) {
-      window.dispatchEvent(new CustomEvent(OPEN_CONTENT_CHANGES_EVENT, { detail: n.contentEdit }));
+      const detail = n.contentEdit;
+      // Let this dialog finish closing before the next one mounts: two Radix
+      // FocusScopes flipping in the same commit can make the closing panel
+      // restore focus onto its trigger and steal it from the popup.
+      setTimeout(() => {
+        window.dispatchEvent(new CustomEvent(OPEN_CONTENT_CHANGES_EVENT, { detail }));
+      }, 0);
     }
   };
 

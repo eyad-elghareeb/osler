@@ -54,7 +54,7 @@ const MAX_CHANGED_QUESTIONS = 20;
 /** Beyond the detailed cap, keep a lightweight entry for every other changed
  *  qid so a student who solved only q24 still gets an alert. */
 const MAX_STORED_QIDS = 200;
-const MAX_STORED_EVENTS = 10_000;
+const MAX_STORED_EVENTS = 2_000;
 const MAX_LIST = 50;
 
 /** Synthetic keys attached to a question while walking its container, so a
