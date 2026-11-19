@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Settings as SettingsIcon, Sparkles, AlertTriangle, Keyboard, Languages, Download, Smartphone, FileArchive, Vibrate, ArrowLeft, ChevronRight, Info, Palette, User, Loader2, LifeBuoy, MonitorSmartphone, Layers, Bot } from "lucide-react";
+import { Settings as SettingsIcon, Sparkles, AlertTriangle, Keyboard, Languages, Download, Smartphone, FileArchive, Vibrate, ArrowLeft, ChevronRight, Info, Palette, User, Loader2, LifeBuoy, MonitorSmartphone, Layers, Bot, ShieldCheck } from "lucide-react";
 import { storage } from "@/lib/osler/storage";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { type StringKey } from "@/lib/osler/i18n";
@@ -18,7 +18,7 @@ import dynamic from "next/dynamic";
 
 /* ─── Section catalog ─────────────────────────────────────────────── */
 
-export type SettingsSection = "account" | "sessions" | "appearance" | "language" | "ai" | "agents" | "flashcards" | "shortcuts" | "downloads" | "sync" | "backup" | "native" | "support" | "about" | "danger";
+export type SettingsSection = "account" | "sessions" | "appearance" | "language" | "ai" | "agents" | "flashcards" | "shortcuts" | "downloads" | "sync" | "backup" | "native" | "privacy" | "support" | "about" | "danger";
 
 interface SectionMeta {
   id: SettingsSection;
@@ -42,6 +42,7 @@ const SECTIONS: SectionMeta[] = [
   { id: "downloads", labelKey: "settings.section.downloads", descriptionKey: "settings.section.downloads.desc",  icon: Download,     keywords: "downloads offline cache storage service worker" },
   { id: "sync",      labelKey: "settings.section.sync",      descriptionKey: "settings.section.sync.desc",       icon: Smartphone,   keywords: "sync peer webrtc qr sync devices" },
   { id: "native",    labelKey: "settings.section.native",    descriptionKey: "settings.section.native.desc",     icon: Vibrate,  keywords: "native haptics view transitions wake lock network animations blur frosted" },
+  { id: "privacy",   labelKey: "settings.section.privacy",   descriptionKey: "settings.section.privacy.desc",   icon: ShieldCheck, keywords: "privacy analytics opt out telemetry tracking do not track dnt data collection" },
   { id: "support",   labelKey: "settings.section.support",   descriptionKey: "settings.section.support.desc",    icon: LifeBuoy,     keywords: "support help report problem bug ticket feedback contact admin issue" },
   { id: "backup",    labelKey: "settings.section.backup",    descriptionKey: "settings.section.backup.desc",     icon: FileArchive,  keywords: "backup restore export import file" },
   { id: "about",     labelKey: "settings.section.about",     descriptionKey: "settings.section.about.desc",      icon: Info,         keywords: "about github repo version site name theme plugins config" },
@@ -75,6 +76,7 @@ const FlashcardsSettingsSection = mkSection(() => import("@/components/osler/set
 const ShortcutsSettingsSection = mkSection(() => import("@/components/osler/settings/shortcuts-section").then((m) => ({ default: m.ShortcutsSettingsSection })));
 const DownloadsSettingsSection = mkSection(() => import("@/components/osler/settings/downloads-section").then((m) => ({ default: m.DownloadsSettingsSection })));
 const NativeSettingsSection = mkSection(() => import("@/components/osler/settings/backup-native-section").then((m) => ({ default: m.NativeSettingsSection })));
+const PrivacySettingsSection = mkSection(() => import("@/components/osler/settings/privacy-section").then((m) => ({ default: m.PrivacySettingsSection })));
 const BackupSettingsSection = mkSection(() => import("@/components/osler/settings/backup-native-section").then((m) => ({ default: m.BackupSettingsSection })));
 const SupportSettingsSection = mkSection(() => import("@/components/osler/settings/support-section").then((m) => ({ default: m.SupportSettingsSection })));
 const AboutSettingsSection = mkSection(() => import("@/components/osler/settings/about-section").then((m) => ({ default: m.AboutSettingsSection })));
@@ -96,6 +98,7 @@ const SECTION_PRELOAD: Record<SettingsSection, () => void> = {
   downloads: () => DownloadsSettingsSection.preloadSection(),
   sync: () => SyncSettingsSection.preloadSection(),
   native: () => NativeSettingsSection.preloadSection(),
+  privacy: () => PrivacySettingsSection.preloadSection(),
   support: () => SupportSettingsSection.preloadSection(),
   backup: () => BackupSettingsSection.preloadSection(),
   about: () => AboutSettingsSection.preloadSection(),
@@ -115,6 +118,7 @@ function renderSection(id: SettingsSection) {
     case "downloads": return <DownloadsSettingsSection />;
     case "sync":      return <SyncSettingsSection />;
     case "native":    return <NativeSettingsSection />;
+    case "privacy":   return <PrivacySettingsSection />;
     case "support":   return <SupportSettingsSection />;
     case "backup":    return <BackupSettingsSection />;
     case "about":     return <AboutSettingsSection />;

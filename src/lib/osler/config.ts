@@ -1189,7 +1189,10 @@ function normalizeCurriculum(input: unknown): CurriculumConfig {
   if (!input || typeof input !== "object") return { courses: [] };
   const raw = (input as { tree?: unknown; courses?: unknown }) ?? {};
 
-  if (Array.isArray(raw.tree)) {
+  // An empty `tree` array is what a legacy courses-only seed looks like once
+  // the Worker overlays the curriculum doc — treating it as "authoritative
+  // empty" used to wipe the picker. Only a NON-EMPTY tree wins.
+  if (Array.isArray(raw.tree) && raw.tree.length > 0) {
     const seq = { folder: 0, lecture: 0 };
     const stats = { lectureCount: 0 };
     const tree = normalizeCurriculumNodes(raw.tree, 0, seq, stats);

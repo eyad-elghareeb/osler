@@ -1,4 +1,4 @@
-# Osler Suite — Tauri Desktop Guide (v0.3)
+# Osler Suite — Tauri Desktop Guide (v0.4)
 
 The Osler suite is a standalone **Tauri 2 desktop application** (Rust backend + plain HTML/JS frontend) that lives at [`tauri-admin/`](../tauri-admin/). It is a single focused application:
 1. **Osler Instance & Cloud Manager** (`instance-manager.html`): Automated step-by-step instance generator and full A-to-Z setup - Cloudflare stack deployment (Worker, D1 SQL, R2 content storage, Pages frontend), prerequisites diagnostics and auto-installer, Google Sign-In configuration, first-admin promotion, health verification, and the instance code patch/updater.
@@ -334,7 +334,7 @@ The Setup Wizard is a multi-step first-time configuration flow for `osler.config
 | 1 | **Site identity** | `site.name`, `site.shortName`, `site.tagline`, `site.organisation`, `site.supportEmail` |
 | 2 | **GitHub repo** | `site.githubRepo` — the URL of your fork (always required; surfaced in the admin sidebar footer + in-app About section) |
 | 3 | **Engine plugins** | Toggle each of the 7 engines on/off: quiz, bank, written, flashcard, osce, library, video |
-| 4 | **Theme** | Pick from built-in + preset themes (Dark, Light, Navy Clinic, Forest Rounds, Cream Journal, Crimson ED) |
+| 4 | **Theme** | Pick from the built-in Dark/Light themes or a curated custom family (Forest Rounds, Crimson ED, Midnight, Slate, Warm Sand, Starlight, Sky Blue — each with dark and light variants) |
 | 5 | **Language** | Default UI language (`en` or `ar`) + content language filter (`all` / `en` / `ar`) |
 | 6 | **Review** | Read-only summary of all choices; click "Save" to write `osler.config.json` via the `write_config` Rust command |
 
@@ -402,15 +402,18 @@ If you delete the config file (or rename it temporarily) and rebind, the wizard 
 
 The Config Editor (`views/config.js`) is a structured form editor for `osler.config.json`. Use it for ongoing config tweaks after the initial wizard run.
 
-### The 5 tabs
+### The 8 tabs
 
 | Tab | What you edit |
 |---|---|
 | **Site** | `site.{name, shortName, tagline, githubRepo, organisation, supportEmail}` — text inputs with live preview of how the values appear in the PWA manifest |
-| **Engines** | Per-engine toggle (`enabled`) + optional overrides (`label`, `singular`, `color`, `icon`). Click "Reset to default" on any override to clear it. |
+| **Engines** | Per-engine toggle (`enabled`) + optional overrides (`label`, `singular`, `color`, `icon`), including the opt-in `exam` plugin. |
 | **Themes** | Pick `themes.default` from a dropdown of built-in + custom themes. Add/edit/remove custom themes with a palette editor that shows live swatches for every oklch token. |
 | **Defaults** | `defaults.view` (dropdown), `defaults.language.{ui, content}` (dropdowns), `defaults.quiz.{questionCount, secondsPerQuestion, tutorMode, shuffle}`, `defaults.ai.{model, enabled, temperature}`, `defaults.sync.{method, defaultRoom}` |
-| **Raw JSON** | A textarea with the raw `osler.config.json` content. Power-user escape hatch — useful for pasting in a theme from a colleague or making a quick edit the form doesn't surface. |
+| **Cloud** | Worker URL, cloud sync toggles, Turnstile site key and Google Sign-In credentials |
+| **Email** | Transactional email provider (Gmail relay or Resend) |
+| **Curriculum** | The legacy flat `courses` mirror only. A nested `curriculum.tree`, `tracks` and live sync are managed in the web admin (Admin → Curriculum) and stored in the R2 curriculum document — the desktop editor preserves them but does not edit them. |
+| **Raw JSON** | A textarea with the raw `osler.config.json` content, including sections the forms do not surface (`contentOrder`, the instance-owned `worker` block). |
 
 ### Save behavior
 

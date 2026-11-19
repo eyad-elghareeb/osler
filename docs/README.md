@@ -1,6 +1,8 @@
 # Osler documentation
 
-This folder contains the complete documentation for the Osler medical study platform. Start with the guides most relevant to your role, then dive deeper as needed.
+English · [العربية](README.ar.md) *(translation in progress)*
+
+This folder contains the complete documentation for the Osler medical study platform. Start with the guides most relevant to your role, then dive deeper as needed. The root [README](../README.md) is deliberately short; this index is the canonical catalog of detail pages. The overview, hosting-costs and agent-setup pages are English-first and marked "translation in progress" until their Arabic mirrors land.
 
 > **Source repository:** <https://github.com/eyad-elghareeb/osler> · **License:** MIT
 
@@ -8,7 +10,10 @@ This folder contains the complete documentation for the Osler medical study plat
 
 | If you want to… | Read this first |
 | --- | --- |
-| Start a full instance from zero, step by step | [`../SELF-HOSTING.md`](../SELF-HOSTING.md) |
+| Start a full instance from zero, step by step | [`../SELF-HOSTING.md`](../SELF-HOSTING.md) ([Arabic](../SELF-HOSTING.ar.md)) |
+| Hand an agent the task of setting up an instance | [`agent-setup.md`](./agent-setup.md) |
+| Understand free-tier limits, DAU capacity and D1 cost traps | [`hosting-costs.md`](./hosting-costs.md) |
+| Get the full capability / tech-stack overview | [`overview.md`](./overview.md) |
 | Compare hosting targets before deciding | [`hosting.md`](./hosting.md) |
 | Fork & customise Osler for your school | [`forking.md`](./forking.md) |
 | Understand the security model | [`security.md`](./security.md) |
@@ -21,7 +26,18 @@ This folder contains the complete documentation for the Osler medical study plat
 
 | Document | Audience | Description |
 | --- | --- | --- |
+| [`overview.md`](./overview.md) | Everyone | Engine catalog, platform capabilities, technology stack and repository layout moved out of the root README. |
+| [`agent-setup.md`](./agent-setup.md) | AI agents & operators | Prompt-ready checklist for "set up an Osler instance for me", with guardrails and links to the canonical steps. |
+| [`hosting-costs.md`](./hosting-costs.md) | Operators | Consolidated free-vs-paid limits, ~200–300 DAU sizing, and the D1 anti-patterns that make a free instance expensive. |
+| [`mcp.md`](./mcp.md) | AI agents & developers | MCP server scopes, client setup, tool catalog, asset uploads and content standards. |
+| [`cloudflare-analytics.md`](./cloudflare-analytics.md) | Operators | Live quota panel, internal write caps, free-tier limits and D1 sharding. |
+| [`cloudflare-static-worker.md`](./cloudflare-static-worker.md) | Developers | Static-export plus Worker architecture and free-tier constraints. |
+| [`rclone-direct-upload.md`](./rclone-direct-upload.md) | Operators | Bulk R2/MCP upload loops and the free-vs-paid op budgets. |
+| [`bulk-ops-runbook.md`](./bulk-ops-runbook.md) | Operators | Guard rails for backfill, adopt, GC and other bucket-wide operations. |
+| [`privacy-policy.md`](./privacy-policy.md) | Everyone | Data handling, analytics, third-party integrations and your rights. |
+| [`terms-of-service.md`](./terms-of-service.md) | Everyone | Terms of use. |
 | [`hosting.md`](./hosting.md) | Operators | All hosting options (Cloudflare, Vercel, VPS, Docker, static), custom domains, post-deploy verification, monitoring, upgrades. |
+| [`skills/osler-content-authoring.md`](./skills/osler-content-authoring.md) | Content authors & agents | The content-authoring skill for MCP-driven packs, images and chapters. |
 | [`forking.md`](./forking.md) | Fork maintainers | Fork workflow, white-labelling, keeping in sync with upstream, resolving merge conflicts, contributing back. |
 | [`deployment.md`](./deployment.md) | Operators / DevOps | Per-host deployment runbooks (Cloudflare Pages+Worker, Vercel, VPS, Docker, GitHub Pages, Netlify), CI/CD pipelines, blue/green & canary, rollback procedures. |
 | [`security.md`](./security.md) | Operators / Security teams | Threat model, authentication, RBAC, CORS, security headers, rate limiting, audit logging, hardening checklist, known limitations. |
@@ -39,8 +55,10 @@ This folder contains the complete documentation for the Osler medical study plat
 
 | File | Purpose |
 | --- | --- |
-| [`../README.md`](../README.md) | Project overview, features, tech stack, project structure. |
+| [`../README.md`](../README.md) | Short project introduction and entry points. |
+| [`../README.ar.md`](../README.ar.md) | Arabic README. |
 | [`../SELF-HOSTING.md`](../SELF-HOSTING.md) | Canonical A-to-Z guide: start a full instance from zero (Cloudflare, step by step), white-labelling, sharding, updates. |
+| [`../SELF-HOSTING.ar.md`](../SELF-HOSTING.ar.md) | Arabic setup guide. |
 | [`../AGENTS.md`](../AGENTS.md) | Architecture & conventions for AI agents and contributors. |
 | [`../SECURITY.md`](../SECURITY.md) | Vulnerability disclosure policy. |
 | [`../CHANGELOG.md`](../CHANGELOG.md) | Release notes. |
@@ -50,7 +68,7 @@ This folder contains the complete documentation for the Osler medical study plat
 
 ## Quick links to common tasks
 
-- **Deploy to Cloudflare**: [`hosting.md` §3](./hosting.md#3-option-a-cloudflare-pages--worker-recommended)
+- **Deploy to Cloudflare**: [`hosting.md` §3](./hosting.md#3-option-a-cloudflare-pages-static--worker-backend-recommended)
 - **Configure Google Sign-In**: [`cloudflare-backend.md` §Google Sign-In Configuration](./cloudflare-backend.md#google-sign-in-configuration)
 - **Promote the first admin user**: [`admin-guide.md` §4](./admin-guide.md) or [`hosting.md` §3 Step 3](./hosting.md#step-3-create-your-first-admin-user)
 - **Reset a user's password as admin**: [`admin-guide.md` §7](./admin-guide.md)

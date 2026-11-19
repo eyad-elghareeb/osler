@@ -6,6 +6,7 @@
     "tagline": "Medical Study Platform",
     "githubRepo": "https://github.com/eyad-elghareeb/osler",
     "organisation": "Osler Team",
+    "supportEmail": "",
     "url": ""
   },
   "engines": {
@@ -19,7 +20,8 @@
     "exam":      { "enabled": false, "label": "Exams",          "singular": "Exam",     "color": "oklch(0.62 0.2 25)",   "icon": "file-badge" }
   },
   "themes": {
-    "default": "dark"
+    "default": "dark",
+    "custom": []
   },
   "defaults": {
     "view": "dashboard",
@@ -33,7 +35,11 @@
     "apiUrl": "",
     "syncQbank": true,
     "syncFlashcards": true,
-    "syncContent": true
+    "syncContent": true,
+    "turnstileSiteKey": ""
   },
+  "email": { "enabled": true },
+  "curriculum": { "courses": [] },
+  "contentOrder": {},
   "wizard": { "completed": false, "version": 1 }
 }

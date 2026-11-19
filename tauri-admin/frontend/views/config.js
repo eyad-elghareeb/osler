@@ -109,10 +109,15 @@
       if (!Array.isArray(cfg.themes.custom)) cfg.themes.custom = [];
       cfg.curriculum = cfg.curriculum && typeof cfg.curriculum === "object" ? cfg.curriculum : { courses: [] };
       if (!Array.isArray(cfg.curriculum.courses)) cfg.curriculum.courses = [];
+      // The nested tree and tracks are owned by the R2 curriculum doc and the
+      // web admin's Curriculum editor. Never drop them when saving a config —
+      // the legacy flat courses editor below only touches `courses`.
+      if (!Array.isArray(cfg.curriculum.tree)) cfg.curriculum.tree = [];
+      if (!Array.isArray(cfg.curriculum.tracks)) cfg.curriculum.tracks = [];
       cfg.defaults = cfg.defaults || {};
       cfg.defaults.language = cfg.defaults.language || { ui: "en", content: "all" };
       cfg.defaults.quiz = cfg.defaults.quiz || { questionCount: 10, secondsPerQuestion: 60, tutorMode: false, shuffle: true };
-      cfg.defaults.ai = cfg.defaults.ai || { model: "gemini-2.5-flash", enabled: true, temperature: 0.4 };
+      cfg.defaults.ai = cfg.defaults.ai || { model: "gemini-3.5-flash-lite", enabled: true, temperature: 0.4 };
       cfg.defaults.sync = cfg.defaults.sync || { method: "network", defaultRoom: "osler-default" };
       cfg.cloud = cfg.cloud || { enabled: false, apiUrl: "", syncQbank: true, syncFlashcards: true, syncContent: true };
       if (cfg.cloud.syncQbank == null) cfg.cloud.syncQbank = true;
@@ -558,6 +563,11 @@
       card.appendChild(el("h2", { style: { marginBottom: "0.75rem" } }, t("config.tab.curriculum")));
       card.appendChild(el("p", { style: { color: "var(--text-muted)", fontSize: "0.8125rem", marginBottom: "1rem" } }, t("config.curriculum.desc")));
       card.appendChild(el("p", { style: { color: "var(--text-muted)", fontSize: "0.75rem", marginTop: "-0.5rem", marginBottom: "1rem" } }, t("config.curriculum.uidHint")));
+      if (Array.isArray(cfg.curriculum.tree) && cfg.curriculum.tree.length > 0) {
+        card.appendChild(el("div", {
+          style: { background: "var(--surface-2)", border: "1px solid var(--border)", borderRadius: "var(--radius-sm)", padding: "0.75rem", fontSize: "0.75rem", color: "var(--text-muted)", marginBottom: "1rem" },
+        }, t("config.curriculum.treeNotice")));
+      }
 
       const list = el("div", {});
       const courses = cfg.curriculum.courses;

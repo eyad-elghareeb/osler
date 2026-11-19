@@ -226,7 +226,14 @@ export function setAnalyticsOptOut(optOut: boolean): void {
     window.localStorage.setItem("osler_analytics_opt_out", optOut ? "1" : "0");
   } catch {}
   persistentEnabled = null;
-  if (optOut) stopAnalytics();
+  if (optOut) {
+    stopAnalytics();
+  } else {
+    // Re-enabling from the Settings control must resume the flush timer and
+    // lifecycle listeners immediately — otherwise a reload was required
+    // before batched events would leave the device again.
+    startAnalytics();
+  }
 }
 
 // ─── Session id ────────────────────────────────────────────────────────────

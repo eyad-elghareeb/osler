@@ -289,7 +289,7 @@ These conventions are extracted from [`AGENTS.md`](../AGENTS.md) — read the fu
 - **No `any` without justification.** If you must use `any`, add a `// why:` comment explaining why a proper type won't work. `unknown` is almost always what you actually want.
 - **Named exports only.** Never `export default`. Import with destructured named imports: `import { Foo } from "@/components/Foo"`.
 - **Use `@/` path aliases.** Never relative imports like `../../components/`. Use `@/components/osler/...`, `@/lib/osler/...`, `@/hooks/...`.
-- **All content schemas live in `@/lib/osler/types.ts`.** Never define content types elsewhere. The 7 engine types are `quiz | bank | flashcard | written | osce | library | video`.
+- **All content schemas live in `@/lib/osler/types.ts`.** Never define content types elsewhere. The 9 engine types (including `mixed` and the opt-in `exam` plugin) are `quiz | bank | flashcard | written | osce | library | video`.
 - **Engine metadata comes from `ENGINE_META` in `@/lib/osler/content.ts`.** Never hardcode engine labels, colors, or icons. Use `getEngineMeta(type)` to pick up user overrides from `osler.config.json`.
 
 ### File header comments
@@ -343,7 +343,7 @@ This is the single most-enforced rule in the codebase. A PR with a new `t("foo.b
 Concretely:
 
 1. You add `t("qbank.export.title")` to a component.
-2. You add the same key to **both** `en` and `ar` blocks in `src/lib/osler/i18n.ts`:
+2. You add the same key to **both** `en` and `ar` blocks in `src/lib/osler/i18n/`:
 
 ```ts
 export const i18n = {
@@ -580,7 +580,7 @@ The folder name is title-cased for display. `arrhythmias/` becomes "Arrhythmias"
 
 ### JSON schema
 
-Each content type has a schema defined in `src/lib/osler/types.ts`. The schemas are validated by `npm run validate-content` (or by the Tauri admin's "Validate" button). The short version:
+Each content type has a schema defined in `src/lib/osler/types.ts`. The schemas are validated by the built-in Validate action in the admin editor (or by the Tauri admin's "Validate" button). The short version:
 
 #### Quiz (`questions.json`)
 
@@ -1051,7 +1051,7 @@ The hub already filters by `isEngineEnabled(type)`, so the new engine respects t
 
 ### Step 8: Add i18n keys
 
-Add to both `en` and `ar` in `src/lib/osler/i18n.ts`:
+Add to both `en` and `ar` in `src/lib/osler/i18n/`:
 
 ```ts
 "cases.home.title": "Case Presentations",
@@ -1078,7 +1078,7 @@ That's the full pattern. Open the PR after all 10 steps; maintainers will review
 
 ## 9. Adding new i18n strings
 
-The i18n system is a flat key→record dictionary in `src/lib/osler/i18n.ts`. There is no JSON resource file — strings live directly in TypeScript for type safety and tree-shaking.
+The i18n system is a flat key→record dictionary in `src/lib/osler/i18n/`. There is no JSON resource file — strings live directly in TypeScript for type safety and tree-shaking.
 
 ### The rule (one more time, because it matters)
 
@@ -1313,7 +1313,7 @@ export async function handleAdminContentPublish(request, env, ctx) {
 
 ### Frontend pattern
 
-The admin frontend lives at `src/components/admin/` and calls Worker endpoints via `src/lib/osler/admin-api.ts`.
+The admin frontend lives at `src/components/osler/admin/` and calls Worker endpoints via `src/components/osler/admin/admin-api.ts`.
 
 #### Step 1: Extend `admin-api.ts`
 
@@ -1381,7 +1381,7 @@ export function ContentPublishButton({ path, content }: { path: string; content:
 
 #### Step 3: Add i18n keys
 
-In `src/lib/osler/i18n.ts`:
+In `src/lib/osler/i18n/`:
 
 ```ts
 "admin.content.publish": "Publish",
@@ -1695,6 +1695,21 @@ Researchers who report verified security vulnerabilities are credited in:
 - **Credit in the merge commit** — `Co-Authored-By: <username>` is fine for human contributors (just not for AI agents, per `AGENTS.md`).
 - **Mention contributors in release announcements** — list the GitHub usernames of everyone who shipped a PR in the release.
 - **Invite repeat contributors to be maintainers** — if someone ships 5+ quality PRs, ask if they'd like merge rights.
+
+---
+
+## Translating documentation
+
+Markdown documentation follows the same first-class Arabic goal as UI strings:
+
+- A translated page sits **beside** its English original with an `.ar.md` suffix — `README.md` → `README.ar.md`, `docs/hosting.md` → `docs/hosting.ar.md`, `SELF-HOSTING.md` → `SELF-HOSTING.ar.md`. Keeping the same folder means existing relative links stay valid.
+- Each page starts with a one-line language switch: `English · العربية` (and the reverse in the English file). Only link to translations that actually exist; otherwise write the language name plainly.
+- The canonical English page remains the source of truth. When it changes, update the Arabic mirror in the same PR where possible; if not, mark the mirror as "translation in progress" from the English page and note it in [`docs/README.md`](README.md).
+- Do **not** add a separate `docs/ar/` tree — the suffix convention matches the `ar.ts` i18n naming and avoids two indexes to maintain.
+- Machine translation is an acceptable first pass, but flag it as "Needs Arabic review" so a native reviewer can follow up (the same convention used for UI strings).
+- Keep code blocks, command snippets, file paths, config keys and frontmatter **verbatim** — translate only prose.
+
+The highest-value pages to translate first are the root README, the setup guide, and the hosting/cost guide.
 
 ---
 
