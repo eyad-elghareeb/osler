@@ -273,7 +273,13 @@ export function AnalyticsDashboard() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <p className="text-sm text-muted-foreground max-w-2xl">{t("admin.analytics.intro")}</p>
-        <AnalyticsFilters range={range} onRangeChange={setRange} onRefresh={() => void refresh()} refreshing={refreshing} />
+        <AnalyticsFilters
+          range={range}
+          onRangeChange={setRange}
+          onRefresh={() => void refresh()}
+          refreshing={refreshing}
+          showRange={tab !== "progress"}
+        />
       </div>
 
       <SegmentedControl<TabId>

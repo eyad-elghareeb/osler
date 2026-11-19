@@ -13,6 +13,8 @@ interface AnalyticsFiltersProps {
   onRangeChange: (r: AnalyticsRange) => void;
   onRefresh: () => void;
   refreshing: boolean;
+  /** All-time themes (student progress) have no time range to pick. */
+  showRange?: boolean;
 }
 
 export function AnalyticsFilters({
@@ -20,20 +22,23 @@ export function AnalyticsFilters({
   onRangeChange,
   onRefresh,
   refreshing,
+  showRange = true,
 }: AnalyticsFiltersProps) {
   const { t } = useI18n();
   return (
     <div className="flex items-center gap-2">
-      <Select value={range} onValueChange={(v) => onRangeChange(v as AnalyticsRange)}>
-        <SelectTrigger id="analytics-range" className="w-40">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="24h">{t("admin.analytics.range.24h")}</SelectItem>
-          <SelectItem value="7d">{t("admin.analytics.range.7d")}</SelectItem>
-          <SelectItem value="30d">{t("admin.analytics.range.30d")}</SelectItem>
-        </SelectContent>
-      </Select>
+      {showRange && (
+        <Select value={range} onValueChange={(v) => onRangeChange(v as AnalyticsRange)}>
+          <SelectTrigger id="analytics-range" className="w-40">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="24h">{t("admin.analytics.range.24h")}</SelectItem>
+            <SelectItem value="7d">{t("admin.analytics.range.7d")}</SelectItem>
+            <SelectItem value="30d">{t("admin.analytics.range.30d")}</SelectItem>
+          </SelectContent>
+        </Select>
+      )}
       <Button
         variant="outline"
         size="sm"

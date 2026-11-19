@@ -2317,6 +2317,7 @@ const QSTATS_CACHE_CRON = "0 0,12 * * *";
  * reading the raw table at minSample=0.
  */
 async function refreshQuestionStatsCache(env: Env): Promise<void> {
+  await ensureShardSchema(env, "telemetry");
   const db = telemetryDb(env);
   try {
     const [cached, sources] = await Promise.all([
