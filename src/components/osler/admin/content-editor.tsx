@@ -221,6 +221,10 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   // tab scans every other MCQ pack read-only.
   const [previewOpen, setPreviewOpen] = React.useState(false);
   const [qstatsOpen, setQstatsOpen] = React.useState(false);
+  // Driven by the URL on load, and later by the analytics dialog's Fix action.
+  // The structured editors use this to expand a collapsed parent row before
+  // scrolling, which a one-shot querySelector cannot do for nested questions.
+  const [activeFocusId, setActiveFocusId] = React.useState<string | null>(focusId ?? null);
   const [dupeOpen, setDupeOpen] = React.useState(false);
   const [dupeTab, setDupeTab] = React.useState<"intra" | "library">("intra");
   const [dupePhase, setDupePhase] = React.useState<"loading" | "comparing" | "done">("loading");
@@ -411,6 +415,14 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
     if (!root || typeof document === "undefined") return;
     const el = root.querySelector(`[data-focus-id="${CSS.escape(qid)}"]`);
     el?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
+  /** Route both the breadcrumb and the analytics Fix action through the focused
+   *  id: the structured editors expand collapsed parent rows for nested ids
+   *  (bank passage sub-questions, EMQ stems) before scrolling to them. */
+  function focusQuestion(qid: string) {
+    setActiveFocusId(qid);
+    scrollToQuestionRow(qid);
   }
 
   function scrollEditorTo(edge: "top" | "bottom") {
@@ -1974,7 +1986,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
             <ChevronRight className="size-3 shrink-0 opacity-50 rtl-flip-x" />
             <button
               type="button"
-              onClick={() => scrollToQuestionRow(focusId)}
+              onClick={() => focusQuestion(focusId)}
               className="shrink-0 rounded px-1 py-0.5 font-mono hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
             >
               {focusId}
@@ -2254,7 +2266,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
                   readOnly={isReadOnly}
                   r2KeyBase={isRawMode ? undefined : obj?.r2_key_base}
                   rawR2Key={isRawMode ? rawR2Key : undefined}
-                  focusId={focusId}
+                  focusId={activeFocusId}
                   twoColumn={settings.twoColumnEditor}
                 />
               )}
@@ -2565,7 +2577,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
         onOpenChange={setQstatsOpen}
         obj={isRawMode ? null : obj}
         parsed={parsed}
-        onFixQuestion={scrollToQuestionRow}
+        onFixQuestion={focusQuestion}
       />
 
       {/* Live-divergence dialog — the live student file changed since the

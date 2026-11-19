@@ -82,7 +82,6 @@ async function resolvePackUid(obj: ContentObject): Promise<string | null> {
   const folder = parts.length > 1 && parts[parts.length - 1].includes(".")
     ? parts.slice(0, -1).join("/")
     : parts.join("/");
-  if (!folder) return null;
   try {
     const trees = await loadCategoryTrees();
     // Multiple engine trees share the qbank manifest — search only the trees
@@ -100,6 +99,7 @@ async function resolvePackUid(obj: ContentObject): Promise<string | null> {
   } catch {
     // Manifest unavailable — the derived uid below is still a good guess.
   }
+  if (!folder) return null; // category-root pack with no manifest node to match
   const sanitize = (s: string) => s.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "");
   return `${obj.content_type}-${folder.split("/").map(sanitize).join("-")}`;
 }
@@ -175,12 +175,13 @@ export function ContentQuestionStatsDialog({
     );
     const flags: string[] = [];
     if (responses >= MIN_SAMPLE && correctPct === 0) flags.push(t("admin.content.qstats.alwaysWrong"));
-    if (stat && stat.oc !== q.options.length) flags.push(t("admin.content.qstats.optionsChanged"));
-    // `c` is dense only up to the highest observed choice — a correct option
-    // nobody ever picked must NOT be reported as a broken answer key.
-    if (q.correct >= q.options.length || (stat && stat.oc > 0 && q.correct >= stat.oc)) {
-      flags.push(t("admin.content.qstats.badKey"));
-    }
+    // oc === 0 is legacy/unknown, not "changed". Option-set drift already has
+    // its own flag — don't also accuse the answer key when a new option was
+    // appended and the correct index moved into it.
+    if (stat && stat.oc > 0 && stat.oc !== q.options.length) flags.push(t("admin.content.qstats.optionsChanged"));
+    // `c` is dense only up to the highest observed choice: a correct option
+    // nobody ever picked is "always wrong", NOT an invalid key.
+    if (q.correct >= q.options.length) flags.push(t("admin.content.qstats.badKey"));
     return { ...q, responses, correctPct, distribution, flags };
   }), [questions, visibleDetail, t]);
 
