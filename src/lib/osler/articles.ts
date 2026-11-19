@@ -449,11 +449,13 @@ function getSanitizeSchema(defaultSchema: any): any {
     attributes: {
       ...defaultSchema.attributes,
       "*": [...(defaultSchema.attributes?.["*"] ?? []), "className", "dir", "lang"],
-      div: ["className", "data-diagram", "data-widget", "data-widget-label", "data-widget-props"],
-      // Embeds are re-validated and sandboxed by the Milkdown node view; the
-      // sanitize schema only has to preserve enough attributes for PDF/print
-      // and for the node view to recognise the atom.
-      iframe: ["src", "title", "width", "height", "loading", "referrerpolicy", "sandbox", "allow", "allowfullscreen", "data-preset"],
+      // hast-util-sanitize only honours `data*` wildcards for data attributes,
+      // not individually named ones.
+      div: ["className", "data-diagram", "data*"],
+      // Security attributes are OWNED by the Milkdown node view — never let
+      // authored HTML dictate sandbox/allow/allowfullscreen, even in the
+      // secondary (PDF/highlight) pipeline.
+      iframe: ["src", "title", "width", "height", "data-preset"],
       blockquote: ["className", "data-callout"],
       span: ["className"],
       code: [...(defaultSchema.attributes?.code ?? []), "className"],

@@ -84,7 +84,7 @@ export interface CardStudioProps {
   /** Pre-fill the studio from another admin surface (exam results, top
    *  learners, progress). Omit for the standalone /admin/cards editor. */
   initialSpec?: CardSpec;
-  /** Hide the page-level title/description when embedded in a dialog. */
+  /** Embedded in a dialog: skip the pack picker and catalog load. */
   compact?: boolean;
 }
 
@@ -124,7 +124,9 @@ export function CardStudio({ initialSpec, compact = false }: CardStudioProps = {
   // The pack catalog is the admin export's own: one read of the published
   // content index, no pack bodies, and the same folder tree the export tab
   // browses.
-  const catalog = useExportCatalog({ includeDrafts: false });
+  // A compact composer has no pack picker — don't fan out the whole content
+  // catalog just to render an already pre-filled card.
+  const catalog = useExportCatalog({ includeDrafts: false, enabled: !compact });
 
   // ── Load the instance's own data once ─────────────────────────────────
   React.useEffect(() => {
@@ -136,12 +138,17 @@ export function CardStudio({ initialSpec, compact = false }: CardStudioProps = {
       setPrefill(data);
       setDrafts(listCardDrafts());
       // Prefill the copy from the instance: site name, tagline, engine chips.
-      setSpec((prev) => ({
-        ...prev,
-        brand: { ...prev.brand, name: data.siteName },
-        chips: prev.chips.length > 0 ? prev.chips : engineChips(data.engines),
-        headline: { ...prev.headline, support: data.tagline || prev.headline.support },
-      }));
+      // An embedded studio already has complete, TRANSLATED copy from its
+      // caller (builders.ts) — overwriting it with the site tagline made every
+      // generated card say the same generic thing.
+      if (!initialSpec) {
+        setSpec((prev) => ({
+          ...prev,
+          brand: { ...prev.brand, name: data.siteName },
+          chips: prev.chips.length > 0 ? prev.chips : engineChips(data.engines),
+          headline: { ...prev.headline, support: prev.headline.support || data.tagline },
+        }));
+      }
     })().catch(() => undefined);
     return () => {
       cancelled = true;

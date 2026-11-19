@@ -34,7 +34,17 @@ export type HtmlEmbed =
 
 type EmbedPreset = "default" | "video" | "presentation";
 
-/** Provider presets are the ONLY way to relax the iframe sandbox. */
+/**
+ * Provider presets are the ONLY way to relax the iframe sandbox — and only
+ * on hosts we know. `allow-scripts` + `allow-same-origin` on an arbitrary
+ * origin (especially our own) lets the frame remove its own sandbox, so the
+ * relaxed tokens are gated by the host allowlist below.
+ */
+const PRESET_HOSTS: Record<Exclude<EmbedPreset, "default">, string[]> = {
+  video: ["youtube.com", "www.youtube.com", "www.youtube-nocookie.com", "youtube-nocookie.com", "player.vimeo.com", "vimeo.com"],
+  presentation: ["slides.com", "speakerdeck.com", "docs.google.com"],
+};
+
 const PRESETS: Record<EmbedPreset, { sandbox: string; allow?: string; fullscreen: boolean }> = {
   default: { sandbox: "allow-scripts", fullscreen: false },
   video: {
@@ -55,7 +65,9 @@ const singleTag = (value: string, tag: string): string | null => {
 };
 
 const attr = (tagAttrs: string, name: string): string | null =>
-  tagAttrs.match(new RegExp(`\\b${name}=["']([^"']*)["']`, "i"))?.[1] ?? null;
+  // Anchor with whitespace/start: a bare \b matches `data-src` when looking
+  // for `src`, which made hand-authored HTML parse the wrong attribute.
+  tagAttrs.match(new RegExp(`(?:^|\\s)${name}=["']([^"']*)["']`, "i"))?.[1] ?? null;
 
 function httpsUrl(raw: string): string | null {
   try {
@@ -73,22 +85,37 @@ export function parseHtmlEmbed(value: string): HtmlEmbed | null {
   const imgAttrs = singleTag(raw, "img");
   if (imgAttrs) {
     const src = attr(imgAttrs, "src");
-    if (src) return { kind: "image", src, alt: attr(imgAttrs, "alt") ?? "" };
+    if (src && /^(https?:|data:image\/|\/|[^:]+$)/i.test(src)) {
+      return { kind: "image", src, alt: attr(imgAttrs, "alt") ?? "" };
+    }
   }
 
   const iframeAttrs = singleTag(raw, "iframe");
   if (iframeAttrs) {
     const src = httpsUrl(attr(iframeAttrs, "src") ?? "");
     if (!src) return null;
-    const presetName = (attr(iframeAttrs, "data-preset") ?? "default") as EmbedPreset;
-    const preset = PRESETS[presetName] ? presetName : "default";
+    const requested = (attr(iframeAttrs, "data-preset") ?? "default") as EmbedPreset;
+    // Relaxed presets are only meaningful on known providers. On any other
+    // host — especially our own origin — fall back to the strict sandbox so a
+    // same-origin frame can never drop its own sandbox and escape into the app.
+    let preset: EmbedPreset = "default";
+    if (requested !== "default") {
+      try {
+        const host = new URL(src).hostname.toLowerCase();
+        if (PRESET_HOSTS[requested].some((allowed) => host === allowed || host.endsWith(`.${allowed}`))) {
+          preset = requested;
+        }
+      } catch {
+        preset = "default";
+      }
+    }
     const width = attr(iframeAttrs, "width") ?? undefined;
     const height = attr(iframeAttrs, "height") ?? undefined;
     const numeric = (v?: string) => v == null || /^\d{1,4}(px|%)?$/.test(v);
     return {
       kind: "iframe",
       src,
-      title: attr(iframeAttrs, "title") || "Embedded content",
+      title: attr(iframeAttrs, "title") ?? "",
       width: numeric(width) ? width : undefined,
       height: numeric(height) ? height : undefined,
       preset,
@@ -121,6 +148,7 @@ export function parseHtmlEmbed(value: string): HtmlEmbed | null {
 export function buildHtmlEmbedDom(
   embed: HtmlEmbed,
   resolveImage?: (src: string) => string | Promise<string>,
+  defaultTitle = "Embed",
 ): HTMLElement {
   if (embed.kind === "iframe") {
     // A span (styled block) keeps the DOM inline-compatible: the Milkdown
@@ -131,14 +159,21 @@ export function buildHtmlEmbedDom(
     const preset = PRESETS[embed.preset];
     const frame = document.createElement("iframe");
     frame.src = embed.src;
-    frame.title = embed.title;
+    frame.title = embed.title || defaultTitle;
     frame.loading = "lazy";
     frame.referrerPolicy = "no-referrer";
     frame.sandbox = preset.sandbox;
     if (preset.allow) frame.allow = preset.allow;
     if (preset.fullscreen && embed.allowFullscreen) frame.allowFullscreen = true;
-    if (embed.width) frame.width = embed.width;
-    if (embed.height) frame.height = embed.height;
+    if (embed.width) {
+      frame.width = embed.width;
+      frame.style.width = embed.width; // inline wins over the responsive CSS
+    }
+    if (embed.height) {
+      frame.height = embed.height;
+      frame.style.height = embed.height;
+      frame.style.aspectRatio = "auto";
+    }
     wrapper.appendChild(frame);
     return wrapper;
   }
@@ -183,6 +218,7 @@ export function buildHtmlEmbedDom(
 /** ProseMirror plugin used by both the editor and the read-only reader. */
 export function htmlEmbedsPlugin(options?: {
   resolveImage?: (src: string) => string | Promise<string>;
+  defaultTitle?: string;
 }) {
   return $prose(
     () =>
@@ -193,12 +229,14 @@ export function htmlEmbedsPlugin(options?: {
               const value = String(node.attrs.value ?? "");
               const embed = parseHtmlEmbed(value);
               const dom = embed
-                ? buildHtmlEmbedDom(embed, options?.resolveImage)
+                ? buildHtmlEmbedDom(embed, options?.resolveImage, options?.defaultTitle)
                 : Object.assign(document.createElement("span"), {
                     dataset: { type: "html", value },
                     textContent: value,
                   });
-              if (!embed) dom.dataset.value = value;
+              // The html node's parseDOM reads span[data-type=html]@data-value;
+              // keep it on the view too so any DOM re-parse cannot lose it.
+              dom.dataset.value = value;
               return {
                 dom,
                 update: (next: import("@milkdown/kit/prose/model").Node) =>

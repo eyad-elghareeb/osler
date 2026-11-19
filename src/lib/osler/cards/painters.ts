@@ -157,6 +157,12 @@ function layoutHeadline(
     : null;
 
   const chipsHeight = spec.chips.length > 0 ? type.chips.size * 2 + type.chips.gapTop : 0;
+  // Stat rows are painted under the headline; measure them here too, or the
+  // centered block sits low and a five-row leaderboard can overflow the card.
+  const rowCount = Math.min(spec.statRows?.length ?? 0, 5);
+  const statRowHeight = rowCount > 0
+    ? rowCount * Math.max(34, type.chips.size * 2) + (rowCount - 1) * Math.max(6, type.chips.size * 0.35)
+    : 0;
 
   let total = 0;
   if (eyebrow) total += eyebrow.height + type.eyebrow.gap;
@@ -164,6 +170,7 @@ function layoutHeadline(
   total += accent.height + type.accent.gap;
   if (support) total += support.height + type.support.gap;
   total += chipsHeight;
+  total += statRowHeight;
 
   // Too tall for the box: step the whole scale down and measure again.
   if (maxHeight && total > maxHeight) {
@@ -262,7 +269,7 @@ function drawHeadline(
   if (spec.statRows?.length) {
     paintStatRows(ctx, spec, palette, {
       x,
-      y: cursor + (spec.chips.length ? type.chips.gapTop + type.chips.size * 2.4 : 0),
+      y: cursor + (spec.chips.length ? type.chips.gapTop + type.chips.size * 2 : 0),
       width,
       direction,
       size: type.chips.size,
@@ -310,12 +317,13 @@ function paintStatRows(
     ctx.font = `600 ${Math.round(size)}px ${font}`;
     ctx.textAlign = direction === "rtl" ? "right" : "left";
     const labelX = direction === "rtl" ? x + width - rankW - 6 : x + rankW + 6;
-    ctx.fillText(row.label.length > 30 ? `${row.label.slice(0, 29)}…` : row.label, labelX, cursor + rowHeight / 2);
+    // Cap both texts so a long name can never run into the value column.
+    ctx.fillText(row.label.length > 30 ? `${row.label.slice(0, 29)}…` : row.label, labelX, cursor + rowHeight / 2, width - rankW - Math.min(width * 0.3, 180) - 24);
 
     ctx.fillStyle = highlighted ? palette.accentFrom : palette.ink;
     ctx.font = `700 ${Math.round(size * 1.05)}px ${font}`;
     ctx.textAlign = direction === "rtl" ? "left" : "right";
-    ctx.fillText(row.value, direction === "rtl" ? x + 12 : x + width - 12, cursor + rowHeight / 2);
+    ctx.fillText(row.value, direction === "rtl" ? x + 12 : x + width - 12, cursor + rowHeight / 2, Math.min(width * 0.3, 180));
     ctx.restore();
     cursor += rowHeight + gap;
   }

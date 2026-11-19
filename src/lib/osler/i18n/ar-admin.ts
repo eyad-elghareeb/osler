@@ -2165,10 +2165,10 @@ export const arAdmin = {
     "admin.cards.fromExam.support": "{exam} · أعلى ثلاث درجات",
     "admin.cards.fromLearners.action": "اعمل بطاقة",
     "admin.cards.fromLearners.eyebrow": "أنشط الطلاب",
-    "admin.cards.fromLearners.title": "أنشط الطلاب هذا الشهر",
-    "admin.cards.fromLearners.fallback": "بيانات الشهر غير متاحة — استخدمنا القائمة العامة.",
+    "admin.cards.fromLearners.title": "أنشط الطلاب الشهر ده",
+    "admin.cards.fromLearners.fallback": "بيانات الشهر مش متاحة — استخدمنا القائمة العامة.",
     "admin.cards.fromLearners.support": "الطلاب اللي بيحافظوا على التقدّم",
-    "admin.cards.fromLearners.attemptUnit": "{n} سؤال",
+    "admin.cards.fromLearners.attemptUnit": "{n} سؤال إجمالاً",
     "admin.cards.subtitle": "صمّم منشورًا لأي منصة ثم صدّره كملف PNG.",
 
     "admin.cards.template.title": "القالب",

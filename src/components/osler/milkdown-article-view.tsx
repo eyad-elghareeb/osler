@@ -369,7 +369,7 @@ function InnerArticleView({ markdown, highlights }: InnerArticleViewProps) {
     // Raw HTML atoms (sandboxed iframes, widget placeholders, images) render
     // as real embeds in the student reader — the same node view the author
     // sees, so the preview cannot drift from what students get.
-    crepe.editor.use(htmlEmbedsPlugin());
+    crepe.editor.use(htmlEmbedsPlugin({ defaultTitle: t("editor.embed.embeddedContent") }));
 
     return crepe;
   }, [markdown]);

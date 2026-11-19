@@ -104,35 +104,3 @@ export function specFromTopUsers(input: TopUsersInput): CardSpec {
   });
 }
 
-export interface ProgressInput {
-  siteName: string;
-  attempted: number;
-  correct: number;
-  streak: number;
-  labels: {
-    eyebrow: string;
-    title: string;
-    support: string;
-    attempted: string;
-    accuracy: string;
-    streak: string;
-  };
-}
-
-export function specFromProgress(input: ProgressInput): CardSpec {
-  const accuracy = input.attempted > 0 ? Math.round((input.correct / input.attempted) * 100) : 0;
-  return baseSpec({
-    siteName: input.siteName,
-    eyebrow: input.labels.eyebrow,
-    title: input.labels.title,
-    accent: input.labels.support,
-    chips: [],
-    statRows: [
-      { label: input.labels.attempted, value: String(input.attempted), accent: true },
-      { label: input.labels.accuracy, value: `${accuracy}%` },
-      { label: input.labels.streak, value: String(input.streak) },
-    ],
-    size: "square",
-    palette: "light",
-  });
-}

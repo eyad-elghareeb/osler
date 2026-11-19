@@ -512,6 +512,7 @@ function InnerMilkdownEditor({
     // through the authenticated asset resolver; embeds are re-validated by the
     // shared node view before any DOM is created.
     crepe.editor.use(htmlEmbedsPlugin({
+      defaultTitle: t("editor.embed.embeddedContent"),
       resolveImage: (src) => {
         const url = resolveImageForPreview(src, r2Ref.current ?? {});
         return needsAdminAuth(url) ? resolveAssetObjectUrl(url) : url;
@@ -766,15 +767,16 @@ export function MilkdownEditor({
     [openMermaid],
   );
 
+  // Embed keys live in the main i18n table, so the dialog must not wait on
+  // the ADMIN chunk — a failed admin import used to stop it opening at all.
   const handleTopBarEmbed = React.useCallback(() => {
-    void ensureAdminStrings(lang).then(() => { embedTargetRef.current = null; openIframe(); });
-  }, [lang, openIframe]);
+    embedTargetRef.current = null;
+    openIframe();
+  }, [openIframe]);
   const handleSlashEmbed = React.useCallback((ctx: Ctx, kind: "iframe" | "widget") => {
-    void ensureAdminStrings(lang).then(() => {
-      embedTargetRef.current = ctx;
-      if (kind === "iframe") openIframe(); else openWidget();
-    });
-  }, [lang, openIframe, openWidget]);
+    embedTargetRef.current = ctx;
+    if (kind === "iframe") openIframe(); else openWidget();
+  }, [openIframe, openWidget]);
 
   // Minimal word count — just the number, no "words" suffix, no chars/lines.
   const words = value.trim() ? value.trim().split(/\s+/).length : 0;

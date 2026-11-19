@@ -4734,7 +4734,11 @@ async function contentAnalytics(env: Env, url: URL): Promise<unknown> {
   const limit = clampInt(url.searchParams.get("limit"), 20, 100);
   // Optional activity window for "top monthly learners" cards. 0 (default)
   // keeps the historical all-time panel unchanged.
-  const windowDays = clampInt(url.searchParams.get("window"), 0, 365);
+  // clampInt floors at 1, which would silently turn the default window=0
+  // (all-time) into a 1-day snapshot. Parse 0-allowing values ourselves.
+  const rawWindow = url.searchParams.get("window");
+  const parsedWindow = rawWindow == null ? 0 : Math.trunc(Number(rawWindow));
+  const windowDays = Number.isFinite(parsedWindow) ? Math.min(365, Math.max(0, parsedWindow)) : 0;
   const windowFloor = windowDays > 0 ? now() - windowDays * 86_400_000 : 0;
   const cacheKey = `limit:${limit}:window:${windowDays}`;
   const cached = contentAnalyticsCache.get(cacheKey);

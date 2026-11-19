@@ -79,7 +79,7 @@ export function useEmbedModal(onInsert: (markup: string) => void): EmbedModalHan
             <>
               <label className="block space-y-1">
                 <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">{t("editor.embed.url")}</span>
-                <Input value={url} onChange={(e) => { setUrl(e.target.value); setError(null); }} placeholder="https://…" dir="ltr" />
+                <Input value={url} onChange={(e) => { setUrl(e.target.value); setError(null); }} placeholder={t("editor.embed.urlPlaceholder")} dir="ltr" />
               </label>
               <label className="block space-y-1">
                 <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">{t("editor.embed.title")}</span>
@@ -102,7 +102,7 @@ export function useEmbedModal(onInsert: (markup: string) => void): EmbedModalHan
             <>
               <label className="block space-y-1">
                 <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">{t("editor.embed.widgetKind")}</span>
-                <Input value={widgetName} onChange={(e) => { setWidgetName(e.target.value); setError(null); }} placeholder="poll" dir="ltr" />
+                <Input value={widgetName} onChange={(e) => { setWidgetName(e.target.value); setError(null); }} placeholder={t("editor.embed.widgetPlaceholder")} dir="ltr" />
               </label>
               <label className="block space-y-1">
                 <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">{t("editor.embed.widgetLabel")}</span>
