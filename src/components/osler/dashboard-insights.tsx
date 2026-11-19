@@ -11,6 +11,9 @@ import { Clock, TrendingUp, ListTodo } from "lucide-react";
 import { storage, tracker, sessions } from "@/lib/osler/storage";
 import { summarizeMetrics } from "@/lib/osler/metrics";
 import { SparkTrend, defaultSparkDelta } from "@/components/osler/analytics-spark";
+
+const percentDeltaFormatter = (first: number, last: number) =>
+  `${defaultSparkDelta(first, last)}%`;
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useOslerRouter } from "@/lib/osler/navigation";
 import { OslerCard, MetricBar } from "@/components/osler/ui-primitives";
@@ -85,7 +88,7 @@ export function DashboardInsights({ progressRev }: DashboardInsightsProps) {
     ).length;
   }, [progressRev]);
 
-  const hasAnything = weekMinutes.some((m) => m > 0) || accuracy.length > 1 || dueTasks > 0;
+  const hasAnything = weekMinutes.some((m) => m > 0) || accuracy.length > 0 || dueTasks > 0;
   if (!hasAnything) return null;
 
   const peak = Math.max(60, ...weekMinutes);
@@ -99,11 +102,19 @@ export function DashboardInsights({ progressRev }: DashboardInsightsProps) {
             <MetricBar label={t("dash.insight.studyTime")} value={studyMinutes} max={peak * 7} color="primary" />
           </Widget>
         )}
-        {accuracy.length > 1 && (
+        {accuracy.length > 0 && (
           <Widget icon={TrendingUp} label={t("dash.insight.accuracy")} onClick={() => navigate("profile")}>
             <div className="flex items-center gap-2">
               <span className="text-xl font-bold tabular-nums text-foreground">{accuracy[accuracy.length - 1]}%</span>
-              <SparkTrend data={accuracy} width={72} height={28} showDelta deltaFormatter={defaultSparkDelta} />
+              {accuracy.length > 1 && (
+                <SparkTrend
+                  data={accuracy}
+                  width={72}
+                  height={28}
+                  showDelta
+                  deltaFormatter={percentDeltaFormatter}
+                />
+              )}
             </div>
           </Widget>
         )}

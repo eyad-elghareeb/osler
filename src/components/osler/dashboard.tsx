@@ -179,9 +179,16 @@ export function Dashboard({
     update();
     const unsub = storage.subscribe(update);
     const unsubHydrated = storage.onHydrated(update);
+    // The Today/Insights widgets also read tracker items and saved sessions;
+    // those stores emit their own events and would otherwise stay stale while
+    // the dashboard is mounted.
+    const bump = () => setProgressRev((r) => r + 1);
+    const events = ["osler-tracker-changed", "osler-sessions-changed", "osler-flashcard-changed"];
+    for (const name of events) window.addEventListener(name, bump);
     return () => {
       unsub();
       unsubHydrated();
+      for (const name of events) window.removeEventListener(name, bump);
     };
   }, []);
 

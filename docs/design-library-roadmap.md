@@ -197,7 +197,7 @@ The following individual components were stepped up by adopting patterns from th
 - **EmptyState + LoadingState** (Motion Primitives) — staggered entrance choreography.
 - **AnimatedDisclosure** (Motion Primitives) — smooth height + opacity disclosure with rotating chevron.
 - **Login screen** (Motion Primitives + Origin UI) — ambient glow, staggered brand header, premium input focus rings.
-- **Dashboard QuickAction + featured + recent pack cards** (Cult UI) — progressive card hover with icon scale + arrow nudge.
+- **Dashboard QuickAction + recent pack cards** (Cult UI) — progressive card hover with icon scale + arrow nudge.
 - **Global search panel** (21st.dev) — shimmer loading rows; active row uses a flat `bg-primary/10` tint.
 - **QBank explanation card** (Motion Primitives) — entrance animation + semantic soft-tint status header.
 - **Settings → About section** (Motion Primitives) — `AnimatedDisclosure` wraps informational subsections.

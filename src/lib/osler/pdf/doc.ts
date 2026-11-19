@@ -1122,14 +1122,16 @@ export class PdfDoc {
     }
 
     // Footer note, whispered.
-    const foot = cfg.footerNote ?? this.t("pdf.tpl.preparedByOsler");
+    // These are single-line, absolutely positioned — a pasted paragraph would
+    // bleed off both page edges, so cap them like the instance-URL box.
+    const foot = trunc(cfg.footerNote ?? this.t("pdf.tpl.preparedByOsler"), 80);
     const footAr = hasArabic(foot);
     d.setFont(footAr ? F.Ar : F.Hl, hs("normal"));
     d.setFontSize(7.4 * ts);
     d.setTextColor(...C.MUTED_SOFT);
     d.text(footAr ? normalizeText(foot) : tlabel(foot), pw / 2, ph - 14, { align: "center" });
     if (cfg.collaborationText) {
-      const collab = cfg.collaborationText;
+      const collab = trunc(cfg.collaborationText, 80);
       const collabAr = hasArabic(collab);
       d.setFont(collabAr ? F.Ar : F.Hl, hs("normal"));
       d.setFontSize(6.9 * ts);
@@ -1476,7 +1478,7 @@ export class PdfDoc {
     }
 
     // ── Inline answer + explanation ──
-    if (am === "inline" && !written) {
+    if ((am === "inline" || am === "bottom") && !written) {
       // Mirrors drawQuestion: no answer badge when an explanation follows.
       if (showExpl && !q.explanation && q.correct >= 0 && q.correct < q.choices.length) {
         h += sp(0.5, density) + sp(4.5, density) + sp(2, density);
@@ -1649,7 +1651,7 @@ export class PdfDoc {
 
     // ── Options ──
     if (!isWritten && q.choices.length > 0) {
-      const showInline = answersMode === "inline";
+      const showInline = answersMode === "inline" || answersMode === "bottom";
       const revealedQ = opts.revealed ?? false;
       for (let i = 0; i < q.choices.length; i++) {
         // The stem may have paginated across a column/page break — re-derive
@@ -1711,7 +1713,7 @@ export class PdfDoc {
     }
 
     // ── Inline answer + explanation ──
-    if (answersMode === "inline" && !isWritten) {
+    if ((answersMode === "inline" || answersMode === "bottom") && !isWritten) {
       // Inline mode already ticks the correct choice in green, so the badge
       // would only say it a second time whenever an explanation follows. Keep
       // it when there is no explanation — there it is the only statement of
@@ -1787,20 +1789,25 @@ export class PdfDoc {
     const answers = this.pageAnswers.get(page);
     if (!answers?.length) return;
     const d = this.doc;
-    const { pw, ph, fh, ms, fw, typeScale } = this.L;
+    const { pw, ph, fh, mb, ms, fw, typeScale } = this.L;
     const rtl = this.lang === "ar";
     // Sit just below the content bottom margin (mb) and above the footer rule.
     const y = ph - fh - 1.2;
     const size = 6.6 * typeScale;
     const gap = 3.2 * typeScale;
 
-    d.setFont(F.H, hs("bold")); // F.Hl has no bold face registered
-    d.setFontSize(size);
     const label = this.t("pdf.tpl.answerKeyShort");
-    const labelW = d.getTextWidth(label) + gap;
+    const arabic = hasArabic(label);
+    // Cairo's Arabic subset is registered, but Helvetica has no Arabic glyphs.
+    const font = arabic ? F.Ar : F.H;
+    const fontStyle = arabic ? hs("normal") : hs("bold");
+    const display = (s: string) => (arabic ? normalizeText(s) : s);
+    d.setFont(font, fontStyle);
+    d.setFontSize(size);
+    const labelW = d.getTextWidth(display(label)) + gap;
     const avail = fw - labelW - 2;
 
-    let chips = answers.map((a) => `${a.num} ${a.letter}`);
+    let chips = answers.map((a) => display(`${a.num} ${a.letter}`));
     let widths = chips.map((chip) => d.getTextWidth(chip) + gap * 1.6);
     let total = widths.reduce((sum, w) => sum + w, 0);
     // A dense page can hold more chips than fit on one line — show as many
@@ -1823,19 +1830,21 @@ export class PdfDoc {
 
     const boxW = Math.min(fw, labelW + total + 2);
     const boxX = rtl ? pw - ms - boxW : ms;
-    const h = Math.min(4.6, Math.max(3.4, fh - 0.8));
+    // Keep the whole pill inside the [ph-mb, ph-fh] gap — on A5 portrait
+    // that gap is only ~3.5mm, tighter than the default pill height.
+    const h = Math.min(4.6, fh - 0.8, Math.max(2.6, mb - fh - 0.4));
     d.setFillColor(...C.PRIMARY_SOFT);
     d.setDrawColor(...C.RULE_SOFT);
     d.setLineWidth(0.2);
     d.roundedRect(boxX, y - h + 0.8, boxW, h, h / 2, h / 2, "FD");
 
-    d.setFont(F.H, hs("bold"));
+    d.setFont(font, fontStyle);
     d.setTextColor(...C.PRIMARY);
-    d.text(label, rtl ? pw - ms - 1 : ms + 1, y, { align: rtl ? "right" : "left" });
+    d.text(display(label), rtl ? pw - ms - 1 : ms + 1, y, { align: rtl ? "right" : "left" });
 
     let x = rtl ? pw - ms - labelW : ms + labelW;
     for (let i = 0; i < chips.length; i++) {
-      d.setFont(F.H, hs("bold"));
+      d.setFont(font, fontStyle);
       d.setTextColor(...C.INK);
       const chipX = rtl ? x - widths[i] + gap * 0.8 : x + gap * 0.8;
       d.text(chips[i], chipX, y);

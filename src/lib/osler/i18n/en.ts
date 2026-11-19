@@ -521,6 +521,8 @@ export const en = {
     "dash.streak.dayLabel": "{n} day streak",
     "dash.streak.riskTitle": "Streak at risk",
     "dash.streak.timeLeft": "{time} left",
+    "dash.streak.hoursMinutes": "{h}h {m}m",
+    "dash.streak.minutesOnly": "{m}m",
     "dash.streak.best": "Best {n} days",
     "dash.streak.nextMilestone": "{n} to {milestone} days",
     "dash.streak.motivation": "{n} more to reach today's goal",

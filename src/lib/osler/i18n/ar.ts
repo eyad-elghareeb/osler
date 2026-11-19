@@ -522,6 +522,8 @@ export const ar = {
     "dash.streak.dayLabel": "سلسلة {n} يوم",
     "dash.streak.riskTitle": "السلسلة في خطر",
     "dash.streak.timeLeft": "متبقٍ {time}",
+    "dash.streak.hoursMinutes": "{h} ساعة و {m} دقيقة",
+    "dash.streak.minutesOnly": "{m} دقيقة",
     "dash.streak.best": "أفضل {n} يوم",
     "dash.streak.nextMilestone": "باقي {n} يوم لـ {milestone} يوم",
     "dash.streak.motivation": "{n} كمان عشان توصل لهدف النهاردة",

@@ -19,7 +19,6 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { useOslerRouter } from "@/lib/osler/navigation";
 import { OslerCard, SectionHeading } from "@/components/osler/ui-primitives";
 import { FadeIn } from "@/components/osler/motion-primitives";
-import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { LucideIcon } from "lucide-react";
 

@@ -458,6 +458,7 @@ export function AdvancedExport() {
                   id="adv-export-footer"
                   value={footerText}
                   onChange={(e) => setFooterText(e.target.value)}
+                  maxLength={80}
                   disabled={busy}
                 />
               </div>
@@ -467,6 +468,7 @@ export function AdvancedExport() {
                   id="adv-export-collab"
                   value={collaborationText}
                   onChange={(e) => setCollaborationText(e.target.value)}
+                  maxLength={80}
                   disabled={busy}
                 />
                 <p className="mt-1 text-xs text-muted-foreground">{t("admin.export.branding.collaborationHint")}</p>

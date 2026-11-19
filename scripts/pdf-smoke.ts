@@ -6,6 +6,7 @@
  */
 import { generateQuizCompilationPdf, generateResultsPdf, generateDashboardPdf, generateArticlePdf } from "../src/lib/osler/pdf/index";
 import { normalizeText } from "../src/lib/osler/pdf/text";
+import { applyPdfBranding } from "../src/lib/osler/pdf/branding";
 
 function assert(cond: unknown, msg: string): void {
   if (!cond) {
@@ -24,6 +25,15 @@ const q = (over: Partial<{ stem: string; choices: string[]; correct: number; exp
 });
 
 async function main(): Promise<void> {
+  // ── Branding precedence: an admin-supplied logo must beat the barrel's
+  // default, and the collaboration line must survive into the cover config.
+  const branded = applyPdfBranding(
+    { title: "Test", logoDataUrl: "data:image/png;base64,default" },
+    { logoDataUrl: "data:image/png;base64,custom", collaborationText: "Printed with Partner Lab" },
+  );
+  assert(branded.logoDataUrl?.endsWith("custom"), "branding overrides the default cover logo");
+  assert(branded.collaborationText === "Printed with Partner Lab", "branding carries collaboration text");
+
   // ── Results PDF (session report): tutor-style marks, status lines, key links
   const LONG_EXPL = "Key discriminators include imaging findings, biomarker trends, and response to diuresis. ".repeat(140);
   const questions = [

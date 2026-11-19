@@ -21,7 +21,7 @@ const CHART_DAYS = 14;
 const BAR_GAP = 4;
 
 const ActivityBarChart = React.memo(function ActivityBarChart({ activity, today }: { activity: DailyActivity[]; today: string }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
 
   const maxCount = Math.max(...activity.map((d) => d.count), 1);
   const chartW = 280;
@@ -59,11 +59,12 @@ const ActivityBarChart = React.memo(function ActivityBarChart({ activity, today 
             <div className="relative bg-popover border border-border text-popover-foreground rounded-lg px-2.5 py-1.5 text-xs font-medium shadow-e4 whitespace-nowrap flex items-center gap-1.5">
               <span className="text-foreground font-semibold">
                 {activity[hovered].date === today
-                  ? `${t("dash.streak.today")} (${new Date(activity[hovered].date + "T00:00:00Z").toLocaleDateString(undefined, { weekday: "short" })})`
-                  : new Date(activity[hovered].date + "T00:00:00Z").toLocaleDateString(undefined, {
+                  ? `${t("dash.streak.today")} (${new Date(activity[hovered].date + "T00:00:00Z").toLocaleDateString(lang, { weekday: "short", timeZone: "UTC" })})`
+                  : new Date(activity[hovered].date + "T00:00:00Z").toLocaleDateString(lang, {
                       weekday: "short",
                       month: "short",
                       day: "numeric",
+                      timeZone: "UTC",
                     })}
               </span>
               <span className="text-muted-foreground">·</span>
@@ -146,7 +147,7 @@ const ActivityBarChart = React.memo(function ActivityBarChart({ activity, today 
                   fill={isToday ? "var(--warning)" : "var(--muted-foreground)"}
                   opacity={isToday ? 1 : 0.7}
                 >
-                  {isToday ? "●" : date.toLocaleDateString(undefined, { weekday: "narrow" })}
+                  {isToday ? "●" : date.toLocaleDateString(lang, { weekday: "narrow", timeZone: "UTC" })}
                 </text>
               )}
 
@@ -525,7 +526,9 @@ export function StreakRestoreBanner({ deadline }: { deadline: number }) {
   const totalMin = Math.ceil(remainingMs / 60_000);
   const h = Math.floor(totalMin / 60);
   const m = totalMin % 60;
-  const time = h > 0 ? `${h}h ${m}m` : `${m}m`;
+  const time = h > 0
+    ? t("dash.streak.hoursMinutes", { h, m })
+    : t("dash.streak.minutesOnly", { m });
   const fraction = Math.max(0.02, Math.min(1, remainingMs / (48 * 3_600_000)));
 
   return (

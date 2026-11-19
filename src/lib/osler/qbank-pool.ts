@@ -706,15 +706,6 @@ export function filterPoolByDifficulty(
 
 /* ── Progress filtering ─────────────────────────────────────────────── */
 
-/**
- * Filter a pool based on stored progress for each question.
- *
- *   - "all"      → return pool unchanged
- *   - selected categories → include questions matching any selected category
- *   - "new"      → unanswered questions, including flagged records with zero attempts
- *   - "wrong"    → attempted questions whose latest answer is incorrect
- *   - "flagged"  → questions whose latest record has flagged=true
- */
 /** The minimal shape the wrong/flagged predicates need — QuestionRecord and
  *  the records surfaced by the tracker both satisfy it structurally. */
 export interface ProgressRecordLike {
@@ -742,6 +733,15 @@ export function recordIsFlagged(rec: ProgressRecordLike, resolution: ProgressRes
   return resolution === "accumulate" ? !!(rec.flagged || rec.everFlagged) : !!rec.flagged;
 }
 
+/**
+ * Filter a pool based on stored progress for each question.
+ *
+ *   - "all"      → return pool unchanged
+ *   - selected categories → include questions matching any selected category
+ *   - "new"      → unanswered questions, including flagged records with zero attempts
+ *   - "wrong"    → attempted questions whose latest answer is incorrect
+ *   - "flagged"  → questions whose latest record has flagged=true
+ */
 export function filterPoolByProgress(
   pool: PoolQuestion[],
   mode: OnlyMode,
