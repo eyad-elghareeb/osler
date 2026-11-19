@@ -1,0 +1,72 @@
+/**
+ * Pure aggregation for question-choice statistics.
+ *
+ * Extracted from index.ts so the cron precompute, the student read and the
+ * admin read all use the SAME grouping/privacy rules, and so they can be unit
+ * tested without a D1 binding. No runtime dependencies.
+ */
+
+export const QBANK_STATS_MAX_OPTIONS = 12;
+export const QBANK_STATS_DEFAULT_MIN_SAMPLE = 5;
+
+export interface ChoiceCounts {
+  /** Dense per-choice respondent counts. Unchosen options stay 0. */
+  c: number[];
+  /** Total respondents for the question. */
+  t: number;
+  /** Option count reported by the source (drift guard on the client). */
+  oc: number;
+}
+
+export interface ChoiceCountRow {
+  qid: string;
+  choice: number;
+  options_count: number;
+  count: number;
+}
+
+/** Minimum sample for STUDENT-facing percentages. Invalid values fall back
+ *  to the privacy-safe default; admins see the raw numbers (minSample = 0). */
+export function qstatsMinSample(env: { QBANK_STATS_MIN_SAMPLE?: string }): number {
+  const raw = Number(env.QBANK_STATS_MIN_SAMPLE);
+  if (!Number.isFinite(raw) || raw < 0) return QBANK_STATS_DEFAULT_MIN_SAMPLE;
+  return Math.min(50, Math.floor(raw));
+}
+
+/** Group raw counter rows into dense per-choice arrays. Out-of-range choices
+ *  are dropped defensively; questions below `minSample` are omitted. */
+export function groupChoiceRows(rows: ChoiceCountRow[], minSample: number): Record<string, ChoiceCounts> {
+  const grouped = new Map<string, Map<number, number>>();
+  const optionCounts = new Map<string, number>();
+  for (const row of rows) {
+    if (!row || typeof row.qid !== "string") continue;
+    let counts = grouped.get(row.qid);
+    if (!counts) grouped.set(row.qid, (counts = new Map()));
+    counts.set(row.choice, (counts.get(row.choice) ?? 0) + (row.count ?? 0));
+    if ((row.options_count ?? 0) > (optionCounts.get(row.qid) ?? 0)) {
+      optionCounts.set(row.qid, row.options_count);
+    }
+  }
+  const stats: Record<string, ChoiceCounts> = {};
+  for (const [qid, counts] of grouped) {
+    const choices = [...counts.keys()].sort((a, b) => a - b);
+    if (choices.length === 0 || choices[choices.length - 1] >= QBANK_STATS_MAX_OPTIONS) continue;
+    const maxIdx = choices[choices.length - 1];
+    const c = Array.from({ length: maxIdx + 1 }, (_, i) => counts.get(i) ?? 0);
+    const total = c.reduce((sum, n) => sum + n, 0);
+    if (total < minSample) continue;
+    stats[qid] = { c, t: total, oc: optionCounts.get(qid) ?? 0 };
+  }
+  return stats;
+}
+
+/** Precompute the percentages students actually render, so the read path
+ *  never has to divide or allocate per choice. Rounded to whole percents —
+ *  the UI only displays integers. */
+export function toPercentages(stats: Record<string, ChoiceCounts>): Record<string, number[]> {
+  const out: Record<string, number[]> = {};
+  for (const [qid, stat] of Object.entries(stats)) {
+    out[qid] = stat.c.map((count) => (stat.t > 0 ? Math.round((count / stat.t) * 100) : 0));
+  }
+  return out;
+}

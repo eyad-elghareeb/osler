@@ -103,7 +103,7 @@ new_sqlite_classes = ["UserSyncHub"]
 # password-reset tokens, audit-log entries older than 1 year). The free tier
 # allows up to 5 cron triggers.
 [triggers]
-crons = ["0 * * * *"]
+crons = ["0 * * * *", "0 0,12 * * *"]
 
 [vars]
 # Set this to the Pages/custom-domain origin hosting the Osler app.
