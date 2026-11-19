@@ -103,6 +103,9 @@ export function validateCurriculumTree(tree: unknown[]): number {
             }
             const link = l as Record<string, unknown>;
             if (link.kind === "external" && typeof link.url !== "string") throw new Error(`Lecture ${node.id}: external links need a url`);
+            // The client drops non-external links without a uid, so accepting
+            // them here would silently lose the link on import.
+            if (link.kind !== "external" && typeof link.uid !== "string") throw new Error(`Lecture ${node.id}: ${String(link.kind)} links need a uid`);
           }
         } else node.links = [];
         if (!Array.isArray(node.todos)) node.todos = [];
@@ -118,18 +121,41 @@ export function validateCurriculumTree(tree: unknown[]): number {
 
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
+/** Reverse of deriveCourses: rebuild a folder/lecture tree from the legacy
+ *  flat courses mirror. Needed for instances seeded before the R2 tree existed
+ *  — without it both MCP and the tracker see an empty curriculum. */
+export function coursesToTree(courses: unknown[]): Array<Record<string, unknown>> {
+  return courses.flatMap((c) => {
+    if (!isRecord(c)) return [];
+    const lectures = Array.isArray(c.lectures) ? c.lectures : [];
+    return [{
+      id: String(c.id ?? `course-${c.name ?? "course"}`),
+      name: String(c.name ?? "Course"),
+      type: "folder",
+      children: lectures.filter(isRecord).map((l) => ({ ...l, type: "lecture" })),
+    }];
+  });
+}
+
+const CURRICULUM_TTL_MS = 60_000;
+let curriculumCache: { bucket?: R2Bucket; doc: CurriculumDoc; expires: number } | null = null;
+
 /** Normalize loose shapes into a doc — array coercion + courses derivation
  *  when the stored mirror is missing (config seeds carry only a tree). */
 function normalizeDoc(raw: unknown, updatedAt: number | null, updatedBy: string | null): CurriculumDoc {
   const cur = (isRecord(raw) ? (raw as Record<string, unknown>).curriculum ?? raw : {}) as Record<string, unknown>;
-  const tree = Array.isArray(cur.tree) ? (cur.tree as Array<Record<string, unknown>>) : [];
   const storedCourses = Array.isArray(cur.courses) ? cur.courses : null;
+  const storedTree = Array.isArray(cur.tree) ? (cur.tree as Array<Record<string, unknown>>) : [];
+  // An empty tree on a courses-only seed is NOT an empty curriculum.
+  const tree = storedTree.length > 0
+    ? storedTree
+    : (storedCourses && storedCourses.length > 0 ? coursesToTree(storedCourses) : []);
   const tracks = Array.isArray(cur.tracks) ? cur.tracks : [];
   return {
     schemaVersion: 1,
     tracks, 
     tree,
-    courses: storedCourses ?? deriveCourses(tree),
+    courses: storedCourses && storedCourses.length > 0 ? storedCourses : deriveCourses(tree),
     updatedAt,
     updatedBy,
   };
@@ -138,6 +164,16 @@ function normalizeDoc(raw: unknown, updatedAt: number | null, updatedBy: string 
 /** Read the dedicated doc, falling back to the config's embedded curriculum
  *  (seed for fresh/pre-migration instances) and finally to an empty plan. */
 export async function readCurriculumDoc(env: MinimalEnv): Promise<CurriculumDoc> {
+  // Four callers (MCP read, admin GET, /v1/config on every app boot, public
+  // GET) used to each hit R2. One short-lived per-isolate cache removes that
+  // repeated read without introducing cross-isolate staleness beyond 60s.
+  if (curriculumCache && curriculumCache.bucket === env.CONTENT && Date.now() < curriculumCache.expires) return curriculumCache.doc;
+  const doc = await readCurriculumDocUncached(env);
+  curriculumCache = { bucket: env.CONTENT, doc, expires: Date.now() + CURRICULUM_TTL_MS };
+  return doc;
+}
+
+async function readCurriculumDocUncached(env: MinimalEnv): Promise<CurriculumDoc> {
   const own = await env.CONTENT?.get(CURRICULUM_KEY);
   if (own) {
     try {
@@ -171,6 +207,9 @@ export async function writeCurriculumDoc(env: MinimalEnv, curriculum: unknown, u
   const serialized = JSON.stringify(doc, null, 2);
   if (serialized.length > 1_500_000) throw new Error("curriculum too large — keep it under 1.5 MB serialized");
   await env.CONTENT.put(CURRICULUM_KEY, serialized, { httpMetadata: { contentType: "application/json" } });
+  // The next read (MCP or config overlay) must see the new document, not the
+  // cached copy from before this write.
+  curriculumCache = { bucket: env.CONTENT, doc, expires: Date.now() + CURRICULUM_TTL_MS };
   return doc;
 }
 

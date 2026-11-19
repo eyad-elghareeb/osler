@@ -9533,12 +9533,12 @@ export default {
           cfg.curriculum = { ...(cfg.curriculum as Record<string, unknown> | undefined), tracks: doc.tracks, tree: doc.tree, courses: doc.courses, updatedAt: doc.updatedAt };
           return new Response(JSON.stringify(cfg), {
             status: 200,
-            headers: { "content-type": "application/json; charset=utf-8", ...cors(origin), ...SECURITY_HEADERS },
+            headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=60", ...cors(origin), ...SECURITY_HEADERS },
           });
         } catch {
           return new Response(await obj.text(), {
             status: 200,
-            headers: { "content-type": "application/json; charset=utf-8", ...cors(origin), ...SECURITY_HEADERS },
+            headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=60", ...cors(origin), ...SECURITY_HEADERS },
           });
         }
       }
@@ -9549,7 +9549,11 @@ export default {
       // secrets — just the teaching plan.
       if (request.method === "GET" && url.pathname === "/v1/curriculum") {
         if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
-        return json(await readCurriculumDoc(env), 200, origin, log);
+        const doc = await readCurriculumDoc(env);
+        return new Response(JSON.stringify(doc), {
+          status: 200,
+          headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=60", ...cors(origin), ...SECURITY_HEADERS },
+        });
       }
 
       // ── Public content manifests (R2-backed) ──
