@@ -1473,7 +1473,7 @@
       "config.curriculum.linkUrl": "الرابط",
       "config.curriculum.linkTitle": "العنوان",
       "config.curriculum.uidHint": "تأتي المعرّفات من روابط التطبيق: ‏/qbank/?uid=… و /flashcards/?uid=… و /osce/?uid=… و /videos/?video=… و /library/?article=…",
-      "config.curriculum.treeNotice": "تحتوي هذه النسخة على شجرة مناهج متداخلة. تُدار المجلدات والمزامنة المباشرة من لوحة الويب (إدارة ← المنهج) وتُحفظ في مستند المنهج على R2؛ بينما يحدّث المحرر المسطّح هنا النسخة القديمة من الدورات فقط. يتم الاحتفاظ بالشجرة عند الحفظ.",
+      "config.curriculum.treeNotice": "النسخة دي فيها شجرة مناهج متداخلة. المجلدات والمزامنة المباشرة بتتدار من لوحة الويب (إدارة ← المنهج) وبتتخزن في مستند المنهج على R2؛ أما المحرر المسطّح هنا بيحدّث بس مرآة الدورات القديمة (legacy courses mirror). والشجرة بتتحفظ لما تحفظ.",
       "config.curriculum.todos": "المهام",
       "config.curriculum.addTodo": "إضافة مهمة",
       "config.curriculum.todoText": "نص المهمة",
