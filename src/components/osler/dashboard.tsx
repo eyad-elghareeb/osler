@@ -59,6 +59,7 @@ import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/wa
 import { haptic } from "@/lib/osler/native";
 
 import { StreakCard } from "./streak-card";
+import { DashboardToday } from "./dashboard-today";
 import { useOslerRouter, routeFor } from "@/lib/osler/navigation";
 import { ctxLinkAttrs, routeForContentNode } from "@/lib/osler/deep-link";
 import { useOslerSession } from "@/lib/osler/session-context";
@@ -635,8 +636,12 @@ export function Dashboard({
           />
         </div>
 
-        {/* Streak & Consistency Graph */}
-        <StreakCard />
+        {/* Streak + Today — the two most glanceable cards share one row on
+            wide screens and stack on phones. Both stay lightweight. */}
+        <div className="mb-6 grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
+          <StreakCard />
+          <DashboardToday progressRev={progressRev} />
+        </div>
 
         {/* Quick actions — Stagger so the whole grid sweeps in as one rhythm.
             The variant lives on each card (not a wrapper div) so the buttons
