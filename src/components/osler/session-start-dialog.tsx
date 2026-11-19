@@ -13,6 +13,7 @@ import {
   Clock,
   Flag,
   Info,
+  History,
   Layers,
   Minus,
   Play,
@@ -48,6 +49,7 @@ import { haptic } from "@/lib/osler/native";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { useI18n } from "./i18n-provider";
 import {
+  AnimatedDisclosure,
   MetricBar,
   Pill,
   SectionLabel,
@@ -117,6 +119,11 @@ export function SessionStartDialog({
   // explains the run and picks the starting block — the footer Start button
   // remains the single commit action.
   const [autoMode, setAutoMode] = React.useState(false);
+  // Wrong/flagged resolution — mirrors the Create tab's control. Declared
+  // before the pool memos because those memos must filter with this value.
+  const [progressResolution, setProgressResolution] = React.useState<ProgressResolution>(
+    defaultProgressResolution ?? "override"
+  );
 
   React.useEffect(() => {
     if (!open) return;
@@ -166,8 +173,10 @@ export function SessionStartDialog({
     // type, so a quiz launch may also drill into a progress subset — the
     // counts below must agree with what startSession will actually build.
     if (onlyMode === "all") return preProgressPool;
-    return filterPoolByProgress(preProgressPool as PoolQuestion[], onlyMode, item.uid) as typeof rawQuestions;
-  }, [preProgressPool, onlyMode, item.uid]);
+    // The resolution state MUST reach the pool filter — otherwise the picker
+    // only repaints itself while counts and the launch pool still use override.
+    return filterPoolByProgress(preProgressPool as PoolQuestion[], onlyMode, item.uid, progressResolution) as typeof rawQuestions;
+  }, [preProgressPool, onlyMode, item.uid, progressResolution]);
 
   // The wrong/flagged resolution picker appears whenever the selection can
   // re-solve previously-attempted content — not only while a wrong/flagged
@@ -183,7 +192,7 @@ export function SessionStartDialog({
   // here (not at Start time) so the explainer can name where Start begins.
   const autoStartChapter = React.useMemo(() => {
     if (chapters.length === 0) return undefined;
-    const eligibleQuestions = filterPoolByProgress(rawQuestions as PoolQuestion[], onlyMode, item.uid);
+    const eligibleQuestions = filterPoolByProgress(rawQuestions as PoolQuestion[], onlyMode, item.uid, progressResolution);
     const unfinished = chapters.find((ch) => (chapterAttempted.get(ch.id) ?? 0) < ch.count);
     const start = onlyMode === "all"
       ? unfinished ?? chapters[0]
@@ -194,7 +203,7 @@ export function SessionStartDialog({
       replayFromStart: onlyMode === "all" && !unfinished,
       index: Math.max(0, chapters.findIndex((ch) => ch.id === start.id)),
     };
-  }, [chapters, chapterAttempted, rawQuestions, onlyMode, item.uid]);
+  }, [chapters, chapterAttempted, rawQuestions, onlyMode, item.uid, progressResolution]);
 
   const totalQuestions = activeQuestions.length;
   const passageCount = content.type === "bank" || content.type === "mixed" ? (content as BankContent).passages?.length ?? 0 : 0;
@@ -217,12 +226,6 @@ export function SessionStartDialog({
   );
   const [timerMinutes, setTimerMinutes] = React.useState(Math.max(1, isBank ? Math.min(20, totalQuestions) : totalQuestions));
   const timerEditedRef = React.useRef(false);
-  // Wrong/flagged resolution — mirrors the Create tab's control, shown while
-  // the launch pool includes previously-solved content.
-  const [progressResolution, setProgressResolution] = React.useState<ProgressResolution>(
-    defaultProgressResolution ?? "override"
-  );
-
   React.useEffect(() => {
     if (!open) return;
     setOrder("sequential");
@@ -647,9 +650,13 @@ export function SessionStartDialog({
                   <p className="mt-2 text-xs text-warning">{t("qbank.launch.filterEmpty")}</p>
                 )}
                 {hasSolvedContent ? (
-                  <div className="mt-3">
-                    <p className="mb-1.5 text-xs font-medium text-muted-foreground">{t("qbank.progressResolution")}</p>
-                    <div className="flex flex-wrap gap-2">
+                  <AnimatedDisclosure
+                    label={t("qbank.progressResolution")}
+                    icon={History}
+                    defaultOpen={false}
+                    className="mt-3"
+                  >
+                    <div className="flex flex-wrap gap-2 pt-1">
                       <Pill
                         active={progressResolution === "override"}
                         onClick={() => { haptic("selection"); setProgressResolution("override"); }}
@@ -663,7 +670,7 @@ export function SessionStartDialog({
                         {t("qbank.progressResolutionAccumulate")}
                       </Pill>
                     </div>
-                  </div>
+                  </AnimatedDisclosure>
                 ) : null}
               </div>
             </SectionItem>
