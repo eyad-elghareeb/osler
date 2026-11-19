@@ -137,6 +137,15 @@ function isValidStudioFolder(path: string): boolean {
   return /^(qbank|flashcard|osce|library|videos)(\/[^?]*)?$/.test(path);
 }
 
+/** Top-level config sections the worker's config PUT accepts. `worker` is
+ *  included because the live instance's shared config carries its paid-plan
+ *  flag; when the Studio writes a rank it must echo back only keys the
+ *  receiving worker will accept. */
+const CONFIG_SAVE_KEYS = new Set([
+  "site", "engines", "themes", "defaults", "cloud", "email", "wizard", "sync",
+  "curriculum", "contentOrder", "worker", "schemaVersion", "$schema", "$comment",
+]);
+
 /** Locate a node's sibling array and its index inside it — needed to swap a
  *  folder/pack with the neighbour above or below it. */
 function findSiblings(nodes: ContentTreeNode[], id: string): { siblings: ContentTreeNode[]; index: number } | null {
@@ -963,7 +972,12 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
   const canMove = (node: ContentTreeNode, delta: number): boolean => {
     if (!canReorder || !isReorderable(node)) return false;
     const found = findSiblings(unifiedTree, node.id);
-    return !!found && found.index + delta >= 0 && found.index + delta < found.siblings.length;
+    if (!found) return false;
+    // Index among reorderable siblings only — files and the drafts folder
+    // have no manifest node and must not become invisible swap targets.
+    const ranks = found.siblings.filter(isReorderable);
+    const pos = ranks.findIndex((n) => n.id === node.id);
+    return pos >= 0 && pos + delta >= 0 && pos + delta < ranks.length;
   };
 
   // One reorder at a time. The config PUT is a whole-document replace, so two
@@ -980,34 +994,47 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
     if (reorderingRef.current || !canBulkStorage || search.trim() || !isReorderable(node)) return;
     const found = findSiblings(unifiedTree, node.id);
     if (!found) return;
-    const { siblings, index } = found;
-    const target = index + delta;
+    const ranks = found.siblings.filter(isReorderable);
+    const pos = ranks.findIndex((n) => n.id === node.id);
+    const target = pos + delta;
+    if (pos < 0 || target < 0 || target >= ranks.length) return;
     reorderingRef.current = true;
     setReordering(true);
     haptic("selection");
 
-    const reordered = [...siblings];
-    [reordered[index], reordered[target]] = [reordered[target], reordered[index]];
-    const updated = { ...contentOrder };
-    for (let i = 0; i < reordered.length; i++) {
-      const sib = reordered[i];
-      if (!isReorderable(sib)) continue;
-      const rel = stripKeyspace(sib.r2Key);
-      if (rel) updated[rel] = i;
-    }
+    const reordered = [...ranks];
+    [reordered[pos], reordered[target]] = [reordered[target], reordered[pos]];
 
     const rel = stripKeyspace(node.r2Key);
     const category = rel.split("/")[0];
     void (async () => {
       const cfg = await adminApi.getSiteConfig();
-      await adminApi.putSiteConfig({ ...cfg, contentOrder: updated });
+      // Build ranks from the config we just read, not the state snapshot this
+      // handler captured — another admin tab may have written in between.
+      const base = cfg.contentOrder && typeof cfg.contentOrder === "object" && !Array.isArray(cfg.contentOrder)
+        ? cfg.contentOrder as Record<string, number>
+        : {};
+      const updated = { ...base };
+      for (let i = 0; i < reordered.length; i++) {
+        const sibRel = stripKeyspace(reordered[i].r2Key);
+        if (sibRel) updated[sibRel] = i;
+      }
+      // The worker's PUT accepts a fixed allowlist; echoing an instance-owned
+      // section it does not know would make every reorder 400.
+      const safeCfg = Object.fromEntries(Object.entries(cfg).filter(([key]) => CONFIG_SAVE_KEYS.has(key)));
+      await adminApi.putSiteConfig({ ...safeCfg, contentOrder: updated });
       // The rank is already persisted here. Apply it locally before the
       // rebuild so a rebuild failure leaves the admin view consistent with
       // what a reload would show.
       setContentOrder(updated);
-      if (category) await adminApi.regenerateManifest(category);
+      let rebuildPending = false;
+      if (category) {
+        const result = await adminApi.regenerateManifest(category);
+        const outcome = result.results?.[category];
+        rebuildPending = result.partial === true || outcome === "incomplete" || outcome === "error";
+      }
       haptic("success");
-      toast({ title: t("admin.studio.reorder.saved") });
+      toast({ title: t(rebuildPending ? "admin.studio.reorder.pending" : "admin.studio.reorder.saved") });
     })().catch((err) => {
       haptic("error");
       toast({ title: t("admin.studio.reorder.failed"), description: errText(err), variant: "destructive" });
@@ -1015,7 +1042,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
       reorderingRef.current = false;
       setReordering(false);
     });
-  }, [unifiedTree, contentOrder, canBulkStorage, search, toast, t]);
+  }, [unifiedTree, canBulkStorage, search, toast, t]);
 
   const contextActions: ContextMenuActions = {
     onOpen: handleOpen,

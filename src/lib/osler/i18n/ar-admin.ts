@@ -985,6 +985,7 @@ export const arAdmin = {
     "admin.studio.reorderUp": "إعادة ترتيب للأعلى",
     "admin.studio.reorderDown": "إعادة ترتيب للأسفل",
     "admin.studio.reorder.saved": "تم حفظ الترتيب",
+    "admin.studio.reorder.pending": "تم حفظ الترتيب — إعادة البناء قيد الانتظار",
     "admin.studio.reorder.failed": "تعذّر تطبيق الترتيب",
     "admin.studio.removeRecent": "إزالة من الأخيرة",
     "admin.studio.showInFolder": "إظهار في المجلد",

@@ -184,6 +184,7 @@ export function ContentFolderBrowser({
   };
 
   const goBack = () => {
+    if (disabled) return;
     haptic("selection");
     setStack((s) => s.slice(0, -1));
   };
@@ -243,7 +244,8 @@ export function ContentFolderBrowser({
         >
           <button
             onClick={goBack}
-            className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors mb-3"
+            disabled={disabled}
+            className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors mb-3 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <ArrowLeft className="size-3.5" />
             {labels.back}

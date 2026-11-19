@@ -3297,7 +3297,7 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
         });
       }
     }
-    return persistManifestTree(env, category, oldNodes, log);
+    return persistManifestTree(env, category, oldNodes, log, contentOrder);
   }
   if (listingTruncated) return null;
   // Synthesize branch nodes for pure grouping folders. `folders` only records
@@ -3795,11 +3795,14 @@ async function updateManifestIncremental(env: Env, category: string, touchedPath
 /** Rebuild the manifest tree from a flattened path→node map and persist it.
  *  Shared finalize for the incremental updater and the scoped rebuilder: reset
  *  child lists, reattach parents, roll up counts, bump the content version. */
-async function persistManifestTree(env: Env, category: string, flatNodes: Map<string, any>, ledger?: OpLedger): Promise<any> {
+async function persistManifestTree(env: Env, category: string, flatNodes: Map<string, any>, ledger?: OpLedger, contentOrderOverride?: Record<string, number>): Promise<any> {
   if (!env.CONTENT) return null;
   const manifestKey = `content-manifests/${category}/manifest.json`;
   const parentType = CATEGORY_TYPE_MAP[category] || null;
-  const contentOrder = await readContentOrder(env);
+  // A full regen has already read the config — reuse it instead of charging a
+  // second R2 subrequest for the same map in the same invocation.
+  const contentOrder = contentOrderOverride ?? await readContentOrder(env);
+  if (!contentOrderOverride && ledger) ledger.used += 1;
   // Nodes can arrive here from a full scan, an incremental update or a
   // partial merge. Incremental nodes are the SAME objects parsed out of the
   // previous manifest, so a rank removed from config (or a transient config
@@ -3810,7 +3813,6 @@ async function persistManifestTree(env: Env, category: string, flatNodes: Map<st
     if (rank !== undefined) node.order = rank;
     else delete node.order;
   }
-  if (ledger) ledger.used += 1;
   // Rebuild tree
   for (const n of flatNodes.values()) n.items = [];
   const roots: any[] = [];
@@ -9028,7 +9030,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       const body = await readJson(request);
       const text = JSON.stringify(body ?? {});
       if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "Config must be a JSON object" }, 400, origin, log);
-      const CONFIG_KEYS = new Set(["site", "engines", "themes", "defaults", "cloud", "email", "wizard", "sync", "curriculum", "contentOrder", "schemaVersion", "$schema", "$comment"]);
+      const CONFIG_KEYS = new Set(["site", "engines", "themes", "defaults", "cloud", "email", "wizard", "sync", "curriculum", "contentOrder", "worker", "schemaVersion", "$schema", "$comment"]);
       for (const key of Object.keys(body)) {
         if (!CONFIG_KEYS.has(key)) return json({ error: `Unknown config section: ${key}` }, 400, origin, log);
       }

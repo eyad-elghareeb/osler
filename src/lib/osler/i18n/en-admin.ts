@@ -985,6 +985,7 @@ export const enAdmin = {
     "admin.studio.reorderUp": "Reorder up",
     "admin.studio.reorderDown": "Reorder down",
     "admin.studio.reorder.saved": "Order saved",
+    "admin.studio.reorder.pending": "Order saved — rebuild pending",
     "admin.studio.reorder.failed": "Could not apply order",
     "admin.studio.removeRecent": "Remove from recent",
     "admin.studio.showInFolder": "Show in folder",
