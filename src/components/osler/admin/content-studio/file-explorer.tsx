@@ -104,6 +104,11 @@ export interface ContextMenuActions {
   onMoveUp?: (node: ContentTreeNode) => void;
   /** Move a folder/pack one position later among its siblings. */
   onMoveDown?: (node: ContentTreeNode) => void;
+  /** False at a boundary — the menu item is hidden rather than inert. */
+  canMoveUp?: (node: ContentTreeNode) => boolean;
+  canMoveDown?: (node: ContentTreeNode) => boolean;
+  /** A reorder write is in flight. */
+  reordering?: boolean;
 }
 
 // ── Component ───────────────────────────────────────────────────────────────

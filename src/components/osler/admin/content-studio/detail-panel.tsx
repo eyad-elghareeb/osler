@@ -72,6 +72,9 @@ export interface DetailPanelProps {
    *  touch device has no right-click context menu. */
   onMoveUp?: (node: ContentTreeNode) => void;
   onMoveDown?: (node: ContentTreeNode) => void;
+  canMoveUp?: (node: ContentTreeNode) => boolean;
+  canMoveDown?: (node: ContentTreeNode) => boolean;
+  reordering?: boolean;
   onDuplicate: (node: ContentTreeNode) => void;
   onDownload: (node: ContentTreeNode) => void;
   /** Download managed pack(s) as an offline-editable bundle. */
@@ -252,6 +255,11 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
         onRename={props.onRename}
         onDelete={props.onDelete}
         onMove={props.onMove}
+        onMoveUp={props.onMoveUp}
+        onMoveDown={props.onMoveDown}
+        canMoveUp={props.canMoveUp}
+        canMoveDown={props.canMoveDown}
+        reordering={props.reordering}
         onPublishStaged={props.onPublishStaged}
       />
     );
@@ -421,7 +429,7 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
 
 // ── Folder detail ───────────────────────────────────────────────────────────
 
-function FolderDetail({ node, canManage, busy, onRename, onDelete, onMove, onMoveUp, onMoveDown, onPublishStaged }: {
+function FolderDetail({ node, canManage, busy, onRename, onDelete, onMove, onMoveUp, onMoveDown, canMoveUp, canMoveDown, reordering, onPublishStaged }: {
   node: ContentTreeNode;
   canManage: boolean;
   busy?: boolean;
@@ -430,6 +438,9 @@ function FolderDetail({ node, canManage, busy, onRename, onDelete, onMove, onMov
   onMove?: (node: ContentTreeNode | ContentTreeNode[]) => void;
   onMoveUp?: (node: ContentTreeNode) => void;
   onMoveDown?: (node: ContentTreeNode) => void;
+  canMoveUp?: (node: ContentTreeNode) => boolean;
+  canMoveDown?: (node: ContentTreeNode) => boolean;
+  reordering?: boolean;
   onPublishStaged?: (node: ContentTreeNode | ContentTreeNode[]) => void;
 }) {
   const { t } = useI18n();
@@ -476,12 +487,14 @@ function FolderDetail({ node, canManage, busy, onRename, onDelete, onMove, onMov
             </Button>
           )}
           {onMoveUp && (
-            <Button size="xs" variant="outline" onClick={() => onMoveUp(node)}>
+            <Button size="xs" variant="outline" onClick={() => onMoveUp(node)}
+              disabled={reordering || canMoveUp?.(node) === false}>
               <ArrowUp className="me-1 size-3" /> {t("admin.studio.reorderUp")}
             </Button>
           )}
           {onMoveDown && (
-            <Button size="xs" variant="outline" onClick={() => onMoveDown(node)}>
+            <Button size="xs" variant="outline" onClick={() => onMoveDown(node)}
+              disabled={reordering || canMoveDown?.(node) === false}>
               <ArrowDown className="me-1 size-3" /> {t("admin.studio.reorderDown")}
             </Button>
           )}

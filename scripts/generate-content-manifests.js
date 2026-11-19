@@ -43,8 +43,10 @@ function loadContentOrder() {
 const CONTENT_ORDER = loadContentOrder();
 
 function orderFor(category, folderPath) {
-  const key = `${category}/${String(folderPath || "").replace(/^\/+|\/+$/g, "")}`;
-  return CONTENT_ORDER[key];
+  const rel = String(folderPath || "").replace(/^\/+|\/+$/g, "");
+  // The category root is `<category>` (no trailing slash) — the key the admin
+  // writer and the worker use too.
+  return CONTENT_ORDER[rel ? `${category}/${rel}` : category];
 }
 
 /** Sibling comparator: manual rank first, alphabetical as the tie-breaker. */

@@ -285,15 +285,18 @@ export function ExplorerContextMenu({ node, canManage, actions }: ExplorerContex
             {folderPinned ? t("admin.studio.unpinFolder") : t("admin.studio.pinFolder")}
           </ContextMenuItem>
         )}
-        {!isDrafts && (actions.onMoveUp || actions.onMoveDown) && (
+        {!isDrafts && !actions.reordering && (
+          (actions.onMoveUp && actions.canMoveUp?.(node) !== false) ||
+          (actions.onMoveDown && actions.canMoveDown?.(node) !== false)
+        ) && (
           <>
             <ContextMenuSeparator />
-            {actions.onMoveUp && (
+            {actions.onMoveUp && actions.canMoveUp?.(node) !== false && (
               <ContextMenuItem onClick={() => actions.onMoveUp?.(node)}>
                 <ArrowUp className="size-3.5 me-2" /> {t("admin.studio.reorderUp")}
               </ContextMenuItem>
             )}
-            {actions.onMoveDown && (
+            {actions.onMoveDown && actions.canMoveDown?.(node) !== false && (
               <ContextMenuItem onClick={() => actions.onMoveDown?.(node)}>
                 <ArrowDown className="size-3.5 me-2" /> {t("admin.studio.reorderDown")}
               </ContextMenuItem>

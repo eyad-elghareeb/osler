@@ -949,21 +949,41 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
     },
     [],
   );
+  // Only a published folder below a category has a student-facing order. A
+  // category tile, a staged pack or the drafts overlay has no manifest node
+  // to move, so reordering it would toast success while doing nothing.
+  const isReorderable = (node: ContentTreeNode): boolean =>
+    node.kind === "folder" && !isDraftsFolder(node) &&
+    !!node.r2Key?.startsWith("content-files/") && stripKeyspace(node.r2Key).includes("/");
+
+  // Reorder is hidden while searching: the explorer shows a filtered list but
+  // ranks are assigned from the full tree, so a search-active move would swap
+  // with a sibling the admin cannot see.
+  const canReorder = canBulkStorage && !search.trim();
+  const canMove = (node: ContentTreeNode, delta: number): boolean => {
+    if (!canReorder || !isReorderable(node)) return false;
+    const found = findSiblings(unifiedTree, node.id);
+    return !!found && found.index + delta >= 0 && found.index + delta < found.siblings.length;
+  };
+
+  // One reorder at a time. The config PUT is a whole-document replace, so two
+  // overlapping writes would snapshot the same ranks and clobber each other.
+  const reorderingRef = React.useRef(false);
+  const [reordering, setReordering] = React.useState(false);
+
   // Reorder a folder/pack among its siblings and persist the resulting ranks.
   // Packs are folders in storage, so this single handler covers both "folder"
   // and "content pack" ordering. The config is read-modify-written because the
   // worker's PUT replaces the whole document; a manifest rebuild then pushes
   // the new order to students on their next hub load.
   const reorderNode = React.useCallback((node: ContentTreeNode, delta: number) => {
-    // Only published folders have a student-facing order — a staged or draft
-    // pack has no manifest node to move, so reordering it would silently do
-    // nothing and then toast success.
-    if (node.kind !== "folder" || isDraftsFolder(node) || !node.r2Key?.startsWith("content-files/")) return;
+    if (reorderingRef.current || !canBulkStorage || search.trim() || !isReorderable(node)) return;
     const found = findSiblings(unifiedTree, node.id);
     if (!found) return;
     const { siblings, index } = found;
     const target = index + delta;
-    if (target < 0 || target >= siblings.length) return;
+    reorderingRef.current = true;
+    setReordering(true);
     haptic("selection");
 
     const reordered = [...siblings];
@@ -971,7 +991,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
     const updated = { ...contentOrder };
     for (let i = 0; i < reordered.length; i++) {
       const sib = reordered[i];
-      if (sib.kind !== "folder" || isDraftsFolder(sib) || !sib.r2Key?.startsWith("content-files/")) continue;
+      if (!isReorderable(sib)) continue;
       const rel = stripKeyspace(sib.r2Key);
       if (rel) updated[rel] = i;
     }
@@ -991,8 +1011,11 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
     })().catch((err) => {
       haptic("error");
       toast({ title: t("admin.studio.reorder.failed"), description: errText(err), variant: "destructive" });
+    }).finally(() => {
+      reorderingRef.current = false;
+      setReordering(false);
     });
-  }, [unifiedTree, contentOrder, toast, t]);
+  }, [unifiedTree, contentOrder, canBulkStorage, search, toast, t]);
 
   const contextActions: ContextMenuActions = {
     onOpen: handleOpen,
@@ -1031,8 +1054,11 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
     onUnpublish: (node) => requestBulkConfirm("unpublish")(node),
     onPinFolder: (node) => togglePinFolder(folderPathOf(node)),
     isFolderPinned: (node) => (adminSettings.pinnedFolders ?? []).includes(folderPathOf(node)),
-    onMoveUp: canBulkStorage ? (node) => reorderNode(node, -1) : undefined,
-    onMoveDown: canBulkStorage ? (node) => reorderNode(node, 1) : undefined,
+    onMoveUp: canReorder ? (node) => reorderNode(node, -1) : undefined,
+    onMoveDown: canReorder ? (node) => reorderNode(node, 1) : undefined,
+    canMoveUp: (node) => canMove(node, -1),
+    canMoveDown: (node) => canMove(node, 1),
+    reordering,
   };
 
   const runBulkConfirm = React.useCallback(() => {
@@ -1461,6 +1487,9 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
                   onMove={(nodes) => actions.openMoveDialog(nodes)}
                   onMoveUp={contextActions.onMoveUp}
                   onMoveDown={contextActions.onMoveDown}
+                  canMoveUp={contextActions.canMoveUp}
+                  canMoveDown={contextActions.canMoveDown}
+                  reordering={reordering}
                   onDuplicate={actions.duplicate}
                   onDownload={actions.download}
                   onExport={(nodes) => openExportDialog(nodes)}
@@ -1540,6 +1569,9 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
                 onMove={(nodes) => actions.openMoveDialog(nodes)}
                 onMoveUp={contextActions.onMoveUp}
                 onMoveDown={contextActions.onMoveDown}
+                canMoveUp={contextActions.canMoveUp}
+                canMoveDown={contextActions.canMoveDown}
+                reordering={reordering}
                 onDuplicate={actions.duplicate}
                 onDownload={actions.download}
                 onExport={(nodes) => openExportDialog(nodes)}
