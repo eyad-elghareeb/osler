@@ -169,7 +169,7 @@ export function ContentQuestionStatsDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="flex max-h-[88dvh] max-w-4xl flex-col gap-0 p-0 safe-screen">
-        <DialogHeader className="shrink-0 border-b border-border px-4 py-3 safe-pt">
+        <DialogHeader className="shrink-0 border-b border-border px-4 py-3">
           <DialogTitle className="flex items-center gap-2 text-sm font-semibold">
             <BarChart3 className="size-4 text-primary" />
             {t("admin.content.qstats.title")}

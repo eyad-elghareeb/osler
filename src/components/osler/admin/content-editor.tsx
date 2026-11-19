@@ -2525,6 +2525,12 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
             <Button variant="outline" onClick={() => setPublishOpen(false)}>
               {t("common.cancel")}
             </Button>
+            {showPreview && (
+              <Button variant="outline" onClick={() => { haptic("selection"); setPublishOpen(false); setPreviewOpen(true); }}>
+                <Eye className="size-3.5 me-1.5" />
+                {t("admin.preview.button")}
+              </Button>
+            )}
             <Button
               onClick={() => {
                 setPublishOpen(false);
