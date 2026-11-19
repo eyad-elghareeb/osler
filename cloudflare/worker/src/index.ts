@@ -2322,7 +2322,7 @@ async function refreshQuestionStatsCache(env: Env): Promise<void> {
   try {
     const [cached, sources] = await Promise.all([
       db.prepare("SELECT uid, source_max_updated FROM question_choice_stats_cache").all<{ uid: string; source_max_updated: number }>(),
-      db.prepare("SELECT uid, MAX(updated_at) AS max_updated FROM question_choice_stats GROUP BY uid LIMIT 500").all<{ uid: string; max_updated: number }>(),
+      db.prepare("SELECT uid, MAX(updated_at) AS max_updated FROM question_choice_stats GROUP BY uid ORDER BY max_updated DESC LIMIT 500").all<{ uid: string; max_updated: number }>(),
     ]);
     const watermarks = new Map((cached.results ?? []).map((r) => [r.uid, r.source_max_updated]));
     const minSample = qstatsMinSample(env);
