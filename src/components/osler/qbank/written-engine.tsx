@@ -755,7 +755,7 @@ export function WrittenEngineView({
   if (!submitted && !hasEvaluation) {
     return (
       <div className="mt-6 space-y-4">
-        {!examMode && (
+        {!examMode && !hideAIGrading && (
           <CameraModal
             open={cameraOpen}
             onClose={() => setCameraOpen(false)}
@@ -822,7 +822,7 @@ export function WrittenEngineView({
             >
               {t("qbank.written.manualGrade")}
             </button>
-            <button
+            {!hideAIGrading && <button
               type="button"
               onClick={() => {
                 haptic("selection");
@@ -834,7 +834,7 @@ export function WrittenEngineView({
                 <Camera className="size-3.5" />
                 {t("qbank.written.photo")}
               </span>
-            </button>
+            </button>}
             {!hideAIGrading && <button
               type="button"
               onClick={() => {

@@ -39,6 +39,8 @@ const MAX_PREVIEW_CHARS = 500_000;
 const MAX_ADAPT_IMAGES = 40;
 /** One base64 string larger than this would bloat the render cache badly. */
 const MAX_ASSET_BYTES = 5 * 1024 * 1024;
+/** Total inline budget across all images in one preview. */
+const MAX_TOTAL_ADAPT_BYTES = 20 * 1024 * 1024;
 
 const IMAGE_FIELDS = new Set(["src", "image", "explanationImage"]);
 const IMAGE_ARRAY_FIELDS = new Set(["images", "explanationImages", "choiceImages"]);
@@ -48,7 +50,8 @@ const MARKDOWN_IMAGE = /!\[([^\]]*)\]\(\s*(<[^>]+>|[^\s)]+)((?:\s+["'][^"']*["']
 const HTML_IMAGE_SRC = /(<img\b[^>]*\bsrc=)(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi;
 
 const isRelativeAssetRef = (ref: string): boolean =>
-  !!ref && !/^(https?:)?\/\//i.test(ref) && !ref.startsWith("data:") && !ref.startsWith("blob:") && !ref.startsWith("/");
+  !!ref && !/^(https?:)?\/\//i.test(ref) && !ref.startsWith("data:") && !ref.startsWith("blob:") &&
+  !ref.startsWith("/") && !/^[a-z][a-z0-9+.-]*:/i.test(ref);
 const normalizeAssetRef = (ref: string): string => {
   const clean = ref.split(/[?#]/)[0].trim();
   return clean.includes("/") ? clean : `images/${clean}`;
@@ -87,22 +90,31 @@ async function adaptDraftImages(content: any, itemId: string | null, isCancelled
       node.forEach(collect);
     } else if (node && typeof node === "object") {
       for (const [key, value] of Object.entries(node)) {
-        if (IMAGE_FIELDS.has(key) && typeof value === "string") add(value);
-        else if (IMAGE_ARRAY_FIELDS.has(key) && Array.isArray(value)) value.forEach(imageValue);
-        else collect(value);
+        if (IMAGE_FIELDS.has(key) || IMAGE_ARRAY_FIELDS.has(key)) {
+          if (typeof value === "string") add(value);
+          else if (Array.isArray(value)) value.forEach(imageValue);
+          else collect(value);
+        } else {
+          collect(value);
+        }
       }
     }
   };
   collect(content);
   if (isCancelled()) return content;
 
+  let inlinedBytes = 0;
   await Promise.all([...refs.keys()].map(async (key) => {
     if (isCancelled()) return;
     try {
       const blob = await adminApi.getAssetBlob(itemId, key);
-      if (isCancelled() || blob.size > MAX_ASSET_BYTES) return;
+      // Synchronous reservation before the expensive base64 conversion keeps
+      // the whole preview under a fixed memory budget.
+      if (isCancelled() || blob.size > MAX_ASSET_BYTES || inlinedBytes + blob.size > MAX_TOTAL_ADAPT_BYTES) return;
+      inlinedBytes += blob.size;
       const uri = await fileToDataUri(blob);
       if (!isCancelled() && /^data:image\//i.test(uri)) refs.set(key, uri);
+      else inlinedBytes -= blob.size;
     } catch {
       // Keep the original reference; the player shows its fallback.
     }
@@ -135,10 +147,10 @@ async function adaptDraftImages(content: any, itemId: string | null, isCancelled
     if (node && typeof node === "object") {
       const out: Record<string, any> = {};
       for (const [key, value] of Object.entries(node)) {
-        if (IMAGE_FIELDS.has(key) && typeof value === "string") {
-          out[key] = mapped(value) ?? value;
-        } else if (IMAGE_ARRAY_FIELDS.has(key) && Array.isArray(value)) {
-          out[key] = value.map((v) => (typeof v === "string" ? (mapped(v) ?? v) : rewrite(v)));
+        if (IMAGE_FIELDS.has(key) || IMAGE_ARRAY_FIELDS.has(key)) {
+          if (typeof value === "string") out[key] = mapped(value) ?? value;
+          else if (Array.isArray(value)) out[key] = value.map((v) => (typeof v === "string" ? (mapped(v) ?? v) : rewrite(v)));
+          else out[key] = rewrite(value);
         } else {
           out[key] = rewrite(value);
         }
@@ -279,6 +291,25 @@ export function StudentPreviewDialog({
     setSession((prev) => (prev ? patch(prev) : prev));
   }, []);
 
+  // The mobile navigator is a portalled sheet — closing the dialog without
+  // resetting it leaves the sheet floating over the admin page.
+  const closePreview = React.useCallback(() => {
+    setNavOpenMobile(false);
+    onOpenChange(false);
+  }, [onOpenChange]);
+
+  // Pass an explicit activeItem so QuizView keeps the pack's language: dir,
+  // choice letters (Latin vs Abjad) and Arabic-specific styling all read it.
+  const previewItem = session ? {
+    uid: session.itemId,
+    title: session.itemTitle,
+    type: session.engine,
+    path: "",
+    files: [],
+    items: [],
+    lang: session.packLang as ContentTreeNode["lang"],
+  } satisfies ContentTreeNode : undefined;
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent aria-describedby={undefined} className="flex h-[88dvh] max-w-6xl flex-col gap-0 overflow-hidden p-0">
@@ -302,13 +333,14 @@ export function StudentPreviewDialog({
               <AlertCircle className="size-8 text-warning" />
               <p className="text-sm font-medium">{t("admin.preview.unavailable")}</p>
               <p className="max-w-sm text-xs text-muted-foreground">{error}</p>
-              <Button variant="outline" size="sm" onClick={() => { haptic("selection"); onOpenChange(false); }} className="mt-2">
+              <Button variant="outline" size="sm" onClick={() => { haptic("selection"); closePreview(); }} className="mt-2">
                 {t("common.close")}
               </Button>
             </div>
           ) : session ? (
             <QuizView
               session={session}
+              activeItem={previewItem}
               preview
               articleTree={[]}
               calculatorOpen={calculatorOpen}
@@ -353,7 +385,7 @@ export function StudentPreviewDialog({
                 // The last item's primary CTA is labelled "End test" — in a
                 // preview that means closing the dialog, not clamping.
                 if (session && session.current >= session.questions.length - 1) {
-                  onOpenChange(false);
+                  closePreview();
                   return;
                 }
                 updateSession((s) => ({ ...s, current: Math.min(s.questions.length - 1, s.current + 1) }));
@@ -363,9 +395,9 @@ export function StudentPreviewDialog({
                 ...s, answers: {}, revealed: {}, flagged: {}, current: 0,
               }))}
               onGoHome={() => {}}
-              onSaveAndExit={() => onOpenChange(false)}
-              onFinish={() => onOpenChange(false)}
-              onExitRequest={() => onOpenChange(false)}
+              onSaveAndExit={() => closePreview()}
+              onFinish={() => closePreview()}
+              onExitRequest={() => closePreview()}
               onHighlightAdd={() => {}}
               onHighlightRemove={() => {}}
               onHighlightClearAll={() => {}}
