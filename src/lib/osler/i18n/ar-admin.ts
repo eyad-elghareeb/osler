@@ -601,7 +601,7 @@ export const arAdmin = {
     // ── Student preview (content editor + review queue) ──────────────────
     "admin.preview.title": "معاينة الطالب",
     "admin.preview.button": "معاينة كطالب",
-    "admin.preview.hint": "معاينة تفاعلية — إجاباتك هنا لا تُحفظ.",
+    "admin.preview.hint": "معاينة تفاعلية — إجاباتك هنا لا تُحفظ. قد لا تظهر الصور غير المنشورة.",
     "admin.preview.empty": "لا يوجد محتوى للمعاينة بعد.",
     "admin.preview.tooLarge": "هذه الحزمة كبيرة جداً بحيث لا يمكن معاينتها بأمان.",
     "admin.preview.noQuestions": "لا تحتوي هذه الحزمة على أسئلة يمكن معاينتها.",

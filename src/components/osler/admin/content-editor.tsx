@@ -1602,7 +1602,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   const showPreview = !binaryArtifact && !!body && (isMcqPack || isRawMode);
   // The per-question stats endpoint is admin-only on the worker (isAdmin),
   // so mirror that gate here instead of showing a button that always 403s.
-  const showQStats = mode === "form" && isMcqPack && !binaryArtifact && !!capabilities.viewStats;
+  const showQStats = !isRawMode && mode === "form" && isMcqPack && !binaryArtifact && !!capabilities.viewStats;
   const showConvert = !isRawMode && !binaryArtifact && !!obj && convertOptionsFrom(obj.content_type as ContentType).length > 0;
   const showSubmit = !isRawMode && canEdit && !isPublished;
   const showPublish = !isRawMode && !!capabilities.publishDirect && canEdit;
