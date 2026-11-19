@@ -3110,10 +3110,12 @@ function contentOrderKey(category: string, fp: string): string {
 /**
  * Manual display order for content folders/packs, keyed by
  * `<category>/<relative path>`. Stored in the shared admin config so the
- * Content Studio's reorder controls survive a manifest rebuild. A failed or
- * missing config is not fatal — ordering simply falls back to alphabetical.
+ * Content Studio's reorder controls survive a manifest rebuild. Returns null
+ * only when the READ itself failed — distinct from "no order configured" ({}).
+ * An incremental writer must preserve existing node.order fields in the former
+ * case, or one transient R2 error would silently wipe every admin's ordering.
  */
-async function readContentOrder(env: Env): Promise<Record<string, number>> {
+async function readContentOrder(env: Env): Promise<Record<string, number> | null> {
   try {
     if (!env.CONTENT) return {};
     const obj = await env.CONTENT.get("_osler.config.json");
@@ -3125,7 +3127,7 @@ async function readContentOrder(env: Env): Promise<Record<string, number>> {
       Object.entries(map).filter(([, rank]) => typeof rank === "number" && Number.isFinite(rank)),
     ) as Record<string, number>;
   } catch {
-    return {};
+    return null;
   }
 }
 
@@ -3144,7 +3146,8 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
   const log = ledger ?? ledgerFrom(env);
   const reserve = opReserve(log.cap);
   if (!env.CONTENT) return null;
-  const contentOrder = await readContentOrder(env);
+  // Fresh nodes have no order field, so a failed read (null) is harmless here.
+  const contentOrder = (await readContentOrder(env)) ?? {};
   log.used += 1; // the config read is a real R2 subrequest
   const prefix = `content-files/${category}/`;
   const objects: any[] = [];
@@ -3805,13 +3808,15 @@ async function persistManifestTree(env: Env, category: string, flatNodes: Map<st
   if (!contentOrderOverride && ledger) ledger.used += 1;
   // Nodes can arrive here from a full scan, an incremental update or a
   // partial merge. Incremental nodes are the SAME objects parsed out of the
-  // previous manifest, so a rank removed from config (or a transient config
-  // read failure) must be deleted explicitly — stamping only when a rank
-  // exists would pin the stale order forever.
-  for (const [fp, node] of flatNodes.entries()) {
-    const rank = contentOrder[contentOrderKey(category, fp)];
-    if (rank !== undefined) node.order = rank;
-    else delete node.order;
+  // previous manifest, so a rank REMOVED from config must be deleted
+  // explicitly — stamping only when a rank exists would pin stale order.
+  // But a failed config read returns null: never wipe ranks in that case.
+  if (contentOrder) {
+    for (const [fp, node] of flatNodes.entries()) {
+      const rank = contentOrder[contentOrderKey(category, fp)];
+      if (rank !== undefined) node.order = rank;
+      else delete node.order;
+    }
   }
   // Rebuild tree
   for (const n of flatNodes.values()) n.items = [];
@@ -9026,7 +9031,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
     if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
     if (request.method === "GET") {
       const obj = await env.CONTENT.get("_osler.config.json");
-      if (!obj) return json({ site: { name: "Osler", shortName: "Osler", tagline: "Your medical companion", githubRepo: "", organisation: "", supportEmail: "" }, engines: {}, themes: { default: "light", custom: [] }, defaults: { view: "dashboard", language: { ui: "en", content: "all" }, quiz: { count: 10, secPerQuestion: 90, tutor: false, shuffle: true }, ai: { model: "gemini-3.5-flash-lite", enabled: true, temperature: 0.7 }, sync: { method: "webrtc", room: "" } }, wizard: { completed: false } }, 200, origin, log);
+      if (!obj) return json({ site: { name: "Osler", shortName: "Osler", tagline: "Your medical companion", githubRepo: "", organisation: "", supportEmail: "" }, engines: {}, themes: { default: "light", custom: [] }, defaults: { view: "dashboard", language: { ui: "en", content: "all" }, quiz: { count: 10, secPerQuestion: 90, tutor: false, shuffle: true }, ai: { model: "gemini-3.5-flash-lite", enabled: true, temperature: 0.4 }, sync: { method: "webrtc", room: "" } }, wizard: { completed: false } }, 200, origin, log);
       const text = await obj.text();
       try { JSON.parse(text); } catch { return json({ error: "Corrupt config" }, 500, origin, log); }
       return new Response(text, { status: 200, headers: { "content-type": "application/json; charset=utf-8", ...cors(origin), ...SECURITY_HEADERS, "x-request-id": log.requestId } as any });

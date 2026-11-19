@@ -31,9 +31,14 @@ export function cardFontStack(): string {
 export async function ensureCardFonts(): Promise<void> {
   if (typeof document === "undefined" || !document.fonts) return;
   const family = cardFontStack();
+  // document.fonts.load defaults its sample text to a single space, which
+  // lives in the LATIN subset. Cairo ships per-unicode-range @font-face rules,
+  // so the Arabic subset would stay unloaded and the first Arabic paint would
+  // use the fallback face. Sample both scripts explicitly.
+  const sample = "مرحبا بالعالم abc XYZ 0123";
   await Promise.all(
     [400, 600, 700, 800, 900].map((weight) =>
-      document.fonts.load(`${weight} 100px ${family}`).catch(() => undefined),
+      document.fonts.load(`${weight} 100px ${family}`, sample).catch(() => undefined),
     ),
   );
   await document.fonts.ready.catch(() => undefined);

@@ -42,14 +42,13 @@ import type { ArticleMeta } from "@/lib/osler/articles";
 import type { OslerView } from "./app-shell";
 import { useI18n } from "./i18n-provider";
 import { cn } from "@/lib/utils";
-import { MOTION_TRANSITION, fadeUp, staggerContainer, staggerContainerSlow } from "@/lib/osler/motion";
+import { MOTION_TRANSITION, fadeUp, staggerContainerSlow } from "@/lib/osler/motion";
 import { FadeIn, Stagger } from "@/components/osler/motion-primitives";
 import {
   PageHeader,
   SectionHeading,
   StatTile as SharedStatTile,
   HubSkeleton,
-  SkeletonCard,
   type StatTileProps,
 } from "./ui-primitives";
 import { toast } from "@/hooks/use-toast";
@@ -59,7 +58,9 @@ import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/wa
 import { haptic } from "@/lib/osler/native";
 
 import { StreakCard } from "./streak-card";
-import { useOslerRouter, routeFor } from "@/lib/osler/navigation";
+import { DashboardToday } from "./dashboard-today";
+import { DashboardInsights } from "./dashboard-insights";
+import { useOslerRouter } from "@/lib/osler/navigation";
 import { ctxLinkAttrs, routeForContentNode } from "@/lib/osler/deep-link";
 import { useOslerSession } from "@/lib/osler/session-context";
 import {
@@ -178,9 +179,16 @@ export function Dashboard({
     update();
     const unsub = storage.subscribe(update);
     const unsubHydrated = storage.onHydrated(update);
+    // The Today/Insights widgets also read tracker items and saved sessions;
+    // those stores emit their own events and would otherwise stay stale while
+    // the dashboard is mounted.
+    const bump = () => setProgressRev((r) => r + 1);
+    const events = ["osler-tracker-changed", "osler-sessions-changed", "osler-flashcard-changed"];
+    for (const name of events) window.addEventListener(name, bump);
     return () => {
       unsub();
       unsubHydrated();
+      for (const name of events) window.removeEventListener(name, bump);
     };
   }, []);
 
@@ -368,10 +376,8 @@ export function Dashboard({
   const correctCount = useCountUp(stats.correct ?? 0, { onceKey: "dash-correct" });
   const accuracyCount = useCountUp(accuracy, { suffix: "%", onceKey: "dash-accuracy" });
 
-  const [featuredArticles, setFeaturedArticles] = React.useState<ArticleMeta[]>([]);
   const [articleCount, setArticleCount] = React.useState(() => getCachedAllArticles()?.length ?? 0);
   const [videoCount, setVideoCount] = React.useState(() => getCachedVideoCount() ?? 0);
-  const [featuredLoading, setFeaturedLoading] = React.useState(true);
 
   const loadArticlesData = React.useCallback(() => {
     (async () => {
@@ -379,12 +385,7 @@ export function Dashboard({
         const all = await listAllArticles();
         setArticleCount(all.length);
         setAllArticles(all);
-        // Featured cards are metadata-only previews — no HTML/sidecar fetch,
-        // so the dashboard never fires the {.meta.json} lookup that otherwise
-        // spams the console with 404s for articles without a sidecar.
-        setFeaturedArticles(all.slice(0, 3));
       } catch {}
-      setFeaturedLoading(false);
     })();
   }, []);
 
@@ -635,8 +636,13 @@ export function Dashboard({
           />
         </div>
 
-        {/* Streak & Consistency Graph */}
-        <StreakCard />
+        {/* Streak + Today — the two most glanceable cards share one row on
+            wide screens and stack on phones. Both stay lightweight. */}
+        <div className="mb-6 grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
+          <StreakCard />
+          <DashboardToday progressRev={progressRev} />
+        </div>
+        <DashboardInsights progressRev={progressRev} />
 
         {/* Quick actions — Stagger so the whole grid sweeps in as one rhythm.
             The variant lives on each card (not a wrapper div) so the buttons
@@ -675,73 +681,6 @@ export function Dashboard({
             onClick={() => onViewChange("videos")}
           />
         </Stagger>
-
-        {/* Featured articles */}
-        <SectionHeading
-          actions={
-            <Button
-              variant="link"
-              size="sm"
-              onClick={() => onViewChange("library")}
-              className="text-xs h-auto p-0"
-            >
-              {t("common.viewAll")}
-              <ArrowRight className={cn("size-3", rtl && "rtl-flip-x")} />
-            </Button>
-          }
-        >
-          {t("dash.featuredArticles")}
-        </SectionHeading>
-        {/* Featured articles — the loading skeleton sits OUTSIDE the stagger
-            container so placeholders never animate in/out; when previews
-            arrive they mount into their own container and stagger up exactly
-            once (swapping children inside an animated container re-ran the
-            entrance on every article, reading as a double flash). */}
-        {featuredLoading ? (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-8">
-            {Array.from({ length: 3 }).map((_, i) => (
-              <div key={i} className="osler-card--default">
-                <SkeletonCard lines={3} />
-              </div>
-            ))}
-          </div>
-        ) : featuredArticles.length > 0 ? (
-          <motion.div
-            variants={staggerContainer}
-            initial="hidden"
-            animate="visible"
-            className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-8"
-          >
-            {featuredArticles.map((a) => (
-              <motion.button
-                key={a.file}
-                type="button"
-                variants={fadeUp}
-                whileHover={{ y: -2 }}
-                whileTap={{ scale: 0.99 }}
-                onClick={() => onOpenArticle?.(a.file)}
-                {...ctxLinkAttrs(routeFor("library", { article: a.file }), a.title)}
-                className="text-start osler-card--default osler-motion-card group hover:border-primary/40 hover:shadow-e2"
-              >
-                <div className="flex items-center gap-2 mb-2 text-xs text-muted-foreground">
-                  <BookOpen className="size-3.5" />
-                  <span>{a.specialty}</span>
-                  <span>·</span>
-                  <span className="flex items-center gap-1">
-                    <Clock className="size-3" />
-                    {a.readTimeMin} min
-                  </span>
-                </div>
-                <h3 className="text-sm font-semibold mb-1 line-clamp-2 group-hover:text-primary-bright transition-colors">
-                  {a.title}
-                </h3>
-                <p className="text-xs text-muted-foreground line-clamp-2">
-                  {a.system ?? a.specialty ?? ""}
-                </p>
-              </motion.button>
-            ))}
-          </motion.div>
-        ) : null}
 
         {/* Recent packs */}
         {recentPacks.length > 0 ? (

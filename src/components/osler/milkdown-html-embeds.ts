@@ -40,9 +40,11 @@ type EmbedPreset = "default" | "video" | "presentation";
  * origin (especially our own) lets the frame remove its own sandbox, so the
  * relaxed tokens are gated by the host allowlist below.
  */
-const PRESET_HOSTS: Record<Exclude<EmbedPreset, "default">, string[]> = {
-  video: ["youtube.com", "www.youtube.com", "www.youtube-nocookie.com", "youtube-nocookie.com", "player.vimeo.com", "vimeo.com"],
-  presentation: ["slides.com", "speakerdeck.com", "docs.google.com"],
+const PRESET_EMBED_PATHS: Record<Exclude<EmbedPreset, "default">, string[]> = {
+  // Pin to EMBED paths, not bare hosts: an open redirect on a well-known host
+  // could otherwise navigate the frame to our own origin with allow-same-origin.
+  video: ["youtube.com/embed/", "www.youtube.com/embed/", "www.youtube-nocookie.com/embed/", "youtube-nocookie.com/embed/", "player.vimeo.com/video/"],
+  presentation: ["docs.google.com/presentation/", "slides.com/", "speakerdeck.com/"],
 };
 
 const PRESETS: Record<EmbedPreset, { sandbox: string; allow?: string; fullscreen: boolean }> = {
@@ -95,14 +97,15 @@ export function parseHtmlEmbed(value: string): HtmlEmbed | null {
     const src = httpsUrl(attr(iframeAttrs, "src") ?? "");
     if (!src) return null;
     const requested = (attr(iframeAttrs, "data-preset") ?? "default") as EmbedPreset;
-    // Relaxed presets are only meaningful on known providers. On any other
-    // host — especially our own origin — fall back to the strict sandbox so a
-    // same-origin frame can never drop its own sandbox and escape into the app.
+    // Relaxed presets are only meaningful on known EMBED paths. Any other URL
+    // — especially our own origin — falls back to the strict sandbox, so a
+    // frame can never carry allow-same-origin into a same-origin document.
     let preset: EmbedPreset = "default";
     if (requested !== "default") {
       try {
-        const host = new URL(src).hostname.toLowerCase();
-        if (PRESET_HOSTS[requested].some((allowed) => host === allowed || host.endsWith(`.${allowed}`))) {
+        const url = new URL(src);
+        const path = url.hostname.toLowerCase() + url.pathname;
+        if (PRESET_EMBED_PATHS[requested]?.some((allowed) => path.startsWith(allowed))) {
           preset = requested;
         }
       } catch {

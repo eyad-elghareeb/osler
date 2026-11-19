@@ -45,6 +45,9 @@ export interface HeadlineLayout {
   support: LineBlock | null;
   chipsHeight: number;
   totalHeight: number;
+  /** The type scale actually used — shrink-to-fit may have scaled it down.
+   *  Drawing MUST use this, not the original scale, or gaps/rows overflow. */
+  type: HeadlineType;
 }
 
 /** Scale every size in a type scale. Used when the copy is too tall for its box. */
@@ -156,7 +159,25 @@ function layoutHeadline(
       })()
     : null;
 
-  const chipsHeight = spec.chips.length > 0 ? type.chips.size * 2 + type.chips.gapTop : 0;
+  // Match paintChips' real geometry: padY is size*0.5 per side and each row
+  // consumes an extra gap*0.5. An undercount here makes the stat block overlap
+  // the chips (and wrapped chip rows overlap each other).
+  const chipsHeight = (() => {
+    if (spec.chips.length === 0) return 0;
+    const size = type.chips.size;
+    const gap = size * 0.64;
+    ctx.save();
+    ctx.font = `700 ${Math.round(size)}px ${cardFontStack()}`;
+    const widths = spec.chips.map((chip) => ctx.measureText(chip.label).width + size * 2.2);
+    ctx.restore();
+    let rows = 1;
+    let rowWidth = 0;
+    for (const width of widths) {
+      if (rowWidth > 0 && rowWidth + gap + width > maxWidth) { rows++; rowWidth = 0; }
+      rowWidth += (rowWidth > 0 ? gap : 0) + width;
+    }
+    return type.chips.gapTop + rows * (size * 2 + gap * 0.5);
+  })();
   // Stat rows are painted under the headline; measure them here too, or the
   // centered block sits low and a five-row leaderboard can overflow the card.
   const rowCount = Math.min(spec.statRows?.length ?? 0, 5);
@@ -178,7 +199,7 @@ function layoutHeadline(
     return layoutHeadline(ctx, spec, scaleType(type, factor), maxWidth);
   }
 
-  return { eyebrow, title, accent, support, chipsHeight, totalHeight: total };
+  return { eyebrow, title, accent, support, chipsHeight, totalHeight: total, type };
 }
 
 /** Draw the measured headline block at (x, y). */
@@ -269,7 +290,7 @@ function drawHeadline(
   if (spec.statRows?.length) {
     paintStatRows(ctx, spec, palette, {
       x,
-      y: cursor + (spec.chips.length ? type.chips.gapTop + type.chips.size * 2 : 0),
+      y: cursor + (spec.chips.length ? layout.chipsHeight : 0),
       width,
       direction,
       size: type.chips.size,
@@ -446,7 +467,7 @@ function paintSquare(
   // The devices sit behind the copy - the type is never hidden by a frame.
   drawDevices(ctx, spec.devices, slots, palette, images, direction);
 
-  drawHeadline(ctx, spec, palette, SQUARE_TYPE, layout, {
+  drawHeadline(ctx, spec, palette, layout.type, layout, {
     x: pad.side,
     y: headlineY,
     width: headlineWidth,
@@ -502,7 +523,7 @@ function paintSlide(
 
   drawDevices(ctx, spec.devices, slots, palette, images, direction);
 
-  drawHeadline(ctx, spec, palette, SLIDE_TYPE, layout, {
+  drawHeadline(ctx, spec, palette, layout.type, layout, {
     x: copyX,
     y: headlineY,
     width: copyWidth,
@@ -554,7 +575,7 @@ function paintStory(
 
   drawDevices(ctx, spec.devices, slots, palette, images, direction);
 
-  drawHeadline(ctx, spec, palette, STORY_TYPE, layout, {
+  drawHeadline(ctx, spec, palette, layout.type, layout, {
     x: pad.side,
     y: headlineY,
     width: headlineWidth,
@@ -606,7 +627,7 @@ function paintLink(
 
   drawDevices(ctx, spec.devices, slots, palette, images, direction);
 
-  drawHeadline(ctx, spec, palette, LINK_TYPE, layout, {
+  drawHeadline(ctx, spec, palette, layout.type, layout, {
     x: copyX,
     y: headlineY,
     width: copyWidth,

@@ -190,7 +190,7 @@ Every hub view (Dashboard, Learn, Profile, Settings desktop, QBank hub, Flashcar
 <SectionHeading>{t("dash.quickActions")}</SectionHeading>
 <SectionHeading icon={NotebookPen}>{t("qbank.notes.title")}</SectionHeading>
 <SectionHeading actions={<Button size="sm" variant="link">View all</Button>}>
-  {t("dash.featuredArticles")}
+  {t("dash.recentActivity")}
 </SectionHeading>
 ```
 
@@ -206,7 +206,7 @@ Pick exactly one padding scale per card, and prefer `.osler-card--*` CSS classes
 | Variant | Padding | When to use |
 |---|---|---|
 | `.osler-card--compact` | `p-3` | Dense grids, sidebar panels, lab-value rows |
-| `.osler-card--default` | `p-4` | Default for most cards (stat tiles, quick actions, featured articles) |
+| `.osler-card--default` | `p-4` | Default for most cards (stat tiles, quick actions, recent-activity cards) |
 | `.osler-card--roomy` | `p-5 md:p-6` | Hero cards, primary content cards, profile header |
 | `.osler-card--interactive` | `p-5 md:p-6` + hover | Clickable pack/module cards |
 

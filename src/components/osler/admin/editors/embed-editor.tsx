@@ -15,7 +15,7 @@ import { Input } from "@/components/ui/input";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import {
-  iframeMarkup, widgetMarkup, type HtmlEmbed,
+  iframeMarkup, widgetMarkup, parseHtmlEmbed, type HtmlEmbed,
 } from "@/components/osler/milkdown-html-embeds";
 
 export interface EmbedModalHandle {
@@ -58,6 +58,14 @@ export function useEmbedModal(onInsert: (markup: string) => void): EmbedModalHan
     if (!markup) {
       haptic("error");
       setError(t("editor.embed.invalid"));
+      return;
+    }
+    // The reader re-validates the preset against the URL. Catch a mismatch
+    // here so the author isn't surprised by a silently strict frame.
+    const parsed = parseHtmlEmbed(markup);
+    if (parsed?.kind === "iframe" && preset !== "default" && parsed.preset === "default") {
+      haptic("error");
+      setError(t("editor.embed.presetMismatch"));
       return;
     }
     haptic("success");

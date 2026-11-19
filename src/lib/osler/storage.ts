@@ -1581,6 +1581,9 @@ export const storage = {
     for (const [k, v] of memoryCache) {
       if (!k.startsWith("progress:")) continue;
       const r = v as QuestionRecord;
+      // Reset-progress tombstones are not progress — getRecord() and
+      // wrongOrFlagged() already hide them, and the tracker scan must too.
+      if (r.deletedAt != null) continue;
       if (set.has(r.uid)) out.push(r);
     }
     return out;
@@ -1596,7 +1599,9 @@ export const storage = {
     const out: QuestionRecord[] = [];
     for (const [k, v] of memoryCache) {
       if (!k.startsWith("progress:")) continue;
-      out.push(v as QuestionRecord);
+      const r = v as QuestionRecord;
+      if (r.deletedAt != null) continue;
+      out.push(r);
     }
     return out;
   },

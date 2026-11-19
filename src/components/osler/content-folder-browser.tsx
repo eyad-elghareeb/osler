@@ -157,18 +157,22 @@ export function ContentFolderBrowser({
   // tree at the root). The browser owns the drill-down stack, so this is the
   // only place that can define what "Select all" means for the user's scope.
   const scopeUids = React.useMemo(() => {
-    const out: string[] = [];
+    // A uid can legitimately appear under two nodes (same pack visible via a
+    // branch and a leaf). A Set keeps "Select all" from adding it twice — the
+    // caller's ordered selection would otherwise get duplicate chips and a
+    // broken move() (indexOf only sees the first copy).
+    const out = new Set<string>();
     const walk = (nodes: ContentTreeNode[]) => {
       for (const node of nodes) {
         if (node.items.length === 0) {
-          if (!leafTypes || leafTypes.includes(node.type)) out.push(node.uid);
+          if (!leafTypes || leafTypes.includes(node.type)) out.add(node.uid);
         } else {
           walk(node.items);
         }
       }
     };
     walk(children);
-    return out;
+    return [...out];
   }, [children, leafTypes]);
 
   const allScopeSelected = scopeUids.length > 0 && scopeUids.every((uid) => selectedSet.has(uid));

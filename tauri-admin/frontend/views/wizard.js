@@ -217,7 +217,7 @@
             content: (prevDefaults.language && prevDefaults.language.content) || "all",
           },
           quiz: (prevDefaults.quiz) || { questionCount: 10, secondsPerQuestion: 60, tutorMode: false, shuffle: true },
-          ai: (prevDefaults.ai) || { model: "gemini-2.5-flash", enabled: true, temperature: 0.4 },
+          ai: (prevDefaults.ai) || { model: "gemini-3.5-flash-lite", enabled: true, temperature: 0.4 },
           sync: (prevDefaults.sync) || { method: "network", defaultRoom: "osler-default" },
         },
         wizard: { completed: true, completedAt: new Date().toISOString(), version: 1 },

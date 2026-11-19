@@ -2,13 +2,14 @@
 
 import * as React from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { TrendingUp, CalendarCheck, Hourglass, Target, CheckCircle2 } from "lucide-react";
+import { TrendingUp, CalendarCheck, Hourglass, Target, CheckCircle2, Award } from "lucide-react";
 import { streak, dailyGoal, type StreakData, type DailyActivity } from "@/lib/osler/storage";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
 import { useChartTooltip } from "@/hooks/use-chart-tooltip";
 import { haptic } from "@/lib/osler/native";
-import { OslerCard } from "./ui-primitives";
+import { OslerCard, MetricBar } from "./ui-primitives";
+import { Button } from "@/components/ui/button";
 import { AnimatedFlame } from "./animated-icons";
 import { MOTION_TRANSITION, MOTION_SPRING } from "@/lib/osler/motion";
 import { ActivityRings, type ActivityRingData } from "./activity-rings";
@@ -20,7 +21,7 @@ const CHART_DAYS = 14;
 const BAR_GAP = 4;
 
 const ActivityBarChart = React.memo(function ActivityBarChart({ activity, today }: { activity: DailyActivity[]; today: string }) {
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
 
   const maxCount = Math.max(...activity.map((d) => d.count), 1);
   const chartW = 280;
@@ -58,11 +59,12 @@ const ActivityBarChart = React.memo(function ActivityBarChart({ activity, today 
             <div className="relative bg-popover border border-border text-popover-foreground rounded-lg px-2.5 py-1.5 text-xs font-medium shadow-e4 whitespace-nowrap flex items-center gap-1.5">
               <span className="text-foreground font-semibold">
                 {activity[hovered].date === today
-                  ? `${t("dash.streak.today")} (${new Date(activity[hovered].date + "T00:00:00Z").toLocaleDateString(undefined, { weekday: "short" })})`
-                  : new Date(activity[hovered].date + "T00:00:00Z").toLocaleDateString(undefined, {
+                  ? `${t("dash.streak.today")} (${new Date(activity[hovered].date + "T00:00:00Z").toLocaleDateString(lang, { weekday: "short", timeZone: "UTC" })})`
+                  : new Date(activity[hovered].date + "T00:00:00Z").toLocaleDateString(lang, {
                       weekday: "short",
                       month: "short",
                       day: "numeric",
+                      timeZone: "UTC",
                     })}
               </span>
               <span className="text-muted-foreground">·</span>
@@ -145,7 +147,7 @@ const ActivityBarChart = React.memo(function ActivityBarChart({ activity, today 
                   fill={isToday ? "var(--warning)" : "var(--muted-foreground)"}
                   opacity={isToday ? 1 : 0.7}
                 >
-                  {isToday ? "●" : date.toLocaleDateString(undefined, { weekday: "narrow" })}
+                  {isToday ? "●" : date.toLocaleDateString(lang, { weekday: "narrow", timeZone: "UTC" })}
                 </text>
               )}
 
@@ -191,7 +193,7 @@ function FlameCounter({ count, active }: { count: number; active: boolean }) {
         className={cn(
           "size-13 rounded-xl flex items-center justify-center shrink-0 border",
           active
-            ? "bg-warning/15 border-warning/40 text-warning shadow-[0_0_20px_oklch(var(--warning)/0.25)]"
+            ? "bg-warning-soft border-warning/30 text-warning shadow-e1"
             : "bg-muted/40 border-border text-muted-foreground/40"
         )}
       >
@@ -216,6 +218,52 @@ function FlameCounter({ count, active }: { count: number; active: boolean }) {
   );
 }
 
+/** A glanceable seven-day strip. Each dot is a day; its height encodes
+ *  activity, today carries a ring. Replaces a full chart on the main card —
+ *  the 14-day detail stays one disclosure away. */
+const WeeklyActivity = React.memo(function WeeklyActivity({
+  activity,
+  today,
+}: {
+  activity: DailyActivity[];
+  today: string;
+}) {
+  const { t } = useI18n();
+  const week = activity.slice(-7);
+  const max = Math.max(1, ...week.map((d) => d.count));
+  return (
+    <div className="flex items-end justify-between gap-2" role="img" aria-label={t("dash.streak.weekly")}>
+      {week.map((day) => {
+        const isToday = day.date === today;
+        const height = 8 + Math.round((day.count / max) * 20);
+        return (
+          <motion.div
+            key={day.date}
+            initial={{ scaleY: 0.4, opacity: 0 }}
+            animate={{ scaleY: 1, opacity: 1 }}
+            transition={MOTION_SPRING.soft}
+            title={`${day.date}: ${t("dash.streak.questions", { n: day.count })}`}
+            style={{ transformOrigin: "50% 100%" }}
+            className="flex flex-1 flex-col items-center gap-1.5"
+          >
+            <div
+              className={cn(
+                "w-full max-w-8 rounded-full origin-bottom",
+                day.count > 0 ? "bg-primary" : "bg-muted",
+                isToday && "ring-2 ring-warning ring-offset-2 ring-offset-card",
+              )}
+              style={{ height }}
+            />
+            <span className="text-[11px] text-muted-foreground tabular-nums">
+              {day.date.slice(-2)}
+            </span>
+          </motion.div>
+        );
+      })}
+    </div>
+  );
+});
+
 /* ── StreakCard ────────────────────────────────────────────────────────── */
 
 export const StreakCard = React.memo(function StreakCard() {
@@ -227,6 +275,7 @@ export const StreakCard = React.memo(function StreakCard() {
   const [goalSettings, setGoalSettings] = React.useState(() => dailyGoal.getSync());
   const [todayCounts, setTodayCounts] = React.useState(() => streak.todayCount());
   const [dialogOpen, setDialogOpen] = React.useState(false);
+  const [showDetail, setShowDetail] = React.useState(false);
 
   React.useEffect(() => {
     const refresh = () => {
@@ -246,6 +295,12 @@ export const StreakCard = React.memo(function StreakCard() {
   const target = Math.max(1, goalSettings.target);
   const percentAchieved = Math.round((todayCounts.total / target) * 100);
   const isAchieved = todayCounts.total >= target;
+  const remaining = Math.max(0, target - todayCounts.total);
+  const todayAccuracy = todayCounts.qbank > 0
+    ? Math.round((todayCounts.correct / todayCounts.qbank) * 100)
+    : null;
+  const milestone = data.current < 7 ? 7 : data.current < 30 ? 30 : data.current < 100 ? 100 : Math.ceil((data.current + 1) / 50) * 50;
+  const toMilestone = Math.max(0, milestone - data.current);
 
   const openGoal = React.useCallback(() => {
     haptic("light");
@@ -279,7 +334,7 @@ export const StreakCard = React.memo(function StreakCard() {
   }, [t, todayCounts, target, data.activeToday]);
 
   return (
-    <OslerCard padding="roomy" className="mb-6 overflow-hidden">
+    <OslerCard padding="roomy" className="overflow-hidden">
       {/* Top section: two columns (streak + daily goal). Flat layout on one
           material — no nested translucent panel stacked inside the card. */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center mb-6 pb-6 border-b border-border">
@@ -290,14 +345,23 @@ export const StreakCard = React.memo(function StreakCard() {
             <div className="osler-display text-lg font-bold text-foreground leading-tight flex items-center gap-1.5">
               <span>{t("dash.streak.title")}</span>
               {data.activeToday && (
-                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-success bg-success/15 px-2 py-0.5 rounded-full border border-success/30">
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-success bg-success-soft px-2 py-0.5 rounded-full border border-success/30">
                   <CalendarCheck className="size-3" />
                   {t("dash.streak.today")}
                 </span>
               )}
             </div>
-            <div className="text-xs text-muted-foreground">
-              {t("dash.streak.longest", { n: data.longest })}
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+              <span className="inline-flex items-center gap-1">
+                <Award className="size-3 text-warning" />
+                {t("dash.streak.best", { n: data.longest })}
+              </span>
+              {todayAccuracy !== null && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{t("dash.streak.todayAccuracy", { percent: todayAccuracy })}</span>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -311,7 +375,7 @@ export const StreakCard = React.memo(function StreakCard() {
                 {t("dash.goal.title")}
               </span>
               {isAchieved && (
-                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-success bg-success/15 px-1.5 py-0.5 rounded-full border border-success/30">
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-success bg-success-soft px-1.5 py-0.5 rounded-full border border-success/30">
                   <CheckCircle2 className="size-3" />
                   {t("dash.goal.achieved")}
                 </span>
@@ -359,6 +423,26 @@ export const StreakCard = React.memo(function StreakCard() {
         </div>
       </div>
 
+      {/* Motivation + next milestone — a single compact strip, no extra card */}
+      <div className="mb-4">
+        <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
+          <span className="font-medium text-foreground">
+            {isAchieved
+              ? t("dash.goal.achieved")
+              : t("dash.streak.motivation", { n: remaining })}
+          </span>
+          <span className="text-muted-foreground tabular-nums">
+            {t("dash.streak.nextMilestone", { n: toMilestone, milestone })}
+          </span>
+        </div>
+        <MetricBar
+          label={t("dash.streak.title")}
+          value={Math.min(data.current, milestone)}
+          max={milestone}
+          color="warning"
+        />
+      </div>
+
       {/* 48h restore-window indicator when the streak is at risk */}
       <AnimatePresence initial={false}>
         {!data.activeToday && data.current > 0 && data.restoreDeadlineMs != null && (
@@ -366,10 +450,10 @@ export const StreakCard = React.memo(function StreakCard() {
         )}
       </AnimatePresence>
 
-      {/* Activity label + Bar chart */}
+      {/* Weekly rhythm first; the full chart is one tap away */}
       <div className="flex items-center justify-between mb-3">
         <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-          {t("dash.streak.activity")}
+          {t("dash.streak.weekly")}
         </span>
         <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
           <TrendingUp className="size-3.5 text-primary" />
@@ -378,7 +462,35 @@ export const StreakCard = React.memo(function StreakCard() {
         </div>
       </div>
 
-      <ActivityBarChart activity={activity} today={today} />
+      <WeeklyActivity activity={activity} today={today} />
+
+      <div className="mt-3 flex justify-end">
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => { haptic("selection"); setShowDetail((s) => !s); }}
+          aria-expanded={showDetail}
+          aria-label={t("dash.streak.detail")}
+          className="h-7 gap-1.5 px-2 text-[11px] text-muted-foreground"
+        >
+          <TrendingUp className={cn("size-3.5 transition-transform", showDetail && "rotate-180")} />
+          {t("dash.streak.detail")}
+        </Button>
+      </div>
+      <AnimatePresence initial={false}>
+        {showDetail && (
+          <motion.div
+            key="detail"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={MOTION_TRANSITION.quick}
+            className="overflow-hidden"
+          >
+            <ActivityBarChart activity={activity} today={today} />
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <DailyGoalDialog
         open={dialogOpen}
@@ -414,7 +526,9 @@ export function StreakRestoreBanner({ deadline }: { deadline: number }) {
   const totalMin = Math.ceil(remainingMs / 60_000);
   const h = Math.floor(totalMin / 60);
   const m = totalMin % 60;
-  const time = h > 0 ? `${h}h ${m}m` : `${m}m`;
+  const time = h > 0
+    ? t("dash.streak.hoursMinutes", { h, m })
+    : t("dash.streak.minutesOnly", { m });
   const fraction = Math.max(0.02, Math.min(1, remainingMs / (48 * 3_600_000)));
 
   return (
@@ -423,7 +537,7 @@ export function StreakRestoreBanner({ deadline }: { deadline: number }) {
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: -4 }}
       transition={MOTION_TRANSITION.normal}
-      className="mb-4 rounded-xl border border-warning/30 bg-warning/10 px-3 py-2.5"
+      className="mb-4 rounded-xl border border-warning/30 bg-warning-soft px-3 py-2.5"
     >
       <div className="flex items-center gap-2 text-xs font-semibold text-warning">
         <Hourglass className="size-3.5 shrink-0" />

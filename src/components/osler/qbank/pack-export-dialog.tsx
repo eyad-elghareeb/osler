@@ -347,7 +347,7 @@ export function PackExportDialog({
           <div className="space-y-1.5">
             <Label className="text-xs">{t("pdf.answersMode")}</Label>
             <div className="flex gap-1.5 flex-wrap">
-              {(["inline", "endchapter", "endbook", "none"] as const).map((m) => (
+              {(["inline", "endchapter", "endbook", "bottom", "none"] as const).map((m) => (
                 <button
                   key={m}
                   type="button"

@@ -219,6 +219,19 @@ export function analyticsDisabledReason(): string | null {
   return null;
 }
 
+// Subscribers (the analytics provider) re-arm their event producers when the
+// opt-out flips. Starting only the flush timer is not enough: a boot-time
+// opt-out makes the provider's one-shot readiness poll give up, so without a
+// notification no page_view / web-vitals / route_change would ever be emitted
+// until a full reload.
+type AnalyticsStateListener = () => void;
+const stateListeners = new Set<AnalyticsStateListener>();
+
+export function subscribeAnalyticsState(listener: AnalyticsStateListener): () => void {
+  stateListeners.add(listener);
+  return () => { stateListeners.delete(listener); };
+}
+
 /** Allow the user to opt out from the Settings panel. Persists across sessions. */
 export function setAnalyticsOptOut(optOut: boolean): void {
   if (typeof window === "undefined") return;
@@ -233,6 +246,9 @@ export function setAnalyticsOptOut(optOut: boolean): void {
     // lifecycle listeners immediately — otherwise a reload was required
     // before batched events would leave the device again.
     startAnalytics();
+  }
+  for (const listener of stateListeners) {
+    try { listener(); } catch { /* one bad subscriber must not break the toggle */ }
   }
 }
 

@@ -3,10 +3,17 @@
 import * as React from "react";
 import { animate } from "framer-motion";
 import { useRouter } from "next/navigation";
-import { Flag, X, Clock, Play, RotateCcw, ListChecks, Loader2, Timer, FileText, Trash2, Eye, CheckCircle2, Activity, History, ArrowRight, BarChart3, Target, PlayCircle, FileBadge, Hourglass } from "lucide-react";
+import { Flag, X, Clock, Play, RotateCcw, ListChecks, Loader2, Timer, FileText, Trash2, Eye, CheckCircle2, Activity, History, ArrowRight, BarChart3, Target, PlayCircle, FileBadge, Hourglass, CircleAlert, Bookmark } from "lucide-react";
 import { loadContentByUid, loadNodeByUid, ENGINE_META } from "@/lib/osler/content";
 import { toast } from "@/hooks/use-toast";
-import { contentToQuestions as poolContentToQuestions, filterPoolByProgress, type PoolQuestion, type OnlyMode } from "@/lib/osler/qbank-pool";
+import {
+  contentToQuestions as poolContentToQuestions,
+  filterPoolByProgress,
+  recordIsWrong,
+  recordIsFlagged,
+  type PoolQuestion,
+  type OnlyMode,
+} from "@/lib/osler/qbank-pool";
 import type { ProgressResolution } from "@/lib/osler/types";
 import { RetakeResolutionDialog } from "@/components/osler/qbank/retake-resolution-dialog";
 import type { AnyContent, EngineType, ContentTreeNode } from "@/lib/osler/types";
@@ -16,7 +23,10 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { haptic } from "@/lib/osler/native";
 import { useI18n } from "@/components/osler/i18n-provider";
-import { SectionHeading, StatTile, EmptyState, LoadingState, MetricBar, SectionList, SectionItem } from "@/components/osler/ui-primitives";
+import {
+  SectionHeading, StatTile, EmptyState, LoadingState, MetricBar, SectionList, SectionItem,
+  SegmentedControl, AnimatedDisclosure, Pill, OslerCard,
+} from "@/components/osler/ui-primitives";
 import { SparkTrend, defaultSparkDelta } from "@/components/osler/analytics-spark";
 import { TrackerTree, type TrackerTreeNode } from "@/components/osler/tracker-tree";
 import { TrackerPreviewSheet, type TrackerPreviewItem } from "@/components/osler/tracker-preview";
@@ -171,6 +181,13 @@ export function TrackerTab({
   const [showDismissed, setShowDismissed] = React.useState(false);
   // Pack currently open in the tracker preview sheet.
   const [previewUid, setPreviewUid] = React.useState<string | null>(null);
+  // Wrong/Flagged tracker lane + how a newer attempt resolves an older miss.
+  // The choice is shared with review sessions launched from here.
+  const [lane, setLane] = React.useState<"wrong" | "flagged" | "dismissed">("wrong");
+  const [progressResolution, setProgressResolution] = React.useState<ProgressResolution>(
+    quizSettings.getSync().progressResolution ?? "override",
+  );
+
 
   // Active in-progress session (resumable) — reactive across saves/clears so
   // the panel appears the moment work is paused mid-test.
@@ -350,46 +367,74 @@ export function TrackerTab({
       .map((e) => e.node.uid);
   }, [data]);
 
+  type TrackerRecord = QuestionRecord & { key: string; wrong: boolean; flagged: boolean };
   const wrongAndFlagged = React.useMemo(() => {
-    if (allQBankUids.length === 0) return [] as Array<QuestionRecord & { key: string }>;
-    // Use the dedicated helper — much cheaper than scanning memoryCache in userland.
-    const raw = storage.wrongOrFlagged(allQBankUids);
-    const out: Array<QuestionRecord & { key: string }> = raw.map((r) => ({
-      ...r,
-      key: `${r.uid}:${r.qid}`,
-    }));
-    // Sort newest-first.
+    if (allQBankUids.length === 0) return [] as TrackerRecord[];
+    // One predicate pair shared with filterPoolByProgress, so the list, its
+    // counts and the review pool cannot disagree under "accumulate".
+    const raw = storage.recordsForUids(allQBankUids);
+    const out: TrackerRecord[] = [];
+    for (const r of raw) {
+      const wrong = recordIsWrong(r, progressResolution);
+      const flagged = recordIsFlagged(r, progressResolution);
+      if (!wrong && !flagged) continue;
+      out.push({ ...r, key: `${r.uid}:${r.qid}`, wrong, flagged });
+    }
     out.sort((a, b) => b.timestamp - a.timestamp);
     return out;
-  }, [allQBankUids, data]);
+  }, [allQBankUids, data, progressResolution, force]);
 
   // If showDismissed is on, also pull dismissed records (they're filtered
   // out by wrongOrFlagged). We re-scan storage.recordsForUids and include
   // dismissed ones.
   const dismissedRecords = React.useMemo(() => {
-    if (!showDismissed) return [] as Array<QuestionRecord & { key: string }>;
+    if (!showDismissed) return [] as TrackerRecord[];
     const all = storage.recordsForUids(allQBankUids);
     return all
       .filter((r) => r.dismissed)
-      .map((r) => ({ ...r, key: `${r.uid}:${r.qid}` }))
+      .map((r) => ({
+        ...r,
+        key: `${r.uid}:${r.qid}`,
+        // Dismissed records are excluded from the predicates by default —
+        // pass true so they can still be classified for the "show dismissed"
+        // view instead of vanishing from both lanes.
+        wrong: recordIsWrong(r, progressResolution, true),
+        flagged: recordIsFlagged(r, progressResolution, true),
+      }))
       .sort((a, b) => b.timestamp - a.timestamp);
-  }, [showDismissed, allQBankUids, data]);
+  }, [showDismissed, allQBankUids, data, progressResolution, force]);
 
   const visibleRecords = showDismissed
     ? [...wrongAndFlagged, ...dismissedRecords]
     : wrongAndFlagged;
+  // The active lane narrows what the tree and preview show; totals above it
+  // stay global so the admin can see the whole picture at a glance.
+  const totalWrong = wrongAndFlagged.filter((r) => r.wrong).length;
+  const totalFlagged = wrongAndFlagged.filter((r) => r.flagged).length;
+  const laneRecords = React.useMemo(() => {
+    // Dismissed records are correct by construction, so they match neither
+    // wrong nor flagged predicates — they need their own lane when revealed.
+    if (lane === "dismissed") return showDismissed ? dismissedRecords : [];
+    return visibleRecords.filter((r) => (lane === "wrong" ? r.wrong : r.flagged));
+  }, [visibleRecords, dismissedRecords, lane, showDismissed]);
 
   // Group visible records by their pack uid so the tree can aggregate counts
   // and only render packs that actually have wrong/flagged questions.
   const recordsByUid = React.useMemo(() => {
-    const map = new Map<string, Array<QuestionRecord & { key: string }>>();
-    for (const rec of visibleRecords) {
+    const map = new Map<string, TrackerRecord[]>();
+    for (const rec of laneRecords) {
       const list = map.get(rec.uid);
       if (list) list.push(rec);
       else map.set(rec.uid, [rec]);
     }
     return map;
-  }, [visibleRecords]);
+  }, [laneRecords]);
+
+  // A resolution switch can drop the open pack out of the lane. Snapshotting
+  // the previous (non-empty) items would otherwise leave a stale, inert sheet.
+  React.useEffect(() => {
+    if (previewUid && !recordsByUid.has(previewUid)) setPreviewUid(null);
+  }, [previewUid, recordsByUid]);
 
   // Lazily resolve a pack's wrong/flagged records into briefable questions.
   // Cached per uid (keyed on the uid) and cleared whenever the record set
@@ -408,7 +453,13 @@ export function TrackerTab({
       const cached = resolveCache.current.get(uid);
       if (cached) return cached;
       const records = recordsByUid.get(uid) ?? [];
-      const items: TrackerPreviewItem[] = records.map((r) => ({ key: r.key, record: r, question: null }));
+      const items: TrackerPreviewItem[] = records.map((r) => ({
+        key: r.key,
+        record: r,
+        question: null,
+        wrong: r.wrong,
+        flagged: r.flagged,
+      }));
       const content = contentByUid.get(uid);
       if (content && items.length > 0) {
         const pool = poolContentToQuestions(content, uid, content.meta.title, nodeByUid.get(uid));
@@ -431,7 +482,7 @@ export function TrackerTab({
   // the question stems/choices.
   React.useEffect(() => {
     resolveCache.current.clear();
-  }, [visibleRecords, contentByUid]);
+  }, [laneRecords, contentByUid]);
 
   // When the user opens a pack in the preview sheet, ensure its content JSON
   // is loaded. Without this, packs the user hasn't already opened in the
@@ -482,7 +533,7 @@ export function TrackerTab({
             title: node.title,
             type: node.type,
             isPack: true,
-            wrong: records.reduce((n, r) => n + (r.correct ? 0 : 1), 0),
+            wrong: records.reduce((n, r) => n + (r.wrong ? 1 : 0), 0),
             flagged: records.reduce((n, r) => n + (r.flagged ? 1 : 0), 0),
             children: [],
           });
@@ -521,10 +572,11 @@ export function TrackerTab({
 
   // Start a brief tutor review of exactly the questions in a pack.
   const handleStartPackReview = React.useCallback(
-    (uid: string) => {
+    (uid: string, onlyKeys?: Set<string>) => {
       if (!onStartCustomSession) return;
       const items = resolveItems(uid);
-      const pool = items
+      const chosen = onlyKeys ? items.filter((it) => onlyKeys.has(it.key)) : items;
+      const pool = chosen
         .map((it) => it.question)
         .filter((q): q is PoolQuestion => q !== null);
       if (pool.length === 0) return;
@@ -536,12 +588,13 @@ export function TrackerTab({
           : "quiz",
         mode: "tutor",
         dismissAfterCorrect,
+        progressResolution,
       });
       setPreviewUid(null);
       setSelectedKeys(new Set());
       haptic("success");
     },
-    [onStartCustomSession, resolveItems, data, contentByUid, dismissAfterCorrect, t],
+    [onStartCustomSession, resolveItems, data, contentByUid, dismissAfterCorrect, progressResolution, t],
   );
 
   // Select / deselect every question in the previewed pack.
@@ -592,12 +645,15 @@ export function TrackerTab({
       engine: pool[0]?.sourceUid ? (contentByUid.get(pool[0].sourceUid!)?.type as EngineType) ?? "quiz" : "quiz",
       mode: "tutor",
       dismissAfterCorrect,
+      progressResolution,
     });
     // Clear selection after starting.
     setSelectedKeys(new Set());
+    haptic("success");
   };
 
   const toggleSelected = (key: string) => {
+    haptic("selection");
     setSelectedKeys((prev) => {
       const next = new Set(prev);
       if (next.has(key)) next.delete(key);
@@ -607,11 +663,22 @@ export function TrackerTab({
   };
 
   const toggleAllVisible = () => {
+    haptic("selection");
     setSelectedKeys((prev) => {
-      if (prev.size === visibleRecords.length) return new Set();
-      return new Set(visibleRecords.map((r) => r.key));
+      if (prev.size === laneRecords.length) return new Set();
+      return new Set(laneRecords.map((r) => r.key));
     });
   };
+
+  // A resolution or lane switch changes which records are on screen; stale
+  // keys would silently ride into the review pool. Prune them on change.
+  React.useEffect(() => {
+    const visible = new Set(laneRecords.map((r) => r.key));
+    setSelectedKeys((prev) => {
+      const next = new Set([...prev].filter((k) => visible.has(k)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [laneRecords]);
 
   /**
    * Build a PoolQuestion[] for a saved session by loading each distinct
@@ -708,7 +775,11 @@ export function TrackerTab({
     async (s: SavedSession, resolution: ProgressResolution, rememberDefault: boolean) => {
       if (!onStartCustomSession) return;
       setRetakeAsk(null);
-      if (rememberDefault) void quizSettings.save({ progressResolution: resolution });
+      if (rememberDefault) {
+        void quizSettings.save({ progressResolution: resolution });
+        setProgressResolution(resolution);
+        setRetakeResolution(resolution);
+      }
       setBusy(s.id + "-retake");
       setSessionError(null);
       try {
@@ -1274,25 +1345,28 @@ export function TrackerTab({
       </div>
       )}
 
-      {/* Wrong & Flagged browser + Start review */}
+      {/* Wrong & Flagged — two lanes, one shared resolution model */}
       <div>
         <SectionHeading
           icon={Flag}
           actions={
-            <div className="flex items-center gap-3">
-              <button
-                onClick={() => setShowDismissed((s) => !s)}
-                className="text-xs text-muted-foreground hover:text-foreground transition-colors"
+            <div className="flex items-center gap-1.5">
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  haptic("selection");
+                  setShowDismissed((s) => !s);
+                  if (lane === "dismissed") setLane("wrong");
+                }}
+                className="text-xs text-muted-foreground"
               >
                 {showDismissed ? t("qbank.tracker.hideDismissed") : t("qbank.tracker.showDismissed")}
-              </button>
-              {visibleRecords.length > 0 && (
-                <button
-                  onClick={toggleAllVisible}
-                  className="text-xs text-primary hover:underline"
-                >
+              </Button>
+              {laneRecords.length > 0 && (
+                <Button variant="ghost" size="sm" onClick={toggleAllVisible} className="text-xs text-primary">
                   {t("qbank.tracker.selectAll")}
-                </button>
+                </Button>
               )}
             </div>
           }
@@ -1300,7 +1374,45 @@ export function TrackerTab({
           {t("qbank.tracker.wrongAndFlagged")}
         </SectionHeading>
 
-        {visibleRecords.length === 0 ? (
+        <OslerCard padding="compact" className="mb-3">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-center">
+            <StatTile label={t("qbank.tracker.wrongLabel")} value={totalWrong} icon={CircleAlert} color="destructive" compact />
+            <StatTile label={t("qbank.tracker.flaggedLabel")} value={totalFlagged} icon={Bookmark} color="warning" compact />
+            <SegmentedControl<"wrong" | "flagged" | "dismissed">
+              label={t("qbank.tracker.wrongAndFlagged")}
+              value={lane}
+              fullWidth
+              className="col-span-2 sm:col-span-1 sm:w-72"
+              options={[
+                { value: "wrong", label: t("qbank.tracker.wrongLabel"), icon: CircleAlert },
+                { value: "flagged", label: t("qbank.tracker.flaggedLabel"), icon: Bookmark },
+                ...(showDismissed ? [{ value: "dismissed" as const, label: t("qbank.tracker.dismissed"), icon: CheckCircle2 }] : []),
+              ]}
+              onChange={(next) => { haptic("selection"); setLane(next); setPreviewUid(null); }}
+            />
+          </div>
+          <AnimatedDisclosure label={t("qbank.progressResolution")} icon={History} defaultOpen={false} className="mt-3">
+            <p className="mb-2 text-xs text-muted-foreground">{t("qbank.progressResolutionHint")}</p>
+            <div className="flex flex-wrap gap-2">
+              <Pill
+                active={progressResolution === "override"}
+                onClick={() => { haptic("selection"); setProgressResolution("override"); }}
+                aria-label={t("qbank.progressResolutionOverride")}
+              >
+                {t("qbank.progressResolutionOverride")}
+              </Pill>
+              <Pill
+                active={progressResolution === "accumulate"}
+                onClick={() => { haptic("selection"); setProgressResolution("accumulate"); }}
+                aria-label={t("qbank.progressResolutionAccumulate")}
+              >
+                {t("qbank.progressResolutionAccumulate")}
+              </Pill>
+            </div>
+          </AnimatedDisclosure>
+        </OslerCard>
+
+        {laneRecords.length === 0 ? (
           <EmptyState icon={Flag} title={t("qbank.tracker.noRecords")} />
         ) : (
           <>
@@ -1312,7 +1424,7 @@ export function TrackerTab({
               <label className="flex items-center gap-2 text-xs cursor-pointer">
                 <Checkbox
                   checked={dismissAfterCorrect}
-                  onCheckedChange={(checked) => setDismissAfterCorrect(checked === true)}
+                  onCheckedChange={(checked) => { haptic("selection"); setDismissAfterCorrect(checked === true); }}
                   aria-label={t("qbank.tracker.removeOnCorrect")}
                 />
                 {t("qbank.tracker.removeOnCorrect")}
@@ -1327,10 +1439,10 @@ export function TrackerTab({
               </Button>
             </div>
 
-            {/* Wrong & Flagged browser — grouped by the content hierarchy */}
+            {/* Lane browser — grouped by the content hierarchy */}
             <TrackerTree
               nodes={trackerTree}
-              label={t("qbank.tracker.wrongAndFlagged")}
+              label={lane === "wrong" ? t("qbank.tracker.wrongLabel") : lane === "flagged" ? t("qbank.tracker.flaggedLabel") : t("qbank.tracker.dismissed")}
               selectedUid={previewUid}
               onOpenPack={(node) => {
                 setPreviewUid(node.uid);
@@ -1348,7 +1460,7 @@ export function TrackerTab({
               selectedKeys={selectedKeys}
               onToggleRecord={toggleSelected}
               onToggleAll={() => previewUid && handleTogglePackSelection(previewUid)}
-              onStartReview={() => previewUid && handleStartPackReview(previewUid)}
+              onStartReview={() => previewUid && handleStartPackReview(previewUid, selectedKeys)}
             />
           </>
         )}

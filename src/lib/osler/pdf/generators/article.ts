@@ -11,6 +11,7 @@ import { F, hs } from "../fonts";
 import { normalizeText, stripHtml, stripMd, tlabel } from "../text";
 import { PdfDoc } from "../doc";
 import type { ArticlePdfConfig } from "../types";
+import { applyPdfBranding } from "../branding";
 
 /** Inline formatting run parsed from article HTML. */
 interface ArticleRun {
@@ -256,10 +257,13 @@ function parseArticleBlocks(html: string): ArticleBlock[] {
         return;
       }
       case "div": {
-        if (el.classList.contains("osler-widget")) {
-          const name = el.getAttribute("data-widget") ?? "widget";
-          const label = el.getAttribute("data-widget-label") ?? name;
-          blocks.push({ type: "code", lines: [`[Widget: ${label} (${name})]`] });
+        // The sanitized article HTML keeps the authored `data-widget`
+        // attribute; the `osler-widget` class only exists in the Milkdown
+        // node view and never reaches the PDF path.
+        const widget = el.getAttribute("data-widget");
+        if (widget) {
+          const label = el.getAttribute("data-widget-label") ?? widget;
+          blocks.push({ type: "code", lines: [`[Widget: ${label} (${widget})]`] });
           return;
         }
         if (el.classList.contains("osler-mermaid")) {
@@ -478,7 +482,7 @@ export async function generateArticlePdf(cfg: ArticlePdfConfig): Promise<jsPDF> 
 
   if (opts.includeCover) {
     doc.drawCover(
-      {
+      applyPdfBranding({
         title: cfg.title,
         subtitle: cfg.subtitle,
         eyebrow: t("pdf.tpl.libraryArticle"),
@@ -486,7 +490,7 @@ export async function generateArticlePdf(cfg: ArticlePdfConfig): Promise<jsPDF> 
         date: doc.formatToday(),
         logoDataUrl: opts.logoDataUrl,
         features: [t("pdf.tpl.feature.printedFromLibrary")],
-      },
+      }, opts.branding),
       0,
       0,
     );
