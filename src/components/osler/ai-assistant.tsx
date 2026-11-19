@@ -31,20 +31,7 @@ import { ThinkingStatus } from "@/components/osler/thinking-status";
 import { StreamingMarkdown } from "@/components/osler/streaming-markdown";
 import { MOTION_TRANSITION, MOTION_SPRING } from "@/lib/osler/motion";
 
-const MODELS = [
-  ["gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite (default, fastest & cost-efficient)"],
-  ["gemini-3.8-flash", "Gemini 3.8 Flash (newest, most capable Flash)"],
-  ["gemini-3.7-flash", "Gemini 3.7 Flash (previous-gen, capable Flash)"],
-  ["gemini-3.6-flash", "Gemini 3.6 Flash (fast & efficient)"],
-  ["gemini-3.5-flash", "Gemini 3.5 Flash (stable, high-throughput)"],
-  ["gemini-3.1-flash-lite", "Gemini 3.1 Flash-Lite (fast & modern)"],
-  ["gemini-3.1-pro-preview", "Gemini 3.1 Pro Preview (most capable, premium)"],
-  ["gemini-3-flash-preview", "Gemini 3 Flash Preview (experimental)"],
-  ["gemma-4-26b-a4b-it", "Gemma 4 26B IT (open model, strong & free)"],
-  ["gemma-4-31b-it", "Gemma 4 31B IT (larger open model)"],
-  ["gemini-2.5-flash-lite", "Gemini 2.5 Flash-Lite (budget fallback)"],
-  ["gemini-2.5-flash", "Gemini 2.5 Flash (older fallback)"],
-] as const;
+import { GEMINI_MODELS as MODELS, DEFAULT_GEMINI_MODEL } from "@/lib/osler/gemini-models";
 
 const STORAGE_KEYS = {
   apiKey: "osler_gemini_api_key",
@@ -144,7 +131,7 @@ export function AiAssistant({
   const [showContext, setShowContext] = React.useState(false);
 
   const [apiKey, setApiKey] = React.useState("");
-  const [model, setModel] = React.useState<string>(MODELS[0][0]);
+  const [model, setModel] = React.useState<string>(DEFAULT_GEMINI_MODEL);
   const [maxWait, setMaxWait] = React.useState("30");
 
   const scrollRef = React.useRef<HTMLDivElement>(null);
@@ -168,7 +155,7 @@ export function AiAssistant({
 
   React.useEffect(() => {
     setApiKey(localStorage.getItem(STORAGE_KEYS.apiKey) || "");
-    setModel(localStorage.getItem(STORAGE_KEYS.model) || MODELS[0][0]);
+    setModel(localStorage.getItem(STORAGE_KEYS.model) || DEFAULT_GEMINI_MODEL);
     setMaxWait(localStorage.getItem(STORAGE_KEYS.maxWait) || "30");
   }, []);
 
