@@ -21,7 +21,8 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { ENGINE_META } from "@/lib/osler/content";
 import { cn } from "@/lib/utils";
-import type { AnalyticsContent } from "@/components/osler/admin/admin-api";
+import { analyticsApi, type AnalyticsContent } from "@/components/osler/admin/admin-api";
+import { toast } from "@/hooks/use-toast";
 
 interface AnalyticsContentPanelProps {
   data: AnalyticsContent | null;
@@ -89,12 +90,21 @@ export function AnalyticsContentPanel({ data, loading }: AnalyticsContentPanelPr
   const [cardOpen, setCardOpen] = React.useState(false);
   const [cardSpec, setCardSpec] = React.useState<CardSpec | null>(null);
 
-  const openLearnersCard = () => {
+  const openLearnersCard = async () => {
     if (!data?.topUsers.length) return;
     haptic("selection");
+    // Pull a 30-day window just for the card; the panel itself stays all-time.
+    // An older worker ignores `window`, so this degrades to the loaded list.
+    let learners = data.topUsers.slice(0, 5);
+    try {
+      const monthly = await analyticsApi.content(5, 30);
+      if (monthly.topUsers.length) learners = monthly.topUsers.slice(0, 5);
+    } catch {
+      toast({ title: t("admin.cards.fromLearners.fallback"), variant: "default" });
+    }
     setCardSpec(specFromTopUsers({
       siteName: getSiteName(),
-      users: data.topUsers.slice(0, 5).map((u) => ({
+      users: learners.map((u) => ({
         name: u.username,
         attempts: u.attempts,
         accuracy: u.accuracy ?? undefined,

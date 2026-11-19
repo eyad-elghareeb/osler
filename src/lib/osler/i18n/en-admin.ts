@@ -2166,7 +2166,8 @@ export const enAdmin = {
     "admin.cards.fromExam.support": "{exam} · top three scores",
     "admin.cards.fromLearners.action": "Make card",
     "admin.cards.fromLearners.eyebrow": "TOP LEARNERS",
-    "admin.cards.fromLearners.title": "Most active this month",
+    "admin.cards.fromLearners.title": "Top monthly learners",
+    "admin.cards.fromLearners.fallback": "Monthly data unavailable — using the all-time list.",
     "admin.cards.fromLearners.support": "The learners keeping the streak alive",
     "admin.cards.fromLearners.attemptUnit": "{n} questions",
 

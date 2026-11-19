@@ -1550,7 +1550,7 @@ export const analyticsApi = {
                                                     req<AnalyticsApiPerformance>(`/v1/admin/analytics/api-performance?range=${range}&limit=${limit}`),
   ai:             (range: AnalyticsRange = "24h") =>
                                                     req<AnalyticsAi>(`/v1/admin/analytics/ai?range=${range}`),
-  content:         (limit = 20)                   => req<AnalyticsContent>(`/v1/admin/analytics/content?limit=${limit}`),
+  content:         (limit = 20, windowDays = 0)   => req<AnalyticsContent>(`/v1/admin/analytics/content?limit=${limit}&window=${windowDays}`),
   cloudflareLimits: ()                            => req<CloudflareLimitsData>("/v1/admin/analytics/cloudflare-limits"),
 };
 
