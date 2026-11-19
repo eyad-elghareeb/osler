@@ -3808,13 +3808,15 @@ async function persistManifestTree(env: Env, category: string, flatNodes: Map<st
   if (!contentOrderOverride && ledger) ledger.used += 1;
   // Nodes can arrive here from a full scan, an incremental update or a
   // partial merge. Incremental nodes are the SAME objects parsed out of the
-  // previous manifest, so a rank removed from config (or a transient config
-  // read failure) must be deleted explicitly — stamping only when a rank
-  // exists would pin the stale order forever.
-  for (const [fp, node] of flatNodes.entries()) {
-    const rank = contentOrder[contentOrderKey(category, fp)];
-    if (rank !== undefined) node.order = rank;
-    else delete node.order;
+  // previous manifest, so a rank REMOVED from config must be deleted
+  // explicitly — stamping only when a rank exists would pin stale order.
+  // But a failed config read returns null: never wipe ranks in that case.
+  if (contentOrder) {
+    for (const [fp, node] of flatNodes.entries()) {
+      const rank = contentOrder[contentOrderKey(category, fp)];
+      if (rank !== undefined) node.order = rank;
+      else delete node.order;
+    }
   }
   // Rebuild tree
   for (const n of flatNodes.values()) n.items = [];
