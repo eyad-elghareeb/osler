@@ -27,7 +27,7 @@
  */
 
 import * as React from "react";
-import { motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ArrowLeft, ChevronRight, Folder, ListChecks, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -195,6 +195,9 @@ export function ContentFolderBrowser({
   const countFor = (node: ContentTreeNode) =>
     questionCount ? questionCount(node) : node.questionCount ?? 0;
 
+  const scopeLabel = current ? current.title : labels.back;
+  const scopeAction = allScopeSelected ? (labels.clearAll ?? labels.selectAll) : labels.selectAll;
+
   return (
     <div
       className={cn(
@@ -202,22 +205,32 @@ export function ContentFolderBrowser({
         className,
       )}
     >
-      {onToggleAll && scopeUids.length > 0 && (
-        <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-border bg-card px-3 py-1.5">
-          <span className="min-w-0 truncate text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
-            {current ? current.title : labels.back}
-          </span>
-          <Button
-            variant="link"
-            size="sm"
-            className="h-7 shrink-0 text-xs"
-            onClick={toggleAllScope}
-            disabled={disabled}
+      <AnimatePresence initial={false}>
+        {onToggleAll && scopeUids.length > 0 && (
+          <motion.div
+            key="scope-bar"
+            initial={{ opacity: 0, y: -offset }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -offset }}
+            transition={transition}
+            className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-border bg-card px-3 py-1.5"
           >
-            {allScopeSelected ? (labels.clearAll ?? labels.selectAll) : labels.selectAll}
-          </Button>
-        </div>
-      )}
+            <span className="min-w-0 truncate text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+              {scopeLabel}
+            </span>
+            <Button
+              variant="link"
+              size="sm"
+              className="shrink-0"
+              onClick={toggleAllScope}
+              disabled={disabled}
+              aria-label={scopeAction ? `${scopeAction} · ${scopeLabel}` : undefined}
+            >
+              {scopeAction}
+            </Button>
+          </motion.div>
+        )}
+      </AnimatePresence>
       {current ? (
         /* Subfolder view — the children of the folder that is open. */
         <motion.div

@@ -955,7 +955,10 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
   // worker's PUT replaces the whole document; a manifest rebuild then pushes
   // the new order to students on their next hub load.
   const reorderNode = React.useCallback((node: ContentTreeNode, delta: number) => {
-    if (node.kind !== "folder" || isDraftsFolder(node) || !node.r2Key) return;
+    // Only published folders have a student-facing order — a staged or draft
+    // pack has no manifest node to move, so reordering it would silently do
+    // nothing and then toast success.
+    if (node.kind !== "folder" || isDraftsFolder(node) || !node.r2Key?.startsWith("content-files/")) return;
     const found = findSiblings(unifiedTree, node.id);
     if (!found) return;
     const { siblings, index } = found;
@@ -968,7 +971,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
     const updated = { ...contentOrder };
     for (let i = 0; i < reordered.length; i++) {
       const sib = reordered[i];
-      if (sib.kind !== "folder" || isDraftsFolder(sib) || !sib.r2Key) continue;
+      if (sib.kind !== "folder" || isDraftsFolder(sib) || !sib.r2Key?.startsWith("content-files/")) continue;
       const rel = stripKeyspace(sib.r2Key);
       if (rel) updated[rel] = i;
     }
@@ -978,8 +981,11 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
     void (async () => {
       const cfg = await adminApi.getSiteConfig();
       await adminApi.putSiteConfig({ ...cfg, contentOrder: updated });
-      if (category) await adminApi.regenerateManifest(category);
+      // The rank is already persisted here. Apply it locally before the
+      // rebuild so a rebuild failure leaves the admin view consistent with
+      // what a reload would show.
       setContentOrder(updated);
+      if (category) await adminApi.regenerateManifest(category);
       haptic("success");
       toast({ title: t("admin.studio.reorder.saved") });
     })().catch((err) => {
@@ -1453,6 +1459,8 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
                   onRename={actions.openRenameDialog}
                   onDelete={actions.openDeleteDialog}
                   onMove={(nodes) => actions.openMoveDialog(nodes)}
+                  onMoveUp={contextActions.onMoveUp}
+                  onMoveDown={contextActions.onMoveDown}
                   onDuplicate={actions.duplicate}
                   onDownload={actions.download}
                   onExport={(nodes) => openExportDialog(nodes)}
@@ -1530,6 +1538,8 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
                 onRename={actions.openRenameDialog}
                 onDelete={actions.openDeleteDialog}
                 onMove={(nodes) => actions.openMoveDialog(nodes)}
+                onMoveUp={contextActions.onMoveUp}
+                onMoveDown={contextActions.onMoveDown}
                 onDuplicate={actions.duplicate}
                 onDownload={actions.download}
                 onExport={(nodes) => openExportDialog(nodes)}
