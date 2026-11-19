@@ -956,6 +956,16 @@ export interface QuestionChoiceStats {
   /** Option count recorded when the counter was written — lets the client
    *  detect aggregates that went stale after the pack was edited. */
   oc: number;
+  /** Whole percentages precomputed by the worker's 12h cron. When absent
+   *  (older worker), clients derive the same value from c/t. */
+  p?: number[];
+}
+
+interface QuestionStatsResponse {
+  stats: Record<string, QuestionChoiceStats>;
+  percentages?: Record<string, number[]>;
+  computedAt?: number;
+  source?: "cron" | "live";
 }
 
 /** Report answered choices for a finished session. `answers` entries are
@@ -970,11 +980,16 @@ export async function reportQuestionStats(uid: string, aid: string, answers: Arr
 /** Fetch aggregated choice stats for every question in a pack. Throws on failure. */
 export async function fetchQuestionStats(uid: string): Promise<Record<string, QuestionChoiceStats>> {
   const session = readCloudSession();
-  const result = await request<{ stats: Record<string, QuestionChoiceStats> }>(
+  const result = await request<QuestionStatsResponse>(
     `/v1/qbank/stats?uid=${encodeURIComponent(uid)}`,
     { method: "GET" },
     session?.token,
   );
+  // Fold the precomputed percentages into each stat so every consumer gets
+  // them without a second fetch or a second shape to handle.
+  for (const [qid, stat] of Object.entries(result.stats)) {
+    if (!stat.p && result.percentages?.[qid]) stat.p = result.percentages[qid];
+  }
   return result.stats;
 }
 

@@ -111,9 +111,8 @@ bindings = [{ name = "USER_SYNC_HUB", class_name = "UserSyncHub" }]
 tag = "v1"
 new_sqlite_classes = ["UserSyncHub"]
 
-# Cron triggers — runs the cleanup job (expired sessions, OAuth states,
-# password-reset tokens, audit-log entries older than 1 year). The free tier
-# allows up to 5 cron triggers.
+# Cron trigger — cleanup hourly; answer stats precomputed at 00:00/12:00 UTC
+# by the same handler. Keep this block identical to wrangler.toml.
 [triggers]
 crons = ["0 * * * *"]
 

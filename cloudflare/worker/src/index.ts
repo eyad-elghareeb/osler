@@ -47,6 +47,14 @@ import { handleMcpUploadRequest } from "./mcp/upload-route";
 import { UserSyncHub, mintRealtimeTicket, verifyRealtimeTicket, REALTIME_TICKET_TTL_MS } from "./realtime-hub";
 import { asTicketSource } from "./support-ticket-sources";
 import { planShed, type ShedCandidate } from "./analytics-shed";
+import {
+  QBANK_STATS_MAX_OPTIONS,
+  type ChoiceCountRow,
+  type ChoiceCounts,
+  groupChoiceRows,
+  qstatsMinSample,
+  toPercentages,
+} from "./question-stats-aggregate";
 import { parseHttpRange } from "./http-range";
 import { getObjectMeta, setObjectMeta } from "./media-meta";
 import { buildAdminUsersListQuery } from "./admin-users";
@@ -293,13 +301,9 @@ const ANALYTICS_JS_ERROR_DAILY_WRITE_CAP = 2_000;
 // in question_choice_stats, one upsert row per answered question per finished
 // session. Caps bound the shared D1 write quota independently of analytics.
 const QBANK_STATS_MAX_BATCH = 250;
-const QBANK_STATS_MAX_OPTIONS = 12;
 const QBANK_STATS_ID_MAX_LEN = 160;
-// Percentages are hidden below this respondent count so individuals in small
-// cohorts can't be identified from an unusual choice. Instances can override
-// it per-deployment via the QBANK_STATS_MIN_SAMPLE env var (e.g. "1" on a
-// small self-hosted instance, where the default would hide all data).
-const QBANK_STATS_DEFAULT_MIN_SAMPLE = 5;
+// Options/min-sample live in the shared pure aggregation module so the cron,
+// the student read and the admin read cannot drift.
 // Logical rows/day for choice-stats reports, sized in D1's BILLED units: each
 // answer writes a stats upsert (PK + updated_at index + row ≈ 2.3) and a
 // respondent insert (PK + created_at index + row ≈ 3), so this bound is worth
@@ -314,14 +318,6 @@ const QBANK_STATS_DAILY_WRITE_CAP = 10_000;
  *  nothing — only a longer interval does. See the heartbeat in `requireUser`
  *  for the full write-budget argument. */
 const SESSION_BEAT_INTERVAL_MS = 5 * 60 * 1000;
-
-/** Resolve the effective student-facing minimum sample from the environment.
- *  Invalid/absent values fall back to the privacy-safe default of 5. */
-function qstatsMinSample(env: Env): number {
-  const raw = Number(env.QBANK_STATS_MIN_SAMPLE);
-  if (!Number.isFinite(raw) || raw < 0) return QBANK_STATS_DEFAULT_MIN_SAMPLE;
-  return Math.min(50, Math.floor(raw));
-}
 
 // Contributor dedup: each (contributor, question) pair increments the
 // aggregate counters exactly once, ever. Respondent rows are pruned after
@@ -599,6 +595,16 @@ const SHARD_SCHEMA_SQL: Record<"sync" | "telemetry", string[]> = {
   id       INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
   last_day TEXT NOT NULL
 )`,
+    // Precomputed student-facing choice stats. The 12h cron refreshes each
+    // pack's JSON blob from question_choice_stats; students read ONLY this
+    // table instead of aggregating raw counters on every request.
+    `CREATE TABLE IF NOT EXISTS question_choice_stats_cache (
+  uid                TEXT NOT NULL PRIMARY KEY,
+  stats              TEXT NOT NULL,
+  percentages        TEXT NOT NULL,
+  computed_at        INTEGER NOT NULL,
+  source_max_updated INTEGER NOT NULL
+) WITHOUT ROWID`,
   ],
 };
 
@@ -2296,6 +2302,56 @@ async function dispatchWebhook(env: Env, event: string, payload: Record<string, 
 }
 
 // ─── Maintenance cron ────────────────────────────────────────────────────────
+
+/** The single configured cron is hourly; the heavy answer-stat precompute
+ *  gates on the UTC hour so it runs at 00:00 and 12:00 without a second,
+ *  overlapping trigger (which would double-run every other maintenance job). */
+const QSTATS_REFRESH_HOURS = new Set([0, 12]);
+
+/**
+ * Rebuild the student-facing answer-stat cache from the raw counter table.
+ *
+ * Uses the updated_at watermark so a run only recomputes packs whose source
+ * actually changed — the raw table is never pruned, so a full scan would grow
+ * unbounded. Both the grouped counts and the PERCENTAGES the student renders
+ * are computed here, with the privacy min-sample gate applied. Admin keeps
+ * reading the raw table at minSample=0.
+ */
+async function refreshQuestionStatsCache(env: Env): Promise<void> {
+  await ensureShardSchema(env, "telemetry");
+  const db = telemetryDb(env);
+  try {
+    const [cached, sources] = await Promise.all([
+      db.prepare("SELECT uid, source_max_updated FROM question_choice_stats_cache").all<{ uid: string; source_max_updated: number }>(),
+      db.prepare(`SELECT s.uid AS uid, MAX(s.updated_at) AS max_updated
+        FROM question_choice_stats s
+        LEFT JOIN question_choice_stats_cache c ON c.uid = s.uid
+        GROUP BY s.uid
+        ORDER BY (c.uid IS NULL) DESC, COALESCE(c.computed_at, 0) ASC
+        LIMIT 500`).all<{ uid: string; max_updated: number }>(),
+    ]);
+    const watermarks = new Map((cached.results ?? []).map((r) => [r.uid, r.source_max_updated]));
+    const minSample = qstatsMinSample(env);
+    const computedAt = now();
+    for (const source of sources.results ?? []) {
+      if ((watermarks.get(source.uid) ?? -1) >= source.max_updated) continue;
+      const rows = await db.prepare(
+        "SELECT qid, choice, options_count, count FROM question_choice_stats WHERE uid = ?"
+      ).bind(source.uid).all<ChoiceCountRow>();
+      const stats = groupChoiceRows(rows.results ?? [], minSample);
+      await db.prepare(
+        `INSERT INTO question_choice_stats_cache (uid, stats, percentages, computed_at, source_max_updated)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(uid) DO UPDATE SET
+           stats = excluded.stats, percentages = excluded.percentages,
+           computed_at = excluded.computed_at, source_max_updated = excluded.source_max_updated`
+      ).bind(source.uid, JSON.stringify(stats), JSON.stringify(toPercentages(stats)), computedAt, source.max_updated).run();
+    }
+  } catch (error) {
+    // Cached reads have a live fallback, so a failed precompute is not fatal.
+    console.error("[qstats] cache refresh failed:", error);
+  }
+}
 
 async function cleanupStale(env: Env, _log?: Logger): Promise<void> {
   const log = _log || createLogger();
@@ -4575,6 +4631,35 @@ async function handleQuestionStatsGet(url: URL, env: Env, origin: string, log: L
   const uid = sanitizeStatsId(url.searchParams.get("uid"));
   if (!uid) return json({ error: "Missing uid" }, 400, origin, log);
 
+  // Preferred path: one primary-key read of the cron-precomputed blob. The
+  // payload already carries the privacy gate and the rendered percentages, so
+  // no grouping or division happens on the student's request.
+  try {
+    const cached = await telemetryDb(env).prepare(
+      "SELECT stats, percentages, computed_at FROM question_choice_stats_cache WHERE uid = ?"
+    ).bind(uid).first<{ stats: string; percentages: string; computed_at: number }>();
+    if (cached) {
+      // Re-apply the CURRENT privacy gate. The cron wrote it at its own
+      // config, but an operator can raise QBANK_STATS_MIN_SAMPLE and redeploy;
+      // serving the older, smaller cohorts for 12h would violate the new rule.
+      const minSample = qstatsMinSample(env);
+      const allStats = JSON.parse(cached.stats) as Record<string, ChoiceCounts>;
+      const allPcts = JSON.parse(cached.percentages) as Record<string, number[]>;
+      const stats: Record<string, ChoiceCounts> = {};
+      const percentages: Record<string, number[]> = {};
+      for (const [qid, stat] of Object.entries(allStats)) {
+        if (stat.t < minSample) continue;
+        stats[qid] = stat;
+        if (allPcts[qid]) percentages[qid] = allPcts[qid];
+      }
+      return json({ stats, percentages, computedAt: cached.computed_at, source: "cron" }, 200, origin, log);
+    }
+  } catch (error) {
+    log.warn("choice stats cache read failed — falling back to live", { error: String(error) });
+  }
+
+  // Fallback for fresh installs / first 12h before the first cron run: the
+  // historical live aggregation, still gated by the min-sample rule.
   interface StatsRow { qid: string; choice: number; options_count: number; count: number }
   let rows: StatsRow[];
   try {
@@ -4586,39 +4671,8 @@ async function handleQuestionStatsGet(url: URL, env: Env, origin: string, log: L
     return json({ error: "Failed to read choice stats" }, 500, origin, log);
   }
 
-  // Drop questions below the minimum sample so percentages can't single out
-  // individuals in tiny cohorts (the admin endpoint sees raw numbers).
-  return json({ stats: groupChoiceRows(rows || [], qstatsMinSample(env)) }, 200, origin, log);
-}
-
-/** Group raw counter rows into dense per-choice arrays. Rows with an
- *  out-of-range choice are dropped defensively; questions whose total is
- *  below `minSample` are omitted (pass 0 for raw/admin views). */
-function groupChoiceRows(rows: Array<{ qid: string; choice: number; options_count: number; count: number }>, minSample: number): Record<string, { c: number[]; t: number; oc: number }> {
-  const grouped = new Map<string, Map<number, number>>();
-  const optionCounts = new Map<string, number>();
-  for (const row of rows) {
-    if (!row || typeof row.qid !== "string") continue;
-    let counts = grouped.get(row.qid);
-    if (!counts) grouped.set(row.qid, (counts = new Map()));
-    counts.set(row.choice, (counts.get(row.choice) ?? 0) + (row.count ?? 0));
-    if ((row.options_count ?? 0) > (optionCounts.get(row.qid) ?? 0)) {
-      optionCounts.set(row.qid, row.options_count);
-    }
-  }
-  const stats: Record<string, { c: number[]; t: number; oc: number }> = {};
-  for (const [qid, counts] of grouped) {
-    const choices = [...counts.keys()].sort((a, b) => a - b);
-    if (choices.length === 0 || choices[choices.length - 1] >= QBANK_STATS_MAX_OPTIONS) continue;
-    // DENSE array indexed by choice position — unchosen options must occupy
-    // (and report as) 0, or the client's c[idx] lookup would misalign.
-    const maxIdx = choices[choices.length - 1];
-    const c = Array.from({ length: maxIdx + 1 }, (_, i) => counts.get(i) ?? 0);
-    const total = c.reduce((sum, n) => sum + n, 0);
-    if (total < minSample) continue;
-    stats[qid] = { c, t: total, oc: optionCounts.get(qid) ?? 0 };
-  }
-  return stats;
+  const stats = groupChoiceRows(rows || [], qstatsMinSample(env));
+  return json({ stats, percentages: toPercentages(stats), source: "live" }, 200, origin, log);
 }
 
 /* ── Analytics read (admin only) ──
@@ -9113,6 +9167,12 @@ export default {
       // Exam mode: grade in-progress attempts whose deadline passed without
       // an explicit submit (their last autosaved answers become the verdict).
       ctx.waitUntil(sweepExpiredExamAttempts(env));
+      // Precompute student-facing answer stats at 00:00/12:00 UTC. Reuse the
+      // single hourly trigger — a second overlapping expression would run all
+      // the maintenance above twice at those hours.
+      if (QSTATS_REFRESH_HOURS.has(new Date(event.scheduledTime).getUTCHours())) {
+        ctx.waitUntil(refreshQuestionStatsCache(env));
+      }
     }
   },
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {

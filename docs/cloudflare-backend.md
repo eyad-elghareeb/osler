@@ -12,7 +12,7 @@ For the **full HTTP API reference**, see [`api-reference.md`](./api-reference.md
 | --- | --- |
 | `src/index.ts` | Email/password & Google OAuth authentication, PBKDF2 password hashing, HMAC-signed session tokens with server-side revocation, roles (`student` / `content_admin` / `admin`), password reset, account management, content management (R2-backed draft/pending/published workflow), admin audit log, rate limiting, security headers, and sync API. |
 | `migrations/0001_schema.sql` | Consolidated D1 schema in one file (first-time setup applies a single migration): users, sessions, password-reset tokens, and progress documents; Google identity links (`auth_identities`), OAuth state tokens (`oauth_states`), and single-use handoffs (`auth_handoffs`); R2-backed content objects (`content_objects` with draft/pending/published/rejected workflow) and admin audit log (`admin_audit`); FTS5 search index + triggers; analytics events; login lockout; QBank choice stats; support tickets; MCP API tokens + OAuth clients/codes; webhook registry; and all performance/security indexes. |
-| `wrangler.toml` | Workers, D1 + R2 config, and hourly cron trigger for cleanup. |
+| `wrangler.toml` | Workers, D1 + R2 config, hourly cleanup cron and twice-daily answer-stat precompute. |
 | `.dev.vars.example` | Secret names template (never commit `.dev.vars`). |
 | `.env.example` | Same reference, suitable for documentation purposes. |
 | `README.md` | Quick deployment summary. |
@@ -233,13 +233,12 @@ Local IndexedDB remains the primary offline storage. While online, progress even
 
 ## Cron Trigger
 
-The `[triggers] crons = ["0 * * * *"]` entry in `wrangler.toml` runs the `scheduled` handler hourly. The handler:
+The `[triggers]` block in `wrangler.toml` registers two crons:
 
-1. Deletes expired `oauth_states`, `auth_handoffs`, `password_reset_tokens`.
-2. Deletes expired or revoked `sessions`.
-3. Deletes `admin_audit` entries older than 1 year (365 days).
+- `"0 * * * *"` — hourly cleanup: expired `oauth_states`, `auth_handoffs`, `password_reset_tokens`, sessions, email logs and old audit rows; analytics rollups and bounded retention prunes.
+- `"0 0,12 * * *"` — twice-daily (00:00 and 12:00 UTC) precompute of student-facing answer statistics. It groups `question_choice_stats` into `question_choice_stats_cache`, applying the privacy min-sample gate and storing ready-to-render percentages. `GET /v1/qbank/stats` reads that single row; a live aggregation remains as a fallback for fresh installs. Only packs whose `updated_at` advanced are recomputed, so the scan stays bounded.
 
-This keeps D1 row counts within free-tier limits without affecting active users.
+This keeps D1 row counts within free-tier limits and removes per-request aggregation from the student read path without affecting active users.
 
 ## Migration Management
 
