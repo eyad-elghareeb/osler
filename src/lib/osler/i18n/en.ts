@@ -2625,6 +2625,7 @@ export const en = {
     "editor.embed.widgetHint": "Widgets are inert placeholders — interactive behaviour is added by the app, never by article HTML.",
     "editor.embed.insert": "Insert",
     "editor.embed.invalid": "Enter a valid HTTPS URL and widget name.",
+    "editor.embed.presetMismatch": "This URL is not a recognised embed page for that preset. Use the direct embed URL, or switch to Strict.",
     "editor.embed.embeddedContent": "Embedded content",
     "editor.embed.urlPlaceholder": "https://…",
     "editor.embed.widgetPlaceholder": "poll",
@@ -2731,7 +2732,7 @@ export const en = {
 
     // ── Cookie Consent ─────────────────────────────────────────────────────
     "consent.title": "Privacy Notice",
-    "consent.description": "Osler stores data locally on your device (IndexedDB) to power your study progress, offline access, and session state. No tracking cookies or third-party analytics are used. Limited anonymous performance telemetry may be collected when cloud sync is enabled; turn it off any time in Settings → Privacy & Analytics.",
+    "consent.description": "Osler stores data locally on your device (IndexedDB) to power your study progress, offline access, and session state. No tracking cookies or third-party analytics are used. Limited anonymous performance telemetry may be collected when this instance has a cloud backend configured; turn it off any time in Settings → Privacy & Analytics.",
     "consent.agreePrefix": "By continuing, you agree to our",
     "consent.and": "and",
     "consent.accept": "Got it",

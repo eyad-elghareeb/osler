@@ -2621,6 +2621,7 @@ export const ar = {
     "editor.embed.widgetHint": "الـ widgets عناصر ثابتة — التفاعل بيضيفه التطبيق مش HTML المقال.",
     "editor.embed.insert": "إدراج",
     "editor.embed.invalid": "اكتب رابط HTTPS واسم widget صحيحين.",
+    "editor.embed.presetMismatch": "الرابط ده مش صفحة تضمين معروفة للإعداد ده. استخدم رابط التضمين المباشر أو حوّل لـ Strict.",
     "editor.embed.embeddedContent": "محتوى مدمج",
     "editor.embed.urlPlaceholder": "https://…",
     "editor.embed.widgetPlaceholder": "poll",
@@ -2726,7 +2727,7 @@ export const ar = {
     
 
     "consent.title": "إشعار خصوصية",
-    "consent.description": "Osler بيخزّن البيانات محلياً على جهازك (IndexedDB) عشان يشغّل تقدّمك الدراسي والوصول للأوفلاين وحالة الجلسة. ما بنستخدمش كوكيز تتبع ولا تحليلات طرف تالت. ممكن يتجمع قدر محدود من بيانات الأداء المجهولة لما تفعّل المزامنة السحابية؛ وتقدر توقفها في أي وقت من الإعدادات ← الخصوصية والتحليلات.",
+    "consent.description": "Osler بيخزّن البيانات محلياً على جهازك (IndexedDB) عشان يشغّل تقدّمك الدراسي والوصول للأوفلاين وحالة الجلسة. ما بنستخدمش كوكيز تتبع ولا تحليلات طرف تالت. ممكن يتجمع قدر محدود من بيانات الأداء المجهولة لما تكون النسخة متظبط عليها خادم سحابي؛ وتقدر توقفها في أي وقت من الإعدادات ← الخصوصية والتحليلات.",
     "consent.agreePrefix": "بالمتابعة، توافق على",
     "consent.and": "و",
     "consent.accept": "حسناً",
