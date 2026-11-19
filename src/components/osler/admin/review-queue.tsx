@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ClipboardList, CheckCircle2, XCircle, UploadCloud, FolderOpen, Loader2, ArrowUpDown, Pencil } from "lucide-react";
+import { ClipboardList, CheckCircle2, XCircle, UploadCloud, FolderOpen, Loader2, ArrowUpDown, Pencil, Eye } from "lucide-react";
 import { motion } from "framer-motion";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -34,6 +34,7 @@ import {
 } from "@/components/osler/admin/review-preview";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
+import { StudentPreviewDialog } from "@/components/osler/admin/student-preview-dialog";
 
 /** Category folders surfaced in the review queue's staged-uploads section.
  *  Mirrors the Content hub's unified browser so both views agree on the
@@ -98,6 +99,9 @@ export function ReviewQueue() {
 
   // Preview panel target.
   const [preview, setPreview] = useState<ReviewPreviewTarget | null>(null);
+  // Student-preview target — a pending submission rendered in the real
+  // QuizView before the admin decides to approve it.
+  const [studentPreview, setStudentPreview] = useState<ContentObject | null>(null);
 
   // Oldest first by default — stale submissions are the priority. Each
   // approval is an independent Worker round-trip, so batches run three at
@@ -724,6 +728,13 @@ export function ReviewQueue() {
                     <Button variant="outline" size="sm" onClick={() => router.push(`/admin/review?id=${encodeURIComponent(item.id)}`)}>
                       {t("admin.review.diff")}
                     </Button>
+                    {["quiz", "bank", "written", "mixed"].includes(item.content_type) && (
+                      <Button variant="outline" size="sm" onClick={() => { haptic("selection"); setStudentPreview(item); }}
+                        title={t("admin.preview.button")} aria-label={t("admin.preview.button")}>
+                        <Eye className="me-1.5 size-3.5" />
+                        {t("admin.preview.button")}
+                      </Button>
+                    )}
                     <Button
                       size="sm"
                       className="bg-success-soft text-success border border-success/30 hover:bg-success-soft/70"
@@ -939,6 +950,16 @@ export function ReviewQueue() {
           </div>
         </SheetContent>
       </Sheet>
+
+      {/* Student view of the pending submission, before approval. */}
+      <StudentPreviewDialog
+        open={studentPreview !== null}
+        onOpenChange={(o) => { if (!o) setStudentPreview(null); }}
+        itemId={studentPreview?.id ?? null}
+        title={studentPreview?.title}
+        engine={studentPreview?.content_type}
+        lang={studentPreview?.language}
+      />
 
       {/* Bulk reject reason dialog */}
       <AlertDialog open={rejectTargets !== null} onOpenChange={(o) => { if (!o) setRejectTargets(null); }}>

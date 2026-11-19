@@ -32,6 +32,7 @@ import {
   BellOff,
   FilePenLine,
   MessageSquareWarning,
+  Eye,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -94,6 +95,7 @@ import {
   type AdminSupportTicket,
 } from "@/components/osler/admin/admin-api";
 import { previewPublishChanges, type PublishPreview } from "@/lib/osler/publish-preview";
+import { StudentPreviewDialog } from "@/components/osler/admin/student-preview-dialog";
 import { useToast } from "@/hooks/use-toast";
 import { JsonCodeEditor } from "@/components/osler/admin/editors/json-code-editor";
 import {
@@ -215,6 +217,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   const [convertOpen, setConvertOpen] = React.useState(false);
   // Duplicate dialog state — intra-pack pairs merge in place, the library
   // tab scans every other MCQ pack read-only.
+  const [previewOpen, setPreviewOpen] = React.useState(false);
   const [dupeOpen, setDupeOpen] = React.useState(false);
   const [dupeTab, setDupeTab] = React.useState<"intra" | "library">("intra");
   const [dupePhase, setDupePhase] = React.useState<"loading" | "comparing" | "done">("loading");
@@ -1591,6 +1594,9 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   // desktop row and the mobile menu cannot disagree about what's offered.
   const showValidate = !binaryArtifact;
   const showDupes = mode === "form" && isMcqPack && canEdit && !binaryArtifact;
+  // The student preview reads the CURRENT editor body, so unsaved edits are
+  // visible exactly as they will render — including in raw (unmanaged) mode.
+  const showPreview = !binaryArtifact && !!body && (isMcqPack || isRawMode);
   const showConvert = !isRawMode && !binaryArtifact && !!obj && convertOptionsFrom(obj.content_type as ContentType).length > 0;
   const showSubmit = !isRawMode && canEdit && !isPublished;
   const showPublish = !isRawMode && !!capabilities.publishDirect && canEdit;
@@ -1598,6 +1604,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   const showDelete = !isRawMode && !!capabilities.manageUsers;
   const mobileMenuCount =
     (showValidate ? 1 : 0) +
+    (showPreview ? 1 : 0) +
     (!isRawMode && showDupes ? 1 : 0) +
     (showConvert ? 1 : 0) +
     (showSubmit ? 1 : 0) +
@@ -1739,6 +1746,12 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
                 {validating ? <Loader2 className="size-3 animate-spin" /> : <ShieldCheck className="size-3" />}
               </Button>
               )}
+              {/* Student preview — renders the CURRENT (unsaved) body in QuizView */}
+              {showPreview && (
+              <Button variant="outline" size="xs" onClick={() => { haptic("selection"); setPreviewOpen(true); }} title={t("admin.preview.button")} aria-label={t("admin.preview.button")} className="hidden sm:inline-flex">
+                <Eye className="size-3" />
+              </Button>
+              )}
               {/* Duplicate review — intra-pack merge + library scan */}
               {showDupes && (
               <Button variant="outline" size="xs" onClick={openDupeDialog} title={t("admin.content.editor.duplicates")} aria-label={t("admin.content.editor.duplicates")} className="hidden sm:inline-flex">
@@ -1789,6 +1802,12 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
                   <DropdownMenuItem onSelect={() => void runValidation()} disabled={validating}>
                     <ShieldCheck className="size-3.5" />
                     {t("admin.content.editor.validate")}
+                  </DropdownMenuItem>
+                )}
+                {showPreview && (
+                  <DropdownMenuItem onSelect={() => { haptic("selection"); setPreviewOpen(true); }}>
+                    <Eye className="size-3.5" />
+                    {t("admin.preview.button")}
                   </DropdownMenuItem>
                 )}
                 {!isRawMode && showDupes && (
@@ -2501,6 +2520,17 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Student preview of the current (possibly unsaved) draft. */}
+      <StudentPreviewDialog
+        open={previewOpen}
+        onOpenChange={setPreviewOpen}
+        body={body}
+        itemId={isRawMode ? null : id}
+        title={obj?.title}
+        engine={draftType}
+        lang={obj?.language}
+      />
 
       {/* Live-divergence dialog — the live student file changed since the
           last publish, so the draft must not overwrite it blindly. */}

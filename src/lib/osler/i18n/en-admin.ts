@@ -597,6 +597,16 @@ export const enAdmin = {
     "admin.content.previewChanged": "{count} question(s) changed since the last publish.",
     "admin.content.previewNoChanges": "No student-visible changes since the last publish.",
     "admin.content.previewUnavailable": "Change summary unavailable — you can still publish.",
+
+    // ── Student preview (content editor + review queue) ──────────────────
+    "admin.preview.title": "Student preview",
+    "admin.preview.button": "Preview as student",
+    "admin.preview.hint": "Interactive preview — answers here are not saved.",
+    "admin.preview.empty": "There is no content to preview yet.",
+    "admin.preview.tooLarge": "This pack is too large to preview safely.",
+    "admin.preview.noQuestions": "This pack has no previewable questions.",
+    "admin.preview.parseFailed": "The content could not be parsed as a question pack.",
+    "admin.preview.unavailable": "Preview unavailable",
     "admin.content.reportBannerTitle": "Fixing a student report",
     "admin.content.reportBannerLoading": "Loading report…",
     "admin.content.backToReport": "Back to report",

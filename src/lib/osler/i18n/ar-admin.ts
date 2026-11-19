@@ -597,6 +597,16 @@ export const arAdmin = {
     "admin.content.previewChanged": "تغيّر {count} سؤال منذ النشر الأخير.",
     "admin.content.previewNoChanges": "لا توجد تغييرات ظاهرة للطلاب منذ النشر الأخير.",
     "admin.content.previewUnavailable": "ملخص التغييرات غير متاح — يمكنك النشر على أي حال.",
+
+    // ── Student preview (content editor + review queue) ──────────────────
+    "admin.preview.title": "معاينة الطالب",
+    "admin.preview.button": "معاينة كطالب",
+    "admin.preview.hint": "معاينة تفاعلية — إجاباتك هنا لا تُحفظ.",
+    "admin.preview.empty": "لا يوجد محتوى للمعاينة بعد.",
+    "admin.preview.tooLarge": "هذه الحزمة كبيرة جداً بحيث لا يمكن معاينتها بأمان.",
+    "admin.preview.noQuestions": "لا تحتوي هذه الحزمة على أسئلة يمكن معاينتها.",
+    "admin.preview.parseFailed": "تعذّر تحليل المحتوى كحزمة أسئلة.",
+    "admin.preview.unavailable": "المعاينة غير متاحة",
     "admin.content.reportBannerTitle": "إصلاح بلاغ طالب",
     "admin.content.reportBannerLoading": "جارٍ تحميل البلاغ…",
     "admin.content.backToReport": "العودة إلى البلاغ",
