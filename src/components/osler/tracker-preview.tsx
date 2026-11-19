@@ -58,19 +58,19 @@ function StatusBadges({ record, t }: { record: QuestionRecord; t: (key: StringKe
         </Badge>
       )}
       {!record.correct && (
-        <Badge variant="outline" className="text-xs border-destructive/30 text-destructive">
+        <Badge variant="outline" className="text-xs border-destructive/30 bg-destructive-soft text-destructive">
           <X className="size-2.5 me-1" />
           {t("qbank.tracker.wrongLabel")}
         </Badge>
       )}
       {record.flagged && (
-        <Badge variant="outline" className="text-xs border-warning/30 text-warning">
+        <Badge variant="outline" className="text-xs border-warning/30 bg-warning-soft text-warning">
           <Flag className="size-2.5 me-1" />
           {t("qbank.tracker.flaggedLabel")}
         </Badge>
       )}
       {record.correct && (
-        <Badge variant="outline" className="text-xs border-success/30 text-success">
+        <Badge variant="outline" className="text-xs border-success/30 bg-success-soft text-success">
           <CheckCircle2 className="size-2.5 me-1" />
           {t("qbank.tracker.correctLabel")}
         </Badge>
@@ -162,9 +162,9 @@ function PreviewCard({ item, pack, selected, onToggle, t }: {
                         className={cn(
                           "rounded-lg px-2.5 py-1.5 text-sm",
                           isCorrect
-                            ? "bg-success/10 font-medium text-success"
+                            ? "bg-success-soft font-medium text-success"
                             : isSelected
-                              ? "bg-destructive/10 text-destructive line-through"
+                              ? "bg-destructive-soft text-destructive line-through"
                               : "bg-muted/40 text-muted-foreground",
                         )}
                       >
