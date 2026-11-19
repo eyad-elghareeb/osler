@@ -1031,7 +1031,12 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
       if (category) {
         const result = await adminApi.regenerateManifest(category);
         const outcome = result.results?.[category];
-        rebuildPending = result.partial === true || outcome === "incomplete" || outcome === "error";
+        // The no-prefix regenerate response has results[category] =
+        // "ok" | "partial" | "incomplete" | "error: <msg>" and NO top-level
+        // `partial` (that field only exists on the prefix path). Treat every
+        // non-"ok" outcome as pending, so a failed/partial rebuild is never
+        // reported as a fully-applied green "Order saved".
+        rebuildPending = result.partial === true || (!!outcome && outcome !== "ok");
       }
       haptic("success");
       toast({ title: t(rebuildPending ? "admin.studio.reorder.pending" : "admin.studio.reorder.saved") });

@@ -3110,10 +3110,12 @@ function contentOrderKey(category: string, fp: string): string {
 /**
  * Manual display order for content folders/packs, keyed by
  * `<category>/<relative path>`. Stored in the shared admin config so the
- * Content Studio's reorder controls survive a manifest rebuild. A failed or
- * missing config is not fatal — ordering simply falls back to alphabetical.
+ * Content Studio's reorder controls survive a manifest rebuild. Returns null
+ * only when the READ itself failed — distinct from "no order configured" ({}).
+ * An incremental writer must preserve existing node.order fields in the former
+ * case, or one transient R2 error would silently wipe every admin's ordering.
  */
-async function readContentOrder(env: Env): Promise<Record<string, number>> {
+async function readContentOrder(env: Env): Promise<Record<string, number> | null> {
   try {
     if (!env.CONTENT) return {};
     const obj = await env.CONTENT.get("_osler.config.json");
@@ -3125,7 +3127,7 @@ async function readContentOrder(env: Env): Promise<Record<string, number>> {
       Object.entries(map).filter(([, rank]) => typeof rank === "number" && Number.isFinite(rank)),
     ) as Record<string, number>;
   } catch {
-    return {};
+    return null;
   }
 }
 
@@ -3144,7 +3146,8 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
   const log = ledger ?? ledgerFrom(env);
   const reserve = opReserve(log.cap);
   if (!env.CONTENT) return null;
-  const contentOrder = await readContentOrder(env);
+  // Fresh nodes have no order field, so a failed read (null) is harmless here.
+  const contentOrder = (await readContentOrder(env)) ?? {};
   log.used += 1; // the config read is a real R2 subrequest
   const prefix = `content-files/${category}/`;
   const objects: any[] = [];
