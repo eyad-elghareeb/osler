@@ -32,7 +32,7 @@ import {
   type AdminQuestionStatsDetail,
   type ContentObject,
 } from "@/components/osler/admin/admin-api";
-import { studentPathOf } from "@/components/osler/admin/content-studio/types";
+import { studentPathOf, contentTypeToFolder } from "@/components/osler/admin/content-studio/types";
 import { flattenTree, loadCategoryTrees } from "@/lib/osler/content";
 
 const MIN_SAMPLE = 5;
@@ -58,7 +58,10 @@ function extractQuestions(parsed: any): QuestionRow[] {
     });
   };
   if (Array.isArray(parsed?.questions)) parsed.questions.forEach(add);
-  if (Array.isArray(parsed?.emqs)) parsed.emqs.forEach((set: any) => (set.stems ?? []).forEach(add));
+  // EMQ stems carry only the answer index; the option list lives on the set.
+  if (Array.isArray(parsed?.emqs)) parsed.emqs.forEach((set: any) =>
+    (set.stems ?? []).forEach((stem: any) => add({ ...stem, options: set.options })),
+  );
   if (Array.isArray(parsed?.passages)) parsed.passages.forEach((passage: any) => (passage.questions ?? []).forEach(add));
   return out.filter((row) => row.id);
 }
@@ -69,7 +72,12 @@ function extractQuestions(parsed: any): QuestionRow[] {
 async function resolvePackUid(obj: ContentObject): Promise<string | null> {
   const path = studentPathOf(obj);
   if (!path) return null;
-  const rel = path.replace(/^[^/]+\//, "");
+  // `published_r2_key` includes the category; `target_path` does not. Only
+  // strip the leading segment when it really is the category, otherwise a
+  // path like `cardiology/acs` loses its first real folder.
+  const category = contentTypeToFolder(obj.content_type);
+  let rel = path.replace(/\/+$/, "");
+  if (rel.startsWith(`${category}/`)) rel = rel.slice(category.length + 1);
   const parts = rel.split("/").filter(Boolean);
   const folder = parts.length > 1 && parts[parts.length - 1].includes(".")
     ? parts.slice(0, -1).join("/")
@@ -77,10 +85,18 @@ async function resolvePackUid(obj: ContentObject): Promise<string | null> {
   if (!folder) return null;
   try {
     const trees = await loadCategoryTrees();
-    const node = flattenTree(Object.values(trees).flat()).find(
-      (n) => n.path.replace(/\/$/, "") === folder,
-    );
-    if (node) return node.uid;
+    // Multiple engine trees share the qbank manifest — search only the trees
+    // this content type can belong to so a same-named pack in another engine
+    // cannot win the lookup.
+    const keys = obj.content_type === "mixed"
+      ? ["quiz", "bank", "written"]
+      : [obj.content_type];
+    for (const key of keys) {
+      const node = flattenTree(trees[key] ?? []).find(
+        (n) => n.path.replace(/\/$/, "") === folder,
+      );
+      if (node) return node.uid;
+    }
   } catch {
     // Manifest unavailable — the derived uid below is still a good guess.
   }
@@ -109,6 +125,9 @@ export function ContentQuestionStatsDialog({
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [detail, setDetail] = React.useState<AdminQuestionStatsDetail | null>(null);
+  // Guard against one frame of the previous pack's numbers when the editor
+  // switches objects while this dialog stays mounted.
+  const [detailObjId, setDetailObjId] = React.useState<string | null>(null);
 
   React.useEffect(() => {
     if (!open || !obj) return;
@@ -124,7 +143,7 @@ export function ContentQuestionStatsDialog({
           return;
         }
         const result = await questionStatsApi.detail(uid);
-        if (!cancelled) setDetail(result);
+        if (!cancelled) { setDetail(result); setDetailObjId(obj.id); }
       } catch {
         if (!cancelled) setError(t("admin.content.qstats.error"));
       } finally {
@@ -134,6 +153,7 @@ export function ContentQuestionStatsDialog({
     return () => { cancelled = true; };
   }, [open, obj, t]);
 
+  const visibleDetail = detailObjId === (obj?.id ?? null) ? detail : null;
   const questions = React.useMemo(() => extractQuestions(parsed), [parsed]);
 
   type DerivedRow = QuestionRow & {
@@ -144,7 +164,7 @@ export function ContentQuestionStatsDialog({
   };
 
   const rows = React.useMemo<DerivedRow[]>(() => questions.map((q) => {
-    const stat = detail?.stats[q.id];
+    const stat = visibleDetail?.stats[q.id];
     const responses = stat?.t ?? 0;
     const counts = stat?.c ?? [];
     const correctPct = responses > 0
@@ -156,9 +176,13 @@ export function ContentQuestionStatsDialog({
     const flags: string[] = [];
     if (responses >= MIN_SAMPLE && correctPct === 0) flags.push(t("admin.content.qstats.alwaysWrong"));
     if (stat && stat.oc !== q.options.length) flags.push(t("admin.content.qstats.optionsChanged"));
-    if (counts.length > 0 && q.correct >= counts.length) flags.push(t("admin.content.qstats.badKey"));
+    // `c` is dense only up to the highest observed choice — a correct option
+    // nobody ever picked must NOT be reported as a broken answer key.
+    if (q.correct >= q.options.length || (stat && stat.oc > 0 && q.correct >= stat.oc)) {
+      flags.push(t("admin.content.qstats.badKey"));
+    }
     return { ...q, responses, correctPct, distribution, flags };
-  }), [questions, detail, t]);
+  }), [questions, visibleDetail, t]);
 
   const withData = rows.filter((r) => r.responses > 0);
   const flagged = rows.filter((r) => r.flags.length > 0);
@@ -168,7 +192,7 @@ export function ContentQuestionStatsDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex max-h-[88dvh] max-w-4xl flex-col gap-0 p-0 safe-screen">
+      <DialogContent aria-describedby={undefined} className="flex max-h-[88dvh] max-w-4xl flex-col gap-0 p-0 safe-screen">
         <DialogHeader className="shrink-0 border-b border-border px-4 py-3">
           <DialogTitle className="flex items-center gap-2 text-sm font-semibold">
             <BarChart3 className="size-4 text-primary" />
@@ -221,8 +245,11 @@ export function ContentQuestionStatsDialog({
                       </div>
                       <Button variant="ghost" size="iconSm" onClick={() => {
                         haptic("selection");
-                        onFixQuestion(row.id);
+                        // Close first, then scroll on the next frame — Radix
+                        // restores focus to the trigger on close, which would
+                        // otherwise scroll the editor straight back.
                         onOpenChange(false);
+                        requestAnimationFrame(() => onFixQuestion(row.id));
                       }} title={t("admin.content.qstats.fix")} aria-label={t("admin.content.qstats.fix")}>
                         <CircleCheck className="size-3.5" />
                       </Button>
