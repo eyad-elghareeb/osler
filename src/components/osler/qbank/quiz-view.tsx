@@ -224,6 +224,7 @@ export function QuizView({
   onHighlightAdd,
   onHighlightRemove,
   onHighlightClearAll,
+  preview = false,
 }: {
   session: SessionData;
   activeItem?: ContentTreeNode;
@@ -266,6 +267,14 @@ export function QuizView({
   onHighlightAdd: (questionIdx: number, item: HighlightItem) => void;
   onHighlightRemove: (questionIdx: number, id: string) => void;
   onHighlightClearAll: () => void;
+  /**
+   * Admin student-preview mode. Keeps the exact student rendering but drops
+   * chrome whose parent-owned panels are not mounted (calculator, notes, AI,
+   * settings), suppresses the one-time session tour, report tickets and the
+   * global split-ratio write, and fills its CONTAINER instead of the viewport
+   * so it can live inside a dialog. Normal student sessions never set this.
+   */
+  preview?: boolean;
 }) {
   const q = session.questions[session.current];
   const isLast = session.current >= session.questions.length - 1;
@@ -325,6 +334,7 @@ export function QuizView({
 
   // Auto-open the session tour the very first time a quiz is launched
   React.useEffect(() => {
+    if (preview) return; // a preview must never consume the admin's first-run tour
     if (!isWalkthroughCompleted("qbank-session")) {
       const timer = setTimeout(() => setWalkthroughOpen(true), 600);
       return () => clearTimeout(timer);
@@ -543,7 +553,7 @@ export function QuizView({
 
   const handleWrittenAIGrade = React.useCallback(
     async (q: SessionQuestion, draft: WrittenDraft) => {
-      if (isExamMode) return;
+      if (isExamMode || preview) return;
       const apiKey = localStorage.getItem("osler_gemini_api_key");
       if (!apiKey) {
         toast({ title: t("qbank.written.noApiKey"), variant: "destructive" });
@@ -578,12 +588,12 @@ export function QuizView({
         writtenAbortRef.current = null;
       }
     },
-    [isExamMode, onWrittenDraftChange, photoImages],
+    [isExamMode, preview, onWrittenDraftChange, photoImages],
   );
 
   const handleWrittenChildAIGrade = React.useCallback(
     async (q: SessionQuestion, draft: WrittenDraft, childIdx: number) => {
-      if (isExamMode) return;
+      if (isExamMode || preview) return;
       const apiKey = localStorage.getItem("osler_gemini_api_key");
       if (!apiKey) return;
       const child = q.children?.[childIdx];
@@ -609,7 +619,7 @@ export function QuizView({
         setWrittenChildGrading(null);
       }
     },
-    [isExamMode, onWrittenDraftChange],
+    [isExamMode, preview, onWrittenDraftChange],
   );
 
   // Notes panel state — replaced sticky-note floating cards. Notes are
@@ -695,8 +705,9 @@ export function QuizView({
     const frac = rtl ? (rect.right - clientX) / rect.width : (clientX - rect.left) / rect.width;
     return Math.min(0.75, Math.max(0.3, frac));  }, [rtl]);
   const persistSplit = React.useCallback((v: number) => {
+    if (preview) return; // a throwaway preview must not change global UI prefs
     updateQuizSettings({ splitRatio: v });
-  }, [updateQuizSettings]);
+  }, [updateQuizSettings, preview]);
   // No text selection while the divider is dragged.
   const isSplitDragging = splitDrag != null;
   React.useEffect(() => {
@@ -1175,6 +1186,7 @@ export function QuizView({
             question={question}
             draft={qWrittenDraft}
             examMode={isExamMode}
+            hideAIGrading={preview}
             submitted={qSubmitted}
             grading={writtenAIGrading === question.id}
             onTextChange={(text) =>
@@ -1593,6 +1605,14 @@ export function QuizView({
     const handler = (e: KeyboardEvent) => {
       if (isTextInput(e.target)) return;
       const actionId = matchSingleChordBinding(e, bindings, "qbank");
+      // In admin preview the panels these toggle are not mounted, and the
+      // help overlay is fixed to the viewport — keep those shortcuts inert
+      // rather than letting them cover the dialog or do nothing.
+      if (preview && actionId && [
+        "qbank.pause", "qbank.shortcutsHelp", "qbank.aiAssistant", "qbank.highlight",
+        "qbank.eraser", "qbank.notes", "qbank.notesNew", "qbank.quizSettings",
+        "qbank.calculator", "qbank.labValues",
+      ].includes(actionId)) return;
       // Navigation, help and flagging shortcuts in readonly (review) mode.
       if (readonly) {
         if (actionId === "qbank.prev") { e.preventDefault(); goPrev(); }
@@ -1666,7 +1686,7 @@ export function QuizView({
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [q, isMCQ, submitted, selected, isExamMode, isPausedOrLocked, togglePause, flagWithHaptic, goPrev, goNext, selectWithHaptic, submitWithHaptic, onToggleAiAssistant, onToggleNotes, onNewNote, onToggleQuizSettings, onToggleCalculator, onToggleLabValues, onRetry, onFinish, onExitRequest, setTool, readonly, bindings, quizSettingsState.allowRetry]);
+  }, [q, isMCQ, submitted, selected, isExamMode, isPausedOrLocked, preview, togglePause, flagWithHaptic, goPrev, goNext, selectWithHaptic, submitWithHaptic, onToggleAiAssistant, onToggleNotes, onNewNote, onToggleQuizSettings, onToggleCalculator, onToggleLabValues, onRetry, onFinish, onExitRequest, setTool, readonly, bindings, quizSettingsState.allowRetry]);
 
   const currentHighlights = session.highlights?.[session.current] ?? [];
   const strikethroughs = session.strikethroughs[session.current] ?? [];
@@ -1733,7 +1753,7 @@ export function QuizView({
     // Long-press is owned by the choices (strikethrough): opt out of the
     // global content menu's synthesized touch long-press so one hold can't
     // fire both. Desktop right-click is unaffected (the choice claims it).
-    <div className="fixed inset-0 z-50 bg-background flex flex-col safe-px" data-suppress-ctx-longpress>
+    <div className={cn(preview ? "absolute inset-0" : "fixed inset-0 z-50", "bg-background flex flex-col safe-px")} data-suppress-ctx-longpress>
       {/* Outer owns only the landscape insets: the header grows its own
           height by the top inset and the bottom action bar pads its own
           bottom inset, so a full safe-screen here would double-count both
@@ -1750,7 +1770,10 @@ export function QuizView({
           absorbing it would push the tools under the caption buttons. */}
       <header
         data-walkthrough="qbank-session-bar"
-        className="osler-wco-bar osler-titlebar-safe-x h-[calc(3rem+var(--osler-top-inset,0px))] flex items-center pl-3 sm:pl-4 pr-1 sm:pr-2 gap-1.5 sm:gap-2 shrink-0 border-b border-primary-foreground/10 osler-titlebar-pt"
+        className={cn(
+          !preview && "osler-wco-bar osler-titlebar-safe-x",
+          "h-[calc(3rem+var(--osler-top-inset,0px))] flex items-center pl-3 sm:pl-4 pr-1 sm:pr-2 gap-1.5 sm:gap-2 shrink-0 border-b border-primary-foreground/10 osler-titlebar-pt",
+        )}
         style={{ backgroundColor: "var(--primary)", color: "var(--primary-foreground)" }}
       >
         <button onClick={onExitRequest} className="flex items-center gap-2 hover:opacity-80 transition-opacity shrink-0" title={session.isReview && session.completedAt ? t("qbank.results.backToResults") : t("qbank.session.backToHub")}>
@@ -1806,7 +1829,7 @@ export function QuizView({
 
         {/* Quiz settings button — opens full settings panel. Hidden in exam
             mode: timer/shuffle/pacing must not change mid-attempt. */}
-        {!isExamMode && (
+        {!isExamMode && !preview && (
           <button
             data-walkthrough="qbank-settings"
             onClick={onToggleQuizSettings}
@@ -1825,7 +1848,7 @@ export function QuizView({
           </button>
         )}
 
-        {!readonly && (
+        {!readonly && !preview && (
           <div className="flex items-center gap-1">
             <QBankTimer key={session.startedAt} session={session} onExpire={onTimeUp} />
             {!session.examAttempt && (
@@ -1845,7 +1868,7 @@ export function QuizView({
         {/* Annotation tools (highlighter + notes). The highlighter rides
             along even in timed/proctored attempts — highlighting the stem is
             honest work; notes stay barred in exam mode. */}
-        {!readonly && (
+        {!readonly && !preview && (
           <div className="flex items-center gap-1.5 sm:gap-2" data-walkthrough="qbank-annotate">
             {/* Unified highlighter: colors + eraser tool */}
             <HighlighterToolbar
@@ -2412,7 +2435,7 @@ export function QuizView({
 
             <div className="flex-1" />
 
-            {!readonly && (
+            {!readonly && !preview && (
               <>
                 <div className="flex items-center gap-1" data-walkthrough="qbank-tools">
                   {/* Tooltips carry the live key, so the binding is visible
@@ -2466,7 +2489,7 @@ export function QuizView({
               <span className="hidden sm:inline ms-1">{session.flagged[session.current] ? t("qbank.session.flagged") : t("qbank.session.flag")}</span>
             </Button>
 
-            <Button
+            {!preview && <Button
               variant="outline" size="sm"
               data-walkthrough="qbank-reporting"
               onClick={() => { haptic("light"); setReportOpen(true); }}
@@ -2475,7 +2498,7 @@ export function QuizView({
             >
               <MessageSquareWarning className="size-4" />
               <span className="hidden lg:inline ms-1">{t("support.reportShort")}</span>
-            </Button>
+            </Button>}
 
             {!readonly && (
               <>
@@ -2556,7 +2579,7 @@ export function QuizView({
               <Flag className={`size-4 ${session.flagged[session.current] ? "fill-warning text-warning" : ""}`} />
             </Button>
 
-            <Button
+            {!preview && <Button
               variant="outline" size="icon"
               onClick={() => { haptic("light"); setReportOpen(true); }}
               data-walkthrough="qbank-reporting"
@@ -2565,9 +2588,9 @@ export function QuizView({
               aria-label={t("support.reportQuestion")}
             >
               <MessageSquareWarning className="size-4" />
-            </Button>
+            </Button>}
 
-            {!readonly && (
+            {!readonly && !preview && (
               <>
                 {/* Tools menu for mobile - bottom sheet with tool shortcuts
                     + inline article picker. A sheet (not a popover) so it

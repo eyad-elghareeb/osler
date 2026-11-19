@@ -32,6 +32,8 @@ import {
   BellOff,
   FilePenLine,
   MessageSquareWarning,
+  Eye,
+  BarChart3,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -94,6 +96,8 @@ import {
   type AdminSupportTicket,
 } from "@/components/osler/admin/admin-api";
 import { previewPublishChanges, type PublishPreview } from "@/lib/osler/publish-preview";
+import { StudentPreviewDialog } from "@/components/osler/admin/student-preview-dialog";
+import { ContentQuestionStatsDialog } from "@/components/osler/admin/content-question-stats-dialog";
 import { useToast } from "@/hooks/use-toast";
 import { JsonCodeEditor } from "@/components/osler/admin/editors/json-code-editor";
 import {
@@ -215,6 +219,13 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   const [convertOpen, setConvertOpen] = React.useState(false);
   // Duplicate dialog state — intra-pack pairs merge in place, the library
   // tab scans every other MCQ pack read-only.
+  const [previewOpen, setPreviewOpen] = React.useState(false);
+  const [qstatsOpen, setQstatsOpen] = React.useState(false);
+  // Driven by the URL on load, and later by the analytics dialog's Fix action.
+  // The structured editors use this to expand a collapsed parent row before
+  // scrolling, which a one-shot querySelector cannot do for nested questions.
+  const [activeFocusId, setActiveFocusId] = React.useState<string | null>(focusId ?? null);
+  React.useEffect(() => { setActiveFocusId(focusId ?? null); }, [focusId, id]);
   const [dupeOpen, setDupeOpen] = React.useState(false);
   const [dupeTab, setDupeTab] = React.useState<"intra" | "library">("intra");
   const [dupePhase, setDupePhase] = React.useState<"loading" | "comparing" | "done">("loading");
@@ -405,6 +416,16 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
     if (!root || typeof document === "undefined") return;
     const el = root.querySelector(`[data-focus-id="${CSS.escape(qid)}"]`);
     el?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
+  /** Route both the breadcrumb and the analytics Fix action through the focused
+   *  id: the structured editors expand collapsed parent rows for nested ids
+   *  (bank passage sub-questions, EMQ stems) before scrolling to them. */
+  function focusQuestion(qid: string) {
+    // A changed id lets the editors expand the row and useFocusScroll bring
+    // it into view; a repeat click on the same id needs a direct nudge.
+    if (activeFocusId === qid) scrollToQuestionRow(qid);
+    else setActiveFocusId(qid);
   }
 
   function scrollEditorTo(edge: "top" | "bottom") {
@@ -1591,6 +1612,13 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   // desktop row and the mobile menu cannot disagree about what's offered.
   const showValidate = !binaryArtifact;
   const showDupes = mode === "form" && isMcqPack && canEdit && !binaryArtifact;
+  // The student preview reads the CURRENT editor body, so unsaved edits are
+  // visible exactly as they will render — including in raw (unmanaged) mode.
+  const showPreview = !binaryArtifact && !!body &&
+    (draftType === "quiz" || draftType === "bank" || draftType === "written" || draftType === "mixed");
+  // The per-question stats endpoint is admin-only on the worker (isAdmin),
+  // so mirror that gate here instead of showing a button that always 403s.
+  const showQStats = !isRawMode && mode === "form" && isMcqPack && !binaryArtifact && !!capabilities.viewStats;
   const showConvert = !isRawMode && !binaryArtifact && !!obj && convertOptionsFrom(obj.content_type as ContentType).length > 0;
   const showSubmit = !isRawMode && canEdit && !isPublished;
   const showPublish = !isRawMode && !!capabilities.publishDirect && canEdit;
@@ -1598,6 +1626,8 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   const showDelete = !isRawMode && !!capabilities.manageUsers;
   const mobileMenuCount =
     (showValidate ? 1 : 0) +
+    (showPreview ? 1 : 0) +
+    (showQStats ? 1 : 0) +
     (!isRawMode && showDupes ? 1 : 0) +
     (showConvert ? 1 : 0) +
     (showSubmit ? 1 : 0) +
@@ -1739,6 +1769,18 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
                 {validating ? <Loader2 className="size-3 animate-spin" /> : <ShieldCheck className="size-3" />}
               </Button>
               )}
+              {/* Student preview — renders the CURRENT (unsaved) body in QuizView */}
+              {showPreview && (
+              <Button variant="outline" size="xs" onClick={() => { haptic("selection"); setPreviewOpen(true); }} title={t("admin.preview.button")} aria-label={t("admin.preview.button")} className="hidden sm:inline-flex">
+                <Eye className="size-3" />
+              </Button>
+              )}
+              {/* Question analytics — answer distribution vs the answer key */}
+              {showQStats && (
+              <Button variant="outline" size="xs" onClick={() => { haptic("selection"); setQstatsOpen(true); }} title={t("admin.content.qstats.title")} aria-label={t("admin.content.qstats.title")} className="hidden sm:inline-flex">
+                <BarChart3 className="size-3" />
+              </Button>
+              )}
               {/* Duplicate review — intra-pack merge + library scan */}
               {showDupes && (
               <Button variant="outline" size="xs" onClick={openDupeDialog} title={t("admin.content.editor.duplicates")} aria-label={t("admin.content.editor.duplicates")} className="hidden sm:inline-flex">
@@ -1789,6 +1831,18 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
                   <DropdownMenuItem onSelect={() => void runValidation()} disabled={validating}>
                     <ShieldCheck className="size-3.5" />
                     {t("admin.content.editor.validate")}
+                  </DropdownMenuItem>
+                )}
+                {showPreview && (
+                  <DropdownMenuItem onSelect={() => { haptic("selection"); setPreviewOpen(true); }}>
+                    <Eye className="size-3.5" />
+                    {t("admin.preview.button")}
+                  </DropdownMenuItem>
+                )}
+                {showQStats && (
+                  <DropdownMenuItem onSelect={() => { haptic("selection"); setQstatsOpen(true); }}>
+                    <BarChart3 className="size-3.5" />
+                    {t("admin.content.qstats.title")}
                   </DropdownMenuItem>
                 )}
                 {!isRawMode && showDupes && (
@@ -1930,15 +1984,15 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
             ? ((rawR2Key ?? "").split("/").pop() ?? t("admin.content.untitled"))
             : (obj?.title ?? t("admin.content.untitled"))}
         </span>
-        {focusId && (
+        {activeFocusId && (
           <>
             <ChevronRight className="size-3 shrink-0 opacity-50 rtl-flip-x" />
             <button
               type="button"
-              onClick={() => scrollToQuestionRow(focusId)}
+              onClick={() => focusQuestion(activeFocusId)}
               className="shrink-0 rounded px-1 py-0.5 font-mono hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
             >
-              {focusId}
+              {activeFocusId}
             </button>
           </>
         )}
@@ -2215,7 +2269,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
                   readOnly={isReadOnly}
                   r2KeyBase={isRawMode ? undefined : obj?.r2_key_base}
                   rawR2Key={isRawMode ? rawR2Key : undefined}
-                  focusId={focusId}
+                  focusId={activeFocusId}
                   twoColumn={settings.twoColumnEditor}
                 />
               )}
@@ -2487,6 +2541,12 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
             <Button variant="outline" onClick={() => setPublishOpen(false)}>
               {t("common.cancel")}
             </Button>
+            {showPreview && (
+              <Button variant="outline" onClick={() => { haptic("selection"); setPublishOpen(false); setPreviewOpen(true); }}>
+                <Eye className="size-3.5 me-1.5" />
+                {t("admin.preview.button")}
+              </Button>
+            )}
             <Button
               onClick={() => {
                 setPublishOpen(false);
@@ -2501,6 +2561,27 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Student preview of the current (possibly unsaved) draft. */}
+      <StudentPreviewDialog
+        open={previewOpen}
+        onOpenChange={setPreviewOpen}
+        body={body}
+        itemId={isRawMode ? null : id}
+        title={obj?.title}
+        engine={draftType}
+        lang={obj?.language}
+        packPath={obj?.target_path ?? suggestedPath}
+      />
+
+      {/* Per-question answer distribution joined to the live answer key. */}
+      <ContentQuestionStatsDialog
+        open={qstatsOpen}
+        onOpenChange={setQstatsOpen}
+        obj={isRawMode ? null : obj}
+        parsed={parsed}
+        onFixQuestion={focusQuestion}
+      />
 
       {/* Live-divergence dialog — the live student file changed since the
           last publish, so the draft must not overwrite it blindly. */}
