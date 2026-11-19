@@ -81,6 +81,12 @@ export interface ContentTreeNode {
   itemCount?: number;
   /** Number of leaf packs represented by this node. */
   packCount?: number;
+  /**
+   * Admin-assigned display order among siblings (ascending). Nodes without
+   * an order keep the default alphabetical position and sort after any node
+   * that does have one. See config `contentOrder`.
+   */
+  order?: number;
   /** Pack-level topic tags, generated from the underlying content. */
   tags?: string[];
   /** Child nodes — empty array for leaf (content-having) nodes. */

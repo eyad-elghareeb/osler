@@ -18,7 +18,7 @@ import dynamic from "next/dynamic";
 import {
   Eye, Pencil, Send, CloudUpload, Copy, Download, Trash2,
   PackagePlus, Archive, Sparkles, Repeat2, Layers, FolderOpen, FolderInput, FileText,
-  Clock, Undo2,
+  Clock, Undo2, ArrowUp, ArrowDown,
 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
@@ -68,6 +68,13 @@ export interface DetailPanelProps {
   onRename: (node: ContentTreeNode) => void;
   onDelete: (node: ContentTreeNode | ContentTreeNode[]) => void;
   onMove?: (nodes: ContentTreeNode | ContentTreeNode[]) => void;
+  /** Reorder a folder/pack among its siblings. Also surfaced here because a
+   *  touch device has no right-click context menu. */
+  onMoveUp?: (node: ContentTreeNode) => void;
+  onMoveDown?: (node: ContentTreeNode) => void;
+  canMoveUp?: (node: ContentTreeNode) => boolean;
+  canMoveDown?: (node: ContentTreeNode) => boolean;
+  reordering?: boolean;
   onDuplicate: (node: ContentTreeNode) => void;
   onDownload: (node: ContentTreeNode) => void;
   /** Download managed pack(s) as an offline-editable bundle. */
@@ -248,6 +255,11 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
         onRename={props.onRename}
         onDelete={props.onDelete}
         onMove={props.onMove}
+        onMoveUp={props.onMoveUp}
+        onMoveDown={props.onMoveDown}
+        canMoveUp={props.canMoveUp}
+        canMoveDown={props.canMoveDown}
+        reordering={props.reordering}
         onPublishStaged={props.onPublishStaged}
       />
     );
@@ -417,13 +429,18 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
 
 // ── Folder detail ───────────────────────────────────────────────────────────
 
-function FolderDetail({ node, canManage, busy, onRename, onDelete, onMove, onPublishStaged }: {
+function FolderDetail({ node, canManage, busy, onRename, onDelete, onMove, onMoveUp, onMoveDown, canMoveUp, canMoveDown, reordering, onPublishStaged }: {
   node: ContentTreeNode;
   canManage: boolean;
   busy?: boolean;
   onRename?: (node: ContentTreeNode) => void;
   onDelete?: (node: ContentTreeNode | ContentTreeNode[]) => void;
   onMove?: (node: ContentTreeNode | ContentTreeNode[]) => void;
+  onMoveUp?: (node: ContentTreeNode) => void;
+  onMoveDown?: (node: ContentTreeNode) => void;
+  canMoveUp?: (node: ContentTreeNode) => boolean;
+  canMoveDown?: (node: ContentTreeNode) => boolean;
+  reordering?: boolean;
   onPublishStaged?: (node: ContentTreeNode | ContentTreeNode[]) => void;
 }) {
   const { t } = useI18n();
@@ -467,6 +484,18 @@ function FolderDetail({ node, canManage, busy, onRename, onDelete, onMove, onPub
           {onMove && (
             <Button size="xs" variant="outline" onClick={() => onMove?.(node)}>
               <FolderInput className="me-1 size-3 text-primary" /> {t("admin.studio.context.move")}
+            </Button>
+          )}
+          {onMoveUp && (
+            <Button size="xs" variant="outline" onClick={() => onMoveUp(node)}
+              disabled={reordering || canMoveUp?.(node) === false}>
+              <ArrowUp className="me-1 size-3" /> {t("admin.studio.reorderUp")}
+            </Button>
+          )}
+          {onMoveDown && (
+            <Button size="xs" variant="outline" onClick={() => onMoveDown(node)}
+              disabled={reordering || canMoveDown?.(node) === false}>
+              <ArrowDown className="me-1 size-3" /> {t("admin.studio.reorderDown")}
             </Button>
           )}
           {stagedCount > 0 && onPublishStaged && (

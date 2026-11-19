@@ -34,6 +34,9 @@ export function buildUnifiedTree(
   managed: ContentObject[] = [],
   statusFilter: string,
   categoryLabel: string,
+  /** Manual display order from config `contentOrder`, keyed by
+   *  `<category>/<relative path>`. */
+  contentOrder: Record<string, number> = {},
 ): ContentTreeNode[] {
   const roots: ContentTreeNode[] = [];
   const folderMap = new Map<string, ContentTreeNode>();
@@ -42,6 +45,11 @@ export function buildUnifiedTree(
   const catPrefix = `${categoryFolder}/`;
   const stripCat = (rel: string): string =>
     rel.startsWith(catPrefix) ? rel.slice(catPrefix.length) : rel;
+  // A pack is a folder in storage; its data file is only a child of that
+  // folder. Ordering is therefore keyed by the containing folder's path —
+  // the same key the manifest builders use.
+  const orderOf = (rel: string): number | undefined =>
+    contentOrder[`${categoryFolder}/${rel.replace(/^\/+|\/+$/g, "")}`];
 
   function ensureFolderChain(rel: string): ContentTreeNode | null {
     const parts = rel.split("/").filter(Boolean);
@@ -55,6 +63,7 @@ export function buildUnifiedTree(
           name: seg,
           kind: "folder",
           r2Key: `content-files/${categoryFolder}${cur ? "/" + cur : ""}`,
+          order: orderOf(cur),
           items: [],
         };
         folderMap.set(cur, folder);
@@ -69,7 +78,9 @@ export function buildUnifiedTree(
   function placeLeaf(rel: string, leaf: ContentTreeNode): void {
     const parts = rel.split("/");
     parts.pop();
-    const parent = ensureFolderChain(parts.join("/"));
+    const dir = parts.join("/");
+    leaf.order = orderOf(dir);
+    const parent = ensureFolderChain(dir);
     if (parent) parent.items!.push(leaf);
     else roots.push(leaf);
   }
@@ -219,6 +230,11 @@ export function buildUnifiedTree(
       const aIsDrafts = isDraftsFolder(a) ? 1 : 0;
       const bIsDrafts = isDraftsFolder(b) ? 1 : 0;
       if (aIsDrafts !== bIsDrafts) return aIsDrafts - bIsDrafts;
+      const ao = a.order;
+      const bo = b.order;
+      if (typeof ao === "number" && typeof bo === "number" && ao !== bo) return ao - bo;
+      if (typeof ao === "number" && typeof bo !== "number") return -1;
+      if (typeof ao !== "number" && typeof bo === "number") return 1;
       if (a.kind !== b.kind) return a.kind === "folder" ? -1 : 1;
       return a.name.localeCompare(b.name);
     });

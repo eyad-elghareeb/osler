@@ -100,6 +100,15 @@ export interface ContextMenuActions {
   onPinFolder?: (node: ContentTreeNode) => void;
   /** Whether a folder is currently pinned. */
   isFolderPinned?: (node: ContentTreeNode) => boolean;
+  /** Move a folder/pack one position earlier among its siblings. */
+  onMoveUp?: (node: ContentTreeNode) => void;
+  /** Move a folder/pack one position later among its siblings. */
+  onMoveDown?: (node: ContentTreeNode) => void;
+  /** False at a boundary — the menu item is hidden rather than inert. */
+  canMoveUp?: (node: ContentTreeNode) => boolean;
+  canMoveDown?: (node: ContentTreeNode) => boolean;
+  /** A reorder write is in flight. */
+  reordering?: boolean;
 }
 
 // ── Component ───────────────────────────────────────────────────────────────

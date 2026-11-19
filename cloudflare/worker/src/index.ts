@@ -3101,10 +3101,51 @@ function staleManifestFolders(manifest: any): string[] {
   return stale;
 }
 
+/** One canonical key shape for every builder and the admin writer: the
+ *  category root is `<category>`, not `<category>/`. */
+function contentOrderKey(category: string, fp: string): string {
+  return fp ? `${category}/${fp}` : category;
+}
+
+/**
+ * Manual display order for content folders/packs, keyed by
+ * `<category>/<relative path>`. Stored in the shared admin config so the
+ * Content Studio's reorder controls survive a manifest rebuild. A failed or
+ * missing config is not fatal — ordering simply falls back to alphabetical.
+ */
+async function readContentOrder(env: Env): Promise<Record<string, number>> {
+  try {
+    if (!env.CONTENT) return {};
+    const obj = await env.CONTENT.get("_osler.config.json");
+    if (!obj) return {};
+    const cfg = JSON.parse(await obj.text()) as { contentOrder?: unknown };
+    const map = cfg?.contentOrder;
+    if (!map || typeof map !== "object" || Array.isArray(map)) return {};
+    return Object.fromEntries(
+      Object.entries(map).filter(([, rank]) => typeof rank === "number" && Number.isFinite(rank)),
+    ) as Record<string, number>;
+  } catch {
+    return {};
+  }
+}
+
+/** Sibling comparator: an explicit rank wins, alphabetical is the tie-breaker
+ *  and is also where unranked nodes land (after every ranked node). */
+function compareManifestNodes(a: any, b: any): number {
+  const ao = typeof a?.order === "number" ? a.order : undefined;
+  const bo = typeof b?.order === "number" ? b.order : undefined;
+  if (ao !== undefined && bo !== undefined && ao !== bo) return ao - bo;
+  if (ao !== undefined && bo === undefined) return -1;
+  if (ao === undefined && bo !== undefined) return 1;
+  return String(a?.title ?? "").localeCompare(String(b?.title ?? ""));
+}
+
 async function regenerateManifestForCategory(env: Env, category: string, ledger?: OpLedger): Promise<any> {
   const log = ledger ?? ledgerFrom(env);
   const reserve = opReserve(log.cap);
   if (!env.CONTENT) return null;
+  const contentOrder = await readContentOrder(env);
+  log.used += 1; // the config read is a real R2 subrequest
   const prefix = `content-files/${category}/`;
   const objects: any[] = [];
   // list() returns at most 1000 keys per page — a category with more files
@@ -3220,6 +3261,8 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
     // port (tauri-admin/src/manifest.rs) so progress/cache keys stay stable
     // across sources. buildFolderNode derives it from the resolved type.
     const built = await buildFolderNode(env, category, fp, info, { oldNode: oldNodes.get(fp), metaBudget });
+    const rank = contentOrder[contentOrderKey(category, fp)];
+    if (rank !== undefined) built.node.order = rank;
     nodes.set(fp, built.node);
   }
   // Charged ONCE here, for both paths below. This line used to be duplicated
@@ -3245,13 +3288,16 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
           title: folderNodeTitle(category, branchPath, parts[depth - 1].replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())),
           type: parentType || "quiz",
           path: `${branchPath}/`,
+          ...(contentOrder[contentOrderKey(category, branchPath)] !== undefined
+            ? { order: contentOrder[contentOrderKey(category, branchPath)] }
+            : {}),
           files: [],
           images: [],
           items: [],
         });
       }
     }
-    return persistManifestTree(env, category, oldNodes, log);
+    return persistManifestTree(env, category, oldNodes, log, contentOrder);
   }
   if (listingTruncated) return null;
   // Synthesize branch nodes for pure grouping folders. `folders` only records
@@ -3273,6 +3319,9 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
         title: folderNodeTitle(category, branchPath, parts[depth - 1].replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())),
         type: branchType,
         path: `${branchPath}/`,
+        ...(contentOrder[contentOrderKey(category, branchPath)] !== undefined
+          ? { order: contentOrder[contentOrderKey(category, branchPath)] }
+          : {}),
         files: [],
         images: [],
         items: [],
@@ -3290,7 +3339,7 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
     }
   }
   const summarizeNode = (node: any): { questionCount: number; itemCount: number; packCount: number } => {
-    node.items.sort((a: any, b: any) => a.title.localeCompare(b.title));
+    node.items.sort(compareManifestNodes);
     if (node.items.length === 0) return node;
     // Roll up OSCE station-summary fields so a branch folder (e.g. a
     // specialty with multiple OSCE sub-packs) can render a card from the
@@ -3324,7 +3373,7 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
   for (const root of roots) summarizeNode(root);
   const manifest = {
     type: parentType || (roots.length > 0 ? roots[0].type : "quiz"),
-    items: roots.sort((a, b) => a.title.localeCompare(b.title)),
+    items: roots.sort(compareManifestNodes),
     version: await bumpContentVersion(env),
   };
   await env.CONTENT.put(`content-manifests/${category}/manifest.json`, JSON.stringify(manifest, null, 2), {
@@ -3746,10 +3795,24 @@ async function updateManifestIncremental(env: Env, category: string, touchedPath
 /** Rebuild the manifest tree from a flattened path→node map and persist it.
  *  Shared finalize for the incremental updater and the scoped rebuilder: reset
  *  child lists, reattach parents, roll up counts, bump the content version. */
-async function persistManifestTree(env: Env, category: string, flatNodes: Map<string, any>, ledger?: OpLedger): Promise<any> {
+async function persistManifestTree(env: Env, category: string, flatNodes: Map<string, any>, ledger?: OpLedger, contentOrderOverride?: Record<string, number>): Promise<any> {
   if (!env.CONTENT) return null;
   const manifestKey = `content-manifests/${category}/manifest.json`;
   const parentType = CATEGORY_TYPE_MAP[category] || null;
+  // A full regen has already read the config — reuse it instead of charging a
+  // second R2 subrequest for the same map in the same invocation.
+  const contentOrder = contentOrderOverride ?? await readContentOrder(env);
+  if (!contentOrderOverride && ledger) ledger.used += 1;
+  // Nodes can arrive here from a full scan, an incremental update or a
+  // partial merge. Incremental nodes are the SAME objects parsed out of the
+  // previous manifest, so a rank removed from config (or a transient config
+  // read failure) must be deleted explicitly — stamping only when a rank
+  // exists would pin the stale order forever.
+  for (const [fp, node] of flatNodes.entries()) {
+    const rank = contentOrder[contentOrderKey(category, fp)];
+    if (rank !== undefined) node.order = rank;
+    else delete node.order;
+  }
   // Rebuild tree
   for (const n of flatNodes.values()) n.items = [];
   const roots: any[] = [];
@@ -3764,7 +3827,7 @@ async function persistManifestTree(env: Env, category: string, flatNodes: Map<st
   }
 
   const summarizeNode = (node: any): { questionCount: number; itemCount: number; packCount: number } => {
-    node.items.sort((a: any, b: any) => a.title.localeCompare(b.title));
+    node.items.sort(compareManifestNodes);
     if (node.items.length === 0) return node;
     const summary = node.items.reduce(
       (total: any, child: any) => {
@@ -3796,7 +3859,7 @@ async function persistManifestTree(env: Env, category: string, flatNodes: Map<st
   for (const root of roots) summarizeNode(root);
   const updatedManifest = {
     type: parentType || (roots.length > 0 ? roots[0].type : "quiz"),
-    items: roots.sort((a, b) => a.title.localeCompare(b.title)),
+    items: roots.sort(compareManifestNodes),
     version: await bumpContentVersion(env),
   };
   await env.CONTENT.put(manifestKey, JSON.stringify(updatedManifest, null, 2), {
@@ -8967,11 +9030,23 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       const body = await readJson(request);
       const text = JSON.stringify(body ?? {});
       if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "Config must be a JSON object" }, 400, origin, log);
-      const CONFIG_KEYS = new Set(["site", "engines", "themes", "defaults", "cloud", "email", "wizard", "sync", "curriculum", "schemaVersion", "$schema", "$comment"]);
+      const CONFIG_KEYS = new Set(["site", "engines", "themes", "defaults", "cloud", "email", "wizard", "sync", "curriculum", "contentOrder", "worker", "schemaVersion", "$schema", "$comment"]);
       for (const key of Object.keys(body)) {
         if (!CONFIG_KEYS.has(key)) return json({ error: `Unknown config section: ${key}` }, 400, origin, log);
       }
       if (jsonDepth(text) > 16) return json({ error: "Config is too deeply nested" }, 400, origin, log);
+      // contentOrder is written by the Studio with plain integer ranks, but a
+      // raw admin PUT can send anything. Bound it here as well as in the
+      // client's mergeConfig so a hostile map cannot bloat the shared config.
+      if (body.contentOrder !== undefined) {
+        const co = body.contentOrder;
+        if (!co || typeof co !== "object" || Array.isArray(co)) return json({ error: "Invalid contentOrder" }, 400, origin, log);
+        const entries = Object.entries(co as Record<string, unknown>);
+        if (entries.length > 2000) return json({ error: "contentOrder has too many entries" }, 400, origin, log);
+        if (entries.some(([key, rank]) => key.length > 200 || typeof rank !== "number" || !Number.isFinite(rank))) {
+          return json({ error: "Invalid contentOrder entry" }, 400, origin, log);
+        }
+      }
       // The curriculum lives in its own R2 doc now — a `curriculum` section on
       // the envelope is forwarded through the dedicated writer and stripped
       // from the stored config so the doc stays the single source of truth.

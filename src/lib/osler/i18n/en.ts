@@ -2697,7 +2697,7 @@ export const en = {
 
     // ── Cookie Consent ─────────────────────────────────────────────────────
     "consent.title": "Privacy Notice",
-    "consent.description": "Osler stores data locally on your device (IndexedDB) to power your study progress, offline access, and session state. No tracking cookies or third-party analytics are used.",
+    "consent.description": "Osler stores data locally on your device (IndexedDB) to power your study progress, offline access, and session state. No tracking cookies or third-party analytics are used. Limited anonymous performance telemetry may be collected when cloud sync is enabled; you can opt out in Settings.",
     "consent.agreePrefix": "By continuing, you agree to our",
     "consent.and": "and",
     "consent.accept": "Got it",

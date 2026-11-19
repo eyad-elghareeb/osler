@@ -17,13 +17,22 @@
  * lives with the caller, which is what lets the two surfaces differ (the
  * QBank selects by uid; the export selects by pack id and reads a tree
  * that also carries drafts).
+ *
+ * When a caller supplies `onToggleAll`, the browser also renders a Select
+ * all / Clear control. Because the drill-down stack lives here, that control
+ * is scoped to the folder currently on screen: at the root it covers every
+ * selectable pack, inside a folder it covers only that folder's descendants.
+ * A caller cannot get this right on its own — it does not know which folder
+ * the user is looking at.
  */
 
 import * as React from "react";
-import { motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { ArrowLeft, ChevronRight, Folder, ListChecks, type LucideIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { haptic } from "@/lib/osler/native";
+import { MOTION_SPRING, MOTION_TRANSITION } from "@/lib/osler/motion";
 import { cn } from "@/lib/utils";
 import { ENGINE_META } from "@/lib/osler/content";
 import type { ContentTreeNode, EngineType } from "@/lib/osler/types";
@@ -45,6 +54,10 @@ export interface ContentFolderBrowserLabels {
   folderCount: (n: number) => string;
   /** The count line under a pack — e.g. "12 questions". */
   questionCount: (n: number) => string;
+  /** Label for the folder-scoped select-all control. */
+  selectAll?: string;
+  /** Label for the folder-scoped clear-selection control. */
+  clearAll?: string;
 }
 
 export interface ContentFolderBrowserProps {
@@ -66,6 +79,14 @@ export interface ContentFolderBrowserProps {
   revealUid?: string | null;
   /** Called once the revealed pack has been handled. */
   onRevealHandled?: () => void;
+  /**
+   * Select or clear every selectable pack in the folder currently on screen.
+   * Omit to hide the control. `select` is true when they should all be
+   * selected and false when the current selection should be cleared.
+   */
+  onToggleAll?: (uids: string[], select: boolean) => void;
+  /** Disable the select-all control (e.g. while a save is in flight). */
+  disabled?: boolean;
   labels: ContentFolderBrowserLabels;
   className?: string;
 }
@@ -92,13 +113,15 @@ export function ContentFolderBrowser({
   folderNote,
   revealUid,
   onRevealHandled,
+  onToggleAll,
+  disabled,
   labels,
   className,
 }: ContentFolderBrowserProps) {
   const reduceMotion = useReducedMotion() ?? false;
-  const transition = reduceMotion
-    ? { duration: 0.12 }
-    : { type: "spring" as const, bounce: 0, duration: 0.24 };
+  // Shared tokens, not a local recipe: push is the critically-damped spring
+  // the app already uses for calm folder drilling; reduced motion cross-fades.
+  const transition = reduceMotion ? MOTION_TRANSITION.fast : MOTION_SPRING.push;
   const offset = reduceMotion ? 0 : 4;
 
   /** The folders currently open, outermost first. */
@@ -130,12 +153,38 @@ export function ContentFolderBrowser({
   const current = stack.length > 0 ? stack[stack.length - 1] : null;
   const children = current ? current.items : tree;
 
+  // Every selectable pack under the folder currently on screen (the whole
+  // tree at the root). The browser owns the drill-down stack, so this is the
+  // only place that can define what "Select all" means for the user's scope.
+  const scopeUids = React.useMemo(() => {
+    const out: string[] = [];
+    const walk = (nodes: ContentTreeNode[]) => {
+      for (const node of nodes) {
+        if (node.items.length === 0) {
+          if (!leafTypes || leafTypes.includes(node.type)) out.push(node.uid);
+        } else {
+          walk(node.items);
+        }
+      }
+    };
+    walk(children);
+    return out;
+  }, [children, leafTypes]);
+
+  const allScopeSelected = scopeUids.length > 0 && scopeUids.every((uid) => selectedSet.has(uid));
+
+  const toggleAllScope = () => {
+    haptic("selection");
+    onToggleAll?.(scopeUids, !allScopeSelected);
+  };
+
   const openFolder = (node: ContentTreeNode) => {
     haptic("selection");
     setStack((s) => [...s, node]);
   };
 
   const goBack = () => {
+    if (disabled) return;
     haptic("selection");
     setStack((s) => s.slice(0, -1));
   };
@@ -148,6 +197,9 @@ export function ContentFolderBrowser({
   const countFor = (node: ContentTreeNode) =>
     questionCount ? questionCount(node) : node.questionCount ?? 0;
 
+  const scopeLabel = current ? current.title : labels.back;
+  const scopeAction = allScopeSelected ? (labels.clearAll ?? labels.selectAll) : labels.selectAll;
+
   return (
     <div
       className={cn(
@@ -155,6 +207,32 @@ export function ContentFolderBrowser({
         className,
       )}
     >
+      <AnimatePresence initial={false}>
+        {onToggleAll && scopeUids.length > 0 && (
+          <motion.div
+            key="scope-bar"
+            initial={{ opacity: 0, y: -offset }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -offset }}
+            transition={transition}
+            className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-border bg-card px-3 py-1.5"
+          >
+            <span className="min-w-0 truncate text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+              {scopeLabel}
+            </span>
+            <Button
+              variant="link"
+              size="sm"
+              className="shrink-0"
+              onClick={toggleAllScope}
+              disabled={disabled}
+              aria-label={scopeAction ? `${scopeAction} · ${scopeLabel}` : undefined}
+            >
+              {scopeAction}
+            </Button>
+          </motion.div>
+        )}
+      </AnimatePresence>
       {current ? (
         /* Subfolder view — the children of the folder that is open. */
         <motion.div
@@ -166,7 +244,8 @@ export function ContentFolderBrowser({
         >
           <button
             onClick={goBack}
-            className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors mb-3"
+            disabled={disabled}
+            className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors mb-3 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <ArrowLeft className="size-3.5" />
             {labels.back}
@@ -186,6 +265,8 @@ export function ContentFolderBrowser({
                 onToggle={toggle}
                 rowRef={child.uid === revealUid ? revealRef : undefined}
                 isRevealTarget={child.uid === revealUid}
+                leafTypes={leafTypes}
+                disabled={disabled}
               />
             ))}
           </div>
@@ -217,6 +298,7 @@ export function ContentFolderBrowser({
                 rowRef={node.uid === revealUid ? revealRef : undefined}
                 isRevealTarget={node.uid === revealUid}
                 leafTypes={leafTypes}
+                disabled={disabled}
               />
             ))
           )}
@@ -240,6 +322,7 @@ function BrowserRow({
   rowRef,
   isRevealTarget,
   leafTypes,
+  disabled,
 }: {
   node: ContentTreeNode;
   isFolder: boolean;
@@ -253,6 +336,7 @@ function BrowserRow({
   rowRef?: React.Ref<HTMLDivElement>;
   isRevealTarget?: boolean;
   leafTypes?: readonly string[];
+  disabled?: boolean;
 }) {
   const meta = ENGINE_META[node.type];
   const NodeIcon = ENGINE_ICONS[node.type as EngineType] ?? ListChecks;
@@ -264,7 +348,11 @@ function BrowserRow({
     return (
       <button
         onClick={() => onOpen(node)}
-        className="flex items-center gap-3 p-3 rounded-xl border border-border hover:border-primary/30 hover:bg-primary/[0.02] transition-colors text-start group"
+        disabled={disabled}
+        className={cn(
+          "flex items-center gap-3 p-3 rounded-xl border border-border hover:border-primary/30 hover:bg-primary/[0.02] transition-colors text-start group",
+          disabled && "opacity-50 cursor-not-allowed",
+        )}
       >
         <div
           className="size-9 rounded-lg flex items-center justify-center shrink-0"
@@ -291,10 +379,10 @@ function BrowserRow({
       role="button"
       tabIndex={0}
       aria-pressed={selectable ? checked : undefined}
-      aria-disabled={!selectable}
-      onClick={() => selectable && onToggle(node.uid)}
+      aria-disabled={!selectable || disabled}
+      onClick={() => !disabled && selectable && onToggle(node.uid)}
       onKeyDown={(e) => {
-        if (!selectable) return;
+        if (!selectable || disabled) return;
         if (e.key === "Enter" || e.key === " ") {
           e.preventDefault();
           onToggle(node.uid);
@@ -302,8 +390,8 @@ function BrowserRow({
       }}
       className={cn(
         "flex items-center gap-3 p-3 rounded-xl border transition-colors text-start",
-        !selectable && "opacity-50 cursor-not-allowed",
-        selectable && "cursor-pointer",
+        (!selectable || disabled) && "opacity-50 cursor-not-allowed",
+        selectable && !disabled && "cursor-pointer",
         checked ? "border-primary bg-primary/5" : "border-border hover:border-primary/30",
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         isRevealTarget && "ring-2 ring-primary/40",
@@ -323,6 +411,7 @@ function BrowserRow({
       {selectable && (
         <Checkbox
           checked={checked}
+          disabled={disabled}
           onCheckedChange={() => onToggle(node.uid)}
           onClick={(e) => e.stopPropagation()}
           className="size-4 shrink-0"
