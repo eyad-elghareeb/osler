@@ -382,7 +382,7 @@ export function TrackerTab({
     }
     out.sort((a, b) => b.timestamp - a.timestamp);
     return out;
-  }, [allQBankUids, data, progressResolution]);
+  }, [allQBankUids, data, progressResolution, force]);
 
   // If showDismissed is on, also pull dismissed records (they're filtered
   // out by wrongOrFlagged). We re-scan storage.recordsForUids and include
@@ -395,11 +395,14 @@ export function TrackerTab({
       .map((r) => ({
         ...r,
         key: `${r.uid}:${r.qid}`,
-        wrong: recordIsWrong(r, progressResolution),
-        flagged: recordIsFlagged(r, progressResolution),
+        // Dismissed records are excluded from the predicates by default —
+        // pass true so they can still be classified for the "show dismissed"
+        // view instead of vanishing from both lanes.
+        wrong: recordIsWrong(r, progressResolution, true),
+        flagged: recordIsFlagged(r, progressResolution, true),
       }))
       .sort((a, b) => b.timestamp - a.timestamp);
-  }, [showDismissed, allQBankUids, data, progressResolution]);
+  }, [showDismissed, allQBankUids, data, progressResolution, force]);
 
   const visibleRecords = showDismissed
     ? [...wrongAndFlagged, ...dismissedRecords]
@@ -442,7 +445,13 @@ export function TrackerTab({
       const cached = resolveCache.current.get(uid);
       if (cached) return cached;
       const records = recordsByUid.get(uid) ?? [];
-      const items: TrackerPreviewItem[] = records.map((r) => ({ key: r.key, record: r, question: null }));
+      const items: TrackerPreviewItem[] = records.map((r) => ({
+        key: r.key,
+        record: r,
+        question: null,
+        wrong: r.wrong,
+        flagged: r.flagged,
+      }));
       const content = contentByUid.get(uid);
       if (content && items.length > 0) {
         const pool = poolContentToQuestions(content, uid, content.meta.title, nodeByUid.get(uid));

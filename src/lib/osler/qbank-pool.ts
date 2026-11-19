@@ -729,16 +729,16 @@ export interface ProgressRecordLike {
 
 /** One home for the wrong predicate so the tracker's list, its counts and the
  *  review-session pool cannot disagree. Dismissed records are never wrong. */
-export function recordIsWrong(rec: ProgressRecordLike, resolution: ProgressResolution): boolean {
-  if (rec.dismissed) return false;
+export function recordIsWrong(rec: ProgressRecordLike, resolution: ProgressResolution, includeDismissed = false): boolean {
+  if (rec.dismissed && !includeDismissed) return false;
   return resolution === "accumulate"
     ? (rec.attempts ?? 0) > (rec.correctCount ?? 0)
     : (rec.attempts ?? 0) > 0 && !rec.correct;
 }
 
 /** Flag predicate with the same resolution semantics as recordIsWrong. */
-export function recordIsFlagged(rec: ProgressRecordLike, resolution: ProgressResolution): boolean {
-  if (rec.dismissed) return false;
+export function recordIsFlagged(rec: ProgressRecordLike, resolution: ProgressResolution, includeDismissed = false): boolean {
+  if (rec.dismissed && !includeDismissed) return false;
   return resolution === "accumulate" ? !!(rec.flagged || rec.everFlagged) : !!rec.flagged;
 }
 

@@ -1587,6 +1587,9 @@ export class PdfDoc {
     const isWritten = q.isWritten ?? false;
 
     this.checkPage(this.estimateQuestionH(q, opts) + 8);
+    // A stem can paginate mid-draw; the on-page key must follow the page the
+    // stem STARTED on, not wherever the last option happened to land.
+    const stemPage = this.page;
     // Derive column state AFTER checkPage — it may have switched columns
     let cw = opts.twoCol ? this.L.cw : this.L.fw;
     let x = this.colX;
@@ -1769,9 +1772,11 @@ export class PdfDoc {
     this.y += sp(0.75, density);
 
     if (answersMode === "bottom" && !isWritten && q.correct >= 0 && q.correct < q.choices.length) {
-      const list = this.pageAnswers.get(this.page) ?? [];
-      list.push({ num: opts.linkKey ?? qNum, letter: choiceLetter(q.correct, this.lang) });
-      this.pageAnswers.set(this.page, list);
+      // Print the NUMBER THE STUDENT SEES. linkKey is a document-wide anchor
+      // for "See Answer Key" links and does not match perSource printing.
+      const list = this.pageAnswers.get(stemPage) ?? [];
+      list.push({ num: qNum, letter: choiceLetter(q.correct, this.lang) });
+      this.pageAnswers.set(stemPage, list);
     }
   }
 
@@ -1782,40 +1787,59 @@ export class PdfDoc {
     const answers = this.pageAnswers.get(page);
     if (!answers?.length) return;
     const d = this.doc;
-    const { pw, ph, fh, ms, typeScale } = this.L;
+    const { pw, ph, fh, ms, fw, typeScale } = this.L;
+    const rtl = this.lang === "ar";
     // Sit just below the content bottom margin (mb) and above the footer rule.
     const y = ph - fh - 1.2;
     const size = 6.6 * typeScale;
-
-    d.setFont(F.H, hs("bold"));
-    d.setFontSize(size);
-    const chips = answers.map((a) => `${a.num} ${a.letter}`);
     const gap = 3.2 * typeScale;
-    const widths = chips.map((chip) => d.getTextWidth(chip) + gap * 1.6);
-    const total = widths.reduce((sum, w) => sum + w, 0);
-    const label = this.lang === "ar" ? "الإجابات:" : "KEY:";
-    d.setFont(F.Hl, hs("normal"));
-    const labelW = d.getTextWidth(label) + gap;
-    let x = this.lang === "ar" ? pw - ms - labelW - total : ms + labelW;
 
+    d.setFont(F.H, hs("bold")); // F.Hl has no bold face registered
+    d.setFontSize(size);
+    const label = this.t("pdf.tpl.answerKeyShort");
+    const labelW = d.getTextWidth(label) + gap;
+    const avail = fw - labelW - 2;
+
+    let chips = answers.map((a) => `${a.num} ${a.letter}`);
+    let widths = chips.map((chip) => d.getTextWidth(chip) + gap * 1.6);
+    let total = widths.reduce((sum, w) => sum + w, 0);
+    // A dense page can hold more chips than fit on one line — show as many
+    // as fit and summarise the rest instead of running off the paper.
+    if (total > avail) {
+      let shown = 0;
+      let used = 0;
+      while (shown < chips.length) {
+        const more = d.getTextWidth(`+${answers.length - shown}`) + gap * 1.6;
+        if (used + widths[shown] + (shown < chips.length - 1 ? more : 0) > avail) break;
+        used += widths[shown];
+        shown++;
+      }
+      const rest = answers.length - shown;
+      chips = chips.slice(0, shown);
+      if (rest > 0) chips.push(`+${rest}`);
+      widths = chips.map((chip) => d.getTextWidth(chip) + gap * 1.6);
+      total = widths.reduce((sum, w) => sum + w, 0);
+    }
+
+    const boxW = Math.min(fw, labelW + total + 2);
+    const boxX = rtl ? pw - ms - boxW : ms;
+    const h = Math.min(4.6, Math.max(3.4, fh - 0.8));
     d.setFillColor(...C.PRIMARY_SOFT);
     d.setDrawColor(...C.RULE_SOFT);
     d.setLineWidth(0.2);
-    if (this.lang === "ar") {
-      d.roundedRect(pw - ms - labelW - total - 1, y - 3.4, labelW + total + 2, 4.6, 2.2, 2.2, "FD");
-    } else {
-      d.roundedRect(ms + labelW - 1, y - 3.4, labelW + total + 2, 4.6, 2.2, 2.2, "FD");
-    }
-    d.setFont(F.Hl, hs("bold"));
-    d.setTextColor(...C.PRIMARY);
-    d.text(label, this.lang === "ar" ? pw - ms : ms, y);
+    d.roundedRect(boxX, y - h + 0.8, boxW, h, h / 2, h / 2, "FD");
 
+    d.setFont(F.H, hs("bold"));
+    d.setTextColor(...C.PRIMARY);
+    d.text(label, rtl ? pw - ms - 1 : ms + 1, y, { align: rtl ? "right" : "left" });
+
+    let x = rtl ? pw - ms - labelW : ms + labelW;
     for (let i = 0; i < chips.length; i++) {
       d.setFont(F.H, hs("bold"));
       d.setTextColor(...C.INK);
-      const chipX = this.lang === "ar" ? x - widths[i] + gap * 0.8 : x + gap * 0.8;
+      const chipX = rtl ? x - widths[i] + gap * 0.8 : x + gap * 0.8;
       d.text(chips[i], chipX, y);
-      x += this.lang === "ar" ? -widths[i] : widths[i];
+      x += rtl ? -widths[i] : widths[i];
     }
   }
 

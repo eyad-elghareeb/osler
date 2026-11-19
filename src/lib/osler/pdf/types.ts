@@ -100,8 +100,8 @@ export interface FullQuestion {
 
 /**
  * Where answer keys print. `endbook` is the last section of a booklet;
- * `bottom` is the very last page of the PDF (in results PDFs the review
- * section follows the key, so this is a distinct placement).
+ * `bottom` prints a compact key strip at the foot of every content page
+ * that holds a question — the answer is always beside its stem.
  */
 export type AnswersMode = "inline" | "endchapter" | "endbook" | "bottom" | "none";
 

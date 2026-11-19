@@ -225,7 +225,7 @@ function renderBooklet(cfg: AdvancedPdfConfig, known: TocTargets | null): { doc:
 
       const drawOpts: QuestionDrawOpts = {
         answersMode: cfg.answersMode,
-        showExplanations: cfg.answersMode === "inline" ? cfg.showExplanations : false,
+        showExplanations: cfg.answersMode === "inline" || cfg.answersMode === "bottom" ? cfg.showExplanations : false,
         styleMode: cfg.styleMode,
         twoCol: cfg.twoCol,
         chapterIdx,

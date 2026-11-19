@@ -15,7 +15,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { useOslerRouter } from "@/lib/osler/navigation";
 import { OslerCard, MetricBar } from "@/components/osler/ui-primitives";
 import { FadeIn } from "@/components/osler/motion-primitives";
-import { haptic } from "@/lib/osler/native";
+import { todayLocal } from "@/lib/osler/tracker/logic";
 import type { LucideIcon } from "lucide-react";
 
 interface DashboardInsightsProps {
@@ -67,15 +67,18 @@ export function DashboardInsights({ progressRev }: DashboardInsightsProps) {
 
   const accuracy = React.useMemo(() => {
     void progressRev;
+    // sessions.list() is newest-first; SparkTrend and the "current" value
+    // need oldest-first.
     return sessions.list()
       .filter((s) => s.completedAt && s.answeredCount > 0)
-      .slice(0, 10)
+      .sort((a, b) => (a.completedAt ?? 0) - (b.completedAt ?? 0))
+      .slice(-10)
       .map((s) => Math.round((s.correctCount / s.answeredCount) * 100));
   }, [progressRev]);
 
   const dueTasks = React.useMemo(() => {
     void progressRev;
-    const today = new Date().toLocaleDateString("en-CA"); // local YYYY-MM-DD
+    const today = todayLocal();
     return tracker.liveRecords("it-").filter(
       (r): r is Extract<typeof r, { dueDate: string | null }> =>
         "dueDate" in r && r.status !== "done" && r.dueDate != null && r.dueDate <= today,
@@ -92,12 +95,12 @@ export function DashboardInsights({ progressRev }: DashboardInsightsProps) {
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 mb-6">
         {weekMinutes.some((m) => m > 0) && (
           <Widget icon={Clock} label={t("dash.insight.studyTime")}>
-            <div className="text-xl font-bold tabular-nums text-foreground">{studyMinutes}<span className="ms-1 text-xs font-medium text-muted-foreground">min</span></div>
+            <div className="text-xl font-bold tabular-nums text-foreground">{studyMinutes}<span className="ms-1 text-xs font-medium text-muted-foreground">{t("dash.insight.minutes")}</span></div>
             <MetricBar label={t("dash.insight.studyTime")} value={studyMinutes} max={peak * 7} color="primary" />
           </Widget>
         )}
         {accuracy.length > 1 && (
-          <Widget icon={TrendingUp} label={t("dash.insight.accuracy")} onClick={() => { haptic("selection"); navigate("profile"); }}>
+          <Widget icon={TrendingUp} label={t("dash.insight.accuracy")} onClick={() => navigate("profile")}>
             <div className="flex items-center gap-2">
               <span className="text-xl font-bold tabular-nums text-foreground">{accuracy[accuracy.length - 1]}%</span>
               <SparkTrend data={accuracy} width={72} height={28} showDelta deltaFormatter={defaultSparkDelta} />
@@ -105,7 +108,7 @@ export function DashboardInsights({ progressRev }: DashboardInsightsProps) {
           </Widget>
         )}
         {dueTasks > 0 && (
-          <Widget icon={ListTodo} label={t("dash.insight.tasks")} onClick={() => { haptic("selection"); navigate("study-tracker"); }}>
+          <Widget icon={ListTodo} label={t("dash.insight.tasks")} onClick={() => navigate("study-tracker")}>
             <div className="text-xl font-bold tabular-nums text-foreground">
               {t("dash.insight.tasksCount", { n: dueTasks })}
             </div>

@@ -25,6 +25,10 @@ export interface TrackerPreviewItem {
   key: string;
   record: QuestionRecord;
   question: PoolQuestion | null;
+  /** Lane membership under the active resolution — may differ from the raw
+   *  latest-attempt fields (e.g. ever-wrong but latest correct). */
+  wrong?: boolean;
+  flagged?: boolean;
 }
 
 export interface TrackerPreviewPack {
@@ -49,7 +53,10 @@ function previewHtml(text: string, q: PoolQuestion): string {
   return renderRichText(text, q.sourceCategory ?? "qbank", q.sourcePath ?? "");
 }
 
-function StatusBadges({ record, t }: { record: QuestionRecord; t: (key: StringKey) => string }) {
+function StatusBadges({ record, wrong, flagged, t }: { record: QuestionRecord; wrong?: boolean; flagged?: boolean; t: (key: StringKey) => string }) {
+  const isWrong = wrong ?? !record.correct;
+  const isFlagged = flagged ?? !!record.flagged;
+  const isCorrect = record.correct && !isWrong;
   return (
     <div className="flex items-center gap-1.5 flex-wrap">
       {record.dismissed && (
@@ -57,19 +64,19 @@ function StatusBadges({ record, t }: { record: QuestionRecord; t: (key: StringKe
           {t("qbank.tracker.dismissed")}
         </Badge>
       )}
-      {!record.correct && (
+      {isWrong && (
         <Badge variant="outline" className="text-xs border-destructive/30 bg-destructive-soft text-destructive">
           <X className="size-2.5 me-1" />
           {t("qbank.tracker.wrongLabel")}
         </Badge>
       )}
-      {record.flagged && (
+      {isFlagged && (
         <Badge variant="outline" className="text-xs border-warning/30 bg-warning-soft text-warning">
           <Flag className="size-2.5 me-1" />
           {t("qbank.tracker.flaggedLabel")}
         </Badge>
       )}
-      {record.correct && (
+      {isCorrect && (
         <Badge variant="outline" className="text-xs border-success/30 bg-success-soft text-success">
           <CheckCircle2 className="size-2.5 me-1" />
           {t("qbank.tracker.correctLabel")}
@@ -132,7 +139,7 @@ function PreviewCard({ item, pack, selected, onToggle, t }: {
         />
         <div className="min-w-0 flex-1 space-y-2">
           <div className="flex items-center justify-between gap-2 flex-wrap">
-            <StatusBadges record={record} t={t} />
+            <StatusBadges record={record} wrong={item.wrong} flagged={item.flagged} t={t} />
             <span className="flex items-center gap-2 text-[11px] text-muted-foreground tabular-nums">
               <span>{new Date(record.timestamp).toLocaleDateString()}</span>
               {(record.timeMs ?? 0) > 0 && (
@@ -213,8 +220,8 @@ export function TrackerPreviewSheet({
   const meta = ENGINE_META[shownPack.type] ?? ENGINE_META.quiz;
   const selectedCount = items.reduce((n, it) => n + (selectedKeys.has(it.key) ? 1 : 0), 0);
   const allSelected = items.length > 0 && selectedCount === items.length;
-  const wrongCount = shownItems.reduce((n, it) => n + (it.record.correct ? 0 : 1), 0);
-  const flaggedCount = shownItems.reduce((n, it) => n + (it.record.flagged ? 1 : 0), 0);
+  const wrongCount = shownItems.reduce((n, it) => n + ((it.wrong ?? !it.record.correct) ? 1 : 0), 0);
+  const flaggedCount = shownItems.reduce((n, it) => n + ((it.flagged ?? !!it.record.flagged) ? 1 : 0), 0);
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>

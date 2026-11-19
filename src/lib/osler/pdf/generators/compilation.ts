@@ -72,7 +72,7 @@ function renderCompilation(cfg: PdfExportConfig, knownChapterPages: number[] | n
   cfg.chapters.forEach((ch, ci) => {
     const drawOpts: QuestionDrawOpts = {
       answersMode: cfg.answersMode,
-      showExplanations: cfg.answersMode === "inline" ? cfg.showExplanations : false,
+      showExplanations: cfg.answersMode === "inline" || cfg.answersMode === "bottom" ? cfg.showExplanations : false,
       styleMode: cfg.styleMode,
       twoCol: cfg.twoCol,
       chapterIdx: ci,

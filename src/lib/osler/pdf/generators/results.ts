@@ -56,7 +56,9 @@ export function generateResultsPdf(cfg: ResultsPdfConfig): jsPDF {
   doc.colTopY = doc.y;
 
   const allAnswers: Array<{ num: number; q: FullQuestion }> = [];
-  const includeExplanationsInline = opts.answersMode === "inline";
+  // Bottom mode has no end key to hold explanations, so they print inline
+  // under each question (estimateQuestionH reserves the space already).
+  const includeExplanationsInline = opts.answersMode === "inline" || opts.answersMode === "bottom";
   const drawOpts: QuestionDrawOpts = {
     answersMode: opts.answersMode,
     showExplanations: includeExplanationsInline ? opts.showExplanations : false,
@@ -66,7 +68,7 @@ export function generateResultsPdf(cfg: ResultsPdfConfig): jsPDF {
 
   cfg.questions.forEach((q, i) => {
     doc.drawQuestion(q, i + 1, { ...drawOpts, userAnswer: cfg.userAnswers[i], revealed: !!cfg.revealed[i] });
-    if (opts.answersMode !== "inline" && opts.answersMode !== "none" && !q.isWritten) {
+    if (opts.answersMode !== "inline" && opts.answersMode !== "none" && opts.answersMode !== "bottom" && !q.isWritten) {
       allAnswers.push({ num: i + 1, q });
     }
   });

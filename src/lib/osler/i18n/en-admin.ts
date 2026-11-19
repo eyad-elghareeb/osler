@@ -2106,7 +2106,7 @@ export const enAdmin = {
     "admin.export.branding.remove": "Remove",
     "admin.export.branding.footer": "Footer note",
     "admin.export.branding.collaboration": "Collaboration text",
-    "admin.export.branding.collaborationHint": "Printed as a second line under the footer note — credits, partners or a contact line.",
+    "admin.export.branding.collaborationHint": "Printed on a second line under the footer note — credits, partners or a contact line.",
     "admin.export.branding.logoInvalid": "Use a PNG or JPEG under 2 MB.",
     "admin.export.sources.title": "Sources ({n})",
     "admin.export.sources.search": "Search packs",

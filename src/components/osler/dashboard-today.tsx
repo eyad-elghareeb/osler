@@ -14,7 +14,7 @@ import { BookOpenCheck, Target, FileBadge, ArrowUpRight } from "lucide-react";
 import { storage, flashcardReview } from "@/lib/osler/storage";
 import { summarizeMetrics, weakestTopics } from "@/lib/osler/metrics";
 import { getCachedExamsSync, hydrateExamCache, EXAMS_EVENT } from "@/lib/osler/exams";
-import { getConfig } from "@/lib/osler/config";
+import { loadConfig } from "@/lib/osler/config";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useOslerRouter } from "@/lib/osler/navigation";
 import { OslerCard, SectionHeading } from "@/components/osler/ui-primitives";
@@ -84,8 +84,8 @@ export function DashboardToday({ progressRev }: DashboardTodayProps) {
   }, [progressRev]);
 
   React.useEffect(() => {
-    if (getConfig().engines.exam?.enabled !== true) return;
     let alive = true;
+    let cleanup: (() => void) | undefined;
     const refresh = () => {
       const cache = getCachedExamsSync();
       const next = cache?.exams
@@ -93,10 +93,18 @@ export function DashboardToday({ progressRev }: DashboardTodayProps) {
         .sort((a, b) => (a.availableFrom ?? 0) - (b.availableFrom ?? 0))[0];
       if (alive) setExamTitle(next?.title ?? null);
     };
-    refresh();
-    void hydrateExamCache().then(refresh).catch(() => undefined);
-    window.addEventListener(EXAMS_EVENT, refresh);
-    return () => { alive = false; window.removeEventListener(EXAMS_EVENT, refresh); };
+    // getConfig() is the DEFAULT before loadConfig() resolves (child effects
+    // run before ancestor effects), so gate on the resolved config instead.
+    void loadConfig()
+      .then((cfg) => {
+        if (!alive || cfg.engines.exam?.enabled !== true) return;
+        refresh();
+        void hydrateExamCache().then(refresh).catch(() => undefined);
+        window.addEventListener(EXAMS_EVENT, refresh);
+        cleanup = () => window.removeEventListener(EXAMS_EVENT, refresh);
+      })
+      .catch(() => undefined);
+    return () => { alive = false; cleanup?.(); };
   }, []);
 
   const hasRows = due > 0 || weakTopic || examTitle;
@@ -134,9 +142,6 @@ export function DashboardToday({ progressRev }: DashboardTodayProps) {
             />
           )}
         </div>
-        {due === 0 && !weakTopic && !examTitle && (
-          <p className="py-3 text-center text-sm text-muted-foreground">{t("dash.today.noneDue")}</p>
-        )}
       </OslerCard>
     </FadeIn>
   );

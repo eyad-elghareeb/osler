@@ -2106,7 +2106,7 @@ export const arAdmin = {
     "admin.export.branding.remove": "إزالة",
     "admin.export.branding.footer": "ملاحظة التذييل",
     "admin.export.branding.collaboration": "نص التعاون",
-    "admin.export.branding.collaborationHint": "بيتنطبع كسطر تاني تحت ملاحظة التذييل — جهات شريكة أو بيانات تواصل.",
+    "admin.export.branding.collaborationHint": "بيتنطبع في سطر تاني تحت ملاحظة التذييل — جهات شريكة أو بيانات تواصل.",
     "admin.export.branding.logoInvalid": "استخدم PNG أو JPEG أصغر من 2 ميجابايت.",
     "admin.export.sources.title": "المصادر ({n})",
     "admin.export.sources.search": "ابحث في الحزم",

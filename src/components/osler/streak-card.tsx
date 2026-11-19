@@ -242,6 +242,7 @@ const WeeklyActivity = React.memo(function WeeklyActivity({
             animate={{ scaleY: 1, opacity: 1 }}
             transition={MOTION_SPRING.soft}
             title={`${day.date}: ${t("dash.streak.questions", { n: day.count })}`}
+            style={{ transformOrigin: "50% 100%" }}
             className="flex flex-1 flex-col items-center gap-1.5"
           >
             <div
@@ -253,7 +254,7 @@ const WeeklyActivity = React.memo(function WeeklyActivity({
               style={{ height }}
             />
             <span className="text-[11px] text-muted-foreground tabular-nums">
-              {new Date(`${day.date}T00:00:00Z`).toLocaleDateString(undefined, { weekday: "short", timeZone: "UTC" }).slice(0, 2)}
+              {day.date.slice(-2)}
             </span>
           </motion.div>
         );
