@@ -55,6 +55,8 @@ export interface ContentTreeNode {
   /** True when this leaf lives under content-staging/ — private, not yet
    *  published to students. */
   staged?: boolean;
+  /** Admin-assigned display order among siblings (lower first). */
+  order?: number;
 }
 
 interface ContentTreePaneProps {

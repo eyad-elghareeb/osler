@@ -34,6 +34,8 @@ import {
   Upload,
   Pin,
   PinOff,
+  ArrowUp,
+  ArrowDown,
 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useToast } from "@/hooks/use-toast";
@@ -282,7 +284,23 @@ export function ExplorerContextMenu({ node, canManage, actions }: ExplorerContex
             )}
             {folderPinned ? t("admin.studio.unpinFolder") : t("admin.studio.pinFolder")}
           </ContextMenuItem>
-        )}        {folderHasStaged && (
+        )}
+        {!isDrafts && (actions.onMoveUp || actions.onMoveDown) && (
+          <>
+            <ContextMenuSeparator />
+            {actions.onMoveUp && (
+              <ContextMenuItem onClick={() => actions.onMoveUp?.(node)}>
+                <ArrowUp className="size-3.5 me-2" /> {t("admin.studio.reorderUp")}
+              </ContextMenuItem>
+            )}
+            {actions.onMoveDown && (
+              <ContextMenuItem onClick={() => actions.onMoveDown?.(node)}>
+                <ArrowDown className="size-3.5 me-2" /> {t("admin.studio.reorderDown")}
+              </ContextMenuItem>
+            )}
+          </>
+        )}
+        {folderHasStaged && (
           <>
             <ContextMenuItem onClick={() => actions.onPublishStaged(node)}>
               <Sparkles className="size-3.5 me-2" /> {t("admin.studio.publishStaged")}

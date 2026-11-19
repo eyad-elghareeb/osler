@@ -433,6 +433,13 @@ export interface OslerConfig {
   /** Admin-defined course → lecture structure imported into the study
    *  tracker. Defaults to empty; students' own tasks are unaffected. */
   curriculum: CurriculumConfig;
+  /**
+   * Manual display order for content folders and packs, keyed by
+   * `<category>/<relative path>` (e.g. `qbank/cardiology/acute-coronary`).
+   * Lower numbers appear first; entries absent from the map fall back to
+   * alphabetical order. Written by the Content Studio's reorder controls.
+   */
+  contentOrder?: Record<string, number>;
 }
 
 /* ─────────────────────────── Defaults ─────────────────────────────── */
@@ -937,6 +944,7 @@ export const DEFAULT_CONFIG: OslerConfig = {
   curriculum: {
     courses: [],
   },
+  contentOrder: {},
 };
 
 /** The 7 engine plugin ids in canonical order. */
@@ -1063,6 +1071,17 @@ function mergeConfig(user: unknown): OslerConfig {
   // valid link kinds. A malformed course/lecture/link is dropped, not fatal.
   if (u.curriculum !== undefined) {
     out.curriculum = normalizeCurriculum(u.curriculum);
+  }
+
+  // contentOrder — a bounded path → rank map. Only finite numbers under
+  // sane-length keys survive, so a malformed config can never inject NaN
+  // ranks or an unbounded object into the manifest builders.
+  if (u.contentOrder && typeof u.contentOrder === "object" && !Array.isArray(u.contentOrder)) {
+    out.contentOrder = Object.fromEntries(
+      Object.entries(u.contentOrder as Record<string, unknown>)
+        .filter(([key, rank]) => key.length <= 200 && typeof rank === "number" && Number.isFinite(rank))
+        .slice(0, 2000),
+    ) as Record<string, number>;
   }
 
   return out;

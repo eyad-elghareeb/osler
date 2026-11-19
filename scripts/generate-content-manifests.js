@@ -18,7 +18,44 @@ const fs = require("fs");
 const path = require("path");
 
 const CONTENT_DIR = path.resolve(__dirname, "..", "public", "osler-content");
+const CONFIG_PATH = path.resolve(__dirname, "..", "public", "osler.config.json");
 const MANIFEST_NAME = "manifest.json";
+
+/**
+ * Manual display order, keyed by `<category>/<relative path>` — the same map
+ * the worker reads from `_osler.config.json` on cloud instances, kept here in
+ * the public config so a self-hosted build honours admin reordering too.
+ * Order is attached to each manifest node and applied at every sort site; a
+ * node with no entry keeps its alphabetical position and sorts after nodes
+ * that were explicitly ordered.
+ */
+function loadContentOrder() {
+  try {
+    const map = JSON.parse(fs.readFileSync(CONFIG_PATH, "utf-8"))?.contentOrder;
+    if (!map || typeof map !== "object" || Array.isArray(map)) return {};
+    return Object.fromEntries(
+      Object.entries(map).filter(([, rank]) => typeof rank === "number" && Number.isFinite(rank)),
+    );
+  } catch {
+    return {};
+  }
+}
+const CONTENT_ORDER = loadContentOrder();
+
+function orderFor(category, folderPath) {
+  const key = `${category}/${String(folderPath || "").replace(/^\/+|\/+$/g, "")}`;
+  return CONTENT_ORDER[key];
+}
+
+/** Sibling comparator: manual rank first, alphabetical as the tie-breaker. */
+function compareByOrder(a, b) {
+  const ao = a.order;
+  const bo = b.order;
+  if (typeof ao === "number" && typeof bo === "number" && ao !== bo) return ao - bo;
+  if (typeof ao === "number" && typeof bo !== "number") return -1;
+  if (typeof ao !== "number" && typeof bo === "number") return 1;
+  return a.title.localeCompare(b.title);
+}
 
 // Folders that hold binary assets (images, audio, uploaded video) next to a
 // pack's JSON. They contain no content data files and must not be scanned as
@@ -378,9 +415,19 @@ function getImageFileNames(dirPath) {
 function scanDirectory(dirPath, relativePath, parentType, category = "") {
   if (!fs.existsSync(dirPath)) return [];
 
+  const relOf = (name) => (relativePath ? `${relativePath}/${name}` : name);
   const entries = fs.readdirSync(dirPath, { withFileTypes: true })
     .filter((e) => !e.name.startsWith(".") && e.name !== MANIFEST_NAME)
-    .sort((a, b) => a.name.localeCompare(b.name));
+    .sort((a, b) => {
+      // Only directories become ordered nodes here; data files at this level
+      // are folded into a single pack/root node, so their order is irrelevant.
+      const ao = a.isDirectory() ? orderFor(category, relOf(a.name)) : undefined;
+      const bo = b.isDirectory() ? orderFor(category, relOf(b.name)) : undefined;
+      if (typeof ao === "number" && typeof bo === "number" && ao !== bo) return ao - bo;
+      if (typeof ao === "number" && typeof bo !== "number") return -1;
+      if (typeof ao !== "number" && typeof bo === "number") return 1;
+      return a.name.localeCompare(b.name);
+    });
 
   const subdirs = entries.filter((e) => e.isDirectory() && !ASSET_FOLDERS.has(e.name));
   const dataFiles = entries.filter(
@@ -400,6 +447,7 @@ function scanDirectory(dirPath, relativePath, parentType, category = "") {
       title: category,
       type,
       path: "",
+      order: orderFor(category, ""),
       files,
       images: getImageFileNames(dirPath),
       items: [],
@@ -427,6 +475,7 @@ function scanDirectory(dirPath, relativePath, parentType, category = "") {
         title: folderNodeTitle(category, childRelative, titleFromDirName(dir.name)),
         type,
         path: childRelative + "/",
+        order: orderFor(category, childRelative),
         files: getDataFileNames(childPath),
         images: getImageFileNames(childPath),
         items: children,
@@ -443,6 +492,7 @@ function scanDirectory(dirPath, relativePath, parentType, category = "") {
         title: folderNodeTitle(category, childRelative, titleFromDirName(dir.name)),
         type,
         path: childRelative + "/",
+        order: orderFor(category, childRelative),
         files,
         images: getImageFileNames(childPath),
         items: [],
@@ -462,6 +512,7 @@ function scanDirectory(dirPath, relativePath, parentType, category = "") {
       title: folderNodeTitle(category, relativePath, titleFromDirName(path.basename(dirPath))),
       type,
       path: relativePath + "/",
+      order: orderFor(category, relativePath),
       files,
       images: getImageFileNames(dirPath),
       items: [],
@@ -470,7 +521,7 @@ function scanDirectory(dirPath, relativePath, parentType, category = "") {
     }];
   }
 
-  return nodes;
+  return nodes.sort(compareByOrder);
 }
 
 function generate() {

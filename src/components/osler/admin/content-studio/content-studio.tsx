@@ -137,6 +137,19 @@ function isValidStudioFolder(path: string): boolean {
   return /^(qbank|flashcard|osce|library|videos)(\/[^?]*)?$/.test(path);
 }
 
+/** Locate a node's sibling array and its index inside it — needed to swap a
+ *  folder/pack with the neighbour above or below it. */
+function findSiblings(nodes: ContentTreeNode[], id: string): { siblings: ContentTreeNode[]; index: number } | null {
+  for (const node of nodes) {
+    if (node.id === id) return { siblings: nodes, index: nodes.indexOf(node) };
+    if (node.items) {
+      const found = findSiblings(node.items, id);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
 export function ContentStudio({ capabilities, initialFolder }: ContentStudioProps) {
   const { t } = useI18n();
   const { toast } = useToast();
@@ -211,9 +224,27 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
   // without this key a manifest failure could never be retried — the R2-only
   // retry could not heal the half of the tree that comes from manifests.
   const [manifestReloadKey, setManifestReloadKey] = React.useState(0);
+  // Manual folder/pack order from the shared admin config. Kept here so both
+  // the admin tree (below) and the student manifest (on regenerate) use the
+  // same map; the reorder handlers write it back through the config API.
+  const [contentOrder, setContentOrder] = React.useState<Record<string, number>>({});
   // Deferred: the studio's manifest pass + full R2 listing wait for an
   // explicit click (the workspace is unusable without the tree anyway).
   const [studioPrimed, setStudioPrimed] = React.useState(false);
+  React.useEffect(() => {
+    if (!studioPrimed || !canBulkStorage) return;
+    let cancelled = false;
+    void adminApi.getSiteConfig()
+      .then((cfg) => {
+        const map = cfg?.contentOrder;
+        if (cancelled || !map || typeof map !== "object" || Array.isArray(map)) return;
+        setContentOrder(Object.fromEntries(
+          Object.entries(map).filter(([, rank]) => typeof rank === "number" && Number.isFinite(rank)),
+        ) as Record<string, number>);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [studioPrimed, canBulkStorage]);
   const [statusFilter, setStatusFilter] = React.useState<StatusFilter>("all");
   const [r2Missing, setR2Missing] = React.useState(false);
   /** Irreversible bulk operations confirm first. `backfill` and `gcOrphans`
@@ -531,6 +562,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
             managedByCat.get(cat.folder) ?? [],
             statusFilter,
             t(cat.labelKey as any),
+            contentOrder,
           ),
         };
       }
@@ -543,7 +575,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
         }
       );
     });
-  }, [manifestTree, unifiedObjects, unifiedR2ByCat, unifiedStagedByCat, statusFilter, t]);
+  }, [manifestTree, unifiedObjects, unifiedR2ByCat, unifiedStagedByCat, statusFilter, contentOrder, t]);
 
   // ── Derived: current category + path ──────────────────────────────────
   const { currentCategory, currentPathWithinCat } = React.useMemo(() => {
@@ -917,6 +949,45 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
     },
     [],
   );
+  // Reorder a folder/pack among its siblings and persist the resulting ranks.
+  // Packs are folders in storage, so this single handler covers both "folder"
+  // and "content pack" ordering. The config is read-modify-written because the
+  // worker's PUT replaces the whole document; a manifest rebuild then pushes
+  // the new order to students on their next hub load.
+  const reorderNode = React.useCallback((node: ContentTreeNode, delta: number) => {
+    if (node.kind !== "folder" || isDraftsFolder(node) || !node.r2Key) return;
+    const found = findSiblings(unifiedTree, node.id);
+    if (!found) return;
+    const { siblings, index } = found;
+    const target = index + delta;
+    if (target < 0 || target >= siblings.length) return;
+    haptic("selection");
+
+    const reordered = [...siblings];
+    [reordered[index], reordered[target]] = [reordered[target], reordered[index]];
+    const updated = { ...contentOrder };
+    for (let i = 0; i < reordered.length; i++) {
+      const sib = reordered[i];
+      if (sib.kind !== "folder" || isDraftsFolder(sib) || !sib.r2Key) continue;
+      const rel = stripKeyspace(sib.r2Key);
+      if (rel) updated[rel] = i;
+    }
+
+    const rel = stripKeyspace(node.r2Key);
+    const category = rel.split("/")[0];
+    void (async () => {
+      const cfg = await adminApi.getSiteConfig();
+      await adminApi.putSiteConfig({ ...cfg, contentOrder: updated });
+      if (category) await adminApi.regenerateManifest(category);
+      setContentOrder(updated);
+      haptic("success");
+      toast({ title: t("admin.studio.reorder.saved") });
+    })().catch((err) => {
+      haptic("error");
+      toast({ title: t("admin.studio.reorder.failed"), description: errText(err), variant: "destructive" });
+    });
+  }, [unifiedTree, contentOrder, toast, t]);
+
   const contextActions: ContextMenuActions = {
     onOpen: handleOpen,
     onRename: actions.openRenameDialog,
@@ -954,6 +1025,8 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
     onUnpublish: (node) => requestBulkConfirm("unpublish")(node),
     onPinFolder: (node) => togglePinFolder(folderPathOf(node)),
     isFolderPinned: (node) => (adminSettings.pinnedFolders ?? []).includes(folderPathOf(node)),
+    onMoveUp: canBulkStorage ? (node) => reorderNode(node, -1) : undefined,
+    onMoveDown: canBulkStorage ? (node) => reorderNode(node, 1) : undefined,
   };
 
   const runBulkConfirm = React.useCallback(() => {
