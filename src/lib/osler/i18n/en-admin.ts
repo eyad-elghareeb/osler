@@ -2166,10 +2166,10 @@ export const enAdmin = {
     "admin.cards.fromExam.support": "{exam} · top three scores",
     "admin.cards.fromLearners.action": "Make card",
     "admin.cards.fromLearners.eyebrow": "TOP LEARNERS",
-    "admin.cards.fromLearners.title": "Learners active this month",
+    "admin.cards.fromLearners.title": "Lifetime leaders, active this month",
     "admin.cards.fromLearners.fallback": "Monthly data unavailable — using the all-time list.",
-    "admin.cards.fromLearners.support": "The learners keeping the streak alive",
-    "admin.cards.fromLearners.attemptUnit": "{n} total questions",
+    "admin.cards.fromLearners.support": "Ranked by lifetime questions among learners active in the last 30 days",
+    "admin.cards.fromLearners.attemptUnit": "{n} lifetime questions",
 
     "admin.cards.template.title": "Template",
     "admin.cards.template.square": "Square",
