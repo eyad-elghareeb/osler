@@ -553,7 +553,7 @@ export function QuizView({
 
   const handleWrittenAIGrade = React.useCallback(
     async (q: SessionQuestion, draft: WrittenDraft) => {
-      if (isExamMode) return;
+      if (isExamMode || preview) return;
       const apiKey = localStorage.getItem("osler_gemini_api_key");
       if (!apiKey) {
         toast({ title: t("qbank.written.noApiKey"), variant: "destructive" });
@@ -588,12 +588,12 @@ export function QuizView({
         writtenAbortRef.current = null;
       }
     },
-    [isExamMode, onWrittenDraftChange, photoImages],
+    [isExamMode, preview, onWrittenDraftChange, photoImages],
   );
 
   const handleWrittenChildAIGrade = React.useCallback(
     async (q: SessionQuestion, draft: WrittenDraft, childIdx: number) => {
-      if (isExamMode) return;
+      if (isExamMode || preview) return;
       const apiKey = localStorage.getItem("osler_gemini_api_key");
       if (!apiKey) return;
       const child = q.children?.[childIdx];
@@ -619,7 +619,7 @@ export function QuizView({
         setWrittenChildGrading(null);
       }
     },
-    [isExamMode, onWrittenDraftChange],
+    [isExamMode, preview, onWrittenDraftChange],
   );
 
   // Notes panel state — replaced sticky-note floating cards. Notes are
@@ -1186,6 +1186,7 @@ export function QuizView({
             question={question}
             draft={qWrittenDraft}
             examMode={isExamMode}
+            hideAIGrading={preview}
             submitted={qSubmitted}
             grading={writtenAIGrading === question.id}
             onTextChange={(text) =>
@@ -1604,6 +1605,14 @@ export function QuizView({
     const handler = (e: KeyboardEvent) => {
       if (isTextInput(e.target)) return;
       const actionId = matchSingleChordBinding(e, bindings, "qbank");
+      // In admin preview the panels these toggle are not mounted, and the
+      // help overlay is fixed to the viewport — keep those shortcuts inert
+      // rather than letting them cover the dialog or do nothing.
+      if (preview && actionId && [
+        "qbank.pause", "qbank.shortcutsHelp", "qbank.aiAssistant", "qbank.highlight",
+        "qbank.eraser", "qbank.notes", "qbank.notesNew", "qbank.quizSettings",
+        "qbank.calculator", "qbank.labValues",
+      ].includes(actionId)) return;
       // Navigation, help and flagging shortcuts in readonly (review) mode.
       if (readonly) {
         if (actionId === "qbank.prev") { e.preventDefault(); goPrev(); }
@@ -1677,7 +1686,7 @@ export function QuizView({
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [q, isMCQ, submitted, selected, isExamMode, isPausedOrLocked, togglePause, flagWithHaptic, goPrev, goNext, selectWithHaptic, submitWithHaptic, onToggleAiAssistant, onToggleNotes, onNewNote, onToggleQuizSettings, onToggleCalculator, onToggleLabValues, onRetry, onFinish, onExitRequest, setTool, readonly, bindings, quizSettingsState.allowRetry]);
+  }, [q, isMCQ, submitted, selected, isExamMode, isPausedOrLocked, preview, togglePause, flagWithHaptic, goPrev, goNext, selectWithHaptic, submitWithHaptic, onToggleAiAssistant, onToggleNotes, onNewNote, onToggleQuizSettings, onToggleCalculator, onToggleLabValues, onRetry, onFinish, onExitRequest, setTool, readonly, bindings, quizSettingsState.allowRetry]);
 
   const currentHighlights = session.highlights?.[session.current] ?? [];
   const strikethroughs = session.strikethroughs[session.current] ?? [];
@@ -1761,7 +1770,10 @@ export function QuizView({
           absorbing it would push the tools under the caption buttons. */}
       <header
         data-walkthrough="qbank-session-bar"
-        className="osler-wco-bar osler-titlebar-safe-x h-[calc(3rem+var(--osler-top-inset,0px))] flex items-center pl-3 sm:pl-4 pr-1 sm:pr-2 gap-1.5 sm:gap-2 shrink-0 border-b border-primary-foreground/10 osler-titlebar-pt"
+        className={cn(
+          !preview && "osler-wco-bar osler-titlebar-safe-x",
+          "h-[calc(3rem+var(--osler-top-inset,0px))] flex items-center pl-3 sm:pl-4 pr-1 sm:pr-2 gap-1.5 sm:gap-2 shrink-0 border-b border-primary-foreground/10 osler-titlebar-pt",
+        )}
         style={{ backgroundColor: "var(--primary)", color: "var(--primary-foreground)" }}
       >
         <button onClick={onExitRequest} className="flex items-center gap-2 hover:opacity-80 transition-opacity shrink-0" title={session.isReview && session.completedAt ? t("qbank.results.backToResults") : t("qbank.session.backToHub")}>

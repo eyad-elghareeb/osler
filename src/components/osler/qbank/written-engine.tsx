@@ -705,6 +705,7 @@ export function WrittenEngineView({
   onPhotoAdd,
   onPhotoRemove,
   photos: photosProp,
+  hideAIGrading = false,
 }: {
   /** Direction of the CONTENT (from the pack's lang), not the UI. */
   contentDir?: "rtl" | "ltr" | "auto";
@@ -728,6 +729,9 @@ export function WrittenEngineView({
   onPhotoRemove?: (idx: number) => void;
   /** Ephemeral answer photos (memory-only, never persisted/synced). */
   photos?: string[];
+  /** Admin student-preview: hide AI grading so a preview cannot send draft
+   *  answers to an external model or read the admin's stored API key. */
+  hideAIGrading?: boolean;
 }) {
   const photos = photosProp ?? [];
   const hasText = !!draft.text.trim();
@@ -831,7 +835,7 @@ export function WrittenEngineView({
                 {t("qbank.written.photo")}
               </span>
             </button>
-            <button
+            {!hideAIGrading && <button
               type="button"
               onClick={() => {
                 haptic("light");
@@ -848,7 +852,7 @@ export function WrittenEngineView({
               ) : (
                 t("qbank.written.gradeWithAI")
               )}
-            </button>
+            </button>}
           </div>
         )}
 
@@ -901,7 +905,7 @@ export function WrittenEngineView({
                       >
                         {t("qbank.written.manualGrade")}
                       </button>
-                      <button
+                      {!hideAIGrading && <button
                         type="button"
                         onClick={() => {
                           haptic("light");
@@ -918,7 +922,7 @@ export function WrittenEngineView({
                         ) : (
                           t("qbank.written.gradeWithAI")
                         )}
-                      </button>
+                      </button>}
                     </div>
                   )}
                   {draft.childEvaluations?.[ci] && (
@@ -996,7 +1000,7 @@ export function WrittenEngineView({
               >
                 {t("qbank.written.manualGrade")}
               </button>
-              <button
+              {!hideAIGrading && <button
                 type="button"
                 onClick={() => {
                   haptic("light");
@@ -1013,7 +1017,7 @@ export function WrittenEngineView({
                 ) : (
                   t("qbank.written.gradeWithAI")
                 )}
-              </button>
+              </button>}
             </div>
           </div>
         </div>

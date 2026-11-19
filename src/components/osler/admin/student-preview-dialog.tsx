@@ -37,6 +37,15 @@ import { ENGINE_META } from "@/lib/osler/content";
 const MAX_PREVIEW_CHARS = 500_000;
 /** Bound the asset fan-out so a malformed draft cannot hammer the worker. */
 const MAX_ADAPT_IMAGES = 40;
+/** One base64 string larger than this would bloat the render cache badly. */
+const MAX_ASSET_BYTES = 5 * 1024 * 1024;
+
+const IMAGE_FIELDS = new Set(["src", "image", "explanationImage"]);
+const IMAGE_ARRAY_FIELDS = new Set(["images", "explanationImages", "choiceImages"]);
+/** Markdown image destination with an optional title or angle-bracket URL. */
+const MARKDOWN_IMAGE = /!\[([^\]]*)\]\(\s*(<[^>]+>|[^\s)]+)((?:\s+["'][^"']*["'])?\s*)\)/g;
+/** HTML img src, quoted (single/double) or bare. */
+const HTML_IMAGE_SRC = /(<img\b[^>]*\bsrc=)(?:"([^"]+)"|'([^']+)'|([^\s>]+))/gi;
 
 const isRelativeAssetRef = (ref: string): boolean =>
   !!ref && !/^(https?:)?\/\//i.test(ref) && !ref.startsWith("data:") && !ref.startsWith("blob:") && !ref.startsWith("/");
@@ -57,7 +66,7 @@ const normalizeAssetRef = (ref: string): string => {
  * stay untouched; a missing asset simply keeps its original ref and renders
  * the player's normal broken-image fallback.
  */
-async function adaptDraftImages(content: any, itemId: string | null): Promise<any> {
+async function adaptDraftImages(content: any, itemId: string | null, isCancelled: () => boolean): Promise<any> {
   if (!itemId) return content; // raw mode resolves published paths as-is
   const refs = new Map<string, string | null>();
 
@@ -66,40 +75,58 @@ async function adaptDraftImages(content: any, itemId: string | null): Promise<an
     const key = normalizeAssetRef(raw);
     if (!refs.has(key) && refs.size < MAX_ADAPT_IMAGES) refs.set(key, null);
   };
+  const imageValue = (value: any): void => {
+    if (typeof value === "string") add(value);
+    else collect(value);
+  };
   const collect = (node: any): void => {
     if (typeof node === "string") {
-      for (const m of node.matchAll(/!\[[^\]]*\]\(([^\s)]+)\)/g)) add(m[1]);
-      for (const m of node.matchAll(/<img\b[^>]*\bsrc=["']([^"']+)["']/gi)) add(m[1]);
+      for (const m of node.matchAll(MARKDOWN_IMAGE)) add(m[2].startsWith("<") ? m[2].slice(1, -1) : m[2]);
+      for (const m of node.matchAll(HTML_IMAGE_SRC)) add(m[2] ?? m[3] ?? m[4]);
     } else if (Array.isArray(node)) {
       node.forEach(collect);
     } else if (node && typeof node === "object") {
       for (const [key, value] of Object.entries(node)) {
-        if ((key === "src" || key === "image" || key === "explanationImage") && typeof value === "string") add(value);
+        if (IMAGE_FIELDS.has(key) && typeof value === "string") add(value);
+        else if (IMAGE_ARRAY_FIELDS.has(key) && Array.isArray(value)) value.forEach(imageValue);
         else collect(value);
       }
     }
   };
   collect(content);
+  if (isCancelled()) return content;
 
   await Promise.all([...refs.keys()].map(async (key) => {
+    if (isCancelled()) return;
     try {
       const blob = await adminApi.getAssetBlob(itemId, key);
+      if (isCancelled() || blob.size > MAX_ASSET_BYTES) return;
       const uri = await fileToDataUri(blob);
-      if (/^data:image\//i.test(uri)) refs.set(key, uri);
+      if (!isCancelled() && /^data:image\//i.test(uri)) refs.set(key, uri);
     } catch {
       // Keep the original reference; the player shows its fallback.
     }
   }));
+  if (isCancelled()) return content;
+
+  const mapped = (src: string): string | null =>
+    isRelativeAssetRef(src) ? (refs.get(normalizeAssetRef(src)) ?? null) : null;
 
   const rewriteString = (text: string): string =>
     text
-      .replace(/(!\[[^\]]*\]\()([^\s)]+)(\))/g, (whole, before: string, src: string, after: string) => {
-        const uri = isRelativeAssetRef(src) ? refs.get(normalizeAssetRef(src)) : null;
-        return uri ? `${before}${uri}${after}` : whole;
+      .replace(MARKDOWN_IMAGE, (whole, alt: string, dest: string, tail: string) => {
+        const src = dest.startsWith("<") ? dest.slice(1, -1) : dest;
+        const uri = mapped(src);
+        if (!uri) return whole;
+        const newDest = dest.startsWith("<") ? `<${uri}>` : uri;
+        return `![${alt}](${newDest}${tail})`;
       })
-      .replace(/(<img\b[^>]*\bsrc=["'])([^"']+)(["'])/gi, (whole, before: string, src: string, after: string) => {
-        const uri = isRelativeAssetRef(src) ? refs.get(normalizeAssetRef(src)) : null;
-        return uri ? `${before}${uri}${after}` : whole;
+      .replace(HTML_IMAGE_SRC, (whole, before: string, dq: string | undefined, sq: string | undefined, bare: string | undefined) => {
+        const src = dq ?? sq ?? bare ?? "";
+        const uri = mapped(src);
+        if (!uri) return whole;
+        const quoted = dq !== undefined ? `"${uri}"` : sq !== undefined ? `'${uri}'` : uri;
+        return `${before}${quoted}`;
       });
 
   const rewrite = (node: any): any => {
@@ -108,8 +135,10 @@ async function adaptDraftImages(content: any, itemId: string | null): Promise<an
     if (node && typeof node === "object") {
       const out: Record<string, any> = {};
       for (const [key, value] of Object.entries(node)) {
-        if ((key === "src" || key === "image" || key === "explanationImage") && typeof value === "string" && isRelativeAssetRef(value)) {
-          out[key] = refs.get(normalizeAssetRef(value)) ?? value;
+        if (IMAGE_FIELDS.has(key) && typeof value === "string") {
+          out[key] = mapped(value) ?? value;
+        } else if (IMAGE_ARRAY_FIELDS.has(key) && Array.isArray(value)) {
+          out[key] = value.map((v) => (typeof v === "string" ? (mapped(v) ?? v) : rewrite(v)));
         } else {
           out[key] = rewrite(value);
         }
@@ -200,7 +229,7 @@ export function StudentPreviewDialog({
         const resolved: EngineType = candidate in ENGINE_META ? (candidate as EngineType) : "quiz";
         // Draft assets are private; inline them so the UNMODIFIED student
         // player can render exactly what the admin will publish.
-        const adapted = await adaptDraftImages(parsed, itemId ?? null);
+        const adapted = await adaptDraftImages(parsed, itemId ?? null, () => cancelled);
         if (cancelled) return;
         const content = { ...adapted, type: resolved } as AnyContent;
         const sourceNode: ContentTreeNode | undefined = packPath ? {
@@ -244,7 +273,7 @@ export function StudentPreviewDialog({
     };
     void load();
     return () => { cancelled = true; };
-  }, [open, body, itemId, title, engine, lang, t]);
+  }, [open, body, itemId, title, engine, lang, packPath, t]);
 
   const updateSession = React.useCallback((patch: (s: SessionData) => SessionData) => {
     setSession((prev) => (prev ? patch(prev) : prev));
@@ -252,7 +281,7 @@ export function StudentPreviewDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent aria-describedby={undefined} className="flex h-[88dvh] max-w-6xl flex-col gap-0 overflow-hidden p-0 safe-screen">
+      <DialogContent aria-describedby={undefined} className="flex h-[88dvh] max-w-6xl flex-col gap-0 overflow-hidden p-0">
         <DialogHeader className="shrink-0 border-b border-border px-4 py-3">
           <DialogTitle className="flex items-center gap-2 text-sm font-semibold">
             <Eye className="size-4 text-primary" />
@@ -320,7 +349,15 @@ export function StudentPreviewDialog({
               onTogglePause={() => {}}
               onTimeUp={() => {}}
               onPrev={() => updateSession((s) => ({ ...s, current: Math.max(0, s.current - 1) }))}
-              onNext={() => updateSession((s) => ({ ...s, current: Math.min(s.questions.length - 1, s.current + 1) }))}
+              onNext={() => {
+                // The last item's primary CTA is labelled "End test" — in a
+                // preview that means closing the dialog, not clamping.
+                if (session && session.current >= session.questions.length - 1) {
+                  onOpenChange(false);
+                  return;
+                }
+                updateSession((s) => ({ ...s, current: Math.min(s.questions.length - 1, s.current + 1) }));
+              }}
               onJumpTo={(i) => updateSession((s) => ({ ...s, current: i }))}
               onRetry={() => updateSession((s) => ({
                 ...s, answers: {}, revealed: {}, flagged: {}, current: 0,
