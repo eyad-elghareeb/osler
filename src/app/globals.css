@@ -1083,6 +1083,49 @@ button.osler-stat-tile--compact:hover {
   word-break: break-all;
 }
 
+/* Sandboxed article embeds. The iframe node view re-applies the attributes on
+ * every render, so styling here only controls presentation — never security. */
+.osler-embed {
+  display: block;
+  margin: 1rem 0;
+  width: 100%;
+  overflow: hidden;
+  border-radius: var(--radius-xl, 0.75rem);
+  border: 1px solid var(--border);
+  background: var(--muted);
+}
+.osler-embed iframe {
+  display: block;
+  width: 100%;
+  min-height: 16rem;
+  aspect-ratio: 16 / 9;
+  border: 0;
+  background: var(--background);
+}
+.osler-widget {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin: 1rem 0;
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius-xl, 0.75rem);
+  border: 1px dashed var(--border-strong, var(--border));
+  background: var(--muted);
+}
+.osler-widget__badge {
+  padding: 0.1rem 0.5rem;
+  border-radius: var(--radius-md, 0.375rem);
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-family: var(--font-code);
+  font-size: 0.75rem;
+}
+.osler-widget__label {
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
+}
+
 /* ── Borderless window drag region ──────────────────────────────────────
  * The top bar has `data-tauri-drag-region` which makes it a window drag
  * region in Tauri. Interactive elements inside it (buttons, inputs, popovers)
