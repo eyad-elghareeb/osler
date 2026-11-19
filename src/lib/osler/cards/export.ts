@@ -2,6 +2,7 @@ import { loadSpecImages } from "./images";
 import { paintCard } from "./painters";
 import { CARD_SIZES } from "./tokens";
 import type { CardSpec } from "./types";
+import { downloadBlob } from "@/lib/osler/download";
 
 export interface RenderCardOptions {
   /** 1 = the card's native size, 2 = the retina/print size. */
@@ -59,14 +60,9 @@ export function cardFileName(spec: CardSpec, stamp = new Date()) {
 
 /** Save a blob to the user's downloads. */
 export function downloadCard(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
+  // Delegates to the shared helper: WebKit needs the object URL alive after
+  // the click, which the old same-tick revoke broke on Safari/iPadOS.
+  downloadBlob(blob, filename);
 }
 
 /** Copy the rendered card to the clipboard, ready to paste into a post. */

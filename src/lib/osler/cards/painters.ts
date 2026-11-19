@@ -9,7 +9,7 @@ import {
   type DeviceFrame,
 } from "./primitives";
 import { CARD_PALETTES, CARD_SIZES, type CardPalette } from "./tokens";
-import { drawLines, effectiveDirection, fitText } from "./text";
+import { cardFontStack, drawLines, effectiveDirection, fitText } from "./text";
 import type { CardDevice, CardDirection, CardSpec, DeviceKind } from "./types";
 
 /**
@@ -257,6 +257,67 @@ function drawHeadline(
       size: type.chips.size,
       palette,
     });
+  }
+
+  if (spec.statRows?.length) {
+    paintStatRows(ctx, spec, palette, {
+      x,
+      y: cursor + (spec.chips.length ? type.chips.gapTop + type.chips.size * 2.4 : 0),
+      width,
+      direction,
+      size: type.chips.size,
+    });
+  }
+}
+
+/** Compact leaderboard / stat block. Optional on CardSpec so the original
+ *  four templates paint byte-identically when no rows are supplied. */
+function paintStatRows(
+  ctx: CanvasRenderingContext2D,
+  spec: CardSpec,
+  palette: CardPalette,
+  options: { x: number; y: number; width: number; direction: CardDirection; size: number },
+) {
+  const rows = spec.statRows!.slice(0, 5);
+  const { x, width, direction, size } = options;
+  let cursor = options.y;
+  const rowHeight = Math.max(34, size * 2);
+  const gap = Math.max(6, size * 0.35);
+  const rankW = rowHeight;
+  const font = cardFontStack();
+
+  for (const row of rows) {
+    const highlighted = !!row.accent;
+    ctx.save();
+    ctx.fillStyle = highlighted ? palette.chipBg : "rgba(0,0,0,0.12)";
+    ctx.strokeStyle = highlighted ? palette.chipBorder : palette.chipBorder;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    if (typeof ctx.roundRect === "function") ctx.roundRect(x, cursor, width, rowHeight, rowHeight / 2);
+    else ctx.rect(x, cursor, width, rowHeight);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textBaseline = "middle";
+    if (row.rank != null) {
+      ctx.fillStyle = highlighted ? palette.accentFrom : palette.muted;
+      ctx.font = `700 ${Math.round(size * 1.1)}px ${font}`;
+      ctx.textAlign = direction === "rtl" ? "right" : "left";
+      ctx.fillText(String(row.rank).padStart(2, "0"), direction === "rtl" ? x + width - 14 : x + 14, cursor + rowHeight / 2);
+    }
+
+    ctx.fillStyle = highlighted ? palette.ink : palette.muted;
+    ctx.font = `600 ${Math.round(size)}px ${font}`;
+    ctx.textAlign = direction === "rtl" ? "right" : "left";
+    const labelX = direction === "rtl" ? x + width - rankW - 6 : x + rankW + 6;
+    ctx.fillText(row.label.length > 30 ? `${row.label.slice(0, 29)}…` : row.label, labelX, cursor + rowHeight / 2);
+
+    ctx.fillStyle = highlighted ? palette.accentFrom : palette.ink;
+    ctx.font = `700 ${Math.round(size * 1.05)}px ${font}`;
+    ctx.textAlign = direction === "rtl" ? "left" : "right";
+    ctx.fillText(row.value, direction === "rtl" ? x + 12 : x + width - 12, cursor + rowHeight / 2);
+    ctx.restore();
+    cursor += rowHeight + gap;
   }
 }
 

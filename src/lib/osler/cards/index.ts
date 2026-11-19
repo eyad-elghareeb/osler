@@ -23,6 +23,16 @@ export {
   loadCardPrefill,
   type CardPrefill,
 } from "./prefill";
+export {
+  baseSpec,
+  specFromExamTop3,
+  specFromProgress,
+  specFromTopUsers,
+  type BaseCardInput,
+  type ExamTop3Input,
+  type ProgressInput,
+  type TopUsersInput,
+} from "./builders";
 export { deleteCardDraft, getCardDraft, listCardDrafts, saveCardDraft } from "./drafts";
 export { cardFontStack, effectiveDirection, ensureCardFonts } from "./text";
 export type {
@@ -35,5 +45,6 @@ export type {
   CardPaletteId,
   CardSizeId,
   CardSpec,
+  CardStatRow,
   DeviceKind,
 } from "./types";

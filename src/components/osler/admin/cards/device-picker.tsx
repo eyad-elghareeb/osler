@@ -102,7 +102,7 @@ export function DevicePicker({ entries, value, onChange, className }: DevicePick
                           className="h-14 w-full object-cover object-top"
                           loading="lazy"
                         />
-                        <span className="absolute inset-x-0 bottom-0 truncate bg-background/85 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                        <span className="absolute inset-x-0 bottom-0 truncate bg-background/85 px-1.5 py-0.5 text-xs text-muted-foreground">
                           {entry.label}
                         </span>
                       </Pressable>

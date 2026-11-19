@@ -21,6 +21,16 @@ export interface CardChip {
   accent?: string;
 }
 
+/** A ranked stat line (leaderboard / podium / progress) painted under the
+ *  headline. Optional so the four original templates render unchanged. */
+export interface CardStatRow {
+  rank?: number;
+  label: string;
+  value: string;
+  /** Highlights the first row (winner / primary metric). */
+  accent?: boolean;
+}
+
 /** A screenshot shown inside a device frame. */
 export interface CardDevice {
   kind: DeviceKind;
@@ -53,6 +63,7 @@ export interface CardSpec {
   chips: CardChip[];
   devices: CardDevice[];
   showEcg: boolean;
+  statRows?: CardStatRow[];
 }
 
 /** A saved card draft (admin-local, never synced). */

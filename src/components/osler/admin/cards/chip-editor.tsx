@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useI18n } from "@/components/osler/i18n-provider";
 import type { CardChip } from "@/lib/osler/cards";
+import { freshId } from "@/components/osler/admin/editors/item-clipboard";
 
 interface ChipEditorProps {
   chips: CardChip[];
@@ -38,7 +39,7 @@ export function ChipEditor({ chips, onChange }: ChipEditorProps) {
   const add = () => {
     const label = draft.trim();
     if (!label) return;
-    onChange([...chips, { id: `chip-${Date.now()}-${chips.length}`, label }]);
+    onChange([...chips, { id: freshId("chip"), label }]);
     setDraft("");
   };
 

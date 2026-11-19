@@ -54,6 +54,8 @@ import {
   Sparkles,
   Trash2,
   Trophy,
+  Medal,
+  Share2,
   Upload,
   Users,
   X,
@@ -106,6 +108,9 @@ import {
 import { Stagger, StaggerItem } from "@/components/osler/motion-primitives";
 import { AdminTable } from "@/components/osler/admin/admin-table";
 import { AdminPageFrame } from "@/components/osler/admin/admin-page-frame";
+import { CardComposerDialog } from "@/components/osler/admin/cards/card-composer-dialog";
+import { specFromExamTop3, type CardSpec } from "@/lib/osler/cards";
+import { getSiteName } from "@/lib/osler/config";
 import {
   adminApi,
   errText,
@@ -1506,6 +1511,42 @@ export function ExamScoresPanel({ exam, onBack }: { exam: AdminExam; onBack: () 
   const [attemptDetail, setAttemptDetail] = React.useState<AdminExamAttemptRow | null>(null);
   const [exporting, setExporting] = React.useState(false);
   const [deleteOpen, setDeleteOpen] = React.useState(false);
+  const [cardOpen, setCardOpen] = React.useState(false);
+  const [cardSpec, setCardSpec] = React.useState<CardSpec | null>(null);
+
+  // Best score per student, sorted — the same rule the worker uses for its
+  // own best-result view, applied to the rows already loaded for this panel.
+  const top3 = React.useMemo(() => {
+    if (!data) return [];
+    const best = new Map<string, { name: string; score: number }>();
+    for (const attempt of data.attempts) {
+      if (attempt.scorePercent == null) continue;
+      const key = attempt.userId;
+      const name = attempt.displayName || attempt.username || attempt.userId;
+      const previous = best.get(key);
+      if (!previous || attempt.scorePercent > previous.score) {
+        best.set(key, { name, score: attempt.scorePercent });
+      }
+    }
+    return [...best.values()].sort((a, b) => b.score - a.score).slice(0, 3);
+  }, [data]);
+
+  const openCardComposer = () => {
+    if (top3.length === 0) return;
+    haptic("selection");
+    setCardSpec(specFromExamTop3({
+      siteName: getSiteName(),
+      examTitle: exam.title,
+      top3,
+      labels: {
+        eyebrow: t("admin.cards.fromExam.eyebrow"),
+        title: t("admin.cards.fromExam.title"),
+        support: t("admin.cards.fromExam.support", { exam: exam.title }),
+        unknown: t("admin.cards.unknownUser"),
+      },
+    }));
+    setCardOpen(true);
+  };
 
   const load = React.useCallback(async () => {
     try {
@@ -1586,6 +1627,17 @@ export function ExamScoresPanel({ exam, onBack }: { exam: AdminExam; onBack: () 
             }}
           >
             <Download className="size-4" />
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            className="gap-1.5"
+            disabled={top3.length === 0}
+            onClick={openCardComposer}
+            title={t("admin.cards.fromExam.action")}
+          >
+            <Share2 className="size-3.5" />
+            {t("admin.cards.fromExam.action")}
           </Button>
           {!converted && (
             <>
@@ -1681,6 +1733,33 @@ export function ExamScoresPanel({ exam, onBack }: { exam: AdminExam; onBack: () 
                 compact
               />
             </div>
+
+            {/* ── Top 3 podium — also the data source of the share card ── */}
+            {top3.length > 0 && (
+              <section className="space-y-3">
+                <SectionHeading icon={Trophy}>{t("admin.exams.topThree")}</SectionHeading>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  {top3.map((row, index) => (
+                    <div
+                      key={`${row.name}-${index}`}
+                      className="osler-card--default flex items-center gap-3"
+                    >
+                      <div className={cn(
+                        "flex size-9 shrink-0 items-center justify-center rounded-full",
+                        index === 0 ? "bg-warning-soft text-warning" : "bg-muted text-muted-foreground",
+                      )}>
+                        <Medal className="size-4" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-medium">{row.name}</p>
+                        <p className="text-[11px] text-muted-foreground">{t("admin.exams.rank", { n: String(index + 1) })}</p>
+                      </div>
+                      <span className="text-sm font-bold tabular-nums text-success">{Math.round(row.score)}%</span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            )}
 
             {/* ── Who tried / per-attempt table ── */}
             <section className="flex flex-col gap-3">
@@ -1884,6 +1963,12 @@ export function ExamScoresPanel({ exam, onBack }: { exam: AdminExam; onBack: () 
       {attemptDetail && (
         <AttemptDetailDialog exam={exam} attempt={attemptDetail} onClose={() => setAttemptDetail(null)} onGraded={load} />
       )}
+      <CardComposerDialog
+        open={cardOpen}
+        onOpenChange={setCardOpen}
+        spec={cardSpec}
+        title={t("admin.cards.fromExam.title")}
+      />
     </AdminPageFrame>
   );
 }
