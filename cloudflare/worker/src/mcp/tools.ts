@@ -3023,7 +3023,7 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "curriculum_write",
-    description: "Replace the curriculum tree (folders → lectures) and store it, deriving the legacy flat courses mirror. Lecture fields: id, name, optional subject, date (YYYY-MM-DD), todos [{text, link?}], links [{kind qbank|flashcard|osce|video|library|external, uid?, url?, title?}] — link to published Osler content uids (exam packs are never public content). Read curriculum_read first. (Admin or content_admin only.)",
+    description: "Replace the curriculum tree (folders → lectures) and store it, deriving the legacy flat courses mirror. Lecture fields: id, name, optional subject, date (YYYY-MM-DD), todos [{text, link?}], links [{kind qbank|flashcard|osce|video|library|external, uid, title?}] — non-external links REQUIRE the published content uid (external links require url instead). Exam packs are never public content. Read curriculum_read first. (Admin or content_admin only.)",
     scopes: ["admin", "content_admin"],
     inputSchema: {
       type: "object",
