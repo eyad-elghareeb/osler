@@ -51,7 +51,7 @@ npm install
 |---|---|
 | `site.{name,shortName,tagline,githubRepo,organisation,supportEmail,url}` | عنوان الصفحة، ملف PWA، العلامة، قسم «حول»، معاينات التواصل الاجتماعي |
 | `engines.<id>.{enabled,label,singular,color,icon}` | نظام الإضافات — تفعيل/تعطيل المحركات السبعة |
-| `themes.{default,custom[]}` | الثيم الافتراضي và لوحات ألوان oklch المخصصة |
+| `themes.{default,custom[]}` | الثيم الافتراضي ولوحات ألوان oklch المخصصة |
 | `cloud.{enabled,apiUrl,turnstileSiteKey,syncQbank,syncFlashcards}` | الخادم السحابي والمزامنة — `cloud.apiUrl` هو عنوان Worker (يُضبط في الخطوة 6) |
 | `defaults.{view,language,quiz,ai,sync}` | القيم الافتراضية عند أول استخدام |
 | `contentOrder` | ترتيب يدوي للمجلدات وحزم المحتوى يكتبه استوديو المحتوى |
@@ -164,7 +164,7 @@ npx wrangler d1 execute osler-cloud --remote \
 
 - [ ] `GET /v1/health` يعيد `ok`
 - [ ] التسجيل والدخول يعملان
-- [ ] تقدّمquiz يتزامن بين جهازين/mتصفحين بنفس الحساب
+- [ ] يتزامن تقدّم الاختبارات بين جهازين أو متصفحين بنفس الحساب
 - [ ] الإدارة ← التحليلات تعرض حصص Cloudflare
 
 ### الخطوة 10 — التوسّع الاختياري
