@@ -21,6 +21,8 @@ export interface CoverConfig {
   eyebrow?: string;
   features?: string[];
   footerNote?: string;
+  /** Optional second line under the footer note, e.g. a collaboration credit. */
+  collaborationText?: string;
   /**
    * PNG data URL of the app logo, preloaded once per export by the pdf
    * barrel (`index.ts`). When absent the cover falls back to the drawn
@@ -96,6 +98,23 @@ export interface FullQuestion {
   images?: PdfImage[];
 }
 
+/**
+ * Where answer keys print. `endbook` is the last section of a booklet;
+ * `bottom` is the very last page of the PDF (in results PDFs the review
+ * section follows the key, so this is a distinct placement).
+ */
+export type AnswersMode = "inline" | "endchapter" | "endbook" | "bottom" | "none";
+
+/** Optional branding for exported PDFs — logos and collaboration copy. */
+export interface PdfBranding {
+  /** PNG/JPEG data URL drawn on the cover in place of the default mark. */
+  logoDataUrl?: string;
+  /** Replaces the printed footer note on the cover. */
+  footerNote?: string;
+  /** Extra line under the footer note, e.g. a collaboration credit. */
+  collaborationText?: string;
+}
+
 export interface PdfExportOptions {
   title: string;
   subtitle?: string;
@@ -103,7 +122,8 @@ export interface PdfExportOptions {
   includeCover: boolean;
   page: PdfPageConfig;
   styleMode: StyleMode;
-  answersMode: "inline" | "endchapter" | "endbook" | "none";
+  answersMode: AnswersMode;
+  branding?: PdfBranding;
   showExplanations: boolean;
   twoCol: boolean;
   showScoreSummary?: boolean;
@@ -145,7 +165,8 @@ export interface PdfExportConfig {
   cover: CoverConfig;
   includeCover: boolean;
   styleMode: PdfExportOptions["styleMode"];
-  answersMode: PdfExportOptions["answersMode"];
+  answersMode: AnswersMode;
+  branding?: PdfBranding;
   showExplanations: boolean;
   twoCol: boolean;
   author?: string;
@@ -210,6 +231,7 @@ export interface AdvancedPdfPart {
 export interface AdvancedPdfConfig {
   page: PdfPageConfig;
   cover: CoverConfig;
+  branding?: PdfBranding;
   includeCover: boolean;
   includeToc: boolean;
   /** 1 = parts only, 2 = parts and their chapters. */
@@ -223,7 +245,7 @@ export interface AdvancedPdfConfig {
    */
   questionNumbering: "continuous" | "perSource";
   styleMode: StyleMode;
-  answersMode: "inline" | "endchapter" | "endbook" | "none";
+  answersMode: AnswersMode;
   showExplanations: boolean;
   twoCol: boolean;
   author?: string;

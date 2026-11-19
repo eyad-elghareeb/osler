@@ -5,6 +5,7 @@
 import type { jsPDF } from "jspdf";
 import { PdfDoc } from "../doc";
 import type { FullQuestion, QuestionDrawOpts, QuestionReviewItem, ResultsPdfConfig } from "../types";
+import { applyPdfBranding } from "../branding";
 
 export function generateResultsPdf(cfg: ResultsPdfConfig): jsPDF {
   const opts = cfg.opts;
@@ -16,7 +17,7 @@ export function generateResultsPdf(cfg: ResultsPdfConfig): jsPDF {
 
   if (opts.includeCover) {
     doc.drawCover(
-      {
+      applyPdfBranding({
         title: opts.title || cfg.packTitle,
         subtitle: opts.subtitle || `${cfg.mode === "timed" ? t("pdf.tpl.timedMode") : t("pdf.tpl.tutorMode")}  ·  ${t("pdf.tpl.questionsCount", { n: cfg.score.total })}`,
         eyebrow: t("pdf.tpl.testResults"),
@@ -29,12 +30,14 @@ export function generateResultsPdf(cfg: ResultsPdfConfig): jsPDF {
             ? t("pdf.tpl.feature.inlineAnswers")
             : opts.answersMode === "endbook"
               ? t("pdf.tpl.feature.endbookAnswers")
-              : opts.answersMode === "endchapter"
+              : opts.answersMode === "bottom"
+                ? t("pdf.tpl.feature.bottomAnswers")
+                : opts.answersMode === "endchapter"
                 ? t("pdf.tpl.feature.endchapterAnswers")
                 : t("pdf.tpl.feature.questionReview"),
           t("pdf.tpl.feature.performanceStats"),
         ],
-      },
+      }, opts.branding),
       cfg.score.total,
       1,
     );
@@ -68,7 +71,9 @@ export function generateResultsPdf(cfg: ResultsPdfConfig): jsPDF {
     }
   });
 
-  if (allAnswers.length > 0 && opts.answersMode !== "inline" && opts.answersMode !== "none") {
+  // "bottom" answers are stamped per page by PdfDoc.finalize() — no document-
+  // end key section is produced in that mode.
+  if (opts.answersMode !== "bottom" && allAnswers.length > 0 && opts.answersMode !== "inline" && opts.answersMode !== "none") {
     doc.newPage({ header: { label: t("pdf.tpl.answerKey").toUpperCase(), section: "answers" } });
     doc.addBookmark(t("pdf.tpl.answerKey"));
     doc.drawAnswerKeyBanner(t("pdf.tpl.completeAnswerKey"));

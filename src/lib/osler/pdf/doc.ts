@@ -64,6 +64,8 @@ export class PdfDoc {
   pendingAnswerKeyLinks: Array<{ page: number; x: number; y: number; w: number; h: number; chapterIdx: number; qNum: number }> = [];
   /** Question number → page + vertical anchor of its answer block. */
   answerPages: Record<number, { page: number; top: number }> = {};
+  /** "bottom" mode: the answer that landed on each physical page. */
+  private pageAnswers = new Map<number, Array<{ num: number; letter: string }>>();
 
   constructor(cfg: PdfPageConfig, title: string, styleMode: StyleMode, fontSizeOpt?: "small" | "medium" | "large", fontTypeOpt?: "serif" | "sans", lang: PdfLang = "en", theme: PdfDocTheme = "content") {
     this.L = computeLayout(cfg, styleMode, fontSizeOpt, fontTypeOpt);
@@ -353,6 +355,7 @@ export class PdfDoc {
     const totalNumbered = Math.max(1, totalPages - contentStartPage + 1);
     for (let p = contentStartPage; p <= totalPages; p++) {
       this.doc.setPage(p);
+      this.drawPageAnswerStrip(p);
       this.drawFooterPageNumber(p - contentStartPage + 1, totalNumbered);
     }
     this.doc.setPage(totalPages);
@@ -1125,6 +1128,14 @@ export class PdfDoc {
     d.setFontSize(7.4 * ts);
     d.setTextColor(...C.MUTED_SOFT);
     d.text(footAr ? normalizeText(foot) : tlabel(foot), pw / 2, ph - 14, { align: "center" });
+    if (cfg.collaborationText) {
+      const collab = cfg.collaborationText;
+      const collabAr = hasArabic(collab);
+      d.setFont(collabAr ? F.Ar : F.Hl, hs("normal"));
+      d.setFontSize(6.9 * ts);
+      d.setTextColor(...C.MUTED);
+      d.text(collabAr ? normalizeText(collab) : tlabel(collab), pw / 2, ph - 10, { align: "center" });
+    }
   }
 
   // ── Table of contents ──
@@ -1756,6 +1767,56 @@ export class PdfDoc {
 
     this.y = this.hRule(this.y, cw, 0.25, C.RULE, x);
     this.y += sp(0.75, density);
+
+    if (answersMode === "bottom" && !isWritten && q.correct >= 0 && q.correct < q.choices.length) {
+      const list = this.pageAnswers.get(this.page) ?? [];
+      list.push({ num: opts.linkKey ?? qNum, letter: choiceLetter(q.correct, this.lang) });
+      this.pageAnswers.set(this.page, list);
+    }
+  }
+
+  /** One slim answer row per page, just above the footer rule: "12 A  13 C …".
+   *  Unlike an end-of-book key, the answer to a question is always on the page
+   *  where its stem was printed — no page flipping while marking. */
+  private drawPageAnswerStrip(page: number): void {
+    const answers = this.pageAnswers.get(page);
+    if (!answers?.length) return;
+    const d = this.doc;
+    const { pw, ph, fh, ms, typeScale } = this.L;
+    // Sit just below the content bottom margin (mb) and above the footer rule.
+    const y = ph - fh - 1.2;
+    const size = 6.6 * typeScale;
+
+    d.setFont(F.H, hs("bold"));
+    d.setFontSize(size);
+    const chips = answers.map((a) => `${a.num} ${a.letter}`);
+    const gap = 3.2 * typeScale;
+    const widths = chips.map((chip) => d.getTextWidth(chip) + gap * 1.6);
+    const total = widths.reduce((sum, w) => sum + w, 0);
+    const label = this.lang === "ar" ? "الإجابات:" : "KEY:";
+    d.setFont(F.Hl, hs("normal"));
+    const labelW = d.getTextWidth(label) + gap;
+    let x = this.lang === "ar" ? pw - ms - labelW - total : ms + labelW;
+
+    d.setFillColor(...C.PRIMARY_SOFT);
+    d.setDrawColor(...C.RULE_SOFT);
+    d.setLineWidth(0.2);
+    if (this.lang === "ar") {
+      d.roundedRect(pw - ms - labelW - total - 1, y - 3.4, labelW + total + 2, 4.6, 2.2, 2.2, "FD");
+    } else {
+      d.roundedRect(ms + labelW - 1, y - 3.4, labelW + total + 2, 4.6, 2.2, 2.2, "FD");
+    }
+    d.setFont(F.Hl, hs("bold"));
+    d.setTextColor(...C.PRIMARY);
+    d.text(label, this.lang === "ar" ? pw - ms : ms, y);
+
+    for (let i = 0; i < chips.length; i++) {
+      d.setFont(F.H, hs("bold"));
+      d.setTextColor(...C.INK);
+      const chipX = this.lang === "ar" ? x - widths[i] + gap * 0.8 : x + gap * 0.8;
+      d.text(chips[i], chipX, y);
+      x += this.lang === "ar" ? -widths[i] : widths[i];
+    }
   }
 
   // ── Answer key ──

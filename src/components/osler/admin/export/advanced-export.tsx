@@ -18,12 +18,13 @@
  */
 
 import * as React from "react";
-import { FileSpreadsheet, FileText, Loader2 } from "lucide-react";
+import { FileSpreadsheet, FileText, Loader2, ImagePlus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { errText } from "@/components/osler/admin/admin-api";
 import { SegmentedControl } from "@/components/osler/ui-primitives";
 import { haptic } from "@/lib/osler/native";
 import { useToast } from "@/hooks/use-toast";
@@ -46,6 +47,7 @@ import { SourcePicker } from "./source-picker";
 import { TagFilter } from "./tag-filter";
 import { buildCsv, downloadCsv } from "./csv";
 import { useExportCatalog, useSourceBodies, type ExportSource } from "./use-export-sources";
+import { fileToDataUri } from "@/components/osler/admin/editors/image-upload";
 
 /** The export formats on offer. */
 type ExportFormat = "pdf" | "csv";
@@ -57,7 +59,7 @@ type ChapterMode = "pack" | "fixed" | "strip";
 type NumberingMode = "continuous" | "perSource";
 
 const PAGE_SIZES = ["a4", "a3", "a5", "letter"] as const;
-const ANSWER_MODES = ["inline", "endchapter", "endbook", "none"] as const;
+const ANSWER_MODES = ["inline", "endchapter", "endbook", "bottom", "none"] as const;
 const STYLE_MODES = ["standard", "compact", "mcqnotes"] as const;
 const CHAPTER_SIZES = [10, 20, 50] as const;
 
@@ -123,6 +125,12 @@ export function AdvancedExport() {
   const [chapterMode, setChapterMode] = React.useState<ChapterMode>("pack");
   const [chapterSize, setChapterSize] = React.useState<number>(20);
   const [numbering, setNumbering] = React.useState<NumberingMode>("continuous");
+
+  // ── Branding / collaboration (admin export only) ──
+  const [logoDataUrl, setLogoDataUrl] = React.useState<string | undefined>();
+  const [footerText, setFooterText] = React.useState("");
+  const [collaborationText, setCollaborationText] = React.useState("");
+  const logoInputRef = React.useRef<HTMLInputElement>(null);
 
   const [busy, setBusy] = React.useState(false);
   const [titleTouched, setTitleTouched] = React.useState(false);
@@ -202,6 +210,22 @@ export function AdvancedExport() {
 
   const canExport = parts.length > 0 && totalQuestions > 0 && !busy;
 
+  const handleLogoFile = async (file: File | undefined) => {
+    if (!file) return;
+    if (!/^image\/(png|jpeg)$/.test(file.type) || file.size > 2_000_000) {
+      haptic("error");
+      toast({ title: t("admin.export.branding.logoInvalid"), variant: "destructive" });
+      return;
+    }
+    try {
+      setLogoDataUrl(await fileToDataUri(file));
+      haptic("success");
+    } catch (error) {
+      haptic("error");
+      toast({ title: t("admin.export.branding.logoInvalid"), description: errText(error), variant: "destructive" });
+    }
+  };
+
   const handleExport = async () => {
     if (!canExport) {
       haptic("error");
@@ -234,6 +258,11 @@ export function AdvancedExport() {
           // The booklet says where it came from: the instance the admin is
           // standing on, linked from the cover.
           instanceUrl: typeof window !== "undefined" ? window.location.origin : undefined,
+        },
+        branding: {
+          logoDataUrl,
+          footerNote: footerText.trim() || undefined,
+          collaborationText: collaborationText.trim() || undefined,
         },
         includeCover,
         includeToc,
@@ -374,6 +403,73 @@ export function AdvancedExport() {
                   disabled={busy}
                   aria-label={t("pdf.includeCover")}
                 />
+              </div>
+            </div>
+          </section>
+
+          {/* ── Branding / collaboration (admin only) ── */}
+          <section className="osler-card--default">
+            <h3 className="mb-3 text-sm font-semibold">{t("admin.export.branding.title")}</h3>
+            <div className="space-y-3">
+              <div>
+                <Label className="text-xs" htmlFor="adv-export-logo">{t("admin.export.branding.logo")}</Label>
+                <input
+                  ref={logoInputRef}
+                  id="adv-export-logo"
+                  type="file"
+                  accept="image/png,image/jpeg"
+                  className="sr-only"
+                  disabled={busy}
+                  onChange={(e) => { void handleLogoFile(e.target.files?.[0]); e.target.value = ""; }}
+                />
+                <div className="mt-1.5 flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => { haptic("selection"); logoInputRef.current?.click(); }}
+                    disabled={busy}
+                    className="gap-1.5"
+                  >
+                    <ImagePlus className="size-3.5" />
+                    {t("admin.export.branding.upload")}
+                  </Button>
+                  {logoDataUrl && (
+                    <>
+                      <img src={logoDataUrl} alt="" className="size-8 rounded object-contain" />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="iconSm"
+                        aria-label={t("admin.export.branding.remove")}
+                        onClick={() => { haptic("selection"); setLogoDataUrl(undefined); }}
+                        disabled={busy}
+                      >
+                        <X className="size-3.5" />
+                      </Button>
+                    </>
+                  )}
+                </div>
+                <p className="mt-1 text-xs text-muted-foreground">{t("admin.export.branding.logoHint")}</p>
+              </div>
+              <div>
+                <Label className="text-xs" htmlFor="adv-export-footer">{t("admin.export.branding.footer")}</Label>
+                <Input
+                  id="adv-export-footer"
+                  value={footerText}
+                  onChange={(e) => setFooterText(e.target.value)}
+                  disabled={busy}
+                />
+              </div>
+              <div>
+                <Label className="text-xs" htmlFor="adv-export-collab">{t("admin.export.branding.collaboration")}</Label>
+                <Input
+                  id="adv-export-collab"
+                  value={collaborationText}
+                  onChange={(e) => setCollaborationText(e.target.value)}
+                  disabled={busy}
+                />
+                <p className="mt-1 text-xs text-muted-foreground">{t("admin.export.branding.collaborationHint")}</p>
               </div>
             </div>
           </section>

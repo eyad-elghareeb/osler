@@ -11,6 +11,7 @@ import { F, hs } from "../fonts";
 import { normalizeText, stripHtml, stripMd, tlabel } from "../text";
 import { PdfDoc } from "../doc";
 import type { ArticlePdfConfig } from "../types";
+import { applyPdfBranding } from "../branding";
 
 /** Inline formatting run parsed from article HTML. */
 interface ArticleRun {
@@ -481,7 +482,7 @@ export async function generateArticlePdf(cfg: ArticlePdfConfig): Promise<jsPDF> 
 
   if (opts.includeCover) {
     doc.drawCover(
-      {
+      applyPdfBranding({
         title: cfg.title,
         subtitle: cfg.subtitle,
         eyebrow: t("pdf.tpl.libraryArticle"),
@@ -489,7 +490,7 @@ export async function generateArticlePdf(cfg: ArticlePdfConfig): Promise<jsPDF> 
         date: doc.formatToday(),
         logoDataUrl: opts.logoDataUrl,
         features: [t("pdf.tpl.feature.printedFromLibrary")],
-      },
+      }, opts.branding),
       0,
       0,
     );

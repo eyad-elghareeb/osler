@@ -29,6 +29,8 @@ export type {
   CoverConfig,
   DashboardPdfConfig,
   FullQuestion,
+  AnswersMode,
+  PdfBranding,
   PdfExportConfig,
   PdfExportOptions,
   PdfImage,
@@ -39,6 +41,7 @@ export type {
 } from "./types";
 
 export { downloadPdf } from "./download";
+export { applyPdfBranding } from "./branding";
 
 /**
  * PDF font data is intentionally loaded only for an export. The font files

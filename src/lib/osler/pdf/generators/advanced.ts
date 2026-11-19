@@ -27,6 +27,7 @@ import { F, hs } from "../fonts";
 import { tlabel } from "../text";
 import { PdfDoc } from "../doc";
 import type { AdvancedPdfConfig, FullQuestion, QuestionDrawOpts } from "../types";
+import { applyPdfBranding } from "../branding";
 /** Where each part and chapter started, learned in the measure pass. */
 interface TocTargets {
   /** Part index → the physical page its opener is on. */
@@ -57,7 +58,7 @@ function renderBooklet(cfg: AdvancedPdfConfig, known: TocTargets | null): { doc:
 
   if (cfg.includeCover) {
     doc.drawCover(
-      {
+      applyPdfBranding({
         ...cfg.cover,
         // The top level of this booklet is a SOURCE, not a chapter.
         countUnit: {
@@ -66,7 +67,7 @@ function renderBooklet(cfg: AdvancedPdfConfig, known: TocTargets | null): { doc:
           few: t("pdf.tpl.sourceMany"),
           many: t("pdf.tpl.sourceMany"),
         },
-      },
+      }, cfg.branding),
       totalQ,
       cfg.parts.length,
     );    doc.addBookmark(t("pdf.tpl.cover"));

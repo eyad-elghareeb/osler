@@ -10,6 +10,7 @@ import { F, hs } from "../fonts";
 import { tlabel } from "../text";
 import { PdfDoc } from "../doc";
 import type { FullQuestion, PdfExportConfig, QuestionDrawOpts } from "../types";
+import { applyPdfBranding } from "../branding";
 
 interface CompilationResult {
   doc: jsPDF;
@@ -28,7 +29,7 @@ function renderCompilation(cfg: PdfExportConfig, knownChapterPages: number[] | n
   const showToc = multiChapter && cfg.includeCover;
 
   if (cfg.includeCover) {
-    doc.drawCover(cfg.cover, totalQ, cfg.chapters.length);
+    doc.drawCover(applyPdfBranding(cfg.cover, cfg.branding), totalQ, cfg.chapters.length);
     doc.addBookmark(t("pdf.tpl.cover"));
     doc.newPage({
       header: showToc ? { label: t("pdf.tpl.contents").toUpperCase(), section: "contents" } : { label: t("pdf.tpl.questions"), section: "questions" },
