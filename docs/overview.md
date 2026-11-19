@@ -18,7 +18,7 @@ Each engine is a toggleable plugin in `public/osler.config.json`. Disabled engin
 | **Library** | Article reader — specialty TOC, highlighting, notes, Mermaid diagrams |
 | **Video** | Lectures & clinical skills — YouTube/Plyr player, Invidious support, wake lock |
 
-There is also an opt-in **Exams** plugin (`engines.exam.enabled`, off by default). Exam packs are cloud-scheduled and served through `/v1/exams/*` with the answer key stripped — they never publish to the student content routes. |
+There is also an opt-in **Exams** plugin (`engines.exam.enabled`, off by default). Exam packs are cloud-scheduled and served through `/v1/exams/*` with the answer key stripped — they never publish to the student content routes.
 
 ## Platform capabilities
 

@@ -3023,11 +3023,14 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "curriculum_write",
-    description: "Replace the curriculum tree (folders → lectures) and store it, deriving the legacy flat courses mirror. Lecture fields: id, name, optional subject, date (YYYY-MM-DD), todos [{text, link?}], links [{kind qbank|flashcard|osce|video|library|external, uid, title?}] — non-external links REQUIRE the published content uid (external links require url instead). Exam packs are never public content. Read curriculum_read first. (Admin or content_admin only.)",
+    description: "Replace the curriculum tree (folders → lectures) and store it, deriving the legacy flat courses mirror. Pass `tracks` from curriculum_read to keep them; omitting it clears them. Lecture fields: id, name, optional subject, date (YYYY-MM-DD), todos [{text, link?}], links [{kind qbank|flashcard|osce|video|library|external, uid, title?}] — non-external links REQUIRE the published content uid (external links require url instead). Exam packs are never public content. Read curriculum_read first. (Admin or content_admin only.)",
     scopes: ["admin", "content_admin"],
     inputSchema: {
       type: "object",
-      properties: { tree: { type: "array", description: "Full replacement tree: nodes are {id, type:'folder', name, children} folders or {id, type:'lecture', name, subject?, date?, todos?, links?} lectures" } },
+      properties: {
+        tree: { type: "array", description: "Full replacement tree: nodes are {id, type:'folder', name, children} folders or {id, type:'lecture', name, subject?, date?, todos?, links?} lectures" },
+        tracks: { type: "array", description: "Optional curriculum tracks to preserve. curriculum_read returns them; omitting this key clears them." },
+      },
       required: ["tree"],
     },
     async run(ctx, args) {
@@ -3037,7 +3040,10 @@ export const TOOLS: ToolDef[] = [
       // Validate + write the dedicated doc (its own R2 file — the config
       // envelope is no longer touched by curriculum edits).
       try {
-        await writeCurriculumDoc(ctx.env as MinimalEnv, { tree }, ctx.userId);
+        // curriculum_read returns tracks too — preserve them on a read→write
+        // round-trip instead of silently wiping the web admin's tracks.
+        const tracks = Array.isArray(args?.tracks) ? args.tracks : [];
+        await writeCurriculumDoc(ctx.env as MinimalEnv, { tree, tracks }, ctx.userId);
       } catch (err) {
         throw new ToolError(err instanceof Error ? err.message : "Invalid curriculum tree");
       }

@@ -289,7 +289,7 @@ These conventions are extracted from [`AGENTS.md`](../AGENTS.md) — read the fu
 - **No `any` without justification.** If you must use `any`, add a `// why:` comment explaining why a proper type won't work. `unknown` is almost always what you actually want.
 - **Named exports only.** Never `export default`. Import with destructured named imports: `import { Foo } from "@/components/Foo"`.
 - **Use `@/` path aliases.** Never relative imports like `../../components/`. Use `@/components/osler/...`, `@/lib/osler/...`, `@/hooks/...`.
-- **All content schemas live in `@/lib/osler/types.ts`.** Never define content types elsewhere. The 9 engine types (including `mixed` and the opt-in `exam` plugin) are `quiz | bank | flashcard | written | osce | library | video`.
+- **All content schemas live in `@/lib/osler/types.ts`.** Never define content types elsewhere. The 9 engine types (including `mixed` and the opt-in `exam` plugin) are `quiz | bank | flashcard | written | osce | library | video | mixed | exam`.
 - **Engine metadata comes from `ENGINE_META` in `@/lib/osler/content.ts`.** Never hardcode engine labels, colors, or icons. Use `getEngineMeta(type)` to pick up user overrides from `osler.config.json`.
 
 ### File header comments
