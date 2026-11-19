@@ -1698,4 +1698,19 @@ Researchers who report verified security vulnerabilities are credited in:
 
 ---
 
-That's the contributing guide. Thanks again for your time — whether you're filing a bug report, fixing a typo, or building a new engine, every contribution makes Osler better for medical educators and students worldwide. We look forward to your PR.
+## Translating documentation
+
+Markdown documentation follows the same first-class Arabic goal as UI strings:
+
+- A translated page sits **beside** its English original with an `.ar.md` suffix — `README.md` → `README.ar.md`, `docs/hosting.md` → `docs/hosting.ar.md`, `SELF-HOSTING.md` → `SELF-HOSTING.ar.md`. Keeping the same folder means existing relative links stay valid.
+- Each page starts with a one-line language switch: `English · العربية` (and the reverse in the English file). Only link to translations that actually exist; otherwise write the language name plainly.
+- The canonical English page remains the source of truth. When it changes, update the Arabic mirror in the same PR where possible; if not, mark the mirror as "translation in progress" from the English page and note it in [`docs/README.md`](README.md).
+- Do **not** add a separate `docs/ar/` tree — the suffix convention matches the `ar.ts` i18n naming and avoids two indexes to maintain.
+- Machine translation is an acceptable first pass, but flag it as "Needs Arabic review" so a native reviewer can follow up (the same convention used for UI strings).
+- Keep code blocks, command snippets, file paths, config keys and frontmatter **verbatim** — translate only prose.
+
+The highest-value pages to translate first are the root README, the setup guide, and the hosting/cost guide.
+
+---
+
+That's the contributing guide. Thanks again for your time - whether you're filing a bug report, fixing a typo, or building a new engine, every contribution makes Osler better for medical educators and students worldwide. We look forward to your PR.
