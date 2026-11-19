@@ -31,6 +31,7 @@ import {
   startAnalytics,
   stopAnalytics,
   flush,
+  subscribeAnalyticsState,
   __internal,
 } from "@/lib/osler/analytics";
 
@@ -127,6 +128,14 @@ export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
   // returns true, and stops. The downstream effects depend on `ready` so
   // they re-run exactly once when config arrives.
   const [ready, setReady] = useState(false);
+  // A boot-time opt-out makes the poll below give up after 10s. When the user
+  // later flips the toggle, setAnalyticsOptOut notifies us and `generation`
+  // re-runs the poll AND every producer effect, so collection really resumes
+  // in this session instead of only after a reload.
+  const [generation, setGeneration] = useState(0);
+  useEffect(() => subscribeAnalyticsState(() => {
+    if (analyticsEnabled()) setGeneration((n) => n + 1);
+  }), []);
   useEffect(() => {
     if (analyticsEnabled()) { setReady(true); return; }
     let elapsed = 0;
@@ -138,7 +147,7 @@ export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
       }
     }, 500);
     return () => clearInterval(iv);
-  }, []);
+  }, [generation]);
 
   // ── 1. Boot the collector + Core Web Vitals ─────────────────────────────
   // This single effect handles: starting the flush timer, binding lifecycle

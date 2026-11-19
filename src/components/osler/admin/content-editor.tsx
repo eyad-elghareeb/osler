@@ -414,7 +414,8 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
     haptic("selection");
     const root = editorRootRef.current;
     if (!root || typeof document === "undefined") return;
-    const el = root.querySelector(`[data-focus-id="${CSS.escape(qid)}"]`);
+    const safeId = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(qid) : qid.replace(/["\\]/g, "\\$&");
+    const el = root.querySelector(`[data-focus-id="${safeId}"]`);
     el?.scrollIntoView({ behavior: "smooth", block: "center" });
   }
 
@@ -422,10 +423,17 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
    *  id: the structured editors expand collapsed parent rows for nested ids
    *  (bank passage sub-questions, EMQ stems) before scrolling to them. */
   function focusQuestion(qid: string) {
-    // A changed id lets the editors expand the row and useFocusScroll bring
-    // it into view; a repeat click on the same id needs a direct nudge.
-    if (activeFocusId === qid) scrollToQuestionRow(qid);
-    else setActiveFocusId(qid);
+    haptic("selection");
+    // The editors expand a collapsed parent only when focusId CHANGES. On a
+    // repeat click (or when the id arrived via ?focus= at mount) the id is
+    // already current, so bounce it to null and back to re-run that effect;
+    // a plain scroll would land on a collapsed, invisible row.
+    if (activeFocusId === qid) {
+      setActiveFocusId(null);
+      window.setTimeout(() => setActiveFocusId(qid), 0);
+    } else {
+      setActiveFocusId(qid);
+    }
   }
 
   function scrollEditorTo(edge: "top" | "bottom") {
@@ -1607,6 +1615,17 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
     }
   })();
 
+  // Preview assets resolve against a PACK FOLDER, not a data-file path, and
+  // contentFileUrl() re-adds the category — so the path here is category-relative.
+  const previewPackPath = (() => {
+    if (isRawMode && rawR2Key) {
+      const rel = rawR2Key.replace(/^content-files\//, "").replace(/\/[^/]+\.(json|md|html|pdf|epub)$/i, "");
+      return rel.split("/").slice(1).join("/");
+    }
+    const raw = (obj?.target_path || suggestedPath || "").replace(/\/+$/, "");
+    return raw.replace(/\/[^/]+\.(json|md|html|pdf|epub)$/i, "");
+  })();
+
   // Toolbar overflow — Save (+ Delete) stay visible on phones; everything
   // else collapses into the More menu below `sm`. Computed once so the
   // desktop row and the mobile menu cannot disagree about what's offered.
@@ -2566,12 +2585,12 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
       <StudentPreviewDialog
         open={previewOpen}
         onOpenChange={setPreviewOpen}
-        body={body}
+        body={isRawMode ? body : JSON.stringify(parsed)}
         itemId={isRawMode ? null : id}
         title={obj?.title}
         engine={draftType}
         lang={obj?.language}
-        packPath={obj?.target_path ?? suggestedPath}
+        packPath={previewPackPath}
       />
 
       {/* Per-question answer distribution joined to the live answer key. */}

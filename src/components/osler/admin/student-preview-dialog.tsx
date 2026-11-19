@@ -112,9 +112,14 @@ async function adaptDraftImages(content: any, itemId: string | null, isCancelled
       // the whole preview under a fixed memory budget.
       if (isCancelled() || blob.size > MAX_ASSET_BYTES || inlinedBytes + blob.size > MAX_TOTAL_ADAPT_BYTES) return;
       inlinedBytes += blob.size;
-      const uri = await fileToDataUri(blob);
-      if (!isCancelled() && /^data:image\//i.test(uri)) refs.set(key, uri);
-      else inlinedBytes -= blob.size;
+      try {
+        const uri = await fileToDataUri(blob);
+        if (!isCancelled() && /^data:image\//i.test(uri)) refs.set(key, uri);
+        else inlinedBytes -= blob.size;
+      } catch {
+        // A rejected FileReader must not permanently consume the budget.
+        inlinedBytes -= blob.size;
+      }
     } catch {
       // Keep the original reference; the player shows its fallback.
     }
@@ -248,7 +253,9 @@ export function StudentPreviewDialog({
           uid: itemId ?? "admin-preview",
           title: title ?? t("admin.preview.title"),
           type: resolved,
-          path: packPath.replace(/\/+$/, "") + "/",
+          // packPath is a FOLDER. An older caller passed a data-file path,
+          // which used to become ".../questions.json/" and 404 every image.
+          path: packPath.replace(/\/+$/, "").replace(/\/[^/]+\.(json|md|html|pdf|epub)$/i, "") + "/",
           files: [],
           items: [],
         } : undefined;
@@ -311,7 +318,7 @@ export function StudentPreviewDialog({
   } satisfies ContentTreeNode : undefined;
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => { if (next) onOpenChange(true); else closePreview(); }}>
       <DialogContent aria-describedby={undefined} className="flex h-[88dvh] max-w-6xl flex-col gap-0 overflow-hidden p-0">
         <DialogHeader className="shrink-0 border-b border-border px-4 py-3">
           <DialogTitle className="flex items-center gap-2 text-sm font-semibold">

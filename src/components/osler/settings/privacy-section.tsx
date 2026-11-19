@@ -20,8 +20,11 @@ import { ToggleSwitch } from "@/components/osler/settings/backup-native-section"
 
 export function PrivacySettingsSection() {
   const { t } = useI18n();
-  const [optedOut, setOptedOut] = React.useState(false);
-  const [reason, setReason] = React.useState<string | null>(null);
+  // Initialize from the synchronous signals so the first paint never claims
+  // "enabled" for a DNT / dev / no-cloud session before the effect corrects it.
+  const initialReason = typeof window === "undefined" ? "ssr" : analyticsDisabledReason();
+  const [optedOut, setOptedOut] = React.useState(initialReason === "user-opt-out");
+  const [reason, setReason] = React.useState<string | null>(initialReason);
 
   const refresh = React.useCallback(() => {
     // analyticsDisabledReason also reads the async cloud config — re-check
@@ -68,7 +71,7 @@ export function PrivacySettingsSection() {
               {effectiveDisabled ? t("settings.privacy.disabled") : t("settings.privacy.enabled")}
             </span>
             <ToggleSwitch
-              checked={!optedOut}
+              checked={!effectiveDisabled && !optedOut}
               disabled={reason !== null && reason !== "user-opt-out"}
               label={t("settings.privacy.toggle")}
               onChange={() => {

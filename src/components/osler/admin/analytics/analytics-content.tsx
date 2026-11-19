@@ -99,6 +99,9 @@ export function AnalyticsContentPanel({ data, loading }: AnalyticsContentPanelPr
     try {
       const monthly = await analyticsApi.content(5, 30);
       if (monthly.topUsers.length) learners = monthly.topUsers.slice(0, 5);
+      // An old worker ignores `window` and returns 200 with the all-time list.
+      // Say so instead of silently putting all-time data under a monthly label.
+      else toast({ title: t("admin.cards.fromLearners.fallback"), variant: "default" });
     } catch {
       toast({ title: t("admin.cards.fromLearners.fallback"), variant: "default" });
     }

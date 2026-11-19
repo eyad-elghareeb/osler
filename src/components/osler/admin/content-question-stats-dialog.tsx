@@ -24,6 +24,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { choiceLetter } from "@/lib/osler/i18n";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
 import { MetricBar, StatTile } from "@/components/osler/ui-primitives";
@@ -47,7 +48,7 @@ type QuestionRow = {
 function extractQuestions(parsed: any): QuestionRow[] {
   const out: QuestionRow[] = [];
   const add = (q: any) => {
-    if (!q || typeof q !== "object" || typeof q.correct !== "number" || q.correct < 0) return;
+    if (!q || typeof q !== "object" || !Number.isInteger(q.correct) || q.correct < 0) return;
     const options = Array.isArray(q.options) ? q.options : Array.isArray(q.choices) ? q.choices : [];
     if (!options.length) return;
     out.push({
@@ -100,7 +101,8 @@ async function resolvePackUid(obj: ContentObject): Promise<string | null> {
     // Manifest unavailable — the derived uid below is still a good guess.
   }
   if (!folder) return null; // category-root pack with no manifest node to match
-  const sanitize = (s: string) => s.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "");
+  // Mirror the manifest generator's buildUid: underscores are significant.
+  const sanitize = (s: string) => s.toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9_-]/g, "");
   return `${obj.content_type}-${folder.split("/").map(sanitize).join("-")}`;
 }
 
@@ -232,8 +234,8 @@ export function ContentQuestionStatsDialog({
               )}
 
               <ul className="space-y-2">
-                {rows.map((row) => (
-                  <li key={row.id} className={cn(
+                {rows.map((row, rowIndex) => (
+                  <li key={`${row.id || "row"}-${rowIndex}`} className={cn(
                     "rounded-xl border p-3",
                     row.flags.length ? "border-warning/30 bg-warning-soft" : "border-border bg-card",
                   )}>
@@ -280,7 +282,7 @@ export function ContentQuestionStatsDialog({
                             "tabular-nums",
                             i === row.correct && "border-success/30 bg-success-soft text-success",
                           )}>
-                            {String.fromCharCode(65 + i)} {pct}%
+                            {choiceLetter(i, obj?.language === "ar" ? "ar" : "en")} {pct}%
                           </Badge>
                         ))}
                       </div>
