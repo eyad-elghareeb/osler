@@ -4732,7 +4732,15 @@ const contentAnalyticsCache = new Map<string, { at: number; data: unknown }>();
 
 async function contentAnalytics(env: Env, url: URL): Promise<unknown> {
   const limit = clampInt(url.searchParams.get("limit"), 20, 100);
-  const cacheKey = `limit:${limit}`;
+  // Optional activity window for "top monthly learners" cards. 0 (default)
+  // keeps the historical all-time panel unchanged.
+  // clampInt floors at 1, which would silently turn the default window=0
+  // (all-time) into a 1-day snapshot. Parse 0-allowing values ourselves.
+  const rawWindow = url.searchParams.get("window");
+  const parsedWindow = rawWindow == null ? 0 : Math.trunc(Number(rawWindow));
+  const windowDays = Number.isFinite(parsedWindow) ? Math.min(365, Math.max(0, parsedWindow)) : 0;
+  const windowFloor = windowDays > 0 ? now() - windowDays * 86_400_000 : 0;
+  const cacheKey = `limit:${limit}:window:${windowDays}`;
   const cached = contentAnalyticsCache.get(cacheKey);
   if (cached && now() - cached.at < CONTENT_ANALYTICS_CACHE_TTL_MS) return cached.data;
 
@@ -4790,6 +4798,7 @@ async function contentAnalytics(env: Env, url: URL): Promise<unknown> {
         ts = Number(rec.timestamp) || 0;
       }
       if (!packUid || attempts <= 0) continue;
+      if (windowFloor > 0 && ts < windowFloor) continue;
       const engine = isFlashcard ? "flashcard" : (typeof rec.engine === "string" ? rec.engine : "quiz");
       // The record key is `${packUid}:${itemId}` — the part after the first
       // colon is the distinct question/card id within the pack.

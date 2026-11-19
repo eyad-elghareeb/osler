@@ -256,6 +256,12 @@ function parseArticleBlocks(html: string): ArticleBlock[] {
         return;
       }
       case "div": {
+        if (el.classList.contains("osler-widget")) {
+          const name = el.getAttribute("data-widget") ?? "widget";
+          const label = el.getAttribute("data-widget-label") ?? name;
+          blocks.push({ type: "code", lines: [`[Widget: ${label} (${name})]`] });
+          return;
+        }
         if (el.classList.contains("osler-mermaid")) {
           const encoded = el.getAttribute("data-diagram");
           if (encoded) {
@@ -274,6 +280,14 @@ function parseArticleBlocks(html: string): ArticleBlock[] {
         } else {
           pushParagraph(el);
         }
+        return;
+      }
+      case "iframe": {
+        // A frame cannot be rasterised in a PDF — leave a labelled link line
+        // instead of silently dropping the embed from the export.
+        const src = el.getAttribute("src") ?? "";
+        const title = el.getAttribute("title") ?? "Embed";
+        blocks.push({ type: "code", lines: [`[Embedded content: ${title}]`, src] });
         return;
       }
       case "script":

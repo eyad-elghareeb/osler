@@ -41,6 +41,7 @@ import {
 } from "@/lib/osler/article-highlights";
 import { resolveHighlightColor } from "@/lib/osler/highlight-palette";
 import { MermaidModal } from "./mermaid-modal";
+import { htmlEmbedsPlugin } from "./milkdown-html-embeds";
 
 /* ── Markdown prep ────────────────────────────────────────────────────── */
 
@@ -365,6 +366,10 @@ function InnerArticleView({ markdown, highlights }: InnerArticleViewProps) {
 
     crepe.setReadonly(true);
     crepe.editor.use(decorationsPlugin);
+    // Raw HTML atoms (sandboxed iframes, widget placeholders, images) render
+    // as real embeds in the student reader — the same node view the author
+    // sees, so the preview cannot drift from what students get.
+    crepe.editor.use(htmlEmbedsPlugin({ defaultTitle: t("editor.embed.embeddedContent") }));
 
     return crepe;
   }, [markdown]);

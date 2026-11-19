@@ -444,11 +444,18 @@ function getSanitizeSchema(defaultSchema: any): any {
       "video",
       "audio",
       "source",
+      "iframe",
     ],
     attributes: {
       ...defaultSchema.attributes,
       "*": [...(defaultSchema.attributes?.["*"] ?? []), "className", "dir", "lang"],
-      div: ["className", "data-diagram"],
+      // hast-util-sanitize only honours `data*` wildcards for data attributes,
+      // not individually named ones.
+      div: ["className", "data-diagram", "data*"],
+      // Security attributes are OWNED by the Milkdown node view — never let
+      // authored HTML dictate sandbox/allow/allowfullscreen, even in the
+      // secondary (PDF/highlight) pipeline.
+      iframe: ["src", "title", "width", "height", "data-preset"],
       blockquote: ["className", "data-callout"],
       span: ["className"],
       code: [...(defaultSchema.attributes?.code ?? []), "className"],

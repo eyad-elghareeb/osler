@@ -23,6 +23,7 @@ import { errText } from "@/components/osler/admin/admin-api";
 import { SourcePicker } from "@/components/osler/admin/export/source-picker";
 import { useExportCatalog } from "@/components/osler/admin/export/use-export-sources";
 import { haptic } from "@/lib/osler/native";
+import { freshId } from "@/components/osler/admin/editors/item-clipboard";
 import {
   CARD_PRESETS,
   CARD_PRESET_ORDER,
@@ -79,11 +80,19 @@ const DEVICE_LABEL_KEYS = {
  * frames, export a PNG. The preview is the painter, so the download is the
  * card on screen - there is no second renderer to fall out of step.
  */
-export function CardStudio() {
+export interface CardStudioProps {
+  /** Pre-fill the studio from another admin surface (exam results, top
+   *  learners, progress). Omit for the standalone /admin/cards editor. */
+  initialSpec?: CardSpec;
+  /** Embedded in a dialog: skip the pack picker and catalog load. */
+  compact?: boolean;
+}
+
+export function CardStudio({ initialSpec, compact = false }: CardStudioProps = {}) {
   const { t, lang } = useI18n();
   const { toast } = useToast();
 
-  const [spec, setSpec] = React.useState<CardSpec>(() => ({
+  const [spec, setSpec] = React.useState<CardSpec>(() => initialSpec ?? {
     size: "square",
     direction: "ltr",
     directionMode: "auto",
@@ -98,7 +107,11 @@ export function CardStudio() {
     chips: [],
     devices: [],
     showEcg: true,
-  }));
+  });
+
+  React.useEffect(() => {
+    if (initialSpec) setSpec(initialSpec);
+  }, [initialSpec]);
 
   const [captures, setCaptures] = React.useState<CaptureEntry[]>([]);
   const [prefill, setPrefill] = React.useState<CardPrefill | null>(null);
@@ -111,7 +124,9 @@ export function CardStudio() {
   // The pack catalog is the admin export's own: one read of the published
   // content index, no pack bodies, and the same folder tree the export tab
   // browses.
-  const catalog = useExportCatalog({ includeDrafts: false });
+  // A compact composer has no pack picker — don't fan out the whole content
+  // catalog just to render an already pre-filled card.
+  const catalog = useExportCatalog({ includeDrafts: false, enabled: !compact });
 
   // ── Load the instance's own data once ─────────────────────────────────
   React.useEffect(() => {
@@ -123,12 +138,17 @@ export function CardStudio() {
       setPrefill(data);
       setDrafts(listCardDrafts());
       // Prefill the copy from the instance: site name, tagline, engine chips.
-      setSpec((prev) => ({
-        ...prev,
-        brand: { ...prev.brand, name: data.siteName },
-        chips: prev.chips.length > 0 ? prev.chips : engineChips(data.engines),
-        headline: { ...prev.headline, support: data.tagline || prev.headline.support },
-      }));
+      // An embedded studio already has complete, TRANSLATED copy from its
+      // caller (builders.ts) — overwriting it with the site tagline made every
+      // generated card say the same generic thing.
+      if (!initialSpec) {
+        setSpec((prev) => ({
+          ...prev,
+          brand: { ...prev.brand, name: data.siteName },
+          chips: prev.chips.length > 0 ? prev.chips : engineChips(data.engines),
+          headline: { ...prev.headline, support: prev.headline.support || data.tagline },
+        }));
+      }
     })().catch(() => undefined);
     return () => {
       cancelled = true;
@@ -296,7 +316,7 @@ export function CardStudio() {
 
   // ── Drafts ─────────────────────────────────────────────────────────────
   const handleSaveDraft = () => {
-    const id = `card-${Date.now()}`;
+    const id = freshId("card");
     saveCardDraft({ id, name: draftName.trim() || t("admin.cards.drafts.namePlaceholder"), spec, updatedAt: Date.now() });
     setDrafts(listCardDrafts());
     setDraftName("");
@@ -512,7 +532,7 @@ export function CardStudio() {
           </section>
         )}
 
-        <section className="space-y-3">
+        {!compact && <section className="space-y-3">
           <SourcePicker
             mode="single"
             title={t("admin.cards.pack.title")}
@@ -528,7 +548,7 @@ export function CardStudio() {
               {t("admin.cards.pack.apply")}
             </Button>
           )}
-        </section>
+        </section>}
 
         <section className="space-y-3">
           <SectionHeading icon={Save}>{t("admin.cards.drafts.title")}</SectionHeading>
@@ -551,7 +571,7 @@ export function CardStudio() {
               {drafts.map((draft) => (
                 <li key={draft.id} className="flex items-center gap-2 rounded-lg border border-border px-2.5 py-1.5">
                   <span className="min-w-0 flex-1 truncate text-xs">{draft.name}</span>
-                  <span className="shrink-0 text-[10px] text-muted-foreground">
+                  <span className="shrink-0 text-xs text-muted-foreground">
                     {new Date(draft.updatedAt).toLocaleDateString(lang)}
                   </span>
                   <Button
