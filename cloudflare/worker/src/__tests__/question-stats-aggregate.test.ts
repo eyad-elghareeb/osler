@@ -31,6 +31,21 @@ describe("question stats aggregation", () => {
     expect(qstatsMinSample({ QBANK_STATS_MIN_SAMPLE: "999" })).toBe(50);
   });
 
+  it("percentages always sum to 100 even with thirds", () => {
+    const stats = groupChoiceRows([
+      { qid: "q1", choice: 0, options_count: 3, count: 1 },
+      { qid: "q1", choice: 1, options_count: 3, count: 1 },
+      { qid: "q1", choice: 2, options_count: 3, count: 1 },
+    ], 0);
+    const pct = toPercentages(stats).q1;
+    expect(pct.reduce((a, b) => a + b, 0)).toBe(100);
+    expect(pct).toEqual([34, 33, 33]);
+  });
+
+  it("handles a zero total without dividing by zero", () => {
+    expect(toPercentages({ q1: { c: [], t: 0, oc: 0 } })).toEqual({ q1: [] });
+  });
+
   it("precomputes whole percentages aligned with the dense choice array", () => {
     const stats = groupChoiceRows([
       { qid: "q1", choice: 0, options_count: 3, count: 1 },

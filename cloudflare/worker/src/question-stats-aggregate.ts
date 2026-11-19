@@ -66,7 +66,16 @@ export function groupChoiceRows(rows: ChoiceCountRow[], minSample: number): Reco
 export function toPercentages(stats: Record<string, ChoiceCounts>): Record<string, number[]> {
   const out: Record<string, number[]> = {};
   for (const [qid, stat] of Object.entries(stats)) {
-    out[qid] = stat.c.map((count) => (stat.t > 0 ? Math.round((count / stat.t) * 100) : 0));
+    if (stat.t <= 0) { out[qid] = stat.c.map(() => 0); continue; }
+    // Largest-remainder rounding: independent Math.round can produce 99% or
+    // 102% for a single question, which reads as broken on a review row.
+    const raw = stat.c.map((count) => (count / stat.t) * 100);
+    const floored = raw.map(Math.floor);
+    let left = 100 - floored.reduce((sum, n) => sum + n, 0);
+    const order = raw.map((value, i) => ({ i, frac: value - floored[i] }))
+      .sort((a, b) => b.frac - a.frac);
+    for (let k = 0; k < order.length && left > 0; k++, left--) floored[order[k].i]++;
+    out[qid] = floored;
   }
   return out;
 }

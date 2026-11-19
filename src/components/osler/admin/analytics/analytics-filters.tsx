@@ -7,6 +7,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/osler/i18n-provider";
 import type { AnalyticsRange } from "@/components/osler/admin/admin-api";
+import { haptic } from "@/lib/osler/native";
+import { cn } from "@/lib/utils";
 
 interface AnalyticsFiltersProps {
   range: AnalyticsRange;
@@ -42,11 +44,11 @@ export function AnalyticsFilters({
       <Button
         variant="outline"
         size="sm"
-        onClick={onRefresh}
+        onClick={() => { haptic("light"); onRefresh(); }}
         disabled={refreshing}
         className="gap-2"
       >
-        <RefreshCw className={`size-4 ${refreshing ? "animate-spin" : ""}`} />
+        <RefreshCw className={cn("size-4", refreshing && "animate-spin")} />
         {t("admin.analytics.refresh")}
       </Button>
     </div>

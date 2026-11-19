@@ -99,11 +99,12 @@ bindings = [{ name = "USER_SYNC_HUB", class_name = "UserSyncHub" }]
 tag = "v1"
 new_sqlite_classes = ["UserSyncHub"]
 
-# Cron triggers — runs the cleanup job (expired sessions, OAuth states,
-# password-reset tokens, audit-log entries older than 1 year). The free tier
-# allows up to 5 cron triggers.
+# Cron trigger — runs the cleanup job (expired sessions, OAuth states,
+# password-reset tokens, audit-log entries older than 1 year) on every hour.
+# The scheduled handler also precomputes answer stats at 00:00/12:00 UTC
+# from this single trigger, so no second overlapping expression is needed.
 [triggers]
-crons = ["0 * * * *", "0 0,12 * * *"]
+crons = ["0 * * * *"]
 
 [vars]
 # Set this to the Pages/custom-domain origin hosting the Osler app.

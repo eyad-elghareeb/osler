@@ -121,7 +121,7 @@ export function AnalyticsDashboard() {
 
   const loadedStatic = useRef<Set<SectionId>>(new Set());
   const loadedRange = useRef<Partial<Record<SectionId, AnalyticsRange>>>({});
-  const inFlight = useRef<Map<SectionId, AnalyticsRange | "static">>(new Map());
+  const inFlight = useRef<Map<SectionId, { want: AnalyticsRange | "static"; token: symbol }>>(new Map());
   const rangeRef = useRef(range);
   rangeRef.current = range;
 
@@ -138,12 +138,14 @@ export function AnalyticsDashboard() {
   const loadSections = useCallback(async (ids: SectionId[], r: AnalyticsRange) => {
     const targets = ids.filter((id) => {
       const want = STATIC_SECTIONS.has(id) ? ("static" as const) : r;
-      if (inFlight.current.get(id) === want) return false;
+      if (inFlight.current.get(id)?.want === want) return false;
       if (STATIC_SECTIONS.has(id)) return !loadedStatic.current.has(id);
       return loadedRange.current[id] !== r;
     });
     if (targets.length === 0) return;
-    for (const id of targets) inFlight.current.set(id, STATIC_SECTIONS.has(id) ? "static" : r);
+    for (const id of targets) {
+      inFlight.current.set(id, { want: STATIC_SECTIONS.has(id) ? "static" : r, token: Symbol(id) });
+    }
     setPending((prev) => new Set([...prev, ...targets]));
     setFailed((prev) => {
       const next = new Set(prev);
@@ -151,10 +153,13 @@ export function AnalyticsDashboard() {
       return next;
     });
     await Promise.all(targets.map(async (id) => {
+      const myToken = inFlight.current.get(id)?.token;
       try {
         switch (id) {
           case "cloudflare": {
-            const cfLimits = await analyticsApi.cloudflareLimits().catch(() => null);
+            // Let failSection handle a 503/error — swallowing it marked the
+            // section loaded with no data and left an infinite spinner.
+            const cfLimits = await analyticsApi.cloudflareLimits();
             if (rangeRef.current !== r) return;
             setData((d) => ({ ...d, cfLimits }));
             break;
@@ -208,7 +213,9 @@ export function AnalyticsDashboard() {
       } catch (err) {
         failSection(err, id);
       } finally {
-        inFlight.current.delete(id);
+        // A stale request must not clear the marker of the newer one that
+        // replaced it during a range switch.
+        if (inFlight.current.get(id)?.token === myToken) inFlight.current.delete(id);
       }
     }));
     setPending((prev) => {
@@ -251,17 +258,21 @@ export function AnalyticsDashboard() {
 
   const overview = data.overview;
   const content = data.content;
+  const apiRows = data.apiPerformance?.items ?? [];
 
   const kpis = tab === "usage" ? [
-    { label: t("admin.analytics.kpi.events"), value: overview?.events24h ?? null, icon: Activity, color: "primary" as const },
-    { label: t("admin.analytics.kpi.sessions"), value: overview?.sessions24h ?? null, icon: Users, color: "info" as const },
-    { label: t("admin.analytics.kpi.pageViews"), value: overview?.pageViews ?? null, icon: Globe, color: "warning" as const },
-    { label: t("admin.analytics.kpi.jsErrors"), value: overview?.jsErrors24h ?? null, icon: BarChart3, color: "destructive" as const },
+    // These are the FIXED 24h figures, deliberately labelled as such — the
+    // range-scoped totals live in AnalyticsOverviewTiles just below.
+    { label: t("admin.analytics.kpi.events24h"), value: overview?.events24h ?? null, icon: Activity, color: "primary" as const },
+    { label: t("admin.analytics.kpi.sessions24h"), value: overview?.sessions24h ?? null, icon: Users, color: "info" as const },
+    { label: t("admin.analytics.kpi.pagesTracked"), value: data.topPages?.items?.length ?? null, icon: Globe, color: "warning" as const },
+    { label: t("admin.analytics.kpi.jsErrors24h"), value: overview?.jsErrors24h ?? null, icon: BarChart3, color: "destructive" as const },
   ] : tab === "performance" ? [
-    { label: t("admin.analytics.kpi.apiCalls"), value: overview?.apiCalls ?? null, icon: Activity, color: "primary" as const },
-    { label: t("admin.analytics.kpi.webVitals"), value: overview?.webVitals ?? null, icon: Gauge, color: "success" as const },
-    { label: t("admin.analytics.kpi.events"), value: data.apiPerformance?.items?.length ?? null, icon: BarChart3, color: "info" as const },
-    { label: t("admin.analytics.section.cloudflare"), value: data.cfLimits ? t(`admin.analytics.cf.status.${cfStatus}`) : null, icon: Cloud, color: "warning" as const },
+    // Derived from the sections THIS tab owns — never from the Usage slot.
+    { label: t("admin.analytics.kpi.apiCalls"), value: apiRows.length ? apiRows.reduce((n, row) => n + row.count, 0) : null, icon: Activity, color: "primary" as const },
+    { label: t("admin.analytics.kpi.webVitals"), value: data.webVitals?.metrics?.length ?? null, icon: Gauge, color: "success" as const },
+    { label: t("admin.analytics.kpi.apiRoutes"), value: apiRows.length ?? null, icon: BarChart3, color: "info" as const },
+    { label: t("admin.analytics.kpi.window"), value: t(`admin.analytics.range.${range}` as const), icon: Cloud, color: "warning" as const },
   ] : [
     { label: t("admin.analytics.progress.learners"), value: content?.totalUsers ?? null, icon: Users, color: "primary" as const },
     { label: t("admin.analytics.progress.attempts"), value: content?.totalAttempts ?? null, icon: BarChart3, color: "info" as const },
@@ -290,13 +301,6 @@ export function AnalyticsDashboard() {
         className="w-full sm:w-auto"
       />
 
-      {/* Headline numbers read at a glance — no expansion needed. */}
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        {kpis.map((kpi) => (
-          <StatTile key={kpi.label} label={kpi.label} value={kpi.value ?? "—"} icon={kpi.icon} color={kpi.color} compact />
-        ))}
-      </div>
-
       <AnimatePresence mode="wait" initial={false}>
         <motion.div
           key={tab}
@@ -306,11 +310,18 @@ export function AnalyticsDashboard() {
           transition={MOTION_TRANSITION.quick}
           className="space-y-5"
         >
+          {/* Headline numbers move WITH their panels — no new KPI / old panel
+              mismatch during the tab transition. */}
+          <div className={cn("grid grid-cols-2 gap-3 md:grid-cols-4", pending.size > 0 && "opacity-70")}>
+            {kpis.map((kpi) => (
+              <StatTile key={kpi.label} label={kpi.label} value={kpi.value ?? "—"} icon={kpi.icon} color={kpi.color} compact />
+            ))}
+          </div>
+
           {tab === "usage" && (
             <>
               <section className="space-y-3">
                 <SectionHeading icon={BarChart3}>{t("admin.analytics.section.volume")}</SectionHeading>
-                {cfBadge}
                 <div className="space-y-4">
                   <AnalyticsOverviewTiles data={overview} />
                   <AnalyticsTimeseriesPanel data={data.timeseries} loading={loading("volume", data.timeseries != null)} />
@@ -354,7 +365,9 @@ export function AnalyticsDashboard() {
                 <AnalyticsQuestionStatsPanel packs={data.qstatsPacks} loading={loading("qstats", data.qstatsPacks != null)} />
               </section>
               <section className="space-y-3">
-                <SectionHeading icon={Sparkles}>{t("admin.analytics.section.ai")}</SectionHeading>
+                <SectionHeading icon={Sparkles} description={t("admin.analytics.ai.rangeNote", { range: t(`admin.analytics.range.${range}` as const) })}>
+                  {t("admin.analytics.section.ai")}
+                </SectionHeading>
                 <AnalyticsAiPanel data={data.ai} loading={loading("ai", data.ai != null)} />
               </section>
             </>

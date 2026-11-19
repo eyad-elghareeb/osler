@@ -2303,9 +2303,10 @@ async function dispatchWebhook(env: Env, event: string, payload: Record<string, 
 
 // ─── Maintenance cron ────────────────────────────────────────────────────────
 
-/** Cron expression for the precomputed answer-stat refresh (00:00 and 12:00
- *  UTC). Kept as a constant so the trigger list and scheduled() cannot drift. */
-const QSTATS_CACHE_CRON = "0 0,12 * * *";
+/** The single configured cron is hourly; the heavy answer-stat precompute
+ *  gates on the UTC hour so it runs at 00:00 and 12:00 without a second,
+ *  overlapping trigger (which would double-run every other maintenance job). */
+const QSTATS_REFRESH_HOURS = new Set([0, 12]);
 
 /**
  * Rebuild the student-facing answer-stat cache from the raw counter table.
@@ -2322,7 +2323,12 @@ async function refreshQuestionStatsCache(env: Env): Promise<void> {
   try {
     const [cached, sources] = await Promise.all([
       db.prepare("SELECT uid, source_max_updated FROM question_choice_stats_cache").all<{ uid: string; source_max_updated: number }>(),
-      db.prepare("SELECT uid, MAX(updated_at) AS max_updated FROM question_choice_stats GROUP BY uid ORDER BY max_updated DESC LIMIT 500").all<{ uid: string; max_updated: number }>(),
+      db.prepare(`SELECT s.uid AS uid, MAX(s.updated_at) AS max_updated
+        FROM question_choice_stats s
+        LEFT JOIN question_choice_stats_cache c ON c.uid = s.uid
+        GROUP BY s.uid
+        ORDER BY (c.uid IS NULL) DESC, COALESCE(c.computed_at, 0) ASC
+        LIMIT 500`).all<{ uid: string; max_updated: number }>(),
     ]);
     const watermarks = new Map((cached.results ?? []).map((r) => [r.uid, r.source_max_updated]));
     const minSample = qstatsMinSample(env);
@@ -4633,12 +4639,20 @@ async function handleQuestionStatsGet(url: URL, env: Env, origin: string, log: L
       "SELECT stats, percentages, computed_at FROM question_choice_stats_cache WHERE uid = ?"
     ).bind(uid).first<{ stats: string; percentages: string; computed_at: number }>();
     if (cached) {
-      return json({
-        stats: JSON.parse(cached.stats) as Record<string, ChoiceCounts>,
-        percentages: JSON.parse(cached.percentages) as Record<string, number[]>,
-        computedAt: cached.computed_at,
-        source: "cron",
-      }, 200, origin, log);
+      // Re-apply the CURRENT privacy gate. The cron wrote it at its own
+      // config, but an operator can raise QBANK_STATS_MIN_SAMPLE and redeploy;
+      // serving the older, smaller cohorts for 12h would violate the new rule.
+      const minSample = qstatsMinSample(env);
+      const allStats = JSON.parse(cached.stats) as Record<string, ChoiceCounts>;
+      const allPcts = JSON.parse(cached.percentages) as Record<string, number[]>;
+      const stats: Record<string, ChoiceCounts> = {};
+      const percentages: Record<string, number[]> = {};
+      for (const [qid, stat] of Object.entries(allStats)) {
+        if (stat.t < minSample) continue;
+        stats[qid] = stat;
+        if (allPcts[qid]) percentages[qid] = allPcts[qid];
+      }
+      return json({ stats, percentages, computedAt: cached.computed_at, source: "cron" }, 200, origin, log);
     }
   } catch (error) {
     log.warn("choice stats cache read failed — falling back to live", { error: String(error) });
@@ -9153,9 +9167,12 @@ export default {
       // Exam mode: grade in-progress attempts whose deadline passed without
       // an explicit submit (their last autosaved answers become the verdict).
       ctx.waitUntil(sweepExpiredExamAttempts(env));
-      // Precompute student-facing answer stats twice a day. The watermark
-      // makes even a repeated/manual trigger a cheap no-op.
-      if (event.cron === QSTATS_CACHE_CRON) ctx.waitUntil(refreshQuestionStatsCache(env));
+      // Precompute student-facing answer stats at 00:00/12:00 UTC. Reuse the
+      // single hourly trigger — a second overlapping expression would run all
+      // the maintenance above twice at those hours.
+      if (QSTATS_REFRESH_HOURS.has(new Date(event.scheduledTime).getUTCHours())) {
+        ctx.waitUntil(refreshQuestionStatsCache(env));
+      }
     }
   },
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
