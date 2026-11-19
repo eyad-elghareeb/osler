@@ -1599,7 +1599,8 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   const showDupes = mode === "form" && isMcqPack && canEdit && !binaryArtifact;
   // The student preview reads the CURRENT editor body, so unsaved edits are
   // visible exactly as they will render — including in raw (unmanaged) mode.
-  const showPreview = !binaryArtifact && !!body && (isMcqPack || isRawMode);
+  const showPreview = !binaryArtifact && !!body &&
+    (draftType === "quiz" || draftType === "bank" || draftType === "written" || draftType === "mixed");
   // The per-question stats endpoint is admin-only on the worker (isAdmin),
   // so mirror that gate here instead of showing a button that always 403s.
   const showQStats = !isRawMode && mode === "form" && isMcqPack && !binaryArtifact && !!capabilities.viewStats;
@@ -2555,6 +2556,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
         title={obj?.title}
         engine={draftType}
         lang={obj?.language}
+        packPath={obj?.target_path ?? suggestedPath}
       />
 
       {/* Per-question answer distribution joined to the live answer key. */}

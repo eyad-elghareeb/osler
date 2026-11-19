@@ -959,6 +959,7 @@ export function ReviewQueue() {
         title={studentPreview?.title}
         engine={studentPreview?.content_type}
         lang={studentPreview?.language}
+        packPath={studentPreview?.target_path}
       />
 
       {/* Bulk reject reason dialog */}

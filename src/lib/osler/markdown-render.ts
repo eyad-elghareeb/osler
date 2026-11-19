@@ -272,7 +272,10 @@ function schemaFor(base: Record<string, unknown>): Record<string, unknown> {
       "del",
       "input",
     ],
-    protocols: { ...(base.protocols as Record<string, string[]>), src: ["http", "https", "mailto"] },
+    // `data:` is allowed so the admin student-preview can inline private draft
+    // assets as data URIs without changing the player's image resolution.
+    // Real student packs never emit data: srcs, so this is inert for them.
+    protocols: { ...(base.protocols as Record<string, string[]>), src: ["http", "https", "mailto", "data"] },
   };
 }
 

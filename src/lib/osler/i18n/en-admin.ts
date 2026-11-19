@@ -601,7 +601,7 @@ export const enAdmin = {
     // ── Student preview (content editor + review queue) ──────────────────
     "admin.preview.title": "Student preview",
     "admin.preview.button": "Preview as student",
-    "admin.preview.hint": "Interactive preview — answers here are not saved. Unpublished images may not render.",
+    "admin.preview.hint": "Interactive preview — answers here are not saved. Draft images are loaded for you.",
     "admin.preview.empty": "There is no content to preview yet.",
     "admin.preview.tooLarge": "This pack is too large to preview safely.",
     "admin.preview.noQuestions": "This pack has no previewable questions.",

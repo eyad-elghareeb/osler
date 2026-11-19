@@ -26,13 +26,100 @@ import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { adminApi } from "@/components/osler/admin/admin-api";
+import { fileToDataUri } from "@/components/osler/admin/editors/image-upload";
 import { inferContentType } from "@/components/osler/admin/content-studio/content-preview";
 import { contentToQuestions, type SessionData } from "@/components/osler/qbank/shared";
 import type { WrittenDraft } from "@/lib/osler/storage";
 import { QuizView } from "@/components/osler/qbank/quiz-view";
-import type { EngineType, AnyContent } from "@/lib/osler/types";
+import type { EngineType, AnyContent, ContentTreeNode } from "@/lib/osler/types";
+import { ENGINE_META } from "@/lib/osler/content";
 
 const MAX_PREVIEW_CHARS = 500_000;
+/** Bound the asset fan-out so a malformed draft cannot hammer the worker. */
+const MAX_ADAPT_IMAGES = 40;
+
+const isRelativeAssetRef = (ref: string): boolean =>
+  !!ref && !/^(https?:)?\/\//i.test(ref) && !ref.startsWith("data:") && !ref.startsWith("blob:") && !ref.startsWith("/");
+const normalizeAssetRef = (ref: string): string => {
+  const clean = ref.split(/[?#]/)[0].trim();
+  return clean.includes("/") ? clean : `images/${clean}`;
+};
+
+/**
+ * Draft-image shim.
+ *
+ * The student player resolves bare image filenames against the PUBLISHED pack
+ * path, but a draft's assets live under the managed object's private R2 base
+ * and are only reachable through the authenticated admin asset route — an
+ * `<img src>` cannot carry that token. So before handing the body to the real
+ * QuizView we fetch each referenced draft asset and inline it as a `data:`
+ * URI. The player, the sanitizer (one widened protocol) and the content itself
+ * stay untouched; a missing asset simply keeps its original ref and renders
+ * the player's normal broken-image fallback.
+ */
+async function adaptDraftImages(content: any, itemId: string | null): Promise<any> {
+  if (!itemId) return content; // raw mode resolves published paths as-is
+  const refs = new Map<string, string | null>();
+
+  const add = (raw: string) => {
+    if (!isRelativeAssetRef(raw)) return;
+    const key = normalizeAssetRef(raw);
+    if (!refs.has(key) && refs.size < MAX_ADAPT_IMAGES) refs.set(key, null);
+  };
+  const collect = (node: any): void => {
+    if (typeof node === "string") {
+      for (const m of node.matchAll(/!\[[^\]]*\]\(([^\s)]+)\)/g)) add(m[1]);
+      for (const m of node.matchAll(/<img\b[^>]*\bsrc=["']([^"']+)["']/gi)) add(m[1]);
+    } else if (Array.isArray(node)) {
+      node.forEach(collect);
+    } else if (node && typeof node === "object") {
+      for (const [key, value] of Object.entries(node)) {
+        if ((key === "src" || key === "image" || key === "explanationImage") && typeof value === "string") add(value);
+        else collect(value);
+      }
+    }
+  };
+  collect(content);
+
+  await Promise.all([...refs.keys()].map(async (key) => {
+    try {
+      const blob = await adminApi.getAssetBlob(itemId, key);
+      const uri = await fileToDataUri(blob);
+      if (/^data:image\//i.test(uri)) refs.set(key, uri);
+    } catch {
+      // Keep the original reference; the player shows its fallback.
+    }
+  }));
+
+  const rewriteString = (text: string): string =>
+    text
+      .replace(/(!\[[^\]]*\]\()([^\s)]+)(\))/g, (whole, before: string, src: string, after: string) => {
+        const uri = isRelativeAssetRef(src) ? refs.get(normalizeAssetRef(src)) : null;
+        return uri ? `${before}${uri}${after}` : whole;
+      })
+      .replace(/(<img\b[^>]*\bsrc=["'])([^"']+)(["'])/gi, (whole, before: string, src: string, after: string) => {
+        const uri = isRelativeAssetRef(src) ? refs.get(normalizeAssetRef(src)) : null;
+        return uri ? `${before}${uri}${after}` : whole;
+      });
+
+  const rewrite = (node: any): any => {
+    if (typeof node === "string") return rewriteString(node);
+    if (Array.isArray(node)) return node.map(rewrite);
+    if (node && typeof node === "object") {
+      const out: Record<string, any> = {};
+      for (const [key, value] of Object.entries(node)) {
+        if ((key === "src" || key === "image" || key === "explanationImage") && typeof value === "string" && isRelativeAssetRef(value)) {
+          out[key] = refs.get(normalizeAssetRef(value)) ?? value;
+        } else {
+          out[key] = rewrite(value);
+        }
+      }
+      return out;
+    }
+    return node;
+  };
+  return rewrite(content);
+}
 
 export interface StudentPreviewDialogProps {
   open: boolean;
@@ -47,6 +134,9 @@ export interface StudentPreviewDialogProps {
   title?: string | null;
   engine?: string | null;
   lang?: string | null;
+  /** Category-relative pack folder, used to resolve bare image filenames that
+   *  are NOT draft assets (e.g. raw-mode preview of published content). */
+  packPath?: string | null;
 }
 
 export function StudentPreviewDialog({
@@ -57,6 +147,7 @@ export function StudentPreviewDialog({
   title,
   engine,
   lang,
+  packPath,
 }: StudentPreviewDialogProps) {
   const { t } = useI18n();
   const [loading, setLoading] = React.useState(false);
@@ -105,9 +196,22 @@ export function StudentPreviewDialog({
         const parsed = JSON.parse(raw) as Record<string, unknown>;
         // Draft skeletons have no `type`; the object's declared content type
         // is authoritative, inferContentType is only the raw-mode fallback.
-        const resolved = (parsed.type as string) || engine || inferContentType(parsed) || "quiz";
-        const content = { ...parsed, type: resolved } as AnyContent;
-        const questions = contentToQuestions(content, itemId ?? "admin-preview", title ?? undefined);
+        const candidate = (parsed.type as string) || engine || inferContentType(parsed) || "quiz";
+        const resolved: EngineType = candidate in ENGINE_META ? (candidate as EngineType) : "quiz";
+        // Draft assets are private; inline them so the UNMODIFIED student
+        // player can render exactly what the admin will publish.
+        const adapted = await adaptDraftImages(parsed, itemId ?? null);
+        if (cancelled) return;
+        const content = { ...adapted, type: resolved } as AnyContent;
+        const sourceNode: ContentTreeNode | undefined = packPath ? {
+          uid: itemId ?? "admin-preview",
+          title: title ?? t("admin.preview.title"),
+          type: resolved,
+          path: packPath.replace(/\/+$/, "") + "/",
+          files: [],
+          items: [],
+        } : undefined;
+        const questions = contentToQuestions(content, itemId ?? "admin-preview", title ?? undefined, sourceNode);
         if (questions.length === 0) {
           setError(t("admin.preview.noQuestions"));
           return;
@@ -148,7 +252,7 @@ export function StudentPreviewDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex h-[88dvh] max-w-6xl flex-col gap-0 overflow-hidden p-0 safe-screen">
+      <DialogContent aria-describedby={undefined} className="flex h-[88dvh] max-w-6xl flex-col gap-0 overflow-hidden p-0 safe-screen">
         <DialogHeader className="shrink-0 border-b border-border px-4 py-3">
           <DialogTitle className="flex items-center gap-2 text-sm font-semibold">
             <Eye className="size-4 text-primary" />
@@ -157,7 +261,9 @@ export function StudentPreviewDialog({
           <p className="text-xs text-muted-foreground">{t("admin.preview.hint")}</p>
         </DialogHeader>
 
-        <div className="min-h-0 flex-1">
+        {/* Positioned container: QuizView's root is absolute in preview mode,
+            so it fills this area and never paints over the dialog header. */}
+        <div className="relative min-h-0 flex-1 overflow-hidden">
           {loading ? (
             <div className="flex h-full items-center justify-center">
               <Loader2 className="size-6 animate-spin text-muted-foreground" />
@@ -167,13 +273,14 @@ export function StudentPreviewDialog({
               <AlertCircle className="size-8 text-warning" />
               <p className="text-sm font-medium">{t("admin.preview.unavailable")}</p>
               <p className="max-w-sm text-xs text-muted-foreground">{error}</p>
-              <Button variant="outline" size="sm" onClick={() => onOpenChange(false)} className="mt-2">
+              <Button variant="outline" size="sm" onClick={() => { haptic("selection"); onOpenChange(false); }} className="mt-2">
                 {t("common.close")}
               </Button>
             </div>
           ) : session ? (
             <QuizView
               session={session}
+              preview
               articleTree={[]}
               calculatorOpen={calculatorOpen}
               labValuesOpen={labValuesOpen}
@@ -220,7 +327,7 @@ export function StudentPreviewDialog({
               }))}
               onGoHome={() => {}}
               onSaveAndExit={() => onOpenChange(false)}
-              onFinish={() => {}}
+              onFinish={() => onOpenChange(false)}
               onExitRequest={() => onOpenChange(false)}
               onHighlightAdd={() => {}}
               onHighlightRemove={() => {}}
