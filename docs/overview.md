@@ -18,6 +18,8 @@ Each engine is a toggleable plugin in `public/osler.config.json`. Disabled engin
 | **Library** | Article reader — specialty TOC, highlighting, notes, Mermaid diagrams |
 | **Video** | Lectures & clinical skills — YouTube/Plyr player, Invidious support, wake lock |
 
+There is also an opt-in **Exams** plugin (`engines.exam.enabled`, off by default). Exam packs are cloud-scheduled and served through `/v1/exams/*` with the answer key stripped — they never publish to the student content routes. |
+
 ## Platform capabilities
 
 - **Cross-device sync** — cloud accounts (email/password + Google OAuth) on a Cloudflare Worker + D1 backend, plus P2P (WebRTC), QR and file-backup transports.
@@ -32,7 +34,7 @@ Each engine is a toggleable plugin in `public/osler.config.json`. Disabled engin
 
 | Layer | Technology |
 |-------|------------|
-| Frontend | Next.js 16 (static export) · React 19 · TypeScript 5 · Tailwind CSS 4 · shadcn/ui · framer-motion |
+| Frontend | Next.js 16 (static export) · React 19 · TypeScript 6 · Tailwind CSS 4 · shadcn/ui · framer-motion |
 | Backend | Cloudflare Workers · D1 (shardable SQL) · R2 (content storage) · Durable Objects (realtime sync) |
 | Content | Folder-based JSON packs + Markdown articles (`remark`/`rehype`), manifest-generated |
 | PDF | jsPDF v4 + bidi-js (Arabic BiDi & shaping) |

@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { analyticsDisabledReason, setAnalyticsOptOut } from "@/lib/osler/analytics";
+import { loadConfig } from "@/lib/osler/config";
 import { ToggleSwitch } from "@/components/osler/settings/backup-native-section";
 
 export function PrivacySettingsSection() {
@@ -22,11 +23,25 @@ export function PrivacySettingsSection() {
   const [optedOut, setOptedOut] = React.useState(false);
   const [reason, setReason] = React.useState<string | null>(null);
 
-  React.useEffect(() => {
-    setReason(analyticsDisabledReason());
-    setOptedOut(analyticsDisabledReason() === "user-opt-out");
+  const refresh = React.useCallback(() => {
+    // analyticsDisabledReason also reads the async cloud config — re-check
+    // once loadConfig resolves so a section opened during boot isn't stale.
+    const current = analyticsDisabledReason();
+    setReason(current);
+    setOptedOut(current === "user-opt-out");
   }, []);
 
+  React.useEffect(() => {
+    let alive = true;
+    refresh();
+    void loadConfig().then(() => { if (alive) refresh(); }).catch(() => {});
+    return () => { alive = false; };
+  }, [refresh]);
+
+  // The toggle shows the stored preference, but the STATUS must reflect the
+  // effective state: DNT, dev builds and no-cloud all disable collection
+  // regardless of what the switch says.
+  const effectiveDisabled = reason !== null;
   const reasonKey = reason && reason !== "user-opt-out"
     ? `settings.privacy.reason.${reason}` as Parameters<typeof t>[0]
     : null;
@@ -50,16 +65,16 @@ export function PrivacySettingsSection() {
           <p className="mt-1 text-xs text-muted-foreground">{t("settings.privacy.desc")}</p>
           <div className="mt-3 flex items-center justify-between gap-3">
             <span className="text-sm font-medium">
-              {optedOut ? t("settings.privacy.disabled") : t("settings.privacy.enabled")}
+              {effectiveDisabled ? t("settings.privacy.disabled") : t("settings.privacy.enabled")}
             </span>
             <ToggleSwitch
               checked={!optedOut}
+              disabled={reason !== null && reason !== "user-opt-out"}
               label={t("settings.privacy.toggle")}
               onChange={() => {
                 const next = !optedOut;
                 setAnalyticsOptOut(next);
-                setOptedOut(next);
-                setReason(analyticsDisabledReason());
+                refresh();
                 haptic(next ? "light" : "success");
               }}
             />

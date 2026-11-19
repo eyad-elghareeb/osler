@@ -2993,6 +2993,7 @@ export const TOOLS: ToolDef[] = [
       };
       for (const n of tree) {
         if (n?.type !== "folder") continue;
+        folders++; // root folders are iterated here, not inside walk()
         const root = { id: n.id, name: n.name, lectureCount: 0 };
         roots.push(root);
         walk(Array.isArray(n.children) ? n.children : [], [String(n.name ?? n.id)], root);

@@ -2,7 +2,7 @@
 
 English · [العربية](README.ar.md) *(translation in progress)*
 
-This folder contains the complete documentation for the Osler medical study platform. Start with the guides most relevant to your role, then dive deeper as needed. The root [README](../README.md) is deliberately short; this index is the canonical catalog of detail pages.
+This folder contains the complete documentation for the Osler medical study platform. Start with the guides most relevant to your role, then dive deeper as needed. The root [README](../README.md) is deliberately short; this index is the canonical catalog of detail pages. The overview, hosting-costs and agent-setup pages are English-first and marked "translation in progress" until their Arabic mirrors land.
 
 > **Source repository:** <https://github.com/eyad-elghareeb/osler> · **License:** MIT
 
@@ -37,6 +37,7 @@ This folder contains the complete documentation for the Osler medical study plat
 | [`privacy-policy.md`](./privacy-policy.md) | Everyone | Data handling, analytics, third-party integrations and your rights. |
 | [`terms-of-service.md`](./terms-of-service.md) | Everyone | Terms of use. |
 | [`hosting.md`](./hosting.md) | Operators | All hosting options (Cloudflare, Vercel, VPS, Docker, static), custom domains, post-deploy verification, monitoring, upgrades. |
+| [`skills/osler-content-authoring.md`](./skills/osler-content-authoring.md) | Content authors & agents | The content-authoring skill for MCP-driven packs, images and chapters. |
 | [`forking.md`](./forking.md) | Fork maintainers | Fork workflow, white-labelling, keeping in sync with upstream, resolving merge conflicts, contributing back. |
 | [`deployment.md`](./deployment.md) | Operators / DevOps | Per-host deployment runbooks (Cloudflare Pages+Worker, Vercel, VPS, Docker, GitHub Pages, Netlify), CI/CD pipelines, blue/green & canary, rollback procedures. |
 | [`security.md`](./security.md) | Operators / Security teams | Threat model, authentication, RBAC, CORS, security headers, rate limiting, audit logging, hardening checklist, known limitations. |
@@ -67,7 +68,7 @@ This folder contains the complete documentation for the Osler medical study plat
 
 ## Quick links to common tasks
 
-- **Deploy to Cloudflare**: [`hosting.md` §3](./hosting.md#3-option-a-cloudflare-pages--worker-recommended)
+- **Deploy to Cloudflare**: [`hosting.md` §3](./hosting.md#3-option-a-cloudflare-pages-static--worker-backend-recommended)
 - **Configure Google Sign-In**: [`cloudflare-backend.md` §Google Sign-In Configuration](./cloudflare-backend.md#google-sign-in-configuration)
 - **Promote the first admin user**: [`admin-guide.md` §4](./admin-guide.md) or [`hosting.md` §3 Step 3](./hosting.md#step-3-create-your-first-admin-user)
 - **Reset a user's password as admin**: [`admin-guide.md` §7](./admin-guide.md)

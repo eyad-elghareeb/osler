@@ -24,8 +24,8 @@ Sources: [`hosting.md`](hosting.md) §2–3, [`deployment.md`](deployment.md) co
 
 - **Local-first** — most work happens in the browser's IndexedDB; the cloud is opt-in for accounts and sync.
 - **Sharded D1** — sync data is split across up to six shards (~2.5 GB usable) plus a telemetry database. See [SELF-HOSTING.md](../SELF-HOSTING.md) §4 step 10.
-- **Self-imposed caps** — analytics writes capped at 10,000 rows/day, statistics at 25,000/day, and admin JSON responses cached for 60 seconds. The admin analytics panel is collapsed until "Load analytics" is clicked because **each analytics endpoint is a D1 read**.
-- **Bulk operations are budget-bounded** — each invocation spends from an op ledger (free-safe 40, paid up to 900). See [bulk-ops-runbook.md](bulk-ops-runbook.md) and [rclone-direct-upload.md](rclone-direct-upload.md).
+- **Self-imposed caps** — analytics writes capped at 12,000 rows/day and question-stat writes at 10,000/day, and admin JSON responses cached for 60 seconds. The admin analytics panel is collapsed until "Load analytics" is clicked because **each analytics endpoint is a D1 read**.
+- **Bulk operations are budget-bounded** — each invocation spends from an op ledger (free-safe 40, paid typically 800). See [bulk-ops-runbook.md](bulk-ops-runbook.md) and [rclone-direct-upload.md](rclone-direct-upload.md).
 
 ## D1 anti-patterns — avoid these
 
@@ -41,7 +41,7 @@ These are the things that actually make a free instance expensive or break it:
 
 Move to Workers Paid when any of these is true:
 
-- You need more than the free per-invocation subrequest budget for large content imports (paid raises the ledger from 40 to ~900 — see `worker.paidPlan` in the instance config and [rclone-direct-upload.md](rclone-direct-upload.md)).
+- You need more than the free per-invocation subrequest budget for large content imports (paid raises the ledger from 40 to 800 via `BULK_OP_BUDGET` — see [rclone-direct-upload.md](rclone-direct-upload.md)).
 - D1 row reads or writes approach the daily cap because of genuine usage rather than a polling bug.
 - You need more than ~2.5 GB of sync storage or more than ten D1 databases.
 - You want guaranteed analytics retention and higher email volume.

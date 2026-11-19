@@ -16,7 +16,7 @@ English · العربية *(translation in progress)*
 4. **Deploy the backend** — follow [SELF-HOSTING.md](../SELF-HOSTING.md) §4 steps 1–5 exactly: authenticate, create D1, set `ALLOWED_ORIGIN`/`WORKER_URL`, set `JWT_SECRET` via `wrangler secret put`, apply migrations, deploy the Worker. Create the optional R2 bucket if the web content admin will be used.
 5. **Deploy the frontend** — `npm run generate-manifests && npm run build && npx wrangler pages deploy out --project-name <name>`. Set `cloud.apiUrl` in the config and redeploy. Verify the app opens and Settings → Sync sees the backend.
 6. **Create the first admin** — registration does not grant admin. Follow §4 step 8 and verify the admin panel appears.
-7. **Verify the stack** — `/v1/health` returns ok; register/login; sync progress between two browsers; admin → Analytics renders with quota data. See §4 step 9.
+7. **Verify the stack** — `/v1/health` returns ok; register/login; sync progress between two browsers; admin → Analytics renders. The Cloudflare Free Tier quota panel additionally needs `CF_ANALYTICS_TOKEN` (with D1 → Read); see SELF-HOSTING §4 step 4. See §4 step 9 for the full checklist.
 8. **Connect agents** — give operators [mcp.md](mcp.md) for the MCP tool suite and [the content authoring skill](../skills/osler-content-authoring/SKILL.md). The curriculum is a dedicated R2 document edited in the web admin (Admin → Curriculum); see [curriculum sync](#note-curriculum-and-config) below.
 
 ## Guardrails for the agent

@@ -289,7 +289,7 @@ These conventions are extracted from [`AGENTS.md`](../AGENTS.md) — read the fu
 - **No `any` without justification.** If you must use `any`, add a `// why:` comment explaining why a proper type won't work. `unknown` is almost always what you actually want.
 - **Named exports only.** Never `export default`. Import with destructured named imports: `import { Foo } from "@/components/Foo"`.
 - **Use `@/` path aliases.** Never relative imports like `../../components/`. Use `@/components/osler/...`, `@/lib/osler/...`, `@/hooks/...`.
-- **All content schemas live in `@/lib/osler/types.ts`.** Never define content types elsewhere. The 7 engine types are `quiz | bank | flashcard | written | osce | library | video`.
+- **All content schemas live in `@/lib/osler/types.ts`.** Never define content types elsewhere. The 9 engine types (including `mixed` and the opt-in `exam` plugin) are `quiz | bank | flashcard | written | osce | library | video`.
 - **Engine metadata comes from `ENGINE_META` in `@/lib/osler/content.ts`.** Never hardcode engine labels, colors, or icons. Use `getEngineMeta(type)` to pick up user overrides from `osler.config.json`.
 
 ### File header comments
@@ -343,7 +343,7 @@ This is the single most-enforced rule in the codebase. A PR with a new `t("foo.b
 Concretely:
 
 1. You add `t("qbank.export.title")` to a component.
-2. You add the same key to **both** `en` and `ar` blocks in `src/lib/osler/i18n.ts`:
+2. You add the same key to **both** `en` and `ar` blocks in `src/lib/osler/i18n/`:
 
 ```ts
 export const i18n = {
@@ -580,7 +580,7 @@ The folder name is title-cased for display. `arrhythmias/` becomes "Arrhythmias"
 
 ### JSON schema
 
-Each content type has a schema defined in `src/lib/osler/types.ts`. The schemas are validated by `npm run validate-content` (or by the Tauri admin's "Validate" button). The short version:
+Each content type has a schema defined in `src/lib/osler/types.ts`. The schemas are validated by the built-in Validate action in the admin editor (or by the Tauri admin's "Validate" button). The short version:
 
 #### Quiz (`questions.json`)
 
@@ -1051,7 +1051,7 @@ The hub already filters by `isEngineEnabled(type)`, so the new engine respects t
 
 ### Step 8: Add i18n keys
 
-Add to both `en` and `ar` in `src/lib/osler/i18n.ts`:
+Add to both `en` and `ar` in `src/lib/osler/i18n/`:
 
 ```ts
 "cases.home.title": "Case Presentations",
@@ -1078,7 +1078,7 @@ That's the full pattern. Open the PR after all 10 steps; maintainers will review
 
 ## 9. Adding new i18n strings
 
-The i18n system is a flat key→record dictionary in `src/lib/osler/i18n.ts`. There is no JSON resource file — strings live directly in TypeScript for type safety and tree-shaking.
+The i18n system is a flat key→record dictionary in `src/lib/osler/i18n/`. There is no JSON resource file — strings live directly in TypeScript for type safety and tree-shaking.
 
 ### The rule (one more time, because it matters)
 
@@ -1313,7 +1313,7 @@ export async function handleAdminContentPublish(request, env, ctx) {
 
 ### Frontend pattern
 
-The admin frontend lives at `src/components/admin/` and calls Worker endpoints via `src/lib/osler/admin-api.ts`.
+The admin frontend lives at `src/components/osler/admin/` and calls Worker endpoints via `src/components/osler/admin/admin-api.ts`.
 
 #### Step 1: Extend `admin-api.ts`
 
@@ -1381,7 +1381,7 @@ export function ContentPublishButton({ path, content }: { path: string; content:
 
 #### Step 3: Add i18n keys
 
-In `src/lib/osler/i18n.ts`:
+In `src/lib/osler/i18n/`:
 
 ```ts
 "admin.content.publish": "Publish",
@@ -1713,4 +1713,4 @@ The highest-value pages to translate first are the root README, the setup guide,
 
 ---
 
-That's the contributing guide. Thanks again for your time - whether you're filing a bug report, fixing a typo, or building a new engine, every contribution makes Osler better for medical educators and students worldwide. We look forward to your PR.
+That's the contributing guide. Thanks again for your time — whether you're filing a bug report, fixing a typo, or building a new engine, every contribution makes Osler better for medical educators and students worldwide. We look forward to your PR.
