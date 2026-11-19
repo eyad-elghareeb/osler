@@ -123,7 +123,9 @@ export function buildHtmlEmbedDom(
   resolveImage?: (src: string) => string | Promise<string>,
 ): HTMLElement {
   if (embed.kind === "iframe") {
-    const wrapper = document.createElement("div");
+    // A span (styled block) keeps the DOM inline-compatible: the Milkdown
+    // `html` node is an inline atom, and ProseMirror rejects block DOM there.
+    const wrapper = document.createElement("span");
     wrapper.className = "osler-embed";
     wrapper.dataset.type = "html";
     const preset = PRESETS[embed.preset];
@@ -142,7 +144,7 @@ export function buildHtmlEmbedDom(
   }
 
   if (embed.kind === "widget") {
-    const wrapper = document.createElement("div");
+    const wrapper = document.createElement("span");
     wrapper.className = "osler-widget";
     wrapper.dataset.type = "html";
     const badge = document.createElement("span");
