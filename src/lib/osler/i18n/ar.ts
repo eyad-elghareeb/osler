@@ -497,7 +497,6 @@ export const ar = {
     "dash.qa.library.sub": "{n} مقال طبي",
     "dash.qa.videos.title": "مكتبة الفيديوهات",
     "dash.qa.videos.sub": "{n} فيديو سريري",
-    "dash.featuredArticles": "مقالات مميّزة",
     "dash.recentActivity": "النشاط الأخير",
     "dash.timeAgo.justNow": "الآن",
     "dash.timeAgo.minutes": "قبل {n} د",
@@ -539,6 +538,12 @@ export const ar = {
     "dash.today.examTitle": "الاختبار الجاي",
     "dash.today.examNone": "مفيش اختبارات مجدولة",
     "dash.today.open": "افتح",
+
+    "dash.insight.studyTime": "وقت المذاكرة · 7 أيام",
+    "dash.insight.accuracy": "اتجاه الدقة",
+    "dash.insight.tasks": "مهام مستحقة",
+    "dash.insight.tasksCount": "{n} مطلوبة",
+    "dash.insight.none": "مفيش حاجة للمراجعة لسه",
 
     "dash.goal.title": "الهدف اليومي",
     "dash.goal.subtitle": "أغلق حلقات نشاطك كل يوم",

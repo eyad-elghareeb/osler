@@ -8,7 +8,8 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
 import { useChartTooltip } from "@/hooks/use-chart-tooltip";
 import { haptic } from "@/lib/osler/native";
-import { OslerCard, MetricBar, AnimatedDisclosure } from "./ui-primitives";
+import { OslerCard, MetricBar } from "./ui-primitives";
+import { Button } from "@/components/ui/button";
 import { AnimatedFlame } from "./animated-icons";
 import { MOTION_TRANSITION, MOTION_SPRING } from "@/lib/osler/motion";
 import { ActivityRings, type ActivityRingData } from "./activity-rings";
@@ -272,6 +273,7 @@ export const StreakCard = React.memo(function StreakCard() {
   const [goalSettings, setGoalSettings] = React.useState(() => dailyGoal.getSync());
   const [todayCounts, setTodayCounts] = React.useState(() => streak.todayCount());
   const [dialogOpen, setDialogOpen] = React.useState(false);
+  const [showDetail, setShowDetail] = React.useState(false);
 
   React.useEffect(() => {
     const refresh = () => {
@@ -460,9 +462,33 @@ export const StreakCard = React.memo(function StreakCard() {
 
       <WeeklyActivity activity={activity} today={today} />
 
-      <AnimatedDisclosure label={t("dash.streak.detail")} className="mt-3">
-        <ActivityBarChart activity={activity} today={today} />
-      </AnimatedDisclosure>
+      <div className="mt-3 flex justify-end">
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => { haptic("selection"); setShowDetail((s) => !s); }}
+          aria-expanded={showDetail}
+          aria-label={t("dash.streak.detail")}
+          className="h-7 gap-1.5 px-2 text-[11px] text-muted-foreground"
+        >
+          <TrendingUp className={cn("size-3.5 transition-transform", showDetail && "rotate-180")} />
+          {t("dash.streak.detail")}
+        </Button>
+      </div>
+      <AnimatePresence initial={false}>
+        {showDetail && (
+          <motion.div
+            key="detail"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={MOTION_TRANSITION.quick}
+            className="overflow-hidden"
+          >
+            <ActivityBarChart activity={activity} today={today} />
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       <DailyGoalDialog
         open={dialogOpen}

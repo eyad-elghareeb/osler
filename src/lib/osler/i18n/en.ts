@@ -496,7 +496,6 @@ export const en = {
     "dash.qa.library.sub": "{n} medical articles",
     "dash.qa.videos.title": "Video Library",
     "dash.qa.videos.sub": "{n} clinical videos",
-    "dash.featuredArticles": "Featured Articles",
     "dash.recentActivity": "Recent Activity",
     "dash.timeAgo.justNow": "just now",
     "dash.timeAgo.minutes": "{n}m ago",
@@ -538,6 +537,12 @@ export const en = {
     "dash.today.examTitle": "Next exam",
     "dash.today.examNone": "No exams scheduled",
     "dash.today.open": "Open",
+
+    "dash.insight.studyTime": "Study time · 7 days",
+    "dash.insight.accuracy": "Accuracy trend",
+    "dash.insight.tasks": "Tasks due",
+    "dash.insight.tasksCount": "{n} to do",
+    "dash.insight.none": "Nothing to review yet",
 
     "dash.goal.title": "Daily Goal",
     "dash.goal.subtitle": "Close your activity rings each day",
