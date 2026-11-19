@@ -53,7 +53,7 @@ The Platform collects **anonymised performance and usage telemetry** only when a
 - **Presence:** an optional heartbeat records that a tab is open so the "visitors now" count is accurate; it stores only the rotating session identifier, with no path or measurement.
 - **Sampling:** successful network calls are sampled; failed and slow calls are always recorded. This keeps the volume of stored data low.
 
-**Your controls.** Analytics honour `Do Not Track` and `Global Privacy Control` signals automatically. You can opt out at any time in **Settings → Privacy / Analytics**; the choice is stored locally and applies immediately. Analytics collection is disabled in development and preview builds. Events are delivered in batches over an encrypted connection and are best-effort: if you are offline, using an ad-blocker, or the backend is unreachable, events are silently dropped. Analytics never blocks the interface.
+**Your controls.** Analytics honour `Do Not Track` and `Global Privacy Control` signals automatically. You can opt out at any time in **Settings → Privacy / Analytics**; the choice is stored locally and applies immediately. Analytics collection is disabled in local development builds. Events are delivered in batches over an encrypted connection and are best-effort: if you are offline, using an ad-blocker, or the backend is unreachable, events are silently dropped. Analytics never blocks the interface.
 
 ### 2.5 Third-party integrations
 
@@ -64,9 +64,9 @@ Osler can be configured to use the following third parties. Some are always part
 | Hosting & storage | **Cloudflare** (Pages, Workers, R2 object storage, D1 databases) | Serves the app, stores published study content and account/sync data, and runs the API. Required for cloud features. |
 | Bot protection | **Cloudflare Turnstile** | A challenge widget on sign-in, sign-up, guest verification and password/email flows. It verifies that a request comes from a person; the site key is public and the secret is held only by the server. |
 | Authentication | **Google OAuth** | Used only if you choose "Sign in with Google". Google authenticates you and returns a stable identifier and basic profile data. |
-| AI assistant & grading | **Google Gemini** | Powers the optional AI tutor and written-answer grading. Requests are sent either directly from your browser using an API key you provide, or through the instance's server proxy when cloud sync of settings is enabled. The prompt content (the question and your answer) is sent to Google to generate a response. |
-| Peer-to-peer sync | **PeerJS / MQTT relay** (`0.peerjs.com`) | Used only for the optional cross-device P2P sync transport. Study data is exchanged between your own devices through the relay; the relay sees connection metadata, not your account credentials. |
-| Video delivery | **YouTube / an optional Invidious host** | When you play a video lesson, the player connects to the configured video provider. The provider may see that your device requested a video. |
+| AI assistant & grading | **Google Gemini** | Powers the optional AI tutor and written-answer grading. Requests are sent either directly from your browser using an API key you provide, or through the instance's server proxy using that same key stored encrypted on the server when settings sync is enabled. The prompt content (the question and your answer) is sent to Google to generate a response. |
+| Peer-to-peer sync | **PeerJS** (`0.peerjs.com`) and **EMQX MQTT** (`broker.emqx.io`) | Used only for the optional cross-device P2P sync transport. These services carry connection signalling and metadata; study data travels directly between your own devices over WebRTC. They never see your account credentials. |
+| Video delivery | **YouTube / an optional Invidious host** | When you play a video from one of these providers, the player connects to that provider, which may see that your device requested a video. Other lessons are served from the instance's own storage (Cloudflare R2) or bundled files, with no third party involved. |
 | Transactional email | **Resend** (or the configured mail provider) | Used only by the instance to send account, verification and notification emails. The provider receives the recipient address, subject and delivery status — not message bodies or links. |
 | Fonts | **Google Fonts** | Font families are self-hosted as part of the app build; your browser does not request them from Google at runtime. |
 
@@ -74,7 +74,7 @@ Osler does **not** use advertising networks, cross-site tracking, or third-party
 
 ### 2.6 AI features and your data
 
-The AI tutor and written-answer grading are optional. When you use them, the relevant question text and your answer are sent to Google Gemini to produce a response. You can supply your own API key (stored locally, or synced to your account only if you enable cloud sync of settings) or use a server-configured key. We do not use your AI conversations to train models. If you do not configure or enable AI features, no data is sent to Gemini.
+The AI tutor and written-answer grading are optional. When you use them, the relevant question text and your answer are sent to Google Gemini to produce a response. You supply your own API key, which is stored locally and — only if you enable cloud sync of settings — also stored encrypted on the server so your other devices can use it through the server proxy. There is no instance-wide shared key. We do not use your AI conversations to train models. If you do not configure or enable AI features, no data is sent to Gemini.
 
 ## 3. Data We Do NOT Collect
 
@@ -118,8 +118,8 @@ We do not share your personal data with third parties except in these limited ca
 - **Sync data:** retained while cloud sync is enabled so it can reach your other devices; removing your account removes the synced copy.
 - **Analytics:** retained in aggregate for operational dashboards. Identifiers are short-lived and rotate every 30 minutes; presence heartbeats are stored compactly and aged out automatically.
 - **Turnstile verification results:** retained briefly for abuse prevention.
-- **Support tickets:** retained for up to 12 months after resolution.
-- **Audit logs:** retained for up to 24 months for security purposes.
+- **Support tickets:** retained until you or an administrator delete them. Resolved tickets are soft-deleted rather than expiring automatically.
+- **Audit logs:** retained for 12 months (365 days) for security purposes, then pruned automatically.
 - **Email delivery logs:** recipients, subjects and outcomes are retained for operational troubleshooting; message bodies and links are not stored.
 
 ## 7. Your Rights
@@ -142,8 +142,8 @@ We implement industry-standard security measures, including:
 - Passwords are hashed before storage; plaintext passwords are never retained
 - API tokens are stored as hashes (the plaintext is shown only once at creation)
 - Bot verification via Cloudflare Turnstile on public authentication flows
-- Biometric authentication is supported via WebAuthn — credentials never leave your device
-- Administrative actions are recorded in audit logs
+- Session and API tokens are stored as hashes; plaintext values are shown only once
+- Administrative actions are recorded in audit logs and retained for 12 months
 
 No system is perfectly secure, and we cannot guarantee absolute security. Please use a strong, unique password and keep your device locked.
 
