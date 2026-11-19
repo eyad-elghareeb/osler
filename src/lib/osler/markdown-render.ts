@@ -274,7 +274,10 @@ function schemaFor(base: Record<string, unknown>): Record<string, unknown> {
     ],
     // `data:` is allowed so the admin student-preview can inline private draft
     // assets as data URIs without changing the player's image resolution.
-    // Real student packs never emit data: srcs, so this is inert for them.
+    // Scope: hast-util-sanitize's schema permits `src` only on <img> (no
+    // iframe/object/embed), and browsers do not run scripts in an <img> data
+    // URI, so this widening cannot execute authored markup. Preview output is
+    // explicitly excluded from the module render cache (see above).
     protocols: { ...(base.protocols as Record<string, string[]>), src: ["http", "https", "mailto", "data"] },
   };
 }
@@ -316,8 +319,12 @@ export async function renderFullMarkdown(
 ): Promise<string> {
   const fallback = renderRichText(markdown, category, packPath);
   if (!markdown.trim()) return fallback;
+  // Admin preview inlines private draft images as data URIs. Never put those
+  // base64 strings in (or as the key of) the module-global render cache — they
+  // would evict real student entries and duplicate megabytes in memory.
+  const cacheable = !markdown.includes("data:image/");
   const key = JSON.stringify([category, packPath, markdown]);
-  const cached = cache.get(key);
+  const cached = cacheable ? cache.get(key) : undefined;
   if (cached !== undefined) {
     // Refresh LRU position.
     cache.delete(key);
@@ -373,7 +380,7 @@ export async function renderFullMarkdown(
       .use(p.rehypeStringify as never, math ? { allowDangerousHtml: true } : {})
       .process(prepared);
     const html = String(file);
-    cache.set(key, html);
+    if (cacheable) cache.set(key, html);
     if (cache.size > CACHE_LIMIT) {
       const oldest = cache.keys().next().value;
       if (oldest !== undefined) cache.delete(oldest);

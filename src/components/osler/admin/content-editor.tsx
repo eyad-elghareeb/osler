@@ -225,6 +225,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   // The structured editors use this to expand a collapsed parent row before
   // scrolling, which a one-shot querySelector cannot do for nested questions.
   const [activeFocusId, setActiveFocusId] = React.useState<string | null>(focusId ?? null);
+  React.useEffect(() => { setActiveFocusId(focusId ?? null); }, [focusId, id]);
   const [dupeOpen, setDupeOpen] = React.useState(false);
   const [dupeTab, setDupeTab] = React.useState<"intra" | "library">("intra");
   const [dupePhase, setDupePhase] = React.useState<"loading" | "comparing" | "done">("loading");
@@ -421,8 +422,10 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
    *  id: the structured editors expand collapsed parent rows for nested ids
    *  (bank passage sub-questions, EMQ stems) before scrolling to them. */
   function focusQuestion(qid: string) {
-    setActiveFocusId(qid);
-    scrollToQuestionRow(qid);
+    // A changed id lets the editors expand the row and useFocusScroll bring
+    // it into view; a repeat click on the same id needs a direct nudge.
+    if (activeFocusId === qid) scrollToQuestionRow(qid);
+    else setActiveFocusId(qid);
   }
 
   function scrollEditorTo(edge: "top" | "bottom") {
@@ -1981,15 +1984,15 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
             ? ((rawR2Key ?? "").split("/").pop() ?? t("admin.content.untitled"))
             : (obj?.title ?? t("admin.content.untitled"))}
         </span>
-        {focusId && (
+        {activeFocusId && (
           <>
             <ChevronRight className="size-3 shrink-0 opacity-50 rtl-flip-x" />
             <button
               type="button"
-              onClick={() => focusQuestion(focusId)}
+              onClick={() => focusQuestion(activeFocusId)}
               className="shrink-0 rounded px-1 py-0.5 font-mono hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
             >
-              {focusId}
+              {activeFocusId}
             </button>
           </>
         )}

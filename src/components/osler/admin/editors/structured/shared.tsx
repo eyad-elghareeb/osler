@@ -236,6 +236,15 @@ export function useCollapseState(ids: string[], focusId?: string | null) {
     });
   }, [idsFingerprint]);
 
+  // A focus id can change AFTER mount — the analytics dialog's Fix action
+  // routes through the editor's focus state. The list-arrival effect above
+  // only seeds NEW rows, so without this the focused row stays folded (and
+  // nested rows never mount at all). Always open the row the author jumped to.
+  React.useEffect(() => {
+    if (!focusId) return;
+    setCollapsed((prev) => (prev[focusId] === false ? prev : { ...prev, [focusId]: false }));
+  }, [focusId]);
+
   const toggle = React.useCallback((id: string) => {
     setCollapsed((prev) => ({ ...prev, [id]: !prev[id] }));
   }, []);
