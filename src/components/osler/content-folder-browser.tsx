@@ -17,11 +17,19 @@
  * lives with the caller, which is what lets the two surfaces differ (the
  * QBank selects by uid; the export selects by pack id and reads a tree
  * that also carries drafts).
+ *
+ * When a caller supplies `onToggleAll`, the browser also renders a Select
+ * all / Clear control. Because the drill-down stack lives here, that control
+ * is scoped to the folder currently on screen: at the root it covers every
+ * selectable pack, inside a folder it covers only that folder's descendants.
+ * A caller cannot get this right on its own — it does not know which folder
+ * the user is looking at.
  */
 
 import * as React from "react";
 import { motion, useReducedMotion } from "framer-motion";
 import { ArrowLeft, ChevronRight, Folder, ListChecks, type LucideIcon } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
@@ -45,6 +53,10 @@ export interface ContentFolderBrowserLabels {
   folderCount: (n: number) => string;
   /** The count line under a pack — e.g. "12 questions". */
   questionCount: (n: number) => string;
+  /** Label for the folder-scoped select-all control. */
+  selectAll?: string;
+  /** Label for the folder-scoped clear-selection control. */
+  clearAll?: string;
 }
 
 export interface ContentFolderBrowserProps {
@@ -66,6 +78,14 @@ export interface ContentFolderBrowserProps {
   revealUid?: string | null;
   /** Called once the revealed pack has been handled. */
   onRevealHandled?: () => void;
+  /**
+   * Select or clear every selectable pack in the folder currently on screen.
+   * Omit to hide the control. `select` is true when they should all be
+   * selected and false when the current selection should be cleared.
+   */
+  onToggleAll?: (uids: string[], select: boolean) => void;
+  /** Disable the select-all control (e.g. while a save is in flight). */
+  disabled?: boolean;
   labels: ContentFolderBrowserLabels;
   className?: string;
 }
@@ -92,6 +112,8 @@ export function ContentFolderBrowser({
   folderNote,
   revealUid,
   onRevealHandled,
+  onToggleAll,
+  disabled,
   labels,
   className,
 }: ContentFolderBrowserProps) {
@@ -130,6 +152,31 @@ export function ContentFolderBrowser({
   const current = stack.length > 0 ? stack[stack.length - 1] : null;
   const children = current ? current.items : tree;
 
+  // Every selectable pack under the folder currently on screen (the whole
+  // tree at the root). The browser owns the drill-down stack, so this is the
+  // only place that can define what "Select all" means for the user's scope.
+  const scopeUids = React.useMemo(() => {
+    const out: string[] = [];
+    const walk = (nodes: ContentTreeNode[]) => {
+      for (const node of nodes) {
+        if (node.items.length === 0) {
+          if (!leafTypes || leafTypes.includes(node.type)) out.push(node.uid);
+        } else {
+          walk(node.items);
+        }
+      }
+    };
+    walk(children);
+    return out;
+  }, [children, leafTypes]);
+
+  const allScopeSelected = scopeUids.length > 0 && scopeUids.every((uid) => selectedSet.has(uid));
+
+  const toggleAllScope = () => {
+    haptic("selection");
+    onToggleAll?.(scopeUids, !allScopeSelected);
+  };
+
   const openFolder = (node: ContentTreeNode) => {
     haptic("selection");
     setStack((s) => [...s, node]);
@@ -155,6 +202,22 @@ export function ContentFolderBrowser({
         className,
       )}
     >
+      {onToggleAll && scopeUids.length > 0 && (
+        <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-border bg-card px-3 py-1.5">
+          <span className="min-w-0 truncate text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+            {current ? current.title : labels.back}
+          </span>
+          <Button
+            variant="link"
+            size="sm"
+            className="h-7 shrink-0 text-xs"
+            onClick={toggleAllScope}
+            disabled={disabled}
+          >
+            {allScopeSelected ? (labels.clearAll ?? labels.selectAll) : labels.selectAll}
+          </Button>
+        </div>
+      )}
       {current ? (
         /* Subfolder view — the children of the folder that is open. */
         <motion.div
@@ -186,6 +249,7 @@ export function ContentFolderBrowser({
                 onToggle={toggle}
                 rowRef={child.uid === revealUid ? revealRef : undefined}
                 isRevealTarget={child.uid === revealUid}
+                leafTypes={leafTypes}
               />
             ))}
           </div>
