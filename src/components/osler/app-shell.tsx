@@ -50,6 +50,8 @@ import { useImmersiveMode } from "./immersive-mode";
 import { useHideOnScroll } from "@/hooks/use-hide-on-scroll";
 import { PwaInstallButton } from "./pwa-install-button";
 import { LightboxProvider } from "./lightbox-provider";
+import { ContentContextMenu } from "./content-context-menu";
+import { ShortcutCheatsheet } from "@/components/osler/shortcut-cheatsheet";
 import { SwipeableSheetContent } from "./ui-primitives";
 import type { SearchResult } from "@/lib/osler/search";
 import { VIEW_PLACEHOLDER_KEY } from "@/lib/osler/search/placeholder-keys";
@@ -159,19 +161,6 @@ const GlobalSearchPanel = withChunkBoundary(dynamic(
 
 const NotificationsPanel = withChunkBoundary(dynamic(
   () => resilientImport(() => import("./notifications-panel").then((module) => ({ default: module.NotificationsPanel }))),
-  { ssr: false, loading: () => null },
-));
-
-// Both are always mounted but only react to right-click / the `?` shortcut.
-// Loading them on demand keeps their radix + shortcut-catalog chunks out of
-// the global first-load set without moving their event listeners.
-const ContentContextMenu = withChunkBoundary(dynamic(
-  () => resilientImport(() => import("./content-context-menu").then((module) => ({ default: module.ContentContextMenu }))),
-  { ssr: false, loading: () => null },
-));
-
-const ShortcutCheatsheet = withChunkBoundary(dynamic(
-  () => resilientImport(() => import("./shortcut-cheatsheet").then((module) => ({ default: module.ShortcutCheatsheet }))),
   { ssr: false, loading: () => null },
 ));
 
