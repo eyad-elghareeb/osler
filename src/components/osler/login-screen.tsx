@@ -551,7 +551,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
                 onChange={(e) => setDisplayName(e.target.value)}
                 placeholder={t("login.displayNamePlaceholder")}
                 autoComplete="name"
-                className="w-full h-10 px-3 bg-background border border-border-strong rounded-md text-sm outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20"
+                className="w-full h-10 px-3 bg-background border border-border-strong rounded-md text-sm outline-none transition-[color,background-color,border-color,box-shadow] focus:border-primary focus:ring-2 focus:ring-primary/20"
               />
             </div>
           )}
@@ -576,7 +576,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
               autoCorrect="off"
               spellCheck={false}
               autoFocus
-              className="w-full h-10 px-3 bg-background border border-border-strong rounded-md text-sm outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20"
+              className="w-full h-10 px-3 bg-background border border-border-strong rounded-md text-sm outline-none transition-[color,background-color,border-color,box-shadow] focus:border-primary focus:ring-2 focus:ring-primary/20"
             />
             {cloudActive && cloudMode === "register" && usernameStatus !== "idle" && (
               <p className={cn("text-xs mt-1", usernameStatus === "available" ? "text-success" : usernameStatus === "taken" ? "text-destructive" : "text-muted-foreground")}>
@@ -600,7 +600,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
                 autoComplete="email"
                 autoFocus
                 required={cloudMode === "reset" || cloudMode === "verify"}
-                className="w-full h-10 px-3 bg-background border border-border-strong rounded-md text-sm outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20"
+                className="w-full h-10 px-3 bg-background border border-border-strong rounded-md text-sm outline-none transition-[color,background-color,border-color,box-shadow] focus:border-primary focus:ring-2 focus:ring-primary/20"
               />
               {cloudMode === "register" && (
                 <p className="text-xs text-muted-foreground mt-1">
@@ -630,7 +630,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
                   autoCapitalize="none"
                   autoCorrect="off"
                   spellCheck={false}
-                  className="w-full h-10 ps-3 pe-10 bg-background border border-border-strong rounded-md text-sm outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20"
+                  className="w-full h-10 ps-3 pe-10 bg-background border border-border-strong rounded-md text-sm outline-none transition-[color,background-color,border-color,box-shadow] focus:border-primary focus:ring-2 focus:ring-primary/20"
                 />
                 <button
                   type="button"
@@ -684,7 +684,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
                   autoComplete="new-password"
                   minLength={8}
                   required
-                  className="w-full h-10 ps-3 pe-10 bg-background border border-border-strong rounded-md text-sm outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20"
+                  className="w-full h-10 ps-3 pe-10 bg-background border border-border-strong rounded-md text-sm outline-none transition-[color,background-color,border-color,box-shadow] focus:border-primary focus:ring-2 focus:ring-primary/20"
                 />
                 <button
                   type="button"
@@ -860,7 +860,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
                       void handleGuestContinue();
                     }
                   }}
-                  className="mt-1.5 w-full h-10 px-3 bg-background border border-border-strong rounded-md text-sm outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/20"
+                  className="mt-1.5 w-full h-10 px-3 bg-background border border-border-strong rounded-md text-sm outline-none transition-[color,background-color,border-color,box-shadow] focus:border-primary focus:ring-2 focus:ring-primary/20"
                 />
               </div>
               {guestTurnstileEnabled && (

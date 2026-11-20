@@ -2774,21 +2774,31 @@ function OsceStudioInner({
             {badges.length > 0 && (
               <div className="bg-card border border-border rounded-xl p-4">
                 <p className="text-[11px] uppercase tracking-wider text-muted-foreground font-bold mb-3">
-                  Achievements
+                  {t("osce.achievement.title")}
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {badges.map((b, i) => (
                     <div
                       key={i}
+                      title={b.desc}
                       className={cn(
-                        "flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border",
-                        b.color === "gold" && "border-warning/30 bg-warning-soft text-warning",
-                        b.color === "green" && "border-success/30 bg-success-soft text-success",
-                        b.color === "blue" && "border-info/30 bg-info-soft text-info",
-                        b.color === "purple" && "border-primary/30 bg-primary-soft text-primary"
+                        "flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold border text-foreground",
+                        b.color === "gold" && "border-warning/30 bg-warning-soft",
+                        b.color === "green" && "border-success/30 bg-success-soft",
+                        b.color === "blue" && "border-info/30 bg-info-soft",
+                        b.color === "purple" && "border-primary/30 bg-primary-soft"
                       )}
                     >
-                      <b.icon className="size-3.5" aria-hidden="true" />
+                      <b.icon
+                        className={cn(
+                          "size-3.5 shrink-0",
+                          b.color === "gold" && "text-warning",
+                          b.color === "green" && "text-success",
+                          b.color === "blue" && "text-info",
+                          b.color === "purple" && "text-primary-bright",
+                        )}
+                        aria-hidden="true"
+                      />
                       <span>{b.label}</span>
                     </div>
                   ))}

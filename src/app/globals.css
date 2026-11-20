@@ -587,16 +587,22 @@
  * for uppercase section labels and numeric values. RTL keeps Cairo and the
  * editorial serifs — neither Latin face carries Arabic glyphs. */
 :root:not([dir="rtl"]) {
-  --font-sans: var(--font-google-sans), var(--font-geist-sans), system-ui, sans-serif;
+  --font-english: var(--font-google-sans), var(--font-geist-sans), system-ui, sans-serif;
+  --font-english-display: var(--font-oswald), var(--font-geist-sans), sans-serif;
+  --font-sans: var(--font-english);
+  --default-font-family: var(--font-english);
 }
+/* @theme inline bakes values into utilities, so the utility itself must be
+   remapped too — changing only the token leaves `font-sans` on Geist. */
+:root:not([dir="rtl"]) .font-sans { font-family: var(--font-english); }
 :root:not([dir="rtl"]) .osler-page-header__title {
-  font-family: var(--font-google-sans), var(--font-geist-sans), system-ui, sans-serif;
+  font-family: var(--font-english);
   font-weight: 600;
   letter-spacing: -0.02em;
 }
 :root:not([dir="rtl"]) .osler-section-heading,
 :root:not([dir="rtl"]) .osler-stat-tile__value {
-  font-family: var(--font-oswald), var(--font-geist-sans), sans-serif;
+  font-family: var(--font-english-display);
   letter-spacing: 0.01em;
 }
 

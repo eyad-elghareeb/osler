@@ -7,7 +7,7 @@ import { renderRichText, resolveContentAsset } from "@/lib/osler/richtext";
 import { downloadBlob } from "@/lib/osler/download";
 
 /** Bare filename Anki uses to reference a media file in collection.media. */
-export function ankiMediaRef(resolved: string): string {
+function ankiMediaRef(resolved: string): string {
   if (/^https?:\/\//.test(resolved) || resolved.startsWith("data:")) return resolved;
   const clean = resolved.split(/[?#]/)[0];
   const parts = clean.split("/");

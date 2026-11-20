@@ -26,6 +26,8 @@ const googleSans = Google_Sans({
   variable: "--font-google-sans",
   subsets: ["latin"],
   display: "swap",
+  // Arabic users never render this Latin face — don't preload it for them.
+  preload: false,
 });
 
 // Condensed display face for English section labels and numeric stat values.
@@ -253,7 +255,12 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning className="dark" data-blur="off">
+    <html
+      lang="en"
+      suppressHydrationWarning
+      className={`dark ${geistSans.variable} ${geistMono.variable} ${newsreader.variable} ${playfair.variable} ${jetbrainsMono.variable} ${cairo.variable} ${googleSans.variable} ${oswald.variable}`}
+      data-blur="off"
+    >
       <head>
         <meta name="theme-color" content="#050911" media="(prefers-color-scheme: dark)" />
         <meta name="theme-color" content="#f9fcff" media="(prefers-color-scheme: light)" />
@@ -303,7 +310,7 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: BOOT_GATE_SCRIPT }} />
       </head>
       <body
-        className={`${geistSans.variable} ${geistMono.variable} ${newsreader.variable} ${playfair.variable} ${jetbrainsMono.variable} ${cairo.variable} ${googleSans.variable} ${oswald.variable} antialiased bg-background text-foreground`}
+        className="antialiased bg-background text-foreground"
       >
         <SerwistProvider>
           <OslerThemeProvider>

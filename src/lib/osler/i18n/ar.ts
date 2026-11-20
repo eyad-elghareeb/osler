@@ -89,7 +89,7 @@ export const ar = {
     "notif.contentTitle": "محتوى جديد متاح",
     "notif.contentBody": "تم نشر مواد دراسية جديدة.",
     "notif.examTitle": "نتائج اختبار متاحة",
-    "notif.examBody": "{exam}: درجتك: {score}. اضغط للمراجعة.",
+    "notif.examBody": "{exam}: درجتك {score}. اضغط للمراجعة.",
     "notif.contentMore": "+{n} أخرى",
     "notif.openPack": "فتح الحزمة",
     "notif.contentMute": "كتم تنبيهات المحتوى الجديد على هذا الجهاز",
@@ -329,7 +329,7 @@ export const ar = {
     "theme.toggleToDark": "التبديل إلى الوضع الداكن",
 
     "login.title": "مرحبًا بك في أوسلر",
-    "login.subtitle": "منصة المذاكرة الطبية: اختبارات، بنوك أسئلة، بطاقات تعليمية، ومحطات OSCE",
+    "login.subtitle": "اختبارات، بنوك أسئلة، بطاقات تعليمية، ومحطات OSCE.",
     "login.username": "اسم المستخدم",
     "login.password": "كلمة المرور",
     "login.showPassword": "إظهار كلمة المرور",
@@ -476,8 +476,7 @@ export const ar = {
     "dash.greetingAfternoon": "نهارك سعيد",
     "dash.greetingEvening": "مساء الخير",
     "dash.welcomeBack": "أهلًا بعودتك، {name}",
-    "dash.intro":
-      "كمّل من حيث وقفت، تصفّح مكتبة المقالات، أو اعمل اختبارًا جديدًا في استوديو بنك الأسئلة يجمع الاختبارات والبنوك والبطاقات والأسئلة المقالية ومحطات OSCE.",
+    "dash.intro": "تابع جلسة أو ابدأ اختبارًا جديدًا.",
     "dash.continueLearning": "متابعة المذاكرة",
     "dash.attempted": "{n} محاولة",
     "dash.correct": "{n} صحيحة",
@@ -1256,6 +1255,7 @@ export const ar = {
     "osce.home.examiner": "الممتحن",
     "osce.home.patient": "المريض",
     "osce.home.progress": "التقدم",
+    "osce.achievement.title": "الإنجازات",
     "osce.achievement.outstanding": "متميز",
     "osce.achievement.outstandingDesc": "الدرجة 80 أو أكثر",
     "osce.achievement.passed": "ناجح",
@@ -2038,8 +2038,8 @@ export const ar = {
     "calculator.memoryAdd": "إضافة إلى الذاكرة",
     "calculator.memoryRecall": "استدعاء الذاكرة",
     "calculator.memoryClear": "مسح الذاكرة",
-    "calculator.angleDeg": "وضع الزوايا: درجات: اضغط للتبديل إلى الراديان",
-    "calculator.angleRad": "وضع الزوايا: راديان: اضغط للتبديل إلى الدرجات",
+    "calculator.angleDeg": "وضع الزوايا: درجات. اضغط للتبديل إلى الراديان",
+    "calculator.angleRad": "وضع الزوايا: راديان. اضغط للتبديل إلى الدرجات",
 
     /* Lab values */
     "lab.title": "القيم المختبرية",
@@ -2793,10 +2793,9 @@ export const ar = {
     "onboarding.back": "رجوع",
     "onboarding.continue": "متابعة",
 
-    "onboarding.welcome.title": "مرحباً بك في {name}",
-    "onboarding.welcome.subtitle":
-      "لنجهّز إعداداتك لتجربة مناسبة من أول لمسة؛ يستغرق ذلك نحو دقيقة واحدة.",
-    "onboarding.welcome.includes": "سنستعرض",
+    "onboarding.welcome.title": "إعداد {name}",
+    "onboarding.welcome.subtitle": "اختر لغتك ومظهرك وهدفك اليومي. نحو دقيقة واحدة.",
+    "onboarding.welcome.includes": "خطوات الإعداد",
     "onboarding.welcome.chip.language": "اللغة",
     "onboarding.welcome.chip.theme": "المظهر",
     "onboarding.welcome.chip.tour": "جولة سريعة",
@@ -2861,12 +2860,12 @@ export const ar = {
     "onboarding.theme.viewMore": "عرض المزيد ({n} أخرى)",
     "onboarding.theme.viewLess": "عرض أقل",
 
-    "onboarding.ai.title": "فعّل المساعد الذكي",
+    "onboarding.ai.title": "المساعد الذكي",
     "onboarding.ai.subtitle":
       "تعمل ميزات الذكاء الاصطناعي في Osler عبر مفتاح Gemini المجاني الخاص بك؛ أنشئه خلال دقيقة، ويُحفظ على هذا الجهاز فقط.",
     "onboarding.ai.featQbank":
       "شرح لأي سؤال في بنك الأسئلة مع أسئلة متابعة",
-    "onboarding.ai.featAsk": "اسأل عن أي مفهوم طبي في أي وقت",
+    "onboarding.ai.featAsk": "اسأل عن سؤال أو موضوع",
     "onboarding.ai.featOsce":
       "محادثات صوتية مع مريض OSCE محاكى",
     "onboarding.ai.saved": "تم الحفظ",
@@ -2901,7 +2900,7 @@ export const ar = {
     "onboarding.install.later":
       "ليس الآن؟ يمكنك التثبيت في أي وقت من الشريط العلوي.",
 
-    "onboarding.sync.title": "ابقَ متزامنًا: عندما تريد",
+    "onboarding.sync.title": "ابقَ متزامنًا، عندما تريد",
     "onboarding.sync.subtitle":
       "يُحفظ تقدمك محليًا افتراضيًا ويعمل دون اتصال. فعّل المزامنة عندما تريد الاحتفاظ به عبر أجهزتك.",
     "onboarding.sync.point.local":

@@ -18,9 +18,6 @@ interface AdminPageFrameProps {
   title: string;
   subtitle?: string;
   inlineIcon?: LucideIcon;
-  /** Small label above the title — same recipe as the student dashboard. */
-  eyebrow?: string;
-  eyebrowIcon?: LucideIcon;
   /** Breadcrumb trail above the header — last item is the current page. */
   breadcrumbs?: AdminBreadcrumb[];
   /** Right-aligned header actions (buttons, badges). */
@@ -35,8 +32,6 @@ export function AdminPageFrame({
   title,
   subtitle,
   inlineIcon,
-  eyebrow,
-  eyebrowIcon,
   breadcrumbs,
   actions,
   stackActions,
@@ -76,8 +71,6 @@ export function AdminPageFrame({
         <PageHeader
           inline={!!inlineIcon}
           inlineIcon={inlineIcon}
-          eyebrow={eyebrow}
-          eyebrowIcon={eyebrowIcon}
           title={title}
           subtitle={subtitle}
           actions={actions}

@@ -89,7 +89,7 @@ export const en = {
     "notif.contentTitle": "New content available",
     "notif.contentBody": "Fresh study material was just published.",
     "notif.examTitle": "Exam results released",
-    "notif.examBody": "{exam}: your score: {score}. Tap to review.",
+    "notif.examBody": "{exam}: score {score}. Tap to review.",
     "notif.contentMore": "+{n} more",
     "notif.openPack": "Open pack",
     "notif.contentMute": "Mute new-content alerts on this device",
@@ -1254,6 +1254,7 @@ export const en = {
     "osce.home.examiner": "Examiner",
     "osce.home.patient": "Patient",
     "osce.home.progress": "Progress",
+    "osce.achievement.title": "Achievements",
     "osce.achievement.outstanding": "Outstanding",
     "osce.achievement.outstandingDesc": "Score at least 80",
     "osce.achievement.passed": "Passed",
@@ -1626,7 +1627,7 @@ export const en = {
     "settings.selfTokens.expiry": "Days",
     "settings.selfTokens.create": "Mint token",
     "settings.selfTokens.createdToast": "Token created",
-    "settings.selfTokens.createdNotice": "New token: copy it now, it won't be shown again:",
+    "settings.selfTokens.createdNotice": "Copy this token now. It won't be shown again:",
     "settings.selfTokens.revokedToast": "Token revoked",
     "settings.selfTokens.revoke": "Revoke token",
     "settings.selfTokens.copy": "Copy",
@@ -2041,8 +2042,8 @@ export const en = {
     "calculator.memoryAdd": "Add to memory",
     "calculator.memoryRecall": "Recall memory",
     "calculator.memoryClear": "Clear memory",
-    "calculator.angleDeg": "Angle mode: degrees: tap to switch to radians",
-    "calculator.angleRad": "Angle mode: radians: tap to switch to degrees",
+    "calculator.angleDeg": "Angle mode: degrees. Tap to switch to radians.",
+    "calculator.angleRad": "Angle mode: radians. Tap to switch to degrees.",
 
     /* Lab values */
     "lab.title": "Lab Values",
@@ -2905,7 +2906,7 @@ export const en = {
     "onboarding.install.later":
       "Not now? You can install anytime from the top bar.",
 
-    "onboarding.sync.title": "Stay in sync: when you want to",
+    "onboarding.sync.title": "Stay in sync, when you want to",
     "onboarding.sync.subtitle":
       "Your progress is saved locally by default and works fully offline. Enable sync when you’re ready to keep it across devices.",
     "onboarding.sync.point.local":
@@ -2944,7 +2945,7 @@ export const en = {
     "onboarding.consent.point.local":
       "Your study data lives in your browser, on this device.",
     "onboarding.consent.point.noTracking":
-      "No tracking cookies and no third-party analytics; ever.",
+      "No tracking cookies and no third-party analytics, ever.",
     "onboarding.consent.agree": "Agree & finish",
     "onboarding.consent.bannerNote":
       "Agreeing once covers the cookie notice too; you won\u2019t see it again on this device.",
