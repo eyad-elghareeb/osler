@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { motion } from "framer-motion";
 import {
   ArrowRight,
   BarChart3,
@@ -18,11 +17,10 @@ import {
 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { SectionHeading } from "@/components/osler/ui-primitives";
-import { Stagger } from "@/components/osler/motion-primitives";
+import { HoverLift, Pressable, Stagger, StaggerItem } from "@/components/osler/motion-primitives";
 import { haptic } from "@/lib/osler/native";
 import { isEngineEnabled } from "@/lib/osler/config";
 import { cn } from "@/lib/utils";
-import { listItemEnter } from "@/lib/osler/motion";
 
 /**
  * AdminQuickActions — shortcut cards to the admin sections an admin
@@ -68,32 +66,29 @@ export function AdminQuickActions() {
         {actions.map((a) => {
           const Icon = a.icon;
           return (
-            <motion.div
-              key={a.href}
-              variants={listItemEnter}
-              whileHover={{ y: -2 }}
-              whileTap={{ scale: 0.99 }}
-            >
-              <Link
-                href={a.href}
-                onClick={() => haptic("selection")}
-                className="text-start osler-card--default group flex items-center gap-3 hover:border-primary/40 hover:shadow-e2 transition-all"
-              >
-                <div className="w-10 h-10 rounded-lg bg-primary-soft text-primary flex items-center justify-center shrink-0 transition-transform duration-200 group-hover:scale-105">
-                  <Icon className="size-5" />
-                </div>
-                <div className="flex-1 min-w-0">
-                  <div className="text-sm font-semibold">{t(a.titleKey as any)}</div>
-                  <div className="text-xs text-muted-foreground truncate">{t(a.descKey as any)}</div>
-                </div>
-                <ArrowRight
-                  className={cn(
-                    "size-4 text-muted-foreground shrink-0 transition-transform duration-200 group-hover:translate-x-0.5",
-                    rtl && "rtl-flip-x",
-                  )}
-                />
-              </Link>
-            </motion.div>
+            <StaggerItem key={a.href} variant="listItem">
+              <Pressable as="div">
+                <Link
+                  href={a.href}
+                  onClick={() => haptic("selection")}
+                  className="text-start osler-card--default group flex items-center gap-3 hover:border-primary/40 hover:shadow-e2 transition-all"
+                >
+                  <HoverLift className="w-10 h-10 rounded-lg bg-primary-soft text-primary flex items-center justify-center shrink-0">
+                    <Icon className="size-5" />
+                  </HoverLift>
+                  <div className="flex-1 min-w-0">
+                    <div className="text-sm font-semibold">{t(a.titleKey as any)}</div>
+                    <div className="text-xs text-muted-foreground truncate">{t(a.descKey as any)}</div>
+                  </div>
+                  <ArrowRight
+                    className={cn(
+                      "size-4 text-muted-foreground shrink-0 transition-transform duration-200 group-hover:translate-x-0.5",
+                      rtl && "rtl-flip-x",
+                    )}
+                  />
+                </Link>
+              </Pressable>
+            </StaggerItem>
           );
         })}
       </Stagger>

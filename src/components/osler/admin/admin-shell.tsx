@@ -19,6 +19,7 @@ import {
   Sun,
   Settings as SettingsIcon,
   ChevronDown,
+  ChevronRight,
   Home,
   BarChart3,
   Mail,
@@ -47,7 +48,7 @@ import { LoadingState } from "@/components/osler/ui-primitives";
 import { LoginScreen } from "@/components/osler/login-screen";
 import { AdminProvider } from "@/components/osler/admin/admin-context";
 import { LightboxProvider } from "@/components/osler/lightbox-provider";
-import { MOTION_SPRING } from "@/lib/osler/motion";
+import { MOTION_DURATION, MOTION_SPRING } from "@/lib/osler/motion";
 import {
   AdminSettingsProvider,
   useAdminSettings,
@@ -339,6 +340,12 @@ function AdminShellInner({ children }: AdminShellProps) {
   ];
 
   const sidebarCollapsed = settings.sidebarCollapsed;
+  // Wayfinding in the top bar: the section you are in, derived from the same
+  // nav definitions that drive the sidebar — no duplicate label table, no new
+  // i18n keys. Longest href wins so nested routes keep the right parent.
+  const currentSection = [...workItems, ...systemItems]
+    .filter((item) => pathname === item.href || pathname.startsWith(`${item.href}/`))
+    .sort((a, b) => b.href.length - a.href.length)[0];
 
   // ── Render: full shell
   return (
@@ -392,9 +399,23 @@ function AdminShellInner({ children }: AdminShellProps) {
             </div>
           </button>
 
+          {/* Current section — where you are, always visible on wide screens.
+              Page-local breadcrumbs remain inside AdminPageFrame. */}
+          {currentSection && (
+            <div className="hidden min-w-0 items-center gap-2 lg:flex">
+              <ChevronRight className="size-3.5 shrink-0 text-muted-foreground/50 rtl-flip-x" aria-hidden="true" />
+              <span className="truncate text-sm font-medium text-foreground/80" aria-current="page">
+                {t(currentSection.labelKey as never)}
+              </span>
+            </div>
+          )}
+
           {/* Spacer */}
           <div className="flex-1" />
 
+          {/* One toolbar cluster — tools grouped, account separated by a
+              hairline so the destructive-ish menu reads as a different plane. */}
+          <div className="flex shrink-0 items-center gap-1">
           {/* Global admin search. The label names the shortcut so the
               keybinding is discoverable from the only control that opens it. */}
           <Button
@@ -447,6 +468,8 @@ function AdminShellInner({ children }: AdminShellProps) {
             )}
           </Button>
 
+          <span className="mx-1 hidden h-5 w-px bg-border sm:block" aria-hidden="true" />
+
           {/* User menu — same recipe as main AppShell */}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -490,6 +513,7 @@ function AdminShellInner({ children }: AdminShellProps) {
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
+          </div>
         </div>
       </header>
 
@@ -499,8 +523,9 @@ function AdminShellInner({ children }: AdminShellProps) {
             gives a real surface difference in every theme, where `bg-card/60`
             only tinted whatever happened to be behind it. */}
         <aside
+          style={{ transitionDuration: `${MOTION_DURATION.quick * 1000}ms` }}
           className={cn(
-            "hidden md:flex shrink-0 flex-col border-e border-border bg-muted/40 transition-[width] duration-200",
+            "hidden md:flex shrink-0 flex-col border-e border-border bg-muted/40 transition-[width]",
             sidebarCollapsed ? "w-[56px]" : "w-60",
           )}
         >
@@ -654,7 +679,7 @@ function SidebarSectionLabel({
     return <div className="mx-auto my-1 h-px w-6 bg-border/60" aria-hidden />;
   }
   return (
-    <p className="px-3 pt-1 pb-0.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground/70">
+    <p className="px-3 pt-1 pb-0.5 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
       {children}
     </p>
   );

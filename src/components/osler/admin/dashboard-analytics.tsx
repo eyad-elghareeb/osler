@@ -14,6 +14,7 @@ import {
   ChartContainer, ChartEmpty, ChartLegend, ChartTooltip, chartSeries,
 } from "@/components/osler/analytics-primitives";
 import { Skeleton } from "@/components/ui/skeleton";
+import { SparkTrend } from "@/components/osler/analytics-spark";
 import {
   analyticsApi,
   type AnalyticsOverview,
@@ -241,28 +242,15 @@ export function DashboardAnalyticsPreview() {
                 icon={Users}
                 color="success"
                 footer={
-                  <div className="h-10 mt-2 -mb-1" aria-hidden>
-                    <ResponsiveContainer width="100%" height="100%">
-                      <AreaChart
-                        data={timeseries.series}
-                        margin={{ top: 2, right: 0, left: 0, bottom: 0 }}
-                      >
-                        <defs>
-                          <linearGradient id="dash-grad-visitors" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="5%" stopColor={chartSeries(2)} stopOpacity={0.35} />
-                            <stop offset="95%" stopColor={chartSeries(2)} stopOpacity={0} />
-                          </linearGradient>
-                        </defs>
-                        <Area
-                          type="monotone"
-                          dataKey="visitors"
-                          stroke={chartSeries(2)}
-                          strokeWidth={1.5}
-                          fill="url(#dash-grad-visitors)"
-                          isAnimationActive={false}
-                        />
-                      </AreaChart>
-                    </ResponsiveContainer>
+                  // A 40px spark does not need Recharts — the dependency-free
+                  // SparkTrend keeps the first paint light.
+                  <div className="mt-2 -mb-1">
+                    <SparkTrend
+                      data={timeseries.series.map((point) => point.visitors ?? 0)}
+                      width={88}
+                      height={34}
+                      tone="success"
+                    />
                   </div>
                 }
               />

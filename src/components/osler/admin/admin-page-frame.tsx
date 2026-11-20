@@ -18,6 +18,12 @@ interface AdminPageFrameProps {
   title: string;
   subtitle?: string;
   inlineIcon?: LucideIcon;
+  /** Small label above the title — same recipe as the student dashboard. */
+  eyebrow?: string;
+  eyebrowIcon?: LucideIcon;
+  inlineIconColor?: string;
+  /** Content width: wide (default) or fluid for full-bleed management views. */
+  width?: "wide" | "fluid";
   /** Breadcrumb trail above the header — last item is the current page. */
   breadcrumbs?: AdminBreadcrumb[];
   /** Right-aligned header actions (buttons, badges). */
@@ -32,6 +38,10 @@ export function AdminPageFrame({
   title,
   subtitle,
   inlineIcon,
+  eyebrow,
+  eyebrowIcon,
+  inlineIconColor,
+  width = "wide",
   breadcrumbs,
   actions,
   stackActions,
@@ -40,7 +50,7 @@ export function AdminPageFrame({
   const { t } = useI18n();
   return (
     <div className="osler-page">
-      <div className="osler-page__inner--wide">
+      <div className={width === "fluid" ? "osler-page__inner--fluid" : "osler-page__inner--wide"}>
         {breadcrumbs && breadcrumbs.length > 0 && (
           <nav aria-label={t("admin.shell.breadcrumb")} className="mb-2">
             <ol className="flex items-center gap-1 text-xs text-muted-foreground flex-wrap">
@@ -71,6 +81,9 @@ export function AdminPageFrame({
         <PageHeader
           inline={!!inlineIcon}
           inlineIcon={inlineIcon}
+          inlineIconColor={inlineIconColor}
+          eyebrow={eyebrow}
+          eyebrowIcon={eyebrowIcon}
           title={title}
           subtitle={subtitle}
           actions={actions}
