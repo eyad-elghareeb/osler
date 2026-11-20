@@ -128,8 +128,8 @@ export function EmailAdmin() {
     <div className="space-y-6">
       {/* Provider status */}
       <div className="rounded-xl border border-border bg-card p-4">
-        <div className="flex items-center justify-between gap-2 mb-3">
-          <SectionHeading icon={Mail} className="mb-0">
+        <div className="flex items-center justify-between gap-2">
+          <SectionHeading icon={Mail}>
             {t("admin.email.providerTitle")}
           </SectionHeading>
           {data.provider.ready ? (
@@ -209,7 +209,7 @@ export function EmailAdmin() {
 
       {/* Delivery log */}
       <div className="rounded-xl border border-border bg-card p-4">
-        <div className="flex items-center justify-between mb-3">
+        <div className="flex items-center justify-between">
           <SectionHeading>{t("admin.email.logTitle")}</SectionHeading>
           <Button variant="ghost" size="sm" onClick={() => void load()}>
             <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />

@@ -29,6 +29,7 @@ export const enAdmin = {
     "admin.dashboard.attention": "Needs attention",
     "admin.dashboard.overview": "At a glance",
     "admin.dashboard.eyebrow": "Operations",
+    "admin.dashboard.allClear": "All clear — nothing is waiting on you.",
     "admin.dashboard.analytics.title": "Live Analytics",
     "admin.dashboard.analytics.desc": "App activity over the last 24 hours.",
     "admin.dashboard.analytics.viewAll": "View all",

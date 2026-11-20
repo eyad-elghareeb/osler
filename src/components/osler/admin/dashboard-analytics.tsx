@@ -164,6 +164,11 @@ export function DashboardAnalyticsPreview() {
   // rather than charting a flat zero line.
   const visitorsSupported =
     timeseries != null && timeseries.series.some((p) => typeof p.visitors === "number");
+  // Drop buckets with no visitors value rather than inventing a zero that
+  // reads as a crash in the sparkline.
+  const visitorSeries = (timeseries?.series ?? []).flatMap((p) =>
+    typeof p.visitors === "number" ? [p.visitors] : [],
+  );
   const fmt = (n: number | null | undefined) => (n == null ? "—" : n.toLocaleString());
   const formatX = (ts: number) =>
     new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -243,15 +248,13 @@ export function DashboardAnalyticsPreview() {
                 color="success"
                 footer={
                   // A 40px spark does not need Recharts — the dependency-free
-                  // SparkTrend keeps the first paint light.
-                  <div className="mt-2 -mb-1">
-                    <SparkTrend
-                      data={timeseries.series.map((point) => point.visitors ?? 0)}
-                      width={88}
-                      height={34}
-                      tone="success"
-                    />
-                  </div>
+                  // SparkTrend keeps the first paint light. Neutral tone: a
+                  // falling visitor count must not be painted success-green.
+                  visitorSeries.length >= 2 ? (
+                    <div className="mt-2 -mb-1">
+                      <SparkTrend data={visitorSeries} width={88} height={34} tone="neutral" />
+                    </div>
+                  ) : undefined
                 }
               />
             )}

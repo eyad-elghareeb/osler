@@ -148,14 +148,9 @@ export function AdminSettingsProvider({ children }: { children: React.ReactNode 
     setHydrated(true);
   }, []);
 
-  // Apply reduced motion. The admin toggle used to add a
-  // `.admin-reduced-motion` class that only zeroed CSS animation/transition
-  // durations — every framer-motion animation in the panel (the sidebar
-  // active-indicator tint, quick-action stagger, review-queue transitions)
-  // kept running, so the setting's label described behaviour it didn't have.
-  // Delegating to the shared motion flag reaches both: framer-motion reads
-  // `data-animations="off"` through <MotionConfig>, and globals.css already
-  // flattens CSS transitions under the same attribute.
+  // Apply reduced motion through the shared flag. Framer-motion reads
+  // `data-animations="off"` through <MotionConfig>, and globals.css flattens
+  // CSS transitions under the same attribute — so one setting reaches both.
   React.useEffect(() => {
     if (!hydrated) return;
     setAnimationsEnabled(!settings.reducedMotion);

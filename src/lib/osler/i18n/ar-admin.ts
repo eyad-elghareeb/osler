@@ -29,6 +29,7 @@ export const arAdmin = {
     "admin.dashboard.attention": "يحتاج انتباهك",
     "admin.dashboard.overview": "نظرة سريعة",
     "admin.dashboard.eyebrow": "العمليات",
+    "admin.dashboard.allClear": "كل شيء تمام — لا يوجد شيء ينتظر قرارك.",
     "admin.dashboard.analytics.title": "التحليلات المباشرة",
     "admin.dashboard.analytics.desc": "نشاط التطبيق خلال آخر 24 ساعة.",
     "admin.dashboard.analytics.viewAll": "عرض الكل",

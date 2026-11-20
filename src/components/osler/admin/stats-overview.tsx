@@ -2,8 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Users, Activity, FileText, ClipboardList, RefreshCw, Ticket, GraduationCap, Inbox, Layers, type LucideIcon } from "lucide-react";
+import { Users, Activity, FileText, ClipboardList, RefreshCw, Ticket, GraduationCap, Inbox, Layers, CheckCircle2, type LucideIcon } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { cn } from "@/lib/utils";
 import { EmptyState, StatTile, SectionHeading } from "@/components/osler/ui-primitives";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -103,6 +104,8 @@ export function StatsOverview() {
     color: "primary" | "success" | "warning" | "destructive" | "info";
     footerNote?: string;
     href: string;
+    /** True only when the count is an outstanding action, not a total. */
+    attention?: boolean;
   }> = [    {
       label: t("admin.stats.users"),
       value: stats.userCount,
@@ -131,6 +134,7 @@ export function StatsOverview() {
       value: stats.pendingCount,
       icon: ClipboardList,
       color: stats.pendingCount ? "warning" : "primary",
+      attention: stats.pendingCount > 0,
       href: "/admin/review",
     },
     {
@@ -138,6 +142,7 @@ export function StatsOverview() {
       value: stats.ticketCount ?? 0,
       icon: Ticket,
       color: (stats.ticketCount ?? 0) ? "warning" : "primary",
+      attention: (stats.ticketCount ?? 0) > 0,
       // Total non-deleted tickets, when it differs from the headline.
       footerNote: (stats.ticketTotalCount ?? 0) > (stats.ticketCount ?? 0)
         ? t("admin.stats.ticketTotal", { n: String(stats.ticketTotalCount ?? 0) })
@@ -152,6 +157,9 @@ export function StatsOverview() {
           value: stats.activeExams ?? 0,
           icon: GraduationCap,
           color: ((stats.pendingGrading ?? 0) > 0 ? "warning" : "primary") as "warning" | "primary",
+          // Active exams are context, not work; only pending grading is an
+          // outstanding action.
+          attention: (stats.pendingGrading ?? 0) > 0,
           // Written answers still awaiting a grade — the number an admin
           // actually needs to act on next.
           footerNote: (stats.pendingGrading ?? 0) > 0
@@ -162,15 +170,14 @@ export function StatsOverview() {
       : []),
   ];
 
-  // Split by intent: work that needs a decision comes first, the rest is
-  // context. A single flat row made a 12-item review queue look no different
-  // from a total content count.
-  const actionHrefs = new Set(["/admin/review", "/admin/tickets", "/admin/exams"]);
-  const actionTiles = tiles.filter((tile) => actionHrefs.has(tile.href));
-  const contextTiles = tiles.filter((tile) => !actionHrefs.has(tile.href));
+  // Split by intent: only NON-ZERO outstanding work belongs under "needs
+  // attention". A quiet instance must not claim there is work to do, and
+  // active exams are context unless something is actually awaiting grading.
+  const actionTiles = tiles.filter((tile) => tile.attention);
+  const contextTiles = tiles.filter((tile) => !tile.attention);
 
   const renderTiles = (list: typeof tiles) => (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+    <div className={cn("grid grid-cols-2 gap-3", list.length === 2 ? "sm:grid-cols-2" : "sm:grid-cols-3")}>
       {list.map((tile) => (
         <StatTile
           key={tile.label}
@@ -193,7 +200,12 @@ export function StatsOverview() {
     <div className="space-y-5">
       <section className="space-y-3">
         <SectionHeading icon={Inbox}>{t("admin.dashboard.attention")}</SectionHeading>
-        {renderTiles(actionTiles)}
+        {actionTiles.length > 0 ? renderTiles(actionTiles) : (
+          <div className="osler-card--compact flex items-center gap-2 text-sm text-muted-foreground">
+            <CheckCircle2 className="size-4 text-success shrink-0" aria-hidden="true" />
+            {t("admin.dashboard.allClear")}
+          </div>
+        )}
       </section>
       <section className="space-y-3">
         <SectionHeading icon={Layers}>{t("admin.dashboard.overview")}</SectionHeading>
