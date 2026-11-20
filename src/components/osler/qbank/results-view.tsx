@@ -20,7 +20,7 @@ import { PageHeader, SectionHeading, SegmentedControl, StatTile } from "@/compon
 import { Stagger, StaggerItem } from "@/components/osler/motion-primitives";
 import { MOTION_TRANSITION, disclosureVariants } from "@/lib/osler/motion";
 import { SparkTrend } from "@/components/osler/analytics-spark";
-import { choiceLetter, SessionData, formatTime, formatMs, sessionDurationSec } from "./shared";
+import { choiceLetter, SessionData, formatTime, formatMs, sessionDurationSec, readQuestionTimeMs } from "./shared";
 import {
   difficultyInsights,
   questionIsCorrect,
@@ -361,7 +361,7 @@ export function ResultsView({
   const timedEntries = React.useMemo(
     () =>
       session.questions
-        .map((q, i) => ({ index: i, ms: session.questionTimes?.[q.id] ?? null }))
+        .map((q, i) => ({ index: i, ms: readQuestionTimeMs(session.questionTimes, q) }))
         .filter((e): e is { index: number; ms: number } => e.ms != null),
     [session],
   );

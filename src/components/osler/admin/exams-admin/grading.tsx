@@ -129,7 +129,7 @@ export function GradingQueuePanel({ onBack }: { onBack: () => void }) {
       inlineIcon={ClipboardCheck}
       actions={
         <div className="flex flex-wrap items-center gap-2">
-          <Button variant="ghost" size="sm" onClick={onBack} className="gap-1.5">
+          <Button variant="ghost" size="sm" onClick={onBack} aria-label={t("admin.exams.backToList")} title={t("admin.exams.backToList")} className="gap-1.5">
             <ArrowLeft className="size-3.5 rtl-flip-x" />
             <span className="hidden sm:inline">{t("admin.exams.backToList")}</span>
           </Button>

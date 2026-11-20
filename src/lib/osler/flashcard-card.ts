@@ -25,7 +25,7 @@ const CLOZE_DETECT_RE = /\{\{c\d+::/;
 export function clozeIndices(text: string): number[] {
   const set = new Set<number>();
   // Fresh global instance per call — no shared lastIndex to reset.
-  const re = /\{\{c(\d+)::(.*?)(?:::(.*?))?\}\}/g;
+  const re = /\{\{c(\d+)::([\s\S]*?)(?:::([\s\S]*?))?\}\}/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
     set.add(parseInt(m[1], 10));

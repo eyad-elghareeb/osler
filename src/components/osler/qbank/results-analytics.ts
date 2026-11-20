@@ -9,6 +9,7 @@
  */
 import type { SavedSession } from "@/lib/osler/storage";
 import type { SessionData, SessionQuestion } from "./shared";
+import { readQuestionTimeMs } from "./shared";
 
 /**
  * Unified per-question outcome for a finished session — covers MCQ (answer vs
@@ -126,7 +127,7 @@ function insightItems(session: SessionData, indices: number[]): { avgMs: number 
     const q = session.questions[i];
     return {
       index: i,
-      ms: times[q.id] ?? null,
+      ms: readQuestionTimeMs(times, q),
       correct: questionIsCorrect(session, q, i),
       revealed: !!session.revealed[i],
     };
@@ -199,7 +200,7 @@ export function pacingData(session: SessionData): PacingPoint[] {
     const revealed = !!session.revealed[i];
     return {
       index: i,
-      ms: times[q.id] ?? null,
+      ms: readQuestionTimeMs(times, q),
       state: !revealed ? "unrevealed" : questionIsCorrect(session, q, i) ? "correct" : "wrong",
     };
   });

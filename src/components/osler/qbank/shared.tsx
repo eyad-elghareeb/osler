@@ -296,6 +296,21 @@ export interface SessionQuestionChild {
   explanation?: string;
 }
 
+/** Pool questions from different packs routinely share bare ids (q1, q2…).
+ *  Stamp times under a composite key; fall back to the legacy bare key when
+ *  reading sessions saved before this change. */
+export function questionTimeKey(q: { id: string; sourceUid?: string }): string {
+  return q.sourceUid ? `${q.sourceUid}|${q.id}` : q.id;
+}
+
+export function readQuestionTimeMs(
+  times: Record<string, number> | undefined,
+  q: { id: string; sourceUid?: string },
+): number | null {
+  if (!times) return null;
+  return times[questionTimeKey(q)] ?? times[q.id] ?? null;
+}
+
 export interface SessionQuestion {
   id: string;
   stem: string;

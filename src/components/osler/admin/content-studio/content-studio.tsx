@@ -1029,9 +1029,13 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
           if (n.items?.length) collectKeys(n.items);
         }
       };
-      collectKeys(unifiedTree);
-      for (const key of Object.keys(updated)) {
-        if (key.startsWith(`${category}/`) && !liveKeys.has(key)) delete updated[key];
+      // Only prune from an unfiltered view — otherwise ranks for packs whose
+      // status is hidden by the current filter would be silently deleted.
+      if (statusFilter === "all") {
+        collectKeys(unifiedTree);
+        for (const key of Object.keys(updated)) {
+          if (key.startsWith(`${category}/`) && !liveKeys.has(key)) delete updated[key];
+        }
       }
       // The worker's PUT accepts a fixed allowlist; echoing an instance-owned
       // section it does not know would make every reorder 400.

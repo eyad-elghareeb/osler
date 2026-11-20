@@ -602,7 +602,11 @@ export function TrackerTab({
           }
         }
       }
-      if (pool.length === 0) return;
+      if (pool.length === 0) {
+        haptic("error");
+        toast({ title: t("qbank.tracker.reviewFailed"), variant: "destructive" });
+        return;
+      }
       // Prefer the node's engine — on-demand content never reaches contentByUid.
       const engine: EngineType = firstUid
         ? nodeByUid.get(firstUid)?.type
@@ -620,6 +624,7 @@ export function TrackerTab({
       haptic("success");
     } catch (error) {
       console.error("[tracker] Failed to start review:", error);
+      haptic("error");
       toast({ title: t("qbank.tracker.reviewFailed"), variant: "destructive" });
     } finally {
       setReviewStarting(false);

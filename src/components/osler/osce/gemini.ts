@@ -570,7 +570,7 @@ export async function askExaminer(
       parts: [{ text: m.text }],
     }))
   );
-  return callGemini(buildDataInterpSysPrompt(c), contents, signal);
+  return callGemini(buildDataInterpSysPrompt(c), contents, signal, onDelta);
 }
 
 export async function scoreInterview(c: OsceStation, transcript: TranscriptEntry[], signal?: AbortSignal): Promise<ExamResult> {

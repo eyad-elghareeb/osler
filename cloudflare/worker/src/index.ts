@@ -2325,7 +2325,8 @@ async function refreshQuestionStatsCache(env: Env): Promise<void> {
   try {
     const [cached, sources] = await Promise.all([
       db.prepare("SELECT uid, source_max_updated FROM question_choice_stats_cache").all<{ uid: string; source_max_updated: number }>(),
-      db.prepare(`SELECT s.uid AS uid, MAX(s.updated_at) AS max_updated
+      db.prepare(`SELECT s.uid AS uid, MAX(s.updated_at) AS max_updated,
+               MAX(COALESCE(c.min_sample, -1)) AS cached_min_sample
         FROM question_choice_stats s
         LEFT JOIN question_choice_stats_cache c ON c.uid = s.uid
         GROUP BY s.uid
@@ -2337,7 +2338,9 @@ async function refreshQuestionStatsCache(env: Env): Promise<void> {
     const watermarks = new Map((cached.results ?? []).map((r) => [r.uid, r.source_max_updated]));
     const computedAt = now();
     for (const source of sources.results ?? []) {
-      if ((watermarks.get(source.uid) ?? -1) >= source.max_updated) continue;
+      const staleSource = (watermarks.get(source.uid) ?? -1) < source.max_updated;
+      const staleGate = (source.cached_min_sample ?? -1) < minSample;
+      if (!staleSource && !staleGate) continue;
       const rows = await db.prepare(
         "SELECT qid, choice, options_count, count FROM question_choice_stats WHERE uid = ?"
       ).bind(source.uid).all<ChoiceCountRow>();

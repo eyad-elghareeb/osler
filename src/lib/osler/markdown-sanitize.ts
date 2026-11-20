@@ -12,7 +12,8 @@ function normaliseTarget(raw: string): string {
   return raw
     .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
     .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(Number(dec)))
-    .replace(/&(?:Tab|NewLine);/gi, " ")
+    .replace(/&Tab;/gi, "\u0009")
+    .replace(/&NewLine;/gi, "\u000a")
     .replace(/[\u0000-\u001f\u007f]/g, "")
     .trim()
     .replace(/^<|>$/g, "")
@@ -27,7 +28,7 @@ function isDangerous(raw: string, allowImageData = false): boolean {
 
 /** Markdown inline links/images: `[label](target)` and `[label](<target>)`. */
 function sanitizeInlineLinks(markdown: string): string {
-  return markdown.replace(/(\[[^\]]*\]\(\s*)([^)]+)(\s*\))/g,
+  return markdown.replace(/(\!?\[[^\]]*\]\(\s*)([^)]+)(\s*\))/g,
     (full, head: string, targetAndTitle: string, tail: string) => {
       const isImage = head.startsWith("![");
       const target = targetAndTitle.trim().split(/\s+/)[0] ?? "";

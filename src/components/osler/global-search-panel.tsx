@@ -180,10 +180,16 @@ export function GlobalSearchPanel({
 
   // Keyboard nav: ↑/↓ to move, Enter to select, Escape handled by parent.
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    // With an empty query the results list is empty but the Recent list is
+    // navigable, so clamp against whichever list is currently rendered.
+    const maxIdx = Math.max(
+      (flat.length > 0 ? flat.length : (!query ? recent.length : 0)) - 1,
+      0,
+    );
     if (e.key === "ArrowDown") {
       e.preventDefault();
       keyNavRef.current = true;
-      setActiveIdx((i) => Math.min(i + 1, Math.max(flat.length - 1, 0)));
+      setActiveIdx((i) => Math.min(i + 1, maxIdx));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       keyNavRef.current = true;

@@ -176,12 +176,15 @@ export function AnalyticsDashboard() {
             break;
           }
           case "performance": {
-            const [webVitals, apiPerformance] = await Promise.all([
+            const [webVitals, apiPerformance, perfOverview] = await Promise.all([
               analyticsApi.webVitals(r),
               analyticsApi.apiPerformance(r, 15),
+              // The API Calls KPI needs the range-scoped total; the volume
+              // section that normally fetches overview is not on this tab.
+              analyticsApi.overview(r),
             ]);
             if (rangeRef.current !== r) return;
-            setData((d) => ({ ...d, webVitals, apiPerformance }));
+            setData((d) => ({ ...d, webVitals, apiPerformance, overview: perfOverview }));
             break;
           }
           case "trafficErrors": {
@@ -270,9 +273,8 @@ export function AnalyticsDashboard() {
     { label: t("admin.analytics.kpi.pagesTracked"), value: data.topPages?.items?.length ?? null, icon: Globe, color: "warning" as const },
     { label: t("admin.analytics.kpi.jsErrors24h"), value: overview?.jsErrors24h ?? null, icon: BarChart3, color: "destructive" as const },
   ] : tab === "performance" ? [
-    // Derived from the sections THIS tab owns — never from the Usage slot.
-    // The top-15 route table is not the total; the overview carries the real
-    // range-scoped call count.
+    // The top-15 route table is not the total; this tab fetches its own
+    // range-scoped overview so the KPI follows the selected range.
     { label: t("admin.analytics.kpi.apiCalls"), value: overview?.apiCalls ?? null, icon: Activity, color: "primary" as const },
     { label: t("admin.analytics.kpi.webVitals"), value: data.webVitals?.metrics?.length ?? null, icon: Gauge, color: "success" as const },
     { label: t("admin.analytics.kpi.apiRoutes"), value: apiRows.length ?? null, icon: BarChart3, color: "info" as const },

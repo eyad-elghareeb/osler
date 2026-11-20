@@ -29,7 +29,7 @@ import { useTitlebarTheme } from "@/hooks/use-native";
 import { ToolButton, SwipeableSheetContent } from "@/components/osler/ui-primitives";
 import type { StringKey } from "@/lib/osler/i18n";
 import { MarkdownContent } from "./markdown-content";
-import { choiceLetter, matchSingleChordBinding, questionAssetBase, imageListOf, ContentImageFigure, SessionData, SessionQuestion, SessionToolRow, formatTime, formatMs } from "./shared";
+import { choiceLetter, matchSingleChordBinding, questionAssetBase, imageListOf, ContentImageFigure, SessionData, SessionQuestion, SessionToolRow, formatTime, formatMs, readQuestionTimeMs } from "./shared";
 import { QuestionNavigatorSheet } from "./navigator-sheet";
 import { QBankTimer } from "./qbank-timer";
 import { ExplanationCard } from "./explanation-card";
@@ -903,7 +903,7 @@ export function QuizView({
     };
     const qRating = session.ratings[question.id];
     const qRubricState = session.rubricState[question.id] ?? (question.rubric ? question.rubric.map(() => false) : []);
-    const qTimeMs = session.questionTimes?.[question.id] ?? null;
+    const qTimeMs = readQuestionTimeMs(session.questionTimes, question);
     // Peer stats are per-question — resolve once, shared across all choice rows.
     const peerStat = qSubmitted
       ? peerStats?.[`${question.sourceUid ?? activeItem?.uid}::${question.id}`]

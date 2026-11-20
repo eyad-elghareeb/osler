@@ -1058,11 +1058,15 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
     // sentinel over the stored archive.
     if (binaryArtifact || bodyRef.current.startsWith("data:")) return;
     flushFormBody();
+    const savedBody = bodyRef.current;
     try {
-      const saved = await persistDraft(bodyRef.current);
+      const saved = await persistDraft(savedBody);
       if (!saved.ok) return; // conflict or error — stay silent; a manual save surfaces it
       await persistArticleMeta();
       setLastSavedAt(Date.now());
+      // A newer edit may have landed while the request was in flight — only
+      // clear the unsaved flag if the editor still shows what we persisted.
+      if (bodyRef.current === savedBody) setDirty(false);
     } catch {}
   }
 
@@ -1074,6 +1078,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
     try {
       await persistArticleMeta();
       setLastSavedAt(Date.now());
+      setDirty(false);
     } catch {}
   }
   /**
