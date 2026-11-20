@@ -443,4 +443,3 @@ export function GradingCard({ entry, locale, onGraded }: { entry: AdminExamGradi
 }
 
 /** One written item: prompt, student answer, answer key, score + feedback. */
-

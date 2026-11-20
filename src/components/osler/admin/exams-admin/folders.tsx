@@ -373,6 +373,3 @@ export function ExamsAdminNotConfigured() {
     </AdminPageFrame>
   );
 }
-
-
-

@@ -71,7 +71,7 @@ export function AdminQuickActions() {
                 <Link
                   href={a.href}
                   onClick={() => haptic("selection")}
-                  className="text-start osler-card--default group flex items-center gap-3 hover:border-primary/40 hover:shadow-e2 transition-all"
+                  className="text-start osler-card--default group flex items-center gap-3 hover:border-primary/40 hover:shadow-e2 transition-[border-color,box-shadow]"
                 >
                   <HoverLift className="w-10 h-10 rounded-lg bg-primary-soft text-primary flex items-center justify-center shrink-0">
                     <Icon className="size-5" />

@@ -583,4 +583,3 @@ export function ExamScoresPanel({ exam, onBack }: { exam: AdminExam; onBack: () 
 }
 
 /* ═════════════════════════ Convert + attempt detail ═════════════════════ */
-

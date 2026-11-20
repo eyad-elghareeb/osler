@@ -536,4 +536,3 @@ export function EditExamDialog({
  * still pending. Each card grades inline (score 0–100 + feedback per item);
  * saving recomputes the attempt's score server-side.
  */
-

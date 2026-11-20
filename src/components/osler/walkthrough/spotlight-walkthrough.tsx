@@ -534,7 +534,7 @@ export function SpotlightWalkthrough({
               <div
                 key={i}
                 className={cn(
-                  "h-0.5 flex-1 rounded-full transition-all duration-200",
+                  "h-0.5 flex-1 rounded-full transition-[width] duration-200",
                   i <= index ? "bg-primary" : "bg-muted-foreground/20",
                 )}
               />

@@ -323,4 +323,3 @@ export function AttemptDetailDialog({
  * parent — the chips row stays pure navigation, mirroring file-manager
  * conventions.
  */
-
