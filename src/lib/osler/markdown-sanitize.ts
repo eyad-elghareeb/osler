@@ -73,6 +73,10 @@ export function sanitizeMarkdownLinks(markdown: string): string {
   // A link wrapping an image, e.g. `[![img](https://x)](javascript:…)`,
   // swallows the inner `](` in the first pass — sweep the closing syntax once
   // more so the outer target is still checked.
-  return result.replace(/\]\(\s*([^\s)]+)/g,
-    (full, target: string) => isDangerous(target) ? "](#" : full);
+  return result.replace(/(\]\(\s*)([^\s)]+)/g,
+    (full, open: string, target: string, offset: number, src: string) => {
+      const bracket = src.lastIndexOf("[", offset - 1);
+      const isImage = bracket >= 0 && src[bracket - 1] === "!";
+      return isDangerous(target, isImage) ? `${open}#` : full;
+    });
 }

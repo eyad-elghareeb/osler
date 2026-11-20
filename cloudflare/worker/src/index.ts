@@ -2333,7 +2333,7 @@ async function refreshQuestionStatsCache(env: Env): Promise<void> {
         HAVING MAX(s.updated_at) > COALESCE(c.source_max_updated, -1)
            OR COALESCE(c.min_sample, -1) != ?
         ORDER BY (c.uid IS NULL) DESC, COALESCE(c.computed_at, 0) ASC
-        LIMIT 500`).bind(minSample).all<{ uid: string; max_updated: number }>(),
+        LIMIT 500`).bind(minSample).all<{ uid: string; max_updated: number; cached_min_sample: number }>(),
     ]);
     const watermarks = new Map((cached.results ?? []).map((r) => [r.uid, r.source_max_updated]));
     const computedAt = now();
@@ -3197,6 +3197,11 @@ async function readContentOrder(env: Env): Promise<Record<string, number> | null
 /** Sibling comparator: an explicit rank wins, alphabetical is the tie-breaker
  *  and is also where unranked nodes land (after every ranked node). */
 function compareManifestNodes(a: any, b: any): number {
+  // Root-level packs represent the category itself — keep them first in
+  // both generators so students see the same order from either source.
+  const aRoot = !a?.path || a.path === "/";
+  const bRoot = !b?.path || b.path === "/";
+  if (aRoot !== bRoot) return aRoot ? -1 : 1;
   const ao = typeof a?.order === "number" ? a.order : undefined;
   const bo = typeof b?.order === "number" ? b.order : undefined;
   if (ao !== undefined && bo !== undefined && ao !== bo) return ao - bo;

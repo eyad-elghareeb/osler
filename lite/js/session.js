@@ -458,6 +458,9 @@ export function createSession({ node, questions, settings, onExit, onFinish }) {
 
   function setCurrent(index, { scroll = true } = {}) {
     session.current = Math.max(0, Math.min(total - 1, index));
+    // Timing is per question — reset whenever the displayed question changes,
+    // not only in the tutor branch of choose().
+    session.questionStartedAt = Date.now();
     paintBar();
     paintNav();
     paintExplanation();
@@ -531,6 +534,8 @@ export function createSession({ node, questions, settings, onExit, onFinish }) {
       session.mobileTab = "explanation";
       paintTabs();
     }
+    // Start the clock for whichever question is displayed next in every mode.
+    session.questionStartedAt = Date.now();
   }
 
   function toggleFlag() {
@@ -590,7 +595,11 @@ export function createSession({ node, questions, settings, onExit, onFinish }) {
     if (session.paused) {
       session.paused = false;
       if (session.pauseStartedAt) {
-        session.pausedMs += Date.now() - session.pauseStartedAt;
+        const pausedFor = Date.now() - session.pauseStartedAt;
+        session.pausedMs += pausedFor;
+        // The tutor clock derives from pausedMs, but the timed deadline is a
+        // fixed instant — shift it or a long pause eats the remaining time.
+        if (session.mode === "timed" && session.deadline) session.deadline += pausedFor;
         session.pauseStartedAt = null;
       }
       el.querySelector('[data-role="pause-overlay"]').hidden = true;

@@ -368,11 +368,11 @@ export function matchShortcut(
     scopeSet = new Set(list);
   }
 
+  // Held keys must not re-enter a chord sequence — auto-repeat of the first
+  // chord would otherwise reset it before the second chord arrives.
+  if (e.repeat && !options.allowRepeat) return null;
   const slot = slotKey(options);
   const existing = readSeq(slot);
-  // A held key may only continue a sequence in this scope, not the legacy
-  // unscoped one — otherwise auto-repeat can fire a scoped chord twice.
-  if (e.repeat && !options.allowRepeat && !existing) return null;
   const now = Date.now();
   if (existing && now > existing.deadline) resetSequence(slot);
 

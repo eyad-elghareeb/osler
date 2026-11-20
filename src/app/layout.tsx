@@ -23,6 +23,8 @@ const geistSans = localFont({
   variable: "--font-geist-sans",
   weight: "100 900",
   display: "swap",
+  // Fallback only in the LTR stack now — Google Sans is the primary face.
+  preload: false,
 });
 
 const geistMono = localFont({
@@ -38,7 +40,6 @@ const googleSans = localFont({
   variable: "--font-google-sans",
   weight: "400 700",
   display: "swap",
-  preload: false,
 });
 
 // Condensed display face for English section labels and numeric stat values.

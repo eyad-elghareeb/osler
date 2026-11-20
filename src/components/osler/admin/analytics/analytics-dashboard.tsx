@@ -62,6 +62,8 @@ import { AnalyticsAiPanel } from "./analytics-ai";
 
 interface AnalyticsState {
   overview: AnalyticsOverview | null;
+  /** Range-scoped total fetched by the Performance tab for its own KPI. */
+  perfOverview: AnalyticsOverview | null;
   timeseries: AnalyticsTimeseries | null;
   webVitals: AnalyticsWebVitals | null;
   topPages: AnalyticsTopPages | null;
@@ -75,6 +77,7 @@ interface AnalyticsState {
 
 const EMPTY_STATE: AnalyticsState = {
   overview: null,
+  perfOverview: null,
   timeseries: null,
   webVitals: null,
   topPages: null,
@@ -185,11 +188,16 @@ export function AnalyticsDashboard() {
             // A 503 here must not hide the two panels that did load.
             const perfOverview = await analyticsApi.overview(r).catch(() => null);
             if (rangeRef.current !== r) return;
+            if (!perfOverview) {
+              // Do not pin the failed range as loaded, and do not keep a
+              // total from a previous range behind the current range label.
+              delete loadedRange.current.performance;
+            }
             setData((d) => ({
               ...d,
               webVitals,
               apiPerformance,
-              ...(perfOverview ? { overview: perfOverview } : {}),
+              perfOverview,
             }));
             break;
           }
@@ -281,7 +289,7 @@ export function AnalyticsDashboard() {
   ] : tab === "performance" ? [
     // The top-15 route table is not the total; this tab fetches its own
     // range-scoped overview so the KPI follows the selected range.
-    { label: t("admin.analytics.kpi.apiCalls"), value: overview?.apiCalls ?? null, icon: Activity, color: "primary" as const },
+    { label: t("admin.analytics.kpi.apiCalls"), value: data.perfOverview?.apiCalls ?? null, icon: Activity, color: "primary" as const },
     { label: t("admin.analytics.kpi.webVitals"), value: data.webVitals?.metrics?.length ?? null, icon: Gauge, color: "success" as const },
     { label: t("admin.analytics.kpi.apiRoutes"), value: apiRows.length ?? null, icon: BarChart3, color: "info" as const },
     { label: t("admin.analytics.kpi.window"), value: t(`admin.analytics.range.${range}` as const), icon: Cloud, color: "warning" as const },
