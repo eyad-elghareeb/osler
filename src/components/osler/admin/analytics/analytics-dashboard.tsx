@@ -176,15 +176,21 @@ export function AnalyticsDashboard() {
             break;
           }
           case "performance": {
-            const [webVitals, apiPerformance, perfOverview] = await Promise.all([
+            const [webVitals, apiPerformance] = await Promise.all([
               analyticsApi.webVitals(r),
               analyticsApi.apiPerformance(r, 15),
-              // The API Calls KPI needs the range-scoped total; the volume
-              // section that normally fetches overview is not on this tab.
-              analyticsApi.overview(r),
             ]);
+            // The API Calls KPI needs the range-scoped total; the volume
+            // section that normally fetches overview is not on this tab.
+            // A 503 here must not hide the two panels that did load.
+            const perfOverview = await analyticsApi.overview(r).catch(() => null);
             if (rangeRef.current !== r) return;
-            setData((d) => ({ ...d, webVitals, apiPerformance, overview: perfOverview }));
+            setData((d) => ({
+              ...d,
+              webVitals,
+              apiPerformance,
+              ...(perfOverview ? { overview: perfOverview } : {}),
+            }));
             break;
           }
           case "trafficErrors": {

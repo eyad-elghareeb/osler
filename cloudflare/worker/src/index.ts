@@ -2331,7 +2331,7 @@ async function refreshQuestionStatsCache(env: Env): Promise<void> {
         LEFT JOIN question_choice_stats_cache c ON c.uid = s.uid
         GROUP BY s.uid
         HAVING MAX(s.updated_at) > COALESCE(c.source_max_updated, -1)
-           OR COALESCE(c.min_sample, -1) < ?
+           OR COALESCE(c.min_sample, -1) != ?
         ORDER BY (c.uid IS NULL) DESC, COALESCE(c.computed_at, 0) ASC
         LIMIT 500`).bind(minSample).all<{ uid: string; max_updated: number }>(),
     ]);
@@ -2339,7 +2339,7 @@ async function refreshQuestionStatsCache(env: Env): Promise<void> {
     const computedAt = now();
     for (const source of sources.results ?? []) {
       const staleSource = (watermarks.get(source.uid) ?? -1) < source.max_updated;
-      const staleGate = (source.cached_min_sample ?? -1) < minSample;
+      const staleGate = (source.cached_min_sample ?? -1) !== minSample;
       if (!staleSource && !staleGate) continue;
       const rows = await db.prepare(
         "SELECT qid, choice, options_count, count FROM question_choice_stats WHERE uid = ?"
@@ -6848,7 +6848,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       env.DB.prepare(`SELECT a.*, u.username as actor_username, u.display_name as actor_display_name FROM admin_audit a LEFT JOIN users u ON u.id = a.actor_id ${where} ORDER BY a.created_at DESC LIMIT ? OFFSET ?`).bind(...args, limit, offset).all(),
       env.DB.prepare(`SELECT COUNT(*) as n FROM admin_audit a LEFT JOIN users u ON u.id = a.actor_id ${where}`).bind(...args).first(),
     ]);
-    return json({ items: (rows.results || []).map((r: any) => ({ id: r.id, actorId: r.actor_id, actorUsername: r.actor_username ?? null, actorDisplayName: r.actor_display_name ?? null, action: r.action, targetId: r.target_id ?? null, detail: r.detail ? JSON.parse(r.detail) : null, createdAt: r.created_at })), total: (total as any)?.n ?? 0, page, limit }, 200, origin, log);
+    return json({ items: (rows.results || []).map((r: any) => ({ id: r.id, actorId: r.actor_id, actorUsername: r.actor_username ?? null, actorDisplayName: r.actor_display_name ?? null, action: r.action, targetId: r.target_id ?? null, detail: parseAuditDetail(r.detail), createdAt: r.created_at })), total: (total as any)?.n ?? 0, page, limit }, 200, origin, log);
   }
 
   /* ── Audit verify (M6 HMAC chain) ── */
@@ -6858,7 +6858,13 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
     return json(result, 200, origin, log);
   }
 
-  /* ── Support tickets ── */
+/** One malformed audit row must not 500 the whole list. */
+function parseAuditDetail(raw: unknown): unknown {
+  if (!raw || typeof raw !== "string") return null;
+  try { return JSON.parse(raw); } catch { return raw; }
+}
+
+/* ── Support tickets ── */
   if (path.startsWith("/v1/admin/tickets")) {
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
     const ticketPatch = path.match(/^\/v1\/admin\/tickets\/([^/]+)$/);

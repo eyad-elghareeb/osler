@@ -263,10 +263,15 @@ export function ContentTab({
   // Apply content-language filter to root nodes
   const filteredRootTree = React.useMemo(() => {
     if (contentFilter === "all") return qbankTree;
-    return qbankTree.filter((node) => {
+    // Branch folders rarely carry a `lang` and would default to English,
+    // hiding every Arabic pack nested inside them. Keep a branch when any
+    // descendant matches, and apply the filter to leaf packs only.
+    const matches = (node: ContentTreeNode): boolean => {
+      if (node.items?.length) return node.items.some(matches);
       const lang = node.lang ?? contentByUid.get(node.uid)?.meta.lang ?? "en";
       return lang === contentFilter;
-    });
+    };
+    return qbankTree.filter(matches);
   }, [qbankTree, contentFilter, contentByUid]);
 
   /**
@@ -453,7 +458,10 @@ export function ContentTab({
     // directly; the grid below handles empty state.
     const childTree = folder.items.filter((child) => {
       const qbankTypes = new Set(["quiz", "bank", "written"]);
-      return qbankTypes.has(child.type);
+      if (!qbankTypes.has(child.type)) return false;
+      if (contentFilter === "all" || child.items?.length) return true;
+      const lang = child.lang ?? contentByUid.get(child.uid)?.meta.lang ?? "en";
+      return lang === contentFilter;
     });
     const backLabel =
       depth > 0 ? selectedFolders[depth - 1]?.title ?? t("qbank.home.allPacks") : t("qbank.home.allPacks");

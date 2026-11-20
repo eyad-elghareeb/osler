@@ -14,6 +14,8 @@ function normaliseTarget(raw: string): string {
     .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(Number(dec)))
     .replace(/&Tab;/gi, "\u0009")
     .replace(/&NewLine;/gi, "\u000a")
+    .replace(/&colon;/gi, ":")
+    .replace(/&sol;/gi, "/")
     .replace(/[\u0000-\u001f\u007f]/g, "")
     .trim()
     .replace(/^<|>$/g, "")
@@ -64,5 +66,13 @@ function sanitizeAnchorTags(markdown: string): string {
 /** Safe to call on any markdown string; normal links, relative paths and
  *  image data URIs are left untouched. */
 export function sanitizeMarkdownLinks(markdown: string): string {
-  return sanitizeAutolinks(sanitizeAnchorTags(sanitizeReferenceDefinitions(sanitizeInlineLinks(markdown))));
+  let result = sanitizeInlineLinks(markdown);
+  result = sanitizeReferenceDefinitions(result);
+  result = sanitizeAutolinks(result);
+  result = sanitizeAnchorTags(result);
+  // A link wrapping an image, e.g. `[![img](https://x)](javascript:…)`,
+  // swallows the inner `](` in the first pass — sweep the closing syntax once
+  // more so the outer target is still checked.
+  return result.replace(/\]\(\s*([^\s)]+)/g,
+    (full, target: string) => isDangerous(target) ? "](#" : full);
 }

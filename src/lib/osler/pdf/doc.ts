@@ -1819,7 +1819,7 @@ export class PdfDoc {
         // Reserve the "+N" summary whenever accepting this chip would leave
         // answers out — otherwise the last chip fits but the summary chip
         // is appended past the pill's width.
-        const remainingAfter = answers.length - shown;
+        const remainingAfter = answers.length - shown - 1;
         const more = remainingAfter > 0
           ? d.getTextWidth(`+${remainingAfter}`) + gap * 1.6
           : 0;

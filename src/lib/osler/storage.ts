@@ -60,7 +60,7 @@ export async function claimGuestScopedSettings(keys: string[]): Promise<void> {
     if (lastUserId && lastUserId !== currentUserId) return;
     for (const key of keys) {
       const guestKey = `${key}::account:guest`;
-      const accountKey = `${key}::account:${currentUserId}`;
+      const accountKey = accountScopedKey(key);
       const existing = await settings.get(accountKey);
       if (existing !== null) continue;
       const guestValue = await settings.get(guestKey);
