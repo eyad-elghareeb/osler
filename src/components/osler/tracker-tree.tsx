@@ -117,6 +117,9 @@ interface TrackerTreeProps {
   questionsByUid?: Map<string, TrackerQuestionRow[]>;
   selectedKeys?: Set<string>;
   onToggleQuestion?: (key: string) => void;
+  /** Records-mode: called when a pack expands, so the caller can load its
+   *  content and turn "Question n" placeholders into real stems. */
+  onExpandPack?: (uid: string) => void;
 }
 
 interface Row {
@@ -137,6 +140,7 @@ export function TrackerTree({
   questionsByUid,
   selectedKeys,
   onToggleQuestion,
+  onExpandPack,
 }: TrackerTreeProps) {
   const { rtl, t } = useI18n();
   const wrongLabel = t("qbank.tracker.wrongLabel");
@@ -202,10 +206,13 @@ export function TrackerTree({
     setOpenIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
-      else next.add(id);
+      else {
+        next.add(id);
+        if (mode === "records" && nodeById.get(id)?.isPack) onExpandPack?.(id);
+      }
       return next;
     });
-  }, []);
+  }, [mode, nodeById, onExpandPack]);
 
   const handleRowClick = React.useCallback(
     (node: TrackerTreeNode) => {

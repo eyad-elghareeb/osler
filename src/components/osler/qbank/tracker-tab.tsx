@@ -464,38 +464,28 @@ export function TrackerTab({
     resolveCache.current.clear();
   }, [laneRecords, contentByUid]);
 
+  // Load a pack's content on demand — triggered both by expanding it in the
+  // tree (so question rows get real stems) and by opening the preview sheet.
+  const loadPackContent = React.useCallback((uid: string) => {
+    if (!onLoadPack || !data || contentByUid.has(uid)) return;
+    const entry = data.items.find((e) => e.node.uid === uid);
+    if (!entry) return;
+    void onLoadPack(entry.node)
+      .then(() => {
+        resolveCache.current.delete(uid);
+        force();
+      })
+      .catch((error) => console.error(`[tracker] Failed to load pack ${uid}:`, error));
+  }, [onLoadPack, data, contentByUid, force]);
+
   // When the user opens a pack in the preview sheet, ensure its content JSON
   // is loaded. Without this, packs the user hasn't already opened in the
   // Content tab have `content: null` in `contentByUid`, so `resolveItems`
   // can't attach question stems/choices — every card renders the
-  // "no content" fallback. We also clear the resolver cache entry so the
-  // next `resolveItems(previewUid)` call rebuilds items with the freshly
-  // loaded content.
+  // "no content" fallback.
   React.useEffect(() => {
-    if (!previewUid) return;
-    if (!onLoadPack) return;
-    if (!data) return;
-    if (contentByUid.has(previewUid)) return;
-    const entry = data.items.find((e) => e.node.uid === previewUid);
-    if (!entry) return;
-    let cancelled = false;
-    void (async () => {
-      try {
-        const content = await onLoadPack(entry.node);
-        if (cancelled || !content) return;
-        // The cache key for this uid is now stale (its previous entry was
-        // built with `content: null`). Drop it so the next resolve picks
-        // up the new content.
-        resolveCache.current.delete(previewUid);
-        force();
-      } catch (error) {
-        console.error(`[tracker] Failed to load pack ${previewUid}:`, error);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [previewUid, onLoadPack, data, contentByUid]);
+    if (previewUid) loadPackContent(previewUid);
+  }, [previewUid, loadPackContent]);
 
   // Prune the content hierarchy down to branches/packs that have wrong or
   // flagged records, mirroring the real folder structure in the tree.
@@ -1386,6 +1376,7 @@ export function TrackerTab({
                 questionsByUid={questionsByUid}
                 selectedKeys={selectedKeys}
                 onToggleQuestion={toggleSelected}
+                onExpandPack={loadPackContent}
                 onOpenPack={(node) => {
                   setPreviewUid(node.uid);
                   haptic("selection");
