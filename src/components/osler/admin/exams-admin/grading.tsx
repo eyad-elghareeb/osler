@@ -99,7 +99,7 @@ import { fmtDate, downloadCsv } from "./utils";
 import { WrittenItemGrader } from "./written-item-grader";
 
 export function GradingQueuePanel({ onBack }: { onBack: () => void }) {
-  const { t, lang, rtl } = useI18n();
+  const { t, lang } = useI18n();
   const locale = lang === "ar" ? "ar" : "en";
   const [queue, setQueue] = React.useState<AdminExamGradingEntry[] | null>(null);
   const [loading, setLoading] = React.useState(true);
@@ -130,7 +130,7 @@ export function GradingQueuePanel({ onBack }: { onBack: () => void }) {
       actions={
         <div className="flex flex-wrap items-center gap-2">
           <Button variant="ghost" size="sm" onClick={onBack} className="gap-1.5">
-            <ArrowLeft className={cn("size-3.5", rtl && "rotate-180")} />
+            <ArrowLeft className="size-3.5 rtl-flip-x" />
             <span className="hidden sm:inline">{t("admin.exams.backToList")}</span>
           </Button>
           <Button variant="ghost" size="icon" aria-label={t("admin.exams.refresh")} onClick={() => { haptic("light"); void load(); }}>

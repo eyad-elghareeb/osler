@@ -44,7 +44,10 @@ const PRESET_EMBED_PATHS: Record<Exclude<EmbedPreset, "default">, string[]> = {
   // Pin to EMBED paths, not bare hosts: an open redirect on a well-known host
   // could otherwise navigate the frame to our own origin with allow-same-origin.
   video: ["youtube.com/embed/", "www.youtube.com/embed/", "www.youtube-nocookie.com/embed/", "youtube-nocookie.com/embed/", "player.vimeo.com/video/"],
-  presentation: ["docs.google.com/presentation/", "slides.com/", "speakerdeck.com/"],
+  // Only Google Slides has a stable, pinable embed path. Other presentation
+  // hosts would otherwise match any path on the bare host, which defeats the
+  // sandbox gate if that host has an open redirect.
+  presentation: ["docs.google.com/presentation/d/"],
 };
 
 const PRESETS: Record<EmbedPreset, { sandbox: string; allow?: string; fullscreen: boolean }> = {
@@ -148,7 +151,7 @@ export function parseHtmlEmbed(value: string): HtmlEmbed | null {
 
 /** Build the display DOM for a validated embed. `resolveImage` is supplied by
  *  the admin editor (draft assets need a Bearer fetch → object URL). */
-export function buildHtmlEmbedDom(
+function buildHtmlEmbedDom(
   embed: HtmlEmbed,
   resolveImage?: (src: string) => string | Promise<string>,
   defaultTitle = "Embed",

@@ -137,13 +137,13 @@ function isValidStudioFolder(path: string): boolean {
   return /^(qbank|flashcard|osce|library|videos)(\/[^?]*)?$/.test(path);
 }
 
-/** Top-level config sections the worker's config PUT accepts. `worker` is
- *  included because the live instance's shared config carries its paid-plan
- *  flag; when the Studio writes a rank it must echo back only keys the
- *  receiving worker will accept. */
+/** Top-level config sections the worker's config PUT accepts. `curriculum` is
+ *  deliberately excluded: the Worker forwards it to the dedicated curriculum
+ *  document, and echoing the config snapshot here would overwrite live edits
+ *  with a stale seed tree. */
 const CONFIG_SAVE_KEYS = new Set([
   "site", "engines", "themes", "defaults", "cloud", "email", "wizard", "sync",
-  "curriculum", "contentOrder", "worker", "schemaVersion", "$schema", "$comment",
+  "contentOrder", "worker", "schemaVersion", "$schema", "$comment",
 ]);
 
 /** Locate a node's sibling array and its index inside it — needed to swap a
@@ -1018,6 +1018,20 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
       for (let i = 0; i < reordered.length; i++) {
         const sibRel = stripKeyspace(reordered[i].r2Key);
         if (sibRel) updated[sibRel] = i;
+      }
+      // Prune ranks for folders/packs that no longer exist in this category.
+      // Without this, a move or delete leaves orphan keys behind until the
+      // worker's 2,000-entry cap makes every later reorder fail with a 400.
+      const liveKeys = new Set<string>();
+      const collectKeys = (nodes: ContentTreeNode[]) => {
+        for (const n of nodes) {
+          if (n.r2Key) liveKeys.add(stripKeyspace(n.r2Key));
+          if (n.items?.length) collectKeys(n.items);
+        }
+      };
+      collectKeys(unifiedTree);
+      for (const key of Object.keys(updated)) {
+        if (key.startsWith(`${category}/`) && !liveKeys.has(key)) delete updated[key];
       }
       // The worker's PUT accepts a fixed allowlist; echoing an instance-owned
       // section it does not know would make every reorder 400.

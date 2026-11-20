@@ -160,7 +160,9 @@ export function AnalyticsDashboard() {
             // Let failSection handle a 503/error — swallowing it marked the
             // section loaded with no data and left an infinite spinner.
             const cfLimits = await analyticsApi.cloudflareLimits();
-            if (rangeRef.current !== r) return;
+            // This section is range-independent: a range switch must not
+            // discard its response or the skeleton never resolves.
+            if (!STATIC_SECTIONS.has(id) && rangeRef.current !== r) return;
             setData((d) => ({ ...d, cfLimits }));
             break;
           }
@@ -269,7 +271,9 @@ export function AnalyticsDashboard() {
     { label: t("admin.analytics.kpi.jsErrors24h"), value: overview?.jsErrors24h ?? null, icon: BarChart3, color: "destructive" as const },
   ] : tab === "performance" ? [
     // Derived from the sections THIS tab owns — never from the Usage slot.
-    { label: t("admin.analytics.kpi.apiCalls"), value: apiRows.length ? apiRows.reduce((n, row) => n + row.count, 0) : null, icon: Activity, color: "primary" as const },
+    // The top-15 route table is not the total; the overview carries the real
+    // range-scoped call count.
+    { label: t("admin.analytics.kpi.apiCalls"), value: overview?.apiCalls ?? null, icon: Activity, color: "primary" as const },
     { label: t("admin.analytics.kpi.webVitals"), value: data.webVitals?.metrics?.length ?? null, icon: Gauge, color: "success" as const },
     { label: t("admin.analytics.kpi.apiRoutes"), value: apiRows.length ?? null, icon: BarChart3, color: "info" as const },
     { label: t("admin.analytics.kpi.window"), value: t(`admin.analytics.range.${range}` as const), icon: Cloud, color: "warning" as const },
@@ -284,12 +288,14 @@ export function AnalyticsDashboard() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <p className="text-sm text-muted-foreground max-w-2xl">{t("admin.analytics.intro")}</p>
+        {/* The progress tab's AI section is range-scoped, so keep the
+            selector available there too. */}
         <AnalyticsFilters
           range={range}
           onRangeChange={setRange}
           onRefresh={() => void refresh()}
           refreshing={refreshing}
-          showRange={tab !== "progress"}
+          showRange
         />
       </div>
 

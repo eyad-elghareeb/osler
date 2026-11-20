@@ -176,6 +176,7 @@ export function TrackerTab({
 
   // Selection of question records for the "Start review session" action.
   const [selectedKeys, setSelectedKeys] = React.useState<Set<string>>(new Set());
+  const [reviewStarting, setReviewStarting] = React.useState(false);
   // "Keep in tracker" vs "Remove once answered correctly".
   const [dismissAfterCorrect, setDismissAfterCorrect] = React.useState(false);
   // Including dismissed items means "show the full history", which is only
@@ -564,9 +565,10 @@ export function TrackerTab({
   const previewItems = previewUid ? resolveItems(previewUid) : [];
 
   // P5-5: build a review pool from selected records.
-  const handleStartReview = () => {
-    if (!onStartCustomSession) return;
+  const handleStartReview = async () => {
+    if (!onStartCustomSession || reviewStarting) return;
     if (selectedKeys.size === 0) return;
+    setReviewStarting(true);
     const pool: PoolQuestion[] = [];
     // Group selected keys by sourceUid to minimize content loads.
     const bySource = new Map<string, string[]>();
@@ -576,15 +578,29 @@ export function TrackerTab({
       list.push(qid);
       bySource.set(uid, list);
     }
-    for (const [uid, qids] of bySource.entries()) {
-      const content = contentByUid.get(uid);
-      if (!content) continue;
-      const stamped = poolContentToQuestions(content, uid, content.meta.title, nodeByUid.get(uid));
-      const byId = new Map(stamped.map((q) => [q.id, q]));
-      for (const qid of qids) {
-        const q = byId.get(qid);
-        if (q) pool.push(q);
+    try {
+      for (const [uid, qids] of bySource.entries()) {
+        // Selecting a pack in the tree does not necessarily open its preview,
+        // so its content may never have been loaded. Fetch it on demand —
+        // otherwise "Select all → Start review" silently starts nothing.
+        let content = contentByUid.get(uid);
+        if (!content) {
+          try {
+            content = await loadContentByUid(uid);
+          } catch (e) {
+            console.warn(`[tracker] Failed to load pack ${uid}:`, e);
+            continue;
+          }
+        }
+        const stamped = poolContentToQuestions(content, uid, content.meta.title, nodeByUid.get(uid));
+        const byId = new Map(stamped.map((q) => [q.id, q]));
+        for (const qid of qids) {
+          const q = byId.get(qid);
+          if (q) pool.push(q);
+        }
       }
+    } finally {
+      setReviewStarting(false);
     }
     if (pool.length === 0) return;
     onStartCustomSession(pool, {
@@ -1406,8 +1422,9 @@ export function TrackerTab({
                 {t("qbank.tracker.removeOnCorrect")}
               </label>
               <Button
-                onClick={handleStartReview}
-                disabled={selectedKeys.size === 0 || !onStartCustomSession}
+                onClick={() => void handleStartReview()}
+                disabled={selectedKeys.size === 0 || !onStartCustomSession || reviewStarting}
+                loading={reviewStarting}
                 size="sm"
                 className="ms-auto"
               >

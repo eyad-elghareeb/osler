@@ -41,4 +41,4 @@ export const GEMINI_LIVE_MODELS = [
   ["gemini-2.5-flash-native-audio-preview-12-2025", "Gemini 2.5 Flash Native Audio (legacy)"],
 ] as const;
 
-export type GeminiModelId = (typeof GEMINI_MODELS)[number][0];
+type GeminiModelId = (typeof GEMINI_MODELS)[number][0];

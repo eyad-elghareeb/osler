@@ -137,6 +137,4 @@ export function useEmbedModal(onInsert: (markup: string) => void): EmbedModalHan
 }
 
 /** Narrowing helper shared with host components. */
-export function isEmbedKind(value: string | null | undefined): value is HtmlEmbed["kind"] {
-  return value === "iframe" || value === "widget" || value === "image";
-}
+

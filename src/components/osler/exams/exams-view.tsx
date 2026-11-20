@@ -61,6 +61,7 @@ import {
   refreshExamsCache,
   saveActiveExam,
   getCachedExamsSync,
+  canStartExam,
   EXAMS_EVENT,
   type ActiveExamState,
 } from "@/lib/osler/exams";
@@ -381,15 +382,7 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
   const currentScope = scopeFor(folderId);
   const releasedResults = currentScope.results;
 
-  const canStart = (e: ExamSummary): boolean => {
-    if (e.myActiveAttempt) return false;
-    if (e.status !== "active") return false;
-    if (e.availableFrom != null && now < e.availableFrom) return false;
-    if (e.availableUntil != null && now > e.availableUntil) return false;
-    if (e.attemptsPolicy === "single") return e.myAttempts === 0;
-    if (e.maxAttempts != null) return e.myAttempts < e.maxAttempts;
-    return true;
-  };
+  const canStart = (e: ExamSummary): boolean => canStartExam(e, now);
 
   const windowState = (e: ExamSummary): "not-open" | "open" | "closed-window" => {
     if (e.availableFrom != null && now < e.availableFrom) return "not-open";
