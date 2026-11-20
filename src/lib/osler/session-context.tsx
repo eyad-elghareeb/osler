@@ -6,7 +6,6 @@ import {
   CLOUD_SYNC_PREF_EVENT,
   CloudApiError,
   cloudEnabled,
-  clearCloudSession,
   consumeGoogleLogin,
   fetchRemoteDataSummary,
   getCloudSyncEnabled,

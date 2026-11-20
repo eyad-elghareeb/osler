@@ -1,8 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { motion } from "framer-motion";
-import { Sparkles, FileArchive, Vibrate, SwitchCamera, Sun, Wifi, Info, User, GlassWater } from "lucide-react";
+
+import { Gauge, FileArchive, Vibrate, SwitchCamera, Sun, Wifi, GlassWater } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { FileSyncPanel } from "@/components/osler/sync/file-sync-panel";
@@ -149,7 +149,7 @@ export function NativeSettingsSection() {
       <Card className="p-5">
         <div className="flex items-start gap-3">
           <div className="size-9 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
-            <Sparkles className="size-4" />
+            <Gauge className="size-4" />
           </div>
           <div className="flex-1 min-w-0">
             <h3 className="text-sm font-semibold">{t("animations.title")}</h3>

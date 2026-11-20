@@ -28,7 +28,9 @@ const OUT_DIR = new URL("../out/", import.meta.url);
 
 /** Runtime markers each minified library is guaranteed to carry. */
 const LIBS = [
-  { name: "recharts", marker: /Recharts/ },
+  // recharts v3 minifies away its display name but keeps its CSS class
+  // prefix (`recharts-surface`, `recharts-tooltip-wrapper`, …).
+  { name: "recharts", marker: /recharts-/ },
   { name: "plyr", marker: /plyr__/ },
   // epubjs embellishes its banner on some minifications; both probes lead.
   { name: "epubjs", marker: /epub\.js v|epubjs:/ },

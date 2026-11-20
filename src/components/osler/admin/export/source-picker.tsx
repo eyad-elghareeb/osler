@@ -146,7 +146,7 @@ export function SourcePicker({
             if (!source) return null;
             if (source.origin === "draft") {
               return (
-                <p className="mt-0.5 text-[10px] font-medium uppercase tracking-wider text-warning">
+                <p className="mt-0.5 text-xs font-medium uppercase tracking-wider text-warning">
                   {t("admin.export.sources.draft")}
                   {source.path ? ` · ${source.path.replace(/\/$/, "")}` : ""}
                 </p>
@@ -154,7 +154,7 @@ export function SourcePicker({
             }
             if (failed?.has(node.uid)) {
               return (
-                <p className="mt-0.5 text-[10px] font-medium uppercase tracking-wider text-destructive">
+                <p className="mt-0.5 text-xs font-medium uppercase tracking-wider text-destructive">
                   {t("admin.export.sources.unavailable")}
                 </p>
               );

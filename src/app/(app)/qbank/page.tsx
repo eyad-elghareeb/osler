@@ -1,6 +1,5 @@
 "use client";
 
-import * as React from "react";
 import { Suspense } from "react";
 import { useSearchParams } from "next/navigation";
 import { QBankStudio } from "@/components/osler/qbank-studio";

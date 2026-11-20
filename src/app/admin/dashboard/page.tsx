@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { LayoutDashboard, Sparkles } from "lucide-react";
+import { LayoutDashboard } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { AdminPageFrame } from "@/components/osler/admin/admin-page-frame";
 import { AdminRouteGuard } from "@/components/osler/admin/admin-route-guard";
@@ -50,8 +50,6 @@ export default function AdminDashboardPage() {
       <AdminPageFrame
         title={t("admin.nav.dashboard")}
         subtitle={t("admin.dashboard.subtitle")}
-        eyebrow={t("admin.dashboard.eyebrow")}
-        eyebrowIcon={Sparkles}
         inlineIcon={LayoutDashboard}
       >
         <div className="space-y-6">

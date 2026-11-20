@@ -2111,7 +2111,7 @@ function OsceStudioInner({
                 </div>
                 <div className="h-1.5 bg-border/40 rounded-full overflow-hidden">
                   <div
-                    className="h-full rounded-full bg-gradient-to-r from-primary/60 to-primary transition-all duration-500"
+                    className="h-full rounded-full bg-gradient-to-r from-primary/60 to-primary transition-[width] duration-200"
                     style={{ width: momentum + "%" }}
                   />
                 </div>
@@ -2611,7 +2611,7 @@ function OsceStudioInner({
           { k: "professionalism", l: "Professionalism", m: 25 },
         ];
 
-    const badges = buildAchievements(result, timeUsedPct, turnCount);
+    const badges = buildAchievements(result, timeUsedPct, turnCount, t);
 
     return (
       <motion.div
@@ -2788,7 +2788,7 @@ function OsceStudioInner({
                         b.color === "purple" && "border-primary/30 bg-primary-soft text-primary"
                       )}
                     >
-                      <span>{b.icon}</span>
+                      <b.icon className="size-3.5" aria-hidden="true" />
                       <span>{b.label}</span>
                     </div>
                   ))}

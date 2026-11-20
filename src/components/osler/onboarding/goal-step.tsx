@@ -1,8 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { Flame, Target, CheckCircle2, Sparkles } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Flame, Target, CheckCircle2, Lightbulb } from "lucide-react";
+
 import { useI18n } from "@/components/osler/i18n-provider";
 import { dailyGoal } from "@/lib/osler/storage";
 import { haptic } from "@/lib/osler/native";
@@ -41,7 +41,7 @@ export function GoalStep() {
   return (
     <div className="space-y-6">
       <div className="text-center">
-        <div className="w-12 h-12 rounded-2xl bg-primary/10 text-primary flex items-center justify-center mx-auto mb-3 shadow-e1">
+        <div className="w-12 h-12 rounded-xl bg-primary/10 text-primary flex items-center justify-center mx-auto mb-3 shadow-e1">
           <Target className="size-6" />
         </div>
         <h2 className="text-xl font-bold tracking-tight">{t("onboarding.goal.title")}</h2>
@@ -64,7 +64,7 @@ export function GoalStep() {
 
         <div className="rounded-xl border border-border bg-card p-3.5 flex items-start gap-3 text-start">
           <div className="size-9 rounded-lg bg-primary/15 text-primary flex items-center justify-center shrink-0">
-            <Sparkles className="size-4" />
+            <Lightbulb className="size-4" />
           </div>
           <div>
             <h3 className="text-xs font-semibold text-foreground">{t("onboarding.goal.ringsCardTitle")}</h3>

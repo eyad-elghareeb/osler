@@ -43,7 +43,7 @@ import {
   CommandGroup,
   CommandItem,
 } from "@/components/ui/command";
-import { motion, AnimatePresence, animate, useMotionValue, useReducedMotion } from "framer-motion";
+import { motion, AnimatePresence, useMotionValue, useReducedMotion } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
@@ -51,7 +51,6 @@ import {
   MOTION_TRANSITION,
   MOTION_SPRING,
   disclosureVariants,
-  easeOut,
   fadeUp,
   staggerContainer,
   pressFeedback,

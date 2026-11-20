@@ -193,7 +193,7 @@ export function FlashcardSettingsPanel({
                       key={variant}
                       onClick={() => { haptic("selection"); setVariant(variant); }}
                       className={cn(
-                        "flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg border transition-all",
+                        "flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg border transition-colors",
                         active
                           ? "border-primary bg-primary/5 text-primary"
                           : "border-border hover:border-primary/40 text-muted-foreground",
@@ -265,7 +265,7 @@ export function FlashcardSettingsPanel({
                         key={opt.id}
                         onClick={() => { haptic("selection"); update({ textAlign: opt.id }); }}
                         className={cn(
-                          "flex flex-col items-center gap-1.5 px-2 py-3 rounded-lg border transition-all",
+                          "flex flex-col items-center gap-1.5 px-2 py-3 rounded-lg border transition-colors",
                           active
                             ? "border-primary bg-primary/5 text-primary"
                             : "border-border hover:border-primary/40 text-muted-foreground",
@@ -286,7 +286,7 @@ export function FlashcardSettingsPanel({
                       key={w}
                       onClick={() => { haptic("selection"); update({ cardWidth: w }); }}
                       className={cn(
-                        "py-2 px-2 rounded-lg border text-xs transition-all",
+                        "py-2 px-2 rounded-lg border text-xs transition-colors",
                         settings.cardWidth === w
                           ? "border-primary bg-primary/5 text-primary"
                           : "border-border hover:border-primary/40 text-muted-foreground",

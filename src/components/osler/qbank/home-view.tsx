@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion, animate } from "framer-motion";
+import { motion } from "framer-motion";
 import { ClipboardCheck, Plus, Activity, Grid3x3, FileBadge } from "lucide-react";
 import { loadCategoryTree, getCachedCategoryTree, loadContentByUid, flattenTree, ENGINE_META } from "@/lib/osler/content";
 import { type PoolQuestion, type OnlyMode } from "@/lib/osler/qbank-pool";

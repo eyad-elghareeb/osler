@@ -21,7 +21,6 @@ import {
   listCloudSessions,
   revokeCloudSession,
   revokeOtherCloudSessions,
-  CloudApiError,
   type CloudSessionInfo,
 } from "@/lib/osler/cloud";
 

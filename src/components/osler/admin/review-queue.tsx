@@ -18,7 +18,7 @@ import {
 import { useI18n } from "@/components/osler/i18n-provider";
 import type { StringKey } from "@/lib/osler/i18n";
 import { haptic } from "@/lib/osler/native";
-import { isTextInput, describeBinding } from "@/lib/osler/shortcuts";
+import { isTextInput } from "@/lib/osler/shortcuts";
 import { useShortcutBindings } from "@/hooks/use-shortcuts";
 import { OptInBlock, useAutoPrime } from "@/components/osler/admin/opt-in-data";
 import { matchSingleChordBinding } from "@/components/osler/qbank/shared";

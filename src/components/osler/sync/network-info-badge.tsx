@@ -9,7 +9,6 @@
  * Docs: https://whatpwacando.today/network-info/
  */
 
-import * as React from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Wifi,

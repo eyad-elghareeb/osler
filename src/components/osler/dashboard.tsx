@@ -7,13 +7,10 @@ import {
   BookOpen,
   ListChecks,
   Layers,
-  Bot,
   Clock,
   CheckCircle2,
-  Sparkles,
+  Target,
   Activity,
-  TrendingUp,
-  Award,
   Library as LibraryIcon,
   Flame,
   PlayCircle,
@@ -51,7 +48,7 @@ import {
   HubSkeleton,
   type StatTileProps,
 } from "./ui-primitives";
-import { toast } from "@/hooks/use-toast";
+
 import { useCountUp } from "@/hooks/use-count-up";
 import { Button } from "@/components/ui/button";
 import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/walkthrough";
@@ -562,11 +559,7 @@ export function Dashboard({
           >
             <div className="flex items-start justify-between gap-4 flex-wrap">
               <div className="flex-1 min-w-0">
-                <span className="text-[11px] uppercase tracking-wider text-muted-foreground font-medium flex items-center gap-1.5">
-                  <Sparkles className="size-3" />
-                  {t("dash.continueLearning")}
-                </span>
-                <h2 className="text-lg md:text-xl font-semibold tracking-tight mt-1 mb-1">
+                <h2 className="text-lg md:text-xl font-semibold tracking-tight mb-1">
                   {t("dash.empty.title")}
                 </h2>
                 <p className="text-xs text-muted-foreground mb-3 line-clamp-2" dir="auto">
@@ -629,7 +622,7 @@ export function Dashboard({
           <StatTile
             label={t("dash.accuracy")}
             value={accuracyCount.display}
-            icon={Sparkles}
+            icon={Target}
             color="warning"
             playOnceKey="dash-tile-accuracy"
             onClick={() => onViewChange("profile")}

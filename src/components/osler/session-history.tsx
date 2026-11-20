@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   ChevronRight,
-  ChevronLeft,
   BookOpen,
   Clock,
   Eye,

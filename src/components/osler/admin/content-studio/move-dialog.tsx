@@ -9,7 +9,6 @@ import {
   FolderInput,
   Folder,
   FolderOpen,
-  ChevronRight,
   Loader2,
   Check,
 } from "lucide-react";

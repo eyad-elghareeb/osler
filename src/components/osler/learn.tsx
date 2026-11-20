@@ -8,7 +8,6 @@ import {
   Stethoscope,
   PlayCircle,
   ArrowRight,
-  Sparkles,
   SquareKanban,
   NotebookPen,
   type LucideIcon,
@@ -220,8 +219,6 @@ export function Learn({ onNavigate: propOnNavigate }: LearnProps = {}) {
           transition={MOTION_TRANSITION.slow}
         >
           <PageHeader
-            eyebrow={t("nav.learn")}
-            eyebrowIcon={Sparkles}
             title={t("learn.title")}
             subtitle={t("learn.subtitle")}
           />

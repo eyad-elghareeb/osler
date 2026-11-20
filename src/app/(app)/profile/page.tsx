@@ -1,6 +1,5 @@
 "use client";
 
-import * as React from "react";
 import { Profile } from "@/components/osler/profile";
 import { RouteReady } from "@/components/osler/route-ready";
 import { useOslerSession } from "@/lib/osler/session-context";

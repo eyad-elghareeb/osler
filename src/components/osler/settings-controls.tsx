@@ -177,7 +177,7 @@ export function FontFamilyPicker({
           key={opt.id}
           onClick={() => { haptic("selection"); onChange(opt.id); }}
           className={cn(
-            "flex flex-col items-center gap-1 px-2 py-2.5 rounded-lg border transition-all",
+            "flex flex-col items-center gap-1 px-2 py-2.5 rounded-lg border transition-colors",
             value === opt.id
               ? "border-primary bg-primary/5"
               : "border-border hover:border-primary/40",
@@ -260,7 +260,7 @@ export function TypographyControls({
               onClick={() => { haptic("selection"); onFontWeight(w); }}
               style={{ fontWeight: w }}
               className={cn(
-                "px-2 py-2 rounded-lg border text-xs transition-all",
+                "px-2 py-2 rounded-lg border text-xs transition-colors",
                 fontWeight === w
                   ? "border-primary bg-primary/5"
                   : "border-border hover:border-primary/40",

@@ -22,9 +22,9 @@
 import { hasArabic } from "@/lib/osler/arabic";
 import type { jsPDF } from "jspdf";
 import { C } from "../tokens";
-import { lh, sp } from "../layout";
+import { sp } from "../layout";
 import { F, hs } from "../fonts";
-import { tlabel } from "../text";
+
 import { PdfDoc } from "../doc";
 import type { AdvancedPdfConfig, FullQuestion, QuestionDrawOpts } from "../types";
 import { applyPdfBranding } from "../branding";

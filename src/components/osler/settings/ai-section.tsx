@@ -1,13 +1,13 @@
 "use client";
 
 import * as React from "react";
-import { Sparkles, Trash2, Check, Keyboard, Save, Undo2, Cloud } from "lucide-react";
+import { Sparkles, Trash2, Check, Save, Undo2, Cloud } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { type StringKey } from "@/lib/osler/i18n";
 import { cn } from "@/lib/utils";
-import { cloudEnabled, applyGeminiKeyInfo, GEMINI_CLOUD_SYNCED_FLAG } from "@/lib/osler/cloud";
+import { applyGeminiKeyInfo, GEMINI_CLOUD_SYNCED_FLAG } from "@/lib/osler/cloud";
 import { ToggleSwitch } from "./backup-native-section";
 import {
   GEMINI_MODELS as MODELS,

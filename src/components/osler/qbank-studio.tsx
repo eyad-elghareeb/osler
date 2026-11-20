@@ -3,11 +3,11 @@
 import * as React from "react";
 import { AnimatePresence } from "framer-motion";
 import { useRouter } from "next/navigation";
-import { X, Home, ListChecks } from "lucide-react";
+import { ListChecks } from "lucide-react";
 import { loadContentByUid, loadNodeByUid, nodeUrls, contentVersionForUid } from "@/lib/osler/content";
 import { currentContentVersion } from "@/lib/osler/content-version";
 import { toast } from "@/hooks/use-toast";
-import { contentToQuestions as poolContentToQuestions, filterPoolByProgress, filterPoolByTags, filterPoolByChapters, filterPoolByQuestionType, filterPoolByDifficulty, pickQuestions, getChapters, type PoolQuestion, type OnlyMode } from "@/lib/osler/qbank-pool";
+import { contentToQuestions as poolContentToQuestions, filterPoolByProgress, filterPoolByChapters, filterPoolByQuestionType, filterPoolByDifficulty, pickQuestions, getChapters, type PoolQuestion, type OnlyMode } from "@/lib/osler/qbank-pool";
 import type { AnyContent, EngineType, ContentTreeNode, ProgressResolution } from "@/lib/osler/types";
 import { RetakeResolutionDialog } from "@/components/osler/qbank/retake-resolution-dialog";
 import { storage, sessions, quizSettings as quizSettingsStore, type SavedSession, type WrittenDraft, type HighlightItem } from "@/lib/osler/storage";

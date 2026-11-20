@@ -1,6 +1,5 @@
 "use client";
 
-import * as React from "react";
 import { Flag, X, ListChecks, CheckCircle2, Circle, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";

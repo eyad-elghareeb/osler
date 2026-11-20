@@ -9,7 +9,6 @@
  * component just decides which items to show.
  */
 
-import * as React from "react";
 import {
   Eye,
   Pencil,

@@ -6,7 +6,6 @@ import { AnimatePresence, motion } from "framer-motion";
 import { disclosureVariants } from "@/lib/osler/motion";
 import {
   BookOpen,
-  CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,

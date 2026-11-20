@@ -1,10 +1,9 @@
 "use client";
 
-import * as React from "react";
 import { Suspense } from "react";
 import dynamic from "next/dynamic";
 import { useSearchParams } from "next/navigation";
-import { useI18n } from "@/components/osler/i18n-provider";
+
 import { useAdminIdentity } from "@/components/osler/admin/admin-context";
 import { LoadingState } from "@/components/osler/ui-primitives";
 import { RouteReady } from "@/components/osler/route-ready";

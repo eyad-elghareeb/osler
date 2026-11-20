@@ -26,7 +26,7 @@ import type {
   VideoContent,
   ExamContent,
 } from "./types";
-import { isEngineEnabled, getEngineOverride, enabledEngines, loadConfig } from "./config";
+import { getEngineOverride, enabledEngines, loadConfig } from "./config";
 import { onContentVersionChange, currentContentVersion } from "./content-version";
 import { clearArticlesCache } from "./articles";
 import { clearVideosCache } from "./videos";

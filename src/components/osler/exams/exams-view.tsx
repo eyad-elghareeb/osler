@@ -19,7 +19,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion } from "framer-motion";
 import {
   ArrowLeft,
   CalendarClock,
@@ -28,7 +28,6 @@ import {
   FileBadge,
   Flag,
   Folder,
-  Home,
   Hourglass,
   Info,
   Lock,
@@ -53,7 +52,7 @@ import { cn } from "@/lib/utils";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { toast } from "@/hooks/use-toast";
-import { readCloudSession, cloudEnabled, startExamAttempt, fetchExamAttempt, type ExamSummary, type ExamResultSummary, type ExamFolderInfo, CloudApiError } from "@/lib/osler/cloud";
+import { readCloudSession, startExamAttempt, fetchExamAttempt, type ExamSummary, type ExamResultSummary, type ExamFolderInfo } from "@/lib/osler/cloud";
 import {
   activeExamFromPayload,
   clearActiveExam,

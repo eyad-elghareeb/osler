@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { ChevronRight, Folder, FileText } from "lucide-react";
+import { ChevronRight, FileText } from "lucide-react";
 import type { ContentTreeNode } from "@/lib/osler/types";
 import { routeForContentNode, ctxLinkAttrs } from "@/lib/osler/deep-link";
 import { cn } from "@/lib/utils";

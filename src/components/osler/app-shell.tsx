@@ -146,7 +146,7 @@ import { useOslerSession } from "@/lib/osler/session-context";
 import { useNotifications } from "@/hooks/use-notifications";
 import { useCurrentView, useOslerRouter } from "@/lib/osler/navigation";
 import { linkToRoute } from "@/lib/osler/deep-link";
-import { startContentVersionSync, refreshContentVersion } from "@/lib/osler/content-version";
+import { startContentVersionSync } from "@/lib/osler/content-version";
 import { AutoResumeSessionDialog, warmLazySurfaces, withChunkBoundary } from "./lazy-tools";
 import { AchievementToasts } from "./achievement-toasts";
 import { ContentChangeDialog } from "./content-change-dialog";

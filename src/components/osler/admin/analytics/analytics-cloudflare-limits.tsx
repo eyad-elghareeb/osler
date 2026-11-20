@@ -11,7 +11,6 @@ import {
   Cpu,
   ShieldCheck,
   Layers,
-  ArrowUpRight,
   Activity,
   Zap,
   Unplug,
