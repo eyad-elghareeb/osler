@@ -13,10 +13,9 @@ let cachedStack: string | null = null;
 export function cardFontStack(): string {
   if (cachedStack) return cachedStack;
   if (typeof window === "undefined") return CARD_FONT_STACK;
-  // next/font attaches cairo.variable to <body>, so the custom property
-  // exists there — NOT on <html>. Custom properties inherit downward only;
-  // reading documentElement here used to yield an empty string and silently
-  // painted every Arabic card in the OS fallback face.
+  // next/font attaches cairo.variable to <html>; body inherits it. Reading
+  // documentElement used to yield an empty string when the class lived only
+  // on body, so keep the body-first lookup for either layout.
   const host = document.body ?? document.documentElement;
   const value = getComputedStyle(host).getPropertyValue("--font-cairo").trim();
   cachedStack = value ? `${value}, ${CARD_FONT_STACK}` : CARD_FONT_STACK;

@@ -748,7 +748,7 @@ export const en = {
     "qbank.written.partLabel": "Part {n}",
     "qbank.written.partEvaluations": "Part Evaluations",
     "qbank.written.answerFor": "Answer for {label}\u2026",
-    "qbank.written.aiUnavailable": "AI grading was unavailable ;  use this rubric to self-grade each criterion:",
+    "qbank.written.aiUnavailable": "AI grading was unavailable; use this rubric to self-grade each criterion:",
     "qbank.written.selfGradingRubric": "Self-Grading Rubric",
     "qbank.written.selfScore": "Self score",
     "qbank.written.rateCard": "Rate this card",
@@ -2008,10 +2008,10 @@ export const en = {
     "ai.chatCleared": "Chat cleared. Ask me anything about this question!",
 
     /* Highlighter toolbar */
-    "highlighter.toggleOn": "Highlighter on ;  pick a color or the eraser",
+    "highlighter.toggleOn": "Highlighter on; pick a color or the eraser",
     "highlighter.toggleOff": "Highlight text",
     "highlighter.color": "Highlight {label}",
-    "highlighter.eraser": "Erase highlights ;  tap a highlight to remove it",
+    "highlighter.eraser": "Erase highlights; tap a highlight to remove it",
     "highlighter.eraserLabel": "Erase highlights",
     "highlighter.clearAll": "Clear all highlights",
     "highlighter.clearAllLabel": "Clear all highlights",
@@ -2062,9 +2062,9 @@ export const en = {
     "cache.download": "Download for offline",
     "cache.downloading": "Downloading {done}/{total}\u2026",
     "cache.downloadingSimple": "Downloading\u2026",
-    "cache.cached": "Downloaded :  tap to remove",
-    "cache.partial": "Partially downloaded ;  tap to re-download",
-    "cache.error": "Download failed ;  tap to retry",
+    "cache.cached": "Downloaded: tap to remove",
+    "cache.partial": "Partially downloaded; tap to re-download",
+    "cache.error": "Download failed; tap to retry",
 
     /* Article modal */
     "article.searchPlaceholder": "Search articles\u2026",
@@ -2163,7 +2163,7 @@ export const en = {
     "sync.qr.scanTab": "Scan Code",
     "sync.qr.exportDesc":
       "Scan this QR code from another device to sync your progress.",
-    "sync.qr.multiPart": "This is a multi-part code ;  scan all parts.",
+    "sync.qr.multiPart": "This is a multi-part code; scan all parts.",
     "sync.qr.noData": "No data to share.",
     "sync.qr.scanDesc":
       "Point your camera at the QR code on the other device.",
@@ -2179,10 +2179,10 @@ export const en = {
     /* Peer-link QR (inline on the network sync page) */
     "sync.qr.peerLinkTitle": "Link via QR",
     "sync.qr.peerLinkDesc":
-      "This QR encodes only your PeerJS ID ;  scan it from another device to start a direct peer-to-peer connection. Data syncs over the PeerJS channel, not the QR itself.",
+      "This QR encodes only your PeerJS ID; scan it from another device to start a direct peer-to-peer connection. Data syncs over the PeerJS channel, not the QR itself.",
     "sync.qr.scanButton": "Scan to Connect",
     "sync.qr.scanningHint": "Point at the other device\u2019s QR",
-    "sync.qr.notPeerCode": "Not an Osler peer QR ;  scan the QR shown on the other device\u2019s sync page.",
+    "sync.qr.notPeerCode": "Not an Osler peer QR; scan the QR shown on the other device\u2019s sync page.",
     "sync.qr.connectingTo": "Connecting to {name}\u2026",
     "sync.qr.startTransportHint":
       "Start discovery above to generate your peer QR code.",
