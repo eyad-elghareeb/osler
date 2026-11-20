@@ -247,7 +247,7 @@ export const viewport = {
 
 import { OslerSessionProvider } from "@/lib/osler/session-context";
 import { RouteGuard } from "@/components/osler/route-guard";
-import { AccountConflictDialog } from "@/components/osler/account-conflict-dialog";
+import { AccountConflictDialog } from "@/components/osler/lazy-tools";
 
 export default function RootLayout({
   children,

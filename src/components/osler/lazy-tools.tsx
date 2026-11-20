@@ -144,6 +144,20 @@ export const MarkdownPreview = withChunkBoundary(dynamic(
   { ssr: false, loading: spinnerFallback },
 ));
 
+/** Admin social-card studio — lazy so its editor and preview don't sit in
+ *  the shared admin shell chunk for every other management screen. */
+/** Rare account-conflict prompt — mounted on every route but rendered almost
+ *  never. Keep its dialog/chunk out of the first-load set. */
+export const AccountConflictDialog = withChunkBoundary(dynamic(
+  () => resilientImport(() => import("@/components/osler/account-conflict-dialog").then((m) => ({ default: m.AccountConflictDialog }))),
+  { ssr: false, loading: nullFallback },
+));
+
+export const CardStudio = withChunkBoundary(dynamic(
+  () => resilientImport(() => import("@/components/osler/admin/cards/card-studio").then((m) => ({ default: m.CardStudio }))),
+  { ssr: false, loading: spinnerFallback },
+));
+
 /**
  * Pin every student-facing dynamic surface's chunk into the SW static cache.
  *

@@ -4,7 +4,7 @@ import { Share2 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { AdminPageFrame } from "@/components/osler/admin/admin-page-frame";
 import { AdminRouteGuard } from "@/components/osler/admin/admin-route-guard";
-import { CardStudio } from "@/components/osler/admin/cards/card-studio";
+import { CardStudio } from "@/components/osler/lazy-tools";
 import { RouteReady } from "@/components/osler/route-ready";
 
 export default function AdminCardsPage() {

@@ -397,20 +397,6 @@ const VIEW_KINDS: Record<string, SearchKind[]> = {
   settings:  ["setting", "nav"],
 };
 
-/** Placeholder i18n key for each view's search input. */
-export const VIEW_PLACEHOLDER_KEY: Record<string, string> = {
-  dashboard:  "search.globalPlaceholder",
-  learn:      "search.placeholder.learn",
-  library:    "search.placeholder.library",
-  qbank:      "search.placeholder.qbank",
-  flashcards: "search.placeholder.flashcards",
-  osce:       "search.placeholder.osce",
-  videos:     "search.placeholder.videos",
-  profile:    "search.placeholder.profile",
-  settings:   "search.placeholder.settings",
-  notes:      "search.placeholder.notes",
-};
-
 /**
  * Filter search results to only kinds relevant to the current view.
  * Falls back to showing everything if the view is unknown.
