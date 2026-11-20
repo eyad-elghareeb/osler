@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono, Cairo, Newsreader, Playfair_Display, JetBrains_Mono, Google_Sans, Oswald } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 import { Toaster } from "@/components/ui/toaster";
 import { OslerThemeProvider, THEME_INIT_SCRIPT } from "@/components/osler/theme-provider";
@@ -10,84 +10,91 @@ import { AnalyticsProvider } from "@/components/osler/analytics-provider";
 import { LANG_INIT_SCRIPT } from "@/lib/osler/i18n";
 import { getBuildTimeSiteConfig } from "@/lib/osler/config.server";
 
-const geistSans = Geist({
+/**
+ * Fonts are self-hosted with next/font/local. The previous next/font/google
+ * setup fetched them from fonts.googleapis.com at build/dev time, which broke
+ * every offline or proxied checkout with a wall of download warnings. The
+ * woff2 files live in src/fonts/ (Google Fonts, SIL Open Font License) and are
+ * emitted as hashed static assets, so the app still ships zero external font
+ * requests and no layout shift from a network fallback.
+ */
+const geistSans = localFont({
+  src: "../fonts/geist-latin.woff2",
   variable: "--font-geist-sans",
-  subsets: ["latin"],
-});
-
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
-
-// English UI face — a quiet geometric sans that keeps dense admin tables and
-// long study lists legible. LTR only: Arabic stays on Cairo (see globals.css).
-const googleSans = Google_Sans({
-  variable: "--font-google-sans",
-  subsets: ["latin"],
+  weight: "100 900",
   display: "swap",
-  // Arabic users never render this Latin face — don't preload it for them.
+});
+
+const geistMono = localFont({
+  src: "../fonts/geist-mono-latin.woff2",
+  variable: "--font-geist-mono",
+  weight: "100 900",
+  display: "swap",
+});
+
+// English UI face. LTR only: Arabic stays on Cairo (see globals.css).
+const googleSans = localFont({
+  src: "../fonts/google-sans-latin.woff2",
+  variable: "--font-google-sans",
+  weight: "400 700",
+  display: "swap",
   preload: false,
 });
 
 // Condensed display face for English section labels and numeric stat values.
-// Lazy like the other content faces: it is fetched only where it is used.
-const oswald = Oswald({
+const oswald = localFont({
+  src: "../fonts/oswald-latin.woff2",
   variable: "--font-oswald",
-  subsets: ["latin"],
-  weight: ["500", "600", "700"],
+  weight: "500 700",
   display: "swap",
   preload: false,
 });
 
-// Editorial serif for Library article body — high readability, warm tone.
-// Content font: NOT preloaded (fetched lazily only by pages that render it)
-// and `swap` — first paint never blocks on it; the service worker caches the
-// files so repeat visits render the real face instantly.
-//
-// WHY `swap` AND NOT `optional`: `optional` gives the font a ~100ms block
-// period and then PERMANENTLY drops it for that page load — the browser
-// never swaps it in later. On a slow connection the download was skipped and
-// the heading silently fell back to Georgia for the whole session ("Welcome
-// back," on the dashboard rendering in the wrong face, intermittently, on
-// exactly the slow devices that notice). `swap` always fetches the face and
-// swaps it in when it arrives; next/font's metric-adjusted local fallback
-// keeps the reflow invisible.
-const newsreader = Newsreader({
+// Content faces are intentionally NOT preloaded: they are fetched only by the
+// pages that render them, and swap always swaps the real face in when it
+// arrives. optional would drop it permanently on a slow connection.
+const newsreader = localFont({
+  src: [
+    { path: "../fonts/newsreader-latin.woff2", weight: "400", style: "normal" },
+    { path: "../fonts/newsreader-latin-italic.woff2", weight: "400", style: "italic" },
+  ],
   variable: "--font-newsreader",
-  subsets: ["latin"],
-  weight: ["400"],
-  style: ["normal", "italic"],
   display: "swap",
   preload: false,
 });
 
-// Display serif for headings, pull quotes, brand moments — high contrast, elegant.
-// Same lazy/swap treatment as Newsreader (see the note above).
-const playfair = Playfair_Display({
+const playfair = localFont({
+  src: [
+    { path: "../fonts/playfair-latin.woff2", weight: "400 900", style: "normal" },
+    { path: "../fonts/playfair-latin-italic.woff2", weight: "400 900", style: "italic" },
+  ],
   variable: "--font-playfair",
-  subsets: ["latin"],
-  weight: ["400", "700", "900"],
-  style: ["normal", "italic"],
   display: "swap",
   preload: false,
 });
 
-// Purpose-built monospace for code — better legibility than Geist Mono at small sizes.
-// Same lazy/swap treatment as Newsreader (see the note above).
-const jetbrainsMono = JetBrains_Mono({
+const jetbrainsMono = localFont({
+  src: "../fonts/jetbrains-mono-latin.woff2",
   variable: "--font-jetbrains-mono",
-  subsets: ["latin"],
-  weight: ["400", "500", "700"],
+  weight: "400 700",
   display: "swap",
   preload: false,
 });
 
-// Cairo covers Latin + Arabic; we load it as a variable font so the same family
-// can render both UI English and UI Arabic without reflow.
-const cairo = Cairo({
-  variable: "--font-cairo",
-  subsets: ["arabic", "latin"],
+// Cairo carries both scripts. next/font/local cannot attach unicode ranges to
+// combined sources, so each subset gets its own variable and --font-cairo is
+// assembled as a stack in globals.css.
+const cairoArabic = localFont({
+  src: "../fonts/cairo-arabic.woff2",
+  variable: "--font-cairo-arabic",
+  weight: "200 1000",
+  display: "swap",
+});
+
+const cairoLatin = localFont({
+  src: "../fonts/cairo-latin.woff2",
+  variable: "--font-cairo-latin",
+  weight: "200 1000",
   display: "swap",
 });
 
@@ -258,7 +265,7 @@ export default function RootLayout({
     <html
       lang="en"
       suppressHydrationWarning
-      className={`dark ${geistSans.variable} ${geistMono.variable} ${newsreader.variable} ${playfair.variable} ${jetbrainsMono.variable} ${cairo.variable} ${googleSans.variable} ${oswald.variable}`}
+      className={`dark ${geistSans.variable} ${geistMono.variable} ${newsreader.variable} ${playfair.variable} ${jetbrainsMono.variable} ${cairoArabic.variable} ${cairoLatin.variable} ${googleSans.variable} ${oswald.variable}`}
       data-blur="off"
     >
       <head>

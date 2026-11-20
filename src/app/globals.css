@@ -26,6 +26,9 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
+  /* Cairo ships as two locally hosted subsets; assemble the family here so
+     components keep reading a single --font-cairo token. */
+  --font-cairo: var(--font-cairo-arabic), var(--font-cairo-latin);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --font-sans: var(--font-geist-sans);
