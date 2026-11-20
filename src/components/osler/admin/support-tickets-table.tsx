@@ -35,7 +35,7 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useI18n } from "@/components/osler/i18n-provider";
-import { LoadingState } from "@/components/osler/ui-primitives";
+import { EmptyState, LoadingState } from "@/components/osler/ui-primitives";
 import { FlashcardCardPreview } from "@/components/osler/flashcard-card-preview";
 import { resolveImageForPreview } from "@/components/osler/admin/editors/image-upload";
 import type { CardAssetBase } from "@/lib/osler/flashcard-render";
@@ -888,10 +888,7 @@ export function SupportTicketsTable() {
       {loading ? (
         <LoadingState />
       ) : tickets.length === 0 ? (
-        <div className="flex flex-col items-center justify-center py-16 text-center gap-3">
-          <div className="osler-empty__icon"><LifeBuoy className="size-6" /></div>
-          <p className="text-sm text-muted-foreground">{t("admin.tickets.empty")}</p>
-        </div>
+        <EmptyState icon={LifeBuoy} title={t("admin.tickets.empty")} />
       ) : (
         <div className="space-y-2">
           {tickets.map((tk) => (

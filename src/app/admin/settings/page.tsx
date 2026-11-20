@@ -223,7 +223,7 @@ export default function AdminSettingsPage() {
                       className={cn(
                         "relative h-9 w-full justify-start text-start font-medium",
                         active
-                          ? "border border-primary/30 bg-primary/10 text-primary"
+                          ? "border border-primary/30 bg-primary-soft text-foreground"
                           : "text-muted-foreground hover:text-foreground hover:bg-muted/60",
                       )}
                     >

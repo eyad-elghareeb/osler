@@ -306,7 +306,7 @@ export function UsersTable() {
             <Filter className="size-3.5" />
             {t("admin.users.filters.title")}
             {activeFilterCount > 0 && (
-              <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">
+              <span className="rounded-full bg-primary-soft px-1.5 py-0.5 text-[11px] font-medium text-foreground">
                 {activeFilterCount}
               </span>
             )}
@@ -548,7 +548,7 @@ export function UsersTable() {
                       {t("admin.users.answeredCount", { n: String(guest.answers) })}
                     </div>
                   </div>
-                  <span className="inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium bg-info/15 text-info border-info/30 shrink-0">
+                  <span className="inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium bg-info-soft text-info border-info/30 shrink-0">
                     {t("admin.users.guestBadge")}
                   </span>
                 </div>

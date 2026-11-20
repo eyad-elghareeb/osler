@@ -2940,15 +2940,6 @@ html.osler-ar body,
   .osler-mermaid { border: 1px solid #ccc !important; background: #fff !important; }
 }
 
-/* ── Admin panel: reduced-motion mode ─────────────────────────────────── */
-
-/* Reduced motion: disable framer-motion enter/exit animations */
-.admin-reduced-motion * {
-  animation-duration: 0.001ms !important;
-  animation-delay: 0ms !important;
-  transition-duration: 0.001ms !important;
-}
-
 /* RTL adjustments for admin sidebar (chevrons flip etc.) */
 [dir="rtl"] .osler-icon-btn { transform: scaleX(1); }
 

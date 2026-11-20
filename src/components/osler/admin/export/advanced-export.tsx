@@ -25,7 +25,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { errText } from "@/components/osler/admin/admin-api";
-import { SegmentedControl } from "@/components/osler/ui-primitives";
+import { SegmentedControl, SectionHeading } from "@/components/osler/ui-primitives";
 import { haptic } from "@/lib/osler/native";
 import { useToast } from "@/hooks/use-toast";
 import { ensureUiLang } from "@/lib/osler/i18n";
@@ -362,7 +362,7 @@ export function AdvancedExport() {
         <div className="space-y-4">
           {/* ── Document ── */}
           <section className="osler-card--default">
-            <h3 className="mb-3 text-sm font-semibold">{t("admin.export.options.document")}</h3>
+            <SectionHeading>{t("admin.export.options.document")}</SectionHeading>
             <div className="space-y-3">
               <div className="space-y-1">
                 <Label className="text-xs" htmlFor="adv-export-title">{t("pdf.coverTitle")}</Label>
@@ -409,7 +409,7 @@ export function AdvancedExport() {
 
           {/* ── Branding / collaboration (admin only) ── */}
           <section className="osler-card--default">
-            <h3 className="mb-3 text-sm font-semibold">{t("admin.export.branding.title")}</h3>
+            <SectionHeading>{t("admin.export.branding.title")}</SectionHeading>
             <div className="space-y-3">
               <div>
                 <Label className="text-xs" htmlFor="adv-export-logo">{t("admin.export.branding.logo")}</Label>
@@ -478,7 +478,7 @@ export function AdvancedExport() {
 
           {/* ── Structure ── */}
           <section className="osler-card--default">
-            <h3 className="mb-3 text-sm font-semibold">{t("admin.export.options.structure")}</h3>
+            <SectionHeading>{t("admin.export.options.structure")}</SectionHeading>
             <div className="space-y-3">
               <div className="flex items-center justify-between">
                 <Label className="text-xs">{t("admin.export.options.toc")}</Label>
@@ -554,7 +554,7 @@ export function AdvancedExport() {
           {/* ── Answer key ── */}
           {format === "pdf" && (
             <section className="osler-card--default">
-              <h3 className="mb-3 text-sm font-semibold">{t("admin.export.options.answerKey")}</h3>
+              <SectionHeading>{t("admin.export.options.answerKey")}</SectionHeading>
               <div className="space-y-3">
                 <div className="space-y-1">
                   <Label className="text-xs">{t("admin.export.options.answerPlacement")}</Label>
@@ -581,7 +581,7 @@ export function AdvancedExport() {
           {/* ── Layout ── */}
           {format === "pdf" && (
             <section className="osler-card--default">
-              <h3 className="mb-3 text-sm font-semibold">{t("admin.export.options.layout")}</h3>
+              <SectionHeading>{t("admin.export.options.layout")}</SectionHeading>
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
                   <Label className="text-xs">{t("pdf.twoColumn")}</Label>
