@@ -362,9 +362,8 @@ export function TrackerTab({
     return rows.sort((a, b) => b.time - a.time).slice(0, RECENT_SESSION_PREVIEW_COUNT);
   }, [sessionList, examTries.results]);
 
-  // P5-4: wrong & flagged question records. We compute across ALL QBank-owned
-  // pack uids (not just selected ones). Dismissed records are filtered by
-  // default; showDismissed reveals them.
+  // Wrong & flagged records across ALL QBank-owned packs. Dismissed records
+  // are revealed by the include-dismissed toggle under Accumulate semantics.
   const allQBankUids = React.useMemo(() => {
     if (!data) return [] as string[];
     return data.items
@@ -382,9 +381,10 @@ export function TrackerTab({
     for (const r of storage.recordsForUids(allQBankUids)) {
       const wrong = recordIsWrong(r, progressResolution, includeDismissed);
       const flagged = recordIsFlagged(r, progressResolution, includeDismissed);
-      // A dismissed question answered right on the first try has no wrong /
-      // flagged status, but is still part of the revealed history.
-      if (!wrong && !flagged && !(includeDismissed && r.dismissed)) continue;
+      // Only records that are wrong/flagged under Accumulate belong here.
+      // A dismissed question answered correctly on the first try is NOT
+      // revealed — there is nothing to revisit.
+      if (!wrong && !flagged) continue;
       out.push({ ...r, key: `${r.uid}:${r.qid}`, wrong, flagged });
     }
     out.sort((a, b) => b.timestamp - a.timestamp);
@@ -466,16 +466,20 @@ export function TrackerTab({
 
   // Load a pack's content on demand — triggered both by expanding it in the
   // tree (so question rows get real stems) and by opening the preview sheet.
+  const loadingPacks = React.useRef(new Set<string>());
   const loadPackContent = React.useCallback((uid: string) => {
-    if (!onLoadPack || !data || contentByUid.has(uid)) return;
+    if (!onLoadPack || !data || contentByUid.has(uid) || loadingPacks.current.has(uid)) return;
     const entry = data.items.find((e) => e.node.uid === uid);
     if (!entry) return;
+    loadingPacks.current.add(uid);
     void onLoadPack(entry.node)
-      .then(() => {
+      .then((content) => {
+        if (!content) return;
         resolveCache.current.delete(uid);
         force();
       })
-      .catch((error) => console.error(`[tracker] Failed to load pack ${uid}:`, error));
+      .catch((error) => console.error(`[tracker] Failed to load pack ${uid}:`, error))
+      .finally(() => loadingPacks.current.delete(uid));
   }, [onLoadPack, data, contentByUid, force]);
 
   // When the user opens a pack in the preview sheet, ensure its content JSON

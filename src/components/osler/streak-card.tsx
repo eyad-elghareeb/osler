@@ -6,20 +6,17 @@ import { TrendingUp, CalendarCheck, Hourglass, Target, CheckCircle2, Award } fro
 import { streak, dailyGoal, type StreakData, type DailyActivity } from "@/lib/osler/storage";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
-import { useChartTooltip } from "@/hooks/use-chart-tooltip";
 import { haptic } from "@/lib/osler/native";
 import { OslerCard, MetricBar, SegmentedControl } from "./ui-primitives";
-import { TrendArea } from "./analytics-spark";
-import { Button } from "@/components/ui/button";
+import { TrendArea } from "@/components/osler/analytics-spark";
 import { AnimatedFlame } from "./animated-icons";
 import { MOTION_TRANSITION, MOTION_SPRING } from "@/lib/osler/motion";
 import { ActivityRings, type ActivityRingData } from "./activity-rings";
 import { DailyGoalDialog } from "./daily-goal-dialog";
 
-/* ── Bar chart ────────────────────────────────────────────────────────── */
 
+/** The curve covers 14 days so both toggle states share one fetch. */
 const CHART_DAYS = 14;
-const BAR_GAP = 4;
 
 function FlameCounter({ count, active }: { count: number; active: boolean }) {
   // Static badge shell — only the flame icon itself moves (inside
@@ -56,9 +53,6 @@ function FlameCounter({ count, active }: { count: number; active: boolean }) {
   );
 }
 
-/** A glanceable seven-day strip. Each dot is a day; its height encodes
- *  activity, today carries a ring. Replaces a full chart on the main card —
- *  the 14-day detail stays one disclosure away. */
 /** One curve for the activity rhythm, with a 7d / 14d toggle. Replaces the
  *  old weekly mini-bars + hidden 14-day chart — two idioms for one series. */
 const ActivityCurve = React.memo(function ActivityCurve({
@@ -77,7 +71,7 @@ const ActivityCurve = React.memo(function ActivityCurve({
     <div>
       <div className="mb-2 flex items-center justify-between gap-2">
         <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-          {days === "7" ? t("dash.streak.weekly") : t("dash.streak.detail")}
+          {days === "7" ? t("dash.streak.days7") : t("dash.streak.days14")}
         </span>
         <SegmentedControl<"7" | "14">
           label={t("dash.streak.activityRange")}
@@ -95,7 +89,7 @@ const ActivityCurve = React.memo(function ActivityCurve({
           width={280}
           height={72}
           tone="neutral"
-          ariaLabel={t("dash.streak.chartLabel")}
+          ariaLabel={t(days === "7" ? "dash.streak.chartLabel7" : "dash.streak.chartLabel14")}
         />
       ) : (
         <p className="py-4 text-center text-xs text-muted-foreground">{t("dash.streak.noActivity")}</p>
@@ -119,7 +113,6 @@ export const StreakCard = React.memo(function StreakCard() {
   const [goalSettings, setGoalSettings] = React.useState(() => dailyGoal.getSync());
   const [todayCounts, setTodayCounts] = React.useState(() => streak.todayCount());
   const [dialogOpen, setDialogOpen] = React.useState(false);
-  const [showDetail, setShowDetail] = React.useState(false);
 
   React.useEffect(() => {
     const refresh = () => {

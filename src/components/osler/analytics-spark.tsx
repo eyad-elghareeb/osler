@@ -140,12 +140,30 @@ export const TrendArea = React.memo(function TrendArea({
         </linearGradient>
       </defs>
       <path d={area} fill={`url(#${gradientId})`} stroke="none" />
-      <path d={line} fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+      <path
+        d={line}
+        fill="none"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        // The viewBox is stretched horizontally to fill the card; without
+        // this the stroke is thick on steep segments and thin on flat ones.
+        vectorEffect="non-scaling-stroke"
+      />
       {highlightLast && (
-        <>
-          <circle cx={last.x} cy={last.y} r={5} fill={color} fillOpacity={0.18} />
-          <circle cx={last.x} cy={last.y} r={2.2} fill={color} />
-        </>
+        // A circle would be stretched into an ellipse by preserveAspectRatio
+        // =none. A vertical hairline with non-scaling-stroke stays uniform.
+        <line
+          x1={last.x}
+          y1={last.y - 6}
+          x2={last.x}
+          y2={height}
+          stroke={color}
+          strokeOpacity={0.5}
+          strokeWidth={1.5}
+          vectorEffect="non-scaling-stroke"
+        />
       )}
     </svg>
   );

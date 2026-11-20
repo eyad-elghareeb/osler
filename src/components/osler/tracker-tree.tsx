@@ -203,23 +203,27 @@ export function TrackerTree({
 
   const toggleOpen = React.useCallback((id: string) => {
     haptic("selection");
+    // Compute the transition outside the state updater — React expects the
+    // updater to be pure, and a fetch inside it can fire twice under replay.
+    const willOpen = !openIds.has(id);
     setOpenIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
-      else {
-        next.add(id);
-        if (mode === "records" && nodeById.get(id)?.isPack) onExpandPack?.(id);
-      }
+      else next.add(id);
       return next;
     });
-  }, [mode, nodeById, onExpandPack]);
+    if (willOpen && mode === "records" && nodeById.get(id)?.isPack) onExpandPack?.(id);
+  }, [openIds, mode, nodeById, onExpandPack]);
 
   const handleRowClick = React.useCallback(
     (node: TrackerTreeNode) => {
-      if (node.isPack) onOpenPack?.(node);
+      // In records mode a pack row is expandable — that is the whole point of
+      // the content tree. The detail sheet stays reachable via its own button.
+      if (node.isPack && mode === "records") toggleOpen(node.uid);
+      else if (node.isPack) onOpenPack?.(node);
       else toggleOpen(node.uid);
     },
-    [onOpenPack, toggleOpen],
+    [onOpenPack, toggleOpen, mode],
   );
 
   const toggleQuestion = React.useCallback((id: string) => {
@@ -243,7 +247,8 @@ export function TrackerTree({
         e.preventDefault();
         if (isQuestion) { toggleQuestion(id); return; }
         if (!node) return;
-        if (node.isPack) onOpenPack?.(node);
+        if (node.isPack && mode === "records") toggleOpen(id);
+        else if (node.isPack) onOpenPack?.(node);
         else toggleOpen(id);
         return;
       }
@@ -275,7 +280,7 @@ export function TrackerTree({
           // always expands and the "back" arrow always collapses.
           const isExpandKey = rtl ? e.key === "ArrowLeft" : e.key === "ArrowRight";
           if (isExpandKey) {
-            if (node && !node.isPack) {
+            if (node && (!node.isPack || mode === "records")) {
               if (!openIds.has(id)) toggleOpen(id);
               else {
                 const next = visibleRows[at + 1];
@@ -284,7 +289,7 @@ export function TrackerTree({
             }
             break;
           }
-          if (node && !node.isPack && openIds.has(id)) {
+          if (node && (!node.isPack || mode === "records") && openIds.has(id)) {
             toggleOpen(id);
             break;
           }
@@ -308,7 +313,8 @@ export function TrackerTree({
             for (let step = 1; step <= visibleRows.length; step++) {
               const candidate = visibleRows[(at + step) % visibleRows.length];
               const cnode = nodeById.get(candidate.id);
-              if (cnode?.title.toLowerCase().startsWith(letter)) {
+              const cquestion = questionById.get(candidate.id);
+              if (cnode?.title.toLowerCase().startsWith(letter) || cquestion?.title.toLowerCase().startsWith(letter)) {
                 moveFocus(candidate.id);
                 break;
               }
@@ -317,7 +323,7 @@ export function TrackerTree({
         }
       }
     },
-    [visibleRows, nodeById, openIds, toggleOpen, onOpenPack, rtl],
+    [visibleRows, nodeById, questionById, openIds, toggleOpen, onOpenPack, rtl, mode, toggleQuestion],
   );
 
   const renderNodes = (list: TrackerTreeNode[], depth: number): React.ReactNode =>
@@ -330,7 +336,7 @@ export function TrackerTree({
       const row = (
         <div
           role="treeitem"
-          aria-expanded={isBranch ? isOpen : undefined}
+          aria-expanded={isBranch || (mode === "records" && node.isPack) ? isOpen : undefined}
           aria-level={depth + 1}
           aria-selected={isSelected}
           aria-label={node.title}
@@ -369,7 +375,7 @@ export function TrackerTree({
             </>
           ) : (
             <>
-              <span className="w-3.5 shrink-0" aria-hidden="true" />
+              {mode === "records" ? <Caret open={isOpen} rtl={rtl} /> : <span className="w-3.5 shrink-0" aria-hidden="true" />}
               <span
                 className="size-2 shrink-0 rounded-full ring-1 ring-inset ring-black/10"
                 style={{ backgroundColor: meta.color }}
@@ -382,7 +388,17 @@ export function TrackerTree({
                 ) : (
                   <RecordCountChips wrong={node.wrong} flagged={node.flagged} wrongLabel={wrongLabel} flaggedLabel={flaggedLabel} />
                 )}
-                {rtl ? (
+                {mode === "records" ? (
+                  <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); haptic("selection"); onOpenPack?.(node); }}
+                    aria-label={t("qbank.tracker.openDetails")}
+                    title={t("qbank.tracker.openDetails")}
+                    className="flex size-6 items-center justify-center rounded-md text-muted-foreground/60 outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/40"
+                  >
+                    <ChevronRight className="size-3.5 rtl-flip-x" aria-hidden="true" />
+                  </button>
+                ) : rtl ? (
                   <ChevronLeft className="size-3.5 text-muted-foreground/40 rtl-flip-x" aria-hidden="true" />
                 ) : (
                   <ChevronRight className="size-3.5 text-muted-foreground/40 rtl-flip-x" aria-hidden="true" />
@@ -403,8 +419,11 @@ export function TrackerTree({
                 {questions.map((q) => {
                   const qid = questionRowId(q.key);
                   const chosen = selectedKeys?.has(q.key) ?? false;
-                  const statuses = [q.wrong && wrongLabel, q.flagged && flaggedLabel]
-                    .filter(Boolean).join(" · ");
+                  const statuses = [
+                    q.wrong && wrongLabel,
+                    q.flagged && flaggedLabel,
+                    q.dismissed && t("qbank.tracker.dismissed"),
+                  ].filter(Boolean).join(" · ");
                   return (
                     <div
                       key={q.key}
@@ -486,7 +505,7 @@ export function TrackerTree({
     });
 
   return (
-    <div role="tree" aria-label={label} aria-multiselectable="false" className="flex flex-col gap-0.5">
+    <div role="tree" aria-label={label} aria-multiselectable={mode === "records"} className="flex flex-col gap-0.5">
       {renderNodes(nodes, 0)}
     </div>
   );

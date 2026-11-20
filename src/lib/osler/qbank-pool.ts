@@ -751,9 +751,6 @@ export function filterPoolByProgress(
    *  latest attempt's outcome; "accumulate" keeps anything that was ever
    *  wrong or ever flagged. Defaults to the historic override behavior. */
   resolution: ProgressResolution = "override",
-  /** Include dismissed records when building a "full history" pool. The
-   *  tracker turns this on together with Accumulate. Defaults to false. */
-  includeDismissed = false,
 ): PoolQuestion[] {
   const filters = progressFiltersForMode(mode);
   if (filters.length === 0) return pool;
@@ -762,10 +759,10 @@ export function filterPoolByProgress(
     if (!uid) return false;
     const rec = storage.getRecord(uid, q.id);
     if (filters.includes("new") && (!rec || (!(rec.attempts ?? 0) && !rec.dismissed))) return true;
-    if (!rec || (rec.dismissed && !includeDismissed)) return false;
+    if (!rec || rec.dismissed) return false;
     return (
-      (filters.includes("wrong") && recordIsWrong(rec, resolution, includeDismissed)) ||
-      (filters.includes("flagged") && recordIsFlagged(rec, resolution, includeDismissed))
+      (filters.includes("wrong") && recordIsWrong(rec, resolution)) ||
+      (filters.includes("flagged") && recordIsFlagged(rec, resolution))
     );
   });
 }
