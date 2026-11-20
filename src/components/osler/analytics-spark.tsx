@@ -78,6 +78,97 @@ function smoothPath(pts: Array<{ x: number; y: number }>): string {
   return d;
 }
 
+export interface TrendAreaProps {
+  /** Ordered values, oldest first. */
+  data: number[];
+  width?: number;
+  height?: number;
+  tone?: "success" | "destructive" | "neutral";
+  /** Textual description for screen readers (the SVG is not aria-hidden). */
+  ariaLabel?: string;
+  /** Draw a soft dot on the latest point — the "you are here" anchor. */
+  highlightLast?: boolean;
+  className?: string;
+}
+
+/**
+ * TrendArea — the same smooth path as SparkTrend at dashboard-card scale.
+ * Pure SVG (no Recharts), so it stays out of the first-load heavy-chunk audit.
+ */
+export const TrendArea = React.memo(function TrendArea({
+  data,
+  width = 280,
+  height = 88,
+  tone = "neutral",
+  ariaLabel,
+  highlightLast = true,
+  className,
+}: TrendAreaProps) {
+  const points = React.useMemo(
+    () => data.filter((v) => typeof v === "number" && Number.isFinite(v)),
+    [data],
+  );
+  const gradientId = React.useId();
+  if (points.length < 2) return null;
+
+  const color = SPARK_TONE_COLOR[tone];
+  const pad = 5;
+  const min = Math.min(...points);
+  const span = Math.max(...points) - min || 1;
+  const pts = points.map((value, i) => ({
+    x: pad + (i / (points.length - 1)) * (width - pad * 2),
+    y: height - pad - ((value - min) / span) * (height - pad * 2),
+  }));
+  const line = smoothPath(pts);
+  const area = `${line} L${round1(pts[pts.length - 1].x)},${height} L${round1(pts[0].x)},${height} Z`;
+  const last = pts[pts.length - 1];
+
+  return (
+    <svg
+      width="100%"
+      height={height}
+      viewBox={`0 0 ${width} ${height}`}
+      preserveAspectRatio="none"
+      role="img"
+      aria-label={ariaLabel}
+      className={cn("block overflow-visible", className)}
+    >
+      <defs>
+        <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor={color} stopOpacity={0.28} />
+          <stop offset="100%" stopColor={color} stopOpacity={0} />
+        </linearGradient>
+      </defs>
+      <path d={area} fill={`url(#${gradientId})`} stroke="none" />
+      <path
+        d={line}
+        fill="none"
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        // The viewBox is stretched horizontally to fill the card; without
+        // this the stroke is thick on steep segments and thin on flat ones.
+        vectorEffect="non-scaling-stroke"
+      />
+      {highlightLast && (
+        // A circle would be stretched into an ellipse by preserveAspectRatio
+        // =none. A vertical hairline with non-scaling-stroke stays uniform.
+        <line
+          x1={last.x}
+          y1={last.y - 6}
+          x2={last.x}
+          y2={height}
+          stroke={color}
+          strokeOpacity={0.5}
+          strokeWidth={1.5}
+          vectorEffect="non-scaling-stroke"
+        />
+      )}
+    </svg>
+  );
+});
+
 export const SparkTrend = React.memo(function SparkTrend({
   data,
   variant = "area",
