@@ -10,12 +10,11 @@ import { renderRichText } from "@/lib/osler/richtext";
 import type { PoolQuestion } from "@/lib/osler/qbank-pool";
 import type { QuestionRecord } from "@/lib/osler/storage";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Sheet } from "@/components/ui/sheet";
 import { useI18n } from "./i18n-provider";
-import { EmptyState, PackSheetHeader, PackSheetFooter, SwipeableSideSheetContent } from "./ui-primitives";
+import { EmptyState, PackSheetHeader, SwipeableSideSheetContent } from "./ui-primitives";
 import { disclosureVariants } from "@/lib/osler/motion";
 import { formatMs } from "@/lib/osler/format";
 import { choiceLetter } from "@/components/osler/qbank/shared";
@@ -45,8 +44,6 @@ interface TrackerPreviewSheetProps {
   items: TrackerPreviewItem[];
   selectedKeys: Set<string>;
   onToggleRecord: (key: string) => void;
-  onToggleAll: () => void;
-  onStartReview: () => void;
 }
 
 function previewHtml(text: string, q: PoolQuestion): string {
@@ -205,8 +202,6 @@ export function TrackerPreviewSheet({
   items,
   selectedKeys,
   onToggleRecord,
-  onToggleAll,
-  onStartReview,
 }: TrackerPreviewSheetProps) {
   const { t, rtl } = useI18n();
   // Keep the last non-null pack + items around so the sheet stays populated
@@ -218,8 +213,6 @@ export function TrackerPreviewSheet({
   const shownPack = shown.pack;
   const shownItems = shown.items;
   const meta = ENGINE_META[shownPack.type] ?? ENGINE_META.quiz;
-  const selectedCount = items.reduce((n, it) => n + (selectedKeys.has(it.key) ? 1 : 0), 0);
-  const allSelected = items.length > 0 && selectedCount === items.length;
   const wrongCount = shownItems.reduce((n, it) => n + ((it.wrong ?? !it.record.correct) ? 1 : 0), 0);
   const flaggedCount = shownItems.reduce((n, it) => n + ((it.flagged ?? !!it.record.flagged) ? 1 : 0), 0);
 
@@ -278,24 +271,8 @@ export function TrackerPreviewSheet({
             </div>
           </ScrollArea>
 
-          <PackSheetFooter>
-            <div className="flex items-center gap-3">
-              <label className="flex cursor-pointer items-center gap-2 text-xs">
-                <Checkbox
-                  checked={allSelected}
-                  onCheckedChange={onToggleAll}
-                  className="size-4"
-                />
-                {t("qbank.preview.selectAll")}
-              </label>
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {t("qbank.tracker.selected", { n: selectedCount })}
-              </span>
-              <Button size="sm" className="ms-auto" disabled={selectedCount === 0} onClick={onStartReview}>
-                {t("qbank.tracker.startReview")}
-              </Button>
-            </div>
-          </PackSheetFooter>
+          {/* Selection + review live in the tree's single action bar below —
+              a second set here used a different (pack-local) count. */}
       </SwipeableSideSheetContent>
     </Sheet>
   );

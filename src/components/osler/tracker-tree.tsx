@@ -3,14 +3,12 @@
 import * as React from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import {
-  BookOpen,
+  Check,
   ChevronLeft,
   ChevronRight,
-  ClipboardCheck,
   Flag,
   Folder,
   History,
-  PenTool,
   X,
 } from "lucide-react";
 import type { EngineType } from "@/lib/osler/types";
@@ -22,6 +20,15 @@ import {
 import { haptic } from "@/lib/osler/native";
 import { useI18n } from "./i18n-provider";
 import { cn } from "@/lib/utils";
+
+/** A question row shown beneath a pack in the Wrong & Flagged tree. */
+export interface TrackerQuestionRow {
+  key: string;
+  title: string;
+  wrong: boolean;
+  flagged: boolean;
+  dismissed: boolean;
+}
 
 export interface TrackerTreeNode {
   uid: string;
@@ -106,14 +113,31 @@ interface TrackerTreeProps {
    * treats `onOpenPack` as "open the sessions list for this pack".
    */
   mode?: "records" | "sessions";
+  /** Records-mode only: question rows revealed when a pack expands. */
+  questionsByUid?: Map<string, TrackerQuestionRow[]>;
+  selectedKeys?: Set<string>;
+  onToggleQuestion?: (key: string) => void;
 }
 
 interface Row {
   id: string;
   depth: number;
+  question?: boolean;
 }
 
-export function TrackerTree({ nodes, label, defaultExpanded, selectedUid, onOpenPack, mode = "records" }: TrackerTreeProps) {
+const questionRowId = (key: string) => `q:${key}`;
+
+export function TrackerTree({
+  nodes,
+  label,
+  defaultExpanded,
+  selectedUid,
+  onOpenPack,
+  mode = "records",
+  questionsByUid,
+  selectedKeys,
+  onToggleQuestion,
+}: TrackerTreeProps) {
   const { rtl, t } = useI18n();
   const wrongLabel = t("qbank.tracker.wrongLabel");
   const flaggedLabel = t("qbank.tracker.flaggedLabel");
@@ -136,17 +160,32 @@ export function TrackerTree({ nodes, label, defaultExpanded, selectedUid, onOpen
     return map;
   }, [nodes]);
 
+  const questionById = React.useMemo(() => {
+    const map = new Map<string, TrackerQuestionRow>();
+    if (mode === "records") {
+      for (const rows of questionsByUid?.values() ?? []) {
+        for (const row of rows) map.set(questionRowId(row.key), row);
+      }
+    }
+    return map;
+  }, [questionsByUid, mode]);
+
   const visibleRows = React.useMemo(() => {
     const out: Row[] = [];
     const walk = (list: TrackerTreeNode[], depth: number) => {
       for (const n of list) {
         out.push({ id: n.uid, depth });
+        if (n.isPack && mode === "records" && openIds.has(n.uid)) {
+          for (const q of questionsByUid?.get(n.uid) ?? []) {
+            out.push({ id: questionRowId(q.key), depth: depth + 1, question: true });
+          }
+        }
         if (!n.isPack && openIds.has(n.uid)) walk(n.children, depth + 1);
       }
     };
     walk(nodes, 0);
     return out;
-  }, [nodes, openIds]);
+  }, [nodes, openIds, questionsByUid, mode]);
 
   const currentId = React.useMemo(() => {
     if (activeId && visibleRows.some((r) => r.id === activeId)) return activeId;
@@ -176,10 +215,18 @@ export function TrackerTree({ nodes, label, defaultExpanded, selectedUid, onOpen
     [onOpenPack, toggleOpen],
   );
 
+  const toggleQuestion = React.useCallback((id: string) => {
+    const key = questionById.get(id)?.key;
+    if (!key) return;
+    haptic("selection");
+    onToggleQuestion?.(key);
+  }, [questionById, onToggleQuestion]);
+
   const handleKey = React.useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>, id: string) => {
       const at = visibleRows.findIndex((r) => r.id === id);
       const node = nodeById.get(id);
+      const isQuestion = questionById.has(id);
       const moveFocus = (newId?: string) => {
         if (!newId) return;
         setActiveId(newId);
@@ -187,6 +234,7 @@ export function TrackerTree({ nodes, label, defaultExpanded, selectedUid, onOpen
       };
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
+        if (isQuestion) { toggleQuestion(id); return; }
         if (!node) return;
         if (node.isPack) onOpenPack?.(node);
         else toggleOpen(id);
@@ -338,7 +386,64 @@ export function TrackerTree({ nodes, label, defaultExpanded, selectedUid, onOpen
         </div>
       );
 
-      if (!isBranch) return <div key={node.uid}>{row}</div>;
+      if (!isBranch) {
+        const questions = mode === "records" && isOpen ? (questionsByUid?.get(node.uid) ?? []) : [];
+        return (
+          <div key={node.uid}>
+            {row}
+            {questions.length > 0 && (
+              <div className="ms-[18px] border-s border-border ps-1">
+                {questions.map((q) => {
+                  const qid = questionRowId(q.key);
+                  const chosen = selectedKeys?.has(q.key) ?? false;
+                  const statuses = [q.wrong && wrongLabel, q.flagged && flaggedLabel]
+                    .filter(Boolean).join(" · ");
+                  return (
+                    <div
+                      key={q.key}
+                      role="treeitem"
+                      aria-level={depth + 2}
+                      aria-selected={chosen}
+                      aria-label={`${q.title}${statuses ? ` — ${statuses}` : ""}`}
+                      tabIndex={currentId === qid ? 0 : -1}
+                      ref={(el) => register(qid, el)}
+                      onClick={() => toggleQuestion(qid)}
+                      onKeyDown={(e) => handleKey(e, qid)}
+                      onFocus={() => setActiveId(qid)}
+                      className={cn(
+                        "flex min-h-11 cursor-pointer select-none items-center gap-2 rounded-md px-2 text-[13px] leading-tight outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary/40 active:bg-muted/60",
+                        chosen ? "bg-primary-soft text-foreground" : "text-muted-foreground hover:bg-muted/40 hover:text-foreground",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "flex size-4 shrink-0 items-center justify-center rounded border",
+                          chosen ? "border-primary bg-primary text-primary-foreground" : "border-border-strong",
+                        )}
+                        aria-hidden="true"
+                      >
+                        {chosen && <Check className="size-3" />}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate">{q.title}</span>
+                      {q.dismissed && (
+                        <span className="shrink-0 rounded bg-muted/60 px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                          {t("qbank.tracker.dismissed")}
+                        </span>
+                      )}
+                      <RecordCountChips
+                        wrong={q.wrong ? 1 : 0}
+                        flagged={q.flagged ? 1 : 0}
+                        wrongLabel={wrongLabel}
+                        flaggedLabel={flaggedLabel}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      }
 
       return (
         <div key={node.uid} className="relative">
