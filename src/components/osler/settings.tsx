@@ -1,9 +1,9 @@
 "use client";
 
 import * as React from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion } from "framer-motion";
 import { Settings as SettingsIcon, Sparkles, AlertTriangle, Keyboard, Languages, Download, Smartphone, FileArchive, Vibrate, ArrowLeft, ChevronRight, Info, Palette, User, Loader2, LifeBuoy, MonitorSmartphone, Layers, Bot, ShieldCheck } from "lucide-react";
-import { storage } from "@/lib/osler/storage";
+
 import { useI18n } from "@/components/osler/i18n-provider";
 import { type StringKey } from "@/lib/osler/i18n";
 import { cn } from "@/lib/utils";

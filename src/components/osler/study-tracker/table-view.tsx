@@ -23,7 +23,6 @@ import {
   type TrackerBoard,
   type TrackerItem,
   type TrackerSelectOption,
-  parseDueDate,
   todoProgress,
   setItemFieldValue,
   setItemStatus,

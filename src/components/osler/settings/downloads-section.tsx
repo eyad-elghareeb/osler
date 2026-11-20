@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Trash2, Check, Download, HardDrive, FolderTree, Layers, ChevronRight } from "lucide-react";
+import { Trash2, Download, HardDrive, FolderTree, Layers, ChevronRight } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/osler/i18n-provider";

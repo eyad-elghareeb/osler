@@ -11,7 +11,6 @@ import {
   Loader2,
   SwitchCamera,
   X,
-  RefreshCw,
   Link2,
 } from "lucide-react";
 import { Card } from "@/components/ui/card";

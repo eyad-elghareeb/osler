@@ -53,7 +53,7 @@
  */
 
 import * as React from "react";
-import { useSwipe } from "./use-gestures";
+
 import { haptic } from "@/lib/osler/native";
 
 export interface UseSwipeTabsOptions<TabId extends string> {

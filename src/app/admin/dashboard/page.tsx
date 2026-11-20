@@ -10,6 +10,7 @@ import { ContentInventory } from "@/components/osler/admin/content-inventory";
 import { AdminQuickActions } from "@/components/osler/admin/admin-quick-actions";
 import { Skeleton } from "@/components/ui/skeleton";
 import { RouteReady } from "@/components/osler/route-ready";
+import { FadeIn } from "@/components/osler/motion-primitives";
 
 /**
  * The 24h analytics digest pulls in Recharts — the heaviest dependency in
@@ -52,13 +53,22 @@ export default function AdminDashboardPage() {
         inlineIcon={LayoutDashboard}
       >
         <div className="space-y-6">
-          {/* StatsOverview renders its own skeleton stat tiles while its
-           * fetch is in flight, so the dashboard never shows a bare
-           * spinner — the layout is stable from the first paint. */}
-          <StatsOverview />
-          <ContentInventory />
-          <DashboardAnalyticsPreview />
-          <AdminQuickActions />
+          {/* Each block fades in on its own beat — the page never blanks, and
+              the hierarchy reads in order: decisions → context → trend → tools. */}
+          <FadeIn y={8}>
+            {/* Renders its own grouped skeleton tiles while the fetch is in
+                flight, so the layout is stable from the first paint. */}
+            <StatsOverview />
+          </FadeIn>
+          <FadeIn y={8} delay={0.05}>
+            <ContentInventory />
+          </FadeIn>
+          <FadeIn y={8} delay={0.1}>
+            <DashboardAnalyticsPreview />
+          </FadeIn>
+          <FadeIn y={8} delay={0.15}>
+            <AdminQuickActions />
+          </FadeIn>
         </div>
       </AdminPageFrame>
     </AdminRouteGuard>

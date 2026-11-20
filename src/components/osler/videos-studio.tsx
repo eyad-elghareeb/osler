@@ -11,13 +11,11 @@ import {
   ArrowLeft,
   Clock,
   Tag,
-  Loader2,
   Folder,
   Video as VideoIcon,
   ListVideo,
   BookOpen,
   ExternalLink,
-  Sun,
   ArrowDownUp,
   Check,
   CheckCircle2,
@@ -60,9 +58,6 @@ import { useI18n } from "./i18n-provider";
 import { HubSkeleton, EmptyState, ComingSoonState, PageHeader, SectionHeading, MetricBar, ContentUnavailableState } from "./ui-primitives";
 import { NavigationStack } from "./navigation-stack";
 import {
-  acquireWakeLock,
-  releaseWakeLock,
-  isWakeLockSupported,
   haptic,
 } from "@/lib/osler/native";
 import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
@@ -1061,7 +1056,7 @@ function VideoThumb({ video, eager, alt, iconClass }: {
       src={src}
       alt={alt}
       onError={() => setFailed((n) => n + 1)}
-      className="absolute inset-0 w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
+      className="absolute inset-0 w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
       loading={eager ? "eager" : "lazy"}
       decoding="async"
     />

@@ -8,7 +8,6 @@
  * when it is not an overlay.
  */
 
-import * as React from "react";
 import { Layers } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { useI18n } from "@/components/osler/i18n-provider";

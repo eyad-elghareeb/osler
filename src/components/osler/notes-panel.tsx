@@ -63,7 +63,6 @@ import {
   exportNotesZip,
   downloadNoteMarkdown,
   useNoteDraft,
-  MoveDestinationMenu,
   SelectionBar,
   NoteCard,
   EditorView,

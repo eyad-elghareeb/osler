@@ -33,11 +33,11 @@ import {
   groupResults,
   localiseResultTitle,
   filterByView,
-  VIEW_PLACEHOLDER_KEY,
   SEARCH_GROUP_LABEL_KEY,
   type SearchResult,
   type SearchKind,
 } from "@/lib/osler/search";
+import { VIEW_PLACEHOLDER_KEY } from "@/lib/osler/search/placeholder-keys";
 import { useI18n } from "./i18n-provider";
 import type { StringKey } from "@/lib/osler/i18n";
 import { cn } from "@/lib/utils";

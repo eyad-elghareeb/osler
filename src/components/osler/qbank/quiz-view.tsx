@@ -7,7 +7,7 @@ import { ENGINE_META } from "@/lib/osler/content";
 import { randomId } from "@/lib/osler/random";
 import { toast } from "@/hooks/use-toast";
 import type { ContentTreeNode } from "@/lib/osler/types";
-import { sessions, quizSettings as quizSettingsStore, type HighlightItem, type WrittenDraft } from "@/lib/osler/storage";
+import { type HighlightItem, type WrittenDraft } from "@/lib/osler/storage";
 import { HIGHLIGHT_COLOR_KEYS, ERASER_TOOL } from "@/lib/osler/highlight-palette";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -22,7 +22,7 @@ import { useSwipeTabs } from "@/hooks/use-swipe-tabs";
 import { useQuizSettings } from "@/hooks/use-quiz-settings";
 import { useProximitySidebar } from "@/hooks/use-proximity-sidebar";
 import { haptic } from "@/lib/osler/native";
-import { MOTION_DURATION, MOTION_EASE, MOTION_EASE_CSS, MOTION_SPRING, MOTION_TRANSITION, tabIndicator } from "@/lib/osler/motion";
+import { MOTION_DURATION, MOTION_EASE_CSS, MOTION_SPRING, tabIndicator } from "@/lib/osler/motion";
 import { gradeWithAI, createManualEvaluation } from "@/lib/osler/grading";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useTitlebarTheme } from "@/hooks/use-native";
@@ -31,6 +31,7 @@ import type { StringKey } from "@/lib/osler/i18n";
 import { MarkdownContent } from "./markdown-content";
 import { choiceLetter, matchSingleChordBinding, questionAssetBase, imageListOf, ContentImageFigure, SessionData, SessionQuestion, SessionToolRow, formatTime, formatMs } from "./shared";
 import { QuestionNavigatorSheet } from "./navigator-sheet";
+import { QBankTimer } from "./qbank-timer";
 import { ExplanationCard } from "./explanation-card";
 import { dirForContent } from "@/lib/osler/i18n";
 import { PeerChoicePercent } from "./peer-choice-percent";
@@ -114,76 +115,6 @@ import { FolderTreeNav } from "@/components/osler/folder-tree-nav";
 
 /** Two-column choice layout is considered from this many options on. */
 const TWO_COL_MIN_OPTIONS = 6;
-
-// Isolated, self-ticking timer. Owns its own interval so the rest of the
-// QuizView (notably the highlighter's DOM/selection) never re-renders per tick.
-// Render it with a `key` tied to the session start so a fresh session resets it.
-// Pause-aware: while the session is paused the clock is pinned to the pause
-// instant, so a paused exam never loses time — and can never expire behind the
-// pause overlay.
-function QBankTimer({ session, onExpire }: { session: SessionData; onExpire: () => void }) {
-  const { t } = useI18n();
-  const timed = session.mode === "timed" && session.timeEndsAt != null;
-  const paused = !!session.examPaused;
-  const [now, setNow] = React.useState(() => Date.now());
-  const onExpireRef = React.useRef(onExpire);
-  onExpireRef.current = onExpire;
-  const firedRef = React.useRef(false);
-
-  // The single tick source for both clocks. Pinning `now` to the pause instant
-  // freezes them; useLayoutEffect (not useEffect) so the resume frame re-syncs
-  // the wall clock BEFORE paint — otherwise the countdown would flash the
-  // un-credited remainder for one frame.
-  React.useLayoutEffect(() => {
-    if (paused) {
-      setNow(session.pauseStartedAt ?? Date.now());
-      return;
-    }
-    setNow(Date.now());
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    // Background tabs throttle timers — resync the wall clock the moment the
-    // tab is visible again so a hidden tab can't stall an exam countdown.
-    const resync = () => { if (!document.hidden) setNow(Date.now()); };
-    document.addEventListener("visibilitychange", resync);
-    return () => {
-      clearInterval(id);
-      document.removeEventListener("visibilitychange", resync);
-    };
-  }, [paused, session.pauseStartedAt]);
-
-  const remaining = session.timeEndsAt != null
-    ? Math.max(0, Math.ceil((session.timeEndsAt - now) / 1000))
-    : 0;
-
-  // Expiry is derived from the live clock and gated on "running", so the
-  // countdown can never end an exam it isn't counting down.
-  React.useEffect(() => {
-    if (paused || !timed || remaining > 0 || firedRef.current) return;
-    firedRef.current = true;
-    onExpireRef.current();
-  }, [paused, timed, remaining]);
-
-  const display = timed ? remaining : Math.floor((now - session.startedAt - (session.pausedMs ?? 0)) / 1000);
-  const warnSec = quizSettingsStore.getSync().timerWarnSec ?? 300;
-  const danger = timed && remaining < warnSec;
-
-  const label = timed ? t("qbank.session.timeRemaining") : t("qbank.session.elapsed");
-
-  return (
-    <div
-      role="timer"
-      aria-label={`${label}: ${formatTime(display)}`}
-      className={cn(
-        "flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-sm font-mono tabular-nums",
-        danger ? "bg-destructive text-destructive-foreground" : "bg-primary-foreground/15",
-        paused && "opacity-60"
-      )}
-    >
-      <Clock className="size-3.5" />
-      <span className="font-mono tabular-nums">{formatTime(display)}</span>
-    </div>
-  );
-}
 
 export function QuizView({
   session,

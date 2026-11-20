@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono, Cairo, Newsreader, Playfair_Display, JetBrains_Mono } from "next/font/google";
+import { Geist, Geist_Mono, Cairo, Newsreader, Playfair_Display, JetBrains_Mono, Google_Sans, Oswald } from "next/font/google";
 import "./globals.css";
 import { Toaster } from "@/components/ui/toaster";
 import { OslerThemeProvider, THEME_INIT_SCRIPT } from "@/components/osler/theme-provider";
@@ -18,6 +18,26 @@ const geistSans = Geist({
 const geistMono = Geist_Mono({
   variable: "--font-geist-mono",
   subsets: ["latin"],
+});
+
+// English UI face — a quiet geometric sans that keeps dense admin tables and
+// long study lists legible. LTR only: Arabic stays on Cairo (see globals.css).
+const googleSans = Google_Sans({
+  variable: "--font-google-sans",
+  subsets: ["latin"],
+  display: "swap",
+  // Arabic users never render this Latin face — don't preload it for them.
+  preload: false,
+});
+
+// Condensed display face for English section labels and numeric stat values.
+// Lazy like the other content faces: it is fetched only where it is used.
+const oswald = Oswald({
+  variable: "--font-oswald",
+  subsets: ["latin"],
+  weight: ["500", "600", "700"],
+  display: "swap",
+  preload: false,
 });
 
 // Editorial serif for Library article body — high readability, warm tone.
@@ -227,7 +247,7 @@ export const viewport = {
 
 import { OslerSessionProvider } from "@/lib/osler/session-context";
 import { RouteGuard } from "@/components/osler/route-guard";
-import { AccountConflictDialog } from "@/components/osler/account-conflict-dialog";
+import { AccountConflictDialog } from "@/components/osler/lazy-account-conflict";
 
 export default function RootLayout({
   children,
@@ -235,7 +255,12 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning className="dark" data-blur="off">
+    <html
+      lang="en"
+      suppressHydrationWarning
+      className={`dark ${geistSans.variable} ${geistMono.variable} ${newsreader.variable} ${playfair.variable} ${jetbrainsMono.variable} ${cairo.variable} ${googleSans.variable} ${oswald.variable}`}
+      data-blur="off"
+    >
       <head>
         <meta name="theme-color" content="#050911" media="(prefers-color-scheme: dark)" />
         <meta name="theme-color" content="#f9fcff" media="(prefers-color-scheme: light)" />
@@ -285,7 +310,7 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: BOOT_GATE_SCRIPT }} />
       </head>
       <body
-        className={`${geistSans.variable} ${geistMono.variable} ${newsreader.variable} ${playfair.variable} ${jetbrainsMono.variable} ${cairo.variable} antialiased bg-background text-foreground`}
+        className="antialiased bg-background text-foreground"
       >
         <SerwistProvider>
           <OslerThemeProvider>

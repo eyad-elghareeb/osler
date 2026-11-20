@@ -1,6 +1,5 @@
 "use client";
 
-import * as React from "react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { StructuredEditorProps, SectionLabel, ChaptersEditor } from "./shared";
 import { QuizEditor } from "./quiz-editor";

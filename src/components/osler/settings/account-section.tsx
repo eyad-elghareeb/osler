@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { motion, AnimatePresence } from "framer-motion";
-import { Trash2, AlertTriangle, Save, Download, User, Cloud, LogOut, KeyRound, Database, ShieldCheck, Loader2, Target, CheckCircle2 } from "lucide-react";
+import { Trash2, AlertTriangle, Save, Download, User, LogOut, KeyRound, Database, ShieldCheck, Loader2, Target, CheckCircle2 } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { CloudSyncStatusCard } from "@/components/osler/sync/cloud-sync-status";

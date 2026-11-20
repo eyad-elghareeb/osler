@@ -5,7 +5,6 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { ChartCard } from "@/components/osler/ui-primitives";
 import {
   ChartEmpty,
-  ChartLoading,
 } from "@/components/osler/analytics-primitives";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";

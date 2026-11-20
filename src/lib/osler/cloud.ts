@@ -7,7 +7,6 @@ import {
   type SyncKind,
   type DataSummary,
   type DataSummaryKind,
-  hasLocalData,
   setActiveAccountScope,
 } from "@/lib/osler/storage";
 import {

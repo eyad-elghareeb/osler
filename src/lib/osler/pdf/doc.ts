@@ -11,7 +11,7 @@ import { bidiReorder, fallbackArabicPres, hasArabic, shapeArabicLetters } from "
 import type { StringKey } from "@/lib/osler/i18n";
 import { C, DOC_THEMES, R, edge, type PdfDocTheme, type RGB, type SectionKey, type ThemePalette } from "./tokens";
 import { computeLayout, lh, sp, type Layout, type PdfPageConfig, type StyleMode } from "./layout";
-import { choiceLetter, clamp, makeT, normalizeText, ordinalSuffix, stripMd, tracked, tlabel, trunc, truncWords } from "./text";
+import { choiceLetter, clamp, makeT, normalizeText, ordinalSuffix, stripMd, tracked, tlabel, trunc } from "./text";
 import { imageBox } from "./images";
 import { F, hs, resolveFonts } from "./fonts";
 import { drawCheck, drawCross, drawInfo, drawPulseMark, drawWarning } from "./icons";

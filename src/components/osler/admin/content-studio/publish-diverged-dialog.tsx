@@ -15,7 +15,6 @@
  * Shared by the editor publish flow and the studio tree publish action.
  */
 
-import * as React from "react";
 import { AlertTriangle } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";

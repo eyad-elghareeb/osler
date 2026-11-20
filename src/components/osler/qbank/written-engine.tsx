@@ -16,7 +16,7 @@ import { useCountUp } from "@/hooks/use-count-up";
 import { type WrittenDraft, type WrittenEvaluation, type HighlightItem } from "@/lib/osler/storage";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { gradeWithAI, transcribePhoto } from "@/lib/osler/grading";
+import { transcribePhoto } from "@/lib/osler/grading";
 import type { ContentTreeNode } from "@/lib/osler/types";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { questionAssetBase, SessionQuestion } from "./shared";

@@ -21,7 +21,6 @@
  *  - Use `transform` + `opacity` only; never `width`/`height`/`top`/`left`.
  */
 
-import * as React from "react";
 import { motion, type HTMLMotionProps } from "framer-motion";
 import {
   MOTION_TRANSITION,

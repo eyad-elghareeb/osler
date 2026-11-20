@@ -1,4 +1,3 @@
-import * as React from "react";
 import { resolveContentAsset } from "@/lib/osler/richtext";
 import type { OsceStation, OsceDataImage, OsceExaminer } from "@/lib/osler/types";
 import {
@@ -609,7 +608,7 @@ export interface TranscriptEntry {
 export type OscePhase = "select" | "lobby" | "conversation" | "debrief";
 
 export interface Achievement {
-  icon: string;
+  icon: import("lucide-react").LucideIcon;
   label: string;
   desc: string;
   color: "gold" | "green" | "blue" | "purple";

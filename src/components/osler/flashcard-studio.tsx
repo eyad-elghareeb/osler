@@ -40,7 +40,7 @@ import type {
   Flashcard,
   FlashcardImage,
 } from "@/lib/osler/types";
-import { renderRichText, resolveContentAsset } from "@/lib/osler/richtext";
+import { resolveContentAsset } from "@/lib/osler/richtext";
 import { flashcardReview, type CardFontFamily } from "@/lib/osler/storage";
 import { formatDueIn, type ReviewRating } from "@/lib/osler/srs";
 import { useFlashcardSettings } from "@/hooks/use-flashcard-settings";
@@ -78,7 +78,6 @@ import {
   hasOnlyImages,
 } from "@/lib/osler/flashcard-note-text";
 import {
-  clozeIndices,
   expandCards,
   isClozeCard,
   sourceCardId,
@@ -109,7 +108,8 @@ import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
 import { useOslerRouter, routeFor } from "@/lib/osler/navigation";
 import { ctxLinkAttrs, syncUrlParam } from "@/lib/osler/deep-link";
 import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/walkthrough";
-import { downloadBlob } from "@/lib/osler/download";
+
+import { markdownToAnkiHtml, clozeToAnkiHtml, ankiField, appendImagesHtml, downloadTextFile } from "@/components/osler/flashcard/anki-export";
 
 type ViewMode = "decks" | "study" | "complete";
 
@@ -341,99 +341,6 @@ function findNextUnrated(
  *  context's 16KB budget on its own — and a truncated card preview is worth far
  *  more to an admin than a rejected report. */
 const TICKET_CARD_FIELD_MAX = 2_000;
-
-/* ── Anki export helpers ──────────────────────────────────────────────── */
-
-/**
- * Take a resolved asset URL/path and return the bare filename Anki uses to
- * reference media in its collection.media folder (e.g. `/osler-content/.../ecg.png`
- * → `ecg.png`). Absolute http(s) URLs and data URIs are returned untouched so
- * Anki can fetch/inline them directly.
- */
-function ankiMediaRef(resolved: string): string {
-  if (/^https?:\/\//.test(resolved) || resolved.startsWith("data:")) return resolved;
-  const clean = resolved.split(/[?#]/)[0];
-  const parts = clean.split("/");
-  return parts[parts.length - 1] || clean;
-}
-
-/**
- * Convert a card's markdown to HTML suitable for an Anki field. Delegates to
- * the shared renderer with an `imageSrc` hook that rewrites resolved image
- * URLs to bare media filenames ({@link ankiMediaRef}) so they line up with
- * files placed in Anki's collection.media folder.
- */
-function markdownToAnkiHtml(text: string, packPath: string): string {
-  return renderRichText(text ?? "", "flashcard", packPath, { imageSrc: ankiMediaRef });
-}
-
-/** Escape a string for safe use inside a double-quoted HTML attribute. */
-function escapeHtmlAttr(value: string): string {
-  return value
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-}
-
-/** Only allow http(s), mailto and image data: URIs in authored image/link URLs. */
-function safeContentUrl(url: string): boolean {
-  const trimmed = url.trim();
-  return /^(https?:|mailto:)/i.test(trimmed)
-    || /^data:image\/(png|jpeg|jpg|gif|webp|avif|bmp);/i.test(trimmed);
-}
-
-/**
- * Convert Anki cloze source to an Anki-importable HTML field. The `{{cN::..}}`
- * braces MUST survive (Anki parses them), so markdown is only applied to the
- * text *outside* the braces and to the answer text *inside* each brace.
- */
-function clozeToAnkiHtml(text: string, packPath: string): string {
-  if (!text) return "";
-  const clozeTokens: string[] = [];
-  // Extract each cloze, markdown-render its answer/hint, stash a placeholder.
-  const withoutCloze = text.replace(
-    /\{\{c(\d+)::(.*?)(?:::(.*?))?\}\}/g,
-    (_full, idx: string, answer: string, hint?: string) => {
-      const ans = markdownToAnkiHtml(answer, packPath);
-      const token = hint
-        ? `{{c${idx}::${ans}::${hint}}}`
-        : `{{c${idx}::${ans}}}`;
-      clozeTokens.push(token);
-      return `\u0000CLZ${clozeTokens.length - 1}\u0000`;
-    },
-  );
-  let h = markdownToAnkiHtml(withoutCloze, packPath);
-  h = h.replace(/\u0000CLZ(\d+)\u0000/g, (_m, i: string) => clozeTokens[Number(i)] ?? "");
-  return h;
-}
-
-/** Escape a field for a tab-separated Anki import (tabs and newlines are structural). */
-function ankiField(html: string): string {
-  return html.replace(/\t/g, " ").replace(/\r?\n/g, "<br>");
-}
-
-/** Append `<img>` tags for a card's structured image field(s) to a field's HTML. */
-function appendImagesHtml(html: string, images: FlashcardImage[], packPath: string): string {
-  if (images.length === 0) return html;
-  const imgs = images
-    .map((img) => {
-      if (!safeContentUrl(img.src)) return "";
-      const ref = escapeHtmlAttr(ankiMediaRef(resolveContentAsset(img.src, "flashcard", packPath)));
-      const alt = (img.alt ?? "").replace(/"/g, "&quot;");
-      const caption = img.caption
-        ? `<div>${markdownToAnkiHtml(img.caption, packPath)}</div>`
-        : "";
-      return `<img src="${ref}" alt="${alt}" loading="lazy" decoding="async">${caption}`;
-    })
-    .join("");
-  return html ? `${html}<br>${imgs}` : imgs;
-}
-
-/** Trigger a browser download for a text blob. */
-function downloadTextFile(filename: string, content: string, mime: string) {
-  downloadBlob(new Blob([content], { type: mime }), filename);
-}
 
 /* ── Cloze handling ───────────────────────────────────────────────────── */
 

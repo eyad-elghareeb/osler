@@ -19,8 +19,6 @@ import {
   Clock,
   Download,
   Folder,
-  Notebook,
-  Plus,
   Tag,
   Trash2,
   X,
@@ -29,7 +27,7 @@ import {
   ExternalLink,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { Button } from "@/components/ui/button";
+
 import {
   Select,
   SelectContent,
@@ -47,7 +45,7 @@ import {
 import { notes as notesStore, type NoteRecord, type NoteFolderRecord } from "@/lib/osler/storage";
 import { haptic } from "@/lib/osler/native";
 import { useI18n } from "../i18n-provider";
-import { MilkdownEditor } from "../milkdown-editor";
+import { MilkdownEditor } from "@/components/osler/lazy-tools";
 import { downloadBlob } from "@/lib/osler/download";
 
 /* ── Time-ago formatter ─────────────────────────────────────────────── */

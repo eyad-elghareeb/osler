@@ -1,11 +1,11 @@
 "use client";
 
 import * as React from "react";
-import { ClipboardCheck, Check, Pause, Sparkles, BookOpen, PenTool, Activity, Keyboard, Layers, Video as VideoIcon, FileBadge } from "lucide-react";
-import { contentToQuestions as poolContentToQuestions, countQuestions as poolCountQuestions, buildQuestionPool, type OnlyMode, type PoolQuestion } from "@/lib/osler/qbank-pool";
+import { ClipboardCheck, Check, Sparkles, BookOpen, PenTool, Activity, Layers, Video as VideoIcon, FileBadge } from "lucide-react";
+import { contentToQuestions as poolContentToQuestions, countQuestions as poolCountQuestions, type OnlyMode, type PoolQuestion } from "@/lib/osler/qbank-pool";
 import type { AnyContent, ContentImage, EngineType, ContentTreeNode } from "@/lib/osler/types";
 import { sessions, type SavedSession, type WrittenDraft, type HighlightItem } from "@/lib/osler/storage";
-import { renderRichText, resolveContentAsset } from "@/lib/osler/richtext";
+import { resolveContentAsset } from "@/lib/osler/richtext";
 import { HIGHLIGHT_COLOR_KEYS } from "@/lib/osler/highlight-palette";
 import { cn } from "@/lib/utils";
 import { parseBinding, chordMatches } from "@/lib/osler/shortcuts";

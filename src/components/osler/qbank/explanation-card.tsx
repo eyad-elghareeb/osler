@@ -1,7 +1,6 @@
 "use client";
 
-import * as React from "react";
-import { motion, animate } from "framer-motion";
+import { motion } from "framer-motion";
 import { Check, X, Sparkles } from "lucide-react";
 import type { ContentTreeNode } from "@/lib/osler/types";
 import { type HighlightItem } from "@/lib/osler/storage";

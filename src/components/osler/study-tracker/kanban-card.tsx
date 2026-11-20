@@ -18,7 +18,6 @@ import {
   type TrackerLink,
   type TrackerSelectOption,
   dateNum,
-  parseDueDate,
   todoBlocks,
   todoProgress,
   setItemStatus,

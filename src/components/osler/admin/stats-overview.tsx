@@ -2,15 +2,15 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Users, Activity, FileText, ClipboardList, RefreshCw, Ticket, GraduationCap, type LucideIcon } from "lucide-react";
+import { Users, Activity, FileText, ClipboardList, RefreshCw, Ticket, GraduationCap, Inbox, Layers, CheckCircle2, type LucideIcon } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
-import { EmptyState, StatTile, MetricBar } from "@/components/osler/ui-primitives";
+import { cn } from "@/lib/utils";
+import { EmptyState, StatTile, SectionHeading } from "@/components/osler/ui-primitives";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { haptic } from "@/lib/osler/native";
 import { adminApi, type AdminStats } from "@/components/osler/admin/admin-api";
 import { isEngineEnabled } from "@/lib/osler/config";
-import { cn } from "@/lib/utils";
 import { OptInBlock, useAutoPrime } from "@/components/osler/admin/opt-in-data";
 
 /**
@@ -19,11 +19,10 @@ import { OptInBlock, useAutoPrime } from "@/components/osler/admin/opt-in-data";
  * Premium recipe: while the stats fetch is in flight, render a row of
  * skeleton stat tiles that mirror the real tile layout (label + value
  * + icon) so the transition to populated content is seamless. When the
- * stats land, each tile shows its value plus a `MetricBar` that relates
- * the stat to the max across the row — giving an instant visual sense
- * of relative scale without a separate chart. Nothing loads on page
- * open: the row waits for an explicit click (OptInBlock) so an idle
- * dashboard visit costs the database nothing.
+ * stats land, tiles are split into "needs attention" and "overview" so the
+ * numbers that ask for a decision are not buried among totals. Nothing
+ * loads on page open: the row waits for an explicit click (OptInBlock) so
+ * an idle dashboard visit costs the database nothing.
  */
 export function StatsOverview() {
   const { t } = useI18n();
@@ -74,36 +73,29 @@ export function StatsOverview() {
     );
   }
 
-  // Loading skeleton — 6 placeholder tiles mirroring the real layout.
+  // Loading skeleton — mirrors the two grouped rows of real tiles.
   if (!stats) {
     return (
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
-        {[0, 1, 2, 3, 4, 5].map((i) => (
-          <div key={i} className="osler-stat-tile">
-            <div className="flex items-center justify-between mb-2">
-              <Skeleton className="h-3 w-20" />
-              <Skeleton className="size-4 rounded" />
+      <div className="space-y-5">
+        {[0, 1].map((group) => (
+          <div key={group} className="space-y-3">
+            <Skeleton className="h-3 w-28" />
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="osler-stat-tile">
+                  <div className="flex items-center justify-between mb-2">
+                    <Skeleton className="h-3 w-20" />
+                    <Skeleton className="size-4 rounded" />
+                  </div>
+                  <Skeleton className="h-7 w-16" />
+                </div>
+              ))}
             </div>
-            <Skeleton className="h-7 w-16 mb-3" />
-            <Skeleton className="h-1 w-full rounded-full" />
           </div>
         ))}
       </div>
     );
   }
-
-  // Compute the max numeric value across the six stats so each tile's
-  // MetricBar shows relative scale (0..max). All six stats are counts,
-  // so the comparison is meaningful.
-  const values = [
-    stats.userCount,
-    stats.sessionCount,
-    stats.contentCount,
-    stats.pendingCount,
-    stats.ticketCount ?? 0,
-    stats.activeExams ?? 0,
-  ];
-  const max = Math.max(...values, 1);
 
   const tiles: Array<{
     label: string;
@@ -112,6 +104,8 @@ export function StatsOverview() {
     color: "primary" | "success" | "warning" | "destructive" | "info";
     footerNote?: string;
     href: string;
+    /** True only when the count is an outstanding action, not a total. */
+    attention?: boolean;
   }> = [    {
       label: t("admin.stats.users"),
       value: stats.userCount,
@@ -140,6 +134,7 @@ export function StatsOverview() {
       value: stats.pendingCount,
       icon: ClipboardList,
       color: stats.pendingCount ? "warning" : "primary",
+      attention: stats.pendingCount > 0,
       href: "/admin/review",
     },
     {
@@ -147,6 +142,7 @@ export function StatsOverview() {
       value: stats.ticketCount ?? 0,
       icon: Ticket,
       color: (stats.ticketCount ?? 0) ? "warning" : "primary",
+      attention: (stats.ticketCount ?? 0) > 0,
       // Total non-deleted tickets, when it differs from the headline.
       footerNote: (stats.ticketTotalCount ?? 0) > (stats.ticketCount ?? 0)
         ? t("admin.stats.ticketTotal", { n: String(stats.ticketTotalCount ?? 0) })
@@ -161,6 +157,9 @@ export function StatsOverview() {
           value: stats.activeExams ?? 0,
           icon: GraduationCap,
           color: ((stats.pendingGrading ?? 0) > 0 ? "warning" : "primary") as "warning" | "primary",
+          // Active exams are context, not work; only pending grading is an
+          // outstanding action.
+          attention: (stats.pendingGrading ?? 0) > 0,
           // Written answers still awaiting a grade — the number an admin
           // actually needs to act on next.
           footerNote: (stats.pendingGrading ?? 0) > 0
@@ -171,9 +170,15 @@ export function StatsOverview() {
       : []),
   ];
 
-  return (
-    <div className={cn("grid grid-cols-2 gap-3 md:grid-cols-3", isEngineEnabled("exam") ? "lg:grid-cols-6" : "lg:grid-cols-5")}>
-      {tiles.map((tile) => (
+  // Split by intent: only NON-ZERO outstanding work belongs under "needs
+  // attention". A quiet instance must not claim there is work to do, and
+  // active exams are context unless something is actually awaiting grading.
+  const actionTiles = tiles.filter((tile) => tile.attention);
+  const contextTiles = tiles.filter((tile) => !tile.attention);
+
+  const renderTiles = (list: typeof tiles) => (
+    <div className={cn("grid grid-cols-2 gap-3", list.length === 2 ? "sm:grid-cols-2" : "sm:grid-cols-3")}>
+      {list.map((tile) => (
         <StatTile
           key={tile.label}
           label={tile.label}
@@ -182,23 +187,30 @@ export function StatsOverview() {
           color={tile.color}
           onClick={() => go(tile.href)}
           footer={
-            <>
-              <MetricBar
-                value={tile.value}
-                max={max}
-                color={tile.color}
-                label={tile.label}
-                className="mt-3"
-              />
-              {tile.footerNote && (
-                <p className="text-[11px] text-muted-foreground mt-1.5 tabular-nums">
-                  {tile.footerNote}
-                </p>
-              )}
-            </>
+            tile.footerNote ? (
+              <p className="text-[11px] text-muted-foreground mt-1.5 tabular-nums">{tile.footerNote}</p>
+            ) : undefined
           }
         />
       ))}
+    </div>
+  );
+
+  return (
+    <div className="space-y-5">
+      <section className="space-y-3">
+        <SectionHeading icon={Inbox}>{t("admin.dashboard.attention")}</SectionHeading>
+        {actionTiles.length > 0 ? renderTiles(actionTiles) : (
+          <div className="osler-card--compact flex items-center gap-2 text-sm text-muted-foreground">
+            <CheckCircle2 className="size-4 text-success shrink-0" aria-hidden="true" />
+            {t("admin.dashboard.allClear")}
+          </div>
+        )}
+      </section>
+      <section className="space-y-3">
+        <SectionHeading icon={Layers}>{t("admin.dashboard.overview")}</SectionHeading>
+        {renderTiles(contextTiles)}
+      </section>
     </div>
   );
 }

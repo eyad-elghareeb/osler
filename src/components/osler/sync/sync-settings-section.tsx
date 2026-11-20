@@ -1,6 +1,5 @@
 "use client";
 
-import * as React from "react";
 import { motion } from "framer-motion";
 import { Smartphone } from "lucide-react";
 import { NetworkSyncPanel } from "./network-sync-panel";

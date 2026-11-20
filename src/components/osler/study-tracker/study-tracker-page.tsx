@@ -27,7 +27,6 @@ import {
   updateItem,
   useTracker,
   groupLanes,
-  todayLocal,
   type TrackerBoard,
   type TrackerGroupBy,
   type TrackerItem,

@@ -123,7 +123,7 @@ function BootScreen() {
       aria-label={t("common.loading")}
       className="min-h-dvh w-full flex flex-col items-center justify-center gap-4 bg-background px-6"
     >
-      <OslerMark className="w-16 h-16 rounded-2xl shadow-e2" />
+      <OslerMark className="w-16 h-16 rounded-xl shadow-e2" />
       <div className="text-center">
         {/* The name/tagline come from the loaded osler.config.json, which the
             client provider resolves AFTER the static prerender painted the

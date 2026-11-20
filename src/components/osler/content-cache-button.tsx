@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Download, Check, Loader2, Trash2, CloudOff, AlertCircle } from "lucide-react";
+import { Download, Check, Loader2, CloudOff, AlertCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useContentCache } from "@/hooks/use-content-cache";
 import { useI18n } from "@/components/osler/i18n-provider";

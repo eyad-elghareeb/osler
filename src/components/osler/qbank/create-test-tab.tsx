@@ -2,11 +2,11 @@
 
 import * as React from "react";
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
-import { ChevronRight, Minus, Flag, X, Clock, RotateCcw, Plus, ListChecks, Timer as TimerIcon, Sparkles, FileText, Folder, Layers, ArrowLeft, ArrowUpDown, Tag } from "lucide-react";
+import { Minus, Flag, X, Clock, RotateCcw, Plus, ListChecks, Timer as TimerIcon, Sparkles, FileText, Folder, Layers, ArrowUpDown, Tag } from "lucide-react";
 import { ENGINE_META } from "@/lib/osler/content";
 import { buildQuestionPool, filterPoolByTags, filterPoolByProgress, filterPoolByChapters, filterPoolByQuestionType, filterPoolByDifficulty, getChapters, isProgressFilterActive, pickQuestions, poolFamilyForEngine, poolHasSolvedQuestions, sharedPoolFamily, canPoolTogether, toggleProgressFilter, type ChapterSummary, type PoolQuestion, type OnlyMode, type OrderMode, type ProgressResolution } from "@/lib/osler/qbank-pool";
 import type { AnyContent, EngineType, ContentTreeNode } from "@/lib/osler/types";
-import { sessions, quizSettings, type WrittenDraft } from "@/lib/osler/storage";
+import { quizSettings, type WrittenDraft } from "@/lib/osler/storage";
 import { cn } from "@/lib/utils";
 import { toast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button";
@@ -15,8 +15,8 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { SectionHeading, HubSkeleton, OslerCard, SelectableCard, Pill } from "@/components/osler/ui-primitives";
 import { ContentFolderBrowser } from "@/components/osler/content-folder-browser";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Progress } from "@/components/ui/progress";
-import { TestMode, PackEntry, ENGINE_ICONS, findNodeByUid, Lightbulb, SummaryRow, countQuestions } from "./shared";
+
+import { TestMode, PackEntry, findNodeByUid, Lightbulb, SummaryRow, countQuestions } from "./shared";
 import type { AutoBlockRun } from "@/lib/osler/session-options";
 import { Switch } from "@/components/ui/switch";
 
@@ -617,7 +617,7 @@ export function CreateTestTab({
           <div className="mt-4 flex flex-wrap gap-2">
             {([
               { id: "all" as const, label: t("qbank.create.onlyAll"), icon: Layers },
-              { id: "new" as const, label: t("qbank.create.onlyNew"), icon: Sparkles },
+              { id: "new" as const, label: t("qbank.create.onlyNew"), icon: FileText },
               { id: "wrong" as const, label: t("qbank.create.onlyWrong"), icon: RotateCcw },
               { id: "flagged" as const, label: t("qbank.create.onlyFlagged"), icon: Flag },
             ]).map((opt) => (
@@ -899,7 +899,7 @@ export function CreateTestTab({
             </div>
             {autoSplit && plannedSessions > 0 && (
               <div className="flex basis-full items-start gap-2 rounded-xl border border-primary/20 bg-primary/[0.03] px-3 py-2.5">
-                <Sparkles className="mt-0.5 size-3.5 shrink-0 text-primary" />
+                <Layers className="mt-0.5 size-3.5 shrink-0 text-primary" />
                 <div className="min-w-0">
                   <p className="text-xs leading-relaxed text-muted-foreground">
                     {t("qbank.create.autoSplitPreview", { n: plannedSessions, size: sessionSize, total: totalAvailable })}

@@ -14,20 +14,7 @@ import {
   ArrowRight,
   Copy,
   Check,
-  FileEdit,
-  ExternalLink,
-  Layers,
-  Sparkles,
-  FileCode,
-  CheckCircle2,
-  Clock,
-  AlertCircle,
   X,
-  BookOpen,
-  ListChecks,
-  Brain,
-  Stethoscope,
-  Video,
 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
@@ -42,7 +29,7 @@ import {
 } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import type { ContentTreeNode } from "@/components/osler/admin/content-tree-pane";
-import { CATEGORIES, folderPathOf, type CategoryDef } from "./types";
+import { CATEGORIES, type CategoryDef } from "./types";
 import { NodeIcon, NodeBadges } from "./ui";
 
 export interface FlatSearchItem {

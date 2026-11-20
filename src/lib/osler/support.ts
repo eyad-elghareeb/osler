@@ -12,7 +12,6 @@
 import {
   CloudApiError,
   fetchMySupportTickets,
-  fetchSupportThread,
   fetchSupportThreads,
   fetchSupportTicketsStatus,
   readCloudSession,

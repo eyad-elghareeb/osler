@@ -10,12 +10,10 @@
  * change instead of a five-file change.
  */
 
-import * as React from "react";
 import {
   FileText,
   FileJson,
   FolderOpen,
-  Folder,
   Image as ImageIcon,
   File,
   CheckCircle2,

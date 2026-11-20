@@ -7,7 +7,6 @@
  * browsers don't render PDFs in iframes.
  */
 
-import * as React from "react";
 import { FileText, ExternalLink, Download } from "lucide-react";
 import { useI18n } from "./i18n-provider";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -20,7 +19,7 @@ export function PdfViewer({ url, title }: { url: string; title: string }) {
   if (isMobile) {
     return (
       <div className="flex-1 flex flex-col items-center justify-center px-6 py-16 gap-6 bg-muted/20">
-        <div className="w-20 h-20 rounded-2xl bg-warning-soft text-warning flex items-center justify-center">
+        <div className="w-20 h-20 rounded-xl bg-warning-soft text-warning flex items-center justify-center">
           <FileText className="size-10" />
         </div>
         <div className="text-center max-w-xs">

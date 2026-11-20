@@ -19,8 +19,8 @@ import { FolderSearch, Loader2, Search, TriangleAlert } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+
+
 import {
   Dialog,
   DialogContent,

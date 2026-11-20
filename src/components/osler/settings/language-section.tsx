@@ -1,7 +1,6 @@
 "use client";
 
-import * as React from "react";
-import { Sparkles, Check, Globe, Languages } from "lucide-react";
+import { ArrowLeftRight, Check, Globe, Languages } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { LANGUAGES, UI_LANGS, type UiLang, type ContentLangFilter, type StringKey } from "@/lib/osler/i18n";
@@ -129,7 +128,7 @@ export function LanguageSettingsSection() {
 
         {/* RTL note */}
         <div className="mt-6 p-3 rounded-lg bg-muted/30 border border-border flex items-start gap-2 text-xs text-muted-foreground">
-          <Sparkles className="size-3.5 mt-0.5 shrink-0 text-primary" />
+          <ArrowLeftRight className="size-3.5 mt-0.5 shrink-0 text-primary" />
           <span>{t("settings.language.rtlNote")}</span>
         </div>
       </Card>

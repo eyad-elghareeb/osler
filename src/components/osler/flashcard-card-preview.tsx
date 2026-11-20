@@ -16,8 +16,7 @@
  * student session cannot drift — the only variable is the asset base.
  */
 
-import * as React from "react";
-import { Lightbulb, Sparkles } from "lucide-react";
+import { Braces, CheckCircle2, Lightbulb } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
 import type { Flashcard, FlashcardImage } from "@/lib/osler/types";
@@ -145,7 +144,7 @@ export function FlashcardCardPreview({
       <div className={cn("grid gap-3", className)}>
         <CardFace
           label={t("flash.cloze")}
-          icon={Sparkles}
+          icon={Braces}
           html={html}
           images={frontImages}
           base={base}
@@ -182,7 +181,7 @@ export function FlashcardCardPreview({
       <div className="grid gap-2 border-t border-border pt-3">
         <CardFace
           label={t("flash.answer")}
-          icon={Sparkles}
+          icon={CheckCircle2}
           html={renderCardMarkdown(card.back ?? "", base)}
           images={backImages}
           base={base}

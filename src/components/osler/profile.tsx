@@ -11,7 +11,6 @@ import {
   Clock,
   TrendingUp,
   Calendar,
-  CalendarDays,
   Zap,
   Flame,
   Star,
@@ -19,7 +18,6 @@ import {
   Medal,
   CheckCircle2,
   BookOpen,
-  Settings as SettingsIcon,
   Cog,
   NotebookPen,
   Wifi,
@@ -29,7 +27,6 @@ import {
   Timer,
   Repeat2,
   Gauge,
-  TrendingDown,
   AlertTriangle,
 } from "lucide-react";
 import {
@@ -55,7 +52,7 @@ import type { StringKey } from "@/lib/osler/i18n";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { Button } from "@/components/ui/button";
+
 import { withChunkBoundary } from "./lazy-tools";
 import { resilientImport } from "@/lib/osler/dynamic-import";
 // Split: the sync modal pulls PeerJS + MQTT (+QR) — ~160KB that has no
@@ -67,7 +64,6 @@ const SyncModal = withChunkBoundary(dynamic(
 ));
 import { haptic } from "@/lib/osler/native";
 import {
-  PageHeader,
   StatTile as SharedStatTile,
   OslerCard,
   HubSkeleton,
