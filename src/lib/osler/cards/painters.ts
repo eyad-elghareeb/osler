@@ -91,6 +91,7 @@ function layoutHeadline(
   type: HeadlineType,
   maxWidth: number,
   maxHeight?: number,
+  depth = 0,
 ): HeadlineLayout {
   const eyebrowText = spec.headline.eyebrow?.trim();
   const eyebrow: LineBlock | null = eyebrowText
@@ -201,7 +202,7 @@ function layoutHeadline(
   if (maxHeight && total > maxHeight) {
     const factor = Math.max(0.5, maxHeight / total);
     // Guard the floor: re-measuring at the same scale would recurse forever.
-    if (factor < 0.995) return layoutHeadline(ctx, spec, scaleType(type, factor), maxWidth, maxHeight);
+    if (factor < 0.995 && depth < 4) return layoutHeadline(ctx, spec, scaleType(type, factor), maxWidth, maxHeight, depth + 1);
   }
 
   return { eyebrow, title, accent, support, chipsHeight, totalHeight: total, statRows: rowCount, type };

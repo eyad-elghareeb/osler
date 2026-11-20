@@ -570,19 +570,19 @@ export function TrackerTab({
     if (selectedKeys.size === 0) return;
     setReviewStarting(true);
     const pool: PoolQuestion[] = [];
-    // Group selected keys by sourceUid to minimize content loads.
-    const bySource = new Map<string, string[]>();
-    for (const key of selectedKeys) {
-      const [uid, qid] = key.split(":");
-      const list = bySource.get(uid) ?? [];
-      list.push(qid);
-      bySource.set(uid, list);
-    }
     try {
+      // Group selected keys by sourceUid to minimize content loads.
+      const bySource = new Map<string, string[]>();
+      for (const key of selectedKeys) {
+        const [uid, qid] = key.split(":");
+        const list = bySource.get(uid) ?? [];
+        list.push(qid);
+        bySource.set(uid, list);
+      }
+      let firstUid: string | undefined;
       for (const [uid, qids] of bySource.entries()) {
-        // Selecting a pack in the tree does not necessarily open its preview,
-        // so its content may never have been loaded. Fetch it on demand —
-        // otherwise "Select all → Start review" silently starts nothing.
+        // Selecting a pack in the tree does not open its preview, so its
+        // content may never have been loaded. Fetch it on demand.
         let content = contentByUid.get(uid);
         if (!content) {
           try {
@@ -596,23 +596,34 @@ export function TrackerTab({
         const byId = new Map(stamped.map((q) => [q.id, q]));
         for (const qid of qids) {
           const q = byId.get(qid);
-          if (q) pool.push(q);
+          if (q) {
+            pool.push(q);
+            firstUid ??= q.sourceUid ?? uid;
+          }
         }
       }
+      if (pool.length === 0) return;
+      // Prefer the node's engine — on-demand content never reaches contentByUid.
+      const engine: EngineType = firstUid
+        ? nodeByUid.get(firstUid)?.type
+          ?? (contentByUid.get(firstUid)?.type as EngineType | undefined)
+          ?? "quiz"
+        : "quiz";
+      onStartCustomSession(pool, {
+        title: `${pool.length} ${t("qbank.tracker.startReview")}`,
+        engine,
+        mode: "tutor",
+        dismissAfterCorrect,
+        progressResolution,
+      });
+      setSelectedKeys(new Set());
+      haptic("success");
+    } catch (error) {
+      console.error("[tracker] Failed to start review:", error);
+      toast({ title: t("qbank.tracker.reviewFailed"), variant: "destructive" });
     } finally {
       setReviewStarting(false);
     }
-    if (pool.length === 0) return;
-    onStartCustomSession(pool, {
-      title: `${pool.length} ${t("qbank.tracker.startReview")}`,
-      engine: pool[0]?.sourceUid ? (contentByUid.get(pool[0].sourceUid!)?.type as EngineType) ?? "quiz" : "quiz",
-      mode: "tutor",
-      dismissAfterCorrect,
-      progressResolution,
-    });
-    // Clear selection after starting.
-    setSelectedKeys(new Set());
-    haptic("success");
   };
 
   const toggleSelected = (key: string) => {
@@ -1422,7 +1433,7 @@ export function TrackerTab({
                 {t("qbank.tracker.removeOnCorrect")}
               </label>
               <Button
-                onClick={() => void handleStartReview()}
+                onClick={() => { haptic("selection"); void handleStartReview(); }}
                 disabled={selectedKeys.size === 0 || !onStartCustomSession || reviewStarting}
                 loading={reviewStarting}
                 size="sm"

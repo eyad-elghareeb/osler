@@ -2321,6 +2321,7 @@ const QSTATS_REFRESH_HOURS = new Set([0, 12]);
 async function refreshQuestionStatsCache(env: Env): Promise<void> {
   await ensureShardSchema(env, "telemetry");
   const db = telemetryDb(env);
+  const minSample = qstatsMinSample(env);
   try {
     const [cached, sources] = await Promise.all([
       db.prepare("SELECT uid, source_max_updated FROM question_choice_stats_cache").all<{ uid: string; source_max_updated: number }>(),
@@ -2329,11 +2330,11 @@ async function refreshQuestionStatsCache(env: Env): Promise<void> {
         LEFT JOIN question_choice_stats_cache c ON c.uid = s.uid
         GROUP BY s.uid
         HAVING MAX(s.updated_at) > COALESCE(c.source_max_updated, -1)
+           OR COALESCE(c.min_sample, -1) < ?
         ORDER BY (c.uid IS NULL) DESC, COALESCE(c.computed_at, 0) ASC
-        LIMIT 500`).all<{ uid: string; max_updated: number }>(),
+        LIMIT 500`).bind(minSample).all<{ uid: string; max_updated: number }>(),
     ]);
     const watermarks = new Map((cached.results ?? []).map((r) => [r.uid, r.source_max_updated]));
-    const minSample = qstatsMinSample(env);
     const computedAt = now();
     for (const source of sources.results ?? []) {
       if ((watermarks.get(source.uid) ?? -1) >= source.max_updated) continue;
@@ -2346,7 +2347,8 @@ async function refreshQuestionStatsCache(env: Env): Promise<void> {
          VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(uid) DO UPDATE SET
            stats = excluded.stats, percentages = excluded.percentages,
-           computed_at = excluded.computed_at, source_max_updated = excluded.source_max_updated`
+           computed_at = excluded.computed_at, source_max_updated = excluded.source_max_updated,
+            min_sample = excluded.min_sample`
       ).bind(source.uid, JSON.stringify(stats), JSON.stringify(toPercentages(stats)), computedAt, source.max_updated, minSample).run();
     }
   } catch (error) {
@@ -3387,6 +3389,17 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
         images: [],
         items: [],
       });
+    }
+  }
+  // Full-regeneration path: buildFolderNode carries the previous rank so a
+  // failed config read can preserve it. On a SUCCESSFUL read we must also
+  // delete ranks the admin removed — otherwise the carried value is written
+  // straight back. (The truncated path does this inside persistManifestTree.)
+  if (contentOrder) {
+    for (const [fp, node] of nodes.entries()) {
+      const rank = contentOrder[contentOrderKey(category, fp)];
+      if (rank !== undefined) node.order = rank;
+      else delete node.order;
     }
   }
   const roots: any[] = [];
@@ -4641,7 +4654,7 @@ async function handleQuestionStatsGet(url: URL, env: Env, origin: string, log: L
     const cached = await telemetryDb(env).prepare(
       "SELECT stats, percentages, computed_at, min_sample FROM question_choice_stats_cache WHERE uid = ?"
     ).bind(uid).first<{ stats: string; percentages: string; computed_at: number; min_sample: number }>();
-    if (cached && (cached.min_sample ?? 0) === qstatsMinSample(env)) {
+    if (cached && (cached.min_sample ?? 0) <= qstatsMinSample(env)) {
       // Re-apply the CURRENT privacy gate. The cron wrote it at its own
       // config, but an operator can raise QBANK_STATS_MIN_SAMPLE and redeploy;
       // serving the older, smaller cohorts for 12h would violate the new rule.

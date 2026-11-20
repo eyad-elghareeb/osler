@@ -955,6 +955,7 @@ export const ar = {
     "qbank.tracker.noRecords": "لا توجد سجلات بعد: أجب عن بعض الأسئلة وستظهر إحصاءاتك هنا.",
     "qbank.tracker.selectAll": "تحديد الكل",
     "qbank.tracker.startReview": "ابدأ جلسة مراجعة",
+    "qbank.tracker.reviewFailed": "تعذّر بدء جلسة المراجعة.",
     "qbank.tracker.keepInTracker": "أبقِ في المتعقّب",
     "qbank.tracker.removeOnCorrect": "احذف عند الإجابة الصحيحة",
     "qbank.tracker.wrongDesc": "الأسئلة اللي محتاجة مراجعة، مجمّعة حسب الحزمة اللي جت منها.",

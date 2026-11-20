@@ -6,25 +6,62 @@
  */
 const DANGEROUS_SCHEME = /^(?:javascript|data|vbscript|file):/i;
 
-/** Markdown inline links: `[label](target)` and `[label](<target>)`. */
+/** Decode numeric/named entities and drop control characters an author could
+ *  hide a scheme behind (e.g. `jav&#x61;script:` or `java\tscript:`). */
+function normaliseTarget(raw: string): string {
+  return raw
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(Number(dec)))
+    .replace(/&(?:Tab|NewLine);/gi, " ")
+    .replace(/[\u0000-\u001f\u007f]/g, "")
+    .trim()
+    .replace(/^<|>$/g, "")
+    .trim();
+}
+
+function isDangerous(raw: string, allowImageData = false): boolean {
+  const target = normaliseTarget(raw);
+  if (allowImageData && /^data:image\//i.test(target)) return false;
+  return DANGEROUS_SCHEME.test(target);
+}
+
+/** Markdown inline links/images: `[label](target)` and `[label](<target>)`. */
 function sanitizeInlineLinks(markdown: string): string {
-  return markdown.replace(/(\[[^\]]*\]\(\s*)(<?)([^)>\s]+)(>?)(\s*"[^"]*")?(\s*\))/g,
-    (_full, head: string, open: string, target: string, close: string, title: string | undefined, tail: string) =>
-      DANGEROUS_SCHEME.test(target.replace(/^<|>$/g, ""))
-        ? `${head}${open}#${close}${title ?? ""}${tail}`
-        : _full,
+  return markdown.replace(/(\[[^\]]*\]\(\s*)([^)]+)(\s*\))/g,
+    (full, head: string, targetAndTitle: string, tail: string) => {
+      const isImage = head.startsWith("![");
+      const target = targetAndTitle.trim().split(/\s+/)[0] ?? "";
+      return isDangerous(target, isImage) ? `${head}#${tail}` : full;
+    },
+  );
+}
+
+/** Reference-style definitions: `[label]: javascript:…`. */
+function sanitizeReferenceDefinitions(markdown: string): string {
+  return markdown.replace(/^(\s*\[[^\]]+\]:[ \t]*)(\S[^\s]*)/gm,
+    (full, head: string, target: string) => isDangerous(target) ? `${head}#` : full,
+  );
+}
+
+/** Autolinks: `<javascript:alert(1)>`. */
+function sanitizeAutolinks(markdown: string): string {
+  return markdown.replace(/<([a-zA-Z][a-zA-Z0-9+.-]*:)[^\s>]*>/g,
+    (full, scheme: string) => DANGEROUS_SCHEME.test(scheme) ? "<#>" : full,
   );
 }
 
 /** Raw anchor tags occasionally present in imported articles. */
 function sanitizeAnchorTags(markdown: string): string {
-  return markdown.replace(/(<a\b[^>]*?\bhref\s*=\s*)(["'])([^"']*)\2/gi,
-    (_full, head: string, quote: string, href: string) =>
-      DANGEROUS_SCHEME.test(href.trim()) ? `${head}${quote}#${quote}` : _full,
+  return markdown.replace(/(<a\b[^>]*?\bhref\s*=\s*)("[^"]*"|'[^']*'|[^\s>]+)/gi,
+    (full, head: string, value: string) => {
+      const href = value.replace(/^["']|["']$/g, "");
+      return isDangerous(href) ? `${head}"#"` : full;
+    },
   );
 }
 
-/** Safe to call on any markdown string; images and code fences are untouched. */
+/** Safe to call on any markdown string; normal links, relative paths and
+ *  image data URIs are left untouched. */
 export function sanitizeMarkdownLinks(markdown: string): string {
-  return sanitizeAnchorTags(sanitizeInlineLinks(markdown));
+  return sanitizeAutolinks(sanitizeAnchorTags(sanitizeReferenceDefinitions(sanitizeInlineLinks(markdown))));
 }

@@ -89,6 +89,9 @@ const cairoArabic = localFont({
   variable: "--font-cairo-arabic",
   weight: "200 1000",
   display: "swap",
+  // next/font would otherwise inject a no-unicode-range Arial fallback face
+  // between the two subsets, shadowing Cairo's own Latin glyphs.
+  adjustFontFallback: false,
 });
 
 const cairoLatin = localFont({
@@ -96,6 +99,7 @@ const cairoLatin = localFont({
   variable: "--font-cairo-latin",
   weight: "200 1000",
   display: "swap",
+  adjustFontFallback: false,
 });
 
 /**

@@ -954,6 +954,7 @@ export const en = {
     "qbank.tracker.noRecords": "No records yet: answer a few questions and your stats will appear here.",
     "qbank.tracker.selectAll": "Select all visible",
     "qbank.tracker.startReview": "Start review session",
+    "qbank.tracker.reviewFailed": "Could not start the review session.",
     "qbank.tracker.keepInTracker": "Keep in tracker",
     "qbank.tracker.removeOnCorrect": "Remove once answered correctly",
     "qbank.tracker.wrongDesc": "Questions to revisit, grouped by the pack they came from.",
