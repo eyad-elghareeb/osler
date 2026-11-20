@@ -1,4 +1,4 @@
--- 0019_question_stats_cache.sql - precomputed student-facing answer stats.
+-- 0006_question_stats_cache.sql - precomputed student-facing answer stats.
 --
 -- Students used to read question_choice_stats live and group/divide the raw
 -- counters on every GET /v1/qbank/stats. The 12h cron now writes one JSON

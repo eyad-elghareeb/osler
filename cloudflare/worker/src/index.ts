@@ -603,7 +603,8 @@ const SHARD_SCHEMA_SQL: Record<"sync" | "telemetry", string[]> = {
   stats              TEXT NOT NULL,
   percentages        TEXT NOT NULL,
   computed_at        INTEGER NOT NULL,
-  source_max_updated INTEGER NOT NULL
+  source_max_updated INTEGER NOT NULL,
+  min_sample         INTEGER NOT NULL DEFAULT 0
 ) WITHOUT ROWID`,
   ],
 };
@@ -2327,6 +2328,7 @@ async function refreshQuestionStatsCache(env: Env): Promise<void> {
         FROM question_choice_stats s
         LEFT JOIN question_choice_stats_cache c ON c.uid = s.uid
         GROUP BY s.uid
+        HAVING MAX(s.updated_at) > COALESCE(c.source_max_updated, -1)
         ORDER BY (c.uid IS NULL) DESC, COALESCE(c.computed_at, 0) ASC
         LIMIT 500`).all<{ uid: string; max_updated: number }>(),
     ]);
@@ -2340,12 +2342,12 @@ async function refreshQuestionStatsCache(env: Env): Promise<void> {
       ).bind(source.uid).all<ChoiceCountRow>();
       const stats = groupChoiceRows(rows.results ?? [], minSample);
       await db.prepare(
-        `INSERT INTO question_choice_stats_cache (uid, stats, percentages, computed_at, source_max_updated)
-         VALUES (?, ?, ?, ?, ?)
+        `INSERT INTO question_choice_stats_cache (uid, stats, percentages, computed_at, source_max_updated, min_sample)
+         VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(uid) DO UPDATE SET
            stats = excluded.stats, percentages = excluded.percentages,
            computed_at = excluded.computed_at, source_max_updated = excluded.source_max_updated`
-      ).bind(source.uid, JSON.stringify(stats), JSON.stringify(toPercentages(stats)), computedAt, source.max_updated).run();
+      ).bind(source.uid, JSON.stringify(stats), JSON.stringify(toPercentages(stats)), computedAt, source.max_updated, minSample).run();
     }
   } catch (error) {
     // Cached reads have a live fallback, so a failed precompute is not fatal.
@@ -3203,7 +3205,7 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
   const reserve = opReserve(log.cap);
   if (!env.CONTENT) return null;
   // Fresh nodes have no order field, so a failed read (null) is harmless here.
-  const contentOrder = (await readContentOrder(env)) ?? {};
+  const contentOrder = await readContentOrder(env);
   log.used += 1; // the config read is a real R2 subrequest
   const prefix = `content-files/${category}/`;
   const objects: any[] = [];
@@ -3320,7 +3322,7 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
     // port (tauri-admin/src/manifest.rs) so progress/cache keys stay stable
     // across sources. buildFolderNode derives it from the resolved type.
     const built = await buildFolderNode(env, category, fp, info, { oldNode: oldNodes.get(fp), metaBudget });
-    const rank = contentOrder[contentOrderKey(category, fp)];
+    const rank = contentOrder?.[contentOrderKey(category, fp)];
     if (rank !== undefined) built.node.order = rank;
     nodes.set(fp, built.node);
   }
@@ -3347,8 +3349,8 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
           title: folderNodeTitle(category, branchPath, parts[depth - 1].replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())),
           type: parentType || "quiz",
           path: `${branchPath}/`,
-          ...(contentOrder[contentOrderKey(category, branchPath)] !== undefined
-            ? { order: contentOrder[contentOrderKey(category, branchPath)] }
+          ...(contentOrder?.[contentOrderKey(category, branchPath)] !== undefined
+            ? { order: contentOrder?.[contentOrderKey(category, branchPath)] }
             : {}),
           files: [],
           images: [],
@@ -3378,8 +3380,8 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
         title: folderNodeTitle(category, branchPath, parts[depth - 1].replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())),
         type: branchType,
         path: `${branchPath}/`,
-        ...(contentOrder[contentOrderKey(category, branchPath)] !== undefined
-          ? { order: contentOrder[contentOrderKey(category, branchPath)] }
+        ...(contentOrder?.[contentOrderKey(category, branchPath)] !== undefined
+          ? { order: contentOrder?.[contentOrderKey(category, branchPath)] }
           : {}),
         files: [],
         images: [],
@@ -3674,6 +3676,7 @@ async function buildFolderNode(
     ...aggregate,
   };
   if (stale) node.countsStale = true;
+  if (typeof opts.oldNode?.order === "number") node.order = opts.oldNode.order;
   return { node, stale };
 }
 
@@ -3854,14 +3857,14 @@ async function updateManifestIncremental(env: Env, category: string, touchedPath
 /** Rebuild the manifest tree from a flattened path→node map and persist it.
  *  Shared finalize for the incremental updater and the scoped rebuilder: reset
  *  child lists, reattach parents, roll up counts, bump the content version. */
-async function persistManifestTree(env: Env, category: string, flatNodes: Map<string, any>, ledger?: OpLedger, contentOrderOverride?: Record<string, number>): Promise<any> {
+async function persistManifestTree(env: Env, category: string, flatNodes: Map<string, any>, ledger?: OpLedger, contentOrderOverride?: Record<string, number> | null): Promise<any> {
   if (!env.CONTENT) return null;
   const manifestKey = `content-manifests/${category}/manifest.json`;
   const parentType = CATEGORY_TYPE_MAP[category] || null;
   // A full regen has already read the config — reuse it instead of charging a
   // second R2 subrequest for the same map in the same invocation.
-  const contentOrder = contentOrderOverride ?? await readContentOrder(env);
-  if (!contentOrderOverride && ledger) ledger.used += 1;
+  const contentOrder = contentOrderOverride !== undefined ? contentOrderOverride : await readContentOrder(env);
+  if (contentOrderOverride === undefined && ledger) ledger.used += 1;
   // Nodes can arrive here from a full scan, an incremental update or a
   // partial merge. Incremental nodes are the SAME objects parsed out of the
   // previous manifest, so a rank REMOVED from config must be deleted
@@ -4636,9 +4639,9 @@ async function handleQuestionStatsGet(url: URL, env: Env, origin: string, log: L
   // no grouping or division happens on the student's request.
   try {
     const cached = await telemetryDb(env).prepare(
-      "SELECT stats, percentages, computed_at FROM question_choice_stats_cache WHERE uid = ?"
-    ).bind(uid).first<{ stats: string; percentages: string; computed_at: number }>();
-    if (cached) {
+      "SELECT stats, percentages, computed_at, min_sample FROM question_choice_stats_cache WHERE uid = ?"
+    ).bind(uid).first<{ stats: string; percentages: string; computed_at: number; min_sample: number }>();
+    if (cached && (cached.min_sample ?? 0) === qstatsMinSample(env)) {
       // Re-apply the CURRENT privacy gate. The cron wrote it at its own
       // config, but an operator can raise QBANK_STATS_MIN_SAMPLE and redeploy;
       // serving the older, smaller cohorts for 12h would violate the new rule.
