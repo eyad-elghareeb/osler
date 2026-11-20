@@ -530,6 +530,10 @@ export const ar = {
     "dash.streak.todayAccuracy": "دقة النهاردة {percent}%",
     "dash.streak.weekly": "السبوع ده",
     "dash.streak.detail": "آخر 14 يوم",
+    "dash.streak.activityRange": "مدة النشاط",
+    "dash.streak.days7": "7 أيام",
+    "dash.streak.days14": "14 يوم",
+    "dash.streak.noActivity": "لسه مفيش نشاط — أول جلسة هترسم المنحنى.",
 
     "dash.today.title": "النهاردة",
     "dash.today.reviewsDue": "{n} مراجعات مستحقة",
@@ -542,6 +546,8 @@ export const ar = {
     "dash.insight.accuracy": "اتجاه الدقة",
     "dash.insight.tasks": "مهام مستحقة",
     "dash.insight.minutes": "دقيقة",
+    "dash.insight.deltaPoints": "{n} نقطة",
+    "dash.insight.studyCurve": "الدقائق التقديرية للمذاكرة خلال آخر سبعة أيام",
     "dash.insight.tasksCount": "{n} مهمة مستحقة",
 
     "dash.goal.title": "الهدف اليومي",

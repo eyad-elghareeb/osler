@@ -529,6 +529,10 @@ export const en = {
     "dash.streak.todayAccuracy": "{percent}% accurate today",
     "dash.streak.weekly": "This week",
     "dash.streak.detail": "Last 14 days",
+    "dash.streak.activityRange": "Activity range",
+    "dash.streak.days7": "7d",
+    "dash.streak.days14": "14d",
+    "dash.streak.noActivity": "No activity yet — your first session draws the curve.",
 
     "dash.today.title": "Today",
     "dash.today.reviewsDue": "{n} reviews due",
@@ -541,6 +545,8 @@ export const en = {
     "dash.insight.accuracy": "Accuracy trend",
     "dash.insight.tasks": "Tasks due",
     "dash.insight.minutes": "min",
+    "dash.insight.deltaPoints": "{n} pts",
+    "dash.insight.studyCurve": "Estimated study minutes over the last seven days",
     "dash.insight.tasksCount": "{n} to do",
 
     "dash.goal.title": "Daily Goal",

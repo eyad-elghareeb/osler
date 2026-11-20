@@ -10,15 +10,13 @@ import * as React from "react";
 import { Clock, TrendingUp, ListTodo } from "lucide-react";
 import { storage, tracker, sessions } from "@/lib/osler/storage";
 import { summarizeMetrics } from "@/lib/osler/metrics";
-import { SparkTrend, defaultSparkDelta } from "@/components/osler/analytics-spark";
-
-const percentDeltaFormatter = (first: number, last: number) =>
-  `${defaultSparkDelta(first, last)}%`;
+import { SparkTrend, TrendArea, defaultSparkDelta } from "@/components/osler/analytics-spark";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useOslerRouter } from "@/lib/osler/navigation";
-import { OslerCard, MetricBar } from "@/components/osler/ui-primitives";
+import { OslerCard } from "@/components/osler/ui-primitives";
 import { FadeIn } from "@/components/osler/motion-primitives";
 import { todayLocal } from "@/lib/osler/tracker/logic";
+import { cn } from "@/lib/utils";
 import type { LucideIcon } from "lucide-react";
 
 interface DashboardInsightsProps {
@@ -88,37 +86,54 @@ export function DashboardInsights({ progressRev }: DashboardInsightsProps) {
     ).length;
   }, [progressRev]);
 
-  const hasAnything = weekMinutes.some((m) => m > 0) || accuracy.length > 0 || dueTasks > 0;
-  if (!hasAnything) return null;
+  const showStudy = weekMinutes.some((m) => m > 0);
+  const showAccuracy = accuracy.length > 0;
+  const showTasks = dueTasks > 0;
+  const visibleCount = Number(showStudy) + Number(showAccuracy) + Number(showTasks);
+  if (visibleCount === 0) return null;
+  // A fixed 3-column grid left an empty gap whenever only two widgets had
+  // data (the common case before a student has tracked tasks or study time).
+  const gridCols = visibleCount === 1 ? "sm:grid-cols-1" : visibleCount === 2 ? "sm:grid-cols-2" : "sm:grid-cols-3";
 
-  const peak = Math.max(60, ...weekMinutes);
+  // Accuracy deltas are percentage POINTS, not relative percent. The old
+  // formatter appended "%" to a point difference (80→85 read "+5%").
+  const pointDeltaFormatter = (first: number, last: number) =>
+    t("dash.insight.deltaPoints", { n: defaultSparkDelta(first, last) });
 
   return (
     <FadeIn y={8} delay={0.08} data-walkthrough="dash-insights">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 mb-6">
-        {weekMinutes.some((m) => m > 0) && (
+      <div className={cn("grid grid-cols-1 gap-3 mb-6", gridCols)}>
+        {showStudy && (
           <Widget icon={Clock} label={t("dash.insight.studyTime")}>
             <div className="text-xl font-bold tabular-nums text-foreground">{studyMinutes}<span className="ms-1 text-xs font-medium text-muted-foreground">{t("dash.insight.minutes")}</span></div>
-            <MetricBar label={t("dash.insight.studyTime")} value={studyMinutes} max={peak * 7} color="primary" />
+            <TrendArea
+              data={weekMinutes}
+              width={160}
+              height={34}
+              tone="neutral"
+              ariaLabel={t("dash.insight.studyCurve")}
+              highlightLast={false}
+              className="mt-1"
+            />
           </Widget>
         )}
-        {accuracy.length > 0 && (
+        {showAccuracy && (
           <Widget icon={TrendingUp} label={t("dash.insight.accuracy")} onClick={() => navigate("profile")}>
             <div className="flex items-center gap-2">
               <span className="text-xl font-bold tabular-nums text-foreground">{accuracy[accuracy.length - 1]}%</span>
               {accuracy.length > 1 && (
                 <SparkTrend
                   data={accuracy}
-                  width={72}
-                  height={28}
+                  width={104}
+                  height={34}
                   showDelta
-                  deltaFormatter={percentDeltaFormatter}
+                  deltaFormatter={pointDeltaFormatter}
                 />
               )}
             </div>
           </Widget>
         )}
-        {dueTasks > 0 && (
+        {showTasks && (
           <Widget icon={ListTodo} label={t("dash.insight.tasks")} onClick={() => navigate("study-tracker")}>
             <div className="text-xl font-bold tabular-nums text-foreground">
               {t("dash.insight.tasksCount", { n: dueTasks })}
