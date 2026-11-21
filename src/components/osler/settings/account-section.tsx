@@ -328,10 +328,11 @@ export function AccountSettingsSection() {
         </div>
 
         <div className="flex items-center gap-3 pt-1">
-          <label className="text-xs text-muted-foreground whitespace-nowrap">
+          <label htmlFor="custom-daily-goal" className="text-xs text-muted-foreground whitespace-nowrap">
             {t("dash.goal.customTarget")}:
           </label>
           <input
+            id="custom-daily-goal"
             type="number"
             min="5"
             max="500"

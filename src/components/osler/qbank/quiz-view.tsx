@@ -1895,7 +1895,10 @@ export function QuizView({
                 <button
                   key={i}
                   onClick={() => onJumpTo(i)}
-                  className={`w-full aspect-square rounded-md text-[11px] font-semibold border transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${bg}`}
+                  className={cn(
+                    "w-full aspect-square rounded-md text-[11px] font-semibold border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+                    bg,
+                  )}
                   title={t("qbank.nav.jumpTo", { n: i + 1 })}
                   aria-label={t("qbank.nav.jumpTo", { n: i + 1 })}
                 >
