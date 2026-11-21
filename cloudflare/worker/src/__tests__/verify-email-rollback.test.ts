@@ -12,15 +12,15 @@ vi.mock("../email", () => ({
 import { sendEmail } from "../email";
 import { issueVerifyEmail } from "../index";
 
-interface Row { id: string; usedAt: number | null }
+interface Row { id: string; email: string; usedAt: number | null }
 
-function makeEnv(existingId: string | null, throwOnUpdate = false) {
+function makeEnv(existingId: string | null, throwOnUpdate = false, existingEmail = "student@example.com") {
   const rows = new Map<string, Row>();
-  if (existingId) rows.set(existingId, { id: existingId, usedAt: null });
+  if (existingId) rows.set(existingId, { id: existingId, email: existingEmail, usedAt: null });
   const prepare = (sql: string) => ({
     bind: (...args: any[]) => ({
       async run() {
-        if (sql.startsWith("INSERT")) rows.set(String(args[0]), { id: String(args[0]), usedAt: null });
+        if (sql.startsWith("INSERT")) rows.set(String(args[0]), { id: String(args[0]), email: String(args[3]), usedAt: null });
         else if (sql.startsWith("DELETE")) rows.delete(String(args[0]));
         else if (sql.startsWith("UPDATE")) {
           if (throwOnUpdate) throw new Error("revoke failed");
@@ -30,7 +30,12 @@ function makeEnv(existingId: string | null, throwOnUpdate = false) {
       },
       async first() {
         if (sql.startsWith("SELECT id")) {
-          return existingId ? { id: existingId } : null;
+          // The query now filters on email (args[1]) — a token for a different
+          // address must not be treated as reusable.
+          for (const row of rows.values()) {
+            if (row.usedAt == null && row.email === String(args[1]).toLowerCase()) return { id: row.id };
+          }
+          return null;
         }
         return null;
       },
@@ -72,6 +77,15 @@ describe("issueVerifyEmail rollback", () => {
     const delivered = [...rows.values()].find((r) => r.id !== "old-token");
     expect(delivered).toBeDefined();
     expect(delivered!.usedAt).toBeNull();
+  });
+
+  it("does not reuse a live token issued for a different email address", async () => {
+    vi.mocked(sendEmail).mockResolvedValueOnce({ ok: true } as Response);
+    const { env, rows } = makeEnv("old-token", false, "old@example.com");
+    expect(await issueVerifyEmail(env, "u1", "new@example.com")).toBe(true);
+    // A fresh link was mailed for the new address.
+    expect(vi.mocked(sendEmail)).toHaveBeenCalledTimes(1);
+    expect([...rows.values()].some((r) => r.email === "new@example.com")).toBe(true);
   });
 
   it("reuses a live link without mailing or minting a new token", async () => {

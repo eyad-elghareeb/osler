@@ -1346,7 +1346,9 @@ export async function issueVerifyEmail(env: Env, userId: string, email: string, 
     if (!(await emailEnabled(env)) || !emailProviderReady(env) || !env.APP_ORIGIN) return false;
     const address = email.trim().toLowerCase();
     if (!address) return false;
-    const existing = await env.DB.prepare("SELECT id FROM email_verify_tokens WHERE user_id = ? AND used_at IS NULL AND expires_at > ?").bind(userId, now()).first<any>();
+    // Only a token for THIS address can be reused — a stale token for a
+    // previous address must never suppress a fresh link for the current one.
+    const existing = await env.DB.prepare("SELECT id FROM email_verify_tokens WHERE user_id = ? AND email = ? AND used_at IS NULL AND expires_at > ?").bind(userId, address, now()).first<any>();
     // A still-valid link is enough for the login gate — don't invalidate it
     // on every attempt. Explicit resends must deliver a fresh link instead.
     if (existing && !forceNew) return true;
@@ -7158,6 +7160,9 @@ function parseAuditDetail(raw: unknown): unknown {
           env.DB.prepare("UPDATE support_threads SET user_id = NULL, username = ?, subject = ?, context = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", Date.now(), targetId),
           env.DB.prepare("UPDATE support_tickets SET user_id = NULL, username = ?, subject = ?, message = ?, context = NULL, reply = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", "[deleted]", Date.now(), targetId),
           env.DB.prepare("DELETE FROM email_log WHERE to_address = ?").bind(String(user.email ?? "").toLowerCase()),
+          // D1 does not enforce FKs, so declared ON DELETE CASCADE is inert —
+          // delete these PII-bearing rows explicitly before the user row goes.
+          env.DB.prepare("DELETE FROM email_verify_tokens WHERE user_id = ?").bind(targetId),
           env.DB.prepare("DELETE FROM users WHERE id = ?").bind(targetId),
         ]);
         // progress_documents may live on any sync shard, where the users FK
@@ -10125,10 +10130,19 @@ export default {
         if (!currentEmail || !tokenEmail || currentEmail !== tokenEmail) {
           return json({ error: "This verification link was issued for a different email address" }, 400, origin, log);
         }
-        await env.DB.batch([
-          env.DB.prepare("UPDATE users SET email_verified_at = ? WHERE id = ?").bind(now(), row.user_id),
-          env.DB.prepare("UPDATE email_verify_tokens SET used_at = ? WHERE id = ?").bind(now(), row.id),
+        // Self-validating writes: if the address changed between the check
+        // above and here, or another request spent the token first, the
+        // guarded UPDATE touches no row and we refuse instead of stamping a
+        // different (possibly attacker-controlled) address as verified.
+        const applied = await env.DB.batch([
+          env.DB.prepare("UPDATE users SET email_verified_at = ? WHERE id = ? AND email = ? COLLATE NOCASE")
+            .bind(now(), row.user_id, tokenEmail),
+          env.DB.prepare("UPDATE email_verify_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL")
+            .bind(now(), row.id),
         ]);
+        if ((applied[0]?.meta?.changes ?? 0) < 1 || (applied[1]?.meta?.changes ?? 0) < 1) {
+          return json({ error: "This verification link is invalid or expired" }, 400, origin, log);
+        }
         return json({ ok: true, verified: true }, 200, origin, log);
       }
 
@@ -10782,6 +10796,11 @@ export default {
           env.DB.prepare("UPDATE support_threads SET user_id = NULL, username = ?, subject = ?, context = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", Date.now(), session.user.id),
           env.DB.prepare("UPDATE support_tickets SET user_id = NULL, username = ?, subject = ?, message = ?, context = NULL, reply = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", "[deleted]", Date.now(), session.user.id),
           env.DB.prepare("DELETE FROM email_log WHERE to_address = ?").bind(String(session.user.email ?? "").toLowerCase()),
+          // D1 does not enforce FKs — declared cascades are inert. Delete the
+          // PII-bearing token rows and owned content explicitly (the API docs
+          // promise self-delete cascades the user's content objects).
+          env.DB.prepare("DELETE FROM email_verify_tokens WHERE user_id = ?").bind(session.user.id),
+          env.DB.prepare("DELETE FROM content_objects WHERE created_by = ?").bind(session.user.id),
           env.DB.prepare("DELETE FROM users WHERE id = ?").bind(session.user.id),
         ]);
         // Sync shard: no FK cascade across databases (see admin user delete).
