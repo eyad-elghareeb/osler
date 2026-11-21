@@ -335,6 +335,8 @@ export function CalculatorModal({ onClose }: { onClose: () => void }) {
       // (or any field on the page) pressed its buttons: `c` cleared the
       // equation, digits and `+`/`-` were swallowed into it.
       if (isTextInput(e.target)) return;
+      // Never hijack browser shortcuts (Ctrl/Cmd+C/V, Alt combos).
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === "Escape") { onClose(); return; }
       // Suppress the browser default: a keypad button keeps focus after a
       // mouse click, so Enter would otherwise click it a SECOND time after

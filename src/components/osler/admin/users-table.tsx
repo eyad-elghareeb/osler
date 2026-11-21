@@ -207,9 +207,9 @@ export function UsersTable() {
     setLoading(true);
     adminApi.users(page, debouncedQ, filters, pageSize)
       .then((r) => { setUsers(r.users); setTotal(r.total); setGuests(r.guests ?? []); setGuestTotal(r.guestTotal ?? 0); setFailed(false); })
-      .catch(() => {
+      .catch((err) => {
         setFailed(true);
-        toast({ title: t("admin.toast.failedLoadUsers"), variant: "destructive" });
+        toast({ title: t("admin.toast.failedLoadUsers"), description: errText(err), variant: "destructive" });
       })
       .finally(() => setLoading(false));
   }, [page, debouncedQ, filters, pageSize]);
