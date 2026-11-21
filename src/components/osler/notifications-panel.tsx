@@ -108,7 +108,9 @@ const STUDIO_ORDER = ["qbank", "flashcard", "library", "osce", "videos"];
 function packTarget(pack: ContentPackRef): { view: OslerView; params?: OslerRouteParams } {
   switch (pack.engine) {
     case "library":
-      return { view: "library", params: { article: pack.uid } };
+      // A roster ref's uid is a manifest leaf uid, not an article file path.
+      // Let the hub resolve the pack to its first article via ?uid=.
+      return { view: "library", params: { uid: pack.uid } };
     case "flashcard":
       return { view: "flashcards", params: { uid: pack.uid } };
     case "osce":
