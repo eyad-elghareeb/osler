@@ -643,7 +643,7 @@ export function CameraModal({
           {phase === "crop" && cropImgSrc && (
             <>
               <div className="osler-crop-container" ref={cropContainerRef}>
-                <img ref={cropImgRef} src={cropImgSrc} alt="Crop preview" draggable={false} />
+                <img ref={cropImgRef} src={cropImgSrc} alt={t("qbank.written.cropPreview")} draggable={false} />
                 <div className="osler-crop-overlay">
                   <div
                     ref={cropBoxElRef}
