@@ -517,7 +517,6 @@ export function createSession({ node, questions, settings, onExit, onFinish }) {
         difficulty: q.difficulty,
       });
       haptic(correct ? "success" : "error");
-      session.questionStartedAt = Date.now();
     } else {
       haptic("light");
     }
@@ -600,6 +599,7 @@ export function createSession({ node, questions, settings, onExit, onFinish }) {
         // The tutor clock derives from pausedMs, but the timed deadline is a
         // fixed instant — shift it or a long pause eats the remaining time.
         if (session.mode === "timed" && session.deadline) session.deadline += pausedFor;
+        if (session.questionStartedAt) session.questionStartedAt += pausedFor;
         session.pauseStartedAt = null;
       }
       el.querySelector('[data-role="pause-overlay"]').hidden = true;

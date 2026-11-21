@@ -98,10 +98,14 @@ export function AnalyticsContentPanel({ data, loading }: AnalyticsContentPanelPr
     let learners = data.topUsers.slice(0, 5);
     try {
       const monthly = await analyticsApi.content(5, 30);
-      if (monthly.topUsers.length) learners = monthly.topUsers.slice(0, 5);
       // An old worker ignores `window` and returns 200 with the all-time list.
-      // Say so instead of silently putting all-time data under a monthly label.
-      else toast({ title: t("admin.cards.fromLearners.fallback"), variant: "default" });
+      // The worker now reports the applied window, so detect that case instead
+      // of silently putting all-time data under a monthly label.
+      if (monthly.windowDays !== 30 || !monthly.topUsers.length) {
+        toast({ title: t("admin.cards.fromLearners.fallback"), variant: "default" });
+      } else {
+        learners = monthly.topUsers.slice(0, 5);
+      }
     } catch {
       toast({ title: t("admin.cards.fromLearners.fallback"), variant: "default" });
     }

@@ -30,11 +30,27 @@ function isDangerous(raw: string, allowImageData = false): boolean {
 
 /** Markdown inline links/images: `[label](target)` and `[label](<target>)`. */
 function sanitizeInlineLinks(markdown: string): string {
-  return markdown.replace(/(\!?\[[^\]]*\]\(\s*)([^)]+)(\s*\))/g,
+  // Images first, with the data:image exemption. Then ordinary links, whose
+  // regex must not start at the `[` of an `![` or a wrapped image's data URI
+  // would be judged as a link target.
+  const images = markdown.replace(/(\[[^\]]*\]\(\s*)([^)]+)(\s*\))/g,
     (full, head: string, targetAndTitle: string, tail: string) => {
-      const isImage = head.startsWith("![");
+      // An image nested in a link contributes a leading `[` to the match —
+      // decide from the opener that actually owns the `(`, not head[0].
+      const open = head.lastIndexOf("[");
+      const isImage = open > 0 && head[open - 1] === "!";
       const target = targetAndTitle.trim().split(/\s+/)[0] ?? "";
       return isDangerous(target, isImage) ? `${head}#${tail}` : full;
+    },
+  );
+  return images.replace(/(?<!!)(\[[^\]]*\]\(\s*)([^)]+)(\s*\))/g,
+    (full, head: string, targetAndTitle: string, tail: string) => {
+      const open = head.lastIndexOf("[");
+      // A nested image was already vetted by the image pass; its link wrapper
+      // is checked by the final sweep instead.
+      if (open > 0 && head[open - 1] === "!") return full;
+      const target = targetAndTitle.trim().split(/\s+/)[0] ?? "";
+      return isDangerous(target) ? `${head}#${tail}` : full;
     },
   );
 }
@@ -75,8 +91,18 @@ export function sanitizeMarkdownLinks(markdown: string): string {
   // more so the outer target is still checked.
   return result.replace(/(\]\(\s*)([^\s)]+)/g,
     (full, open: string, target: string, offset: number, src: string) => {
-      const bracket = src.lastIndexOf("[", offset - 1);
-      const isImage = bracket >= 0 && src[bracket - 1] === "!";
+      // Walk back with bracket-depth balancing: for a link wrapping an image
+      // the nearest `[` is the INNER image's, which must not grant the outer
+      // link a data: exemption.
+      let depth = 0;
+      let isImage = false;
+      for (let i = offset - 1; i >= 0; i--) {
+        if (src[i] === "]") depth++;
+        else if (src[i] === "[") {
+          if (depth === 0) { isImage = src[i - 1] === "!"; break; }
+          depth--;
+        }
+      }
       return isDangerous(target, isImage) ? `${open}#` : full;
     });
 }

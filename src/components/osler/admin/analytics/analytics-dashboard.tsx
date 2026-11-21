@@ -157,6 +157,7 @@ export function AnalyticsDashboard() {
     });
     await Promise.all(targets.map(async (id) => {
       const myToken = inFlight.current.get(id)?.token;
+      let partial = false;
       try {
         switch (id) {
           case "cloudflare": {
@@ -189,9 +190,9 @@ export function AnalyticsDashboard() {
             const perfOverview = await analyticsApi.overview(r).catch(() => null);
             if (rangeRef.current !== r) return;
             if (!perfOverview) {
-              // Do not pin the failed range as loaded, and do not keep a
-              // total from a previous range behind the current range label.
-              delete loadedRange.current.performance;
+              // The API Calls KPI cannot be shown for this range — keep the
+              // section retryable on the next visit instead of pinning it.
+              partial = true;
             }
             setData((d) => ({
               ...d,
@@ -228,7 +229,7 @@ export function AnalyticsDashboard() {
           }
         }
         if (STATIC_SECTIONS.has(id)) loadedStatic.current.add(id);
-        else loadedRange.current[id] = r;
+        else if (!partial) loadedRange.current[id] = r;
       } catch (err) {
         failSection(err, id);
       } finally {

@@ -5054,6 +5054,9 @@ async function contentAnalytics(env: Env, url: URL): Promise<unknown> {
     accuracyBands,
     packs: packList.slice(0, limit),
     topUsers,
+    // Lets clients detect an older worker that ignored `?window=` and would
+    // otherwise label all-time leaders as "this month".
+    windowDays,
   };
   contentAnalyticsCache.set(cacheKey, { at: now(), data });
   return data;

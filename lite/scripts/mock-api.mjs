@@ -57,7 +57,7 @@ async function readFile(filePath) {
   // Never let a crafted path escape the content root. A sibling directory
   // sharing the prefix (`osler-content-evil`) must not be readable either.
   const rel = path.relative(CONTENT_ROOT, full);
-  if (rel.startsWith("..") || path.isAbsolute(rel)) return null;
+  if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return null;
   try {
     return await fs.readFile(full);
   } catch {

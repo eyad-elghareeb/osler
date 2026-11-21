@@ -683,10 +683,8 @@ fn sanitize_worker_name(value: &str, fallback: &str) -> String {
 /// raw in the Config Editor and produced Invalid Date in any JS consumer.
 fn chrono_now_iso() -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
-    let secs = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    let secs = now.as_secs();
     let days = (secs / 86_400) as i64;
     let rem = secs % 86_400;
     // Howard Hinnant's civil-from-days algorithm.
@@ -708,7 +706,7 @@ fn chrono_now_iso() -> String {
         rem / 3_600,
         (rem % 3_600) / 60,
         rem % 60,
-        SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.subsec_millis()).unwrap_or(0),
+        now.subsec_millis(),
     )
 }
 
