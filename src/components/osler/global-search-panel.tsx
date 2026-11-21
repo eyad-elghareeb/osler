@@ -190,7 +190,7 @@ export function GlobalSearchPanel({
     // With an empty query the results list is empty but the Recent list is
     // navigable, so clamp against whichever list is currently rendered.
     const maxIdx = Math.max(
-      (flat.length > 0 ? flat.length : (!query ? recent.length : 0)) - 1,
+      (flat.length > 0 ? flat.length : (!query && !kindFilter ? recent.length : 0)) - 1,
       0,
     );
     if (e.key === "ArrowDown") {
@@ -203,7 +203,7 @@ export function GlobalSearchPanel({
       setActiveIdx((i) => Math.max(i - 1, 0));
     } else if (e.key === "Enter") {
       e.preventDefault();
-      const r = flat[activeIdx] ?? (recent.length > 0 && !query ? recent[Math.min(activeIdx, recent.length - 1)] : undefined);
+      const r = flat[activeIdx] ?? (recent.length > 0 && !query && !kindFilter ? recent[Math.min(activeIdx, recent.length - 1)] : undefined);
       if (r) {
         handleSelect(r);
       }
@@ -384,7 +384,7 @@ export function GlobalSearchPanel({
           </div>
         ) : flat.length === 0 ? (
           <div className="px-3 py-8 text-center text-sm text-muted-foreground">
-            {t("search.noResults", { query })}
+            {query ? t("search.noResults", { query }) : t("search.noResultsEmpty")}
           </div>
         ) : (
           // Groups are enter-only: an exit fade here flickered while typing

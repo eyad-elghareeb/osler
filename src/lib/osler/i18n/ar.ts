@@ -2352,6 +2352,7 @@ export const ar = {
     "search.clear": "مسح",
     "search.browse": "تصفّح حسب النوع",
     "search.noResults": "لا نتائج لـ \"{query}\".",
+    "search.noResultsEmpty": "لا يوجد محتوى من هذا النوع بعد.",
     "search.searching": "جارٍ البحث…",
     "search.countResults": "{n} نتيجة",
     "search.moreInGroup": "+{n} المزيد: واصل الكتابة لتضييق النتائج",

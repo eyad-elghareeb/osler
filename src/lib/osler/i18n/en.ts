@@ -2356,6 +2356,7 @@ export const en = {
     "search.clear": "Clear",
     "search.browse": "Browse by type",
     "search.noResults": "No results for \"{query}\".",
+    "search.noResultsEmpty": "No content of this type yet.",
     "search.searching": "Searching…",
     "search.countResults": "{n} result(s)",
     "search.moreInGroup": "+{n} more: keep typing to narrow down",

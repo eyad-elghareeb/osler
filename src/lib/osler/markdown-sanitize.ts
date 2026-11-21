@@ -6,20 +6,34 @@
  */
 const DANGEROUS_SCHEME = /^(?:javascript|data|vbscript|file):/i;
 
-/** Decode numeric/named entities and drop control characters an author could
+function entity(match: string, codePoint: number): string {
+  // A malformed article must never throw during render.
+  return Number.isInteger(codePoint) && codePoint >= 0 && codePoint <= 0x10FFFF
+    ? String.fromCodePoint(codePoint)
+    : match;
+}
+
+/** Decode entities/backslashes and drop control characters an author could
  *  hide a scheme behind (e.g. `jav&#x61;script:` or `java\tscript:`). */
 function normaliseTarget(raw: string): string {
   return raw
-    .replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
-    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(Number(dec)))
+    .replace(/&#x([0-9a-f]+);/gi, (m, hex: string) => entity(m, parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (m, dec: string) => entity(m, Number(dec)))
     .replace(/&Tab;/gi, "\u0009")
     .replace(/&NewLine;/gi, "\u000a")
     .replace(/&colon;/gi, ":")
     .replace(/&sol;/gi, "/")
+    // CommonMark unescapes `\:` before interpreting a link destination.
+    .replace(/\\([\\`*_{}[\]()#+\-.!>:])/g, "$1")
     .replace(/[\u0000-\u001f\u007f]/g, "")
     .trim()
     .replace(/^<|>$/g, "")
     .trim();
+}
+
+/** The destination (not an optional title) of an inline-link payload. */
+function firstTarget(raw: string): string {
+  return normaliseTarget(raw).split(/\s+/)[0] ?? "";
 }
 
 function isDangerous(raw: string, allowImageData = false): boolean {
@@ -39,8 +53,7 @@ function sanitizeInlineLinks(markdown: string): string {
       // leading `[` instead — accept both shapes before sparing data: URIs.
       const open = head.lastIndexOf("[");
       const isImage = head.startsWith("![") || (open > 0 && head[open - 1] === "!");
-      const target = targetAndTitle.trim().split(/\s+/)[0] ?? "";
-      return isDangerous(target, isImage) ? `${head}#${tail}` : full;
+      return isDangerous(firstTarget(targetAndTitle), isImage) ? `${head}#${tail}` : full;
     },
   );
   return images.replace(/(?<!!)(\[[^\]]*\]\(\s*)([^)]+)(\s*\))/g,
@@ -49,8 +62,7 @@ function sanitizeInlineLinks(markdown: string): string {
       // A nested image was already vetted by the image pass; its link wrapper
       // is checked by the final sweep instead.
       if (open > 0 && head[open - 1] === "!") return full;
-      const target = targetAndTitle.trim().split(/\s+/)[0] ?? "";
-      return isDangerous(target) ? `${head}#${tail}` : full;
+      return isDangerous(firstTarget(targetAndTitle)) ? `${head}#${tail}` : full;
     },
   );
 }
@@ -62,10 +74,10 @@ function sanitizeReferenceDefinitions(markdown: string): string {
   );
 }
 
-/** Autolinks: `<javascript:alert(1)>`. */
+/** Autolinks: `<javascript:alert(1)>` — including entity-obfuscated schemes. */
 function sanitizeAutolinks(markdown: string): string {
-  return markdown.replace(/<([a-zA-Z][a-zA-Z0-9+.-]*:)[^\s>]*>/g,
-    (full, scheme: string) => DANGEROUS_SCHEME.test(scheme) ? "<#>" : full,
+  return markdown.replace(/<([^\s>]+)>/g,
+    (full, target: string) => isDangerous(target) ? "<#>" : full,
   );
 }
 

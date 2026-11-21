@@ -28,7 +28,6 @@ export interface WakeLockHandle {
 let activeSentinel: any | null = null;
 let activePredicate: (() => boolean) | null = null;
 let visibilityHandler: (() => void) | null = null;
-let releaseListeners: Array<() => void> = [];
 /** Incremented by every NEW acquire and by explicit release. A request that
  *  was still in flight when the generation changed must discard its lock. */
 let acquireGeneration = 0;
@@ -57,6 +56,17 @@ export async function acquireWakeLock(
   // Wake locks cannot be acquired while the document is hidden — wait for
   // visibility change if needed.
   if (document.visibilityState === "hidden") {
+    // A lock cannot be requested while hidden. Remember the request and try
+    // once when the tab becomes visible again — otherwise switching videos in
+    // a background tab leaves the screen free to sleep for the rest of the
+    // session.
+    const retry = () => {
+      if (document.visibilityState !== "visible") return;
+      document.removeEventListener("visibilitychange", retry);
+      if (gen !== acquireGeneration || !predicate()) return;
+      void acquireWakeLock(predicate).catch(() => {});
+    };
+    document.addEventListener("visibilitychange", retry);
     return null;
   }
 
@@ -111,7 +121,6 @@ export async function acquireWakeLock(
           return;
         }
         activeSentinel = sentinel;
-        releaseListeners.forEach((fn) => fn());
       }
     };
     document.addEventListener("visibilitychange", visibilityHandler);
@@ -131,7 +140,6 @@ async function releaseWakeLockInternal(): Promise<void> {
   }
   activeSentinel = null;
   activePredicate = null;
-  releaseListeners = [];
   if (visibilityHandler && typeof document !== "undefined") {
     document.removeEventListener("visibilitychange", visibilityHandler);
     visibilityHandler = null;
