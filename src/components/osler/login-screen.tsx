@@ -363,6 +363,12 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
       setCloudBusy(true);
       setCloudError("");
       setUnverified(false);
+      if ((cloudMode === "register" || (cloudMode === "reset" && !!resetToken)) && !pwAllMet) {
+        setCloudError(t("login.passwordWeak"));
+        haptic("error");
+        setCloudBusy(false);
+        return;
+      }
       try {
         if (cloudMode === "register") {
           if (password !== passwordConfirm) {

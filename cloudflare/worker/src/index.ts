@@ -1345,14 +1345,17 @@ async function issueVerifyEmail(env: Env, userId: string, email: string): Promis
     const address = email.trim().toLowerCase();
     if (!address) return false;
     const existing = await env.DB.prepare("SELECT id FROM email_verify_tokens WHERE user_id = ? AND used_at IS NULL AND expires_at > ?").bind(userId, now()).first<any>();
-    if (!existing) {
-      const token = `${id()}${id()}`; const expiresAt = now() + RESET_TTL_MS;
-      await env.DB.prepare("INSERT INTO email_verify_tokens (id, user_id, token_hash, email, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(id(), userId, await sha256(token), address, expiresAt, now()).run();
-      const link = `${env.APP_ORIGIN.replace(/\/$/, "")}/?verify=${encodeURIComponent(token)}`;
-      const { html, text } = verifyEmail(link);
-      await sendEmail(env, env.DB, { to: address, subject: "Verify your Osler email address", text, html });
+    // Resending must actually deliver a fresh link. Revoke any outstanding
+    // token (we cannot resend the plaintext) and issue a new one.
+    if (existing) {
+      await env.DB.prepare("UPDATE email_verify_tokens SET used_at = ? WHERE id = ?").bind(now(), existing.id).run();
     }
-    return true;
+    const token = `${id()}${id()}`; const expiresAt = now() + RESET_TTL_MS;
+    await env.DB.prepare("INSERT INTO email_verify_tokens (id, user_id, token_hash, email, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(id(), userId, await sha256(token), address, expiresAt, now()).run();
+    const link = `${env.APP_ORIGIN.replace(/\/$/, "")}/?verify=${encodeURIComponent(token)}`;
+    const { html, text } = verifyEmail(link);
+    const sent = await sendEmail(env, env.DB, { to: address, subject: "Verify your Osler email address", text, html });
+    return sent.ok;
   } catch (error) {
     console.error("verify-email send failed:", error);
     return false;
@@ -2487,6 +2490,24 @@ async function cleanupStale(env: Env, _log?: Logger): Promise<void> {
   }
 }
 
+/** Run a per-item cron batch without letting one bad object abort the rest. */
+export async function runScheduledBatch<T extends { id?: string }>(
+  items: T[],
+  label: string,
+  run: (item: T) => Promise<void>,
+  log: { error(message: string, meta?: Record<string, unknown>): void },
+): Promise<void> {
+  for (const item of items) {
+    try {
+      await run(item);
+    } catch (error: any) {
+      // A missing binding, ownership collision or live divergence on ONE
+      // pack must not skip every other scheduled publish/unpublish.
+      log.error(`scheduled ${label} failed`, { contentId: item.id, error: error?.message });
+    }
+  }
+}
+
 // M3: Content scheduling — part of the cron handler
 async function processScheduledContent(env: Env, _log?: Logger): Promise<void> {
   const log = _log || createLogger();
@@ -2498,25 +2519,23 @@ async function processScheduledContent(env: Env, _log?: Logger): Promise<void> {
       "SELECT * FROM content_objects WHERE scheduled_publish_at IS NOT NULL AND scheduled_publish_at <= ? " +
       "AND (scheduled_unpublish_at IS NULL OR scheduled_unpublish_at > ?) AND status = 'draft'"
     ).bind(t, t).all<any>();
-    for (const obj of (toPublish.results || [])) {
+    await runScheduledBatch(toPublish.results || [], "publish", async (obj) => {
       // Bare status updates never reached R2 or the manifest, so students
       // could not see scheduled content. Use the real publish path.
-      const result = await publishContentObject(env, obj.id, obj.created_by || "system", null, { silent: true });
-      if (!result.ok) continue;
+      await publishContentObject(env, obj.id, obj.created_by || "system", null, { silent: true });
       await env.DB.prepare("UPDATE content_objects SET scheduled_publish_at = NULL WHERE id = ?").bind(obj.id).run();
       await auditLog(env, obj.created_by, "scheduled_publish", obj.id, { title: obj.title }, log);
       log.info("scheduled publish", { contentId: obj.id, title: obj.title });
-    }
+    }, log);
     const toUnpublish = await env.DB.prepare(
       "SELECT * FROM content_objects WHERE scheduled_unpublish_at IS NOT NULL AND scheduled_unpublish_at <= ? AND status = 'published'"
     ).bind(t).all<any>();
-    for (const obj of (toUnpublish.results || [])) {
-      const result = await unpublishContentObject(env, obj.id, obj.created_by || "system");
-      if (!result.ok) continue;
+    await runScheduledBatch(toUnpublish.results || [], "unpublish", async (obj) => {
+      await unpublishContentObject(env, obj.id, obj.created_by || "system");
       await env.DB.prepare("UPDATE content_objects SET scheduled_unpublish_at = NULL WHERE id = ?").bind(obj.id).run();
       await auditLog(env, obj.created_by, "scheduled_unpublish", obj.id, { title: obj.title }, log);
       log.info("scheduled unpublish", { contentId: obj.id, title: obj.title });
-    }
+    }, log);
   } catch (error: any) {
     log.error("processScheduledContent failed", { error: error.message });
   }
@@ -7111,6 +7130,12 @@ function parseAuditDetail(raw: unknown): unknown {
           env.DB.prepare("DELETE FROM password_reset_tokens WHERE user_id = ?").bind(targetId),
           env.DB.prepare("DELETE FROM auth_identities WHERE user_id = ?").bind(targetId),
           env.DB.prepare("DELETE FROM auth_handoffs WHERE user_id = ?").bind(targetId),
+          // Support/email PII is not covered by the user FK — scrub it before
+          // the user row disappears, while keeping the admin audit trail.
+          env.DB.prepare("DELETE FROM support_messages WHERE thread_id IN (SELECT id FROM support_threads WHERE user_id = ?)").bind(targetId),
+          env.DB.prepare("UPDATE support_threads SET user_id = NULL, username = ?, context = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", Date.now(), targetId),
+          env.DB.prepare("UPDATE support_tickets SET user_id = NULL, username = ?, message = ?, context = NULL, reply = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", Date.now(), targetId),
+          env.DB.prepare("DELETE FROM email_log WHERE to_address = ?").bind(String(user.email ?? "").toLowerCase()),
           env.DB.prepare("DELETE FROM users WHERE id = ?").bind(targetId),
         ]);
         // progress_documents may live on any sync shard, where the users FK
@@ -10729,6 +10754,10 @@ export default {
           env.DB.prepare("DELETE FROM password_reset_tokens WHERE user_id = ?").bind(session.user.id),
           env.DB.prepare("DELETE FROM auth_identities WHERE user_id = ?").bind(session.user.id),
           env.DB.prepare("DELETE FROM auth_handoffs WHERE user_id = ?").bind(session.user.id),
+          env.DB.prepare("DELETE FROM support_messages WHERE thread_id IN (SELECT id FROM support_threads WHERE user_id = ?)").bind(session.user.id),
+          env.DB.prepare("UPDATE support_threads SET user_id = NULL, username = ?, context = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", Date.now(), session.user.id),
+          env.DB.prepare("UPDATE support_tickets SET user_id = NULL, username = ?, message = ?, context = NULL, reply = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", Date.now(), session.user.id),
+          env.DB.prepare("DELETE FROM email_log WHERE to_address = ?").bind(String(session.user.email ?? "").toLowerCase()),
           env.DB.prepare("DELETE FROM users WHERE id = ?").bind(session.user.id),
         ]);
         // Sync shard: no FK cascade across databases (see admin user delete).

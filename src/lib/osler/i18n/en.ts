@@ -398,6 +398,7 @@ export const en = {
     "login.cloud.error": "We could not complete that request. Please try again.",
     "login.confirmPassword": "Confirm password",
     "login.passwordMismatch": "Passwords do not match.",
+    "login.passwordWeak": "Use at least 8 characters and two of: uppercase, lowercase, number, symbol.",
     "login.usernameChecking": "Checking username…",
     "login.usernameAvailable": "Username is available.",
     "login.usernameTaken": "This username is already taken.",

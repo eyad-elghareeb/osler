@@ -273,7 +273,10 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
         // 3. Local guest session (no cloud, or no valid cloud session on this
         //    device). sessionStorage fast path, then the localStorage mirror.
         const storedLocal = sessionStorage.getItem(LOCAL_SESSION_KEY) ?? localStorage.getItem(LOCAL_SESSION_KEY);
-        if (!cancelled && storedLocal) {
+        // A dead cloud session must not silently degrade to a guest name
+        // left over from an older local login — that hides the expiry from
+        // the user and stops cloud sync without explanation.
+        if (!cancelled && storedLocal && !refreshFailed) {
           setUsername(storedLocal);
           setLoading(false);
           // Count the guest by name for admin statistics (throttled,
@@ -704,6 +707,9 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
     (name: string, cSession?: CloudSession | null) => {
       const sessionToUse = cSession ?? readCloudSession();
       if (sessionToUse) {
+        // A cloud session supersedes any previous guest identity — leaving
+        // the local key behind resurrects it on a later failed cloud refresh.
+        persistLocalUsername(null);
         setCloudSession(sessionToUse);
         setUsername(sessionToUse.user.displayName);
       } else {

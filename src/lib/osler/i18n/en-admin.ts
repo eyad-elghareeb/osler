@@ -275,6 +275,7 @@ export const enAdmin = {
     "admin.audit.filter.delete_content": "Content deleted",
     "admin.audit.filter.exam_create": "Exam scheduled",
     "admin.audit.filter.exam_release": "Grades released",
+    "admin.audit.filter.exam_convert": "Exam converted",
     "admin.audit.filter.exam_attempt_grade": "Written answer graded",
     "admin.audit.filter.exam_grading_import": "Grades imported",
     "admin.audit.filter.exam_delete": "Exam deleted",

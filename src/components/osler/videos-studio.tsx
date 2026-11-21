@@ -442,7 +442,7 @@ export function VideosStudio({
     let cancelled = false;
     void acquireWakeLock(() => !cancelled && !!activeVideo)
       .then((handle) => { if (cancelled) void handle?.release(); })
-      .catch(() => { /* the wrapper already logged the unexpected failure */ });
+      .catch((err) => console.warn("[videos] wake lock acquisition failed", err));
     return () => {
       cancelled = true;
       void releaseWakeLock();

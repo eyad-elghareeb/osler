@@ -399,6 +399,7 @@ export const ar = {
     "login.cloud.error": "تعذر إكمال الطلب. حاول مرة أخرى.",
     "login.confirmPassword": "تأكيد كلمة المرور",
     "login.passwordMismatch": "كلمتا المرور غير متطابقتين.",
+    "login.passwordWeak": "استخدم 8 أحرف على الأقل، وحرفين من: كبير، صغير، رقم، رمز.",
     "login.usernameChecking": "جارٍ التحقق من اسم المستخدم…",
     "login.usernameAvailable": "اسم المستخدم متاح.",
     "login.usernameTaken": "اسم المستخدم هذا مستخدم بالفعل.",

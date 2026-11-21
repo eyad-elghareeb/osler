@@ -32,6 +32,7 @@ let releaseListeners: Array<() => void> = [];
 /** Incremented by every NEW acquire and by explicit release. A request that
  *  was still in flight when the generation changed must discard its lock. */
 let acquireGeneration = 0;
+let reacquireInFlight = false;
 
 export function isWakeLockSupported(): boolean {
   if (typeof navigator === "undefined") return false;
@@ -93,11 +94,17 @@ export async function acquireWakeLock(
       // The sentinel may have been auto-released by the browser — try to
       // re-acquire a new one, with the same generation guard as the main path.
       if (!activeSentinel || activeSentinel.released) {
+        // Two rapid hide/show transitions would otherwise both start a
+        // request with the same generation and orphan one of the sentinels.
+        if (reacquireInFlight) return;
+        reacquireInFlight = true;
         let sentinel: any;
         try {
           sentinel = await (navigator as any).wakeLock.request("screen");
         } catch {
           return; /* best effort */
+        } finally {
+          reacquireInFlight = false;
         }
         if (gen !== acquireGeneration || !activePredicate) {
           try { await sentinel?.release?.(); } catch { /* noop */ }

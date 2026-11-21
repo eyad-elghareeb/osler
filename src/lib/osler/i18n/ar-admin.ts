@@ -275,6 +275,7 @@ export const arAdmin = {
     "admin.audit.filter.delete_content": "محتوى محذوف",
     "admin.audit.filter.exam_create": "جدولة اختبار",
     "admin.audit.filter.exam_release": "إعلان الدرجات",
+    "admin.audit.filter.exam_convert": "تم تحويل الامتحان",
     "admin.audit.filter.exam_attempt_grade": "تصحيح إجابة مقالية",
     "admin.audit.filter.exam_grading_import": "استيراد درجات",
     "admin.audit.filter.exam_delete": "حذف اختبار",
