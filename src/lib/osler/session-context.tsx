@@ -694,10 +694,11 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
         // sessionStorage copy may be an older account or a guest, so read the
         // mirror explicitly rather than trusting the stale per-tab copy.
         const adopted = readCloudSessionFromMirror();
-        if (adopted && adopted.user.id !== cloudSessionRef.current?.user.id) {
-          clearCloudSession({ notify: "none" });
-        }
-        if (adopted) {
+        if (adopted && adopted.expiresAt > Date.now()) {
+          // readCloudSessionFromMirror already replaced this tab's stale
+          // sessionStorage copy with the mirror's winning session. Do NOT call
+          // clearCloudSession here — that would wipe the shared localStorage
+          // mirror AND the persistent refresh token for every tab.
           setCloudSession(adopted);
           setUsername(adopted.user.displayName);
         } else {

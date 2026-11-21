@@ -1310,7 +1310,7 @@ function mergeQuestionRecord(
     avgTimeMs: incoming.avgTimeMs ?? local.avgTimeMs,
     tags: incoming.tags ?? local.tags,
     difficulty: incoming.difficulty ?? local.difficulty,
-    // mergeCloudProgress only calls this when incoming.timestamp is newer,
+    // Callers invoke this only when incoming.timestamp is newer,
     // so incoming owns the current answer and its version stamp with it.
     answeredVersion: incoming.answeredVersion ?? local.answeredVersion,
     flagged: local.flagged || incoming.flagged,
