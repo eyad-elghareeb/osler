@@ -422,8 +422,9 @@ export function ReviewQueue() {
           // Refused keys are a different outcome from a truncated budget run:
           // retrying will never succeed, so they must not share the
           // "partly published" message.
-          if (groupFailed > 0 && groupPublished === 0) {
-            // Fully refused: leave selected, report via the failure toast below.
+          if (groupFailed > 0) {
+            // Any refused key means the group is not fully published — keep it
+            // selected so the admin can see and retry the leftovers.
           } else if (groupRemaining > 0) {
             truncated += 1;
           } else if (groupPublished > 0) {

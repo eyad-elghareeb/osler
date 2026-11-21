@@ -582,7 +582,8 @@ export function CameraModal({
       const displayEl = cropImgRef.current;
       const displayW = displayEl?.clientWidth || img.naturalWidth;
       const displayH = displayEl?.clientHeight || img.naturalHeight;
-      const b = cropBoxRef.current!;
+      const b = cropBoxRef.current;
+      if (!b) return; // crop modal closed while the image was decoding
       const sx = (b.left / displayW) * img.naturalWidth;
       const sy = (b.top / displayH) * img.naturalHeight;
       const sw = (b.width / displayW) * img.naturalWidth;

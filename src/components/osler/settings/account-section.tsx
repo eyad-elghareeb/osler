@@ -337,7 +337,8 @@ export function AccountSettingsSection() {
             value={goalTarget}
             onChange={async (e) => {
               const val = parseInt(e.target.value, 10);
-              if (!isNaN(val) && val > 0) {
+              if (!isNaN(val) && val >= 5 && val <= 500) {
+                haptic("success");
                 setGoalTarget(val);
                 await dailyGoal.save({ target: val });
                 setGoalSavedMsg(true);

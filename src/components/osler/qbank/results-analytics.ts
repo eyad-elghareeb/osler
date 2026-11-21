@@ -21,7 +21,7 @@ export interface AccuracyBucket {
   label: string;
   /** Questions in this bucket. */
   total: number;
-  /** Questions actually revealed/answered. */
+  /** Questions actually answered (see questionIsAnswered). */
   answered: number;
   /** Correct answers among the answered. */
   correct: number;
@@ -75,13 +75,6 @@ export function topicBreakdown(session: SessionData, max = 6): AccuracyBucket[] 
     .filter((b) => b.answered > 0)
     .sort((a, b) => b.answered - a.answered || a.correct / a.answered - b.correct / b.answered)
     .slice(0, max);
-}
-
-export interface PacingPoint {
-  index: number;
-  /** Pause-adjusted time on the question (ms), null when never timed. */
-  ms: number | null;
-  state: "correct" | "wrong" | "unrevealed";
 }
 
 /**
@@ -179,19 +172,6 @@ export function difficultyInsights(session: SessionData): InsightBucket[] {
   return [...byLevel.entries()]
     .sort((a, b) => a[0] - b[0])
     .map(([, e]) => ({ ...e.bucket, ...insightItems(session, e.indices) }));
-}
-
-/** Per-question time + outcome for the pacing strip (spans all questions). */
-export function pacingData(session: SessionData): PacingPoint[] {
-  const times = session.questionTimes ?? {};
-  return session.questions.map((q, i): PacingPoint => {
-    const answered = questionIsAnswered(session, q, i);
-    return {
-      index: i,
-      ms: readQuestionTimeMs(times, q),
-      state: !answered ? "unrevealed" : questionIsCorrect(session, q, i) ? "correct" : "wrong",
-    };
-  });
 }
 
 export interface ScoreHistory {
