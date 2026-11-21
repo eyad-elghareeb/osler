@@ -10093,15 +10093,26 @@ export default {
         const password = await passwordHash(body.password);
         // CAS-spend the token FIRST so two concurrent confirms cannot both
         // reset the password — only the first to spend the token wins.
-        const spent = await env.DB.prepare("UPDATE password_reset_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL").bind(now(), row.id).run();
+        const spentAt = now();
+        const spent = await env.DB.prepare("UPDATE password_reset_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL").bind(spentAt, row.id).run();
         if ((spent.meta?.changes ?? 0) < 1) {
           return json({ error: "This reset link is invalid or expired" }, 400, origin, log);
         }
-        await env.DB.batch([
-          env.DB.prepare("UPDATE users SET password_hash = ?, password_salt = ?, has_password = 1, updated_at = ? WHERE id = ?").bind(password.hash, password.salt, now(), row.user_id),
-          env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), row.user_id),
-          env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), row.user_id),
-        ]);
+        try {
+          await env.DB.batch([
+            env.DB.prepare("UPDATE users SET password_hash = ?, password_salt = ?, has_password = 1, updated_at = ? WHERE id = ?").bind(password.hash, password.salt, now(), row.user_id),
+            env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), row.user_id),
+            env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), row.user_id),
+          ]);
+        } catch (error) {
+          // Compensate the spend so a transient batch failure does not burn
+          // the link and leave the user unable to retry. Guarded by the exact
+          // spend value so a concurrent confirm cannot be undone.
+          try {
+            await env.DB.prepare("UPDATE password_reset_tokens SET used_at = NULL WHERE id = ? AND used_at = ?").bind(row.id, spentAt).run();
+          } catch { /* best effort */ }
+          throw error;
+        }
         return json({ ok: true }, 200, origin, log);
       }
 

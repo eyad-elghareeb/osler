@@ -2643,9 +2643,9 @@ function OsceStudioInner({
               <div
                 className="absolute top-0 left-0 right-0 h-0.5"
                 style={{
-                  background: `linear-gradient(90deg, ${
-                    result.score >= 75 ? "var(--success)" :
-                    result.score >= 60 ? "var(--warning)" :
+                  background: `linear-gradient(${rtl ? 270 : 90}deg, ${
+                    result.passed ? "var(--success)" :
+                    result.score >= 40 ? "var(--warning)" :
                     "var(--destructive)"
                   }, transparent)`,
                 }}

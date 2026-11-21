@@ -115,7 +115,7 @@ export function SyncModal({
               <button
                 onClick={handleClose}
                 className="size-7 rounded-lg hover:bg-muted active:bg-muted/80 flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
-                aria-label={t("common.cancel")}
+                aria-label={t("common.dismiss")}
               >
                 <X className="size-4" />
               </button>
