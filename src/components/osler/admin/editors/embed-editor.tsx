@@ -135,4 +135,3 @@ export function useEmbedModal(onInsert: (markup: string) => void): EmbedModalHan
 
   return { open: mode !== null, openIframe, openWidget, close, modal };
 }
-
