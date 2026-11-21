@@ -32,6 +32,20 @@ let visibilityHandler: (() => void) | null = null;
  *  was still in flight when the generation changed must discard its lock. */
 let acquireGeneration = 0;
 let reacquireInFlight = false;
+const stateListeners = new Set<(active: boolean) => void>();
+const pendingRetries = new Set<() => void>();
+
+function notifyState(): void {
+  const active = isWakeLockActive();
+  stateListeners.forEach((fn) => fn(active));
+}
+
+/** Live wake-lock state for surfaces like Settings → Native Features. */
+export function subscribeWakeLockState(fn: (active: boolean) => void): () => void {
+  stateListeners.add(fn);
+  fn(isWakeLockActive());
+  return () => { stateListeners.delete(fn); };
+}
 
 export function isWakeLockSupported(): boolean {
   if (typeof navigator === "undefined") return false;
@@ -56,6 +70,11 @@ export async function acquireWakeLock(
   // Wake locks cannot be acquired while the document is hidden — wait for
   // visibility change if needed.
   if (document.visibilityState === "hidden") {
+    // Drop any previous lock/handler first: its stale predicate would run on
+    // the same visibility event and could release the new request before it
+    // ever starts.
+    await releaseWakeLockInternal();
+    if (gen !== acquireGeneration) return null;
     // A lock cannot be requested while hidden. Remember the request and try
     // once when the tab becomes visible again — otherwise switching videos in
     // a background tab leaves the screen free to sleep for the rest of the
@@ -63,9 +82,11 @@ export async function acquireWakeLock(
     const retry = () => {
       if (document.visibilityState !== "visible") return;
       document.removeEventListener("visibilitychange", retry);
+      pendingRetries.delete(retry);
       if (gen !== acquireGeneration || !predicate()) return;
       void acquireWakeLock(predicate).catch(() => {});
     };
+    pendingRetries.add(retry);
     document.addEventListener("visibilitychange", retry);
     return null;
   }
@@ -91,6 +112,7 @@ export async function acquireWakeLock(
     return null;
   }
   activeSentinel = sentinel;
+  notifyState();
 
   // Wire up visibility handling — re-acquire when visible again.
   if (!visibilityHandler) {
@@ -121,6 +143,7 @@ export async function acquireWakeLock(
           return;
         }
         activeSentinel = sentinel;
+        notifyState();
       }
     };
     document.addEventListener("visibilitychange", visibilityHandler);
@@ -140,6 +163,11 @@ async function releaseWakeLockInternal(): Promise<void> {
   }
   activeSentinel = null;
   activePredicate = null;
+  notifyState();
+  for (const retry of pendingRetries) {
+    if (typeof document !== "undefined") document.removeEventListener("visibilitychange", retry);
+  }
+  pendingRetries.clear();
   if (visibilityHandler && typeof document !== "undefined") {
     document.removeEventListener("visibilitychange", visibilityHandler);
     visibilityHandler = null;

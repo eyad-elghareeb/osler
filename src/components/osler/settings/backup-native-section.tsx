@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { FileSyncPanel } from "@/components/osler/sync/file-sync-panel";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
-import { isHapticsEnabled, setHapticsEnabled, haptic, isViewTransitionsSupported, isWakeLockSupported, isWakeLockActive, isBlurEffectsEnabled, setBlurEffectsEnabled } from "@/lib/osler/native";
+import { isHapticsEnabled, setHapticsEnabled, haptic, isViewTransitionsSupported, isWakeLockSupported, subscribeWakeLockState, isBlurEffectsEnabled, setBlurEffectsEnabled } from "@/lib/osler/native";
 import { isAnimationsEnabled, setAnimationsEnabled } from "@/lib/osler/motion";
 export function BackupSettingsSection() {
   const { t } = useI18n();
@@ -34,6 +34,7 @@ export function NativeSettingsSection() {
   const [vtOn, setVtOn] = React.useState(false);
   const [animationsOn, setAnimationsOn] = React.useState(true);
   const [blurOn, setBlurOn] = React.useState(false);
+  const [wakeLockOn, setWakeLockOn] = React.useState(false);
 
   // Hydrate initial state from the lib helpers.
   React.useEffect(() => {
@@ -41,6 +42,7 @@ export function NativeSettingsSection() {
     setVtOn(isViewTransitionsSupported());
     setAnimationsOn(isAnimationsEnabled());
     setBlurOn(isBlurEffectsEnabled());
+    return subscribeWakeLockState(setWakeLockOn);
   }, []);
 
   const toggleHaptics = () => {
@@ -210,13 +212,13 @@ export function NativeSettingsSection() {
               <span
                 className={cn(
                   "size-2 rounded-full",
-                  isWakeLockActive() ? "bg-success" : "bg-muted-foreground",
+                  wakeLockOn ? "bg-success" : "bg-muted-foreground",
                 )}
               />
               <span className="text-muted-foreground">
                 {!isWakeLockSupported()
                   ? t("native.wakeLock.unsupported")
-                  : isWakeLockActive()
+                  : wakeLockOn
                     ? t("native.wakeLock.active")
                     : t("native.wakeLock.inactive")}
               </span>

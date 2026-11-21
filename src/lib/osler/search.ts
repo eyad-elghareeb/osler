@@ -65,7 +65,7 @@ export interface SearchResult {
 export interface NavCatalogItem {
   view: string;
   labelKey: StringKey;
-  /** English keywords for matching, joined into the haystack. */
+  /** Localised keywords (EN/AR) for matching, joined into the haystack. */
   keywords: string;
 }
 
@@ -87,7 +87,7 @@ export interface SettingCatalogItem {
   labelKey: StringKey;
   /** i18n key for a short description (falls back gracefully if missing). */
   descKey?: StringKey;
-  /** English keywords for matching. */
+  /** Localised keywords (EN/AR) for matching. */
   keywords: string;
 }
 

@@ -1348,15 +1348,22 @@ async function issueVerifyEmail(env: Env, userId: string, email: string, forceNe
     // A still-valid link is enough for the login gate — don't invalidate it
     // on every attempt. Explicit resends must deliver a fresh link instead.
     if (existing && !forceNew) return true;
-    if (existing) {
-      await env.DB.prepare("UPDATE email_verify_tokens SET used_at = ? WHERE id = ?").bind(now(), existing.id).run();
-    }
     const token = `${id()}${id()}`; const expiresAt = now() + RESET_TTL_MS;
-    await env.DB.prepare("INSERT INTO email_verify_tokens (id, user_id, token_hash, email, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(id(), userId, await sha256(token), address, expiresAt, now()).run();
+    const newId = id();
+    await env.DB.prepare("INSERT INTO email_verify_tokens (id, user_id, token_hash, email, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(newId, userId, await sha256(token), address, expiresAt, now()).run();
     const link = `${env.APP_ORIGIN.replace(/\/$/, "")}/?verify=${encodeURIComponent(token)}`;
     const { html, text } = verifyEmail(link);
     const sent = await sendEmail(env, env.DB, { to: address, subject: "Verify your Osler email address", text, html });
-    return sent.ok;
+    if (!sent.ok) {
+      // Keep the original link alive when the relay fails — otherwise the
+      // user loses the working link and never receives the replacement.
+      await env.DB.prepare("DELETE FROM email_verify_tokens WHERE id = ?").bind(newId).run();
+      return false;
+    }
+    if (existing) {
+      await env.DB.prepare("UPDATE email_verify_tokens SET used_at = ? WHERE id = ?").bind(now(), existing.id).run();
+    }
+    return true;
   } catch (error) {
     console.error("verify-email send failed:", error);
     return false;

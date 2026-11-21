@@ -243,9 +243,9 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
           const cSession = readCloudSession();
           if (!cancelled && cSession) {
             // Trust the stored session for initial render. If it turns out
-            // stale/revoked, the cloud sync loop detects the 401 and fires
-            // `osler-cloud-session-expired`, which degrades to local mode
-            // instead of logging the user out.
+            // stale/revoked, the 401 path fires `osler-cloud-session-expired`;
+            // when silent rotation also fails we clear the credentials and
+            // sign out to /login with an explanatory flag.
             setCloudSession(cSession);
             setUsername(cSession.user.displayName);
             setLoading(false);

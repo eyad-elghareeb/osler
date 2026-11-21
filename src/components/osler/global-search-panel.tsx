@@ -239,7 +239,7 @@ export function GlobalSearchPanel({
           <input
             ref={inputRef}
             value={query}
-            onChange={(e) => { setQuery(e.target.value); setKindFilter(null); }}
+            onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder={placeholder}
             aria-label={placeholder}
@@ -363,7 +363,11 @@ export function GlobalSearchPanel({
                     <button
                       key={cat.kind}
                       type="button"
-                      onClick={() => { haptic("selection"); setQuery(""); setKindFilter(cat.kind); }}
+                      onClick={() => {
+                        haptic("selection");
+                        setQuery("");
+                        setKindFilter((cur) => (cur === cat.kind ? null : cat.kind));
+                      }}
                       aria-pressed={kindFilter === cat.kind}
                       className={cn(
                         "flex items-center gap-2.5 px-3 py-3 rounded-xl border transition-colors text-sm font-medium",
