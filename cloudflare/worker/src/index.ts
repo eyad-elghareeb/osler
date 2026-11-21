@@ -1335,11 +1335,12 @@ export function shouldRequireEmailVerification(input: {
 /**
  * Issue the address-verification mail for a user. Without `forceNew`, an
  * outstanding unexpired token is left alone (the login gate must not keep
- * invalidating links the user is about to click). With `forceNew` the old
- * token is revoked and a fresh link is mailed. Never throws: callers treat
- * mail as best-effort and must not fail auth on a mail outage.
+ * invalidating links the user is about to click). With `forceNew` a fresh
+ * link is mailed and the old token revoked only after delivery succeeds —
+ * a relay failure leaves the original link intact. Never throws: callers
+ * treat mail as best-effort and must not fail auth on a mail outage.
  */
-async function issueVerifyEmail(env: Env, userId: string, email: string, forceNew = false): Promise<boolean> {
+export async function issueVerifyEmail(env: Env, userId: string, email: string, forceNew = false): Promise<boolean> {
   let issuedTokenId: string | null = null;
   try {
     if (!(await emailEnabled(env)) || !emailProviderReady(env) || !env.APP_ORIGIN) return false;
@@ -1363,10 +1364,12 @@ async function issueVerifyEmail(env: Env, userId: string, email: string, forceNe
       issuedTokenId = null;
       return false;
     }
+    // Delivery succeeded: from here on a secondary cleanup failure must NOT
+    // delete the link the user is holding in their inbox.
+    issuedTokenId = null;
     if (existing) {
       await env.DB.prepare("UPDATE email_verify_tokens SET used_at = ? WHERE id = ?").bind(now(), existing.id).run();
     }
-    issuedTokenId = null;
     return true;
   } catch (error) {
     console.error("verify-email send failed:", error);

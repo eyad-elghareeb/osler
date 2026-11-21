@@ -1,0 +1,73 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("../email", () => ({
+  sendEmail: vi.fn(),
+  emailProviderReady: () => true,
+  emailProviderName: () => "test",
+  verifyEmail: () => ({ html: "<p>verify</p>", text: "verify" }),
+  passwordResetEmail: vi.fn(),
+  testEmail: vi.fn(),
+}));
+
+import { sendEmail } from "../email";
+import { issueVerifyEmail } from "../index";
+
+interface Row { id: string; usedAt: number | null }
+
+function makeEnv(existingId: string | null) {
+  const rows = new Map<string, Row>();
+  if (existingId) rows.set(existingId, { id: existingId, usedAt: null });
+  const prepare = (sql: string) => ({
+    bind: (...args: any[]) => ({
+      async run() {
+        if (sql.startsWith("INSERT")) rows.set(String(args[0]), { id: String(args[0]), usedAt: null });
+        else if (sql.startsWith("DELETE")) rows.delete(String(args[0]));
+        else if (sql.startsWith("UPDATE")) {
+          const row = rows.get(String(args[1]));
+          if (row) row.usedAt = Number(args[0]);
+        }
+      },
+      async first() {
+        if (sql.startsWith("SELECT id")) {
+          return existingId ? { id: existingId } : null;
+        }
+        return null;
+      },
+    }),
+  });
+  return { env: { CONTENT: { get: async () => null }, DB: { prepare }, APP_ORIGIN: "https://school.test" } as any, rows };
+}
+
+describe("issueVerifyEmail rollback", () => {
+  beforeEach(() => vi.resetAllMocks());
+
+  it("deletes the undelivered token when sendEmail throws, keeping the old link", async () => {
+    vi.mocked(sendEmail).mockRejectedValueOnce(new Error("relay down"));
+    const { env, rows } = makeEnv("old-token");
+    expect(await issueVerifyEmail(env, "u1", " Student@Example.com ", true)).toBe(false);
+    expect([...rows.keys()]).toEqual(["old-token"]);
+    expect(rows.get("old-token")!.usedAt).toBeNull();
+  });
+
+  it("deletes the undelivered token on a non-2xx provider response", async () => {
+    vi.mocked(sendEmail).mockResolvedValueOnce({ ok: false } as Response);
+    const { env, rows } = makeEnv("old-token");
+    expect(await issueVerifyEmail(env, "u1", "student@example.com", true)).toBe(false);
+    expect([...rows.keys()]).toEqual(["old-token"]);
+  });
+
+  it("revokes the old token only after successful delivery", async () => {
+    vi.mocked(sendEmail).mockResolvedValueOnce({ ok: true } as Response);
+    const { env, rows } = makeEnv("old-token");
+    expect(await issueVerifyEmail(env, "u1", "student@example.com", true)).toBe(true);
+    expect(rows.size).toBe(2);
+    expect(rows.get("old-token")!.usedAt).not.toBeNull();
+  });
+
+  it("reuses a live link without mailing or minting a new token", async () => {
+    const { env, rows } = makeEnv("old-token");
+    expect(await issueVerifyEmail(env, "u1", "student@example.com")).toBe(true);
+    expect(vi.mocked(sendEmail)).not.toHaveBeenCalled();
+    expect(rows.size).toBe(1);
+  });
+});
