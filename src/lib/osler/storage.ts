@@ -1987,8 +1987,14 @@ export const storage = {
     const rawProgress = data["osler_raw_progress"] as Record<string, QuestionRecord> | undefined;
     if (rawProgress && typeof rawProgress === "object") {
       const entries = Object.entries(rawProgress)
-        .filter(([key, v]) => isSafeImportKey(key) && v && typeof v === "object" && "uid" in v && "qid" in v)
-        .map(([key, value]) => ({ key, value }));
+        .filter(([key, incoming]) => {
+          if (!isSafeImportKey(key) || !incoming || typeof incoming !== "object" || !("uid" in incoming) || !("qid" in incoming)) return false;
+          // Newest-wins, matching the documented merge contract and the cloud
+          // path — a restore of an older backup must not roll back answers.
+          const local = getCached<QuestionRecord>("progress", key);
+          return !local || incoming.timestamp > local.timestamp;
+        })
+        .map(([key, value]) => ({ key, value: mergeQuestionRecord(getCached<QuestionRecord>("progress", key), value) }));
       if (entries.length > 0) {
         await idbPutBatch("progress", entries);
         for (const e of entries) {
@@ -2003,14 +2009,18 @@ export const storage = {
       .filter(([key]) => key.startsWith("osler_sessions_"))
       .map(([, value]) => value as SavedSession)
       .filter((s): s is SavedSession => !!s && typeof s === "object" && "id" in s);
-    if (sessionEntries.length > 0) {
-      for (const session of sessionEntries) {
-        const key = `session:${session.id}`;
+    const freshSessions = sessionEntries.filter((incoming) => {
+      const local = getCached<SavedSession>("sessions", sessionKey(incoming.id));
+      return !local || sessionVersion(incoming) > sessionVersion(local);
+    });
+    if (freshSessions.length > 0) {
+      for (const session of freshSessions) {
+        const key = sessionKey(session.id);
         setCached("sessions", key, session);
       }
       await idbPutBatch(
         "sessions",
-        sessionEntries.map((s) => ({ key: `session:${s.id}`, value: s })),
+        freshSessions.map((s) => ({ key: sessionKey(s.id), value: s })),
       );
       dispatchChange("osler-sessions-changed");
     }
@@ -2019,7 +2029,11 @@ export const storage = {
     const flashcards = data["osler_flashcard_reviews"] as Record<string, FlashcardReviewRecord> | undefined;
     if (flashcards && typeof flashcards === "object") {
       const entries = Object.entries(flashcards)
-        .filter(([key, v]) => isSafeImportKey(key) && v && typeof v === "object" && "dueDate" in v)
+        .filter(([key, incoming]) => {
+          if (!isSafeImportKey(key) || !incoming || typeof incoming !== "object" || !("dueDate" in incoming)) return false;
+          const local = getCached<FlashcardReviewRecord>("flashcardReviews", key);
+          return !local || incoming.lastReviewed > local.lastReviewed;
+        })
         .map(([key, value]) => ({ key, value }));
       if (entries.length > 0) {
         await idbPutBatch("flashcardReviews", entries);
@@ -2053,13 +2067,14 @@ export const storage = {
     // 4. Notes
     const notesArr = data["osler_notes"] as NoteRecord[] | undefined;
     if (Array.isArray(notesArr) && notesArr.length > 0) {
-      for (const note of notesArr) {
-        if (note && typeof note === "object" && note.id) {
-          await idbPutNote(note);
-        }
+      const current = notesCache ?? await ensureNotesCache();
+      const incoming = notesArr.filter((n): n is NoteRecord => !!n && typeof n === "object" && typeof n.id === "string");
+      const merged = mergeItemArraysById(current, incoming, (n) => n.updatedAt);
+      if (merged.length !== current.length || merged.some((n, i) => n !== current[i])) {
+        for (const note of merged) await idbPutNote(note);
+        notesCache = merged;
+        notifyNotesChanged();
       }
-      notesCache = await idbGetAllNotes();
-      notifyNotesChanged();
     }
 
     // 4b. Note folders (local-only store, carried by file/QR/P2P backups —

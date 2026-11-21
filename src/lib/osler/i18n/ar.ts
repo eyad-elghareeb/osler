@@ -2263,6 +2263,7 @@ export const ar = {
     "qbank.home.incrementCount": "زيادة عدد الأسئلة",
     "qbank.home.tagsTopics": "الوسوم (المواضيع)",
     "qbank.home.questionNavigator": "متصفّح الأسئلة",
+    "qbank.nav.jumpTo": "السؤال {n}",
     "qbank.home.answered": "تمت الإجابة {n}/{total}",
     "qbank.home.flagged": "{n} معلَّم",
     "qbank.home.testPaused": "الاختبار متوقف مؤقتًا",

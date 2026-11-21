@@ -2267,6 +2267,7 @@ export const en = {
     "qbank.home.incrementCount": "Increase question count",
     "qbank.home.tagsTopics": "Tags (Topics)",
     "qbank.home.questionNavigator": "Question Navigator",
+    "qbank.nav.jumpTo": "Question {n}",
     "qbank.home.answered": "{n}/{total} answered",
     "qbank.home.flagged": "{n} flagged",
     "qbank.home.testPaused": "Test Paused",

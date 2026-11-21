@@ -1896,7 +1896,8 @@ export function QuizView({
                   key={i}
                   onClick={() => onJumpTo(i)}
                   className={`w-full aspect-square rounded-md text-[11px] font-semibold border transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${bg}`}
-                  title={`Q${i + 1}`}
+                  title={t("qbank.nav.jumpTo", { n: i + 1 })}
+                  aria-label={t("qbank.nav.jumpTo", { n: i + 1 })}
                 >
                   {i + 1}
                 </button>

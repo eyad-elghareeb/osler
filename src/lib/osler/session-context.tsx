@@ -16,6 +16,7 @@ import {
   pushAllToCloud,
   readCloudSession,
   readStoredCloudSession,
+  readCloudSessionFromMirror,
   restoreCloudSession,
   SESSION_EXPIRED_FLAG,
   sessionNeedsRefresh,
@@ -688,11 +689,21 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
           }
         });
       } else if (kind === "login" && name) {
-        // Another tab logged in — the full session was written to the shared
-        // localStorage mirror, so this tab's UI can safely surface the name
-        // (the next readCloudSession / refresh picks up the real token).
-        persistLocalUsername(null);
-        if (!username) setUsername(name);
+        // Another tab logged in — adopt its session into this tab too. The
+        // shared localStorage mirror holds the winning token; this tab's
+        // sessionStorage copy may be an older account or a guest, so read the
+        // mirror explicitly rather than trusting the stale per-tab copy.
+        const adopted = readCloudSessionFromMirror();
+        if (adopted && adopted.user.id !== cloudSessionRef.current?.user.id) {
+          clearCloudSession({ notify: "none" });
+        }
+        if (adopted) {
+          setCloudSession(adopted);
+          setUsername(adopted.user.displayName);
+        } else {
+          persistLocalUsername(null);
+          setUsername(name);
+        }
       }
     });
     return unsub;

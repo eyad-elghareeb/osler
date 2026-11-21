@@ -415,19 +415,13 @@ export function ReviewQueue() {
             if (res.published.length === 0 && pending.length >= before) break;
           }
           published += groupPublished;
-          // A group that ran out of passes with keys still staged is only
-          // partly published, and the manifest reflects only the completed
-          // runs. It was being added to okDirs: deselected, dropped from the
-          // preview and reported green, so the remainder looked finished.
-          // Refused keys are a different outcome from a truncated budget run:
-          // retrying will never succeed, so they must not share the
-          // "partly published" message.
-          if (groupFailed > 0) {
-            // Any refused key means the group is not fully published — keep it
-            // selected so the admin can see and retry the leftovers.
-          } else if (groupRemaining > 0) {
+          // Refused keys stay selected and surface via the failure toast below;
+          // only budget-truncated groups deselect with a "partly published"
+          // message. A group is green only when nothing failed and nothing
+          // remains staged.
+          if (groupFailed === 0 && groupRemaining > 0) {
             truncated += 1;
-          } else if (groupPublished > 0) {
+          } else if (groupFailed === 0 && groupPublished > 0) {
             okDirs.add(groups[i].dir);
           }
         } catch {}

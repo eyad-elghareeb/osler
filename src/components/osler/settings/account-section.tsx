@@ -338,13 +338,13 @@ export function AccountSettingsSection() {
             onChange={async (e) => {
               const val = parseInt(e.target.value, 10);
               if (!isNaN(val) && val >= 5 && val <= 500) {
-                haptic("success");
                 setGoalTarget(val);
                 await dailyGoal.save({ target: val });
                 setGoalSavedMsg(true);
                 setTimeout(() => setGoalSavedMsg(false), 2000);
               }
             }}
+            onBlur={() => { if (goalTarget >= 5 && goalTarget <= 500) haptic("success"); }}
             className="w-24 h-8 px-2.5 bg-background border border-border rounded-md text-xs font-semibold outline-none focus:border-primary tabular-nums"
           />
         </div>

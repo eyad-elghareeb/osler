@@ -248,6 +248,22 @@ export function readStoredCloudSession(): CloudSession | null {
   return session;
 }
 
+/** Read only the shared cross-tab mirror. When another tab logs in, its
+ *  localStorage copy is authoritative — this tab's sessionStorage may hold a
+ *  stale (or different-account) session with a later expiry. */
+export function readCloudSessionFromMirror(): CloudSession | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const mirrored = parseCloudSession(localStorage.getItem(SESSION_STORAGE_KEY));
+    if (!mirrored) return null;
+    // Adopt the mirror into this tab's fast path so subsequent reads agree.
+    try { sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(mirrored)); } catch {}
+    return mirrored;
+  } catch {
+    return null;
+  }
+}
+
 export function readCloudSession(): CloudSession | null {
   const session = readStoredCloudSession();
   if (!session || session.expiresAt <= Date.now()) {
