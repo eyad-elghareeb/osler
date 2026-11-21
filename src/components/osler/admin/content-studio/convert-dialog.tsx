@@ -378,8 +378,8 @@ export function ConvertDialog({ open, onOpenChange, node, directBody, directType
                       : "border-border bg-card hover:bg-muted/40",
                   )}
                 >
-                  <span className="text-sm font-semibold">{opt.label}</span>
-                  <p className="mt-0.5 text-xs text-muted-foreground">{opt.description}</p>
+                  <span className="text-sm font-semibold">{t(opt.labelKey)}</span>
+                  <p className="mt-0.5 text-xs text-muted-foreground">{t(opt.descriptionKey)}</p>
                 </button>
               ))}
             </div>

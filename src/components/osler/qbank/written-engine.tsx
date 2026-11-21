@@ -402,7 +402,7 @@ export function CameraModal({
     const file = e.target.files?.[0];
     if (!file) return;
     if (!file.type.startsWith("image/")) {
-      toast({ title: "Please select an image file.", variant: "destructive" });
+      toast({ title: t("qbank.written.imageFileOnly"), variant: "destructive" });
       return;
     }
     const reader = new FileReader();
@@ -582,7 +582,8 @@ export function CameraModal({
       const displayEl = cropImgRef.current;
       const displayW = displayEl?.clientWidth || img.naturalWidth;
       const displayH = displayEl?.clientHeight || img.naturalHeight;
-      const b = cropBoxRef.current!;
+      const b = cropBoxRef.current;
+      if (!b) return; // crop modal closed while the image was decoding
       const sx = (b.left / displayW) * img.naturalWidth;
       const sy = (b.top / displayH) * img.naturalHeight;
       const sw = (b.width / displayW) * img.naturalWidth;
@@ -643,7 +644,7 @@ export function CameraModal({
           {phase === "crop" && cropImgSrc && (
             <>
               <div className="osler-crop-container" ref={cropContainerRef}>
-                <img ref={cropImgRef} src={cropImgSrc} alt="Crop preview" draggable={false} />
+                <img ref={cropImgRef} src={cropImgSrc} alt={t("qbank.written.cropPreview")} draggable={false} />
                 <div className="osler-crop-overlay">
                   <div
                     ref={cropBoxElRef}

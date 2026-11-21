@@ -363,6 +363,12 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
       setCloudBusy(true);
       setCloudError("");
       setUnverified(false);
+      if ((cloudMode === "register" || (cloudMode === "reset" && !!resetToken)) && (!pwAllMet || password.length > 200)) {
+        setCloudError(t("login.passwordWeak"));
+        haptic("error");
+        setCloudBusy(false);
+        return;
+      }
       try {
         if (cloudMode === "register") {
           if (password !== passwordConfirm) {
@@ -382,10 +388,11 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
             // verification form with the address prefilled and the link
             // already on its way.
             if (email.trim()) setEmail(email.trim());
-            setVerifySent(true);
+            if ("verifySent" in res && !res.verifySent) setCloudError(t("login.verifySendFailed"));
+            setVerifySent("verifySent" in res && res.verifySent);
             setCloudMode("verify");
-            startCooldown();
-            haptic("success");
+            if ("verifySent" in res && res.verifySent) startCooldown();
+            haptic("verifySent" in res && res.verifySent ? "success" : "error");
             return;
           }
           haptic("success");
@@ -408,7 +415,13 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
           return;
         }
         if (cloudMode === "verify") {
-          await requestEmailVerify(email, turnstileToken || undefined);
+          const result = await requestEmailVerify(email, turnstileToken || undefined);
+          if (!result.verifySent) {
+            setVerifySent(false);
+            setCloudError(t("login.verifySendFailed"));
+            haptic("error");
+            return;
+          }
           setVerifySent(true);
           startCooldown();
           haptic("success");
@@ -619,6 +632,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
                 <input
                   id="password"
                   type={showPassword ? "text" : "password"}
+                  maxLength={200}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder={cloudActive ? t("login.passwordSecurePlaceholder") : t("login.passwordPlaceholder")}
@@ -678,6 +692,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
                 <input
                   id="password-confirm"
                   type={showPasswordConfirm ? "text" : "password"}
+                  maxLength={200}
                   value={passwordConfirm}
                   onChange={(e) => setPasswordConfirm(e.target.value)}
                   placeholder={t("login.passwordSecurePlaceholder")}

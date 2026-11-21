@@ -282,6 +282,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   // save and revert the draft).
   const bodyRef = React.useRef(body);
   const savingRef = React.useRef(false);
+  const editRevRef = React.useRef(0);
   /** updated_at the loaded draft was read with — the compare-and-swap token
    *  for every draft write. Refreshed on each successful save so rapid
    *  autosaves never trip over each other; a write based on an older token is
@@ -634,6 +635,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
         // truth, the serialized body follows (debounced on large packs).
         parsedRef.current = res.next;
         setParseState({ parsed: res.next, error: null, parsing: false });
+        editRevRef.current++;
         setDirty(true);
         if (validationErrors !== null) setValidationErrors(null);
         if (!isRawMode && settings.autoSaveDrafts) {
@@ -1037,6 +1039,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
     if (!canEdit) return;
     bodyRef.current = value;
     setBody(value);
+    editRevRef.current++;
     setDirty(true);
     if (validationErrors !== null) setValidationErrors(null);
     if (isRawMode) return; // no autosave in raw mode (would be confusing without explicit save)
@@ -1058,11 +1061,16 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
     // sentinel over the stored archive.
     if (binaryArtifact || bodyRef.current.startsWith("data:")) return;
     flushFormBody();
+    const savedBody = bodyRef.current;
+    const savedRev = editRevRef.current;
     try {
-      const saved = await persistDraft(bodyRef.current);
+      const saved = await persistDraft(savedBody);
       if (!saved.ok) return; // conflict or error — stay silent; a manual save surfaces it
       await persistArticleMeta();
       setLastSavedAt(Date.now());
+      // A newer edit may have landed while the request was in flight — only
+      // clear the unsaved flag if the editor still shows what we persisted.
+      if (bodyRef.current === savedBody && editRevRef.current === savedRev) setDirty(false);
     } catch {}
   }
 
@@ -1071,9 +1079,11 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
     if (!canEdit || !binaryArtifact) return;
     if (savingRef.current) return;
     if (!dirty) return;
+    const savedRev = editRevRef.current;
     try {
       await persistArticleMeta();
       setLastSavedAt(Date.now());
+      if (editRevRef.current === savedRev) setDirty(false);
     } catch {}
   }
   /**
@@ -1530,6 +1540,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
     // over the stored archive.
     if (binaryArtifact) {
       if (typeof next === "object" && next !== null && "meta" in next) setArticleMeta(next.meta ?? null);
+      editRevRef.current++;
       setDirty(true);
       if (validationErrors !== null) setValidationErrors(null);
       if (settings.autoSaveDrafts) {
@@ -1567,6 +1578,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
       // document on every keystroke is what freezes typing on big packs.
       parsedRef.current = next;
       setParseState({ parsed: next, error: null, parsing: false });
+      editRevRef.current++;
       setDirty(true);
       if (validationErrors !== null) setValidationErrors(null);
       if (settings.autoSaveDrafts) {

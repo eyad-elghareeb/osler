@@ -45,6 +45,7 @@ import { ensureAdminStrings } from "@/lib/osler/i18n";
 import { useToast } from "@/hooks/use-toast";
 import { CALLOUT_DEFAULT_TITLES, parseCalloutMarker } from "@/lib/osler/callouts";
 import { CALLOUT_MENU_TYPES, calloutIconSvg } from "@/lib/osler/callout-icons";
+import { sanitizeMarkdownLinks } from "@/lib/osler/markdown-sanitize";
 import {
   uploadImageForEditor,
   resolveImageForPreview,
@@ -357,7 +358,7 @@ function InnerMilkdownEditor({
 
     const crepe = new Crepe({
       root,
-      defaultValue: value,
+      defaultValue: sanitizeMarkdownLinks(value),
       features: {
         [Crepe.Feature.AI]: false,
         // TopBar (always-visible formatting bar) is opt-in via `enableTopBar`.

@@ -8,23 +8,11 @@
  * the same content.
  */
 import type { SavedSession } from "@/lib/osler/storage";
-import type { SessionData, SessionQuestion } from "./shared";
+import type { SessionData } from "./shared";
+import { readQuestionTimeMs, questionIsAnswered, questionIsCorrect } from "./shared";
 
-/**
- * Unified per-question outcome for a finished session — covers MCQ (answer vs
- * correct), written/OSCE (rubric ≥60%), and flashcards ("easy" rating) in one
- * predicate. Single source for the hero counts, breakdowns, pacing and review
- * list, replacing three copies of the same conditional chain.
- */
-export function questionIsCorrect(session: SessionData, q: SessionQuestion, idx: number): boolean {
-  if (!session.revealed[idx]) return false;
-  if (q.correct >= 0) return session.answers[idx] === q.correct;
-  if (session.engine === "flashcard" && !q.rubric?.length) return session.ratings[q.id] === "easy";
-  if (q.rubric && q.rubric.length > 0) {
-    return (session.rubricState[q.id] ?? []).filter(Boolean).length / q.rubric.length >= 0.6;
-  }
-  return false;
-}
+// Re-export for consumers that already import these from the analytics barrel.
+export { questionIsAnswered, questionIsCorrect };
 
 export interface AccuracyBucket {
   /** Stable key — bucket id or tag text. */
@@ -33,7 +21,7 @@ export interface AccuracyBucket {
   label: string;
   /** Questions in this bucket. */
   total: number;
-  /** Questions actually revealed/answered. */
+  /** Questions actually answered (see questionIsAnswered). */
   answered: number;
   /** Correct answers among the answered. */
   correct: number;
@@ -62,7 +50,7 @@ export function difficultyBreakdown(session: SessionData): DifficultyBucket[] {
       correct: 0,
     };
     bucket.total++;
-    if (session.revealed[i]) bucket.answered++;
+    if (questionIsAnswered(session, q, i)) bucket.answered++;
     if (questionIsCorrect(session, q, i)) bucket.correct++;
     byLevel.set(level, bucket);
   });
@@ -78,7 +66,7 @@ export function topicBreakdown(session: SessionData, max = 6): AccuracyBucket[] 
     for (const tag of q.tags ?? []) {
       const bucket = byTag.get(tag) ?? { key: tag, label: tag, total: 0, answered: 0, correct: 0 };
       bucket.total++;
-      if (session.revealed[i]) bucket.answered++;
+      if (questionIsAnswered(session, q, i)) bucket.answered++;
       if (questionIsCorrect(session, q, i)) bucket.correct++;
       byTag.set(tag, bucket);
     }
@@ -89,13 +77,6 @@ export function topicBreakdown(session: SessionData, max = 6): AccuracyBucket[] 
     .slice(0, max);
 }
 
-export interface PacingPoint {
-  index: number;
-  /** Pause-adjusted time on the question (ms), null when never timed. */
-  ms: number | null;
-  state: "correct" | "wrong" | "unrevealed";
-}
-
 /**
  * One dot of the results dot-map — outcome plus the time behind it, so a
  * single glyph carries both halves of "accuracy × pacing".
@@ -104,9 +85,10 @@ export interface InsightPoint {
   index: number;
   /** Pause-adjusted time on the question (ms), null when never timed. */
   ms: number | null;
-  /** Revealed and correct (unrevealed questions are never correct). */
+  /** Answered and correct. */
   correct: boolean;
-  revealed: boolean;
+  /** Whether the question was actually answered (see questionIsAnswered). */
+  answered: boolean;
 }
 
 /**
@@ -126,9 +108,9 @@ function insightItems(session: SessionData, indices: number[]): { avgMs: number 
     const q = session.questions[i];
     return {
       index: i,
-      ms: times[q.id] ?? null,
+      ms: readQuestionTimeMs(times, q),
       correct: questionIsCorrect(session, q, i),
-      revealed: !!session.revealed[i],
+      answered: questionIsAnswered(session, q, i),
     };
   });
   const timed = items.map((p) => p.ms).filter((ms): ms is number => ms != null);
@@ -149,7 +131,7 @@ export function topicInsights(session: SessionData, max = 6): InsightBucket[] {
       };
       entry.bucket.total++;
       entry.indices.push(i);
-      if (session.revealed[i]) entry.bucket.answered++;
+      if (questionIsAnswered(session, q, i)) entry.bucket.answered++;
       if (questionIsCorrect(session, q, i)) entry.bucket.correct++;
       byTag.set(tag, entry);
     }
@@ -183,26 +165,13 @@ export function difficultyInsights(session: SessionData): InsightBucket[] {
     };
     entry.bucket.total++;
     entry.indices.push(i);
-    if (session.revealed[i]) entry.bucket.answered++;
+    if (questionIsAnswered(session, q, i)) entry.bucket.answered++;
     if (questionIsCorrect(session, q, i)) entry.bucket.correct++;
     byLevel.set(level, entry);
   });
   return [...byLevel.entries()]
     .sort((a, b) => a[0] - b[0])
     .map(([, e]) => ({ ...e.bucket, ...insightItems(session, e.indices) }));
-}
-
-/** Per-question time + outcome for the pacing strip (spans all questions). */
-export function pacingData(session: SessionData): PacingPoint[] {
-  const times = session.questionTimes ?? {};
-  return session.questions.map((q, i): PacingPoint => {
-    const revealed = !!session.revealed[i];
-    return {
-      index: i,
-      ms: times[q.id] ?? null,
-      state: !revealed ? "unrevealed" : questionIsCorrect(session, q, i) ? "correct" : "wrong",
-    };
-  });
 }
 
 export interface ScoreHistory {
@@ -226,7 +195,7 @@ export function scoreHistory(current: SessionData, saved: SavedSession[]): Score
     .filter((s) => !!s.completedAt && s.answeredCount > 0 && s.id !== current.sessionId)
     .filter((s) => sources.has(s.packUid) || (s.sources ?? []).some((src) => sources.has(src)))
     .sort((a, b) => (a.completedAt ?? 0) - (b.completedAt ?? 0));
-  const currentAnswered = Object.values(current.revealed).filter(Boolean).length;
+  const currentAnswered = current.questions.filter((q, i) => questionIsAnswered(current, q, i)).length;
   const currentCorrect = current.questions.filter((q, i) => questionIsCorrect(current, q, i)).length;
   const previous = related.length > 0 ? pctOf(related[related.length - 1]) : null;
   const scores =

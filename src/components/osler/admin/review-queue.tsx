@@ -389,30 +389,39 @@ export function ReviewQueue() {
       let groupFailed = 0;
       if (keys.length > 0) {
         try {
-          for (let run = 0; run < 50; run++) {
-            const res = await adminApi.publishStaged(keys);
+          // The worker processes only the HEAD of the sent list per run — send
+          // just the still-pending keys each time, or already-moved keys eat
+          // the whole budget and the rest of the group never publishes.
+          let pending = [...new Set(keys)];
+          const toDst = (staged: string) => staged.startsWith("content-staging/")
+            ? `content-files/${staged.slice("content-staging/".length)}`
+            : staged;
+          for (let run = 0; run < 50 && pending.length > 0; run++) {
+            const before = pending.length;
+            const dstToStaged = new Map(pending.map((k) => [toDst(k), k]));
+            const res = await adminApi.publishStaged(pending);
             groupPublished += res.published.length;
-            groupFailed += res.failed ?? 0;
+            groupFailed += Array.isArray(res.failedKeys) ? res.failedKeys.length : (res.failed ?? 0);
             groupRemaining = res.remaining;
-            if (res.complete || res.remaining === 0) break;
-            // A refused-keys group never makes progress: complete stays false
-            // with remaining > 0 forever, so one stalled run is enough signal.
-            // Without this, a refused group fires up to 50 identical requests.
-            if (res.published.length === 0) break;
+            const finished = new Set<string>();
+            for (const dst of res.published) {
+              const staged = dstToStaged.get(dst);
+              if (staged) finished.add(staged);
+            }
+            for (const k of res.failedKeys ?? []) finished.add(k);
+            for (const k of res.skippedKeys ?? []) finished.add(k);
+            pending = pending.filter((k) => !finished.has(k));
+            if (res.complete || res.remaining === 0 || pending.length === 0) break;
+            if (res.published.length === 0 && pending.length >= before) break;
           }
           published += groupPublished;
-          // A group that ran out of passes with keys still staged is only
-          // partly published, and the manifest reflects only the completed
-          // runs. It was being added to okDirs: deselected, dropped from the
-          // preview and reported green, so the remainder looked finished.
-          // Refused keys are a different outcome from a truncated budget run:
-          // retrying will never succeed, so they must not share the
-          // "partly published" message.
-          if (groupFailed > 0 && groupPublished === 0) {
-            // Fully refused: leave selected, report via the failure toast below.
-          } else if (groupRemaining > 0) {
+          // Refused keys stay selected and surface via the failure toast below;
+          // only budget-truncated groups deselect with a "partly published"
+          // message. A group is green only when nothing failed and nothing
+          // remains staged.
+          if (groupFailed === 0 && groupRemaining > 0) {
             truncated += 1;
-          } else if (groupPublished > 0) {
+          } else if (groupFailed === 0 && groupPublished > 0) {
             okDirs.add(groups[i].dir);
           }
         } catch {}
@@ -452,10 +461,15 @@ export function ReviewQueue() {
       let groupDeleted = 0;
       if (keys.length > 0) {
         try {
-          for (let run = 0; run < 50; run++) {
-            const res = await adminApi.discardStaged(keys);
-            groupDeleted += res.deleted;
-            if (res.complete || res.remaining === 0 || res.deleted === 0) break;
+          // Deletes are head-of-list too — send only what is still pending.
+          let pending = [...new Set(keys)];
+          for (let run = 0; run < 50 && pending.length > 0; run++) {
+            const res = await adminApi.discardStaged(pending);
+            const n = Math.min(res.deleted, pending.length);
+            groupDeleted += n;
+            pending = pending.slice(n);
+            if (res.complete || res.remaining === 0 || pending.length === 0) break;
+            if (res.deleted === 0) break;
           }
           deleted += groupDeleted;
           if (groupDeleted > 0) okDirs.add(groups[i].dir);

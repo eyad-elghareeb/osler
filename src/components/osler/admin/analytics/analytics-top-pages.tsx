@@ -59,7 +59,7 @@ export function AnalyticsTopPagesPanel({ data, loading }: AnalyticsTopPagesPanel
                     value={p.views}
                     max={max}
                     color="primary"
-                    label={`${p.path} views`}
+                    label={t("admin.analytics.topPages.barLabel", { path: p.path })}
                     className="mt-1.5"
                   />
                 </div>

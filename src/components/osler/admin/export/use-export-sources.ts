@@ -50,6 +50,8 @@ export interface ExportSource extends PartSource {
   tags: string[];
   /** Where the body comes from. */
   origin: "published" | "draft";
+  /** A published draft's live R2 key — used to dedup against its published twin. */
+  publishedR2Key?: string;
   /** The body is loaded on demand. */
   load: () => Promise<AnyContent | null>;
 }
@@ -263,6 +265,7 @@ export function useExportCatalog(options?: { includeDrafts?: boolean; enabled?: 
                 questionCount: 0,
                 tags: [],
                 origin: "draft" as const,
+                publishedR2Key: obj.published_r2_key ?? undefined,
                 load: async () => {
                   const res = await adminApi.getContent(obj.id, { slot: "draft" });
                   return draftToContent(res, res.body ?? null);
@@ -277,9 +280,15 @@ export function useExportCatalog(options?: { includeDrafts?: boolean; enabled?: 
 
         if (cancelled) return;
         // A published pack and its draft twin are the same content; the
-        // published copy is the one students see, so it wins.
+        // published copy is the one students see, so it wins. A draft's object
+        // id and a manifest uid are different id spaces, so dedup on the R2
+        // key the published copy occupies (`content-files/<cat>/<path>/…`).
+        const publishedPrefixes = new Set(published.map((p) => `content-files/${p.category}/${p.path}`));
         const publishedIds = new Set(published.map((p) => p.id));
-        const visibleDrafts = drafts.filter((d) => !publishedIds.has(d.id));
+        const visibleDrafts = drafts.filter((d) =>
+          !publishedIds.has(d.id)
+          && !(d.publishedR2Key && [...publishedPrefixes].some((prefix) => d.publishedR2Key!.startsWith(prefix)))
+        );
         setSources([...published, ...visibleDrafts]);
 
         // The folder tree: the published packs keep the structure the

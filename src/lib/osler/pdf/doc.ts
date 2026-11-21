@@ -1816,8 +1816,14 @@ export class PdfDoc {
       let shown = 0;
       let used = 0;
       while (shown < chips.length) {
-        const more = d.getTextWidth(`+${answers.length - shown}`) + gap * 1.6;
-        if (used + widths[shown] + (shown < chips.length - 1 ? more : 0) > avail) break;
+        // Reserve the "+N" summary whenever accepting this chip would leave
+        // answers out — otherwise the last chip fits but the summary chip
+        // is appended past the pill's width.
+        const remainingAfter = answers.length - shown - 1;
+        const more = remainingAfter > 0
+          ? d.getTextWidth(`+${remainingAfter}`) + gap * 1.6
+          : 0;
+        if (used + widths[shown] + more > avail) break;
         used += widths[shown];
         shown++;
       }

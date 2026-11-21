@@ -960,14 +960,3 @@ function QuickAction({
     </motion.button>
   );
 }
-
-function timeAgo(ts: number, t: (k: any, p?: any) => string): string {
-  const diff = Date.now() - ts;
-  const m = Math.floor(diff / 60000);
-  if (m < 1) return t("dash.timeAgo.justNow");
-  if (m < 60) return t("dash.timeAgo.minutes", { n: m });
-  const h = Math.floor(m / 60);
-  if (h < 24) return t("dash.timeAgo.hours", { n: h });
-  const d = Math.floor(h / 24);
-  return t("dash.timeAgo.days", { n: d });
-}

@@ -54,8 +54,10 @@ function send(res, status, body, type = "application/json") {
 
 async function readFile(filePath) {
   const full = path.join(CONTENT_ROOT, filePath);
-  // Never let a crafted path escape the content root.
-  if (!full.startsWith(CONTENT_ROOT)) return null;
+  // Never let a crafted path escape the content root. A sibling directory
+  // sharing the prefix (`osler-content-evil`) must not be readable either.
+  const rel = path.relative(CONTENT_ROOT, full);
+  if (rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return null;
   try {
     return await fs.readFile(full);
   } catch {
@@ -88,7 +90,13 @@ const server = http.createServer(async (req, res) => {
   }
 
   const url = new URL(req.url, `http://${req.headers.host}`);
-  const pathname = decodeURIComponent(url.pathname);
+  let pathname;
+  try {
+    pathname = decodeURIComponent(url.pathname);
+  } catch {
+    send(res, 400, { error: "Invalid URL encoding" });
+    return;
+  }
 
   if (pathname === "/v1/health") {
     send(res, 200, { ok: true, mode: PROXY ? "proxy" : "local", target: PROXY ?? CONTENT_ROOT });

@@ -25,6 +25,7 @@ export function AccountSettingsSection() {
   // Daily Goal state
   const [goalTarget, setGoalTarget] = React.useState(() => dailyGoal.getSync().target);
   const [goalSavedMsg, setGoalSavedMsg] = React.useState(false);
+  const goalDirtyRef = React.useRef(false);
 
   React.useEffect(() => {
     const unsub = dailyGoal.subscribe(() => {
@@ -327,22 +328,28 @@ export function AccountSettingsSection() {
         </div>
 
         <div className="flex items-center gap-3 pt-1">
-          <label className="text-xs text-muted-foreground whitespace-nowrap">
+          <label htmlFor="custom-daily-goal" className="text-xs text-muted-foreground whitespace-nowrap">
             {t("dash.goal.customTarget")}:
           </label>
           <input
+            id="custom-daily-goal"
             type="number"
             min="5"
             max="500"
             value={goalTarget}
             onChange={async (e) => {
               const val = parseInt(e.target.value, 10);
-              if (!isNaN(val) && val > 0) {
+              if (!isNaN(val) && val >= 5 && val <= 500) {
+                goalDirtyRef.current = true;
                 setGoalTarget(val);
                 await dailyGoal.save({ target: val });
                 setGoalSavedMsg(true);
                 setTimeout(() => setGoalSavedMsg(false), 2000);
               }
+            }}
+            onBlur={() => {
+              if (goalDirtyRef.current) haptic("success");
+              goalDirtyRef.current = false;
             }}
             className="w-24 h-8 px-2.5 bg-background border border-border rounded-md text-xs font-semibold outline-none focus:border-primary tabular-nums"
           />

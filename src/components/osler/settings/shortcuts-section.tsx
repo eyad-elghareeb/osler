@@ -6,6 +6,7 @@ import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { SHORTCUT_ACTIONS, loadBindings, saveBindings, defaultBindings, findConflicts, describeBinding, type ShortcutScope } from "@/lib/osler/shortcuts";
 import { useI18n } from "@/components/osler/i18n-provider";
+import { haptic } from "@/lib/osler/native";
 export function ShortcutsSettingsSection() {
   const { t, tList } = useI18n();
   const [saved, setSaved] = React.useState<Record<string, string>>(() => loadBindings());
@@ -24,6 +25,7 @@ export function ShortcutsSettingsSection() {
   };
 
   const handleSave = () => {
+    haptic("success");
     saveBindings(draft);
     setSaved(draft);
     setJustSaved(true);

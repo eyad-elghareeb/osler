@@ -51,6 +51,10 @@ function orderFor(category, folderPath) {
 
 /** Sibling comparator: manual rank first, alphabetical as the tie-breaker. */
 function compareByOrder(a, b) {
+  // A root-level pack represents the category itself — always first.
+  const aRoot = !a.path || a.path === "/";
+  const bRoot = !b.path || b.path === "/";
+  if (aRoot !== bRoot) return aRoot ? -1 : 1;
   const ao = a.order;
   const bo = b.order;
   if (typeof ao === "number" && typeof bo === "number" && ao !== bo) return ao - bo;

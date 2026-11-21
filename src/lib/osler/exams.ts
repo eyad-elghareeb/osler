@@ -27,6 +27,19 @@ import { accountScopedKey, getAccountScopedSetting, settings, type WrittenDraft,
 import type { ContentImage } from "@/lib/osler/types";
 import type { SessionData, SessionQuestion } from "@/components/osler/qbank/shared";
 
+/** Shared eligibility rule for the Exams hub and the dashboard "next exam"
+ *  card. Keeping one predicate prevents a dashboard entry that opens a hub
+ *  page where the exam is not actually startable. */
+export function canStartExam(exam: ExamSummary, now: number): boolean {
+  if (exam.myActiveAttempt) return false;
+  if (exam.status !== "active") return false;
+  if (exam.availableFrom != null && now < exam.availableFrom) return false;
+  if (exam.availableUntil != null && now > exam.availableUntil) return false;
+  if (exam.attemptsPolicy === "single") return exam.myAttempts === 0;
+  if (exam.maxAttempts != null) return exam.myAttempts < exam.maxAttempts;
+  return true;
+}
+
 /* ── Types ─────────────────────────────────────────────────────────────── */
 
 /** Everything the runner needs to drive an in-progress attempt. */

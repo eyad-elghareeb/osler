@@ -354,9 +354,6 @@ export function matchShortcut(
   options: ShortcutMatchOptions = {},
 ): string | null {
   if (!bindings) return null;
-  if (e.repeat && !options.allowRepeat) {
-    if (!seqState) return null;
-  }
   let typingSafe: ReadonlySet<string> | null = null;
   if (options.ignoreInputs !== false && isTextInput(e.target)) {
     const hasMod = PLATFORM_MAC ? e.metaKey : e.ctrlKey;
@@ -371,6 +368,9 @@ export function matchShortcut(
     scopeSet = new Set(list);
   }
 
+  // Held keys must not re-enter a chord sequence — auto-repeat of the first
+  // chord would otherwise reset it before the second chord arrives.
+  if (e.repeat && !options.allowRepeat) return null;
   const slot = slotKey(options);
   const existing = readSeq(slot);
   const now = Date.now();

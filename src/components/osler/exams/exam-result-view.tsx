@@ -79,16 +79,14 @@ export function ExamResultView({ examId, attemptId, onBack }: ExamResultViewProp
     };
   }, [examId, attemptId]);
 
-  // One outcome haptic on the reveal moment, fired once per attempt —
-  // matches the verdict the student is reading. Safe before the early
-  // returns: pending stays false while data is null, so nothing fires.
+  // One outcome haptic on the reveal moment, fired once per attempt. The
+  // ref is only marked after real data arrives — the first run has data=null
+  // and must not consume the one-shot.
   const celebratedRef = React.useRef<string | null>(null);
   React.useEffect(() => {
-    if (celebratedRef.current === attemptId) return;
+    if (!data || data.resultsPending || celebratedRef.current === attemptId) return;
     celebratedRef.current = attemptId;
-    if (data && !data.resultsPending) {
-      haptic(data.gradingPending ? "warning" : data.passed === false ? "error" : "success");
-    }
+    haptic(data.gradingPending ? "warning" : data.passed === false ? "error" : "success");
   }, [attemptId, data]);
 
   // Count-up animation for the hero score (reduced-motion safe).

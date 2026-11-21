@@ -118,6 +118,9 @@ export function NotificationsAdmin() {
       return;
     }
     setTargetState("checking");
+    // Drop the previously resolved user immediately — publishing during the
+    // debounce must not target the old account.
+    setTargetFound(null);
     let live = true;
     const timer = setTimeout(() => {
       adminApi
@@ -151,7 +154,11 @@ export function NotificationsAdmin() {
       return;
     }
     const targetName = target.trim();
-    if (targetName && !targetFound) {
+    if (targetName && (
+      targetState !== "found"
+      || !targetFound
+      || targetFound.username.toLowerCase() !== targetName.toLowerCase()
+    )) {
       haptic("warning");
       toast({ title: t("admin.notif.targetInvalidError"), variant: "destructive" });
       return;
@@ -342,7 +349,11 @@ export function NotificationsAdmin() {
           <p className="text-xs text-muted-foreground">{t("admin.notif.targetHint")}</p>
         </div>
         <div className="flex justify-end">
-          <Button onClick={publish} loading={publishing} disabled={!title.trim() || !body.trim()}>
+          <Button
+            onClick={() => { haptic("selection"); void publish(); }}
+            loading={publishing}
+            disabled={!title.trim() || !body.trim() || (!!target.trim() && targetState === "checking")}
+          >
             {!publishing && <Send className="size-4" />}
             {t("admin.notif.publish")}
           </Button>

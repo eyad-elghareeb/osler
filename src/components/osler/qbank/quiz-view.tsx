@@ -29,8 +29,9 @@ import { useTitlebarTheme } from "@/hooks/use-native";
 import { ToolButton, SwipeableSheetContent } from "@/components/osler/ui-primitives";
 import type { StringKey } from "@/lib/osler/i18n";
 import { MarkdownContent } from "./markdown-content";
-import { choiceLetter, matchSingleChordBinding, questionAssetBase, imageListOf, ContentImageFigure, SessionData, SessionQuestion, SessionToolRow, formatTime, formatMs } from "./shared";
+import { choiceLetter, matchSingleChordBinding, questionAssetBase, imageListOf, ContentImageFigure, SessionData, SessionQuestion, SessionToolRow, formatTime, formatMs, readQuestionTimeMs } from "./shared";
 import { QuestionNavigatorSheet } from "./navigator-sheet";
+import { questionIsCorrect, questionIsAnswered } from "./results-analytics";
 import { QBankTimer } from "./qbank-timer";
 import { ExplanationCard } from "./explanation-card";
 import { dirForContent } from "@/lib/osler/i18n";
@@ -903,7 +904,7 @@ export function QuizView({
     };
     const qRating = session.ratings[question.id];
     const qRubricState = session.rubricState[question.id] ?? (question.rubric ? question.rubric.map(() => false) : []);
-    const qTimeMs = session.questionTimes?.[question.id] ?? null;
+    const qTimeMs = readQuestionTimeMs(session.questionTimes, question);
     // Peer stats are per-question — resolve once, shared across all choice rows.
     const peerStat = qSubmitted
       ? peerStats?.[`${question.sourceUid ?? activeItem?.uid}::${question.id}`]
@@ -1563,6 +1564,9 @@ export function QuizView({
       // Plain Enter always submits — the standard form convention, even if the
       // configured submit binding is a modifier chord.
       if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.altKey && !submitted && !isExamMode) {
+        // A focused toolbar button (Flag, Notes, Prev/Next…) must keep its
+        // native Enter activation — don't also submit the question.
+        if ((e.target as HTMLElement)?.closest?.("button, a, [role='button'], [role='tab']")) return;
         if (isMCQ ? selected !== undefined : true) {
           e.preventDefault();
           submitWithHaptic();
@@ -1668,13 +1672,15 @@ export function QuizView({
   const rubricState = session.rubricState[q.id] ?? (q.rubric ? q.rubric.map(() => false) : []);
   const rating = session.ratings[q.id];
 
-  const answeredCount = Object.keys(session.answers).filter(
-    (k) => session.answers[+k] !== undefined
-  ).length;
+  // One outcome predicate for every engine — written/OSCE/flashcard answers
+  // are scored via rubric/rating, not stored in `answers`.
+  let answeredCount = 0;
+  let correctCount = 0;
+  session.questions.forEach((qq, i) => {
+    if (questionIsAnswered(session, qq, i)) answeredCount++;
+    if (questionIsCorrect(session, qq, i)) correctCount++;
+  });
   const flaggedCount = Object.values(session.flagged).filter(Boolean).length;
-  const correctCount = session.questions.filter(
-    (qq, i) => session.revealed[i] && session.answers[i] === qq.correct
-  ).length;
   const incorrectCount = answeredCount - correctCount;
   const progressPct = session.questions.length
     ? Math.round((answeredCount / session.questions.length) * 100)
@@ -1862,13 +1868,12 @@ export function QuizView({
         <div className="hidden lg:flex flex-col w-12 shrink-0 border-r border-border bg-sidebar" data-walkthrough="qbank-nav-strip">
           <div className="flex-1 overflow-y-auto osler-scroll p-1 space-y-0.5">
             {session.questions.map((_, i) => {
-              const ans = session.answers[i];
               const isCurrent = i === session.current;
               const isFlagged = session.flagged[i];
               const isRevealed = session.revealed[i];
-              const isAnswered = ans !== undefined;
-              const isCorrect = ans !== undefined && session.questions[i]?.correct === ans;
-              const isIncorrect = ans !== undefined && !isCorrect;
+              const isAnswered = questionIsAnswered(session, session.questions[i], i);
+              const isCorrect = questionIsCorrect(session, session.questions[i], i);
+              const isIncorrect = isRevealed && !isCorrect;
               let bg = "bg-sidebar text-muted-foreground border-transparent";
               if (isCurrent) bg = "ring-2 ring-primary bg-sidebar-accent text-foreground";
               // A flagged question keeps the amber, but a DASHED border still
@@ -1890,8 +1895,12 @@ export function QuizView({
                 <button
                   key={i}
                   onClick={() => onJumpTo(i)}
-                  className={`w-full aspect-square rounded-md text-[11px] font-semibold border transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${bg}`}
-                  title={`Q${i + 1}`}
+                  className={cn(
+                    "w-full aspect-square rounded-md text-[11px] font-semibold border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+                    bg,
+                  )}
+                  title={t("qbank.nav.jumpTo", { n: i + 1 })}
+                  aria-label={t("qbank.nav.jumpTo", { n: i + 1 })}
                 >
                   {i + 1}
                 </button>

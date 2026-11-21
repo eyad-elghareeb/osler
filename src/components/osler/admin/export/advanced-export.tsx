@@ -18,7 +18,7 @@
  */
 
 import * as React from "react";
-import { FileSpreadsheet, FileText, Loader2, ImagePlus, X } from "lucide-react";
+import { FileSpreadsheet, FileText, ImagePlus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -690,13 +690,11 @@ export function AdvancedExport() {
           )}
         </div>
         <Button onClick={handleExport} loading={busy} disabled={!canExport}>
-          {busy ? (
-            <Loader2 className="size-4 me-1.5 animate-spin" />
-          ) : format === "pdf" ? (
+          {!busy && (format === "pdf" ? (
             <FileText className="size-4 me-1.5" />
           ) : (
             <FileSpreadsheet className="size-4 me-1.5" />
-          )}
+          ))}
           {busy
             ? t("pdf.generating")
             : format === "pdf"

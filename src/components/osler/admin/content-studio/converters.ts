@@ -43,8 +43,9 @@ export interface ConvertResult {
 
 export interface ConvertOption {
   target: ContentType;
-  label: string;
-  description: string;
+  /** i18n keys — translated at render time by ConvertDialog. */
+  labelKey: "admin.studio.convertLabelBank" | "admin.studio.convertLabelMixed" | "admin.studio.convertLabelQuiz";
+  descriptionKey: "admin.studio.convertDescQuizToBank" | "admin.studio.convertDescBankToQuiz" | "admin.studio.convertDescToMixed" | "admin.studio.convertDescWrittenToMixed";
 }
 
 export type ChapterHandling = "retain" | "remove";
@@ -59,17 +60,17 @@ export function convertOptionsFrom(from: ContentType): ConvertOption[] {
   switch (from) {
     case "quiz":
       return [
-        { target: "bank", label: "Bank", description: "Same flat questions, bank type — no passages needed." },
-        { target: "mixed", label: "Mixed pack", description: "Keep questions, add an empty written-prompts section." },
+        { target: "bank", labelKey: "admin.studio.convertLabelBank", descriptionKey: "admin.studio.convertDescQuizToBank" },
+        { target: "mixed", labelKey: "admin.studio.convertLabelMixed", descriptionKey: "admin.studio.convertDescToMixed" },
       ];
     case "bank":
       return [
-        { target: "quiz", label: "Quiz", description: "Same questions as a flat list — passage shells are dropped." },
-        { target: "mixed", label: "Mixed pack", description: "Keep everything, add an empty written-prompts section." },
+        { target: "quiz", labelKey: "admin.studio.convertLabelQuiz", descriptionKey: "admin.studio.convertDescBankToQuiz" },
+        { target: "mixed", labelKey: "admin.studio.convertLabelMixed", descriptionKey: "admin.studio.convertDescToMixed" },
       ];
     case "written":
       return [
-        { target: "mixed", label: "Mixed pack", description: "Keep prompts, add an empty MCQ section." },
+        { target: "mixed", labelKey: "admin.studio.convertLabelMixed", descriptionKey: "admin.studio.convertDescWrittenToMixed" },
       ];
     // mixed / flashcard / library / osce / video have no lossless target —
     // every conversion out of them drops content, so none is offered.

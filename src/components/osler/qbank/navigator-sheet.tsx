@@ -9,6 +9,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { SwipeableSheetContent } from "@/components/osler/ui-primitives";
 import { Progress } from "@/components/ui/progress";
 import { SessionData } from "./shared";
+import { questionIsCorrect, questionIsAnswered } from "./results-analytics";
 
 
 
@@ -163,17 +164,19 @@ export function QuestionNavigatorSheet(p: QuestionNavigatorSheetProps) {
         <div className="flex-1 overflow-y-auto osler-scroll min-h-20 px-4 py-3">
           <div className="grid grid-cols-5 gap-1.5">
             {session.questions.map((_, i) => {
-              const ans = session.answers[i];
+              const q = session.questions[i];
               const isCurrent = i === session.current;
               const isFlagged = session.flagged[i];
               const isRevealed = session.revealed[i];
-              const isCorrect = ans !== undefined && session.questions[i]?.correct === ans;
-              const isIncorrect = ans !== undefined && !isCorrect;
+              const isAnswered = questionIsAnswered(session, q, i);
+              // One outcome predicate for every engine — written/OSCE/flashcard
+              // answers live in rubric/rating, not `answers`.
+              const isCorrect = questionIsCorrect(session, q, i);
 
               let cellClass = "bg-sidebar text-muted-foreground border-border hover:border-primary/40 hover:bg-sidebar-accent";
               if (isRevealed && isCorrect) cellClass = "bg-success/15 text-success border-success/30 hover:bg-success/25";
-              else if (isRevealed && isIncorrect) cellClass = "bg-destructive/15 text-destructive border-destructive/30 hover:bg-destructive/25";
-              else if (ans !== undefined) cellClass = "bg-primary/15 text-primary border-primary/30 hover:bg-primary/25";
+              else if (isRevealed && !isCorrect) cellClass = "bg-destructive/15 text-destructive border-destructive/30 hover:bg-destructive/25";
+              else if (isAnswered) cellClass = "bg-primary/15 text-primary border-primary/30 hover:bg-primary/25";
               // Exam mode: an unanswered question is flagged as still owed, not
               // left as an empty cell the eye skips over — and it is never
               // painted in the destructive red, which reads as "graded wrong".

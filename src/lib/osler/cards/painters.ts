@@ -45,6 +45,8 @@ export interface HeadlineLayout {
   support: LineBlock | null;
   chipsHeight: number;
   totalHeight: number;
+  /** How many stat rows fit after shrink-to-fit. */
+  statRows: number;
   /** The type scale actually used — shrink-to-fit may have scaled it down.
    *  Drawing MUST use this, not the original scale, or gaps/rows overflow. */
   type: HeadlineType;
@@ -89,6 +91,7 @@ function layoutHeadline(
   type: HeadlineType,
   maxWidth: number,
   maxHeight?: number,
+  depth = 0,
 ): HeadlineLayout {
   const eyebrowText = spec.headline.eyebrow?.trim();
   const eyebrow: LineBlock | null = eyebrowText
@@ -180,7 +183,9 @@ function layoutHeadline(
   })();
   // Stat rows are painted under the headline; measure them here too, or the
   // centered block sits low and a five-row leaderboard can overflow the card.
-  const rowCount = Math.min(spec.statRows?.length ?? 0, 5);
+  // Small templates cannot fit a five-row leaderboard even at half scale.
+  // Three rows is the floor that keeps the block legible without overflow.
+  const rowCount = Math.min(spec.statRows?.length ?? 0, maxHeight && maxHeight < 320 ? 3 : 5);
   const statRowHeight = rowCount > 0
     ? rowCount * Math.max(34, type.chips.size * 2) + (rowCount - 1) * Math.max(6, type.chips.size * 0.35)
     : 0;
@@ -196,10 +201,11 @@ function layoutHeadline(
   // Too tall for the box: step the whole scale down and measure again.
   if (maxHeight && total > maxHeight) {
     const factor = Math.max(0.5, maxHeight / total);
-    return layoutHeadline(ctx, spec, scaleType(type, factor), maxWidth);
+    // Guard the floor: re-measuring at the same scale would recurse forever.
+    if (factor < 0.995 && depth < 4) return layoutHeadline(ctx, spec, scaleType(type, factor), maxWidth, maxHeight, depth + 1);
   }
 
-  return { eyebrow, title, accent, support, chipsHeight, totalHeight: total, type };
+  return { eyebrow, title, accent, support, chipsHeight, totalHeight: total, statRows: rowCount, type };
 }
 
 /** Draw the measured headline block at (x, y). */
@@ -294,6 +300,7 @@ function drawHeadline(
       width,
       direction,
       size: type.chips.size,
+      limit: layout.statRows,
     });
   }
 }
@@ -304,9 +311,9 @@ function paintStatRows(
   ctx: CanvasRenderingContext2D,
   spec: CardSpec,
   palette: CardPalette,
-  options: { x: number; y: number; width: number; direction: CardDirection; size: number },
+  options: { x: number; y: number; width: number; direction: CardDirection; size: number; limit?: number },
 ) {
-  const rows = spec.statRows!.slice(0, 5);
+  const rows = spec.statRows!.slice(0, options.limit ?? 5);
   const { x, width, direction, size } = options;
   let cursor = options.y;
   const rowHeight = Math.max(34, size * 2);

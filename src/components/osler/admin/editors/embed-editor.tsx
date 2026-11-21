@@ -15,7 +15,7 @@ import { Input } from "@/components/ui/input";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import {
-  iframeMarkup, widgetMarkup, parseHtmlEmbed, type HtmlEmbed,
+  iframeMarkup, widgetMarkup, parseHtmlEmbed,
 } from "@/components/osler/milkdown-html-embeds";
 
 export interface EmbedModalHandle {
@@ -134,9 +134,4 @@ export function useEmbedModal(onInsert: (markup: string) => void): EmbedModalHan
   );
 
   return { open: mode !== null, openIframe, openWidget, close, modal };
-}
-
-/** Narrowing helper shared with host components. */
-export function isEmbedKind(value: string | null | undefined): value is HtmlEmbed["kind"] {
-  return value === "iframe" || value === "widget" || value === "image";
 }

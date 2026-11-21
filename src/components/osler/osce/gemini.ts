@@ -332,7 +332,9 @@ export function scoreRubric(raw: string): ExamResult | null {
     const d = obj.domains || {};
     return {
       score,
-      passed: !!obj.passed,
+      // Models occasionally emit "passed" as a string — "false" must not
+      // be coerced to true by !!.
+      passed: obj.passed === true || String(obj.passed).toLowerCase() === "true",
       domains: {
         communication: Math.max(0, Math.min(25, parseInt(d.communication, 10) || 0)),
         infoGathering: Math.max(0, Math.min(25, parseInt(d.infoGathering || d.info_gathering, 10) || 0)),
@@ -357,7 +359,9 @@ export function scoreDataInterp(raw: string): ExamResult | null {
     const d = obj.domains || {};
     return {
       score,
-      passed: !!obj.passed,
+      // Models occasionally emit "passed" as a string — "false" must not
+      // be coerced to true by !!.
+      passed: obj.passed === true || String(obj.passed).toLowerCase() === "true",
       domains: {
         knowledge: Math.max(0, Math.min(30, parseInt(d.knowledge, 10) || 0)),
         interpretation: Math.max(0, Math.min(30, parseInt(d.interpretation, 10) || 0)),
@@ -523,6 +527,9 @@ export async function callGemini(
       buf = lines.pop() ?? "";
       for (const line of lines) handleDataLine(line.trim());
     }
+    // Flush any incomplete multibyte sequence (e.g. a trailing Arabic glyph)
+    // still buffered in the TextDecoder before processing the last line.
+    buf += decoder.decode();
     for (const line of buf.split("\n")) handleDataLine(line.trim());
   } finally {
     reader.releaseLock();
@@ -570,7 +577,7 @@ export async function askExaminer(
       parts: [{ text: m.text }],
     }))
   );
-  return callGemini(buildDataInterpSysPrompt(c), contents, signal);
+  return callGemini(buildDataInterpSysPrompt(c), contents, signal, onDelta);
 }
 
 export async function scoreInterview(c: OsceStation, transcript: TranscriptEntry[], signal?: AbortSignal): Promise<ExamResult> {

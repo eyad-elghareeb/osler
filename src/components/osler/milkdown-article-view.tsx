@@ -34,6 +34,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { parseCalloutMarker, CALLOUT_DEFAULT_TITLES } from "@/lib/osler/callouts";
 import { resolveArticleAsset } from "@/lib/osler/articles";
+import { sanitizeMarkdownLinks } from "@/lib/osler/markdown-sanitize";
 import {
   HL_CLASS,
   findNearestOccurrence,
@@ -71,7 +72,9 @@ function resolveMarkdownImages(markdown: string, articleDir: string): string {
       },
     );
   }
-  return text;
+  // Milkdown parses the raw markdown directly; the old rehype protocol
+  // allowlist no longer runs, so neutralise dangerous link targets here.
+  return sanitizeMarkdownLinks(text);
 }
 
 /* ── Decorations: callouts + highlights ───────────────────────────────── */

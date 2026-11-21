@@ -603,7 +603,8 @@ const SHARD_SCHEMA_SQL: Record<"sync" | "telemetry", string[]> = {
   stats              TEXT NOT NULL,
   percentages        TEXT NOT NULL,
   computed_at        INTEGER NOT NULL,
-  source_max_updated INTEGER NOT NULL
+  source_max_updated INTEGER NOT NULL,
+  min_sample         INTEGER NOT NULL DEFAULT 0
 ) WITHOUT ROWID`,
   ],
 };
@@ -1125,7 +1126,7 @@ function clampPageSize(raw: string | null, fallback: number): number {
  * exact regression the split exists to prevent, and nothing else would notice.
  */
 export function adminRateBucket(path: string): "admin" | "admin:bulk" {
-  return /^\/v1\/admin\/content\/(adopt-folder|backfill|copy-prefix|gc-orphans|discard-staged|regenerate-manifest|verify-prefix|r2-delete-prefix|upload-multipart)(\/|$|\?)/.test(path) ||
+  return /^\/v1\/admin\/content\/(adopt-folder|backfill|copy-prefix|gc-orphans|discard-staged|regenerate-manifest|verify-prefix|r2-delete-prefix|upload-multipart|publish-staged|r2-rename-prefix)(\/|$|\?)/.test(path) ||
     // NOT \b: a hyphen is a non-word character, so `/^\/v1\/mcp\b/` also matches
     // `/v1/mcp-authorize` — the interactive OAuth page — and charged it to the
     // bulk bucket.
@@ -1332,28 +1333,60 @@ export function shouldRequireEmailVerification(input: {
 }
 
 /**
- * Issue (or re-send) the address-verification mail for a user. Reuses an
- * outstanding token when one exists so repeated triggers don't pile rows
- * into email_verify_tokens — registration, the login gate, the resend form,
- * and email changes all funnel through here. Never throws: callers treat
- * mail as best-effort and must not fail auth on a mail outage.
+ * Issue the address-verification mail for a user. Without `forceNew`, an
+ * outstanding unexpired token is left alone (the login gate must not keep
+ * invalidating links the user is about to click). With `forceNew` a fresh
+ * link is mailed and the old token revoked only after delivery succeeds —
+ * a relay failure leaves the original link intact. Never throws: callers
+ * treat mail as best-effort and must not fail auth on a mail outage.
  */
-async function issueVerifyEmail(env: Env, userId: string, email: string): Promise<boolean> {
+export async function issueVerifyEmail(env: Env, userId: string, email: string, forceNew = false): Promise<boolean> {
+  let issuedTokenId: string | null = null;
   try {
     if (!(await emailEnabled(env)) || !emailProviderReady(env) || !env.APP_ORIGIN) return false;
     const address = email.trim().toLowerCase();
     if (!address) return false;
-    const existing = await env.DB.prepare("SELECT id FROM email_verify_tokens WHERE user_id = ? AND used_at IS NULL AND expires_at > ?").bind(userId, now()).first<any>();
-    if (!existing) {
-      const token = `${id()}${id()}`; const expiresAt = now() + RESET_TTL_MS;
-      await env.DB.prepare("INSERT INTO email_verify_tokens (id, user_id, token_hash, email, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(id(), userId, await sha256(token), address, expiresAt, now()).run();
-      const link = `${env.APP_ORIGIN.replace(/\/$/, "")}/?verify=${encodeURIComponent(token)}`;
-      const { html, text } = verifyEmail(link);
-      await sendEmail(env, env.DB, { to: address, subject: "Verify your Osler email address", text, html });
+    // Only a token for THIS address can be reused — a stale token for a
+    // previous address must never suppress a fresh link for the current one.
+    const existing = await env.DB.prepare("SELECT id FROM email_verify_tokens WHERE user_id = ? AND email = ? AND used_at IS NULL AND expires_at > ?").bind(userId, address, now()).first<any>();
+    // A still-valid link is enough for the login gate — don't invalidate it
+    // on every attempt. Explicit resends must deliver a fresh link instead.
+    if (existing && !forceNew) return true;
+    const token = `${id()}${id()}`; const expiresAt = now() + RESET_TTL_MS;
+    const newId = id();
+    issuedTokenId = newId;
+    await env.DB.prepare("INSERT INTO email_verify_tokens (id, user_id, token_hash, email, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(newId, userId, await sha256(token), address, expiresAt, now()).run();
+    const link = `${env.APP_ORIGIN.replace(/\/$/, "")}/?verify=${encodeURIComponent(token)}`;
+    const { html, text } = verifyEmail(link);
+    const sent = await sendEmail(env, env.DB, { to: address, subject: "Verify your Osler email address", text, html });
+    if (!sent.ok) {
+      // Keep the original link alive when the relay fails — otherwise the
+      // user loses the working link and never receives the replacement.
+      await env.DB.prepare("DELETE FROM email_verify_tokens WHERE id = ?").bind(newId).run();
+      issuedTokenId = null;
+      return false;
+    }
+    // Delivery succeeded: from here on a secondary cleanup failure must NOT
+    // delete the link the user is holding in their inbox.
+    issuedTokenId = null;
+    if (existing) {
+      // Revoking the old token is housekeeping, not a delivery outcome — a
+      // failure here must not report "could not send" when the link is already
+      // sitting in the user's inbox.
+      try {
+        await env.DB.prepare("UPDATE email_verify_tokens SET used_at = ? WHERE id = ?").bind(now(), existing.id).run();
+      } catch { /* best effort */ }
     }
     return true;
   } catch (error) {
     console.error("verify-email send failed:", error);
+    // A thrown provider/fetch failure must not leave an undelivered but valid
+    // token that the login gate would mistake for a sent link.
+    if (issuedTokenId) {
+      try {
+        await env.DB.prepare("DELETE FROM email_verify_tokens WHERE id = ?").bind(issuedTokenId).run();
+      } catch { /* best effort */ }
+    }
     return false;
   }
 }
@@ -2320,32 +2353,38 @@ const QSTATS_REFRESH_HOURS = new Set([0, 12]);
 async function refreshQuestionStatsCache(env: Env): Promise<void> {
   await ensureShardSchema(env, "telemetry");
   const db = telemetryDb(env);
+  const minSample = qstatsMinSample(env);
   try {
     const [cached, sources] = await Promise.all([
       db.prepare("SELECT uid, source_max_updated FROM question_choice_stats_cache").all<{ uid: string; source_max_updated: number }>(),
-      db.prepare(`SELECT s.uid AS uid, MAX(s.updated_at) AS max_updated
+      db.prepare(`SELECT s.uid AS uid, MAX(s.updated_at) AS max_updated,
+               MAX(COALESCE(c.min_sample, -1)) AS cached_min_sample
         FROM question_choice_stats s
         LEFT JOIN question_choice_stats_cache c ON c.uid = s.uid
         GROUP BY s.uid
+        HAVING MAX(s.updated_at) > COALESCE(c.source_max_updated, -1)
+           OR COALESCE(c.min_sample, -1) != ?
         ORDER BY (c.uid IS NULL) DESC, COALESCE(c.computed_at, 0) ASC
-        LIMIT 500`).all<{ uid: string; max_updated: number }>(),
+        LIMIT 500`).bind(minSample).all<{ uid: string; max_updated: number; cached_min_sample: number }>(),
     ]);
     const watermarks = new Map((cached.results ?? []).map((r) => [r.uid, r.source_max_updated]));
-    const minSample = qstatsMinSample(env);
     const computedAt = now();
     for (const source of sources.results ?? []) {
-      if ((watermarks.get(source.uid) ?? -1) >= source.max_updated) continue;
+      const staleSource = (watermarks.get(source.uid) ?? -1) < source.max_updated;
+      const staleGate = (source.cached_min_sample ?? -1) !== minSample;
+      if (!staleSource && !staleGate) continue;
       const rows = await db.prepare(
         "SELECT qid, choice, options_count, count FROM question_choice_stats WHERE uid = ?"
       ).bind(source.uid).all<ChoiceCountRow>();
       const stats = groupChoiceRows(rows.results ?? [], minSample);
       await db.prepare(
-        `INSERT INTO question_choice_stats_cache (uid, stats, percentages, computed_at, source_max_updated)
-         VALUES (?, ?, ?, ?, ?)
+        `INSERT INTO question_choice_stats_cache (uid, stats, percentages, computed_at, source_max_updated, min_sample)
+         VALUES (?, ?, ?, ?, ?, ?)
          ON CONFLICT(uid) DO UPDATE SET
            stats = excluded.stats, percentages = excluded.percentages,
-           computed_at = excluded.computed_at, source_max_updated = excluded.source_max_updated`
-      ).bind(source.uid, JSON.stringify(stats), JSON.stringify(toPercentages(stats)), computedAt, source.max_updated).run();
+           computed_at = excluded.computed_at, source_max_updated = excluded.source_max_updated,
+            min_sample = excluded.min_sample`
+      ).bind(source.uid, JSON.stringify(stats), JSON.stringify(toPercentages(stats)), computedAt, source.max_updated, minSample).run();
     }
   } catch (error) {
     // Cached reads have a live fallback, so a failed precompute is not fatal.
@@ -2480,27 +2519,52 @@ async function cleanupStale(env: Env, _log?: Logger): Promise<void> {
   }
 }
 
+/** Run a per-item cron batch without letting one bad object abort the rest. */
+export async function runScheduledBatch<T extends { id?: string }>(
+  items: T[],
+  label: string,
+  run: (item: T) => Promise<void>,
+  log: { error(message: string, meta?: Record<string, unknown>): void },
+): Promise<void> {
+  for (const item of items) {
+    try {
+      await run(item);
+    } catch (error: any) {
+      // A missing binding, ownership collision or live divergence on ONE
+      // pack must not skip every other scheduled publish/unpublish.
+      log.error(`scheduled ${label} failed`, { contentId: item.id, error: error?.message });
+    }
+  }
+}
+
 // M3: Content scheduling — part of the cron handler
 async function processScheduledContent(env: Env, _log?: Logger): Promise<void> {
   const log = _log || createLogger();
   try {
     const t = now();
+    // A window already fully elapsed must not be published at all — the
+    // unpublish pass below would immediately revert it, flapping every hour.
     const toPublish = await env.DB.prepare(
-      "SELECT * FROM content_objects WHERE scheduled_publish_at IS NOT NULL AND scheduled_publish_at <= ? AND status = 'draft'"
-    ).bind(t).all<any>();
-    for (const obj of (toPublish.results || [])) {
-      await env.DB.prepare("UPDATE content_objects SET status = 'published', updated_at = ? WHERE id = ?").bind(t, obj.id).run();
+      "SELECT * FROM content_objects WHERE scheduled_publish_at IS NOT NULL AND scheduled_publish_at <= ? " +
+      "AND (scheduled_unpublish_at IS NULL OR scheduled_unpublish_at > ?) AND status = 'draft'"
+    ).bind(t, t).all<any>();
+    await runScheduledBatch(toPublish.results || [], "publish", async (obj) => {
+      // Bare status updates never reached R2 or the manifest, so students
+      // could not see scheduled content. Use the real publish path.
+      await publishContentObject(env, obj.id, obj.created_by || "system", null, { silent: true });
+      await env.DB.prepare("UPDATE content_objects SET scheduled_publish_at = NULL WHERE id = ?").bind(obj.id).run();
       await auditLog(env, obj.created_by, "scheduled_publish", obj.id, { title: obj.title }, log);
       log.info("scheduled publish", { contentId: obj.id, title: obj.title });
-    }
+    }, log);
     const toUnpublish = await env.DB.prepare(
       "SELECT * FROM content_objects WHERE scheduled_unpublish_at IS NOT NULL AND scheduled_unpublish_at <= ? AND status = 'published'"
     ).bind(t).all<any>();
-    for (const obj of (toUnpublish.results || [])) {
-      await env.DB.prepare("UPDATE content_objects SET status = 'draft', updated_at = ? WHERE id = ?").bind(t, obj.id).run();
+    await runScheduledBatch(toUnpublish.results || [], "unpublish", async (obj) => {
+      await unpublishContentObject(env, obj.id, obj.created_by || "system");
+      await env.DB.prepare("UPDATE content_objects SET scheduled_unpublish_at = NULL WHERE id = ?").bind(obj.id).run();
       await auditLog(env, obj.created_by, "scheduled_unpublish", obj.id, { title: obj.title }, log);
       log.info("scheduled unpublish", { contentId: obj.id, title: obj.title });
-    }
+    }, log);
   } catch (error: any) {
     log.error("processScheduledContent failed", { error: error.message });
   }
@@ -3190,6 +3254,11 @@ async function readContentOrder(env: Env): Promise<Record<string, number> | null
 /** Sibling comparator: an explicit rank wins, alphabetical is the tie-breaker
  *  and is also where unranked nodes land (after every ranked node). */
 function compareManifestNodes(a: any, b: any): number {
+  // Root-level packs represent the category itself — keep them first in
+  // both generators so students see the same order from either source.
+  const aRoot = !a?.path || a.path === "/";
+  const bRoot = !b?.path || b.path === "/";
+  if (aRoot !== bRoot) return aRoot ? -1 : 1;
   const ao = typeof a?.order === "number" ? a.order : undefined;
   const bo = typeof b?.order === "number" ? b.order : undefined;
   if (ao !== undefined && bo !== undefined && ao !== bo) return ao - bo;
@@ -3203,7 +3272,7 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
   const reserve = opReserve(log.cap);
   if (!env.CONTENT) return null;
   // Fresh nodes have no order field, so a failed read (null) is harmless here.
-  const contentOrder = (await readContentOrder(env)) ?? {};
+  const contentOrder = await readContentOrder(env);
   log.used += 1; // the config read is a real R2 subrequest
   const prefix = `content-files/${category}/`;
   const objects: any[] = [];
@@ -3320,7 +3389,7 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
     // port (tauri-admin/src/manifest.rs) so progress/cache keys stay stable
     // across sources. buildFolderNode derives it from the resolved type.
     const built = await buildFolderNode(env, category, fp, info, { oldNode: oldNodes.get(fp), metaBudget });
-    const rank = contentOrder[contentOrderKey(category, fp)];
+    const rank = contentOrder?.[contentOrderKey(category, fp)];
     if (rank !== undefined) built.node.order = rank;
     nodes.set(fp, built.node);
   }
@@ -3347,8 +3416,8 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
           title: folderNodeTitle(category, branchPath, parts[depth - 1].replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())),
           type: parentType || "quiz",
           path: `${branchPath}/`,
-          ...(contentOrder[contentOrderKey(category, branchPath)] !== undefined
-            ? { order: contentOrder[contentOrderKey(category, branchPath)] }
+          ...(contentOrder?.[contentOrderKey(category, branchPath)] !== undefined
+            ? { order: contentOrder?.[contentOrderKey(category, branchPath)] }
             : {}),
           files: [],
           images: [],
@@ -3378,13 +3447,24 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
         title: folderNodeTitle(category, branchPath, parts[depth - 1].replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())),
         type: branchType,
         path: `${branchPath}/`,
-        ...(contentOrder[contentOrderKey(category, branchPath)] !== undefined
-          ? { order: contentOrder[contentOrderKey(category, branchPath)] }
+        ...(contentOrder?.[contentOrderKey(category, branchPath)] !== undefined
+          ? { order: contentOrder?.[contentOrderKey(category, branchPath)] }
           : {}),
         files: [],
         images: [],
         items: [],
       });
+    }
+  }
+  // Full-regeneration path: buildFolderNode carries the previous rank so a
+  // failed config read can preserve it. On a SUCCESSFUL read we must also
+  // delete ranks the admin removed — otherwise the carried value is written
+  // straight back. (The truncated path does this inside persistManifestTree.)
+  if (contentOrder) {
+    for (const [fp, node] of nodes.entries()) {
+      const rank = contentOrder[contentOrderKey(category, fp)];
+      if (rank !== undefined) node.order = rank;
+      else delete node.order;
     }
   }
   const roots: any[] = [];
@@ -3674,6 +3754,7 @@ async function buildFolderNode(
     ...aggregate,
   };
   if (stale) node.countsStale = true;
+  if (typeof opts.oldNode?.order === "number") node.order = opts.oldNode.order;
   return { node, stale };
 }
 
@@ -3854,14 +3935,14 @@ async function updateManifestIncremental(env: Env, category: string, touchedPath
 /** Rebuild the manifest tree from a flattened path→node map and persist it.
  *  Shared finalize for the incremental updater and the scoped rebuilder: reset
  *  child lists, reattach parents, roll up counts, bump the content version. */
-async function persistManifestTree(env: Env, category: string, flatNodes: Map<string, any>, ledger?: OpLedger, contentOrderOverride?: Record<string, number>): Promise<any> {
+async function persistManifestTree(env: Env, category: string, flatNodes: Map<string, any>, ledger?: OpLedger, contentOrderOverride?: Record<string, number> | null): Promise<any> {
   if (!env.CONTENT) return null;
   const manifestKey = `content-manifests/${category}/manifest.json`;
   const parentType = CATEGORY_TYPE_MAP[category] || null;
   // A full regen has already read the config — reuse it instead of charging a
   // second R2 subrequest for the same map in the same invocation.
-  const contentOrder = contentOrderOverride ?? await readContentOrder(env);
-  if (!contentOrderOverride && ledger) ledger.used += 1;
+  const contentOrder = contentOrderOverride !== undefined ? contentOrderOverride : await readContentOrder(env);
+  if (contentOrderOverride === undefined && ledger) ledger.used += 1;
   // Nodes can arrive here from a full scan, an incremental update or a
   // partial merge. Incremental nodes are the SAME objects parsed out of the
   // previous manifest, so a rank REMOVED from config must be deleted
@@ -4636,9 +4717,9 @@ async function handleQuestionStatsGet(url: URL, env: Env, origin: string, log: L
   // no grouping or division happens on the student's request.
   try {
     const cached = await telemetryDb(env).prepare(
-      "SELECT stats, percentages, computed_at FROM question_choice_stats_cache WHERE uid = ?"
-    ).bind(uid).first<{ stats: string; percentages: string; computed_at: number }>();
-    if (cached) {
+      "SELECT stats, percentages, computed_at, min_sample FROM question_choice_stats_cache WHERE uid = ?"
+    ).bind(uid).first<{ stats: string; percentages: string; computed_at: number; min_sample: number }>();
+    if (cached && (cached.min_sample ?? 0) <= qstatsMinSample(env)) {
       // Re-apply the CURRENT privacy gate. The cron wrote it at its own
       // config, but an operator can raise QBANK_STATS_MIN_SAMPLE and redeploy;
       // serving the older, smaller cohorts for 12h would violate the new rule.
@@ -5030,6 +5111,9 @@ async function contentAnalytics(env: Env, url: URL): Promise<unknown> {
     accuracyBands,
     packs: packList.slice(0, limit),
     topUsers,
+    // Lets clients detect an older worker that ignored `?window=` and would
+    // otherwise label all-time leaders as "this month".
+    windowDays,
   };
   contentAnalyticsCache.set(cacheKey, { at: now(), data });
   return data;
@@ -6829,7 +6913,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       env.DB.prepare(`SELECT a.*, u.username as actor_username, u.display_name as actor_display_name FROM admin_audit a LEFT JOIN users u ON u.id = a.actor_id ${where} ORDER BY a.created_at DESC LIMIT ? OFFSET ?`).bind(...args, limit, offset).all(),
       env.DB.prepare(`SELECT COUNT(*) as n FROM admin_audit a LEFT JOIN users u ON u.id = a.actor_id ${where}`).bind(...args).first(),
     ]);
-    return json({ items: (rows.results || []).map((r: any) => ({ id: r.id, actorId: r.actor_id, actorUsername: r.actor_username ?? null, actorDisplayName: r.actor_display_name ?? null, action: r.action, targetId: r.target_id ?? null, detail: r.detail ? JSON.parse(r.detail) : null, createdAt: r.created_at })), total: (total as any)?.n ?? 0, page, limit }, 200, origin, log);
+    return json({ items: (rows.results || []).map((r: any) => ({ id: r.id, actorId: r.actor_id, actorUsername: r.actor_username ?? null, actorDisplayName: r.actor_display_name ?? null, action: r.action, targetId: r.target_id ?? null, detail: parseAuditDetail(r.detail), createdAt: r.created_at })), total: (total as any)?.n ?? 0, page, limit }, 200, origin, log);
   }
 
   /* ── Audit verify (M6 HMAC chain) ── */
@@ -6839,7 +6923,13 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
     return json(result, 200, origin, log);
   }
 
-  /* ── Support tickets ── */
+/** One malformed audit row must not 500 the whole list. */
+function parseAuditDetail(raw: unknown): unknown {
+  if (!raw || typeof raw !== "string") return null;
+  try { return JSON.parse(raw); } catch { return raw; }
+}
+
+/* ── Support tickets ── */
   if (path.startsWith("/v1/admin/tickets")) {
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
     const ticketPatch = path.match(/^\/v1\/admin\/tickets\/([^/]+)$/);
@@ -7069,6 +7159,15 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
           env.DB.prepare("DELETE FROM password_reset_tokens WHERE user_id = ?").bind(targetId),
           env.DB.prepare("DELETE FROM auth_identities WHERE user_id = ?").bind(targetId),
           env.DB.prepare("DELETE FROM auth_handoffs WHERE user_id = ?").bind(targetId),
+          // Support/email PII is not covered by the user FK — scrub it before
+          // the user row disappears, while keeping the admin audit trail.
+          env.DB.prepare("DELETE FROM support_messages WHERE thread_id IN (SELECT id FROM support_threads WHERE user_id = ?)").bind(targetId),
+          env.DB.prepare("UPDATE support_threads SET user_id = NULL, username = ?, subject = ?, context = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", Date.now(), targetId),
+          env.DB.prepare("UPDATE support_tickets SET user_id = NULL, username = ?, subject = ?, message = ?, context = NULL, reply = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", "[deleted]", Date.now(), targetId),
+          env.DB.prepare("DELETE FROM email_log WHERE to_address = ?").bind(String(user.email ?? "").toLowerCase()),
+          // D1 does not enforce FKs, so declared ON DELETE CASCADE is inert —
+          // delete these PII-bearing rows explicitly before the user row goes.
+          env.DB.prepare("DELETE FROM email_verify_tokens WHERE user_id = ?").bind(targetId),
           env.DB.prepare("DELETE FROM users WHERE id = ?").bind(targetId),
         ]);
         // progress_documents may live on any sync shard, where the users FK
@@ -9359,7 +9458,7 @@ export default {
             if (!head) {
               const nf = json({ error: "Not found" }, 404, origin, log);
               try {
-                const neg = new Response(nf.body, {
+                const neg = new Response(nf.clone().body, {
                   status: 404,
                   headers: { ...Object.fromEntries(nf.headers.entries()), "cache-control": `public, max-age=${CONTENT_NOT_FOUND_EDGE_TTL_S}` } as any,
                 });
@@ -9844,12 +9943,13 @@ export default {
         // nothing to verify and sign straight in. Best-effort mail: an
         // outage must never fail the registration itself.
         if (email) {
-          const mailed = await issueVerifyEmail(env, userId, email);
-          // Withholding the session only makes sense when a challenge can
-          // actually be delivered. On an instance with no relay worker there
-          // is no mail to wait for, so the account signs straight in like a
-          // username-only signup instead of stranding the user in a state
-          // they cannot exit.
+          const mailed = await issueVerifyEmail(env, userId, email, true);
+          // Withhold the session only when a challenge can actually be
+          // delivered. A configured-but-failing relay still enters verification
+          // mode — but the next login reissues the mail once the relay is
+          // healthy, so the user is not permanently stranded. Signing straight
+          // in on any delivery failure would let an unverified address gain a
+          // session, defeating the ownership check.
           if (!mailed && !(await emailVerificationRequired(env))) {
             return json(await issueSessionWithRefresh(user, env, request.headers.get("user-agent")), 201, origin, log);
           }
@@ -9893,13 +9993,14 @@ export default {
         // sign in — mass-registered bot accounts stay inert and never build
         // sessions, sync rows, or mail volume. Username-only accounts (no
         // email) and Google-provisioned accounts (stamped at link time) are
-        // unaffected. A fresh link goes out with the rejection and the resend
-        // form is the fallback. The password was correct, so this reveals
+        // unaffected. An outstanding valid link is reused; otherwise a new
+        // one is mailed. The resend form is always available. The password was
+        // correct, so this reveals
         // nothing beyond what the requester already proved. Skipped entirely
         // when the instance has no way to deliver the challenge.
         if (user.email && !user.email_verified_at && (await emailVerificationRequired(env))) {
           await issueVerifyEmail(env, user.id, user.email);
-          return json({ error: "Verify your email address to sign in — a fresh link is on its way.", code: "email_unverified" }, 403, origin, log);
+          return json({ error: "Verify your email address to sign in — use the link we sent, or request a new one.", code: "email_unverified" }, 403, origin, log);
         }
         return json(await issueSessionWithRefresh(user, env, request.headers.get("user-agent")), 200, origin, log);
       }
@@ -9990,12 +10091,28 @@ export default {
         const row = await env.DB.prepare("SELECT * FROM password_reset_tokens WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?").bind(await sha256(body.token), now()).first<any>();
         if (!row) return json({ error: "This reset link is invalid or expired" }, 400, origin, log);
         const password = await passwordHash(body.password);
-        await env.DB.batch([
-          env.DB.prepare("UPDATE users SET password_hash = ?, password_salt = ?, has_password = 1, updated_at = ? WHERE id = ?").bind(password.hash, password.salt, now(), row.user_id),
-          env.DB.prepare("UPDATE password_reset_tokens SET used_at = ? WHERE id = ?").bind(now(), row.id),
-          env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), row.user_id),
-          env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), row.user_id),
-        ]);
+        // CAS-spend the token FIRST so two concurrent confirms cannot both
+        // reset the password — only the first to spend the token wins.
+        const spentAt = now();
+        const spent = await env.DB.prepare("UPDATE password_reset_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL").bind(spentAt, row.id).run();
+        if ((spent.meta?.changes ?? 0) < 1) {
+          return json({ error: "This reset link is invalid or expired" }, 400, origin, log);
+        }
+        try {
+          await env.DB.batch([
+            env.DB.prepare("UPDATE users SET password_hash = ?, password_salt = ?, has_password = 1, updated_at = ? WHERE id = ?").bind(password.hash, password.salt, now(), row.user_id),
+            env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), row.user_id),
+            env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), row.user_id),
+          ]);
+        } catch (error) {
+          // Compensate the spend so a transient batch failure does not burn
+          // the link and leave the user unable to retry. Guarded by the exact
+          // spend value so a concurrent confirm cannot be undone.
+          try {
+            await env.DB.prepare("UPDATE password_reset_tokens SET used_at = NULL WHERE id = ? AND used_at = ?").bind(row.id, spentAt).run();
+          } catch { /* best effort */ }
+          throw error;
+        }
         return json({ ok: true }, 200, origin, log);
       }
 
@@ -10012,10 +10129,11 @@ export default {
         const email = String(body.email || "").trim().toLowerCase();
         if (!validEmail(email)) return json({ error: "Invalid email" }, 400, origin, log);
         const user = await env.DB.prepare("SELECT * FROM users WHERE email = ? COLLATE NOCASE AND email_verified_at IS NULL").bind(email).first<any>();
-        // The query above only matches unverified addresses; the helper
-        // reuses an outstanding token instead of piling up rows.
-        if (user) await issueVerifyEmail(env, user.id, email);
-        return json({ ok: true }, 200, origin, log);
+        // A fresh link is issued each time; the old token is revoked only
+        // after the new mail is delivered. Report actual delivery so the UI
+        // cannot claim success when mail was not sent.
+        const verified = user ? await issueVerifyEmail(env, user.id, email, true) : true;
+        return json({ ok: true, verifySent: verified }, 200, origin, log);
       }
       if (request.method === "POST" && url.pathname === "/v1/auth/verify/confirm") {
         if (!rateLimit(ip, "auth:register")) return json({ error: "Too many attempts" }, 429, origin, log);
@@ -10034,10 +10152,19 @@ export default {
         if (!currentEmail || !tokenEmail || currentEmail !== tokenEmail) {
           return json({ error: "This verification link was issued for a different email address" }, 400, origin, log);
         }
-        await env.DB.batch([
-          env.DB.prepare("UPDATE users SET email_verified_at = ? WHERE id = ?").bind(now(), row.user_id),
-          env.DB.prepare("UPDATE email_verify_tokens SET used_at = ? WHERE id = ?").bind(now(), row.id),
+        // Self-validating writes: if the address changed between the check
+        // above and here, or another request spent the token first, the
+        // guarded UPDATE touches no row and we refuse instead of stamping a
+        // different (possibly attacker-controlled) address as verified.
+        const applied = await env.DB.batch([
+          env.DB.prepare("UPDATE users SET email_verified_at = ? WHERE id = ? AND email = ? COLLATE NOCASE")
+            .bind(now(), row.user_id, tokenEmail),
+          env.DB.prepare("UPDATE email_verify_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL")
+            .bind(now(), row.id),
         ]);
+        if ((applied[0]?.meta?.changes ?? 0) < 1 || (applied[1]?.meta?.changes ?? 0) < 1) {
+          return json({ error: "This verification link is invalid or expired" }, 400, origin, log);
+        }
         return json({ ok: true, verified: true }, 200, origin, log);
       }
 
@@ -10627,7 +10754,7 @@ export default {
         try { await env.DB.prepare("UPDATE users SET display_name = ?, email = ?, email_verified_at = ?, updated_at = ? WHERE id = ?").bind(displayName, email, emailChanged ? null : session.user.email_verified_at ?? null, now(), session.user.id).run(); } catch { return json({ error: "That email is already in use" }, 409, origin, log); }
         // A changed address must be re-verified before the next password
         // login — send the link now so the user isn't locked out without one.
-        if (emailChanged && email) await issueVerifyEmail(env, session.user.id, email);
+        if (emailChanged && email) await issueVerifyEmail(env, session.user.id, email, true);
         return json(await accountPayload(env, await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(session.user.id).first<any>()), 200, origin, log);
       }
       if (request.method === "POST" && url.pathname === "/v1/account/reset/request") {
@@ -10687,6 +10814,15 @@ export default {
           env.DB.prepare("DELETE FROM password_reset_tokens WHERE user_id = ?").bind(session.user.id),
           env.DB.prepare("DELETE FROM auth_identities WHERE user_id = ?").bind(session.user.id),
           env.DB.prepare("DELETE FROM auth_handoffs WHERE user_id = ?").bind(session.user.id),
+          env.DB.prepare("DELETE FROM support_messages WHERE thread_id IN (SELECT id FROM support_threads WHERE user_id = ?)").bind(session.user.id),
+          env.DB.prepare("UPDATE support_threads SET user_id = NULL, username = ?, subject = ?, context = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", Date.now(), session.user.id),
+          env.DB.prepare("UPDATE support_tickets SET user_id = NULL, username = ?, subject = ?, message = ?, context = NULL, reply = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", "[deleted]", Date.now(), session.user.id),
+          env.DB.prepare("DELETE FROM email_log WHERE to_address = ?").bind(String(session.user.email ?? "").toLowerCase()),
+          // D1 does not enforce FKs — declared cascades are inert. Delete the
+          // PII-bearing token rows and owned content explicitly (the API docs
+          // promise self-delete cascades the user's content objects).
+          env.DB.prepare("DELETE FROM email_verify_tokens WHERE user_id = ?").bind(session.user.id),
+          env.DB.prepare("DELETE FROM content_objects WHERE created_by = ?").bind(session.user.id),
           env.DB.prepare("DELETE FROM users WHERE id = ?").bind(session.user.id),
         ]);
         // Sync shard: no FK cascade across databases (see admin user delete).

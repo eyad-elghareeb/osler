@@ -43,7 +43,7 @@ export function clozeToAnkiHtml(text: string, packPath: string): string {
   if (!text) return "";
   const clozeTokens: string[] = [];
   const withoutCloze = text.replace(
-    /\{\{c(\d+)::(.*?)(?:::(.*?))?\}\}/g,
+    /\{\{c(\d+)::([\s\S]*?)(?:::([\s\S]*?))?\}\}/g,
     (_full, idx: string, answer: string, hint?: string) => {
       const ans = markdownToAnkiHtml(answer, packPath);
       const token = hint

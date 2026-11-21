@@ -13,7 +13,7 @@ import * as React from "react";
 import { BookOpenCheck, Target, FileBadge, ArrowUpRight } from "lucide-react";
 import { storage, flashcardReview } from "@/lib/osler/storage";
 import { summarizeMetrics, weakestTopics } from "@/lib/osler/metrics";
-import { getCachedExamsSync, hydrateExamCache, EXAMS_EVENT } from "@/lib/osler/exams";
+import { getCachedExamsSync, hydrateExamCache, canStartExam, EXAMS_EVENT } from "@/lib/osler/exams";
 import { loadConfig } from "@/lib/osler/config";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useOslerRouter } from "@/lib/osler/navigation";
@@ -73,7 +73,7 @@ export function DashboardToday({ progressRev }: DashboardTodayProps) {
   const due = React.useMemo(() => {
     void progressRev;
     const now = Date.now();
-    return Object.values(flashcardReview.getAll()).filter((r) => r.dueDate <= now).length;
+    return Object.values(flashcardReview.getAll()).filter((r) => r.deletedAt == null && r.dueDate <= now).length;
   }, [progressRev]);
 
   const weakTopic = React.useMemo(() => {
@@ -87,8 +87,11 @@ export function DashboardToday({ progressRev }: DashboardTodayProps) {
     let cleanup: (() => void) | undefined;
     const refresh = () => {
       const cache = getCachedExamsSync();
+      const now = Date.now();
+      // Use the same eligibility rule as the Exams hub, otherwise the card
+      // can advertise closed, exhausted or already-started exams.
       const next = cache?.exams
-        .filter((exam) => exam.availableFrom == null || exam.availableFrom <= Date.now())
+        .filter((exam) => canStartExam(exam, now))
         .sort((a, b) => (a.availableFrom ?? 0) - (b.availableFrom ?? 0))[0];
       if (alive) setExamTitle(next?.title ?? null);
     };

@@ -70,7 +70,10 @@
       // themes and cloud wiring with no way back). So the second case loads the
       // editor read-only instead of silently offering a fresh skeleton to
       // overwrite.
-      configBroken = /parse|invalid|json/i.test(String(e));
+      // read_config only succeeds when the file exists AND parses. Every
+      // failure except the explicit "not found" sentinel means the owner's
+      // file is present but unusable — never offer to overwrite it.
+      configBroken = !/Config file not found/i.test(String(e));
       cfg = {
         schemaVersion: 1,
         site: {
@@ -295,17 +298,26 @@
     }
 
     function toggle(value, onChange) {
+      // The captured argument never changes when the body isn't re-rendered,
+      // so keep the current value in the closure and flip it on every click.
+      let current = value;
       const btn = el("button", {
         type: "button",
         style: {
           width: "40px", height: "22px", borderRadius: "11px",
-          background: value ? "var(--primary)" : "var(--border)",
+          background: current ? "var(--primary)" : "var(--border)",
           position: "relative", cursor: "pointer", border: "none", padding: "0",
           transition: "background 0.2s",
         },
-        onClick: () => { onChange(!value); btn.style.background = !value ? "var(--primary)" : "var(--border)"; btn.querySelector("span").style.transform = !value ? "translateX(18px)" : "translateX(0)"; markDirty(); },
+        onClick: () => {
+          current = !current;
+          onChange(current);
+          btn.style.background = current ? "var(--primary)" : "var(--border)";
+          btn.querySelector("span").style.transform = current ? "translateX(18px)" : "translateX(0)";
+          markDirty();
+        },
       });
-      const dot = el("span", { style: { position: "absolute", top: "2px", left: "2px", width: "18px", height: "18px", borderRadius: "50%", background: "white", transform: value ? "translateX(18px)" : "translateX(0)", transition: "transform 0.2s" } });
+      const dot = el("span", { style: { position: "absolute", top: "2px", left: "2px", width: "18px", height: "18px", borderRadius: "50%", background: "white", transform: current ? "translateX(18px)" : "translateX(0)", transition: "transform 0.2s" } });
       btn.appendChild(dot);
       return btn;
     }

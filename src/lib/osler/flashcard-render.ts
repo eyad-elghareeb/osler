@@ -93,7 +93,7 @@ export function renderCloze(
   // braces MUST survive untouched — they are not markdown.
   const clozeTokens: string[] = [];
   const withoutCloze = text.replace(
-    /\{\{c(\d+)::(.*?)(?:::(.*?))?\}\}/g,
+    /\{\{c(\d+)::([\s\S]*?)(?:::([\s\S]*?))?\}\}/g,
     (_full, idxStr: string, answer: string, hint?: string) => {
       const idx = parseInt(idxStr, 10);
       const inner = renderCardMarkdown(answer, base);
@@ -107,7 +107,7 @@ export function renderCloze(
   let h = renderCardMarkdown(withoutCloze, base);
   h = h.replace(/\u0000CLZ(\d+)\u0000/g, (_m, i: string) => {
     const token = clozeTokens[Number(i)] ?? "";
-    const m = token.match(/\{\{c(\d+)::(.*?)(?:::(.*?))?\}\}/);
+    const m = token.match(/\{\{c(\d+)::([\s\S]*?)(?:::([\s\S]*?))?\}\}/);
     if (!m) return token;
     const idx = parseInt(m[1], 10);
     const inner = m[2];

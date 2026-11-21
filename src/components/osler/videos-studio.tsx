@@ -59,6 +59,8 @@ import { HubSkeleton, EmptyState, ComingSoonState, PageHeader, SectionHeading, M
 import { NavigationStack } from "./navigation-stack";
 import {
   haptic,
+  acquireWakeLock,
+  releaseWakeLock,
 } from "@/lib/osler/native";
 import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
 import { staggerContainer, staggerContainerFlat, fadeUp, MOTION_TRANSITION } from "@/lib/osler/motion";
@@ -431,6 +433,20 @@ export function VideosStudio({
   React.useEffect(() => {
     setImmersiveMode(!!activeVideo);
     return () => setImmersiveMode(false);
+  }, [activeVideo]);
+
+  // Keep the screen awake while the player is open. The wrapper re-acquires
+  // on visibility change and no-ops on unsupported browsers.
+  React.useEffect(() => {
+    if (!activeVideo) return;
+    let cancelled = false;
+    void acquireWakeLock(() => !cancelled && !!activeVideo)
+      .then((handle) => { if (cancelled) void handle?.release(); })
+      .catch((err) => console.warn("[videos] wake lock acquisition failed", err));
+    return () => {
+      cancelled = true;
+      void releaseWakeLock();
+    };
   }, [activeVideo]);
 
   /* ── Actions ── */

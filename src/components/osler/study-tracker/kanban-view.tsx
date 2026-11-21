@@ -67,18 +67,6 @@ interface PointerPressState {
   startY: number;
   grabX: number;
   grabY: number;
-  pointerType: React.PointerEvent["pointerType"];
-}
-
-/** Armed on pointerdown; a real drag activates only after the finger moves
- *  DRAG_ARM_PX so plain taps never flash the ghost, and touch gestures that
- *  the browser claims for scrolling pointercancel back to a no-op. */
-interface PointerPressState {
-  itemId: string;
-  startX: number;
-  startY: number;
-  grabX: number;
-  grabY: number;
   grabW: number;
   pointerType: React.PointerEvent["pointerType"];
 }

@@ -62,6 +62,8 @@ import { AnalyticsAiPanel } from "./analytics-ai";
 
 interface AnalyticsState {
   overview: AnalyticsOverview | null;
+  /** Range-scoped total fetched by the Performance tab for its own KPI. */
+  perfOverview: AnalyticsOverview | null;
   timeseries: AnalyticsTimeseries | null;
   webVitals: AnalyticsWebVitals | null;
   topPages: AnalyticsTopPages | null;
@@ -75,6 +77,7 @@ interface AnalyticsState {
 
 const EMPTY_STATE: AnalyticsState = {
   overview: null,
+  perfOverview: null,
   timeseries: null,
   webVitals: null,
   topPages: null,
@@ -154,13 +157,15 @@ export function AnalyticsDashboard() {
     });
     await Promise.all(targets.map(async (id) => {
       const myToken = inFlight.current.get(id)?.token;
+      let partial = false;
       try {
         switch (id) {
           case "cloudflare": {
             // Let failSection handle a 503/error — swallowing it marked the
             // section loaded with no data and left an infinite spinner.
             const cfLimits = await analyticsApi.cloudflareLimits();
-            if (rangeRef.current !== r) return;
+            // This section is range-independent (a static section), so its
+            // response is always applied regardless of a range switch.
             setData((d) => ({ ...d, cfLimits }));
             break;
           }
@@ -178,8 +183,24 @@ export function AnalyticsDashboard() {
               analyticsApi.webVitals(r),
               analyticsApi.apiPerformance(r, 15),
             ]);
+            // The API Calls KPI needs the range-scoped total; the volume
+            // section that normally fetches overview is not on this tab.
+            // A 503 here must not hide the two panels that did load.
+            const perfOverview = await analyticsApi.overview(r).catch(() => null);
             if (rangeRef.current !== r) return;
-            setData((d) => ({ ...d, webVitals, apiPerformance }));
+            if (!perfOverview) {
+              // The API Calls KPI cannot be shown for this range. Clear any
+              // marker from a previous range so stale panels cannot be
+              // rendered under the new range label, and keep it retryable.
+              delete loadedRange.current.performance;
+              partial = true;
+            }
+            setData((d) => ({
+              ...d,
+              webVitals,
+              apiPerformance,
+              perfOverview,
+            }));
             break;
           }
           case "trafficErrors": {
@@ -209,20 +230,22 @@ export function AnalyticsDashboard() {
           }
         }
         if (STATIC_SECTIONS.has(id)) loadedStatic.current.add(id);
-        else loadedRange.current[id] = r;
+        else if (!partial) loadedRange.current[id] = r;
       } catch (err) {
-        failSection(err, id);
+        if (inFlight.current.get(id)?.token === myToken) failSection(err, id);
       } finally {
         // A stale request must not clear the marker of the newer one that
-        // replaced it during a range switch.
-        if (inFlight.current.get(id)?.token === myToken) inFlight.current.delete(id);
+        // replaced it during a range switch — including its pending flag.
+        if (inFlight.current.get(id)?.token === myToken) {
+          inFlight.current.delete(id);
+          setPending((prev) => {
+            const next = new Set(prev);
+            next.delete(id);
+            return next;
+          });
+        }
       }
     }));
-    setPending((prev) => {
-      const next = new Set(prev);
-      targets.forEach((id) => next.delete(id));
-      return next;
-    });
   }, [failSection]);
 
   useEffect(() => {
@@ -268,8 +291,9 @@ export function AnalyticsDashboard() {
     { label: t("admin.analytics.kpi.pagesTracked"), value: data.topPages?.items?.length ?? null, icon: Globe, color: "warning" as const },
     { label: t("admin.analytics.kpi.jsErrors24h"), value: overview?.jsErrors24h ?? null, icon: BarChart3, color: "destructive" as const },
   ] : tab === "performance" ? [
-    // Derived from the sections THIS tab owns — never from the Usage slot.
-    { label: t("admin.analytics.kpi.apiCalls"), value: apiRows.length ? apiRows.reduce((n, row) => n + row.count, 0) : null, icon: Activity, color: "primary" as const },
+    // The top-15 route table is not the total; this tab fetches its own
+    // range-scoped overview so the KPI follows the selected range.
+    { label: t("admin.analytics.kpi.apiCalls"), value: data.perfOverview?.apiCalls ?? null, icon: Activity, color: "primary" as const },
     { label: t("admin.analytics.kpi.webVitals"), value: data.webVitals?.metrics?.length ?? null, icon: Gauge, color: "success" as const },
     { label: t("admin.analytics.kpi.apiRoutes"), value: apiRows.length ?? null, icon: BarChart3, color: "info" as const },
     { label: t("admin.analytics.kpi.window"), value: t(`admin.analytics.range.${range}` as const), icon: Cloud, color: "warning" as const },
@@ -284,12 +308,14 @@ export function AnalyticsDashboard() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <p className="text-sm text-muted-foreground max-w-2xl">{t("admin.analytics.intro")}</p>
+        {/* The progress tab's AI section is range-scoped, so keep the
+            selector available there too. */}
         <AnalyticsFilters
           range={range}
           onRangeChange={setRange}
           onRefresh={() => void refresh()}
           refreshing={refreshing}
-          showRange={tab !== "progress"}
+          showRange
         />
       </div>
 

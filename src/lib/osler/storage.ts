@@ -60,7 +60,7 @@ export async function claimGuestScopedSettings(keys: string[]): Promise<void> {
     if (lastUserId && lastUserId !== currentUserId) return;
     for (const key of keys) {
       const guestKey = `${key}::account:guest`;
-      const accountKey = `${key}::account:${currentUserId}`;
+      const accountKey = accountScopedKey(key);
       const existing = await settings.get(accountKey);
       if (existing !== null) continue;
       const guestValue = await settings.get(guestKey);
@@ -1310,7 +1310,7 @@ function mergeQuestionRecord(
     avgTimeMs: incoming.avgTimeMs ?? local.avgTimeMs,
     tags: incoming.tags ?? local.tags,
     difficulty: incoming.difficulty ?? local.difficulty,
-    // mergeCloudProgress only calls this when incoming.timestamp is newer,
+    // Callers invoke this only when incoming.timestamp is newer,
     // so incoming owns the current answer and its version stamp with it.
     answeredVersion: incoming.answeredVersion ?? local.answeredVersion,
     flagged: local.flagged || incoming.flagged,
@@ -1982,13 +1982,23 @@ export const storage = {
     if (totalBytes > IMPORT_MAX_JSON_BYTES) {
       throw new Error(`Import payload too large: ${(totalBytes / 1048576).toFixed(1)} MB total (max ${IMPORT_MAX_JSON_BYTES / 1048576} MB)`);
     }
+    // Newest-wins filtering below reads current records from the in-memory
+    // cache — hydrate it first so a fast import right after boot cannot treat
+    // every local record as missing and overwrite newer data.
+    await this.ensureCacheHydrated();
 
     // 1. Progress — individual question records
     const rawProgress = data["osler_raw_progress"] as Record<string, QuestionRecord> | undefined;
     if (rawProgress && typeof rawProgress === "object") {
       const entries = Object.entries(rawProgress)
-        .filter(([key, v]) => isSafeImportKey(key) && v && typeof v === "object" && "uid" in v && "qid" in v)
-        .map(([key, value]) => ({ key, value }));
+        .filter(([key, incoming]) => {
+          if (!isSafeImportKey(key) || !incoming || typeof incoming !== "object" || !("uid" in incoming) || !("qid" in incoming)) return false;
+          // Newest-wins, matching the documented merge contract and the cloud
+          // path — a restore of an older backup must not roll back answers.
+          const local = getCached<QuestionRecord>("progress", key);
+          return !local || incoming.timestamp > local.timestamp;
+        })
+        .map(([key, value]) => ({ key, value: mergeQuestionRecord(getCached<QuestionRecord>("progress", key), value) }));
       if (entries.length > 0) {
         await idbPutBatch("progress", entries);
         for (const e of entries) {
@@ -2003,14 +2013,18 @@ export const storage = {
       .filter(([key]) => key.startsWith("osler_sessions_"))
       .map(([, value]) => value as SavedSession)
       .filter((s): s is SavedSession => !!s && typeof s === "object" && "id" in s);
-    if (sessionEntries.length > 0) {
-      for (const session of sessionEntries) {
-        const key = `session:${session.id}`;
+    const freshSessions = sessionEntries.filter((incoming) => {
+      const local = getCached<SavedSession>("sessions", sessionKey(incoming.id));
+      return !local || sessionVersion(incoming) > sessionVersion(local);
+    });
+    if (freshSessions.length > 0) {
+      for (const session of freshSessions) {
+        const key = sessionKey(session.id);
         setCached("sessions", key, session);
       }
       await idbPutBatch(
         "sessions",
-        sessionEntries.map((s) => ({ key: `session:${s.id}`, value: s })),
+        freshSessions.map((s) => ({ key: sessionKey(s.id), value: s })),
       );
       dispatchChange("osler-sessions-changed");
     }
@@ -2019,7 +2033,11 @@ export const storage = {
     const flashcards = data["osler_flashcard_reviews"] as Record<string, FlashcardReviewRecord> | undefined;
     if (flashcards && typeof flashcards === "object") {
       const entries = Object.entries(flashcards)
-        .filter(([key, v]) => isSafeImportKey(key) && v && typeof v === "object" && "dueDate" in v)
+        .filter(([key, incoming]) => {
+          if (!isSafeImportKey(key) || !incoming || typeof incoming !== "object" || !("dueDate" in incoming)) return false;
+          const local = getCached<FlashcardReviewRecord>("flashcardReviews", key);
+          return !local || incoming.lastReviewed > local.lastReviewed;
+        })
         .map(([key, value]) => ({ key, value }));
       if (entries.length > 0) {
         await idbPutBatch("flashcardReviews", entries);
@@ -2053,13 +2071,14 @@ export const storage = {
     // 4. Notes
     const notesArr = data["osler_notes"] as NoteRecord[] | undefined;
     if (Array.isArray(notesArr) && notesArr.length > 0) {
-      for (const note of notesArr) {
-        if (note && typeof note === "object" && note.id) {
-          await idbPutNote(note);
-        }
+      const current = notesCache ?? await ensureNotesCache();
+      const incoming = notesArr.filter((n): n is NoteRecord => !!n && typeof n === "object" && typeof n.id === "string");
+      const merged = mergeItemArraysById(current, incoming, (n) => n.updatedAt);
+      if (merged.length !== current.length || merged.some((n, i) => n !== current[i])) {
+        for (const note of merged) await idbPutNote(note);
+        notesCache = merged;
+        notifyNotesChanged();
       }
-      notesCache = await idbGetAllNotes();
-      notifyNotesChanged();
     }
 
     // 4b. Note folders (local-only store, carried by file/QR/P2P backups —
@@ -3665,9 +3684,11 @@ function collectActiveDaysFromCache(): Set<string> {
   for (const [k, v] of memoryCache) {
     if (k.startsWith("progress:")) {
       const r = v as QuestionRecord;
+      if (r && r.deletedAt != null) continue; // cleared records are tombstones, not activity
       if (r?.timestamp) days.add(toUtcDay(r.timestamp));
     } else if (k.startsWith("flashcardReviews:")) {
       const r = v as FlashcardReviewRecord;
+      if (r && r.deletedAt != null) continue;
       if (r?.lastReviewed) days.add(toUtcDay(r.lastReviewed));
     }
   }
@@ -3795,12 +3816,14 @@ export const streak = {
     for (const [k, v] of memoryCache) {
       if (k.startsWith("progress:")) {
         const r = v as QuestionRecord;
+        if (r && r.deletedAt != null) continue;
         if (r?.timestamp) {
           const day = toUtcDay(r.timestamp);
           if (counts.has(day)) counts.set(day, (counts.get(day) ?? 0) + 1);
         }
       } else if (k.startsWith("flashcardReviews:")) {
         const r = v as FlashcardReviewRecord;
+        if (r && r.deletedAt != null) continue;
         if (r?.lastReviewed) {
           const day = toUtcDay(r.lastReviewed);
           if (counts.has(day)) counts.set(day, (counts.get(day) ?? 0) + 1);
@@ -3823,12 +3846,14 @@ export const streak = {
     for (const [k, v] of memoryCache) {
       if (k.startsWith("progress:")) {
         const r = v as QuestionRecord;
+        if (r && r.deletedAt != null) continue;
         if (r?.timestamp && toUtcDay(r.timestamp) === today) {
           qbank++;
           if (r.correct) correct++;
         }
       } else if (k.startsWith("flashcardReviews:")) {
         const r = v as FlashcardReviewRecord;
+        if (r && r.deletedAt != null) continue;
         if (r?.lastReviewed && toUtcDay(r.lastReviewed) === today) {
           flashcards++;
         }

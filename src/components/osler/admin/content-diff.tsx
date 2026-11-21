@@ -70,7 +70,14 @@ export function ContentDiff({ id }: ContentDiffProps) {
     haptic("success");
     setBusy(true);
     try {
-      await adminApi.approveContent(id);
+      // Preserve the pack's existing student-facing location on re-approval,
+      // exactly as the batch review queue does — otherwise a moved/legacy pack
+      // gets republished to a derived slug at the category root.
+      const pubKey = obj?.published_r2_key;
+      const targetPath = pubKey
+        ? pubKey.replace(/^content-files\//, "").split("/").slice(1).join("/") || undefined
+        : undefined;
+      await adminApi.approveContent(id, targetPath);
       toast({ title: t("admin.review.approve") });
       router.push("/admin/review");
     } catch (err) {

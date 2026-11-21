@@ -1401,6 +1401,8 @@ export interface AnalyticsContent {
   accuracyBands: ContentBucketStat[];
   packs: ContentPackStat[];
   topUsers: ContentUserTotal[];
+  /** Window the server actually applied; absent on workers predating it. */
+  windowDays?: number;
 }
 
 export interface CloudflareLimitMetric {

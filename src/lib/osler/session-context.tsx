@@ -16,11 +16,13 @@ import {
   pushAllToCloud,
   readCloudSession,
   readStoredCloudSession,
+  readCloudSessionFromMirror,
   restoreCloudSession,
   SESSION_EXPIRED_FLAG,
   sessionNeedsRefresh,
   startCloudSync,
   logoutCloudAccount,
+  clearCloudSession,
   subscribeSessionChanges,
   type CloudSession,
 } from "@/lib/osler/cloud";
@@ -242,9 +244,9 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
           const cSession = readCloudSession();
           if (!cancelled && cSession) {
             // Trust the stored session for initial render. If it turns out
-            // stale/revoked, the cloud sync loop detects the 401 and fires
-            // `osler-cloud-session-expired`, which degrades to local mode
-            // instead of logging the user out.
+            // stale/revoked, the 401 path fires `osler-cloud-session-expired`;
+            // when silent rotation also fails we clear the credentials and
+            // sign out to /login with an explanatory flag.
             setCloudSession(cSession);
             setUsername(cSession.user.displayName);
             setLoading(false);
@@ -272,7 +274,10 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
         // 3. Local guest session (no cloud, or no valid cloud session on this
         //    device). sessionStorage fast path, then the localStorage mirror.
         const storedLocal = sessionStorage.getItem(LOCAL_SESSION_KEY) ?? localStorage.getItem(LOCAL_SESSION_KEY);
-        if (!cancelled && storedLocal) {
+        // A dead cloud session must not silently degrade to a guest name
+        // left over from an older local login — that hides the expiry from
+        // the user and stops cloud sync without explanation.
+        if (!cancelled && storedLocal && !refreshFailed) {
           setUsername(storedLocal);
           setLoading(false);
           // Count the guest by name for admin statistics (throttled,
@@ -327,6 +332,9 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
     void consumeGoogleLogin(ticket)
       .then((session) => {
         if (cancelled) return;
+        // Clear any stale guest identity on every cloud sign-in route,
+        // including OAuth ticket consumption (this callback precedes login()).
+        persistLocalUsername(null);
         setCloudSession(session);
         setUsername(session.user.displayName);
         // Clean up the URL.
@@ -660,6 +668,11 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
   React.useEffect(() => {
     const unsub = subscribeSessionChanges((kind, name) => {
       if (kind === "logout") {
+        // The originating tab cleared the shared mirror, but THIS tab still
+        // holds a sessionStorage copy — without clearing it a reload would
+        // resurrect a signed-in UI with a revoked token.
+        clearCloudSession({ notify: "none" });
+        persistLocalUsername(null);
         setCloudSession(null);
         setUsername(null);
       } else if (kind === "expired") {
@@ -670,14 +683,28 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
             setCloudSession(restored);
             setUsername(restored.user.displayName);
           } else if (cloudSessionRef.current) {
+            clearCloudSession({ notify: "none" });
+            persistLocalUsername(null);
             signOutToLogin();
           }
         });
       } else if (kind === "login" && name) {
-        // Another tab logged in — the full session was written to the shared
-        // localStorage mirror, so this tab's UI can safely surface the name
-        // (the next readCloudSession / refresh picks up the real token).
-        if (!username) setUsername(name);
+        // Another tab logged in — adopt its session into this tab too. The
+        // shared localStorage mirror holds the winning token; this tab's
+        // sessionStorage copy may be an older account or a guest, so read the
+        // mirror explicitly rather than trusting the stale per-tab copy.
+        const adopted = readCloudSessionFromMirror();
+        if (adopted && adopted.expiresAt > Date.now()) {
+          // readCloudSessionFromMirror already replaced this tab's stale
+          // sessionStorage copy with the mirror's winning session. Do NOT call
+          // clearCloudSession here — that would wipe the shared localStorage
+          // mirror AND the persistent refresh token for every tab.
+          setCloudSession(adopted);
+          setUsername(adopted.user.displayName);
+        } else {
+          persistLocalUsername(null);
+          setUsername(name);
+        }
       }
     });
     return unsub;
@@ -696,6 +723,9 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
     (name: string, cSession?: CloudSession | null) => {
       const sessionToUse = cSession ?? readCloudSession();
       if (sessionToUse) {
+        // A cloud session supersedes any previous guest identity — leaving
+        // the local key behind resurrects it on a later failed cloud refresh.
+        persistLocalUsername(null);
         setCloudSession(sessionToUse);
         setUsername(sessionToUse.user.displayName);
       } else {

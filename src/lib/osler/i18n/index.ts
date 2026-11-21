@@ -204,7 +204,9 @@ export function translate(
   let value = (table[key] ?? STRING_TABLES.en[key] ?? key) as string;
   if (params) {
     for (const [k, v] of Object.entries(params)) {
-      value = value.replace(new RegExp(`\\{${k}\\}`, "g"), String(v));
+      // Replacer function prevents `$&`, `$'` and backticks in user data
+      // from being interpreted as replacement patterns.
+      value = value.replace(new RegExp(`\\{${k}\\}`, "g"), () => String(v));
     }
   }
   return value;

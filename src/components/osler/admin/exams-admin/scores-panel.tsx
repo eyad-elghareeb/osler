@@ -111,7 +111,7 @@ import { ConvertExamDialog } from "./convert-exam-dialog";
 import { AttemptDetailDialog } from "./attempt-detail";
 
 export function ExamScoresPanel({ exam, onBack }: { exam: AdminExam; onBack: () => void }) {
-  const { t, lang, rtl } = useI18n();
+  const { t, lang } = useI18n();
   const locale = lang === "ar" ? "ar" : "en";
   const [data, setData] = React.useState<AdminExamScores | null>(null);
   const [loading, setLoading] = React.useState(true);
@@ -207,7 +207,7 @@ export function ExamScoresPanel({ exam, onBack }: { exam: AdminExam; onBack: () 
             title={t("admin.exams.backToList")}
             onClick={() => { haptic("selection"); onBack(); }}
           >
-            <ArrowLeft className={cn("size-4", rtl && "rotate-180")} />
+            <ArrowLeft className="size-4 rtl-flip-x" />
           </Button>
           <Button
             variant="ghost"

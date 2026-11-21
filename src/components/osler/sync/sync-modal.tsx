@@ -20,6 +20,13 @@ export function SyncModal({
   onOpenSettings: () => void;
 }) {
   const { t } = useI18n();
+  const panelRef = React.useRef<HTMLDivElement | null>(null);
+  const restoreFocusRef = React.useRef<HTMLElement | null>(null);
+  // Parent re-renders pass a fresh inline onClose — keep the latest in a ref so
+  // the focus-trap effect only runs when `open` actually changes. Re-running it
+  // on every render would steal focus back from inputs being typed into.
+  const closeRef = React.useRef(onClose);
+  closeRef.current = onClose;
 
   const dismissProps = useSwipeBackDismiss({
     onDismiss: onClose,
@@ -29,19 +36,42 @@ export function SyncModal({
 
   const handleClose = () => {
     haptic("light");
-    onClose();
+    closeRef.current();
   };
 
   // Bespoke overlay (not shadcn Dialog), so Esc doesn't come for free —
   // match the calculator modal's keydown contract.
   React.useEffect(() => {
     if (!open) return;
+    restoreFocusRef.current = document.activeElement as HTMLElement | null;
+    // Focus the panel so screen readers announce the dialog and Tab starts
+    // inside it rather than at the top of the background page.
+    panelRef.current?.focus();
     const cb = (e: KeyboardEvent) => {
-      if (e.key === "Escape") handleClose();
+      if (e.key === "Escape") { handleClose(); return; }
+      if (e.key !== "Tab" || !panelRef.current) return;
+      // Minimal focus trap: keep Tab cycling within the dialog.
+      const focusables = Array.from(
+        panelRef.current.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        ),
+      ).filter((el) => el.offsetParent !== null);
+      if (focusables.length === 0) { e.preventDefault(); return; }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const active = document.activeElement;
+      if (e.shiftKey && (active === first || active === panelRef.current)) {
+        e.preventDefault(); last.focus();
+      } else if (!e.shiftKey && active === last) {
+        e.preventDefault(); first.focus();
+      }
     };
     window.addEventListener("keydown", cb);
-    return () => window.removeEventListener("keydown", cb);
-  }, [open, onClose]);
+    return () => {
+      window.removeEventListener("keydown", cb);
+      restoreFocusRef.current?.focus?.();
+    };
+  }, [open]);
 
   const handleOpenSettings = () => {
     haptic("selection");
@@ -59,7 +89,12 @@ export function SyncModal({
           onClick={handleClose}
         >
           <motion.div
-            className="w-full max-w-lg max-h-[85dvh] flex flex-col rounded-xl border border-border bg-card shadow-e4 overflow-hidden"
+            ref={panelRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label={t("sync.title")}
+            tabIndex={-1}
+            className="w-full max-w-lg max-h-[85dvh] flex flex-col rounded-xl border border-border bg-card shadow-e4 overflow-hidden outline-none"
             data-frost-panel=""
             initial={{ opacity: 0, scale: 0.96, y: 12 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -80,7 +115,7 @@ export function SyncModal({
               <button
                 onClick={handleClose}
                 className="size-7 rounded-lg hover:bg-muted active:bg-muted/80 flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
-                aria-label={t("common.cancel")}
+                aria-label={t("common.dismiss")}
               >
                 <X className="size-4" />
               </button>

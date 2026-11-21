@@ -171,6 +171,11 @@ export function UsersTable() {
   // the API as `limit` and break pagination math below.
   const pageSize = Number.isFinite(rawPageSize) && rawPageSize > 0 ? Math.min(100, Math.floor(rawPageSize)) : 25;
   React.useEffect(() => { setPage(1); }, [pageSize]);
+  // After deleting the last row on a page, totalPages shrinks — clamp the
+  // page back into range so the view doesn't strand on an empty page.
+  React.useEffect(() => {
+    if (total > 0 && (page - 1) * pageSize >= total) setPage(Math.max(1, Math.ceil(total / pageSize)));
+  }, [total, page, pageSize]);
 
   // Debounce search
   useEffect(() => {
@@ -202,7 +207,10 @@ export function UsersTable() {
     setLoading(true);
     adminApi.users(page, debouncedQ, filters, pageSize)
       .then((r) => { setUsers(r.users); setTotal(r.total); setGuests(r.guests ?? []); setGuestTotal(r.guestTotal ?? 0); setFailed(false); })
-      .catch(() => toast({ title: t("admin.toast.failedLoadUsers"), variant: "destructive" }))
+      .catch((err) => {
+        setFailed(true);
+        toast({ title: t("admin.toast.failedLoadUsers"), description: errText(err), variant: "destructive" });
+      })
       .finally(() => setLoading(false));
   }, [page, debouncedQ, filters, pageSize]);
 
@@ -571,7 +579,7 @@ export function UsersTable() {
             <Label htmlFor="reset-password" className="text-sm font-medium">{t("admin.users.newPassword")}</Label>
             <Input
               id="reset-password"
-              type="text"
+              type="password"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
               placeholder={t("admin.users.passwordPlaceholder")}

@@ -105,7 +105,7 @@ export class NetworkTransport {
    *  first — the UI gets one card per peer. The summary is captured at
    *  decode time so the UI never has to re-encode the payload to display
    *  its size. */
-  private pending: Map<string, { peerId: string; label: string; payload: SyncProtocol.SyncPayload; summary: SyncPreviewSummary }> = new Map();
+  private pending: Map<string, { peerId: string; label: string; payload: SyncProtocol.SyncPayload; summary: SyncPreviewSummary; receivedAt: number }> = new Map();
 
   /** Bound on unavailable-id retries so a PeerJS ID that collides twice in a
    *  row can't infinite-loop the start() recursion. */
@@ -419,16 +419,17 @@ export class NetworkTransport {
         packCount: summary?.packCount ?? 0,
         progressCount: summary?.progressCount ?? 0,
       };
+      const receivedAt = Date.now();
       this.callbacks.onIncomingRequest({
         peerId: conn.peer,
         label: this.connections.get(conn.peer)?.info.label ?? conn.peer,
         preview: previewSummary,
-        receivedAt: Date.now(),
+        receivedAt,
       });
       // Store the payload AFTER notifying the UI. A callback throw (UI
       // bug) would otherwise leave the offer orphaned in the pending map
       // with no way for the user to act on it.
-      this.pending.set(conn.peer, { peerId: conn.peer, label: conn.peer, payload, summary: previewSummary });
+      this.pending.set(conn.peer, { peerId: conn.peer, label: conn.peer, payload, summary: previewSummary, receivedAt });
       this.callbacks.onStatusChanged("connected", `Sync offer from ${payload.senderName || "device"} - review to accept`);
     } catch (err) {
       this.callbacks.onStatusChanged("error", `Import failed: ${(err as Error).message}`);
@@ -472,7 +473,7 @@ export class NetworkTransport {
         peerId: entry.peerId,
         label: this.connections.get(entry.peerId)?.info.label ?? entry.label,
         preview: entry.summary,
-        receivedAt: 0,
+        receivedAt: entry.receivedAt,
       });
     }
     return out;

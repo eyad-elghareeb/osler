@@ -14,9 +14,6 @@ export function makeT(lang: PdfLang) {
     translate(lang, key, params);
 }
 
-;
-
-
 /**
  * Option labels are read from the document's language: Latin `A`–`Z` for
  * English, the abjad sequence for Arabic. Re-exported through this module
@@ -90,28 +87,8 @@ export function stripHtml(text: string): string {
   return s.replace(/\n{3,}/g, "\n\n").trim();
 }
 
-// hasArabic, shapeArabic, shapeArabicLetters, bidiReorder imported from @/lib/osler/arabic
-
-/**
- * Split text into lines for a given max width, then BiDi-reorder each
- * line independently.
- *
- * For Arabic text, the line-breaking MUST happen in logical order
- * (before BiDi reordering). If we BiDi-reordered the whole paragraph
- * first and then split, the line order would be reversed — the first
- * line would show the END of the paragraph and the last line would
- * show the BEGINNING.
- *
- * So the correct sequence is:
- *   1. `shapeArabicLetters(text)` — shape into presentation forms,
- *      keep logical order
- *   2. `splitTextToSize(shaped, maxW)` — break into lines at word
- *      boundaries (still logical order)
- *   3. `bidiReorder(line)` per line — reorder each line into visual
- *      order
- *
- * For non-Arabic text, this just delegates to `splitTextToSize`.
- */
+/** Truncate with an ellipsis. The Arabic shaping/line-wrap pipeline that
+ *  previously lived above this helper now lives in pdf/doc.ts. */
 export function trunc(text: string, max: number): string {
   return text.length <= max ? text : text.slice(0, max - 1) + "\u2026";
 }
