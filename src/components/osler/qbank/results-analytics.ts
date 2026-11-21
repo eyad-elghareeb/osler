@@ -8,7 +8,7 @@
  * the same content.
  */
 import type { SavedSession } from "@/lib/osler/storage";
-import type { SessionData, SessionQuestion } from "./shared";
+import type { SessionData } from "./shared";
 import { readQuestionTimeMs, questionIsAnswered, questionIsCorrect } from "./shared";
 
 // Re-export for consumers that already import these from the analytics barrel.

@@ -1868,14 +1868,10 @@ export function QuizView({
         <div className="hidden lg:flex flex-col w-12 shrink-0 border-r border-border bg-sidebar" data-walkthrough="qbank-nav-strip">
           <div className="flex-1 overflow-y-auto osler-scroll p-1 space-y-0.5">
             {session.questions.map((_, i) => {
-              const ans = session.answers[i];
               const isCurrent = i === session.current;
               const isFlagged = session.flagged[i];
               const isRevealed = session.revealed[i];
-              // Mid-attempt (exam) answers are stored but not yet revealed —
-              // count those as answered too, so the strip doesn't mark every
-              // question owed while the student is working through it.
-              const isAnswered = isRevealed || ans !== undefined;
+              const isAnswered = questionIsAnswered(session, session.questions[i], i);
               const isCorrect = questionIsCorrect(session, session.questions[i], i);
               const isIncorrect = isRevealed && !isCorrect;
               let bg = "bg-sidebar text-muted-foreground border-transparent";

@@ -361,7 +361,11 @@ export function questionIsAnswered(session: SessionData, q: SessionQuestion, idx
   // A stored selection is an answer in every mode — including scheduled exams,
   // whose questions are key-stripped (correct:-1) and never reveal locally.
   if (session.answers[idx] !== undefined) return true;
+  // A key-stripped exam written question carries its answer in the draft.
   if (q.examWritten && session.writtenDrafts[q.id]?.text?.trim()) return true;
+  // A normal MCQ with no stored selection was skipped. `revealed` is set
+  // wholesale at the end of a timed test, so it must NOT count as answered.
+  if (q.correct >= 0) return false;
   if (!session.revealed[idx]) return false;
   if (session.engine === "flashcard" && !q.rubric?.length) return session.ratings[q.id] != null;
   if (q.rubric && q.rubric.length > 0) return (session.rubricState[q.id] ?? []).some(Boolean);
