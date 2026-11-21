@@ -363,18 +363,8 @@ export function GlobalSearchPanel({
                     <button
                       key={cat.kind}
                       type="button"
-                      onClick={() => {
-                        haptic("selection");
-                        setQuery("");
-                        setKindFilter((cur) => (cur === cat.kind ? null : cat.kind));
-                      }}
-                      aria-pressed={kindFilter === cat.kind}
-                      className={cn(
-                        "flex items-center gap-2.5 px-3 py-3 rounded-xl border transition-colors text-sm font-medium",
-                        kindFilter === cat.kind
-                          ? "border-primary/40 bg-primary/5 text-foreground"
-                          : "border-border bg-card hover:border-primary/40 hover:bg-primary/5",
-                      )}
+                      onClick={() => { haptic("selection"); setQuery(""); setKindFilter(cat.kind); }}
+                      className="flex items-center gap-2.5 px-3 py-3 rounded-xl border border-border bg-card hover:border-primary/40 hover:bg-primary/5 transition-colors text-sm font-medium"
                     >
                       <span className="size-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
                         <CatIcon className="size-4" />

@@ -631,6 +631,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
                 <input
                   id="password"
                   type={showPassword ? "text" : "password"}
+                  maxLength={200}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder={cloudActive ? t("login.passwordSecurePlaceholder") : t("login.passwordPlaceholder")}
@@ -690,6 +691,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
                 <input
                   id="password-confirm"
                   type={showPasswordConfirm ? "text" : "password"}
+                  maxLength={200}
                   value={passwordConfirm}
                   onChange={(e) => setPasswordConfirm(e.target.value)}
                   placeholder={t("login.passwordSecurePlaceholder")}

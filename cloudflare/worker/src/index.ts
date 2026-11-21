@@ -1340,6 +1340,7 @@ export function shouldRequireEmailVerification(input: {
  * mail as best-effort and must not fail auth on a mail outage.
  */
 async function issueVerifyEmail(env: Env, userId: string, email: string, forceNew = false): Promise<boolean> {
+  let issuedTokenId: string | null = null;
   try {
     if (!(await emailEnabled(env)) || !emailProviderReady(env) || !env.APP_ORIGIN) return false;
     const address = email.trim().toLowerCase();
@@ -1350,6 +1351,7 @@ async function issueVerifyEmail(env: Env, userId: string, email: string, forceNe
     if (existing && !forceNew) return true;
     const token = `${id()}${id()}`; const expiresAt = now() + RESET_TTL_MS;
     const newId = id();
+    issuedTokenId = newId;
     await env.DB.prepare("INSERT INTO email_verify_tokens (id, user_id, token_hash, email, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(newId, userId, await sha256(token), address, expiresAt, now()).run();
     const link = `${env.APP_ORIGIN.replace(/\/$/, "")}/?verify=${encodeURIComponent(token)}`;
     const { html, text } = verifyEmail(link);
@@ -1358,14 +1360,23 @@ async function issueVerifyEmail(env: Env, userId: string, email: string, forceNe
       // Keep the original link alive when the relay fails — otherwise the
       // user loses the working link and never receives the replacement.
       await env.DB.prepare("DELETE FROM email_verify_tokens WHERE id = ?").bind(newId).run();
+      issuedTokenId = null;
       return false;
     }
     if (existing) {
       await env.DB.prepare("UPDATE email_verify_tokens SET used_at = ? WHERE id = ?").bind(now(), existing.id).run();
     }
+    issuedTokenId = null;
     return true;
   } catch (error) {
     console.error("verify-email send failed:", error);
+    // A thrown provider/fetch failure must not leave an undelivered but valid
+    // token that the login gate would mistake for a sent link.
+    if (issuedTokenId) {
+      try {
+        await env.DB.prepare("DELETE FROM email_verify_tokens WHERE id = ?").bind(issuedTokenId).run();
+      } catch { /* best effort */ }
+    }
     return false;
   }
 }
@@ -10088,9 +10099,9 @@ export default {
         const email = String(body.email || "").trim().toLowerCase();
         if (!validEmail(email)) return json({ error: "Invalid email" }, 400, origin, log);
         const user = await env.DB.prepare("SELECT * FROM users WHERE email = ? COLLATE NOCASE AND email_verified_at IS NULL").bind(email).first<any>();
-        // A fresh link is issued each time; the helper revokes any outstanding
-        // token first. Report actual delivery so the UI cannot claim success
-        // when mail was not sent.
+        // A fresh link is issued each time; the old token is revoked only
+        // after the new mail is delivered. Report actual delivery so the UI
+        // cannot claim success when mail was not sent.
         const verified = user ? await issueVerifyEmail(env, user.id, email, true) : true;
         return json({ ok: true, verifySent: verified }, 200, origin, log);
       }
