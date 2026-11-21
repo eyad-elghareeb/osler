@@ -2492,11 +2492,18 @@ async function processScheduledContent(env: Env, _log?: Logger): Promise<void> {
   const log = _log || createLogger();
   try {
     const t = now();
+    // A window already fully elapsed must not be published at all — the
+    // unpublish pass below would immediately revert it, flapping every hour.
     const toPublish = await env.DB.prepare(
-      "SELECT * FROM content_objects WHERE scheduled_publish_at IS NOT NULL AND scheduled_publish_at <= ? AND status = 'draft'"
-    ).bind(t).all<any>();
+      "SELECT * FROM content_objects WHERE scheduled_publish_at IS NOT NULL AND scheduled_publish_at <= ? " +
+      "AND (scheduled_unpublish_at IS NULL OR scheduled_unpublish_at > ?) AND status = 'draft'"
+    ).bind(t, t).all<any>();
     for (const obj of (toPublish.results || [])) {
-      await env.DB.prepare("UPDATE content_objects SET status = 'published', updated_at = ? WHERE id = ?").bind(t, obj.id).run();
+      // Bare status updates never reached R2 or the manifest, so students
+      // could not see scheduled content. Use the real publish path.
+      const result = await publishContentObject(env, obj.id, obj.created_by || "system", null, { silent: true });
+      if (!result.ok) continue;
+      await env.DB.prepare("UPDATE content_objects SET scheduled_publish_at = NULL WHERE id = ?").bind(obj.id).run();
       await auditLog(env, obj.created_by, "scheduled_publish", obj.id, { title: obj.title }, log);
       log.info("scheduled publish", { contentId: obj.id, title: obj.title });
     }
@@ -2504,7 +2511,9 @@ async function processScheduledContent(env: Env, _log?: Logger): Promise<void> {
       "SELECT * FROM content_objects WHERE scheduled_unpublish_at IS NOT NULL AND scheduled_unpublish_at <= ? AND status = 'published'"
     ).bind(t).all<any>();
     for (const obj of (toUnpublish.results || [])) {
-      await env.DB.prepare("UPDATE content_objects SET status = 'draft', updated_at = ? WHERE id = ?").bind(t, obj.id).run();
+      const result = await unpublishContentObject(env, obj.id, obj.created_by || "system");
+      if (!result.ok) continue;
+      await env.DB.prepare("UPDATE content_objects SET scheduled_unpublish_at = NULL WHERE id = ?").bind(obj.id).run();
       await auditLog(env, obj.created_by, "scheduled_unpublish", obj.id, { title: obj.title }, log);
       log.info("scheduled unpublish", { contentId: obj.id, title: obj.title });
     }

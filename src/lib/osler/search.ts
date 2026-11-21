@@ -70,7 +70,7 @@ export interface NavCatalogItem {
 
 export const NAV_CATALOG: NavCatalogItem[] = [
   { view: "dashboard", labelKey: "nav.dashboard", keywords: "dashboard home overview اللوحة الرئيسية" },
-  { view: "qbank", labelKey: "nav.qbank", keywords: "qbank quiz question bank test exam بنك الأسئلة" },
+  { view: "qbank", labelKey: "nav.qbank", keywords: "qbank q-bank quiz question bank test exam بنك الأسئلة" },
   { view: "learn", labelKey: "nav.learn", keywords: "learn hub study تعلّم" },
   { view: "library", labelKey: "nav.library", keywords: "library articles reference notes المكتبة" },
   { view: "flashcards", labelKey: "nav.flashcards", keywords: "flashcards decks spaced repetition البطاقات التعليمية" },

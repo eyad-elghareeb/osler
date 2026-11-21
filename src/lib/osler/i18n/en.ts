@@ -2324,7 +2324,6 @@ export const en = {
     "native.wakeLock.inactive": "Inactive",
     "native.wakeLock.unsupported": "Wake lock not supported on this device",
     "native.wakeLock.released": "Released",
-    "native.wakeLock.acquired": "Acquired",
     "native.blur.title": "Frosted surfaces",
     "native.blur.desc": "Render blurred translucent backgrounds behind modals, panels, and top bars; the frosted-glass material.",
     "native.blur.enable": "Enable blur effects",

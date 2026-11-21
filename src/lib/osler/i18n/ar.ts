@@ -2320,7 +2320,6 @@ export const ar = {
     "native.wakeLock.inactive": "غير نشط",
     "native.wakeLock.unsupported": "إبقاء الشاشة مستيقظة غير مدعوم على هذا الجهاز",
     "native.wakeLock.released": "تم التحرير",
-    "native.wakeLock.acquired": "تم الاكتساب",
     "native.blur.title": "الأسطح الضبابية",
     "native.blur.desc": "اعرض خلفيات شفافة ضبابية خلف النوافذ المنبثقة واللوحات والأشرطة العلوية؛ مادة الزجاج المصنفر.",
     "native.blur.enable": "تفعيل تأثيرات الضباب",

@@ -84,21 +84,27 @@ export async function acquireWakeLock(
   // Wire up visibility handling — re-acquire when visible again.
   if (!visibilityHandler) {
     visibilityHandler = async () => {
+      const gen = acquireGeneration;
       if (document.visibilityState !== "visible") return;
       if (!activePredicate || !activePredicate()) {
         await releaseWakeLock();
         return;
       }
       // The sentinel may have been auto-released by the browser — try to
-      // re-acquire a new one.
+      // re-acquire a new one, with the same generation guard as the main path.
       if (!activeSentinel || activeSentinel.released) {
+        let sentinel: any;
         try {
-          activeSentinel = await (navigator as any).wakeLock.request("screen");
-          // Re-fire release listeners if they need to know about the new sentinel.
-          releaseListeners.forEach((fn) => fn());
+          sentinel = await (navigator as any).wakeLock.request("screen");
         } catch {
-          /* ignore — best effort */
+          return; /* best effort */
         }
+        if (gen !== acquireGeneration || !activePredicate) {
+          try { await sentinel?.release?.(); } catch { /* noop */ }
+          return;
+        }
+        activeSentinel = sentinel;
+        releaseListeners.forEach((fn) => fn());
       }
     };
     document.addEventListener("visibilitychange", visibilityHandler);

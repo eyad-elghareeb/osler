@@ -154,7 +154,11 @@ export function NotificationsAdmin() {
       return;
     }
     const targetName = target.trim();
-    if (targetName && (targetState !== "found" || !targetFound)) {
+    if (targetName && (
+      targetState !== "found"
+      || !targetFound
+      || targetFound.username.toLowerCase() !== targetName.toLowerCase()
+    )) {
       haptic("warning");
       toast({ title: t("admin.notif.targetInvalidError"), variant: "destructive" });
       return;
