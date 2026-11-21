@@ -194,7 +194,9 @@ export function LabValuesSidebar({ open, onClose }: { open?: boolean; onClose: (
         {tabs.map((tb) => (
           <button
             key={tb.id}
+            type="button"
             onClick={() => { haptic("selection"); setTab(tb.id); }}
+            aria-pressed={activeTab === tb.id}
             className={cn(
               "px-3 py-2 text-[11px] font-semibold uppercase tracking-wider transition-colors border-b-2 whitespace-nowrap",
               activeTab === tb.id
