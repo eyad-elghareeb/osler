@@ -14,7 +14,7 @@ import { issueVerifyEmail } from "../index";
 
 interface Row { id: string; usedAt: number | null }
 
-function makeEnv(existingId: string | null) {
+function makeEnv(existingId: string | null, throwOnUpdate = false) {
   const rows = new Map<string, Row>();
   if (existingId) rows.set(existingId, { id: existingId, usedAt: null });
   const prepare = (sql: string) => ({
@@ -23,6 +23,7 @@ function makeEnv(existingId: string | null) {
         if (sql.startsWith("INSERT")) rows.set(String(args[0]), { id: String(args[0]), usedAt: null });
         else if (sql.startsWith("DELETE")) rows.delete(String(args[0]));
         else if (sql.startsWith("UPDATE")) {
+          if (throwOnUpdate) throw new Error("revoke failed");
           const row = rows.get(String(args[1]));
           if (row) row.usedAt = Number(args[0]);
         }
@@ -62,6 +63,15 @@ describe("issueVerifyEmail rollback", () => {
     expect(await issueVerifyEmail(env, "u1", "student@example.com", true)).toBe(true);
     expect(rows.size).toBe(2);
     expect(rows.get("old-token")!.usedAt).not.toBeNull();
+  });
+
+  it("keeps the delivered link when the secondary revoke throws", async () => {
+    vi.mocked(sendEmail).mockResolvedValueOnce({ ok: true } as Response);
+    const { env, rows } = makeEnv("old-token", true);
+    await issueVerifyEmail(env, "u1", "student@example.com", true);
+    const delivered = [...rows.values()].find((r) => r.id !== "old-token");
+    expect(delivered).toBeDefined();
+    expect(delivered!.usedAt).toBeNull();
   });
 
   it("reuses a live link without mailing or minting a new token", async () => {

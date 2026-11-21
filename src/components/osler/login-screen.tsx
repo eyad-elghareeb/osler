@@ -417,6 +417,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
         if (cloudMode === "verify") {
           const result = await requestEmailVerify(email, turnstileToken || undefined);
           if (!result.verifySent) {
+            setVerifySent(false);
             setCloudError(t("login.verifySendFailed"));
             haptic("error");
             return;
