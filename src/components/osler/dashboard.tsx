@@ -50,7 +50,7 @@ import {
 } from "./ui-primitives";
 
 import { useCountUp } from "@/hooks/use-count-up";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/walkthrough";
 import { haptic } from "@/lib/osler/native";
 
@@ -530,14 +530,12 @@ export function Dashboard({
                   </span>
                 </div>
               </div>
-              <Button
-                size="lg"
-                className="shrink-0 pointer-events-none"
-                tabIndex={-1}
-              >
+              {/* Decorative affordance — the whole card above is the button,
+                  so a real <button> here would nest and break hydration. */}
+              <span className={cn(buttonVariants({ size: "lg" }), "shrink-0 pointer-events-none")}>
                 <RotateCcw className={cn("size-4", rtl && "rtl-flip-x")} />
                 {t("common.resume")}
-              </Button>
+              </span>
             </div>
           </motion.button>
         ) : continueItem ? (
