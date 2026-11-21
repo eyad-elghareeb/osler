@@ -1192,6 +1192,7 @@ function OsceStudioInner({
     setTranscript([]);
     setResult(null);
     setError(null);
+    autoOpenRef.current = false;
     resetTimer(normalized[0]?.time || EXAM_TIME);
     setPhase("lobby");
   }
@@ -1728,6 +1729,10 @@ function OsceStudioInner({
                         setTranscript([]);
                         setResult(null);
                         resetTimer(s.time || EXAM_TIME);
+                        // A freshly selected station must auto-greet, same as
+                        // the first one — otherwise only the first data-interp
+                        // station in a pack opens with the examiner prompt.
+                        autoOpenRef.current = false;
                       }}
                       className={cn(
                         "h-8 px-3 rounded-md text-xs font-medium border transition-colors",
@@ -2590,25 +2595,24 @@ function OsceStudioInner({
     const turnCount = userTurnCount(transcript);
     const timeUsedPct = Math.round(((stationDuration - timerRemaining) / stationDuration) * 100);
     const hp = activeCase.hiddenProfile;
-    const band =
-      result.score >= 90 ? "Outstanding" :
-      result.score >= 75 ? "Strong pass" :
-      result.score >= 60 ? "Clear pass" :
-      result.score >= 40 ? "Needs improvement" :
-      "Restart recommended";
+    const band = result.score >= 90 ? t("osce.debrief.band.outstanding")
+      : result.score >= 75 ? t("osce.debrief.band.strong")
+      : result.score >= 60 ? t("osce.debrief.band.clear")
+      : result.score >= 40 ? t("osce.debrief.band.improve")
+      : t("osce.debrief.band.restart");
 
     const domainDefs = isDataInterp
       ? [
-          { k: "knowledge", l: "Knowledge", m: 30 },
-          { k: "interpretation", l: "Interpretation", m: 30 },
-          { k: "reasoning", l: "Reasoning", m: 25 },
-          { k: "communication", l: "Communication", m: 15 },
+          { k: "knowledge", l: t("osce.debrief.domain.knowledge"), m: 30 },
+          { k: "interpretation", l: t("osce.debrief.domain.interpretation"), m: 30 },
+          { k: "reasoning", l: t("osce.debrief.domain.reasoning"), m: 25 },
+          { k: "communication", l: t("osce.debrief.domain.communication"), m: 15 },
         ]
       : [
-          { k: "communication", l: "Communication", m: 25 },
-          { k: "infoGathering", l: "Info Gathering", m: 25 },
-          { k: "clinicalReasoning", l: "Clinical Reasoning", m: 25 },
-          { k: "professionalism", l: "Professionalism", m: 25 },
+          { k: "communication", l: t("osce.debrief.domain.communication"), m: 25 },
+          { k: "infoGathering", l: t("osce.debrief.domain.infoGathering"), m: 25 },
+          { k: "clinicalReasoning", l: t("osce.debrief.domain.clinicalReasoning"), m: 25 },
+          { k: "professionalism", l: t("osce.debrief.domain.professionalism"), m: 25 },
         ];
 
     const badges = buildAchievements(result, timeUsedPct, turnCount, t);
@@ -2630,8 +2634,8 @@ function OsceStudioInner({
               onClick={() => { setResult(null); setPhase("conversation"); }}
               className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors"
             >
-              <ChevronLeft className="size-3.5" />
-              Back to consultation
+              <ChevronLeft className="size-3.5 rtl-flip-x" />
+              {t("osce.debrief.back")}
             </button>
 
             {/* Score banner */}
@@ -2641,7 +2645,7 @@ function OsceStudioInner({
                 style={{
                   background: `linear-gradient(90deg, ${
                     result.score >= 75 ? "var(--success)" :
-                    result.score >= 50 ? "var(--warning)" :
+                    result.score >= 60 ? "var(--warning)" :
                     "var(--destructive)"
                   }, transparent)`,
                 }}
@@ -2660,9 +2664,11 @@ function OsceStudioInner({
                         ? "border-success/30 text-success bg-success-soft"
                         : "border-destructive/30 text-destructive bg-destructive-soft"
                     )}>
-                      {result.passed ? "Passed" : "Not Passed"}
+                      {result.passed ? t("osce.debrief.passed") : t("osce.debrief.notPassed")}
                     </span>
-                    <span className="text-xs text-muted-foreground">{turnCount} turns · {timeUsedPct}% time used</span>
+                    <span className="text-xs text-muted-foreground">
+                      {t("osce.debrief.turnsTime", { turns: turnCount, pct: timeUsedPct })}
+                    </span>
                   </div>
                 </div>
               </div>
@@ -2671,10 +2677,10 @@ function OsceStudioInner({
             {/* Stats row */}
             <div className="grid grid-cols-4 gap-3">
               {[
-                { val: timeUsedPct + "%", label: "Time Used", color: "text-success" },
-                { val: String(turnCount), label: "Turns", color: "text-primary" },
-                { val: String(result.asked.length), label: "Covered", color: "text-success" },
-                { val: String(result.missed.length), label: "Missed", color: "text-destructive" },
+                { val: timeUsedPct + "%", label: t("osce.debrief.stat.timeUsed"), color: "text-success" },
+                { val: String(turnCount), label: t("osce.debrief.stat.turns"), color: "text-primary" },
+                { val: String(result.asked.length), label: t("osce.debrief.stat.covered"), color: "text-success" },
+                { val: String(result.missed.length), label: t("osce.debrief.stat.missed"), color: "text-destructive" },
               ].map((s) => (
                 <div key={s.label} className="bg-card border border-border rounded-xl p-3 text-center">
                   <div className={cn("text-base font-bold tabular-nums", s.color)}>{s.val}</div>
@@ -2686,7 +2692,7 @@ function OsceStudioInner({
             {/* Domain scores */}
             <div className="bg-card border border-border rounded-xl p-4">
               <p className="text-[11px] uppercase tracking-wider text-muted-foreground font-bold mb-3 flex items-center gap-1.5">
-                <Activity className="size-3" /> Domain Scores
+                <Activity className="size-3" /> {t("osce.debrief.domainScores")}
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {domainDefs.map((dd) => {

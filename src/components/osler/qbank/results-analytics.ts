@@ -7,6 +7,7 @@
  * tab uses) to place the current attempt in context of previous attempts on
  * the same content.
  */
+import { WRITTEN_PASSING_PERCENT } from "@/lib/osler/grading";
 import type { SavedSession } from "@/lib/osler/storage";
 import type { SessionData, SessionQuestion } from "./shared";
 import { readQuestionTimeMs } from "./shared";
@@ -22,7 +23,7 @@ export function questionIsCorrect(session: SessionData, q: SessionQuestion, idx:
   if (q.correct >= 0) return session.answers[idx] === q.correct;
   if (session.engine === "flashcard" && !q.rubric?.length) return session.ratings[q.id] === "easy";
   if (q.rubric && q.rubric.length > 0) {
-    return (session.rubricState[q.id] ?? []).filter(Boolean).length / q.rubric.length >= 0.6;
+    return (session.rubricState[q.id] ?? []).filter(Boolean).length / q.rubric.length >= WRITTEN_PASSING_PERCENT / 100;
   }
   return false;
 }

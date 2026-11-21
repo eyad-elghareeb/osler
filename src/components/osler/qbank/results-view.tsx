@@ -12,7 +12,6 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { generateResultsPdf, downloadPdf } from "@/lib/osler/pdf";
-import { WRITTEN_PASSING_PERCENT } from "@/lib/osler/grading";
 import { autoBlockCount } from "@/lib/osler/session-options";
 import { type PdfExportOptions } from "@/components/osler/pdf-export-dialog";
 import { PdfExportDialog } from "@/components/osler/lazy-tools";
@@ -291,31 +290,17 @@ export function ResultsView({
   }, []);
 
   const total = session.questions.length;
-  // One pass: the four separate filter/count walks below used to traverse the
-  // session once each. Conditions preserved verbatim — correctCount
-  // deliberately has no q.correct >= 0 guard (a revealed non-MCQ whose stored
-  // answer equals its correct marker counts), matching the old filters.
+  // A single outcome predicate for every engine. Written/OSCE/flashcard
+  // questions are scored via rubric/rating, never stored in `answers` — using
+  // that field alone undercounted them as "unanswered" while the score hit 100%.
   let answeredCount = 0;
-  let correctCount = 0;
-  let nonMcqCorrect = 0;
+  let totalCorrect = 0;
   session.questions.forEach((q, i) => {
-    if (session.answers[i] !== undefined) answeredCount++;
     if (!session.revealed[i]) return;
-    if (session.answers[i] === q.correct) correctCount++;
-    if (q.correct >= 0) return;
-    if (session.engine === "flashcard" && !q.rubric?.length) {
-      if (session.ratings[q.id] === "easy") nonMcqCorrect++;
-      return;
-    }
-    // Per-question: if the question has a rubric, use rubric-based scoring
-    // (handles mixed sessions where written questions coexist with other types).
-    if (q.rubric && q.rubric.length > 0) {
-      const rubric = session.rubricState[q.id] ?? [];
-      if (rubric.filter(Boolean).length / q.rubric.length >= WRITTEN_PASSING_PERCENT / 100) nonMcqCorrect++;
-    }
+    answeredCount++;
+    if (questionIsCorrect(session, q, i)) totalCorrect++;
   });
-  const totalCorrect = correctCount + nonMcqCorrect;
-  const incorrectCount = answeredCount - correctCount;
+  const incorrectCount = answeredCount - totalCorrect;
   const flaggedCount = Object.values(session.flagged).filter(Boolean).length;
   const pct = total ? Math.round((totalCorrect / total) * 100) : 0;
   const totalTimeSec = sessionDurationSec(session);

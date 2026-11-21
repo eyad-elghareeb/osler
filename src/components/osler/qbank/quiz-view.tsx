@@ -1563,6 +1563,9 @@ export function QuizView({
       // Plain Enter always submits — the standard form convention, even if the
       // configured submit binding is a modifier chord.
       if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.altKey && !submitted && !isExamMode) {
+        // A focused toolbar button (Flag, Notes, Prev/Next…) must keep its
+        // native Enter activation — don't also submit the question.
+        if ((e.target as HTMLElement)?.closest?.("button, a, [role='button'], [role='tab']")) return;
         if (isMCQ ? selected !== undefined : true) {
           e.preventDefault();
           submitWithHaptic();

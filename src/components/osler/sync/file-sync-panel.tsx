@@ -218,7 +218,7 @@ export function FileSyncPanel() {
         >
           {fileResult.success ? <Check className="size-3.5 shrink-0" /> : <AlertTriangle className="size-3.5 shrink-0" />}
           <span>{fileResult.message}</span>
-          <button onClick={() => setFileResult(null)} className="ms-auto text-muted-foreground hover:text-foreground" aria-label={t("common.cancel")}>
+          <button onClick={() => setFileResult(null)} className="ms-auto text-muted-foreground hover:text-foreground" aria-label={t("common.dismiss")}>
             <X className="size-3" />
           </button>
         </motion.div>

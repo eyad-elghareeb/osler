@@ -565,31 +565,25 @@ export function remapSessionIndexMaps(
 
 export function saveSession(s: SessionData) {
   const total = s.questions.length;
-  const answeredCount = Object.keys(s.answers).filter(
-    (k) => s.answers[+k] !== undefined
-  ).length;
-  const mcqCorrect = s.questions.filter(
-    (q, i) => s.revealed[i] && s.answers[i] === q.correct
-  ).length;
-  const nonMcqCorrect = s.questions.filter((q, i) => {
-    if (q.correct >= 0) return false;
+  // One outcome predicate for every engine (MCQ, written/OSCE rubric, flashcard
+  // rating). `answers` alone undercounts non-MCQ questions as unanswered.
+  const isCorrect = (q: SessionQuestion, i: number): boolean => {
     if (!s.revealed[i]) return false;
-    if (s.engine === "flashcard") return s.ratings[q.id] === "easy";
-    // Rubric-graded written questions count wherever they appear — pure
-    // written/OSCE sessions as well as quiz/bank/mixed sessions that now
-    // freely include written questions.
+    if (q.correct >= 0) return s.answers[i] === q.correct;
+    if (s.engine === "flashcard" && !q.rubric?.length) return s.ratings[q.id] === "easy";
     if (q.rubric && q.rubric.length > 0) {
-      const rubric = s.rubricState[q.id] ?? [];
-      return (
-        q.rubric &&
-        q.rubric.length > 0 &&
-        rubric.filter(Boolean).length / q.rubric.length >= WRITTEN_PASSING_PERCENT / 100
-      );
+      return (s.rubricState[q.id] ?? []).filter(Boolean).length / q.rubric.length >= WRITTEN_PASSING_PERCENT / 100;
     }
     return false;
-  }).length;
-  const correctCount = mcqCorrect + nonMcqCorrect;
-  const incorrectCount = answeredCount - mcqCorrect;
+  };
+  let answeredCount = 0;
+  let correctCount = 0;
+  s.questions.forEach((q, i) => {
+    if (!s.revealed[i]) return;
+    answeredCount++;
+    if (isCorrect(q, i)) correctCount++;
+  });
+  const incorrectCount = answeredCount - correctCount;
   const flaggedCount = Object.values(s.flagged).filter(Boolean).length;
 
   // P2-6: persist questionRefs (id+sourceUid parallel to the questions array),

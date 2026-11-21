@@ -1126,7 +1126,7 @@ function clampPageSize(raw: string | null, fallback: number): number {
  * exact regression the split exists to prevent, and nothing else would notice.
  */
 export function adminRateBucket(path: string): "admin" | "admin:bulk" {
-  return /^\/v1\/admin\/content\/(adopt-folder|backfill|copy-prefix|gc-orphans|discard-staged|regenerate-manifest|verify-prefix|r2-delete-prefix|upload-multipart)(\/|$|\?)/.test(path) ||
+  return /^\/v1\/admin\/content\/(adopt-folder|backfill|copy-prefix|gc-orphans|discard-staged|regenerate-manifest|verify-prefix|r2-delete-prefix|upload-multipart|publish-staged|r2-rename-prefix)(\/|$|\?)/.test(path) ||
     // NOT \b: a hyphen is a non-word character, so `/^\/v1\/mcp\b/` also matches
     // `/v1/mcp-authorize` — the interactive OAuth page — and charged it to the
     // bulk bucket.
@@ -9458,7 +9458,7 @@ export default {
             if (!head) {
               const nf = json({ error: "Not found" }, 404, origin, log);
               try {
-                const neg = new Response(nf.body, {
+                const neg = new Response(nf.clone().body, {
                   status: 404,
                   headers: { ...Object.fromEntries(nf.headers.entries()), "cache-control": `public, max-age=${CONTENT_NOT_FOUND_EDGE_TTL_S}` } as any,
                 });
@@ -9944,11 +9944,12 @@ export default {
         // outage must never fail the registration itself.
         if (email) {
           const mailed = await issueVerifyEmail(env, userId, email, true);
-          // Withholding the session only makes sense when a challenge can
-          // actually be delivered. On an instance with no relay worker there
-          // is no mail to wait for, so the account signs straight in like a
-          // username-only signup instead of stranding the user in a state
-          // they cannot exit.
+          // Withhold the session only when a challenge can actually be
+          // delivered. A configured-but-failing relay still enters verification
+          // mode — but the next login reissues the mail once the relay is
+          // healthy, so the user is not permanently stranded. Signing straight
+          // in on any delivery failure would let an unverified address gain a
+          // session, defeating the ownership check.
           if (!mailed && !(await emailVerificationRequired(env))) {
             return json(await issueSessionWithRefresh(user, env, request.headers.get("user-agent")), 201, origin, log);
           }
@@ -10090,9 +10091,14 @@ export default {
         const row = await env.DB.prepare("SELECT * FROM password_reset_tokens WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?").bind(await sha256(body.token), now()).first<any>();
         if (!row) return json({ error: "This reset link is invalid or expired" }, 400, origin, log);
         const password = await passwordHash(body.password);
+        // CAS-spend the token FIRST so two concurrent confirms cannot both
+        // reset the password — only the first to spend the token wins.
+        const spent = await env.DB.prepare("UPDATE password_reset_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL").bind(now(), row.id).run();
+        if ((spent.meta?.changes ?? 0) < 1) {
+          return json({ error: "This reset link is invalid or expired" }, 400, origin, log);
+        }
         await env.DB.batch([
           env.DB.prepare("UPDATE users SET password_hash = ?, password_salt = ?, has_password = 1, updated_at = ? WHERE id = ?").bind(password.hash, password.salt, now(), row.user_id),
-          env.DB.prepare("UPDATE password_reset_tokens SET used_at = ? WHERE id = ?").bind(now(), row.id),
           env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), row.user_id),
           env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), row.user_id),
         ]);

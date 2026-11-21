@@ -28,6 +28,8 @@ const BULK_ROUTES = [
   "/v1/admin/content/upload-multipart/init",
   "/v1/admin/content/upload-multipart/part",
   "/v1/admin/content/upload-multipart/complete",
+  "/v1/admin/content/publish-staged",
+  "/v1/admin/content/r2-rename-prefix",
   "/v1/mcp",
   "/v1/mcp/",
 ];
