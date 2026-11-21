@@ -7,41 +7,12 @@
  * tab uses) to place the current attempt in context of previous attempts on
  * the same content.
  */
-import { WRITTEN_PASSING_PERCENT } from "@/lib/osler/grading";
 import type { SavedSession } from "@/lib/osler/storage";
 import type { SessionData, SessionQuestion } from "./shared";
-import { readQuestionTimeMs } from "./shared";
+import { readQuestionTimeMs, questionIsAnswered, questionIsCorrect } from "./shared";
 
-/**
- * Unified per-question outcome for a finished session — covers MCQ (answer vs
- * correct), written/OSCE (rubric ≥ passing threshold), and flashcards ("easy"
- * rating) in one predicate. Single source for the hero counts, breakdowns,
- * pacing and review list, replacing three copies of the same conditional chain.
- */
-/**
- * Whether a question has actually been answered, across every engine and mode.
- * MCQs carry a stored `answers[i]` from selection (including timed attempts
- * that reveal only at the end); non-MCQs are answered once revealed with a
- * rating/rubric/draft. Using `revealed` alone misreports both an in-progress
- * timed attempt (0 answered) and a completed one with skipped MCQs (all answered).
- */
-export function questionIsAnswered(session: SessionData, q: SessionQuestion, idx: number): boolean {
-  if (q.correct >= 0) return session.answers[idx] !== undefined;
-  if (!session.revealed[idx]) return false;
-  if (session.engine === "flashcard" && !q.rubric?.length) return session.ratings[q.id] != null;
-  if (q.rubric && q.rubric.length > 0) return (session.rubricState[q.id] ?? []).some(Boolean);
-  return true; // written/OSCE: a revealed response counts as answered
-}
-
-export function questionIsCorrect(session: SessionData, q: SessionQuestion, idx: number): boolean {
-  if (!session.revealed[idx]) return false;
-  if (q.correct >= 0) return session.answers[idx] === q.correct;
-  if (session.engine === "flashcard" && !q.rubric?.length) return session.ratings[q.id] === "easy";
-  if (q.rubric && q.rubric.length > 0) {
-    return (session.rubricState[q.id] ?? []).filter(Boolean).length / q.rubric.length >= WRITTEN_PASSING_PERCENT / 100;
-  }
-  return false;
-}
+// Re-export for consumers that already import these from the analytics barrel.
+export { questionIsAnswered, questionIsCorrect };
 
 export interface AccuracyBucket {
   /** Stable key — bucket id or tag text. */
@@ -79,7 +50,7 @@ export function difficultyBreakdown(session: SessionData): DifficultyBucket[] {
       correct: 0,
     };
     bucket.total++;
-    if (session.revealed[i]) bucket.answered++;
+    if (questionIsAnswered(session, q, i)) bucket.answered++;
     if (questionIsCorrect(session, q, i)) bucket.correct++;
     byLevel.set(level, bucket);
   });
@@ -95,7 +66,7 @@ export function topicBreakdown(session: SessionData, max = 6): AccuracyBucket[] 
     for (const tag of q.tags ?? []) {
       const bucket = byTag.get(tag) ?? { key: tag, label: tag, total: 0, answered: 0, correct: 0 };
       bucket.total++;
-      if (session.revealed[i]) bucket.answered++;
+      if (questionIsAnswered(session, q, i)) bucket.answered++;
       if (questionIsCorrect(session, q, i)) bucket.correct++;
       byTag.set(tag, bucket);
     }
@@ -121,9 +92,10 @@ export interface InsightPoint {
   index: number;
   /** Pause-adjusted time on the question (ms), null when never timed. */
   ms: number | null;
-  /** Revealed and correct (unrevealed questions are never correct). */
+  /** Answered and correct. */
   correct: boolean;
-  revealed: boolean;
+  /** Whether the question was actually answered (see questionIsAnswered). */
+  answered: boolean;
 }
 
 /**
@@ -145,7 +117,7 @@ function insightItems(session: SessionData, indices: number[]): { avgMs: number 
       index: i,
       ms: readQuestionTimeMs(times, q),
       correct: questionIsCorrect(session, q, i),
-      revealed: !!session.revealed[i],
+      answered: questionIsAnswered(session, q, i),
     };
   });
   const timed = items.map((p) => p.ms).filter((ms): ms is number => ms != null);
@@ -166,7 +138,7 @@ export function topicInsights(session: SessionData, max = 6): InsightBucket[] {
       };
       entry.bucket.total++;
       entry.indices.push(i);
-      if (session.revealed[i]) entry.bucket.answered++;
+      if (questionIsAnswered(session, q, i)) entry.bucket.answered++;
       if (questionIsCorrect(session, q, i)) entry.bucket.correct++;
       byTag.set(tag, entry);
     }
@@ -200,7 +172,7 @@ export function difficultyInsights(session: SessionData): InsightBucket[] {
     };
     entry.bucket.total++;
     entry.indices.push(i);
-    if (session.revealed[i]) entry.bucket.answered++;
+    if (questionIsAnswered(session, q, i)) entry.bucket.answered++;
     if (questionIsCorrect(session, q, i)) entry.bucket.correct++;
     byLevel.set(level, entry);
   });
@@ -213,11 +185,11 @@ export function difficultyInsights(session: SessionData): InsightBucket[] {
 export function pacingData(session: SessionData): PacingPoint[] {
   const times = session.questionTimes ?? {};
   return session.questions.map((q, i): PacingPoint => {
-    const revealed = !!session.revealed[i];
+    const answered = questionIsAnswered(session, q, i);
     return {
       index: i,
       ms: readQuestionTimeMs(times, q),
-      state: !revealed ? "unrevealed" : questionIsCorrect(session, q, i) ? "correct" : "wrong",
+      state: !answered ? "unrevealed" : questionIsCorrect(session, q, i) ? "correct" : "wrong",
     };
   });
 }
@@ -243,7 +215,7 @@ export function scoreHistory(current: SessionData, saved: SavedSession[]): Score
     .filter((s) => !!s.completedAt && s.answeredCount > 0 && s.id !== current.sessionId)
     .filter((s) => sources.has(s.packUid) || (s.sources ?? []).some((src) => sources.has(src)))
     .sort((a, b) => (a.completedAt ?? 0) - (b.completedAt ?? 0));
-  const currentAnswered = Object.values(current.revealed).filter(Boolean).length;
+  const currentAnswered = current.questions.filter((q, i) => questionIsAnswered(current, q, i)).length;
   const currentCorrect = current.questions.filter((q, i) => questionIsCorrect(current, q, i)).length;
   const previous = related.length > 0 ? pctOf(related[related.length - 1]) : null;
   const scores =

@@ -202,7 +202,7 @@ function InsightRow({
           >
             <div className="border-t border-border px-1.5 py-1.5 space-y-0.5">
               {bucket.items.map((p) => {
-                const result = !p.revealed
+                const result = !p.answered
                   ? t("qbank.home.unanswered")
                   : p.correct
                     ? t("qbank.home.correct")
@@ -224,7 +224,7 @@ function InsightRow({
                     })}
                     className="flex w-full items-center gap-2.5 min-h-[44px] px-2 py-2 rounded-lg text-start touch-manipulation select-none hover:bg-muted/60 active:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 transition-colors"
                   >
-                    {!p.revealed ? (
+                    {!p.answered ? (
                       <span className="size-5 rounded-full bg-muted-foreground/25 shrink-0" aria-hidden />
                     ) : p.correct ? (
                       <span className="flex size-5 items-center justify-center rounded-full bg-success/15 shrink-0" aria-hidden>
@@ -367,14 +367,14 @@ export function ResultsView({
   // is the common path after a test). Indices are preserved so a tap
   // deep-links straight into read-only review at that question.
   const missedCount = session.questions.filter(
-    (q, i) => session.revealed[i] && !questionIsCorrect(session, q, i),
+    (q, i) => questionIsAnswered(session, q, i) && !questionIsCorrect(session, q, i),
   ).length;
   const visibleQuestions = React.useMemo(
     () =>
       session.questions
         .map((q, i) => ({ q, i }))
         .filter(({ q, i }) => {
-          if (filter === "missed") return session.revealed[i] && !questionIsCorrect(session, q, i);
+          if (filter === "missed") return questionIsAnswered(session, q, i) && !questionIsCorrect(session, q, i);
           if (filter === "flagged") return !!session.flagged[i];
           return true;
         }),

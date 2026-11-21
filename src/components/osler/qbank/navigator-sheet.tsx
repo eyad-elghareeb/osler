@@ -9,7 +9,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { SwipeableSheetContent } from "@/components/osler/ui-primitives";
 import { Progress } from "@/components/ui/progress";
 import { SessionData } from "./shared";
-import { questionIsCorrect } from "./results-analytics";
+import { questionIsCorrect, questionIsAnswered } from "./results-analytics";
 
 
 
@@ -165,11 +165,10 @@ export function QuestionNavigatorSheet(p: QuestionNavigatorSheetProps) {
           <div className="grid grid-cols-5 gap-1.5">
             {session.questions.map((_, i) => {
               const q = session.questions[i];
-              const ans = session.answers[i];
               const isCurrent = i === session.current;
               const isFlagged = session.flagged[i];
               const isRevealed = session.revealed[i];
-              const isAnswered = isRevealed || ans !== undefined;
+              const isAnswered = questionIsAnswered(session, q, i);
               // One outcome predicate for every engine — written/OSCE/flashcard
               // answers live in rubric/rating, not `answers`.
               const isCorrect = questionIsCorrect(session, q, i);

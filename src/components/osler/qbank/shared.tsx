@@ -349,6 +349,35 @@ export interface SessionQuestion {
   examWritten?: boolean;
 }
 export type PackEntry = { node: ContentTreeNode; content: AnyContent | null };
+
+/**
+ * Whether a question has actually been answered, across every engine and mode.
+ * MCQs carry a stored `answers[i]` from selection (including timed attempts
+ * that reveal only at the end); non-MCQs are answered once revealed with a
+ * rating/rubric/draft. Using `revealed` alone misreports both an in-progress
+ * timed attempt (0 answered) and a completed one with skipped MCQs (all answered).
+ */
+export function questionIsAnswered(session: SessionData, q: SessionQuestion, idx: number): boolean {
+  // A stored selection is an answer in every mode — including scheduled exams,
+  // whose questions are key-stripped (correct:-1) and never reveal locally.
+  if (session.answers[idx] !== undefined) return true;
+  if (q.examWritten && session.writtenDrafts[q.id]?.text?.trim()) return true;
+  if (!session.revealed[idx]) return false;
+  if (session.engine === "flashcard" && !q.rubric?.length) return session.ratings[q.id] != null;
+  if (q.rubric && q.rubric.length > 0) return (session.rubricState[q.id] ?? []).some(Boolean);
+  return true; // written/OSCE: a revealed response counts as answered
+}
+
+/** Unified per-question outcome — MCQ, written/OSCE rubric, or flashcard rating. */
+export function questionIsCorrect(session: SessionData, q: SessionQuestion, idx: number): boolean {
+  if (!session.revealed[idx]) return false;
+  if (q.correct >= 0) return session.answers[idx] === q.correct;
+  if (session.engine === "flashcard" && !q.rubric?.length) return session.ratings[q.id] === "easy";
+  if (q.rubric && q.rubric.length > 0) {
+    return (session.rubricState[q.id] ?? []).filter(Boolean).length / q.rubric.length >= WRITTEN_PASSING_PERCENT / 100;
+  }
+  return false;
+}
 /* ─────────────────────────────────────────────────────────────────────────
  * CONTENT TAB — Grid of premade content packs grouped by engine type
  * ───────────────────────────────────────────────────────────────────────── */
@@ -565,29 +594,11 @@ export function remapSessionIndexMaps(
 
 export function saveSession(s: SessionData) {
   const total = s.questions.length;
-  // One outcome predicate for every engine (MCQ, written/OSCE rubric, flashcard
-  // rating). `answers` alone undercounts non-MCQ questions as unanswered.
-  const isCorrect = (q: SessionQuestion, i: number): boolean => {
-    if (!s.revealed[i]) return false;
-    if (q.correct >= 0) return s.answers[i] === q.correct;
-    if (s.engine === "flashcard" && !q.rubric?.length) return s.ratings[q.id] === "easy";
-    if (q.rubric && q.rubric.length > 0) {
-      return (s.rubricState[q.id] ?? []).filter(Boolean).length / q.rubric.length >= WRITTEN_PASSING_PERCENT / 100;
-    }
-    return false;
-  };
-  const isAnswered = (q: SessionQuestion, i: number): boolean => {
-    if (q.correct >= 0) return s.answers[i] !== undefined;
-    if (!s.revealed[i]) return false;
-    if (s.engine === "flashcard" && !q.rubric?.length) return s.ratings[q.id] != null;
-    if (q.rubric && q.rubric.length > 0) return (s.rubricState[q.id] ?? []).some(Boolean);
-    return true;
-  };
   let answeredCount = 0;
   let correctCount = 0;
   s.questions.forEach((q, i) => {
-    if (isAnswered(q, i)) answeredCount++;
-    if (isCorrect(q, i)) correctCount++;
+    if (questionIsAnswered(s, q, i)) answeredCount++;
+    if (questionIsCorrect(s, q, i)) correctCount++;
   });
   const incorrectCount = answeredCount - correctCount;
   const flaggedCount = Object.values(s.flagged).filter(Boolean).length;
