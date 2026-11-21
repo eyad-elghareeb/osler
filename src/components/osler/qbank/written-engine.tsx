@@ -402,7 +402,7 @@ export function CameraModal({
     const file = e.target.files?.[0];
     if (!file) return;
     if (!file.type.startsWith("image/")) {
-      toast({ title: "Please select an image file.", variant: "destructive" });
+      toast({ title: t("qbank.written.imageFileOnly"), variant: "destructive" });
       return;
     }
     const reader = new FileReader();

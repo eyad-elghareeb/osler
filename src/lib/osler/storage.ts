@@ -1982,6 +1982,10 @@ export const storage = {
     if (totalBytes > IMPORT_MAX_JSON_BYTES) {
       throw new Error(`Import payload too large: ${(totalBytes / 1048576).toFixed(1)} MB total (max ${IMPORT_MAX_JSON_BYTES / 1048576} MB)`);
     }
+    // Newest-wins filtering below reads current records from the in-memory
+    // cache — hydrate it first so a fast import right after boot cannot treat
+    // every local record as missing and overwrite newer data.
+    await this.ensureCacheHydrated();
 
     // 1. Progress — individual question records
     const rawProgress = data["osler_raw_progress"] as Record<string, QuestionRecord> | undefined;

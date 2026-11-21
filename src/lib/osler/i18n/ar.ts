@@ -767,6 +767,7 @@ export const ar = {
     "qbank.written.cameraClose": "إغلاق",
     "qbank.written.cropInfo": "اسحب الصندوق أو مقابض التغيير لتحديد منطقة الإجابة",
     "qbank.written.cropPreview": "معاينة القص",
+    "qbank.written.imageFileOnly": "يُرجى اختيار ملف صورة.",
     "qbank.written.cropRetake": "إعادة التقاط",
     "qbank.written.cropUse": "قص واستخدام",
     "qbank.written.cameraPermissionDenied": "تم رفض إذن الكاميرا. أعد تفعيله من إعدادات الموقع في متصفحك، أو استخدم الرفع بدلاً من ذلك.",

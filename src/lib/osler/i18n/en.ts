@@ -766,6 +766,7 @@ export const en = {
     "qbank.written.cameraClose": "Close",
     "qbank.written.cropInfo": "Drag the box or resize handles to select the answer area",
     "qbank.written.cropPreview": "Crop preview",
+    "qbank.written.imageFileOnly": "Please select an image file.",
     "qbank.written.cropRetake": "Retake",
     "qbank.written.cropUse": "Crop & Use",
     "qbank.written.cameraPermissionDenied": "Camera permission denied. Re-enable it in your browser’s site settings, or use Upload instead.",
