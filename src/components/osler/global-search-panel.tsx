@@ -154,7 +154,9 @@ export function GlobalSearchPanel({
     // label into the query matched only the nav row, never the content.
     const base = query.trim() ? searchAll(index, query) : kindFilter ? index : [];
     const scoped = kindFilter ? base.filter((r) => r.kind === kindFilter) : base;
-    return filterByView(scoped, view);
+    // A browse chip is an explicit kind choice — sub-view filters would drop
+    // that kind on pages like Library and make the chip appear broken.
+    return kindFilter ? scoped : filterByView(scoped, view);
   }, [index, query, view, kindFilter]);
 
   const grouped = React.useMemo(() => groupResults(results), [results]);
@@ -175,8 +177,8 @@ export function GlobalSearchPanel({
   // Flat list of results for keyboard navigation (preserves group order).
   const flat = React.useMemo(() => visibleGroups.flatMap((g) => g.items), [visibleGroups]);
 
-  // Reset active index when the query changes.
-  React.useEffect(() => { setActiveIdx(0); }, [query]);
+  // Reset active index when the query or kind filter changes.
+  React.useEffect(() => { setActiveIdx(0); }, [query, kindFilter]);
 
   // True when the last active-index change came from the keyboard. Hovering
   // rows also moves the highlight (for mouse users) but must not yank the
@@ -252,7 +254,7 @@ export function GlobalSearchPanel({
               isSheet ? "text-base" : "text-sm",
             )}
           />
-          {query ? (
+          {query || kindFilter ? (
             <button
               type="button"
               onClick={() => { setQuery(""); setKindFilter(null); }}
@@ -287,7 +289,7 @@ export function GlobalSearchPanel({
               </div>
             ))}
           </div>
-        ) : !query ? (
+        ) : !query && !kindFilter ? (
           /* Empty state — quick-access category chips on every form factor
              (previously mobile-sheet only) plus recent picks, so the panel
              is useful on first open even without a query. */
@@ -362,7 +364,13 @@ export function GlobalSearchPanel({
                       key={cat.kind}
                       type="button"
                       onClick={() => { haptic("selection"); setQuery(""); setKindFilter(cat.kind); }}
-                      className="flex items-center gap-2.5 px-3 py-3 rounded-xl border border-border bg-card hover:border-primary/40 hover:bg-primary/5 transition-colors text-sm font-medium"
+                      aria-pressed={kindFilter === cat.kind}
+                      className={cn(
+                        "flex items-center gap-2.5 px-3 py-3 rounded-xl border transition-colors text-sm font-medium",
+                        kindFilter === cat.kind
+                          ? "border-primary/40 bg-primary/5 text-foreground"
+                          : "border-border bg-card hover:border-primary/40 hover:bg-primary/5",
+                      )}
                     >
                       <span className="size-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
                         <CatIcon className="size-4" />

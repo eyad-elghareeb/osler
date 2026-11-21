@@ -9961,13 +9961,14 @@ export default {
         // sign in — mass-registered bot accounts stay inert and never build
         // sessions, sync rows, or mail volume. Username-only accounts (no
         // email) and Google-provisioned accounts (stamped at link time) are
-        // unaffected. A fresh link goes out with the rejection and the resend
-        // form is the fallback. The password was correct, so this reveals
+        // unaffected. An outstanding valid link is reused; otherwise a new
+        // one is mailed. The resend form is always available. The password was
+        // correct, so this reveals
         // nothing beyond what the requester already proved. Skipped entirely
         // when the instance has no way to deliver the challenge.
         if (user.email && !user.email_verified_at && (await emailVerificationRequired(env))) {
           await issueVerifyEmail(env, user.id, user.email);
-          return json({ error: "Verify your email address to sign in — a fresh link is on its way.", code: "email_unverified" }, 403, origin, log);
+          return json({ error: "Verify your email address to sign in — use the link we sent, or request a new one.", code: "email_unverified" }, 403, origin, log);
         }
         return json(await issueSessionWithRefresh(user, env, request.headers.get("user-agent")), 200, origin, log);
       }

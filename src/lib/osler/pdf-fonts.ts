@@ -4,9 +4,10 @@
  *   · Lora     — body serif (Latin)
  *   · Cairo    — Arabic (headings + body) — 8 weights (200–900)
  *
- * Fonts are fetched once, cached as base64 in memory, and registered into
- * every new jsPDF document. `loadPdfFonts()` is safe to call repeatedly or
- * concurrently — a single in-flight request is shared by all callers.
+ * Fonts are cached as base64 in memory and registered into every new jsPDF
+ * document. `loadPdfFonts()` is safe to call repeatedly or concurrently —
+ * a single in-flight request is shared by all callers. Missing files are
+ * retried on later calls so a partial first load can recover.
  */
 
 import type { jsPDF } from "jspdf";

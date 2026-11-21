@@ -691,6 +691,7 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
         // Another tab logged in — the full session was written to the shared
         // localStorage mirror, so this tab's UI can safely surface the name
         // (the next readCloudSession / refresh picks up the real token).
+        persistLocalUsername(null);
         if (!username) setUsername(name);
       }
     });

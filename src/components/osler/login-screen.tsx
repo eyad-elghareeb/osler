@@ -388,6 +388,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
             // verification form with the address prefilled and the link
             // already on its way.
             if (email.trim()) setEmail(email.trim());
+            if ("verifySent" in res && !res.verifySent) setCloudError(t("login.verifySendFailed"));
             setVerifySent("verifySent" in res && res.verifySent);
             setCloudMode("verify");
             if ("verifySent" in res && res.verifySent) startCooldown();
