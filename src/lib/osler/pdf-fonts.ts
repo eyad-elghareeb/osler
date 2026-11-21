@@ -68,10 +68,10 @@ async function fetchFontBase64(path: string): Promise<string | null> {
   }
 }
 
-async function loadAllFonts(): Promise<FontCache> {
+async function loadFontFiles(files: FontFile[]): Promise<FontCache> {
   const next: FontCache = new Map();
   await Promise.all(
-    FONT_FILES.map(async (f) => {
+    files.map(async (f) => {
       const b64 = await fetchFontBase64(f.path);
       if (b64) next.set(f.path, b64);
     }),
@@ -85,20 +85,18 @@ async function loadAllFonts(): Promise<FontCache> {
  * share one in-flight request, and once fonts are cached this resolves
  * immediately.
  *
- * A fully-failed load (e.g. offline at first launch) is NOT cached — the
- * next call retries, so exports recover instead of silently falling back
- * to core fonts (which cannot render Arabic) for the whole session.
+ * A partial load (e.g. flaky network at first launch) is kept, but the
+ * missing files are retried on the next call — otherwise a failed Cairo
+ * fetch would permanently force the core-font fallback for Arabic exports.
  */
 export async function loadPdfFonts(): Promise<void> {
-  if (cache && cache.size > 0) return;
+  if (cache && cache.size === FONT_FILES.length) return;
   if (inFlight) return inFlight;
-  cache = null;
-  inFlight = loadAllFonts()
+  const missing = FONT_FILES.filter((f) => !cache?.has(f.path));
+  if (missing.length === 0) return;
+  inFlight = loadFontFiles(missing)
     .then((result) => {
-      // Only persist partial results when at least one font arrived;
-      // an empty map means every fetch failed — leave `cache` null so
-      // the next attempt retries.
-      if (result.size > 0) cache = result;
+      cache = new Map([...(cache ?? []), ...result]);
     })
     .finally(() => {
       inFlight = null;

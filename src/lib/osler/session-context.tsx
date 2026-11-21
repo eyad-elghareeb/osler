@@ -331,6 +331,9 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
     void consumeGoogleLogin(ticket)
       .then((session) => {
         if (cancelled) return;
+        // Clear any stale guest identity on every cloud sign-in route,
+        // including OAuth ticket consumption (this callback precedes login()).
+        persistLocalUsername(null);
         setCloudSession(session);
         setUsername(session.user.displayName);
         // Clean up the URL.

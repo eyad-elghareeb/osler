@@ -1333,20 +1333,21 @@ export function shouldRequireEmailVerification(input: {
 }
 
 /**
- * Issue (or re-send) the address-verification mail for a user. Reuses an
- * outstanding token when one exists so repeated triggers don't pile rows
- * into email_verify_tokens — registration, the login gate, the resend form,
- * and email changes all funnel through here. Never throws: callers treat
+ * Issue the address-verification mail for a user. Without `forceNew`, an
+ * outstanding unexpired token is left alone (the login gate must not keep
+ * invalidating links the user is about to click). With `forceNew` the old
+ * token is revoked and a fresh link is mailed. Never throws: callers treat
  * mail as best-effort and must not fail auth on a mail outage.
  */
-async function issueVerifyEmail(env: Env, userId: string, email: string): Promise<boolean> {
+async function issueVerifyEmail(env: Env, userId: string, email: string, forceNew = false): Promise<boolean> {
   try {
     if (!(await emailEnabled(env)) || !emailProviderReady(env) || !env.APP_ORIGIN) return false;
     const address = email.trim().toLowerCase();
     if (!address) return false;
     const existing = await env.DB.prepare("SELECT id FROM email_verify_tokens WHERE user_id = ? AND used_at IS NULL AND expires_at > ?").bind(userId, now()).first<any>();
-    // Resending must actually deliver a fresh link. Revoke any outstanding
-    // token (we cannot resend the plaintext) and issue a new one.
+    // A still-valid link is enough for the login gate — don't invalidate it
+    // on every attempt. Explicit resends must deliver a fresh link instead.
+    if (existing && !forceNew) return true;
     if (existing) {
       await env.DB.prepare("UPDATE email_verify_tokens SET used_at = ? WHERE id = ?").bind(now(), existing.id).run();
     }
@@ -7133,8 +7134,8 @@ function parseAuditDetail(raw: unknown): unknown {
           // Support/email PII is not covered by the user FK — scrub it before
           // the user row disappears, while keeping the admin audit trail.
           env.DB.prepare("DELETE FROM support_messages WHERE thread_id IN (SELECT id FROM support_threads WHERE user_id = ?)").bind(targetId),
-          env.DB.prepare("UPDATE support_threads SET user_id = NULL, username = ?, context = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", Date.now(), targetId),
-          env.DB.prepare("UPDATE support_tickets SET user_id = NULL, username = ?, message = ?, context = NULL, reply = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", Date.now(), targetId),
+          env.DB.prepare("UPDATE support_threads SET user_id = NULL, username = ?, subject = ?, context = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", Date.now(), targetId),
+          env.DB.prepare("UPDATE support_tickets SET user_id = NULL, username = ?, subject = ?, message = ?, context = NULL, reply = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", "[deleted]", Date.now(), targetId),
           env.DB.prepare("DELETE FROM email_log WHERE to_address = ?").bind(String(user.email ?? "").toLowerCase()),
           env.DB.prepare("DELETE FROM users WHERE id = ?").bind(targetId),
         ]);
@@ -9911,7 +9912,7 @@ export default {
         // nothing to verify and sign straight in. Best-effort mail: an
         // outage must never fail the registration itself.
         if (email) {
-          const mailed = await issueVerifyEmail(env, userId, email);
+          const mailed = await issueVerifyEmail(env, userId, email, true);
           // Withholding the session only makes sense when a challenge can
           // actually be delivered. On an instance with no relay worker there
           // is no mail to wait for, so the account signs straight in like a
@@ -10079,10 +10080,11 @@ export default {
         const email = String(body.email || "").trim().toLowerCase();
         if (!validEmail(email)) return json({ error: "Invalid email" }, 400, origin, log);
         const user = await env.DB.prepare("SELECT * FROM users WHERE email = ? COLLATE NOCASE AND email_verified_at IS NULL").bind(email).first<any>();
-        // The query above only matches unverified addresses; the helper
-        // reuses an outstanding token instead of piling up rows.
-        if (user) await issueVerifyEmail(env, user.id, email);
-        return json({ ok: true }, 200, origin, log);
+        // A fresh link is issued each time; the helper revokes any outstanding
+        // token first. Report actual delivery so the UI cannot claim success
+        // when mail was not sent.
+        const verified = user ? await issueVerifyEmail(env, user.id, email, true) : true;
+        return json({ ok: true, verifySent: verified }, 200, origin, log);
       }
       if (request.method === "POST" && url.pathname === "/v1/auth/verify/confirm") {
         if (!rateLimit(ip, "auth:register")) return json({ error: "Too many attempts" }, 429, origin, log);
@@ -10694,7 +10696,7 @@ export default {
         try { await env.DB.prepare("UPDATE users SET display_name = ?, email = ?, email_verified_at = ?, updated_at = ? WHERE id = ?").bind(displayName, email, emailChanged ? null : session.user.email_verified_at ?? null, now(), session.user.id).run(); } catch { return json({ error: "That email is already in use" }, 409, origin, log); }
         // A changed address must be re-verified before the next password
         // login — send the link now so the user isn't locked out without one.
-        if (emailChanged && email) await issueVerifyEmail(env, session.user.id, email);
+        if (emailChanged && email) await issueVerifyEmail(env, session.user.id, email, true);
         return json(await accountPayload(env, await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(session.user.id).first<any>()), 200, origin, log);
       }
       if (request.method === "POST" && url.pathname === "/v1/account/reset/request") {
@@ -10755,8 +10757,8 @@ export default {
           env.DB.prepare("DELETE FROM auth_identities WHERE user_id = ?").bind(session.user.id),
           env.DB.prepare("DELETE FROM auth_handoffs WHERE user_id = ?").bind(session.user.id),
           env.DB.prepare("DELETE FROM support_messages WHERE thread_id IN (SELECT id FROM support_threads WHERE user_id = ?)").bind(session.user.id),
-          env.DB.prepare("UPDATE support_threads SET user_id = NULL, username = ?, context = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", Date.now(), session.user.id),
-          env.DB.prepare("UPDATE support_tickets SET user_id = NULL, username = ?, message = ?, context = NULL, reply = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", Date.now(), session.user.id),
+          env.DB.prepare("UPDATE support_threads SET user_id = NULL, username = ?, subject = ?, context = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", Date.now(), session.user.id),
+          env.DB.prepare("UPDATE support_tickets SET user_id = NULL, username = ?, subject = ?, message = ?, context = NULL, reply = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", "[deleted]", Date.now(), session.user.id),
           env.DB.prepare("DELETE FROM email_log WHERE to_address = ?").bind(String(session.user.email ?? "").toLowerCase()),
           env.DB.prepare("DELETE FROM users WHERE id = ?").bind(session.user.id),
         ]);

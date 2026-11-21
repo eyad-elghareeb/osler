@@ -366,6 +366,7 @@ export const en = {
     "login.resetSent": "If this email has an account, a reset link is on its way.",
     "login.sendVerify": "Send verification email",
     "login.verifySent": "If your email needs verification, a link is on its way.",
+    "login.verifySendFailed": "The verification email could not be sent. Please try again.",
     "login.modeLoginTitle": "Welcome back",
     "login.modeLoginDesc": "Sign in to sync your progress across devices.",
     "login.modeRegisterTitle": "Create your account",

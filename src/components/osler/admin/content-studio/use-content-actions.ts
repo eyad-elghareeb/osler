@@ -30,6 +30,7 @@ import { r2KeyToWorkerUrl } from "@/components/osler/admin/editors/image-upload"
 import type { ContentTreeNode } from "@/components/osler/admin/content-tree-pane";
 import { clearContentCache } from "@/lib/osler/content";
 import { invalidateContentVersion } from "@/lib/osler/content-version";
+import { clearSearchIndex } from "@/lib/osler/search";
 import { collectStagedKeys, folderPathOf, keyspaceOf, stripKeyspace, isDraftsFolder } from "./types";
 import { downloadBlob } from "@/lib/osler/download";
 import { buildBundle, bundleFileName, BUNDLE_MAX_ASSETS, type BundlePack, type BundleSource } from "./bundle";
@@ -315,6 +316,7 @@ export function useContentActions({
   const invalidateLocalCaches = React.useCallback(() => {
     clearContentCache();
     invalidateContentVersion();
+    clearSearchIndex();
   }, []);
 
   /**
@@ -1679,6 +1681,7 @@ export function useContentActions({
       const res = await adminApi.regenerateManifest("all");
       clearContentCache();
       invalidateContentVersion();
+      clearSearchIndex();
       onMutated();
       const results = Object.entries(res.results ?? {});
       const failed = results.filter(([, value]) => !["ok", "empty", "partial"].includes(value));
@@ -1714,6 +1717,7 @@ export function useContentActions({
       }
       clearContentCache();
       invalidateContentVersion();
+      clearSearchIndex();
       onMutated();
       if (res.partial) {
         haptic("warning");

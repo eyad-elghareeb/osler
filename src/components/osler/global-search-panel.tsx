@@ -84,6 +84,7 @@ export function GlobalSearchPanel({
   // entire shell (nav, bars, and the mounted view behind the panel). The
   // popover/sheet unmounts on close, so the query resets naturally.
   const [query, setQuery] = React.useState("");
+  const [kindFilter, setKindFilter] = React.useState<SearchKind | null>(null);
   const [index, setIndex] = React.useState<SearchResult[] | null>(null);
   const [loading, setLoading] = React.useState(false);
   const inputRef = React.useRef<HTMLInputElement | null>(null);
@@ -149,8 +150,12 @@ export function GlobalSearchPanel({
 
   const results = React.useMemo(() => {
     if (!index) return [];
-    return filterByView(searchAll(index, query), view);
-  }, [index, query, view]);
+    // Browse chips filter by content kind directly — typing a translated
+    // label into the query matched only the nav row, never the content.
+    const base = query.trim() ? searchAll(index, query) : kindFilter ? index : [];
+    const scoped = kindFilter ? base.filter((r) => r.kind === kindFilter) : base;
+    return filterByView(scoped, view);
+  }, [index, query, view, kindFilter]);
 
   const grouped = React.useMemo(() => groupResults(results), [results]);
 
@@ -232,7 +237,7 @@ export function GlobalSearchPanel({
           <input
             ref={inputRef}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => { setQuery(e.target.value); setKindFilter(null); }}
             onKeyDown={handleKeyDown}
             placeholder={placeholder}
             aria-label={placeholder}
@@ -250,7 +255,7 @@ export function GlobalSearchPanel({
           {query ? (
             <button
               type="button"
-              onClick={() => setQuery("")}
+              onClick={() => { setQuery(""); setKindFilter(null); }}
               className="flex size-5 items-center justify-center rounded-full bg-muted text-muted-foreground hover:bg-muted-foreground/20 hover:text-foreground shrink-0 transition-colors"
               aria-label={t("search.clear")}
             >
@@ -356,7 +361,7 @@ export function GlobalSearchPanel({
                     <button
                       key={cat.kind}
                       type="button"
-                      onClick={() => { haptic("selection"); setQuery(cat.label); }}
+                      onClick={() => { haptic("selection"); setQuery(""); setKindFilter(cat.kind); }}
                       className="flex items-center gap-2.5 px-3 py-3 rounded-xl border border-border bg-card hover:border-primary/40 hover:bg-primary/5 transition-colors text-sm font-medium"
                     >
                       <span className="size-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">

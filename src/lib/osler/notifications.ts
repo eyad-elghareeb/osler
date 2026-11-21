@@ -177,6 +177,9 @@ interface NotificationsMeta {
   /** Released exam attempts already alerted (attempt ids). Mirrors the
    *  announcements pattern: deterministic ids, capped, unioned on merge. */
   seenExamResults: string[];
+  /** Whether the initial exam-result snapshot has been recorded. Without
+   *  this, a brand-new account skips its FIRST released result forever. */
+  examResultsSeeded: boolean;
   /** Highest publish-time edit-event id already processed. Monotonic cursor;
    *  silent publishes create no rows so this stays put for minor fixes. */
   lastEditEventSeq: number;
@@ -207,6 +210,7 @@ async function readMeta(): Promise<NotificationsMeta> {
     ticketSnap: {},
     seenAnnouncementIds: [],
     seenExamResults: [],
+    examResultsSeeded: false,
     lastEditEventSeq: 0,
     dismissedIds: [],
   };
@@ -219,6 +223,8 @@ async function readMeta(): Promise<NotificationsMeta> {
       ticketSnap: parsed.ticketSnap && typeof parsed.ticketSnap === "object" ? parsed.ticketSnap : {},
       seenAnnouncementIds: Array.isArray(parsed.seenAnnouncementIds) ? parsed.seenAnnouncementIds : [],
       seenExamResults: Array.isArray(parsed.seenExamResults) ? parsed.seenExamResults : [],
+      // Legacy meta with recorded ids is already seeded.
+      examResultsSeeded: parsed.examResultsSeeded === true || (Array.isArray(parsed.seenExamResults) && parsed.seenExamResults.length > 0),
       lastEditEventSeq: Number.isFinite(parsed.lastEditEventSeq) ? Math.max(0, Number(parsed.lastEditEventSeq)) : 0,
       dismissedIds: Array.isArray(parsed.dismissedIds) ? parsed.dismissedIds : [],
     };
@@ -746,7 +752,7 @@ async function runRefreshNotifications(): Promise<OslerNotification[]> {
     const fresh = await fetchExamResults();
     if (fresh) {
       const seen = new Set(meta.seenExamResults);
-      const isFirstExamRun = meta.seenExamResults.length === 0;
+      const isFirstExamRun = !meta.examResultsSeeded && meta.seenExamResults.length === 0;
       let examChanged = false;
       for (const r of fresh.results) {
         // In-progress tries are not results: starting an attempt must not
@@ -774,7 +780,10 @@ async function runRefreshNotifications(): Promise<OslerNotification[]> {
         });
       }
       meta.seenExamResults = [...seen].slice(-200);
-      if (examChanged) changed = true;
+      // Persist the seed even when there were no results, so the NEXT poll
+      // alerts genuinely new attempts instead of repeating the seed pass.
+      meta.examResultsSeeded = true;
+      if (examChanged || isFirstExamRun) changed = true;
       // Keep the hub/tracker cache in step with what the poll just saw.
       void import("@/lib/osler/exams").then((m) => {
         void m.refreshExamsCache().catch(() => {});
@@ -875,6 +884,7 @@ async function runRefreshNotifications(): Promise<OslerNotification[]> {
       meta.dismissedIds = union(stored.dismissedIds, meta.dismissedIds);
       meta.seenAnnouncementIds = union(stored.seenAnnouncementIds, meta.seenAnnouncementIds);
       meta.seenExamResults = union(stored.seenExamResults, meta.seenExamResults);
+      meta.examResultsSeeded = meta.examResultsSeeded || stored.examResultsSeeded;
       meta.lastEditEventSeq = Math.max(meta.lastEditEventSeq, stored.lastEditEventSeq);
       // ticketSnap: this refresh just derived its entries from live tickets,
       // so local wins per ticket; keep stored entries for tickets absent here.

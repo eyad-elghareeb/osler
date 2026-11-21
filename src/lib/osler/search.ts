@@ -18,6 +18,7 @@
  */
 
 import { listAllArticles, type ArticleMeta } from "@/lib/osler/articles";
+import { onContentVersionChange } from "@/lib/osler/content-version";
 import { flattenTree, loadCategoryTrees, ENGINE_META } from "@/lib/osler/content";
 import { loadConfig, enabledEngines } from "@/lib/osler/config";
 import { listAllVideos } from "@/lib/osler/videos";
@@ -299,6 +300,9 @@ export function clearSearchIndex(): void {
 // index rows would go stale — drop the cache whenever the notes store fires.
 if (typeof window !== "undefined") {
   window.addEventListener("osler-notes-changed", clearSearchIndex);
+  // Published/renamed/deleted content bumps the version stamp — without an
+  // invalidation the old index lives for the rest of the session.
+  onContentVersionChange(() => clearSearchIndex());
 }
 
 /* ───────────────────────── Search ────────────────────────────────────── */

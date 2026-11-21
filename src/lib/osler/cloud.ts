@@ -922,8 +922,8 @@ export async function confirmPasswordReset(token: string, password: string, turn
   await request("/v1/auth/reset/confirm", { method: "POST", body: JSON.stringify({ token, password, turnstileToken }) });
 }
 
-export async function requestEmailVerify(email: string, turnstileToken?: string): Promise<void> {
-  await request("/v1/auth/verify/request", { method: "POST", body: JSON.stringify({ email, turnstileToken }) });
+export async function requestEmailVerify(email: string, turnstileToken?: string): Promise<{ verifySent: boolean }> {
+  return request<{ verifySent: boolean }>("/v1/auth/verify/request", { method: "POST", body: JSON.stringify({ email, turnstileToken }) });
 }
 
 export async function confirmEmailVerify(token: string): Promise<{ ok: boolean; verified: boolean }> {

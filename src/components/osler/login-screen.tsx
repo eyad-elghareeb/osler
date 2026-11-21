@@ -388,10 +388,10 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
             // verification form with the address prefilled and the link
             // already on its way.
             if (email.trim()) setEmail(email.trim());
-            setVerifySent(true);
+            setVerifySent("verifySent" in res && res.verifySent);
             setCloudMode("verify");
-            startCooldown();
-            haptic("success");
+            if ("verifySent" in res && res.verifySent) startCooldown();
+            haptic("verifySent" in res && res.verifySent ? "success" : "error");
             return;
           }
           haptic("success");
@@ -414,7 +414,12 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
           return;
         }
         if (cloudMode === "verify") {
-          await requestEmailVerify(email, turnstileToken || undefined);
+          const result = await requestEmailVerify(email, turnstileToken || undefined);
+          if (!result.verifySent) {
+            setCloudError(t("login.verifySendFailed"));
+            haptic("error");
+            return;
+          }
           setVerifySent(true);
           startCooldown();
           haptic("success");
