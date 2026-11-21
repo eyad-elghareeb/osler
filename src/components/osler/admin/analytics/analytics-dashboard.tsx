@@ -236,15 +236,17 @@ export function AnalyticsDashboard() {
         failSection(err, id);
       } finally {
         // A stale request must not clear the marker of the newer one that
-        // replaced it during a range switch.
-        if (inFlight.current.get(id)?.token === myToken) inFlight.current.delete(id);
+        // replaced it during a range switch — including its pending flag.
+        if (inFlight.current.get(id)?.token === myToken) {
+          inFlight.current.delete(id);
+          setPending((prev) => {
+            const next = new Set(prev);
+            next.delete(id);
+            return next;
+          });
+        }
       }
     }));
-    setPending((prev) => {
-      const next = new Set(prev);
-      targets.forEach((id) => next.delete(id));
-      return next;
-    });
   }, [failSection]);
 
   useEffect(() => {
