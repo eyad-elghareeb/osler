@@ -190,8 +190,10 @@ export function AnalyticsDashboard() {
             const perfOverview = await analyticsApi.overview(r).catch(() => null);
             if (rangeRef.current !== r) return;
             if (!perfOverview) {
-              // The API Calls KPI cannot be shown for this range — keep the
-              // section retryable on the next visit instead of pinning it.
+              // The API Calls KPI cannot be shown for this range. Clear any
+              // marker from a previous range so stale panels cannot be
+              // rendered under the new range label, and keep it retryable.
+              delete loadedRange.current.performance;
               partial = true;
             }
             setData((d) => ({

@@ -33,12 +33,12 @@ function sanitizeInlineLinks(markdown: string): string {
   // Images first, with the data:image exemption. Then ordinary links, whose
   // regex must not start at the `[` of an `![` or a wrapped image's data URI
   // would be judged as a link target.
-  const images = markdown.replace(/(\[[^\]]*\]\(\s*)([^)]+)(\s*\))/g,
+  const images = markdown.replace(/(\!?\[[^\]]*\]\(\s*)([^)]+)(\s*\))/g,
     (full, head: string, targetAndTitle: string, tail: string) => {
-      // An image nested in a link contributes a leading `[` to the match —
-      // decide from the opener that actually owns the `(`, not head[0].
+      // Plain `![alt](` starts with `!`; a nested `[![img](` contributes a
+      // leading `[` instead — accept both shapes before sparing data: URIs.
       const open = head.lastIndexOf("[");
-      const isImage = open > 0 && head[open - 1] === "!";
+      const isImage = head.startsWith("![") || (open > 0 && head[open - 1] === "!");
       const target = targetAndTitle.trim().split(/\s+/)[0] ?? "";
       return isDangerous(target, isImage) ? `${head}#${tail}` : full;
     },

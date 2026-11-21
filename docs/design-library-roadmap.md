@@ -170,7 +170,7 @@ Osler now ships with a dedicated editorial typography stack for English long-for
 | **Playfair Display** | Display serif — headings, pull quotes, brand moments | `--font-display` → `.library-article` and `.osler-prose` h1–h3 |
 | **JetBrains Mono** | Code — inline code, code blocks, technical content | `--font-code` → `code`, `pre`, `.osler-explanation code` |
 
-All three are loaded via `next/font/google` (self-hosted, zero layout shift). The editorial fonts apply only to content surfaces — UI chrome (buttons, labels, nav, stat tiles) stays on Geist Sans.
+All fonts are self-hosted under `src/fonts/` via `next/font/local` (zero layout shift, offline-safe). The editorial fonts apply only to content surfaces — UI chrome (buttons, labels, nav, stat tiles) stays on Google Sans with Geist Sans as fallback.
 
 **Typography refinements shipped:**
 

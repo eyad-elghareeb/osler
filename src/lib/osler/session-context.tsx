@@ -21,6 +21,7 @@ import {
   sessionNeedsRefresh,
   startCloudSync,
   logoutCloudAccount,
+  clearCloudSession,
   subscribeSessionChanges,
   type CloudSession,
 } from "@/lib/osler/cloud";
@@ -660,6 +661,11 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
   React.useEffect(() => {
     const unsub = subscribeSessionChanges((kind, name) => {
       if (kind === "logout") {
+        // The originating tab cleared the shared mirror, but THIS tab still
+        // holds a sessionStorage copy — without clearing it a reload would
+        // resurrect a signed-in UI with a revoked token.
+        clearCloudSession({ notify: "none" });
+        persistLocalUsername(null);
         setCloudSession(null);
         setUsername(null);
       } else if (kind === "expired") {
@@ -670,6 +676,8 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
             setCloudSession(restored);
             setUsername(restored.user.displayName);
           } else if (cloudSessionRef.current) {
+            clearCloudSession({ notify: "none" });
+            persistLocalUsername(null);
             signOutToLogin();
           }
         });

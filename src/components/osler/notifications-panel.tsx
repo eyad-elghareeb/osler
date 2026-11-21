@@ -157,7 +157,7 @@ export function NotificationsPanel({
     const threadId = n.link?.threadId ?? n.ticketId;
     if (threadId) {
       markThreadRead(threadId);
-      window.dispatchEvent(new CustomEvent("osler-support-thread-opened", { detail: { threadId } }));
+      window.dispatchEvent(new CustomEvent(OPEN_SUPPORT_THREAD_EVENT, { detail: { threadId } }));
     }
     onOpenChange(false);
     navigate("settings", { section: "support", thread: threadId });

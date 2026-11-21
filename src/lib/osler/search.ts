@@ -69,15 +69,15 @@ export interface NavCatalogItem {
 }
 
 export const NAV_CATALOG: NavCatalogItem[] = [
-  { view: "dashboard", labelKey: "nav.dashboard", keywords: "dashboard home overview" },
-  { view: "qbank", labelKey: "nav.qbank", keywords: "qbank quiz question bank test exam" },
-  { view: "learn", labelKey: "nav.learn", keywords: "learn hub study" },
-  { view: "library", labelKey: "nav.library", keywords: "library articles reference notes" },
-  { view: "flashcards", labelKey: "nav.flashcards", keywords: "flashcards decks spaced repetition" },
-  { view: "osce", labelKey: "nav.osce", keywords: "osce clinical skills stations exam" },
-  { view: "videos", labelKey: "nav.videos", keywords: "videos lectures player" },
-  { view: "profile", labelKey: "nav.profile", keywords: "profile account stats" },
-  { view: "settings", labelKey: "nav.settings", keywords: "settings preferences configuration" },
+  { view: "dashboard", labelKey: "nav.dashboard", keywords: "dashboard home overview اللوحة الرئيسية" },
+  { view: "qbank", labelKey: "nav.qbank", keywords: "qbank quiz question bank test exam بنك الأسئلة" },
+  { view: "learn", labelKey: "nav.learn", keywords: "learn hub study تعلّم" },
+  { view: "library", labelKey: "nav.library", keywords: "library articles reference notes المكتبة" },
+  { view: "flashcards", labelKey: "nav.flashcards", keywords: "flashcards decks spaced repetition البطاقات التعليمية" },
+  { view: "osce", labelKey: "nav.osce", keywords: "osce clinical skills stations exam OSCE" },
+  { view: "videos", labelKey: "nav.videos", keywords: "videos lectures player الفيديوهات" },
+  { view: "profile", labelKey: "nav.profile", keywords: "profile account stats الملف الشخصي" },
+  { view: "settings", labelKey: "nav.settings", keywords: "settings preferences configuration الإعدادات" },
 ];
 
 export interface SettingCatalogItem {
@@ -91,16 +91,22 @@ export interface SettingCatalogItem {
 }
 
 export const SETTINGS_CATALOG: SettingCatalogItem[] = [
-  { section: "language", labelKey: "settings.section.language", keywords: "language arabic english rtl ui direction locale" },
-  { section: "ai", labelKey: "settings.section.ai", keywords: "ai assistant gemini api key model osce voice" },
-  { section: "shortcuts", labelKey: "settings.section.shortcuts", keywords: "keyboard shortcuts hotkeys bindings" },
-  { section: "downloads", labelKey: "settings.section.downloads", keywords: "downloads offline cache storage service worker" },
-  { section: "sync", labelKey: "settings.section.sync", keywords: "sync peer webrtc qr sync devices" },
-  { section: "native", labelKey: "settings.section.native", keywords: "native haptics view transitions wake lock network" },
-  { section: "privacy", labelKey: "settings.section.privacy", keywords: "privacy analytics opt out telemetry tracking do not track dnt data collection" },
-  { section: "support", labelKey: "settings.section.support", descKey: "support.section.desc", keywords: "support help report problem bug ticket feedback contact admin issue" },
-  { section: "backup", labelKey: "settings.section.backup", keywords: "backup restore export import file" },
-  { section: "danger", labelKey: "settings.section.danger", keywords: "danger reset clear data delete wipe progress" },
+  { section: "account", labelKey: "settings.section.account", keywords: "account profile email password auth google sync status export delete logout cloud الحساب" },
+  { section: "sessions", labelKey: "settings.section.sessions", keywords: "sessions devices sign out logout security active login revoke الجلسات والأجهزة" },
+  { section: "appearance", labelKey: "settings.theme.title", keywords: "theme appearance dark light color palette custom السمة" },
+  { section: "language", labelKey: "settings.section.language", keywords: "language arabic english rtl ui direction locale اللغة" },
+  { section: "ai", labelKey: "settings.section.ai", keywords: "ai assistant gemini api key model osce voice مساعد الذكاء الاصطناعي" },
+  { section: "agents", labelKey: "settings.section.agents", keywords: "ai agents mcp token connect claude cursor api assistant study planner notes attempts وكلاء الذكاء الاصطناعي" },
+  { section: "flashcards", labelKey: "flash.settings.title", keywords: "flashcard card typography font size spacing algorithm sm2 scheduler interval align width study إعدادات البطاقة" },
+  { section: "shortcuts", labelKey: "settings.section.shortcuts", keywords: "keyboard shortcuts hotkeys bindings لوحة المفاتيح" },
+  { section: "downloads", labelKey: "settings.section.downloads", keywords: "downloads offline cache storage service worker التنزيلات" },
+  { section: "sync", labelKey: "settings.section.sync", keywords: "sync peer webrtc qr sync devices المزامنة" },
+  { section: "native", labelKey: "settings.section.native", keywords: "native haptics view transitions wake lock network الميزات الأصلية" },
+  { section: "privacy", labelKey: "settings.section.privacy", keywords: "privacy analytics opt out telemetry tracking do not track dnt data collection الخصوصية والتحليلات" },
+  { section: "support", labelKey: "settings.section.support", descKey: "support.section.desc", keywords: "support help report problem bug ticket feedback contact admin issue الدعم" },
+  { section: "backup", labelKey: "settings.section.backup", keywords: "backup restore export import file النسخ والاستعادة" },
+  { section: "about", labelKey: "settings.section.about", keywords: "about github repo version site name theme plugins config حول" },
+  { section: "danger", labelKey: "settings.section.danger", keywords: "danger reset clear data delete wipe progress البيانات وإعادة التعيين" },
 ];
 
 /* ───────────────────────── Index loader ──────────────────────────────── */

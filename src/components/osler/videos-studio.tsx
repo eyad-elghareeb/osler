@@ -439,8 +439,13 @@ export function VideosStudio({
   // on visibility change and no-ops on unsupported browsers.
   React.useEffect(() => {
     if (!activeVideo) return;
-    void acquireWakeLock(() => !!activeVideo);
-    return () => { void releaseWakeLock(); };
+    let cancelled = false;
+    void acquireWakeLock(() => !cancelled && !!activeVideo)
+      .then((handle) => { if (cancelled) void handle?.release(); });
+    return () => {
+      cancelled = true;
+      void releaseWakeLock();
+    };
   }, [activeVideo]);
 
   /* ── Actions ── */

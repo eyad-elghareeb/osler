@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { FileSyncPanel } from "@/components/osler/sync/file-sync-panel";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
-import { isHapticsEnabled, setHapticsEnabled, haptic, isViewTransitionsSupported, isWakeLockSupported, isBlurEffectsEnabled, setBlurEffectsEnabled } from "@/lib/osler/native";
+import { isHapticsEnabled, setHapticsEnabled, haptic, isViewTransitionsSupported, isWakeLockSupported, isWakeLockActive, isBlurEffectsEnabled, setBlurEffectsEnabled } from "@/lib/osler/native";
 import { isAnimationsEnabled, setAnimationsEnabled } from "@/lib/osler/motion";
 export function BackupSettingsSection() {
   const { t } = useI18n();
@@ -210,13 +210,15 @@ export function NativeSettingsSection() {
               <span
                 className={cn(
                   "size-2 rounded-full",
-                  isWakeLockSupported() ? "bg-success" : "bg-muted-foreground",
+                  isWakeLockActive() ? "bg-success" : "bg-muted-foreground",
                 )}
               />
               <span className="text-muted-foreground">
-                {isWakeLockSupported()
-                  ? t("native.wakeLock.acquired")
-                  : t("native.wakeLock.unsupported")}
+                {!isWakeLockSupported()
+                  ? t("native.wakeLock.unsupported")
+                  : isWakeLockActive()
+                    ? t("native.wakeLock.active")
+                    : t("native.wakeLock.inactive")}
               </span>
             </div>
           </div>

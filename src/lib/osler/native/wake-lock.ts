@@ -29,6 +29,9 @@ let activeSentinel: any | null = null;
 let activePredicate: (() => boolean) | null = null;
 let visibilityHandler: (() => void) | null = null;
 let releaseListeners: Array<() => void> = [];
+/** Incremented by every NEW acquire and by explicit release. A request that
+ *  was still in flight when the generation changed must discard its lock. */
+let acquireGeneration = 0;
 
 export function isWakeLockSupported(): boolean {
   if (typeof navigator === "undefined") return false;
@@ -49,24 +52,34 @@ export async function acquireWakeLock(
 ): Promise<WakeLockHandle | null> {
   if (!isWakeLockSupported()) return null;
   if (typeof document === "undefined") return null;
+  const gen = ++acquireGeneration;
   // Wake locks cannot be acquired while the document is hidden — wait for
   // visibility change if needed.
   if (document.visibilityState === "hidden") {
     return null;
   }
 
-  // Release any existing lock first.
-  await releaseWakeLock();
+  // Release any existing lock first, without bumping this acquire's generation.
+  await releaseWakeLockInternal();
+  if (gen !== acquireGeneration) return null;
 
   activePredicate = predicate;
+  let sentinel: any;
   try {
-    activeSentinel = await (navigator as any).wakeLock.request("screen");
+    sentinel = await (navigator as any).wakeLock.request("screen");
   } catch (err: any) {
     if (err?.name === "NotAllowedError") return null;
     if (err?.name === "NotSupportedError") return null;
     // Re-throw unexpected errors so the caller can surface them.
     throw err;
   }
+  // The player closed (or another acquire started) while the browser was
+  // granting the request — release OUR sentinel, never the current one.
+  if (gen !== acquireGeneration) {
+    try { await sentinel?.release?.(); } catch { /* noop */ }
+    return null;
+  }
+  activeSentinel = sentinel;
 
   // Wire up visibility handling — re-acquire when visible again.
   if (!visibilityHandler) {
@@ -97,7 +110,7 @@ export async function acquireWakeLock(
   };
 }
 
-export async function releaseWakeLock(): Promise<void> {
+async function releaseWakeLockInternal(): Promise<void> {
   if (activeSentinel && typeof activeSentinel.release === "function") {
     try {
       await activeSentinel.release();
@@ -110,6 +123,12 @@ export async function releaseWakeLock(): Promise<void> {
     document.removeEventListener("visibilitychange", visibilityHandler);
     visibilityHandler = null;
   }
+}
+
+/** Explicit release invalidates any acquire still waiting on the browser. */
+export async function releaseWakeLock(): Promise<void> {
+  acquireGeneration++;
+  await releaseWakeLockInternal();
 }
 
 /** Whether a wake lock is currently held. */

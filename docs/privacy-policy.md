@@ -24,7 +24,7 @@ Study progress and app state are stored in your browser's **IndexedDB** through 
 - Notes, study plans, and locally imported content
 - Offline content caches downloaded for use without a network connection
 
-This data **never leaves your device** unless you sign in and enable cloud sync, or you explicitly export it.
+This data **never leaves your device** unless you sign in and enable cloud sync, or you explicitly export it. The one narrow exception is anonymous presence: a local guest sends a one-time-per-day anonymous install id and chosen display name to the instance's presence endpoint so other guests can see who is studying. No study records, notes or preferences are sent.
 
 ### 2.2 Account data (cloud mode only)
 
