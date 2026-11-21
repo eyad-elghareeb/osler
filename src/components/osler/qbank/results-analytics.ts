@@ -14,9 +14,9 @@ import { readQuestionTimeMs } from "./shared";
 
 /**
  * Unified per-question outcome for a finished session — covers MCQ (answer vs
- * correct), written/OSCE (rubric ≥60%), and flashcards ("easy" rating) in one
- * predicate. Single source for the hero counts, breakdowns, pacing and review
- * list, replacing three copies of the same conditional chain.
+ * correct), written/OSCE (rubric ≥ passing threshold), and flashcards ("easy"
+ * rating) in one predicate. Single source for the hero counts, breakdowns,
+ * pacing and review list, replacing three copies of the same conditional chain.
  */
 export function questionIsCorrect(session: SessionData, q: SessionQuestion, idx: number): boolean {
   if (!session.revealed[idx]) return false;

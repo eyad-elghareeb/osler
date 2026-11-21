@@ -31,6 +31,7 @@ import type { StringKey } from "@/lib/osler/i18n";
 import { MarkdownContent } from "./markdown-content";
 import { choiceLetter, matchSingleChordBinding, questionAssetBase, imageListOf, ContentImageFigure, SessionData, SessionQuestion, SessionToolRow, formatTime, formatMs, readQuestionTimeMs } from "./shared";
 import { QuestionNavigatorSheet } from "./navigator-sheet";
+import { questionIsCorrect } from "./results-analytics";
 import { QBankTimer } from "./qbank-timer";
 import { ExplanationCard } from "./explanation-card";
 import { dirForContent } from "@/lib/osler/i18n";
@@ -1671,13 +1672,16 @@ export function QuizView({
   const rubricState = session.rubricState[q.id] ?? (q.rubric ? q.rubric.map(() => false) : []);
   const rating = session.ratings[q.id];
 
-  const answeredCount = Object.keys(session.answers).filter(
-    (k) => session.answers[+k] !== undefined
-  ).length;
+  // One outcome predicate for every engine — written/OSCE/flashcard answers
+  // are scored via rubric/rating, not stored in `answers`.
+  let answeredCount = 0;
+  let correctCount = 0;
+  session.questions.forEach((qq, i) => {
+    if (!session.revealed[i]) return;
+    answeredCount++;
+    if (questionIsCorrect(session, qq, i)) correctCount++;
+  });
   const flaggedCount = Object.values(session.flagged).filter(Boolean).length;
-  const correctCount = session.questions.filter(
-    (qq, i) => session.revealed[i] && session.answers[i] === qq.correct
-  ).length;
   const incorrectCount = answeredCount - correctCount;
   const progressPct = session.questions.length
     ? Math.round((answeredCount / session.questions.length) * 100)

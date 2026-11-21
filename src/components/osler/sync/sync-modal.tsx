@@ -22,6 +22,11 @@ export function SyncModal({
   const { t } = useI18n();
   const panelRef = React.useRef<HTMLDivElement | null>(null);
   const restoreFocusRef = React.useRef<HTMLElement | null>(null);
+  // Parent re-renders pass a fresh inline onClose — keep the latest in a ref so
+  // the focus-trap effect only runs when `open` actually changes. Re-running it
+  // on every render would steal focus back from inputs being typed into.
+  const closeRef = React.useRef(onClose);
+  closeRef.current = onClose;
 
   const dismissProps = useSwipeBackDismiss({
     onDismiss: onClose,
@@ -31,7 +36,7 @@ export function SyncModal({
 
   const handleClose = () => {
     haptic("light");
-    onClose();
+    closeRef.current();
   };
 
   // Bespoke overlay (not shadcn Dialog), so Esc doesn't come for free —
@@ -66,7 +71,7 @@ export function SyncModal({
       window.removeEventListener("keydown", cb);
       restoreFocusRef.current?.focus?.();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   const handleOpenSettings = () => {
     haptic("selection");
