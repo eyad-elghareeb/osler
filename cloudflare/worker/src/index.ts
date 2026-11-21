@@ -1370,7 +1370,12 @@ export async function issueVerifyEmail(env: Env, userId: string, email: string, 
     // delete the link the user is holding in their inbox.
     issuedTokenId = null;
     if (existing) {
-      await env.DB.prepare("UPDATE email_verify_tokens SET used_at = ? WHERE id = ?").bind(now(), existing.id).run();
+      // Revoking the old token is housekeeping, not a delivery outcome — a
+      // failure here must not report "could not send" when the link is already
+      // sitting in the user's inbox.
+      try {
+        await env.DB.prepare("UPDATE email_verify_tokens SET used_at = ? WHERE id = ?").bind(now(), existing.id).run();
+      } catch { /* best effort */ }
     }
     return true;
   } catch (error) {

@@ -30,10 +30,12 @@ function makeEnv(existingId: string | null, throwOnUpdate = false, existingEmail
       },
       async first() {
         if (sql.startsWith("SELECT id")) {
-          // The query now filters on email (args[1]) — a token for a different
-          // address must not be treated as reusable.
+          // Only filter by email when the SQL actually carries `email = ?` —
+          // this keeps the test honest: reverting that predicate makes the
+          // stale-email case fail instead of silently passing.
+          const filtersEmail = /email\s*=\s*\?/.test(sql);
           for (const row of rows.values()) {
-            if (row.usedAt == null && row.email === String(args[1]).toLowerCase()) return { id: row.id };
+            if (row.usedAt == null && (!filtersEmail || row.email === String(args[1]).toLowerCase())) return { id: row.id };
           }
           return null;
         }
