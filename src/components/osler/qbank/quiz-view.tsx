@@ -35,6 +35,7 @@ import { questionIsCorrect, questionIsAnswered } from "./results-analytics";
 import { QBankTimer } from "./qbank-timer";
 import { ExplanationCard } from "./explanation-card";
 import { dirForContent } from "@/lib/osler/i18n";
+import { hasArabic } from "@/lib/osler/arabic";
 import { PeerChoicePercent } from "./peer-choice-percent";
 import type { QuestionChoiceStats } from "@/lib/osler/question-stats";
 import { WrittenEngineView, WrittenEvaluationPanel } from "./written-engine";
@@ -116,6 +117,30 @@ import { FolderTreeNav } from "@/components/osler/folder-tree-nav";
 
 /** Two-column choice layout is considered from this many options on. */
 const TWO_COL_MIN_OPTIONS = 6;
+
+/** True when the active question's CONTENT is right-to-left, independent of
+ *  the site's UI direction. Declared lang is authoritative; undeclared packs
+ *  fall back to detecting Arabic glyphs in the question text. */
+function contentIsRtl(
+  q: SessionQuestion | undefined,
+  declaredLang: string | null | undefined,
+  uiFallback: boolean,
+): boolean {
+  const declared = dirForContent(declaredLang);
+  if (declared === "rtl") return true;
+  if (declared === "ltr") return false;
+  if (!q) return uiFallback;
+  const texts = [
+    q.stem,
+    ...(q.choices ?? []),
+    q.modelAnswer,
+    ...(q.rubric ?? []),
+    ...(q.redFlags ?? []),
+    ...(q.differential ?? []),
+    q.explanation,
+  ];
+  return texts.some((s) => typeof s === "string" && hasArabic(s));
+}
 
 export function QuizView({
   session,
@@ -243,6 +268,18 @@ export function QuizView({
     files: [],
     items: [],
   };
+
+  // The session chrome follows the CONTENT language, not the UI language: an
+  // Arabic pack must lay out RTL even when the site itself is English (and an
+  // English pack stays LTR in an Arabic UI). A declared lang wins; otherwise
+  // detect Arabic glyphs in the active question so undeclared packs still flip.
+  const contentRtl = React.useMemo(
+    () => contentIsRtl(q, activeItem.lang, rtl),
+    [q, activeItem.lang, rtl],
+  );
+  // Directional controls follow the content, not the UI language.
+  const PrevChevron = contentRtl ? ChevronRight : ChevronLeft;
+  const NextChevron = contentRtl ? ChevronLeft : ChevronRight;
 
   // Highlighter state — a single "tool": null = off, "eraser" = erase, or a color key
   const [tool, setTool] = React.useState<string | null>(null);
@@ -454,9 +491,8 @@ export function QuizView({
   //   that narrow column looks broken. The center/right options are honored
   //   only in continuous mode (single full-width scroll).
   //
-  // For Arabic (RTL) content the wrapper already has dir="rtl", so logical
-  // properties (ms-auto / me-auto) flip correctly: "right" pushes the block
-  // to the physical right in both LTR and RTL.
+  // The session wrapper carries the CONTENT direction (see contentRtl), so
+  // logical properties (ms-auto / me-auto) flip with the content, not the UI.
   const contentAlignClass = React.useMemo(() => {
     // Split (2-page) mode: always fill width — ignore user alignment choice
     if (isSplitMode) return "max-w-5xl";
@@ -467,13 +503,13 @@ export function QuizView({
         // ms-auto in LTR pushes block to the right (inline-end).
         // me-auto in RTL pushes block to the right (inline-start = right in RTL).
         // Both result in the block being physically on the right side.
-        return rtl ? "me-auto max-w-3xl" : "ms-auto max-w-3xl";
+        return contentRtl ? "me-auto max-w-3xl" : "ms-auto max-w-3xl";
       case "left":
       default:
         // Left = fill width but cap at a generous max for readability
         return "max-w-5xl";
     }
-  }, [quizSettingsState.questionAlign, rtl, isSplitMode]);
+  }, [quizSettingsState.questionAlign, contentRtl, isSplitMode]);
 
   // Written AI grading state
   const [writtenAIGrading, setWrittenAIGrading] = React.useState<string | null>(null);
@@ -634,8 +670,8 @@ export function QuizView({
     const rect = el.getBoundingClientRect();
     if (rect.width <= 0) return null;
     // In RTL the question column is the FIRST flex child, i.e. on the right.
-    const frac = rtl ? (rect.right - clientX) / rect.width : (clientX - rect.left) / rect.width;
-    return Math.min(0.75, Math.max(0.3, frac));  }, [rtl]);
+    const frac = contentRtl ? (rect.right - clientX) / rect.width : (clientX - rect.left) / rect.width;
+    return Math.min(0.75, Math.max(0.3, frac));  }, [contentRtl]);
   const persistSplit = React.useCallback((v: number) => {
     if (preview) return; // a throwaway preview must not change global UI prefs
     updateQuizSettings({ splitRatio: v });
@@ -704,7 +740,7 @@ export function QuizView({
   // as a complete drawer — off-screen at the start, whole once it is on
   // screen. The column only clips what is past the screen's edge.
   const proxSlide = proxPanelWidth;
-  const proxSlideX = rtl ? -proxSlide : proxSlide;
+  const proxSlideX = contentRtl ? -proxSlide : proxSlide;
   // The panel's own width only changes when the split is resized; it rides
   // the house slow duration so it never drifts out of the column.
   const proxMs = MOTION_DURATION.slow * 1000;
@@ -740,7 +776,7 @@ export function QuizView({
   // of the question panel (flex row flows right-to-left), so revealing
   // it is a +width shift; in LTR it is -width. Every swipeX target and
   // rubber-band bound below derives from this sign.
-  const answerSign = rtl ? 1 : -1;
+  const answerSign = contentRtl ? 1 : -1;
   const answerX = answerSign * carouselWidth;
 
   // Measure viewport width for the carousel translation target.
@@ -806,7 +842,7 @@ export function QuizView({
       }
       setMobileTutorTab(tab);
     },
-    rtl,
+    rtl: contentRtl,
     disabled: !mobileTabsActive || !canSwipeQuestion,
     onSwipeProgress: handleSwipeProgress,
     onSwipeEnd: handleSwipeEnd,
@@ -1690,7 +1726,12 @@ export function QuizView({
     // Long-press is owned by the choices (strikethrough): opt out of the
     // global content menu's synthesized touch long-press so one hold can't
     // fire both. Desktop right-click is unaffected (the choice claims it).
-    <div className={cn(preview ? "absolute inset-0" : "fixed inset-0 z-50", "bg-background flex flex-col safe-px")} data-suppress-ctx-longpress>
+    <div
+      className={cn(preview ? "absolute inset-0" : "fixed inset-0 z-50", "bg-background flex flex-col safe-px")}
+      dir={contentRtl ? "rtl" : "ltr"}
+      lang={activeItem.lang ?? (contentRtl ? "ar" : "en")}
+      data-suppress-ctx-longpress
+    >
       {/* Outer owns only the landscape insets: the header grows its own
           height by the top inset and the bottom action bar pads its own
           bottom inset, so a full safe-screen here would double-count both
@@ -2007,8 +2048,6 @@ export function QuizView({
               "flex-1 min-h-0 osler-qbank-split [touch-action:pan-y]",
               isSplitMode ? (isMobile ? "overflow-hidden" : "flex flex-row") : "flex flex-col"
             )}
-            dir={rtl ? "rtl" : "ltr"}
-            lang={activeItem.lang ?? "en"}
           >
             {q ? (
               <>
@@ -2029,7 +2068,7 @@ export function QuizView({
                   <motion.div
                     className={cn(
                       "osler-qbank-qcol",
-                      (activeItem.lang ?? "en") === "ar" && "osler-content-ar",
+                      contentRtl && "osler-content-ar",
                       isSplitMode
                         ? mobileTabsActive ? "w-full flex-none" : "border-e border-border"
                         : "flex-1",
@@ -2057,7 +2096,7 @@ export function QuizView({
                           onNavigateNext={goNext}
                           onNavigatePrev={goPrev}
                           disabled={!canSwipeQuestion}
-                          rtl={rtl}
+                          rtl={contentRtl}
                           threshold={90}
                           className="flex-1 min-h-0 w-full"
                           cardClassName="w-full h-full"
@@ -2134,7 +2173,7 @@ export function QuizView({
                         persistSplit(0.55);
                       }}
                       onKeyDown={(e) => {
-                        const step = (e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0) * (rtl ? -1 : 1) * 0.02;
+                        const step = (e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0) * (contentRtl ? -1 : 1) * 0.02;
                         if (step !== 0) {
                           e.preventDefault();
                           haptic("selection");
@@ -2235,7 +2274,7 @@ export function QuizView({
                               title={t("qbank.session.proximityExpand")}
                               onMouseDown={(e) => { e.preventDefault(); proximity.toggle(); }}
                             >
-                              <PanelRightOpen className="size-4 rtl-flip-x" />
+                              <PanelRightOpen className={cn("size-4", contentRtl && "-scale-x-100")} />
                             </Button>
                           </motion.div>
                         </AnimatePresence>
@@ -2287,7 +2326,7 @@ export function QuizView({
                               onNavigateNext={goNext}
                               onNavigatePrev={goPrev}
                               disabled={!canSwipeQuestion}
-                              rtl={rtl}
+                              rtl={contentRtl}
                               threshold={90}
                               className="flex-1 min-h-0 w-full"
                               cardClassName="w-full h-full"
@@ -2370,7 +2409,7 @@ export function QuizView({
               compact touch bar below: 40px targets + tools sheet). */}
           <footer className="hidden lg:flex border-t border-border bg-card px-4 sm:px-6 py-2.5 items-center gap-2 shrink-0">
             <Button variant="outline" size="sm" onClick={goPrev} disabled={session.current === 0} className="h-9 rounded-lg">
-              <ChevronLeft className="size-4 me-1" /> {t("common.previous")}
+              <PrevChevron className="size-4 me-1" /> {t("common.previous")}
             </Button>
 
             <div className="flex-1" />
@@ -2473,7 +2512,7 @@ export function QuizView({
                 title={proxExpanded ? t("qbank.session.proximityCollapse") : t("qbank.session.proximityExpand")}
                 aria-label={proxExpanded ? t("qbank.session.proximityCollapse") : t("qbank.session.proximityExpand")}
               >
-                {proxExpanded ? <PanelRightClose className="size-4 rtl-flip-x" /> : <PanelRightOpen className="size-4 rtl-flip-x" />}
+                {proxExpanded ? <PanelRightClose className={cn("size-4", contentRtl && "-scale-x-100")} /> : <PanelRightOpen className={cn("size-4", contentRtl && "-scale-x-100")} />}
               </Button>
             )}
 
@@ -2484,13 +2523,13 @@ export function QuizView({
               title={isLast && !readonly ? withKey(t("qbank.session.endTest"), "qbank.endTest") : undefined}
             >
               {readonly ? (
-                <>{isLast ? t("qbank.review.exit") : t("common.next")} <ChevronRight className="size-4 ms-1" /></>
+                <>{isLast ? t("qbank.review.exit") : t("common.next")} <NextChevron className="size-4 ms-1" /></>
               ) : isLast ? (
-                <>{t("qbank.session.endTest")} <ChevronRight className="size-4 ms-1" /></>
+                <>{t("qbank.session.endTest")} <NextChevron className="size-4 ms-1" /></>
               ) : submitted && session.mode === "tutor" ? (
-                <>{t("qbank.session.nextQuestion")} <ChevronRight className="size-4 ms-1" /></>
+                <>{t("qbank.session.nextQuestion")} <NextChevron className="size-4 ms-1" /></>
               ) : (
-                <>{t("common.next")} <ChevronRight className="size-4 ms-1" /></>
+                <>{t("common.next")} <NextChevron className="size-4 ms-1" /></>
               )}
             </Button>
           </footer>
@@ -2506,7 +2545,7 @@ export function QuizView({
               className="size-10 rounded-lg shrink-0 osler-touch-target"
               title={t("common.previous")}
             >
-              <ChevronLeft className="size-4" />
+              <PrevChevron className="size-4" />
             </Button>
 
             <Button
@@ -2634,7 +2673,7 @@ export function QuizView({
                 className="flex-1 h-10 rounded-lg osler-touch-target"
               >
                 {isLast ? t("qbank.review.exit") : t("common.next")}
-                <ChevronRight className="size-4 ms-1" />
+                <NextChevron className="size-4 ms-1" />
               </Button>
             ) : !isExamMode && !submitted && isMCQ && !(quizSettingsState.autoSubmit && session.mode === "tutor") ? (
               <Button
@@ -2664,7 +2703,7 @@ export function QuizView({
                   : submitted && session.mode === "tutor"
                   ? t("qbank.session.nextQuestion")
                   : t("common.next")}
-                <ChevronRight className="size-4 ms-1" />
+                <NextChevron className="size-4 ms-1" />
               </Button>
             )}
           </footer>
