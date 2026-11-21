@@ -235,7 +235,7 @@ export function GlobalSearchPanel({
           "flex items-center gap-2 rounded-lg",
           isSheet && "px-3 h-11 bg-muted/40 border border-border",
         )}>
-          <SearchIcon className={cn("text-muted-foreground shrink-0", isSheet ? "size-4" : "size-4")} />
+          <SearchIcon className="size-4 text-muted-foreground shrink-0" />
           <input
             ref={inputRef}
             value={query}

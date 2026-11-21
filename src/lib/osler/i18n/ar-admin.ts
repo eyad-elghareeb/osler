@@ -1658,6 +1658,7 @@ export const arAdmin = {
     "admin.analytics.topPages.title": "أكثر الصفحات",
     "admin.analytics.topPages.desc": "أكثر المسارات مشاهدة في النطاق المختار، حسب الجلسات الفريدة.",
     "admin.analytics.topPages.unique": "{n} جلسة",
+    "admin.analytics.topPages.barLabel": "{path} مشاهدة",
     "admin.analytics.qstats.title": "بيانات إجابات الأسئلة",
     "admin.analytics.qstats.desc": "حجم بيانات الإجابات المجمّعة لكل حزمة (كل الفترات).",
     "admin.analytics.qstats.kpi.packs": "حزم مُتتبَّعة",

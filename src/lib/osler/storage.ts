@@ -3684,9 +3684,11 @@ function collectActiveDaysFromCache(): Set<string> {
   for (const [k, v] of memoryCache) {
     if (k.startsWith("progress:")) {
       const r = v as QuestionRecord;
+      if (r?.deletedAt) continue; // cleared records are tombstones, not activity
       if (r?.timestamp) days.add(toUtcDay(r.timestamp));
     } else if (k.startsWith("flashcardReviews:")) {
       const r = v as FlashcardReviewRecord;
+      if (r?.deletedAt) continue;
       if (r?.lastReviewed) days.add(toUtcDay(r.lastReviewed));
     }
   }
@@ -3814,12 +3816,14 @@ export const streak = {
     for (const [k, v] of memoryCache) {
       if (k.startsWith("progress:")) {
         const r = v as QuestionRecord;
+        if (r?.deletedAt) continue;
         if (r?.timestamp) {
           const day = toUtcDay(r.timestamp);
           if (counts.has(day)) counts.set(day, (counts.get(day) ?? 0) + 1);
         }
       } else if (k.startsWith("flashcardReviews:")) {
         const r = v as FlashcardReviewRecord;
+        if (r?.deletedAt) continue;
         if (r?.lastReviewed) {
           const day = toUtcDay(r.lastReviewed);
           if (counts.has(day)) counts.set(day, (counts.get(day) ?? 0) + 1);
@@ -3842,12 +3846,14 @@ export const streak = {
     for (const [k, v] of memoryCache) {
       if (k.startsWith("progress:")) {
         const r = v as QuestionRecord;
+        if (r?.deletedAt) continue;
         if (r?.timestamp && toUtcDay(r.timestamp) === today) {
           qbank++;
           if (r.correct) correct++;
         }
       } else if (k.startsWith("flashcardReviews:")) {
         const r = v as FlashcardReviewRecord;
+        if (r?.deletedAt) continue;
         if (r?.lastReviewed && toUtcDay(r.lastReviewed) === today) {
           flashcards++;
         }

@@ -1658,6 +1658,7 @@ export const enAdmin = {
     "admin.analytics.topPages.title": "Top Pages",
     "admin.analytics.topPages.desc": "Most viewed routes in the selected range, by unique session.",
     "admin.analytics.topPages.unique": "{n} sessions",
+    "admin.analytics.topPages.barLabel": "{path} views",
     "admin.analytics.qstats.title": "MCQ Answer Data",
     "admin.analytics.qstats.desc": "How much answer data has been collected per pack (all-time).",
     "admin.analytics.qstats.kpi.packs": "Packs tracked",

@@ -164,9 +164,8 @@ export function AnalyticsDashboard() {
             // Let failSection handle a 503/error — swallowing it marked the
             // section loaded with no data and left an infinite spinner.
             const cfLimits = await analyticsApi.cloudflareLimits();
-            // This section is range-independent: a range switch must not
-            // discard its response or the skeleton never resolves.
-            if (!STATIC_SECTIONS.has(id) && rangeRef.current !== r) return;
+            // This section is range-independent (a static section), so its
+            // response is always applied regardless of a range switch.
             setData((d) => ({ ...d, cfLimits }));
             break;
           }
@@ -233,7 +232,7 @@ export function AnalyticsDashboard() {
         if (STATIC_SECTIONS.has(id)) loadedStatic.current.add(id);
         else if (!partial) loadedRange.current[id] = r;
       } catch (err) {
-        failSection(err, id);
+        if (inFlight.current.get(id)?.token === myToken) failSection(err, id);
       } finally {
         // A stale request must not clear the marker of the newer one that
         // replaced it during a range switch — including its pending flag.
