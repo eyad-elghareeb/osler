@@ -2083,6 +2083,7 @@ export const ar = {
     "lab.noResults": "لا تحاليل تطابق \"{query}\".",
     "lab.system": "الوحدات",
     "lab.conv": "تقليدية",
+    "lab.resize": "اسحب لتغيير الحجم",
     "lab.si": "دولية",
     "lab.cat.chem": "كيمياء",
     "lab.cat.hem": "دم",

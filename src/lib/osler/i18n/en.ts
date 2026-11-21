@@ -2087,6 +2087,7 @@ export const en = {
     "lab.noResults": "No labs match \"{query}\".",
     "lab.system": "Units",
     "lab.conv": "Conventional",
+    "lab.resize": "Drag to resize",
     "lab.si": "SI",
     "lab.cat.chem": "Chemistry",
     "lab.cat.hem": "Hematology",

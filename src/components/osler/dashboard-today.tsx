@@ -73,7 +73,7 @@ export function DashboardToday({ progressRev }: DashboardTodayProps) {
   const due = React.useMemo(() => {
     void progressRev;
     const now = Date.now();
-    return Object.values(flashcardReview.getAll()).filter((r) => !r.deletedAt && r.dueDate <= now).length;
+    return Object.values(flashcardReview.getAll()).filter((r) => r.deletedAt == null && r.dueDate <= now).length;
   }, [progressRev]);
 
   const weakTopic = React.useMemo(() => {
