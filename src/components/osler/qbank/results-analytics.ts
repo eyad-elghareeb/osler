@@ -18,6 +18,21 @@ import { readQuestionTimeMs } from "./shared";
  * rating) in one predicate. Single source for the hero counts, breakdowns,
  * pacing and review list, replacing three copies of the same conditional chain.
  */
+/**
+ * Whether a question has actually been answered, across every engine and mode.
+ * MCQs carry a stored `answers[i]` from selection (including timed attempts
+ * that reveal only at the end); non-MCQs are answered once revealed with a
+ * rating/rubric/draft. Using `revealed` alone misreports both an in-progress
+ * timed attempt (0 answered) and a completed one with skipped MCQs (all answered).
+ */
+export function questionIsAnswered(session: SessionData, q: SessionQuestion, idx: number): boolean {
+  if (q.correct >= 0) return session.answers[idx] !== undefined;
+  if (!session.revealed[idx]) return false;
+  if (session.engine === "flashcard" && !q.rubric?.length) return session.ratings[q.id] != null;
+  if (q.rubric && q.rubric.length > 0) return (session.rubricState[q.id] ?? []).some(Boolean);
+  return true; // written/OSCE: a revealed response counts as answered
+}
+
 export function questionIsCorrect(session: SessionData, q: SessionQuestion, idx: number): boolean {
   if (!session.revealed[idx]) return false;
   if (q.correct >= 0) return session.answers[idx] === q.correct;

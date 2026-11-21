@@ -31,7 +31,7 @@ import type { StringKey } from "@/lib/osler/i18n";
 import { MarkdownContent } from "./markdown-content";
 import { choiceLetter, matchSingleChordBinding, questionAssetBase, imageListOf, ContentImageFigure, SessionData, SessionQuestion, SessionToolRow, formatTime, formatMs, readQuestionTimeMs } from "./shared";
 import { QuestionNavigatorSheet } from "./navigator-sheet";
-import { questionIsCorrect } from "./results-analytics";
+import { questionIsCorrect, questionIsAnswered } from "./results-analytics";
 import { QBankTimer } from "./qbank-timer";
 import { ExplanationCard } from "./explanation-card";
 import { dirForContent } from "@/lib/osler/i18n";
@@ -1677,8 +1677,7 @@ export function QuizView({
   let answeredCount = 0;
   let correctCount = 0;
   session.questions.forEach((qq, i) => {
-    if (!session.revealed[i]) return;
-    answeredCount++;
+    if (questionIsAnswered(session, qq, i)) answeredCount++;
     if (questionIsCorrect(session, qq, i)) correctCount++;
   });
   const flaggedCount = Object.values(session.flagged).filter(Boolean).length;
@@ -1873,9 +1872,12 @@ export function QuizView({
               const isCurrent = i === session.current;
               const isFlagged = session.flagged[i];
               const isRevealed = session.revealed[i];
-              const isAnswered = ans !== undefined;
-              const isCorrect = ans !== undefined && session.questions[i]?.correct === ans;
-              const isIncorrect = ans !== undefined && !isCorrect;
+              // Mid-attempt (exam) answers are stored but not yet revealed —
+              // count those as answered too, so the strip doesn't mark every
+              // question owed while the student is working through it.
+              const isAnswered = isRevealed || ans !== undefined;
+              const isCorrect = questionIsCorrect(session, session.questions[i], i);
+              const isIncorrect = isRevealed && !isCorrect;
               let bg = "bg-sidebar text-muted-foreground border-transparent";
               if (isCurrent) bg = "ring-2 ring-primary bg-sidebar-accent text-foreground";
               // A flagged question keeps the amber, but a DASHED border still

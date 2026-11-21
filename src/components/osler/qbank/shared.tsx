@@ -576,11 +576,17 @@ export function saveSession(s: SessionData) {
     }
     return false;
   };
+  const isAnswered = (q: SessionQuestion, i: number): boolean => {
+    if (q.correct >= 0) return s.answers[i] !== undefined;
+    if (!s.revealed[i]) return false;
+    if (s.engine === "flashcard" && !q.rubric?.length) return s.ratings[q.id] != null;
+    if (q.rubric && q.rubric.length > 0) return (s.rubricState[q.id] ?? []).some(Boolean);
+    return true;
+  };
   let answeredCount = 0;
   let correctCount = 0;
   s.questions.forEach((q, i) => {
-    if (!s.revealed[i]) return;
-    answeredCount++;
+    if (isAnswered(q, i)) answeredCount++;
     if (isCorrect(q, i)) correctCount++;
   });
   const incorrectCount = answeredCount - correctCount;

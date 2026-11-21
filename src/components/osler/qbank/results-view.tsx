@@ -23,6 +23,7 @@ import { choiceLetter, SessionData, formatTime, formatMs, sessionDurationSec, re
 import {
   difficultyInsights,
   questionIsCorrect,
+  questionIsAnswered,
   scoreHistory,
   topicInsights,
   type InsightBucket,
@@ -296,8 +297,7 @@ export function ResultsView({
   let answeredCount = 0;
   let totalCorrect = 0;
   session.questions.forEach((q, i) => {
-    if (!session.revealed[i]) return;
-    answeredCount++;
+    if (questionIsAnswered(session, q, i)) answeredCount++;
     if (questionIsCorrect(session, q, i)) totalCorrect++;
   });
   const incorrectCount = answeredCount - totalCorrect;
