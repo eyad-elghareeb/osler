@@ -1,11 +1,10 @@
 // ---------------------------------------------------------------------------
 // Optional Analytics Engine writer for client telemetry.
 //
-// D1 remains the source of truth for every admin analytics panel — this module
-// is ADDITIVE. Enabling it gives paid instances a high-cardinality, write-only
-// event stream without changing any read path, so the admin UI cannot break.
-// A later stage can add a query path (Cloudflare API / Basin SQL) and move
-// reads over; until then this is purely a parallel telemetry sink.
+// D1 remains the authoritative store for counters, study progress and the
+// permanent rollups. This dataset powers event-derived admin analytics when
+// `worker.analytics.readFrom` is set to "analytics-engine" (see ae-analytics.ts).
+// Every read has a D1 fallback, so an AE outage cannot break the admin UI.
 //
 // Free plan: no binding and the default-off flag mean zero behaviour change.
 // ---------------------------------------------------------------------------
@@ -28,6 +27,8 @@ export interface AeEvent {
   browser: string | null;
   device: string | null;
   connection: string | null;
+  /** Scrubbed detail string (JSON for js_error/web_vital CLS) — blob7. */
+  detail: string | null;
   createdAt: number;
   sessionId: string;
 }
@@ -44,17 +45,20 @@ export async function telemetryAnalyticsEnabled(env: TelemetryEnv): Promise<bool
   }
 }
 
-/** One data point per event. blobs carry the high-cardinality dimensions,
- *  doubles the numeric measure, indexes the low-cardinality filters. */
+/** One data point per event. blobs carry the grouped dimensions, doubles the
+ *  numeric measures, and the single index carries the high-cardinality session
+ *  id (also the sampling key). Column order must match ae-analytics.ts. */
 export function writeAeEvents(env: TelemetryEnv, events: readonly AeEvent[]): void {
   const ds = env.TELEMETRY_AE;
   if (!ds || events.length === 0) return;
   try {
     for (const e of events) {
       ds.writeDataPoint({
-        blobs: [e.eventType ?? "", e.path ?? "", e.metricName ?? "", e.browser ?? "", e.device ?? "", e.connection ?? "", e.sessionId],
+        blobs: [e.eventType ?? "", e.path ?? "", e.metricName ?? "", e.browser ?? "", e.device ?? "", e.connection ?? "", e.detail ?? "", e.sessionId],
         doubles: [e.value ?? 0, e.createdAt],
-        indexes: [e.eventType ?? "unknown"],
+        // Session id is high-cardinality → index (also the sampling key, so a
+        // chatty tab cannot distort other tabs' counts).
+        indexes: [e.sessionId],
       });
     }
   } catch {

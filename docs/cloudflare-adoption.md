@@ -75,7 +75,7 @@ All Stage-2 additions are **additive and default-off/default-absent** where they
 | **Turnstile action + hostname binding** | The widget now renders with a fixed action (`osler-auth` for the login form, `osler-guest` for the guest dialog). `verifyTurnstile()` compares the siteverify response's `action` with the endpoint's expected action and its `hostname` with `new URL(ALLOWED_ORIGIN).hostname`. Tokens with no action still pass, so rolling the Worker first cannot lock anyone out. | Free. Only active when `TURNSTILE_ENABLED=true` and a secret is set. |
 | **Structured Observability** | `[observability] enabled = true` and `[observability.traces] enabled = true` in both wrangler files. | Free with limits. Trace/OTLP export is paid and not configured. |
 | **Cron split without a per-minute trigger** | A second daily `17 3 * * *` trigger runs `refreshQuestionStatsCache`; the hourly trigger keeps cleanup, scheduled publish/unpublish and the exam deadline sweep **and** still refreshes qstats at 00:00/12:00 for backwards compatibility with single-cron instances (so qstats refreshes 3×/day when both triggers are deployed). The handler branches on `event.cron`, so the daily run never duplicates hourly maintenance. No per-minute cron was added. | Free. |
-| **Analytics Engine (optional sink)** | `writeDataPoint()` mirror of the telemetry events D1 actually kept, behind the `TELEMETRY_AE` binding **and** `worker.telemetry.analyticsEngine: true`. Every admin panel still reads D1 — AE is write-only here, so no read path or field changes. | Free allowance (10M writes/month per skill docs); absent binding/flag = zero change. Its SQL API is external-only, so a query path is a separate future step. |
+| **Analytics Engine (optional sink + read path)** | `writeDataPoint()` mirror of the telemetry events D1 actually kept, behind `TELEMETRY_AE` + `worker.telemetry.analyticsEngine: true`. With `worker.analytics.readFrom: "analytics-engine"` the event-derived admin panels (overview, timeseries/visitors, web vitals, top pages, errors, API performance, AI usage) query AE SQL through the existing `CF_ACCOUNT_ID`/`CF_ANALYTICS_TOKEN` (Account Analytics Read) pair; **any failure returns null and the unchanged D1 query runs instead**. D1 stays authoritative for leaderboards/progress, qstats/counter caps and CF-limits — those are not event telemetry. | Free allowance (10M writes/month). AE retains **90 days**, so `allTimeEvents` becomes a 90-day total when the read path is on — an accepted trade-off. |
 | **Queues (optional email fan-out)** | `EMAIL_QUEUE` producer + consumer. With the binding and `worker.async.emailQueue: true`, `sendEmailBatch` enqueues one job per recipient and the consumer retries (DLQ after 3 attempts). enqueue failure falls back to the inline path. | Free allowance; absent binding = existing inline batched delivery. |
 | **AI Gateway, BYOK preserved** | `defaults.ai.gatewayUrl` (public config, for browser-direct calls) and `worker.ai.gatewayUrl` (R2 admin config, for the proxied key path) point Gemini traffic at a gateway **in passthrough/BYOK mode**. The user's own key is still sent with every request; the instance owner is never billed for inference. Empty = Google direct, unchanged. | Gateway caching/logs are free-ish; inference remains on the user's key. Never inject an account-owned key. |
 
@@ -84,15 +84,20 @@ Stage-2 config lives in the same R2 `_osler.config.json` sections as the caching
 ```jsonc
 {
   "worker": {
-    "telemetry": { "analyticsEngine": false },
-    "async":     { "emailQueue": false },
-    "ai":        { "gatewayUrl": "" }
+    "telemetry":  { "analyticsEngine": false },
+    "analytics":  { "readFrom": "d1", "dataset": "osler_telemetry" },
+    "async":      { "emailQueue": false },
+    "ai":         { "gatewayUrl": "" }
   },
   "defaults": { "ai": { "gatewayUrl": "" } }
 }
 ```
 
 Bindings are all commented in `wrangler.toml`; enable only the ones you need. `wrangler.vitest.toml` mirrors the cron and observability blocks; it has a commented KV block but no AE/Queue blocks at all (tests mock those clients directly). Note the AI gateway has **two** fields: `defaults.ai.gatewayUrl` in the public config drives browser-direct calls, while `worker.ai.gatewayUrl` in the R2 admin config drives the Worker proxy; set both to route all HTTP traffic. The Gemini **Live** WebSocket path (`osce-studio.tsx`) is not gateway-routed — AI Gateways may not support that transport, and it already uses the user's key directly.
+
+**AE schema (v2):** blobs = `[eventType, path, metricName, browser, device, connection, detail, sessionId]`; doubles = `[value, eventTimestampMs]`; index = `sessionId` (high-cardinality, also the sampling key). Every count uses `SUM(_sample_interval)` (or `sumIf(_sample_interval, …)` — never `sumIf(SUM(…))`, which AE rejects) so sampled data stays accurate; quantiles use `quantileExactWeighted(q, value, _sample_interval)`. The writer runs in `ctx.waitUntil` after the D1 commit. Pings ARE mirrored, but `visitorsNow` counts `COUNT(DISTINCT sessionId)` across **all** events in the last 5 minutes, mirroring D1's presence touch on every accepted batch (an active tab may never send an idle ping).
+
+To enable the AE read path: uncomment the `TELEMETRY_AE` binding, set `CF_ACCOUNT_ID` and the `CF_ANALYTICS_TOKEN` secret (Account Analytics Read — the same token the quota panel uses), set `worker.telemetry.analyticsEngine: true` AND `worker.analytics.readFrom: "analytics-engine"` in `_osler.config.json`, then deploy. Historical D1 data is not backfilled; the AE view starts from the first write. A 90-day window is all AE retains by design.
 
 Queue delivery is **best-effort**: `sendEmailBatch` logs provider failures to `email_log` and does not throw, so the Queue's retries/dead-letter queue only help with infrastructure failures that actually throw; provider outages are recorded but not retried. There is no per-message dedup, so a redelivered job may send twice. Do not describe this as guaranteed delivery.
 

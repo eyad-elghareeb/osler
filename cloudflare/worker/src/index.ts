@@ -99,6 +99,10 @@ import {
 import { telemetryAnalyticsEnabled, writeAeEvents, type AeEvent } from "./telemetry-ae";
 import type { EmailJob } from "./queue";
 import { turnstileResponseValid } from "./turnstile-check";
+import {
+  aeAnalyticsEnabled, aeOverview, aeTimeseries, aeTopPages, aeApiPerformance,
+  aeWebVitals, aeErrors, aeAiUsage, aeVisitorsNow, aeActiveSessions,
+} from "./ae-analytics";
 // Durable Object classes must be reachable from the entry module for the
 // wrangler migration to bind them.
 export { UserSyncHub };
@@ -4535,13 +4539,16 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
       const clientTs = typeof (ev as any).ts === "number" && isFinite((ev as any).ts)
         ? Math.min(t, Math.max(t - 60 * 60 * 1000, (ev as any).ts as number))
         : t;
-      candidates.push({
-        item: telemetryDb(env).prepare(
-          `INSERT INTO analytics_presence (session_id, last_seen) VALUES (?, ?)
-           ON CONFLICT(session_id) DO UPDATE SET last_seen = MAX(last_seen, excluded.last_seen)`
-        ).bind(clientSessionId, clientTs),
-        cls: "ping",
+      const pingStmt = telemetryDb(env).prepare(
+        `INSERT INTO analytics_presence (session_id, last_seen) VALUES (?, ?)
+         ON CONFLICT(session_id) DO UPDATE SET last_seen = MAX(last_seen, excluded.last_seen)`
+      ).bind(clientSessionId, clientTs);
+      aeByStatement.set(pingStmt, {
+        eventType: "ping", path: "", metricName: "", value: 0,
+        browser: "", device: "", connection: "", detail: "",
+        createdAt: clientTs, sessionId: clientSessionId,
       });
+      candidates.push({ item: pingStmt, cls: "ping" });
       continue;
     }
     const path = sanitizeAnalyticsPath((ev as any).path);
@@ -4565,7 +4572,7 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
 
     const aeEvent: AeEvent = {
       eventType, path, metricName, value,
-      browser, device, connection, createdAt: clientTs, sessionId: clientSessionId,
+      browser, device, connection, detail, createdAt: clientTs, sessionId: clientSessionId,
     };
     const aeStmt = telemetryDb(env).prepare(
       "INSERT OR IGNORE INTO analytics_events (id, session_id, event_type, path, metric_name, value, detail, browser, device, connection, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
@@ -4648,9 +4655,9 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
     log.error("analytics ingest failed", { error: error.message, count: stmts.length });
     return json({ error: "Failed to store analytics events" }, 500, origin, log);
   }
-  // Optional parallel sink: only events D1 accepted, never pings. Fire-and-
-  // forget after the successful D1 commit; a failure here cannot affect the
-  // response or any admin panel (all of which still read D1).
+  // Optional parallel sink: every row D1 accepted (including pings, so AE can
+  // answer visitorsNow). Fire-and-forget after the D1 commit; a failure here
+  // cannot affect the response, and every AE read falls back to D1.
   const aeWork = telemetryAnalyticsEnabled(env).then((on) => {
     if (!on) return;
     writeAeEvents(env, kept.map((stmt) => aeByStatement.get(stmt)).filter((e): e is AeEvent => !!e));
@@ -5206,6 +5213,12 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
   if (request.method === "GET" && path === "/v1/admin/analytics/overview") {
     const overviewHit = await matchCachedAdminJson(request, origin, log);
     if (overviewHit) return overviewHit;
+    // Optional AE read path: 90-day retention replaces the permanent D1 rollup
+    // here (accepted trade-off). Any failure returns null → D1 fallback below.
+    if (await aeAnalyticsEnabled(env)) {
+      const ae = await aeOverview(env, now() - analyticsRangeMs(url), now() - 86_400_000);
+      if (ae) return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, { range: analyticsRangeLabel(url), ...ae });
+    }
     const since = now() - analyticsRangeMs(url);
     const since24h = now() - 24 * 60 * 60 * 1000;
     const todayIso = utcDateString(now());
@@ -5295,6 +5308,37 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
     if (aiHit) return aiHit;
     const range = analyticsRangeLabel(url);
     const since = now() - analyticsRangeMs(url);
+    // Optional AE read path for the event-derived half. Key/model presence
+    // still comes from the D1 `users` table (BYOK state, not telemetry).
+    const aeAi = await aeAnalyticsEnabled(env) ? await aeAiUsage(env, since) : null;
+    if (aeAi) {
+      const [keyRow, modelRows] = await Promise.all([
+        env.DB.prepare(
+          `SELECT COUNT(*) AS total,
+             SUM(CASE WHEN gemini_api_key IS NOT NULL THEN 1 ELSE 0 END) AS with_key
+           FROM users`
+        ).first<any>(),
+        env.DB.prepare(
+          `SELECT gemini_model AS model, COUNT(*) AS n
+           FROM users WHERE gemini_api_key IS NOT NULL
+           GROUP BY gemini_model ORDER BY n DESC LIMIT 10`
+        ).all<any>(),
+      ]);
+      const totalUsers = Number(keyRow?.total) || 0;
+      const usersWithKey = Number(keyRow?.with_key) || 0;
+      const activeSessions = (await aeActiveSessions(env, since)) ?? 0;
+      return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, {
+        range,
+        keys: { totalUsers, usersWithKey, pct: totalUsers > 0 ? Math.round((usersWithKey / totalUsers) * 1000) / 10 : 0 },
+        models: (modelRows.results || []).map((r: any) => ({ model: r.model ?? null, users: Number(r.n) || 0 })),
+        usage: {
+          proxyCalls: aeAi.proxyCalls,
+          aiSessions: aeAi.aiSessions,
+          activeSessions,
+          aiSessionPct: activeSessions > 0 ? Math.round((aeAi.aiSessions / activeSessions) * 1000) / 10 : 0,
+        },
+      });
+    }
     const [keyRow, modelRows, usageRow, sessionsRow, todayRow] = await Promise.all([
       env.DB.prepare(
         `SELECT COUNT(*) AS total,
@@ -5371,6 +5415,10 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
     // tabs prove liveness via pings upserting analytics_presence, so the
     // count reads a couple hundred tiny rows instead of a raw-events scan.
     if (url.searchParams.get("live") === "1") {
+      if (await aeAnalyticsEnabled(env)) {
+        const visitors = await aeVisitorsNow(env);
+        if (visitors !== null) return json({ range, visitorsNow: visitors, at: t }, 200, origin, log);
+      }
       const nowRow = await telemetryDb(env).prepare(
         "SELECT COUNT(*) AS n FROM analytics_presence WHERE last_seen >= ?"
       ).bind(t - 5 * 60 * 1000).first<any>();
@@ -5383,6 +5431,15 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
       // the scanned table is a couple hundred rows).
     const timeseriesHit = await matchCachedAdminJson(request, origin, log);
     if (timeseriesHit) return timeseriesHit;
+    if (await aeAnalyticsEnabled(env)) {
+      const rangeMsAe = analyticsRangeMs(url);
+      const bucketMsAe = range === "24h" ? 3_600_000 : range === "7d" ? 21_600_000 : 86_400_000;
+      const seriesAe = await aeTimeseries(env, t - rangeMsAe, bucketMsAe);
+      if (seriesAe) {
+        const visitorsNowAe = await aeVisitorsNow(env);
+        return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, { range, bucketMs: bucketMsAe, visitorsNow: visitorsNowAe, series: seriesAe });
+      }
+    }
     const rangeMs = analyticsRangeMs(url);
     const since = t - rangeMs;
     // Bucket: 1h for 24h, 6h for 7d, 1d for 30d. Keeps the chart readable.
@@ -5437,6 +5494,18 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
   if (request.method === "GET" && path === "/v1/admin/analytics/web-vitals") {
     const vitalsHit = await matchCachedAdminJson(request, origin, log);
     if (vitalsHit) return vitalsHit;
+    if (await aeAnalyticsEnabled(env)) {
+      const rowsAe = await aeWebVitals(env, now() - analyticsRangeMs(url));
+      if (rowsAe) {
+        const vitals: VitalRow[] = rowsAe.map((r) => ({ metric_name: String(r.metric ?? ""), value: Number(r.value) || null, path: r.path == null ? null : String(r.path), detail: r.detail == null ? null : String(r.detail) }));
+        return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, {
+          range: analyticsRangeLabel(url),
+          metrics: aggregateMetrics(vitals),
+          clsRoutes: aggregateClsRoutes(vitals),
+          topShiftSources: aggregateShiftSources(vitals),
+        });
+      }
+    }
     const since = now() - analyticsRangeMs(url);
     // Two queries, deliberately. The percentile pass needs only metric+value, and
     // pulling the (up to 512-byte) `detail` column alongside it would drag
@@ -5467,6 +5536,11 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
   if (request.method === "GET" && path === "/v1/admin/analytics/top-pages") {
     const pagesHit = await matchCachedAdminJson(request, origin, log);
     if (pagesHit) return pagesHit;
+    if (await aeAnalyticsEnabled(env)) {
+      const limitAe = clampInt(url.searchParams.get("limit"), 20, 100);
+      const itemsAe = await aeTopPages(env, now() - analyticsRangeMs(url), limitAe);
+      if (itemsAe) return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, { range: analyticsRangeLabel(url), items: itemsAe });
+    }
     const since = now() - analyticsRangeMs(url);
     const limit = clampInt(url.searchParams.get("limit"), 20, 100);
     const rows = await telemetryDb(env).prepare(
@@ -5487,6 +5561,19 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
   if (request.method === "GET" && path === "/v1/admin/analytics/errors") {
     const errorsHit = await matchCachedAdminJson(request, origin, log);
     if (errorsHit) return errorsHit;
+    if (await aeAnalyticsEnabled(env)) {
+      const limitAe = clampInt(url.searchParams.get("limit"), 20, 100);
+      const rowsAe = await aeErrors(env, now() - analyticsRangeMs(url), limitAe);
+      if (rowsAe) {
+        const itemsAe = rowsAe.map((r) => {
+          const raw = String(r.detail ?? "");
+          let message = raw || "(unknown)";
+          try { const parsed = JSON.parse(raw); message = typeof parsed?.message === "string" ? parsed.message : raw; } catch { /* legacy plain-text detail */ }
+          return { message: message.slice(0, 500), count: Number(r.n) || 0, firstSeen: Number(r.first_seen) || 0, lastSeen: Number(r.last_seen) || 0, affectedPaths: Number(r.paths) || 0, affectedSessions: Number(r.sessions) || 0 };
+        });
+        return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, { range: analyticsRangeLabel(url), items: itemsAe });
+      }
+    }
     const since = now() - analyticsRangeMs(url);
     const limit = clampInt(url.searchParams.get("limit"), 20, 100);
     // Group by the error message (extracted from JSON detail). Falls back
@@ -5524,6 +5611,15 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
   if (request.method === "GET" && path === "/v1/admin/analytics/api-performance") {
     const apiPerfHit = await matchCachedAdminJson(request, origin, log);
     if (apiPerfHit) return apiPerfHit;
+    if (await aeAnalyticsEnabled(env)) {
+      const rowsAe = await aeApiPerformance(env, now() - analyticsRangeMs(url));
+      if (rowsAe) {
+        const itemsAe = rowsAe.map((r) => ({ endpoint: String(r.endpoint ?? "(unknown)"), count: Number(r.n) || 0, p50: Number(r.p50) || null, p95: Number(r.p95) || null, max: Number(r.max) || null }))
+          .sort((a, b) => b.count - a.count)
+          .slice(0, clampInt(url.searchParams.get("limit"), 20, 100));
+        return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, { range: analyticsRangeLabel(url), items: itemsAe });
+      }
+    }
     const since = now() - analyticsRangeMs(url);
     const limit = clampInt(url.searchParams.get("limit"), 20, 100);
     // Fetch raw (endpoint, value) pairs and aggregate in JS so we can compute
