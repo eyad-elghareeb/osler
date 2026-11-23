@@ -4,7 +4,7 @@ import * as React from "react";
 import dynamic from "next/dynamic";
 import { resilientImport } from "@/lib/osler/dynamic-import";
 import { withChunkBoundary } from "@/components/osler/lazy-tools";
-import { motion, AnimatePresence } from "framer-motion";
+import { m as Motion, AnimatePresence } from "framer-motion";
 import { BookOpen, X, Clock, ChevronRight, Bookmark, BookmarkCheck } from "lucide-react";
 import { loadArticleContent, listAllArticles, articleDirOf, type Article, type ArticleMeta } from "@/lib/osler/articles";
 import { cn } from "@/lib/utils";
@@ -266,7 +266,7 @@ export function FloatingArticleModal({
   return (
     <AnimatePresence>
       {articleId && (
-        <motion.div
+        <Motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
@@ -276,7 +276,7 @@ export function FloatingArticleModal({
             else { onClose(); }
           }}
         >
-          <motion.div
+          <Motion.div
             initial={isPhone ? { y: "100%", opacity: 0 } : { scale: 0.95, opacity: 0, y: 12 }}
             animate={isPhone ? { y: 0, opacity: 1 } : { scale: 1, opacity: 1, y: 0 }}
             exit={isPhone ? { y: "100%", opacity: 0 } : { scale: 0.95, opacity: 0, y: 12 }}
@@ -355,7 +355,7 @@ export function FloatingArticleModal({
               {/* Sidebar with article list / search */}
               <AnimatePresence>
                 {showSidebar && (
-                  <motion.aside
+                  <Motion.aside
                     initial={{ width: 0, opacity: 0 }}
                     animate={{ width: 280, opacity: 1 }}
                     exit={{ width: 0, opacity: 0 }}
@@ -383,7 +383,7 @@ export function FloatingArticleModal({
                         </button>
                       ))}
                     </div>
-                  </motion.aside>
+                  </Motion.aside>
                 )}
               </AnimatePresence>
 
@@ -436,8 +436,8 @@ export function FloatingArticleModal({
                 )}
               </div>
             </div>
-          </motion.div>
-        </motion.div>
+          </Motion.div>
+        </Motion.div>
       )}
     </AnimatePresence>
   );

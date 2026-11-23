@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, m as Motion, useReducedMotion } from "framer-motion";
 import { useRouter } from "next/navigation";
 import { Flag, X, Clock, Play, RotateCcw, ListChecks, Loader2, Timer, FileText, Trash2, Eye, CheckCircle2, Activity, History, ArrowRight, BarChart3, Target, PlayCircle, FileBadge, Hourglass, CircleAlert, Bookmark, ChevronDown } from "lucide-react";
 import { loadContentByUid, loadNodeByUid, ENGINE_META } from "@/lib/osler/content";
@@ -1349,7 +1349,7 @@ export function TrackerTab({
             </button>
             <AnimatePresence initial={false}>
             {behaviourOpen && (
-            <motion.div
+            <Motion.div
               key="behaviour"
               initial={{ height: 0, opacity: 0 }}
               animate={{ height: "auto", opacity: 1 }}
@@ -1393,7 +1393,7 @@ export function TrackerTab({
             {includeDismissed && (
               <p className="mt-2 text-xs text-muted-foreground">{t("qbank.tracker.dismissedForcesAccumulate")}</p>
             )}
-            </motion.div>
+            </Motion.div>
             )}
             </AnimatePresence>
           </div>

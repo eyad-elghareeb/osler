@@ -52,7 +52,7 @@ import {
   ChevronDown,
   Sparkles,
 } from "lucide-react";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, m as Motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
@@ -591,7 +591,7 @@ function StepCard({
           />
           <AnimatePresence>
             {showInsert && (
-              <motion.div
+              <Motion.div
                 initial={{ opacity: 0, scale: 0.94, y: -4 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.94, y: -4 }}
@@ -618,7 +618,7 @@ function StepCard({
                     </button>
                   );
                 })}
-              </motion.div>
+              </Motion.div>
             )}
           </AnimatePresence>
         </div>
@@ -1108,7 +1108,7 @@ export function MermaidEditorModal({ open, initialCode, onSave, onClose }: Merma
               </button>
               <AnimatePresence initial={false}>
                 {showSyntax && (
-                  <motion.div
+                  <Motion.div
                     initial={{ height: 0, opacity: 0 }}
                     animate={{ height: "auto", opacity: 1 }}
                     exit={{ height: 0, opacity: 0 }}
@@ -1118,7 +1118,7 @@ export function MermaidEditorModal({ open, initialCode, onSave, onClose }: Merma
                     <code className="text-[11px] font-[var(--font-code)] block whitespace-pre overflow-x-auto px-3 pb-2.5 leading-relaxed text-primary">
                       {generatedCode}
                     </code>
-                  </motion.div>
+                  </Motion.div>
                 )}
               </AnimatePresence>
             </div>
@@ -1190,7 +1190,7 @@ function MermaidTemplateGallery({ onPickPreset, onStartBlank, onClose }: Mermaid
           {cards.map((card, idx) => {
             const CIcon = card.icon;
             return (
-              <motion.button
+              <Motion.button
                 key={card.id}
                 type="button"
                 initial={{ opacity: 0, y: 8 }}
@@ -1210,7 +1210,7 @@ function MermaidTemplateGallery({ onPickPreset, onStartBlank, onClose }: Mermaid
                   {t("admin.mermaid.useTemplate")}
                   <ArrowRight className="w-3 h-3 rtl-flip-x" />
                 </div>
-              </motion.button>
+              </Motion.button>
             );
           })}
         </div>

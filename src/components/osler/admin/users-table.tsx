@@ -4,7 +4,7 @@ import * as React from "react";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Search, ChevronLeft, ChevronRight, ChevronDown, Check, Filter, KeyRound, Eye, MoreVertical, ShieldCheck, Trash2, UserRound, Loader2, X } from "lucide-react";
-import { motion } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -430,7 +430,7 @@ export function UsersTable() {
           {users.map((user, i) => {
             const detailHref = `/admin/users?id=${encodeURIComponent(user.id)}`;
             return (
-              <motion.div
+              <Motion.div
                 key={user.id}
                 initial={{ opacity: 0, y: 4 }}
                 animate={{ opacity: 1, y: 0 }}
@@ -504,7 +504,7 @@ export function UsersTable() {
                     </DropdownMenuContent>
                   </DropdownMenu>
                 </div>
-              </motion.div>
+              </Motion.div>
             );
           })}
         </div>
@@ -537,7 +537,7 @@ export function UsersTable() {
           </SectionHeading>
           <div className="space-y-2">
             {guests.map((guest, i) => (
-              <motion.div
+              <Motion.div
                 key={guest.aid}
                 initial={{ opacity: 0, y: 4 }}
                 animate={{ opacity: 1, y: 0 }}
@@ -560,7 +560,7 @@ export function UsersTable() {
                     {t("admin.users.guestBadge")}
                   </span>
                 </div>
-              </motion.div>
+              </Motion.div>
             ))}
           </div>
         </div>

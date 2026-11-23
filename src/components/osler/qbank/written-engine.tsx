@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { m as Motion, AnimatePresence } from "framer-motion";
 import { Check, X, ListChecks, Loader2, Sparkles, CheckCircle2, Circle, Camera, RefreshCw, Expand } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
 import { MilkdownEditor } from "@/components/osler/lazy-tools";
@@ -224,7 +224,7 @@ export function PhotoThumbnails({
       <Stagger className="flex gap-2 flex-wrap">
         {photos.map((src, i) => (
           <StaggerItem key={i} className="relative group">
-            <motion.button
+            <Motion.button
               type="button"
               onClick={() => {
                 haptic("selection");
@@ -239,7 +239,7 @@ export function PhotoThumbnails({
               <span className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 bg-foreground/20 transition-opacity">
                 <Expand className="size-4 text-background" />
               </span>
-            </motion.button>
+            </Motion.button>
             {onRemove && (
               <button
                 type="button"
@@ -258,7 +258,7 @@ export function PhotoThumbnails({
       </Stagger>
       <AnimatePresence>
         {viewer && (
-          <motion.div
+          <Motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -269,7 +269,7 @@ export function PhotoThumbnails({
             aria-modal="true"
             aria-label={t("qbank.written.viewPhoto")}
           >
-            <motion.div
+            <Motion.div
               initial={{ opacity: 0, scale: 0.96 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.98 }}
@@ -281,8 +281,8 @@ export function PhotoThumbnails({
               <Button variant="ghost" size="icon" onClick={() => setViewer(null)} className="absolute top-2 end-2 bg-card/80 backdrop-blur-md" aria-label={t("qbank.written.cameraClose")}>
                 <X className="size-4" />
               </Button>
-            </motion.div>
-          </motion.div>
+            </Motion.div>
+          </Motion.div>
         )}
       </AnimatePresence>
     </div>
@@ -1134,7 +1134,7 @@ export function WrittenEvaluationPanel({
           {question.rubric.map((item, i) => {
             const checked = rubricState[i] ?? false;
             return (
-              <motion.button
+              <Motion.button
                 key={i}
                 type="button"
                 onClick={() => {
@@ -1151,7 +1151,7 @@ export function WrittenEvaluationPanel({
                     : "hover:bg-muted",
                 )}
               >
-                <motion.span
+                <Motion.span
                   key={checked ? "on" : "off"}
                   initial={{ opacity: 0, scale: 0.8 }}
                   animate={{ opacity: 1, scale: 1 }}
@@ -1163,9 +1163,9 @@ export function WrittenEvaluationPanel({
                   ) : (
                     <Circle className="size-4 text-muted-foreground" />
                   )}
-                </motion.span>
+                </Motion.span>
                 <span>{rubricLabel(item)}</span>
-              </motion.button>
+              </Motion.button>
             );
           })}
           <div className="pt-2 border-t border-border text-xs text-muted-foreground">

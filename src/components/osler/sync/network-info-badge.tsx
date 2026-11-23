@@ -9,7 +9,7 @@
  * Docs: https://whatpwacando.today/network-info/
  */
 
-import { motion, AnimatePresence } from "framer-motion";
+import { m as Motion, AnimatePresence } from "framer-motion";
 import {
   Wifi,
   WifiOff,
@@ -58,7 +58,7 @@ export function NetworkInfoBadge() {
   const goodForSync = isNetworkGoodForSync(info);
 
   return (
-    <motion.div
+    <Motion.div
       layout
       className={cn(
         "rounded-lg border px-3 py-2.5 space-y-2",
@@ -118,7 +118,7 @@ export function NetworkInfoBadge() {
       {/* Sync-readiness hint */}
       <AnimatePresence>
         {!info.online ? (
-          <motion.div
+          <Motion.div
             key="offline"
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: "auto" }}
@@ -127,9 +127,9 @@ export function NetworkInfoBadge() {
           >
             <AlertTriangle className="size-3 shrink-0 mt-0.5" />
             <span>{t("native.network.syncOffline")}</span>
-          </motion.div>
+          </Motion.div>
         ) : !goodForSync ? (
-          <motion.div
+          <Motion.div
             key="poor"
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: "auto" }}
@@ -138,9 +138,9 @@ export function NetworkInfoBadge() {
           >
             <AlertTriangle className="size-3 shrink-0 mt-0.5" />
             <span>{t("native.network.syncPoor")}</span>
-          </motion.div>
+          </Motion.div>
         ) : info.saveData ? (
-          <motion.div
+          <Motion.div
             key="saveData"
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: "auto" }}
@@ -149,9 +149,9 @@ export function NetworkInfoBadge() {
           >
             <AlertTriangle className="size-3 shrink-0 mt-0.5" />
             <span>{t("native.network.saveDataOn")}</span>
-          </motion.div>
+          </Motion.div>
         ) : null}
       </AnimatePresence>
-    </motion.div>
+    </Motion.div>
   );
 }

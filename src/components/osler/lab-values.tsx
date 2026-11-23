@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { m as Motion, AnimatePresence } from "framer-motion";
 import { FlaskConical, X, Search } from "lucide-react";
 import { usePlatform } from "@/hooks/use-platform";
 import {
@@ -269,7 +269,7 @@ export function LabValuesSidebar({ open, onClose }: { open?: boolean; onClose: (
     return (
       <AnimatePresence>
         {open && (
-          <motion.div
+          <Motion.div
             initial={isPhone ? { y: "100%", opacity: 0 } : { x: rtl ? -360 : 360, opacity: 0 }}
             animate={isPhone ? { y: 0, opacity: 1 } : { x: 0, opacity: 1 }}
             exit={isPhone ? { y: "100%", opacity: 0 } : { x: rtl ? -360 : 360, opacity: 0 }}
@@ -297,7 +297,7 @@ export function LabValuesSidebar({ open, onClose }: { open?: boolean; onClose: (
               />
             )}
             {content}
-          </motion.div>
+          </Motion.div>
         )}
       </AnimatePresence>
     );

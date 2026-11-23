@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { m as Motion, AnimatePresence } from "framer-motion";
 import {
   ArrowUpDown,
   ArrowDown,
@@ -300,7 +300,7 @@ export function SessionStartDialog({
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => !nextOpen && onClose()}>
       <DialogContent className="flex max-h-[min(920px,calc(100dvh-1.5rem))] flex-col overflow-hidden p-0 sm:max-w-2xl">
-        <motion.div
+        <Motion.div
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={MOTION_TRANSITION.normal}
@@ -373,7 +373,7 @@ export function SessionStartDialog({
                 </div>
                 <AnimatePresence>
                   {mode === "timed" && (
-                    <motion.div
+                    <Motion.div
                       key="timer-row"
                       initial={{ opacity: 0, height: 0, marginTop: 0 }}
                       animate={{ opacity: 1, height: "auto", marginTop: 8 }}
@@ -401,7 +401,7 @@ export function SessionStartDialog({
                         />
                         <span className="text-xs text-muted-foreground">{t("qbank.launch.minutes")}</span>
                       </div>
-                    </motion.div>
+                    </Motion.div>
                   )}
                 </AnimatePresence>
               </div>
@@ -492,7 +492,7 @@ export function SessionStartDialog({
                   {chaptersOpen && (
                     <AnimatePresence initial={false} mode="wait">
                       {autoMode && autoStartChapter ? (
-                        <motion.div
+                        <Motion.div
                           key="auto-preview"
                           initial={{ opacity: 0, y: 6 }}
                           animate={{ opacity: 1, y: 0 }}
@@ -556,9 +556,9 @@ export function SessionStartDialog({
                               <p className="mt-0.5 text-xs text-muted-foreground">{t("qbank.chapters.autoAllDone")}</p>
                             )}
                           </div>
-                        </motion.div>
+                        </Motion.div>
                       ) : (
-                        <motion.div
+                        <Motion.div
                           key="manual-grid"
                           initial={{ opacity: 0, y: 6 }}
                           animate={{ opacity: 1, y: 0 }}
@@ -618,7 +618,7 @@ export function SessionStartDialog({
                       );
                     })}
                   </div>
-                        </motion.div>
+                        </Motion.div>
                       )}
                     </AnimatePresence>
                   )}
@@ -787,7 +787,7 @@ export function SessionStartDialog({
               </Button>
             </div>
           </DialogFooter>
-        </motion.div>
+        </Motion.div>
       </DialogContent>
     </Dialog>
   );

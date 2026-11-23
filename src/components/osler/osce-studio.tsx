@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { m as Motion, AnimatePresence } from "framer-motion";
 import { Send, RotateCcw, Stethoscope, Clock, Check, X, ChevronLeft, ChevronRight, Home, Activity, Lightbulb, RefreshCw, Loader2, AlertCircle, AlignLeft, Tag, BarChart3, ArrowRight, ArrowLeft, Folder, Play, Phone, PhoneOff, Maximize2, FlaskConical } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { loadCategoryTree, loadContentByUid, flattenTree, collectPackUrls, getCachedCategoryTree } from "@/lib/osler/content";
@@ -1267,7 +1267,7 @@ function OsceStudioInner({
     const packUrls = collectPackUrls(node);
     const lang = node.lang ?? content?.meta.lang;
     return (
-      <motion.div
+      <Motion.div
         key={node.uid}
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
@@ -1327,7 +1327,7 @@ function OsceStudioInner({
             </div>
           )}
         </div>
-      </motion.div>
+      </Motion.div>
     );
   };
 
@@ -1337,7 +1337,7 @@ function OsceStudioInner({
   const renderOsceFolderCard = (node: ContentTreeNode, idx: number) => {
     const fs = folderStats(node);
     return (
-      <motion.div
+      <Motion.div
         key={node.uid}
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
@@ -1363,7 +1363,7 @@ function OsceStudioInner({
           </div>
           <ChevronRight className="size-4 text-muted-foreground/40 group-hover:text-primary transition-colors shrink-0" />
         </button>
-      </motion.div>
+      </Motion.div>
     );
   };
 
@@ -1419,7 +1419,7 @@ function OsceStudioInner({
     // `renderFolderPage` below). Mirrors qbank's ContentTab.
     const decksView = (
       <div className="osler-page__inner">
-        <motion.div
+        <Motion.div
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={MOTION_TRANSITION.slow}
@@ -1489,7 +1489,7 @@ function OsceStudioInner({
               )}
             </div>
           )}
-        </motion.div>
+        </Motion.div>
       </div>
     );
 
@@ -1509,7 +1509,7 @@ function OsceStudioInner({
 
       return (
         <div key={folder.uid} className="osler-page__inner">
-          <motion.div
+          <Motion.div
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             transition={MOTION_TRANSITION.slow}
@@ -1558,7 +1558,7 @@ function OsceStudioInner({
                 )}
               </div>
             )}
-          </motion.div>
+          </Motion.div>
         </div>
       );
     };
@@ -1567,7 +1567,7 @@ function OsceStudioInner({
       // WEBKIT-FLEX-HEIGHT FIX: flex sizing for the stack (no `h-full`
       // percentage chain) — older WebKit collapses the chain and the OSCE
       // case grid renders invisible. osler-page keeps the scroll container.
-      <motion.div {...learnHubDismiss} className="osler-page flex flex-col flex-1 min-h-0">
+      <Motion.div {...learnHubDismiss} className="osler-page flex flex-col flex-1 min-h-0">
         {/* Loading overlay — hoisted outside NavigationStack so it stays
             visible at full opacity even when a subfolder view is open. */}
         {loadingPack && (
@@ -1590,7 +1590,7 @@ function OsceStudioInner({
             setSelectedFolders((folders) => folders.slice(0, -1));
           }}
         />
-      </motion.div>
+      </Motion.div>
     );
   }
 
@@ -1618,12 +1618,12 @@ function OsceStudioInner({
     }
 
      return (
-      <motion.div
+      <Motion.div
         className="fixed inset-0 z-50 bg-background overflow-y-auto osler-scroll safe-pt safe-pb"
         {...lobbyDismiss}
       >
         <div className="max-w-3xl mx-auto px-4 md:px-8 py-8">
-          <motion.div
+          <Motion.div
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             transition={MOTION_TRANSITION.slow}
@@ -1759,9 +1759,9 @@ function OsceStudioInner({
                 {isDataInterp ? t("osce.session.beginExam") : t("osce.session.enterRoom")}
               </button>
             </div>
-          </motion.div>
+          </Motion.div>
         </div>
-      </motion.div>
+      </Motion.div>
     );
   }
 
@@ -1938,7 +1938,7 @@ function OsceStudioInner({
     }
 
     return (
-      <motion.div className="fixed inset-0 z-50 bg-background flex flex-col overflow-hidden safe-px" {...conversationDismiss}>
+      <Motion.div className="fixed inset-0 z-50 bg-background flex flex-col overflow-hidden safe-px" {...conversationDismiss}>
         {/* ── Header ────────────────────────────────────────────
             Slimmer, cleaner header. The mic / end-call buttons live here so
             they're always reachable even when the voice overlay is minimised. */}
@@ -2022,14 +2022,14 @@ function OsceStudioInner({
         {/* Time up banner */}
         <AnimatePresence>
           {isTimeUp && (
-            <motion.div
+            <Motion.div
               initial={{ opacity: 0, height: 0 }}
               animate={{ opacity: 1, height: "auto" }}
               exit={{ opacity: 0, height: 0 }}
               className="bg-destructive-soft border-b border-destructive/20 text-destructive text-xs font-medium text-center py-1.5 shrink-0"
             >
               Time expired — submit for examiner feedback
-            </motion.div>
+            </Motion.div>
           )}
         </AnimatePresence>
 
@@ -2238,7 +2238,7 @@ function OsceStudioInner({
                   ? isModel ? activeCase.examiner?.name || t("osce.session.examiner") : t("osce.session.you")
                   : isModel ? speakerName : t("osce.session.you");
                 return (
-                  <motion.div
+                  <Motion.div
                     key={i}
                     initial={{ opacity: 0, y: 6 }}
                     animate={{ opacity: 1, y: 0 }}
@@ -2267,7 +2267,7 @@ function OsceStudioInner({
                     >
                       <AiMarkdown text={m.text} />
                     </div>
-                  </motion.div>
+                  </Motion.div>
                 );
               })}
 
@@ -2285,7 +2285,7 @@ function OsceStudioInner({
               {/* Thinking indicator */}
               <AnimatePresence>
                 {thinking && (
-                  <motion.div
+                  <Motion.div
                     initial={{ opacity: 0, y: 6 }}
                     animate={{ opacity: 1, y: 0 }}
                     exit={{ opacity: 0, y: -4 }}
@@ -2303,13 +2303,13 @@ function OsceStudioInner({
                         labelClassName="text-xs italic text-muted-foreground"
                       />
                     </div>
-                  </motion.div>
+                  </Motion.div>
                 )}
               </AnimatePresence>
 
               {/* Interim voice text */}
               {interimText && (
-                <motion.div
+                <Motion.div
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
                   className="self-end flex flex-col gap-1 items-end max-w-[80%]"
@@ -2318,7 +2318,7 @@ function OsceStudioInner({
                   <div className="px-3.5 py-2.5 rounded-2xl rounded-tr-sm bg-primary/5 border border-primary/10 text-sm text-muted-foreground italic">
                     {interimText}
                   </div>
-                </motion.div>
+                </Motion.div>
               )}
 
               {/* Live-mode professor ghost caption — grows while the
@@ -2340,7 +2340,7 @@ function OsceStudioInner({
             {/* Error */}
             <AnimatePresence>
               {error && (
-                <motion.div
+                <Motion.div
                   initial={{ opacity: 0, height: 0 }}
                   animate={{ opacity: 1, height: "auto" }}
                   exit={{ opacity: 0, height: 0 }}
@@ -2350,7 +2350,7 @@ function OsceStudioInner({
                     <AlertCircle className="size-3.5 shrink-0" />
                     {error}
                   </div>
-                </motion.div>
+                </Motion.div>
               )}
             </AnimatePresence>
 
@@ -2360,7 +2360,7 @@ function OsceStudioInner({
               {/* Voice status pill (only when voice on AND overlay minimised) */}
               <AnimatePresence>
                 {voiceOn && !voiceOverlayOpen && (
-                  <motion.div
+                  <Motion.div
                     initial={{ opacity: 0, height: 0 }}
                     animate={{ opacity: 1, height: "auto" }}
                     exit={{ opacity: 0, height: 0 }}
@@ -2383,7 +2383,7 @@ function OsceStudioInner({
                       </span>
                       <Maximize2 className="size-3.5 text-muted-foreground shrink-0" />
                     </button>
-                  </motion.div>
+                  </Motion.div>
                 )}
               </AnimatePresence>
 
@@ -2533,14 +2533,14 @@ function OsceStudioInner({
         {/* Reset Modal */}
         <AnimatePresence>
           {resetModalOpen && (
-            <motion.div
+            <Motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
               exit={{ opacity: 0 }}
               className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm p-4"
               onClick={() => setResetModalOpen(false)}
             >
-              <motion.div
+              <Motion.div
                 initial={{ opacity: 0, scale: 0.95, y: 12 }}
                 animate={{ opacity: 1, scale: 1, y: 0 }}
                 exit={{ opacity: 0, scale: 0.95, y: 12 }}
@@ -2579,11 +2579,11 @@ function OsceStudioInner({
                     Reset
                   </button>
                 </div>
-              </motion.div>
-            </motion.div>
+              </Motion.div>
+            </Motion.div>
           )}
         </AnimatePresence>
-      </motion.div>
+      </Motion.div>
     );
   }
 
@@ -2618,12 +2618,12 @@ function OsceStudioInner({
     const badges = buildAchievements(result, timeUsedPct, turnCount, t);
 
     return (
-      <motion.div
+      <Motion.div
         className="fixed inset-0 z-50 bg-background overflow-y-auto osler-scroll safe-pt safe-pb"
         {...debriefDismiss}
       >
         <div className="max-w-3xl mx-auto px-4 md:px-8 py-8">
-          <motion.div
+          <Motion.div
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             transition={MOTION_TRANSITION.slow}
@@ -2846,9 +2846,9 @@ function OsceStudioInner({
                 <Home className="size-3.5" /> {t("osce.debrief.allScenarios")}
               </button>
             </div>
-          </motion.div>
+          </Motion.div>
         </div>
-      </motion.div>
+      </Motion.div>
     );
   }
 

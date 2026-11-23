@@ -75,7 +75,7 @@ import { useAdminSettings } from "@/components/osler/admin/admin-settings-contex
 import type { AdminRecentItem } from "@/components/osler/admin/admin-settings-context";
 import { useAdminIdentity } from "@/components/osler/admin/admin-context";
 import { haptic } from "@/lib/osler/native";
-import { motion } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { useHideOnScroll } from "@/hooks/use-hide-on-scroll";
 import { useShortcutBindings } from "@/hooks/use-shortcuts";
@@ -1971,7 +1971,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
           is scroll-away chrome (same shared controller as the mobile
           topbar): it hides on scroll-down and returns on scroll-up, so
           reading room is reclaimed by scrolling, not by a mode switch. */}
-      <motion.div
+      <Motion.div
         // Remount per file so the bar is always freshly expanded on arrival
         // (same reason as the mobile topbar's per-view key).
         key={isRawMode ? (rawR2Key ?? "raw") : (id ?? "editor")}
@@ -2081,7 +2081,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
           </span>
         )}
       </nav>
-      </motion.div>
+      </Motion.div>
 
       {/* Raw-mode banner */}
       {isRawMode && (

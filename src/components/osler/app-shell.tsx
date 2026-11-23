@@ -3,7 +3,7 @@
 import * as React from "react";
 import dynamic from "next/dynamic";
 import { resilientImport } from "@/lib/osler/dynamic-import";
-import { motion } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import {
   LayoutDashboard,
   ListChecks,
@@ -654,7 +654,7 @@ export function AppShell({ children }: AppShellProps) {
           Individual views control their own single scroll container (.osler-page).
           The container is a static div with NO key and NO enter animation:
           cross-view motion comes solely from the View Transitions API slide
-          (see globals.css + navigate()). The previous keyed motion.div remounted
+          (see globals.css + navigate()). The previous keyed Motion.div remounted
           the whole view subtree on every tab switch and started it at
           opacity 0 — on browsers without VT (or while a transition was
           in flight, or under reduced motion) every navigation blanked the
@@ -786,7 +786,7 @@ function NavButton({
       <Icon className="size-4" />
       <span className="hidden md:inline">{label}</span>
       {active && (
-        <motion.div
+        <Motion.div
           layoutId={layoutId}
           className="absolute inset-0 rounded-md bg-primary/10 border border-primary/30 -z-10"
           transition={MOTION_SPRING.push}
@@ -946,7 +946,7 @@ function MobileScrollAwayBar({
   const hidden = useHideOnScroll(view, { reservePx: 54 });
 
   return (
-    <motion.div
+    <Motion.div
       // Remount per view so the bar is always freshly expanded on arrival.
       // Without this, navigating while hidden played the 200ms expand tween
       // mid-transition, shifting the incoming page's layout as it painted.
@@ -1038,6 +1038,6 @@ function MobileScrollAwayBar({
           hideChevron
         />
       </div>
-    </motion.div>
+    </Motion.div>
   );
 }

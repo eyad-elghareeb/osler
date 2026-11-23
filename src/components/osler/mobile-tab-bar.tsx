@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import {
   LayoutDashboard,
   ListChecks,
@@ -123,7 +123,7 @@ export function MobileTabBar({ view: propView, onViewChange }: MobileTabBarProps
             className={`osler-tabbar-item osler-no-select ${active ? "active" : ""}`}
           >
             {active && (
-              <motion.span
+              <Motion.span
                 layoutId="mobile-tab-indicator"
                 className="osler-tabbar-indicator"
                 transition={MOTION_SPRING.push}

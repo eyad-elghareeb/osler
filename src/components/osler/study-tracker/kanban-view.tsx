@@ -11,7 +11,7 @@
  */
 
 import * as React from "react";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, m as Motion, useReducedMotion } from "framer-motion";
 import { Plus } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
@@ -274,7 +274,7 @@ export function KanbanView({ board, items, groupBy, subjectById, onOpenItem, onC
               <div className="mt-2.5 flex min-h-16 flex-col gap-2.5">
                 <AnimatePresence initial={false}>
                   {laneItems.map((item) => (
-                    <motion.div
+                    <Motion.div
                       key={item.id}
                       layout={reduce ? undefined : "position"}
                       initial={reduce ? undefined : { opacity: 0, scale: 0.96 }}
@@ -292,7 +292,7 @@ export function KanbanView({ board, items, groupBy, subjectById, onOpenItem, onC
                         }}
                         onPointerDown={(e) => beginDrag(e, item)}
                       />
-                    </motion.div>
+                    </Motion.div>
                   ))}
                 </AnimatePresence>
                 <button

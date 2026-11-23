@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
+import { m as Motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { ChevronLeft, ChevronRight, AlertCircle, BarChart3, Phone, PhoneOff, Minimize2, Captions } from "lucide-react";
 import type { OsceDataTable, OsceDataImage, OsceDataPresented } from "@/lib/osler/types";
 import { cn } from "@/lib/utils";
@@ -391,7 +391,7 @@ export function LiveVoiceOverlay({
   };
 
   return (
-    <motion.div
+    <Motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
@@ -461,7 +461,7 @@ export function LiveVoiceOverlay({
             space. */}
         <AnimatePresence>
           {(transcriptsOn || interimText || lastModelText || partialModelText) && (
-            <motion.div
+            <Motion.div
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: 8 }}
@@ -495,7 +495,7 @@ export function LiveVoiceOverlay({
                   {t("osce.session.voiceOverlay.transcriptOff")}
                 </div>
               )}
-            </motion.div>
+            </Motion.div>
           )}
         </AnimatePresence>
 
@@ -513,13 +513,13 @@ export function LiveVoiceOverlay({
           {/* Pulsing rings when speaking */}
           {isSpeaking && !reduce && (
             <>
-              <motion.span
+              <Motion.span
                 className="absolute inset-0 rounded-full border-2 border-primary/40"
                 animate={{ scale: [1, 1.2, 1], opacity: [0.6, 0, 0.6] }}
                 transition={{ duration: 1.8, repeat: Infinity, ease: "easeInOut" }}
                 aria-hidden="true"
               />
-              <motion.span
+              <Motion.span
                 className="absolute inset-0 rounded-full border border-primary/30"
                 animate={{ scale: [1, 1.35, 1], opacity: [0.4, 0, 0.4] }}
                 transition={{ duration: 1.8, repeat: Infinity, ease: "easeInOut", delay: 0.4 }}
@@ -529,7 +529,7 @@ export function LiveVoiceOverlay({
           )}
           {/* Pulsing rings when listening — subtler, slower */}
           {isListening && !reduce && (
-            <motion.span
+            <Motion.span
               className="absolute inset-0 rounded-full border-2 border-destructive/40"
               animate={{ scale: [1, 1.15, 1], opacity: [0.5, 0, 0.5] }}
               transition={{ duration: 2.4, repeat: Infinity, ease: "easeInOut" }}
@@ -596,7 +596,7 @@ export function LiveVoiceOverlay({
         {/* Inline error */}
         <AnimatePresence>
           {error && (
-            <motion.div
+            <Motion.div
               initial={{ opacity: 0, height: 0 }}
               animate={{ opacity: 1, height: "auto" }}
               exit={{ opacity: 0, height: 0 }}
@@ -606,10 +606,10 @@ export function LiveVoiceOverlay({
                 <AlertCircle className="size-3.5 shrink-0" />
                 <span className="truncate">{error}</span>
               </div>
-            </motion.div>
+            </Motion.div>
           )}
         </AnimatePresence>
       </div>
-    </motion.div>
+    </Motion.div>
   );
 }

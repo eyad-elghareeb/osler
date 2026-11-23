@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import { Settings as SettingsIcon, Sparkles, AlertTriangle, Keyboard, Languages, Download, Smartphone, FileArchive, Vibrate, ArrowLeft, ChevronRight, Info, Palette, User, Loader2, LifeBuoy, MonitorSmartphone, Layers, Bot, ShieldCheck } from "lucide-react";
 
 import { useI18n } from "@/components/osler/i18n-provider";
@@ -312,7 +312,7 @@ export function Settings({
     // beats `height: 100%` for a flex item, so the two cannot disagree.
     <div className="flex-1 min-h-0 overflow-y-auto osler-scroll">
       <div className="max-w-5xl mx-auto px-4 md:px-6 lg:px-8 py-6 md:py-8">
-        <motion.div
+        <Motion.div
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={MOTION_TRANSITION.slow}
@@ -358,11 +358,11 @@ export function Settings({
               </nav>
             </aside>
 
-            {/* Content pane — keyed motion.div with a direction-aware
+            {/* Content pane — keyed Motion.div with a direction-aware
                 enter slide only; no exit animation (mode="wait" blanked the
                 pane between section switches). */}
             <div className="min-w-0">
-              <motion.div
+              <Motion.div
                 key={section}
                 custom={sectionDirection}
                 variants={{
@@ -374,10 +374,10 @@ export function Settings({
                 transition={MOTION_TRANSITION.quick}
               >
                 {renderSection(section)}
-              </motion.div>
+              </Motion.div>
             </div>
           </div>
-        </motion.div>
+        </Motion.div>
       </div>
     </div>
   );

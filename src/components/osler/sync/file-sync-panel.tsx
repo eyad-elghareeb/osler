@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { m as Motion, AnimatePresence } from "framer-motion";
 import { Download, Upload, Check, AlertTriangle, Loader2, FileArchive, X } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -126,7 +126,7 @@ export function FileSyncPanel() {
           or accidentally-chosen file can't silently clobber local data. */}
       <AnimatePresence>
         {pendingImport && (
-          <motion.div
+          <Motion.div
             initial={{ opacity: 0, y: 8, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -6 }}
@@ -200,13 +200,13 @@ export function FileSyncPanel() {
                 </div>
               </div>
             </Card>
-          </motion.div>
+          </Motion.div>
         )}
       </AnimatePresence>
 
       {/* Result toast */}
       {fileResult && (
-        <motion.div
+        <Motion.div
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           className={cn(
@@ -221,7 +221,7 @@ export function FileSyncPanel() {
           <button onClick={() => setFileResult(null)} className="ms-auto text-muted-foreground hover:text-foreground" aria-label={t("common.dismiss")}>
             <X className="size-3" />
           </button>
-        </motion.div>
+        </Motion.div>
       )}
     </div>
   );

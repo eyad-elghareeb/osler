@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion, AnimatePresence, useMotionValue, useTransform, useSpring, animate } from "framer-motion";
+import { m as Motion, AnimatePresence, useMotionValue, useTransform, useSpring, animate } from "framer-motion";
 import { ChevronLeft, ChevronRight, Flag, Check, X, Clock, Pause, Play, GraduationCap, RotateCcw, ListChecks, Timer, Sparkles, Calculator as CalcIcon, FlaskConical, BookOpen, NotebookPen, Sliders, Eye, Keyboard, Wrench, LogOut, MessageSquareWarning, PanelRightClose, PanelRightOpen } from "lucide-react";
 import { ENGINE_META } from "@/lib/osler/content";
 import { randomId } from "@/lib/osler/random";
@@ -1068,7 +1068,7 @@ export function QuizView({
               // choice) and read as sluggish. Selection, reveal, and
               // strikethrough feedback is state-driven and unaffected.
               return (
-                <motion.button
+                <Motion.button
                   key={idx}
                   data-choice-idx={idx}
                   initial={false}
@@ -1138,7 +1138,7 @@ export function QuizView({
                   {showResult && (
                     <PeerChoicePercent stat={peerStat} idx={idx} optionsCount={question.choices.length} />
                   )}
-                </motion.button>
+                </Motion.button>
               );
                   })}
                 </div>
@@ -1954,7 +1954,7 @@ export function QuizView({
         <main ref={questionBodyRef} className="flex-1 min-w-0 flex flex-col bg-background">
           <AnimatePresence>
             {isPausedOrLocked && !readonly && (
-              <motion.div
+              <Motion.div
                 initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
                 className="absolute inset-0 z-30 bg-background/95 flex items-center justify-center"
               >
@@ -1986,7 +1986,7 @@ export function QuizView({
                     </Button>
                   </div>
                 </div>
-              </motion.div>
+              </Motion.div>
             )}
           </AnimatePresence>
 
@@ -2008,7 +2008,7 @@ export function QuizView({
               >
                 {t("qbank.session.questionTab")}
                 {mobileTutorTab === "question" && (
-                  <motion.span layoutId="qbank-tutor-tab" transition={tabIndicator} className="absolute inset-x-0 -bottom-px h-0.5 bg-primary" />
+                  <Motion.span layoutId="qbank-tutor-tab" transition={tabIndicator} className="absolute inset-x-0 -bottom-px h-0.5 bg-primary" />
                 )}
               </button>
               <button
@@ -2028,7 +2028,7 @@ export function QuizView({
               >
                 {qIsWritten ? t("qbank.session.gradingTab") : t("qbank.session.explanation")}
                 {mobileTutorTab === "answer" && (
-                  <motion.span layoutId="qbank-tutor-tab" transition={tabIndicator} className="absolute inset-x-0 -bottom-px h-0.5 bg-primary" />
+                  <Motion.span layoutId="qbank-tutor-tab" transition={tabIndicator} className="absolute inset-x-0 -bottom-px h-0.5 bg-primary" />
                 )}
               </button>
             </div>
@@ -2052,9 +2052,9 @@ export function QuizView({
             {q ? (
               <>
                 {/* Carousel wrapper — on mobile in split mode this is a
-                    horizontal motion.div driven by swipeX; on desktop it's
+                    horizontal Motion.div driven by swipeX; on desktop it's
                     contents (transparent to layout). */}
-                <motion.div
+                <Motion.div
                   style={mobileTabsActive ? { x: swipeX } : undefined}
                   className={mobileTabsActive ? "flex h-full" : "contents"}
                 >
@@ -2065,7 +2065,7 @@ export function QuizView({
                       In continuous mode: full-width, single column.
                       Always mounted with stable width — solved↔unsolved only
                       swaps panel content, never the structure. */}
-                  <motion.div
+                  <Motion.div
                     className={cn(
                       "osler-qbank-qcol",
                       contentRtl && "osler-content-ar",
@@ -2115,7 +2115,7 @@ export function QuizView({
                         </div>
                       )}
                     </div>
-                  </motion.div>
+                  </Motion.div>
 
                   {/* Right column: explanation / evaluation (split-screen in tutor mode only).
                       In continuous mode the explanation is rendered inside each
@@ -2203,7 +2203,7 @@ export function QuizView({
                     <div aria-hidden className={proximityEnabled ? "w-0 shrink-0 opacity-0" : "w-2 -mx-1 shrink-0"} />
                   ))}
                   {isSplitMode && (
-                    <motion.div
+                    <Motion.div
                       ref={proximityEnabled ? proximityAcolRef : undefined}
                       className={cn(
                         "osler-qbank-acol relative",
@@ -2254,7 +2254,7 @@ export function QuizView({
                            itself; only the button grabs. It clears as the
                            panel slides over it. */
                         <AnimatePresence initial={false}>
-                          <motion.div
+                          <Motion.div
                             key="prox-rail-toggle"
                             /* Pinned to the column's START edge — the side
                                the question column is on, which is where the
@@ -2276,7 +2276,7 @@ export function QuizView({
                             >
                               <PanelRightOpen className={cn("size-4", contentRtl && "-scale-x-100")} />
                             </Button>
-                          </motion.div>
+                          </Motion.div>
                         </AnimatePresence>
                       )}
                       {/* The panel content — the box that SLIDES.
@@ -2290,7 +2290,7 @@ export function QuizView({
                           along the same path). Without proximity the wrapper
                           generates no box (`contents`), so the plain split
                           lays out exactly as before. */}
-                      <motion.div
+                      <Motion.div
                         className={
                           proximityEnabled && splitWidth > 0
                             ? "absolute inset-y-0 end-0 flex min-h-0 flex-col bg-muted/20"
@@ -2390,10 +2390,10 @@ export function QuizView({
                           </div>
                         </div>
                       )}
-                      </motion.div>
-                    </motion.div>
+                      </Motion.div>
+                    </Motion.div>
                   )}
-                </motion.div>
+                </Motion.div>
               </>
             ) : (
               <div className="flex-1 flex items-center justify-center py-16">
@@ -2713,14 +2713,14 @@ export function QuizView({
       {/* Keyboard shortcuts help */}
       <AnimatePresence>
         {showShortcuts && (
-          <motion.div
+          <Motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
             onClick={() => setShowShortcuts(false)}
           >
-            <motion.div
+            <Motion.div
               initial={{ scale: 0.95, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.95, opacity: 0 }}
@@ -2772,8 +2772,8 @@ export function QuizView({
                   ),
                 )}
               </div>
-            </motion.div>
-          </motion.div>
+            </Motion.div>
+          </Motion.div>
         )}
       </AnimatePresence>
 

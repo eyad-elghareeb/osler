@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import { ArrowLeft, ArrowRight } from "lucide-react";
 import { OslerMark } from "@/components/osler/osler-mark";
 
@@ -113,7 +113,7 @@ export function OnboardingWizard({ onComplete }: { onComplete: () => void }) {
           scrolls instead of clipping when a step is taller than the viewport */}
       <div className="h-full overflow-y-auto relative">
         <div className="min-h-full flex items-center justify-center px-4 py-6 sm:p-4 safe-py pt-[max(1.5rem,var(--osler-top-inset,0px))] sm:pt-4">
-          <motion.div
+          <Motion.div
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={MOTION_TRANSITION.slow}
@@ -146,7 +146,7 @@ export function OnboardingWizard({ onComplete }: { onComplete: () => void }) {
               </span>
               <div className="flex-1 flex items-center gap-1.5 justify-end">
                 {STEPS.map((_, i) => (
-                  <motion.span
+                  <Motion.span
                     key={i}
                     className={cn("h-1.5 rounded-full", i <= index ? "bg-primary" : "bg-muted")}
                     initial={false}
@@ -158,9 +158,9 @@ export function OnboardingWizard({ onComplete }: { onComplete: () => void }) {
             </div>
 
             <div className="bg-card border border-border rounded-xl p-6 shadow-e1">
-              <motion.div key={index} {...slide}>
+              <Motion.div key={index} {...slide}>
                 <Step />
-              </motion.div>
+              </Motion.div>
             </div>
 
             <div className="flex items-center gap-2 mt-4">
@@ -180,7 +180,7 @@ export function OnboardingWizard({ onComplete }: { onComplete: () => void }) {
                 {!isLast && <ArrowRight className={cn("size-4", rtl && "rtl-flip-x")} />}
               </Button>
             </div>
-          </motion.div>
+          </Motion.div>
         </div>
       </div>
     </main>

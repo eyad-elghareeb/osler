@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, m as Motion } from "framer-motion";
 import { BookOpen, Loader2, RotateCcw } from "lucide-react";
 import type { Contents, Location, Rendition } from "epubjs";
 import {
@@ -825,7 +825,7 @@ function stripBlockedSectionNodes(contents: Contents): void {
             a book never looks stuck behind a spinner. */}
         <AnimatePresence>
           {status !== "ready" && (
-            <motion.div
+            <Motion.div
               key="epub-landing"
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -876,7 +876,7 @@ function stripBlockedSectionNodes(contents: Contents): void {
                   {t("library.epub.opening")}
                 </div>
               )}
-            </motion.div>
+            </Motion.div>
           )}
         </AnimatePresence>
       </div>

@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { OslerMark } from "@/components/osler/osler-mark";
 import { usePathname, useRouter } from "next/navigation";
-import { motion } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import {
   LayoutDashboard,
   Users,
@@ -584,7 +584,7 @@ function AdminShellInner({ children }: AdminShellProps) {
         </Sheet>
 
         {/* Main content — a static container with NO key and NO enter fade.
-            The previous key={pathname} motion.div remounted the whole subtree
+            The previous key={pathname} Motion.div remounted the whole subtree
             (including AdminProvider) on every sidebar navigation and started
             it at opacity 0, blanking the viewport between pages where VT was
             unavailable. Each admin page already renders its own skeleton /
@@ -744,7 +744,7 @@ function SidebarLink({
        * material, so the active row stays legible in all twelve themes
        * instead of washing out wherever primary is already dark. */}
       {active && (
-        <motion.span
+        <Motion.span
           layoutId={`admin-nav-active-tint-${tintScope}-${collapsed ? "collapsed" : "expanded"}`}
           className="absolute inset-0 rounded-lg border border-primary/30 bg-primary-soft"
           transition={MOTION_SPRING.snappy}

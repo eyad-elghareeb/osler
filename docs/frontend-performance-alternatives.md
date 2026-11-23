@@ -224,9 +224,25 @@ Network evidence from the same runs: the old build fetched **17 `/fonts/*.ttf` f
 boot**; the new build fetches **zero** until a PDF export. The first-load CSS shrank from 410 KB to
 353 KB raw.
 
+### framer-motion `LazyMotion` conversion (follow-up)
+
+The audit measured ~106 KB gzip of framer-motion across six first-load chunks. All `motion.*`
+usages (79 component files, 431 element usages) were rewritten to the lazy `m` component aliased as
+`Motion`, and `AnimationsProvider` now wraps the app in `<LazyMotion features={() => import(...)}>`.
+The feature bundle (`domMax`, for layout/shared-layout/drag/pan) is emitted as an on-demand chunk.
+
+Measured on the same local static server, three runs each:
+
+| Build | First-load JS (gzip) | Lighthouse perf | LCP | TBT |
+|---|---:|---:|---:|---:|
+| Before | 462 KB | 62 / 64 | 14.4 / 13.7 s | 220 / 150 ms |
+| After | 433 KB | 66 / 66 | 13.5 / 13.5 s | 120 / 130 ms |
+
+~29 KB gzip (~6 %) removed from first load, with a small but consistent score/TBT improvement and no
+console errors. An early outlier showed TBT 810 ms; two follow-up runs ruled that out as noise.
+
 ### Deliberately not done yet
 
-- `framer-motion` → `LazyMotion`/`m` codemod (~30–50 KiB estimated, 88 files, medium-high risk).
 - Per-route critical English dictionary (~35–40 KiB, needs new build tooling, high i18n/RTL risk).
 - Static onboarding shell in the prerendered HTML (the real LCP lever, but a behavioural change
   around guest/signed-in flashes — needs its own prototype and browser QA).

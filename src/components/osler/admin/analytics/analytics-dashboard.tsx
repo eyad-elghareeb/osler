@@ -12,7 +12,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, m as Motion } from "framer-motion";
 import {
   BookOpen,
   Cloud,
@@ -328,7 +328,7 @@ export function AnalyticsDashboard() {
       />
 
       <AnimatePresence mode="wait" initial={false}>
-        <motion.div
+        <Motion.div
           key={tab}
           initial={{ opacity: 0, y: 6 }}
           animate={{ opacity: 1, y: 0 }}
@@ -398,7 +398,7 @@ export function AnalyticsDashboard() {
               </section>
             </>
           )}
-        </motion.div>
+        </Motion.div>
       </AnimatePresence>
     </div>
   );

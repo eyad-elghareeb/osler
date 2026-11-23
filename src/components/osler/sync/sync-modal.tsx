@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { m as Motion, AnimatePresence } from "framer-motion";
 import { RefreshCw, Settings2, X, Wifi } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { NetworkSyncPanel } from "./network-sync-panel";
@@ -81,14 +81,14 @@ export function SyncModal({
   return (
     <AnimatePresence>
       {open && (
-        <motion.div
+        <Motion.div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           onClick={handleClose}
         >
-          <motion.div
+          <Motion.div
             ref={panelRef}
             role="dialog"
             aria-modal="true"
@@ -137,8 +137,8 @@ export function SyncModal({
                 {t("common.cancel")}
               </Button>
             </div>
-          </motion.div>
-        </motion.div>
+          </Motion.div>
+        </Motion.div>
       )}
     </AnimatePresence>
   );

@@ -43,7 +43,7 @@ import {
   CommandGroup,
   CommandItem,
 } from "@/components/ui/command";
-import { motion, AnimatePresence, useMotionValue, useReducedMotion } from "framer-motion";
+import { m as Motion, AnimatePresence, useMotionValue, useReducedMotion } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
@@ -338,7 +338,7 @@ interface EmptyStateProps {
 
 export function EmptyState({ icon: Icon, title, description, actions, className }: EmptyStateProps) {
   return (
-    <motion.div
+    <Motion.div
       className={cn("osler-empty", className)}
       initial="hidden"
       animate="visible"
@@ -348,7 +348,7 @@ export function EmptyState({ icon: Icon, title, description, actions, className 
       }}
     >
       {Icon && (
-        <motion.div
+        <Motion.div
           className="osler-empty__icon"
           variants={{
             hidden: { opacity: 0, scale: 0.85, y: 4 },
@@ -361,9 +361,9 @@ export function EmptyState({ icon: Icon, title, description, actions, className 
           }}
         >
           <Icon className="size-6" />
-        </motion.div>
+        </Motion.div>
       )}
-      <motion.h3
+      <Motion.h3
         className="osler-empty__title"
         variants={{
           hidden: { opacity: 0, y: 4 },
@@ -371,9 +371,9 @@ export function EmptyState({ icon: Icon, title, description, actions, className 
         }}
       >
         {title}
-      </motion.h3>
+      </Motion.h3>
       {description && (
-        <motion.p
+        <Motion.p
           className="osler-empty__body"
           variants={{
             hidden: { opacity: 0, y: 4 },
@@ -381,10 +381,10 @@ export function EmptyState({ icon: Icon, title, description, actions, className 
           }}
         >
           {description}
-        </motion.p>
+        </Motion.p>
       )}
       {actions && (
-        <motion.div
+        <Motion.div
           className="flex items-center gap-2 mt-2"
           variants={{
             hidden: { opacity: 0, y: 4 },
@@ -392,9 +392,9 @@ export function EmptyState({ icon: Icon, title, description, actions, className 
           }}
         >
           {actions}
-        </motion.div>
+        </Motion.div>
       )}
-    </motion.div>
+    </Motion.div>
   );
 }
 
@@ -469,7 +469,7 @@ export function LoadingState({ label, size = "md", className, delayMs = 120 }: L
   if (!show) return null;
   const sz = size === "sm" ? "size-5" : size === "lg" ? "size-7" : "size-6";
   return (
-    <motion.div
+    <Motion.div
       className={cn("osler-loading", className)}
       initial={{ opacity: 0, y: 4 }}
       animate={{ opacity: 1, y: 0 }}
@@ -477,7 +477,7 @@ export function LoadingState({ label, size = "md", className, delayMs = 120 }: L
     >
       <Loader2 className={cn(sz, "animate-spin text-muted-foreground")} />
       {label && <span className="text-sm text-muted-foreground">{label}</span>}
-    </motion.div>
+    </Motion.div>
   );
 }
 
@@ -534,7 +534,7 @@ export function StatTile({
   className,
   playOnceKey,
 }: StatTileProps) {
-  const Container = onClick ? motion.button : motion.div;
+  const Container = onClick ? Motion.button : Motion.div;
   let played = false;
   if (playOnceKey) {
     played = playedTileKeys.has(playOnceKey);
@@ -559,13 +559,13 @@ export function StatTile({
       <div className="flex items-center justify-between mb-2">
         <span className="osler-stat-tile__label">{label}</span>
         {Icon && (
-          <motion.span
+          <Motion.span
             className="inline-flex"
             variants={{ hover: { scale: 1.08 } }}
             transition={MOTION_SPRING.push}
           >
             <Icon className={cn("size-4", STAT_TILE_COLOR[color])} />
-          </motion.span>
+          </Motion.span>
         )}
       </div>
       <div className="osler-stat-tile__row">
@@ -687,7 +687,7 @@ export function SegmentedControl<T extends string = string>({
             )}
           >
             {selected && (
-              <motion.span
+              <Motion.span
                 layoutId={`seg-thumb-${label ?? "anon"}`}
                 className="osler-segmented__thumb"
                 transition={MOTION_SPRING.push}
@@ -1132,20 +1132,20 @@ export function AnimatedDisclosure({
         >
           {Icon && <Icon className="size-4 text-muted-foreground shrink-0" />}
           <span className="text-sm font-semibold truncate">{label}</span>
-          <motion.span
+          <Motion.span
             animate={{ rotate: open ? 90 : 0 }}
             transition={MOTION_TRANSITION.quick}
             className="ms-auto text-muted-foreground shrink-0"
             aria-hidden
           >
             <ChevronRight className="size-4" />
-          </motion.span>
+          </Motion.span>
         </button>
         {actions && <div className="flex items-center gap-1 shrink-0">{actions}</div>}
       </div>
       <AnimatePresence initial={false}>
         {open && (
-          <motion.div
+          <Motion.div
             key="content"
             variants={disclosureVariants}
             initial="hidden"
@@ -1154,7 +1154,7 @@ export function AnimatedDisclosure({
             className="overflow-hidden"
           >
             <div className="mt-3 pt-3 border-t border-border">{children}</div>
-          </motion.div>
+          </Motion.div>
         )}
       </AnimatePresence>
     </div>
@@ -1362,7 +1362,7 @@ export function SelectableCard({
   ...rest
 }: SelectableCardProps) {
   return (
-    <motion.button
+    <Motion.button
       type="button"
       onClick={onClick}
       disabled={disabled}
@@ -1399,7 +1399,7 @@ export function SelectableCard({
         )}
       </span>
       {trailing}
-    </motion.button>
+    </Motion.button>
   );
 }
 
@@ -1555,7 +1555,7 @@ export function PackSheetFooter({ children, className }: PackSheetFooterProps) {
 }
 
 /* ─── SectionList ─────────────────────────────────────────────────────
- * Stagger-animated list wrapper. Renders `<motion.div variants={staggerContainer}
+ * Stagger-animated list wrapper. Renders `<Motion.div variants={staggerContainer}
  * initial="hidden" animate="visible">` and lets children opt in via
  * `variants={fadeUp}`. Use for grids of cards, recent-session lists, etc.
  * — replaces the hand-rolled `osler-fade-in` + `animationDelay` pattern.
@@ -1568,19 +1568,19 @@ interface SectionListProps {
 
 export function SectionList({ children, className }: SectionListProps) {
   return (
-    <motion.div
+    <Motion.div
       variants={staggerContainer}
       initial="hidden"
       animate="visible"
       className={className}
     >
       {children}
-    </motion.div>
+    </Motion.div>
   );
 }
 
 /* ─── SectionItem ─────────────────────────────────────────────────────
- * Pair with `<SectionList>` — renders a `<motion.div variants={fadeUp}>`
+ * Pair with `<SectionList>` — renders a `<Motion.div variants={fadeUp}>`
  * that fades + lifts into place as part of a staggered list.
  */
 
@@ -1591,16 +1591,16 @@ interface SectionItemProps {
 
 export function SectionItem({ children, className }: SectionItemProps) {
   return (
-    <motion.div variants={fadeUp} className={className}>
+    <Motion.div variants={fadeUp} className={className}>
       {children}
-    </motion.div>
+    </Motion.div>
   );
 }
 
 /* ─── SwipeableSheetContent ───────────────────────────────────────────
  * Bottom sheet whose ENTIRE surface — background, border, radius, close
  * button and content — tracks the finger. It renders the sheet shell
- * itself on a motion element (motion.create on Radix's Dialog Content)
+ * itself on a motion element (Motion.create on Radix's Dialog Content)
  * instead of nesting a drag wrapper inside <SheetContent>: a body-only
  * wrapper leaves the shell parked while its children slide out of it.
  *
@@ -1636,7 +1636,7 @@ type SheetContentProps = Omit<
   React.ComponentProps<typeof SheetPrimitive.Content>,
   "onDrag" | "onDragStart" | "onDragEnd" | "onAnimationStart"
 >;
-const MotionSheetContent = motion.create(
+const MotionSheetContent = Motion.create(
   SheetPrimitive.Content as React.ForwardRefExoticComponent<
     SheetContentProps & React.RefAttributes<HTMLDivElement>
   >,
@@ -1987,7 +1987,7 @@ export function SwipeableSheetContent({ onClose, className, children, ...props }
  * (Render inside <Sheet open onOpenChange> like any sheet content.)
  */
 
-const MotionSideSheetContent = motion.create(
+const MotionSideSheetContent = Motion.create(
   SheetPrimitive.Content as React.ForwardRefExoticComponent<
     SheetContentProps & React.RefAttributes<HTMLDivElement>
   >,

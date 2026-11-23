@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import {
   Settings as SettingsIcon,
   Palette,
@@ -239,14 +239,14 @@ export default function AdminSettingsPage() {
                 (AnimatePresence mode="wait") blanked the pane between section
                 switches; same recipe as the main settings view. */}
             <div className="min-w-0">
-              <motion.div
+              <Motion.div
                 key={section}
                 initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={MOTION_TRANSITION.quick}
               >
                 {renderSection(section)}
-              </motion.div>
+              </Motion.div>
             </div>
           </div>
       </AdminPageFrame>

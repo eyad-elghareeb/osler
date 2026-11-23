@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { m as Motion, AnimatePresence } from "framer-motion";
 import { TrendingUp, CalendarCheck, Hourglass, Target, CheckCircle2, Award } from "lucide-react";
 import { streak, dailyGoal, type StreakData, type DailyActivity } from "@/lib/osler/storage";
 import { useI18n } from "@/components/osler/i18n-provider";
@@ -36,7 +36,7 @@ function FlameCounter({ count, active }: { count: number; active: boolean }) {
       </div>
 
       <div>
-        <motion.div
+        <Motion.div
           key={count}
           initial={{ scale: 0.7, opacity: 0 }}
           animate={{ scale: 1, opacity: 1 }}
@@ -47,7 +47,7 @@ function FlameCounter({ count, active }: { count: number; active: boolean }) {
           )}
         >
           {count}
-        </motion.div>
+        </Motion.div>
       </div>
     </div>
   );
@@ -241,7 +241,7 @@ export const StreakCard = React.memo(function StreakCard() {
             </div>
           </div>
 
-          <motion.button
+          <Motion.button
             type="button"
             onClick={openGoal}
             aria-label={t("dash.goal.title")}
@@ -256,7 +256,7 @@ export const StreakCard = React.memo(function StreakCard() {
               strokeWidth={8}
               gap={3}
             />
-          </motion.button>
+          </Motion.button>
         </div>
       </div>
 
@@ -338,7 +338,7 @@ export function StreakRestoreBanner({ deadline }: { deadline: number }) {
   const fraction = Math.max(0.02, Math.min(1, remainingMs / (48 * 3_600_000)));
 
   return (
-    <motion.div
+    <Motion.div
       initial={{ opacity: 0, y: -4 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: -4 }}
@@ -351,7 +351,7 @@ export function StreakRestoreBanner({ deadline }: { deadline: number }) {
         <span className="ms-auto tabular-nums">{t("dash.streak.timeLeft", { time })}</span>
       </div>
       <div className="mt-2 h-1 rounded-full bg-warning/20 overflow-hidden">
-        <motion.div
+        <Motion.div
           className="h-full w-full rounded-full bg-warning origin-left rtl:origin-right"
           initial={false}
           animate={{ scaleX: fraction }}
@@ -359,7 +359,7 @@ export function StreakRestoreBanner({ deadline }: { deadline: number }) {
         />
       </div>
       <p className="mt-1.5 text-[11px] text-warning/80">{t("dash.streak.keepGoing")}</p>
-    </motion.div>
+    </Motion.div>
   );
 }
 

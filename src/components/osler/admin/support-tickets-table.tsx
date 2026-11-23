@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, m as Motion } from "framer-motion";
 import { disclosureVariants } from "@/lib/osler/motion";
 import {
   BookOpen,
@@ -231,7 +231,7 @@ function ReportedQuestion({ question, assetBase }: {
           </button>
           <AnimatePresence initial={false}>
             {showExplanation && (
-              <motion.div
+              <Motion.div
                 key="explanation"
                 variants={disclosureVariants}
                 initial="hidden"
@@ -243,7 +243,7 @@ function ReportedQuestion({ question, assetBase }: {
                   className="osler-prose text-xs text-muted-foreground break-words pt-1"
                   dangerouslySetInnerHTML={{ __html: rich(question.explanation) }}
                 />
-              </motion.div>
+              </Motion.div>
             )}
           </AnimatePresence>
         </div>

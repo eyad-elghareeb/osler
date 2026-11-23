@@ -12,7 +12,7 @@
  */
 
 import * as React from "react";
-import { motion } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import {
   Search as SearchIcon,
   BookOpen,
@@ -388,7 +388,7 @@ export function GlobalSearchPanel({
               {visibleGroups.map((group) => {
                 const Icon = KIND_ICON[group.kind];
                 return (
-                  <motion.div
+                  <Motion.div
                     key={group.kind}
                     initial={{ opacity: 0, y: 4 }}
                     animate={{ opacity: 1, y: 0 }}
@@ -452,7 +452,7 @@ export function GlobalSearchPanel({
                         </div>
                       )}
                     </div>
-                  </motion.div>
+                  </Motion.div>
                 );
               })}
           </div>

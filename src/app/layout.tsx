@@ -330,14 +330,18 @@ export default function RootLayout({
               <OslerSessionProvider>
                 <RouteGuard>
                   <AnalyticsProvider>
-                    <AnimationsProvider>{children}</AnimationsProvider>
+                    <AnimationsProvider>
+                      {children}
+                      {/* Account-switch / guest-upgrade conflict prompt. Mounted at
+                          the root layout (not inside AppShell) so it can also fire
+                          on /login after a register — the user picks a resolution
+                          before the RouteGuard redirects them to the app. Inside
+                          AnimationsProvider so its lazy `m` components get a
+                          LazyMotion renderer. */}
+                      <AccountConflictDialog />
+                    </AnimationsProvider>
                   </AnalyticsProvider>
                 </RouteGuard>
-                {/* Account-switch / guest-upgrade conflict prompt. Mounted at
-                    the root layout (not inside AppShell) so it can also fire
-                    on /login after a register — the user picks a resolution
-                    before the RouteGuard redirects them to the app. */}
-                <AccountConflictDialog />
               </OslerSessionProvider>
             </OslerI18nProvider>
           </OslerThemeProvider>

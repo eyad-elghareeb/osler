@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import {
   BookOpenCheck,
   CalendarClock,
@@ -330,7 +330,7 @@ export function FlashcardSessionDialog({
         className="flex max-h-[min(920px,calc(100dvh-1.5rem))] flex-col overflow-hidden p-0 sm:max-w-2xl"
         data-walkthrough="flash-session"
       >
-        <motion.div
+        <Motion.div
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={MOTION_TRANSITION.normal}
@@ -606,7 +606,7 @@ export function FlashcardSessionDialog({
               </Button>
             </div>
           </DialogFooter>
-        </motion.div>
+        </Motion.div>
       </DialogContent>
     </Dialog>
   );
