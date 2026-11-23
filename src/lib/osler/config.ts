@@ -978,6 +978,7 @@ const STORAGE_KEY = "osler-config-cache";
 
 let cached: OslerConfig | null = null;
 let loadingPromise: Promise<OslerConfig> | null = null;
+let bootPromise: Promise<OslerConfig> | null = null;
 
 /**
  * Deep clone for config-shaped data.
@@ -1273,6 +1274,29 @@ function preconnectCloudApi(cfg: OslerConfig): void {
     if (crossOrigin) link.crossOrigin = "anonymous";
     document.head.appendChild(link);
   }
+}
+
+/**
+ * Boot-time config read: the static bundle file ONLY, never the cross-origin
+ * `/v1/config` overlay. Session restoration only needs to know whether cloud
+ * is enabled and which session keys to look for; waiting for the Worker here
+ * transferred its cold-start/RTT straight into first meaningful paint (a
+ * 2-second delayed Worker cost ~16 seconds of LCP in an A/B run). The full
+ * overlay still loads in the background via `loadConfig()`.
+ */
+export function loadBootConfig(): Promise<OslerConfig> {
+  if (bootPromise) return bootPromise;
+  bootPromise = (async () => {
+    try {
+      const res = await fetch(CONFIG_URL, { signal: AbortSignal.timeout(4000) });
+      if (!res.ok) throw new Error(`config ${res.status}`);
+      return mergeConfig((await res.json()) as unknown);
+    } catch {
+      // localStorage mirror first, then defaults — same fallback as loadConfig.
+      return getConfig();
+    }
+  })();
+  return bootPromise;
 }
 
 /**

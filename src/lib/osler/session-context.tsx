@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
 import {
   CLOUD_SYNC_PREF_EVENT,
   CloudApiError,
-  cloudEnabled,
   consumeGoogleLogin,
   fetchRemoteDataSummary,
   getCloudSyncEnabled,
@@ -28,7 +27,7 @@ import {
 } from "@/lib/osler/cloud";
 import { flushPendingTickets } from "@/lib/osler/support";
 import { maybeReportGuestPresence } from "@/lib/osler/guest-presence";
-import { getConfig, isConfigCached } from "@/lib/osler/config";
+import { getConfig, isConfigCached, loadBootConfig, loadConfig } from "@/lib/osler/config";
 import { hasConflict, claimGuestScopedSettings, setActiveAccountScope, storage, type DataSummary } from "@/lib/osler/storage";
 
 interface SessionContextType {
@@ -213,7 +212,11 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
     void (async () => {
       let refreshFailed = false;
       try {
-        const isCloud = await cloudEnabled();
+        // Read the static config only — never await the cross-origin Worker
+        // overlay here. Warm the full overlay in the background instead.
+        const bootConfig = await loadBootConfig();
+        const isCloud = !!bootConfig.cloud.enabled;
+        void loadConfig();
 
         // 1. Valid cloud session — sessionStorage fast path, then the
         //    localStorage mirror (so a new tab / browser restart keeps the
