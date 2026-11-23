@@ -273,6 +273,22 @@ matters more than build speed — Cloudflare still documents OpenNext as a suppo
 font/ESM/SW compatibility cost once on the current URL, with instant rollback (redeploy the previous
 Pages build), is preferable to discovering those gaps during a domain cutover.
 
+### Agreed operational timing
+
+- **After midterms (mid-semester):** deploy the vinext static-export build to the existing Pages
+  project. This is a routine frontend release — same URL, same Worker, same PWA scope. Rollback is a
+  redeploy of the previous build. Schedule it outside midterm/exam peak to avoid hiccups.
+- **Remaining semester:** continue normal feature work; mirror each logical commit to `osler-mu61`
+  with `scripts/mirror-commit-to-instance-staged.mjs` and verify with `check-instance-parity.mjs`.
+  In parallel, prepare the hosting migration (domain registration, zone, Worker config, `_headers`
+  port, route/domain cutover rehearsal, offline E2E on the new hostname).
+- **Between semesters:** launch the clean new-semester instance on Workers with the custom domain,
+  leave `pages.dev` as a 301, and fold any new-semester changes into that deployment.
+
+What is *not* literally seamless: the service-worker build id changes, so cached shells/chunks rotate
+on next load (normal behaviour, already handled by the SW's generation logic), and installed PWAs
+keep the old scope until the hosting cutover, when a reinstall notice is needed.
+
 ### Unknowns the PoC must settle
 
 1. Does vinext actually parse `next.config.ts` (docs only explicitly promise `.js`)?
