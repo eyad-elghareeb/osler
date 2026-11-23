@@ -9,7 +9,7 @@
  */
 
 import * as React from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, m as Motion } from "framer-motion";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/osler/i18n-provider";
@@ -260,7 +260,7 @@ export function CalendarView({ board, items, subjectById, onOpenItem, onSchedule
       {/* "+N more" day sheet: full list for a crowded day. */}
       <AnimatePresence>
         {openDay && (
-          <motion.div
+          <Motion.div
             className="absolute inset-0 z-30 flex items-center justify-center bg-background/60 p-4"
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
@@ -289,7 +289,7 @@ export function CalendarView({ board, items, subjectById, onOpenItem, onSchedule
                 ))}                {openDayItems.length === 0 && <p className="py-4 text-center text-xs text-muted-foreground">{t("studyTracker.table.empty")}</p>}
               </div>
             </div>
-          </motion.div>
+          </Motion.div>
         )}
       </AnimatePresence>
     </div>

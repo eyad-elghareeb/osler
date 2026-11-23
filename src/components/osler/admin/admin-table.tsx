@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { Search, ChevronLeft, ChevronRight, type LucideIcon } from "lucide-react";
-import { motion } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -152,7 +152,7 @@ export function AdminTable<T>({
             </thead>
             <tbody>
               {data.map((item, i) => (
-                <motion.tr
+                <Motion.tr
                   key={rowKey(item)}
                   initial={{ opacity: 0 }}
                   animate={{ opacity: 1 }}
@@ -171,7 +171,7 @@ export function AdminTable<T>({
                       {col.render(item, i)}
                     </td>
                   ))}
-                </motion.tr>
+                </Motion.tr>
               ))}
             </tbody>
           </table>

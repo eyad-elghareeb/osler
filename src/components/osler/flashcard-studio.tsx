@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import {
   Layers,
   RotateCcw,
@@ -1383,7 +1383,7 @@ function FlashcardStudioInner({
               {/* Keyed by reveal state so the deletion morphs with a gentle
                   lift each flip; the swap itself is instant (no exit wait),
                   only the entrance animates. Transform-only: no reflow. */}
-              <motion.div
+              <Motion.div
                 key={isFlipped ? "revealed" : "hidden"}
                 initial={{ opacity: 0, y: 8, scale: 0.99 }}
                 animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -1395,7 +1395,7 @@ function FlashcardStudioInner({
                 dangerouslySetInnerHTML={{ __html: html }}
               />
               {isFlipped && (card.extra || backImages.length > 0) && (
-                <motion.div
+                <Motion.div
                   initial={{ opacity: 0, y: 10 }}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ ...MOTION_TRANSITION.base, delay: 0.1 }}
@@ -1411,7 +1411,7 @@ function FlashcardStudioInner({
                     />
                   )}
                   {renderImages(backImages, packPath)}
-                </motion.div>
+                </Motion.div>
               )}
               </div>
             </div>
@@ -1441,7 +1441,7 @@ function FlashcardStudioInner({
               dangerouslySetInnerHTML={{ __html: renderCardMarkdown(card.front ?? "", packPath) }}
             />
           </div>
-          <motion.div
+          <Motion.div
             className="flex-1 min-h-0 flex flex-col overflow-y-auto overscroll-contain osler-scroll bg-[color-mix(in_oklch,var(--primary)_4%,var(--card))] rounded-b-xl"
             aria-hidden={!isFlipped}
             // The answer layer is mounted (it slides up from underneath) but a
@@ -1464,7 +1464,7 @@ function FlashcardStudioInner({
               <Sparkles className="size-3" />
               {t("flash.answer")}
             </div>
-            <motion.div
+            <Motion.div
               className="w-full max-w-3xl osler-prose osler-card-prose"
               style={cardType}
               dir={dirForContent(cardLangById.get(card.id))}
@@ -1479,11 +1479,11 @@ function FlashcardStudioInner({
             />
             {renderImages(backImages, packPath)}
             </div>
-          </motion.div>
+          </Motion.div>
         </div>
         {/* Front cover — content dissolves, then the empty shell collapses
             upward to reveal the answer rising underneath. */}
-        <motion.div
+        <Motion.div
           className="absolute inset-0 flex flex-col overflow-y-auto overscroll-contain osler-scroll bg-card rounded-xl"
           style={{ originY: 0, pointerEvents: isFlipped ? "none" : "auto" }}
           aria-hidden={isFlipped}
@@ -1500,7 +1500,7 @@ function FlashcardStudioInner({
               : MOTION_TRANSITION.slow
           }
         >
-          <motion.div
+          <Motion.div
             className="m-auto flex w-full flex-col items-center px-6 sm:px-10 py-8"
             animate={{ opacity: isFlipped ? 0 : 1, y: isFlipped ? -10 : 0 }}
             transition={
@@ -1521,8 +1521,8 @@ function FlashcardStudioInner({
               lang={cardLangById.get(card.id) ?? undefined}
               dangerouslySetInnerHTML={{ __html: renderCardMarkdown(card.front ?? "", packPath) }}
             />
-          </motion.div>
-        </motion.div>
+          </Motion.div>
+        </Motion.div>
       </div>
     );
   };
@@ -2000,14 +2000,14 @@ function FlashcardStudioInner({
     return (
       <div className="h-full overflow-y-auto osler-scroll">
         <div className="max-w-lg mx-auto px-4 py-16 text-center">
-          <motion.div
+          <Motion.div
             initial={{ scale: 0.8, opacity: 0 }}
             animate={{ scale: 1, opacity: 1 }}
             transition={MOTION_SPRING.soft}
             className="size-20 rounded-full bg-success/15 border-2 border-success/30 flex items-center justify-center mx-auto mb-6"
           >
             <Brain className="size-9 text-success" />
-          </motion.div>
+          </Motion.div>
 
           <h2 className="text-2xl font-bold tracking-tight mb-2">{t("flash.session.completeTitle")}</h2>
           <p className="text-sm text-muted-foreground mb-8">
@@ -2232,7 +2232,7 @@ function FlashcardStudioInner({
             <div className="text-[11px] uppercase tracking-wider text-muted-foreground text-center mb-2 h-4">
               {t(flipped ? "flash.ratePrompt" : "flash.rateHint")}
             </div>
-            <motion.div
+            <Motion.div
               className={cn("grid grid-cols-4 gap-1.5", !flipped && "opacity-30")}
               animate={{ y: flipped ? 0 : 4 }}
               transition={MOTION_TRANSITION.fast}
@@ -2281,7 +2281,7 @@ function FlashcardStudioInner({
                 icon={Zap}
                 onRate={rateCard}
               />
-            </motion.div>
+            </Motion.div>
             {/* Only the bindings that are NOT already printed on a button —
                 the rating digits live in each RateButton's own kbd chip, and
                 duplicating them here cost four labels and a line of height. */}
@@ -2456,7 +2456,7 @@ function FlashcardStudioInner({
     // WEBKIT-FLEX-HEIGHT FIX: flex sizing (not a `h-full` percentage chain)
     // down to the NavigationStack — older WebKit collapses the percentage
     // chain inside a flexed parent and the whole hub renders invisible.
-    <motion.div {...swipeDismissProps} className="flex-1 min-h-0 flex flex-col w-full">
+    <Motion.div {...swipeDismissProps} className="flex-1 min-h-0 flex flex-col w-full">
       <NavigationStack
         className="flex-1 min-h-0"
         homeClassName=""
@@ -2474,7 +2474,7 @@ function FlashcardStudioInner({
       />
       {sessionDialog}
       {resetDialog}
-    </motion.div>
+    </Motion.div>
   );
 }
 

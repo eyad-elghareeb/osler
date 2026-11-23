@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import {
   ArrowRight,
   BookOpen,
@@ -476,7 +476,7 @@ export function Dashboard({
             Falls back to the most-recently-studied pack when there's no
             active session, so the hero card is never empty. */}
         {activeSession ? (
-          <motion.button
+          <Motion.button
             type="button"
             data-walkthrough="dash-continue"
             initial={{ opacity: 0, y: 6 }}
@@ -537,7 +537,7 @@ export function Dashboard({
                 {t("common.resume")}
               </span>
             </div>
-          </motion.button>
+          </Motion.button>
         ) : continueItem ? (
           <ContinueHeroCard
             item={continueItem}
@@ -548,7 +548,7 @@ export function Dashboard({
             onOpenVideo={(id) => navigate("videos", { video: id })}
           />
         ) : (
-          <motion.div
+          <Motion.div
             data-walkthrough="dash-continue"
             initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
@@ -588,7 +588,7 @@ export function Dashboard({
                 </Button>
               </div>
             </div>
-          </motion.div>
+          </Motion.div>
         )}
 
         {/* Stat cards */}
@@ -677,14 +677,14 @@ export function Dashboard({
         {recentPacks.length > 0 ? (
           <>
             <SectionHeading>{t("dash.recentActivity")}</SectionHeading>
-            <motion.div
+            <Motion.div
               variants={staggerContainerSlow}
               initial="hidden"
               animate="visible"
               className="grid grid-cols-1 md:grid-cols-2 gap-3"
             >
               {recentPacks.map(({ node, progress }) => (
-                <motion.button
+                <Motion.button
                   key={node.uid}
                   type="button"
                   variants={fadeUp}
@@ -725,9 +725,9 @@ export function Dashboard({
                       </div>
                     </div>
                   </div>
-                </motion.button>
+                </Motion.button>
               ))}
-            </motion.div>
+            </Motion.div>
           </>
         ) : null}
       </div>
@@ -805,7 +805,7 @@ function ContinueHeroCard({
           : () => onOpenArticle(item.article.file);
 
   return (
-    <motion.div
+    <Motion.div
       data-walkthrough="dash-continue"
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
@@ -880,7 +880,7 @@ function ContinueHeroCard({
           <ArrowRight className={cn("size-4", rtl && "rtl-flip-x")} />
         </Button>
       </div>
-    </motion.div>
+    </Motion.div>
   );
 }
 
@@ -930,7 +930,7 @@ function QuickAction({
 }) {
   const { rtl } = useI18n();
   return (
-    <motion.button
+    <Motion.button
       type="button"
       data-walkthrough={walkthrough}
       onClick={onClick}
@@ -955,6 +955,6 @@ function QuickAction({
           rtl && "rtl-flip-x",
         )}
       />
-    </motion.button>
+    </Motion.button>
   );
 }

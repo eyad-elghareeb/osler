@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { motion, useReducedMotion } from "framer-motion";
+import { m as Motion, useReducedMotion } from "framer-motion";
 import { ThinkingOrb, type OrbSize, type OrbState } from "thinking-orbs";
 import { cn } from "@/lib/utils";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
@@ -41,7 +41,7 @@ export function ThinkingStatus({
           before fading the new one in, leaving a visible text gap every
           interval tick while the orb kept pulsing. The swap is instant and
           only the incoming label fades. */}
-      <motion.span
+      <Motion.span
         key={idx}
         initial={reduce ? false : { opacity: 0, y: 3 }}
         animate={{ opacity: 1, y: 0 }}
@@ -49,7 +49,7 @@ export function ThinkingStatus({
         className={cn("text-muted-foreground", labelClassName)}
       >
         {active.label}
-      </motion.span>
+      </Motion.span>
     </span>
   );
 }

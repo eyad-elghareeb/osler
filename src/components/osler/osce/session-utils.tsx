@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import { Award, Brain, CheckCircle2, Dumbbell, MessageCircle, Search, ShieldCheck, Target, Zap, Stethoscope } from "lucide-react";
 import type { AnyContent, ContentTreeNode, OsceContent, OsceStation } from "@/lib/osler/types";
 import type { StringKey } from "@/lib/osler/i18n";
@@ -153,7 +153,7 @@ export function OsceStreamBubble({
     }
   }, [shown, text, onSettled]);
   return (
-    <motion.div
+    <Motion.div
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={MOTION_TRANSITION.quick}
@@ -168,6 +168,6 @@ export function OsceStreamBubble({
       >
         <AiMarkdown text={shown} writing={shown.length < text.length} />
       </div>
-    </motion.div>
+    </Motion.div>
   );
 }

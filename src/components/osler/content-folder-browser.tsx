@@ -27,7 +27,7 @@
  */
 
 import * as React from "react";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, m as Motion, useReducedMotion } from "framer-motion";
 import { ArrowLeft, ChevronRight, Folder, ListChecks, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -213,7 +213,7 @@ export function ContentFolderBrowser({
     >
       <AnimatePresence initial={false}>
         {onToggleAll && scopeUids.length > 0 && (
-          <motion.div
+          <Motion.div
             key="scope-bar"
             initial={{ opacity: 0, y: -offset }}
             animate={{ opacity: 1, y: 0 }}
@@ -234,12 +234,12 @@ export function ContentFolderBrowser({
             >
               {scopeAction}
             </Button>
-          </motion.div>
+          </Motion.div>
         )}
       </AnimatePresence>
       {current ? (
         /* Subfolder view — the children of the folder that is open. */
-        <motion.div
+        <Motion.div
           key={`folder-${stack.map((f) => f.uid).join("/")}`}
           initial={{ opacity: 0, y: offset }}
           animate={{ opacity: 1, y: 0 }}
@@ -274,10 +274,10 @@ export function ContentFolderBrowser({
               />
             ))}
           </div>
-        </motion.div>
+        </Motion.div>
       ) : (
         /* Root view — the top-level folders and the packs in them. */
-        <motion.div
+        <Motion.div
           key="source-root"
           initial={{ opacity: 0, y: offset }}
           animate={{ opacity: 1, y: 0 }}
@@ -306,7 +306,7 @@ export function ContentFolderBrowser({
               />
             ))
           )}
-        </motion.div>
+        </Motion.div>
       )}
     </div>
   );

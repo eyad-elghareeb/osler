@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import { Calculator, X, History, Trash2 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
@@ -500,7 +500,7 @@ export function CalculatorModal({ onClose }: { onClose: () => void }) {
   const numKeys = ["C", "←", "÷", "×", "7", "8", "9", "−", "4", "5", "6", "+", "1", "2", "3", "=", "0", "."] as const;
 
   return (
-    <motion.div
+    <Motion.div
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: 20 }}
@@ -655,6 +655,6 @@ export function CalculatorModal({ onClose }: { onClose: () => void }) {
           })}
         </div>
       </div>
-    </motion.div>
+    </Motion.div>
   );
 }

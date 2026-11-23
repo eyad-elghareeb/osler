@@ -19,7 +19,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { motion } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import {
   ArrowLeft,
   CheckSquare,
@@ -1134,7 +1134,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
   };
 
   return (
-    <motion.div className="flex-1 min-h-0 flex flex-col w-full" {...outerDismiss}>
+    <Motion.div className="flex-1 min-h-0 flex flex-col w-full" {...outerDismiss}>
       <NavigationStack
         className="flex-1 min-h-0"
         subpageClassName="osler-page"
@@ -1144,7 +1144,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
         onBack={popLayer}
       />
       <DragGhost drag={drag} folders={folders} noteCounts={folderNoteCounts} />
-    </motion.div>
+    </Motion.div>
   );
 }
 

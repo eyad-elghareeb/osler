@@ -316,7 +316,7 @@ export const FOCUS_RING_CLASS = "border-primary/60 ring-2 ring-primary/20";
 
 /** Scroll the row tagged `data-focus-id="<id>"` into view on mount. Runs
  *  after a short delay so lazy editors (Milkdown) have mounted and layout
- *  has settled. Respects prefers-reduced-motion.
+ *  has settled. Respects prefers-reduced-Motion.
  *
  *  The pack body loads ASYNCHRONOUSLY — the editor mounts empty and the rows
  *  appear a beat later. A single timer fired before the body landed scrolled

@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { m as Motion, AnimatePresence } from "framer-motion";
 import {
   ChevronRight,
   BookOpen,
@@ -709,7 +709,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
   if (isMobile) {
     return (
       <>
-        <motion.div
+        <Motion.div
           {...swipeDismissProps}
           // Must be a flex column: the NavigationStack below is sized with
           // `flex-1 min-h-0` (see the WEBKIT-FLEX-HEIGHT fix), which only
@@ -719,7 +719,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
           className="flex-1 min-h-0 w-full flex flex-col"
         >
           {mobileLayout}
-        </motion.div>
+        </Motion.div>
         <PdfExportDialog
           open={pdfDialogOpen}
           onOpenChange={setPdfDialogOpen}
@@ -755,17 +755,17 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
     // WEBKIT-FLEX-HEIGHT FIX: flex sizing (not `h-full`) — the parent
     // (.osler-vt-content) is a flex column; a percentage height collapses
     // on older WebKit.
-    <motion.div {...swipeDismissProps} className="flex flex-1 min-h-0 w-full overflow-hidden bg-background">
+    <Motion.div {...swipeDismissProps} className="flex flex-1 min-h-0 w-full overflow-hidden bg-background">
       <AnimatePresence>
         {sidebarOpen && (
-          <motion.div
+          <Motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             className="md:hidden fixed z-40 bg-black/50 inset-0"
             onClick={() => { if (activeFile) setSidebarOpen(false); }}
           >
-            <motion.div
+            <Motion.div
               initial={{ x: rtl ? 300 : -300 }}
               animate={{ x: 0 }}
               exit={{ x: rtl ? 300 : -300 }}
@@ -793,8 +793,8 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
                 treeError={treeError}
                 onRetry={loadLibraryData}
               />
-            </motion.div>
-          </motion.div>
+            </Motion.div>
+          </Motion.div>
         )}
       </AnimatePresence>
 
@@ -887,7 +887,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
                   />
                 </div>
               ) : (
-                <motion.div
+                <Motion.div
                   key={activeFile}
                   initial={{ opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
@@ -924,7 +924,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
                       maxWidth: display.width === "wide" ? "1200px" : undefined,
                     } as React.CSSProperties}
                   />
-                </motion.div>
+                </Motion.div>
               )}
             </div>
           </>
@@ -952,7 +952,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
         onOpenChange={setWalkthroughOpen}
         onAction={handleWalkthroughAction}
       />
-    </motion.div>
+    </Motion.div>
   );
 }
 
@@ -1262,7 +1262,7 @@ function MobileTreeNode({
       </button>
       <AnimatePresence initial={false}>
         {!isCollapsed && (
-          <motion.div
+          <Motion.div
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: "auto", opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
@@ -1285,7 +1285,7 @@ function MobileTreeNode({
                 />
               ))}
             </div>
-          </motion.div>
+          </Motion.div>
         )}
       </AnimatePresence>
     </div>
@@ -1476,7 +1476,7 @@ function MobileReader({
             />
           </div>
         ) : (
-          <motion.div
+          <Motion.div
             key={article.file}
             initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
@@ -1510,7 +1510,7 @@ function MobileReader({
                     : undefined,
               } as React.CSSProperties}
             />
-          </motion.div>
+          </Motion.div>
         )}
       </div>
 
@@ -1521,7 +1521,7 @@ function MobileReader({
           fights the centering. */}
       <AnimatePresence>
         {!toolbarHidden && (
-          <motion.div
+          <Motion.div
             initial={{ y: 64, opacity: 0 }}
             animate={{ y: 0, opacity: 1 }}
             exit={{ y: 64, opacity: 0 }}
@@ -1600,7 +1600,7 @@ function MobileReader({
                 {isBookmarked ? <BookmarkCheck className="size-4" /> : <Bookmark className="size-4" />}
               </button>
             </nav>
-          </motion.div>
+          </Motion.div>
         )}
       </AnimatePresence>
     </div>

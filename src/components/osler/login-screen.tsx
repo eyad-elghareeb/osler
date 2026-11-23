@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import {
   ArrowRight,
   Check,
@@ -488,14 +488,14 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
             "radial-gradient(60% 50% at 50% 35%, color-mix(in oklch, var(--primary) 14%, transparent), transparent 70%)",
         }}
       />
-      <motion.div
+      <Motion.div
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={MOTION_TRANSITION.slow}
         className="w-full max-w-md relative my-auto"
       >
         {/* Brand header — Motion Primitives staggered entrance */}
-        <motion.div
+        <Motion.div
           className="text-center mb-8"
           initial="hidden"
           animate="visible"
@@ -504,7 +504,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
             visible: { transition: { staggerChildren: 0.08, delayChildren: 0.05 } },
           }}
         >
-          <motion.div
+          <Motion.div
             variants={{
               hidden: { scale: 0.9, opacity: 0, y: 6 },
               visible: {
@@ -517,8 +517,8 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
             className="w-16 h-16 mx-auto mb-4"
           >
             <OslerMark className="w-16 h-16 rounded-xl shadow-e2" />
-          </motion.div>
-          <motion.h1
+          </Motion.div>
+          <Motion.h1
             variants={{
               hidden: { opacity: 0, y: 6 },
               visible: { opacity: 1, y: 0, transition: MOTION_TRANSITION.normal },
@@ -526,8 +526,8 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
             className="osler-display text-2xl md:text-3xl font-bold"
           >
             {t("login.title")}
-          </motion.h1>
-          <motion.p
+          </Motion.h1>
+          <Motion.p
             variants={{
               hidden: { opacity: 0, y: 6 },
               visible: { opacity: 1, y: 0, transition: MOTION_TRANSITION.normal },
@@ -535,15 +535,15 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
             className="text-sm text-muted-foreground mt-1 max-w-md mx-auto"
           >
             {t("login.subtitle")}
-          </motion.p>
-        </motion.div>
+          </Motion.p>
+        </Motion.div>
 
         <form
           onSubmit={submit}
           className="bg-card border border-border rounded-xl p-6 space-y-4 shadow-e1"
         >
           {/* Mode heading — re-announces itself on every mode switch. */}
-          <motion.div
+          <Motion.div
             key={cloudMode + (resetToken ? "-token" : "")}
             initial={{ opacity: 0, y: 4 }}
             animate={{ opacity: 1, y: 0 }}
@@ -553,7 +553,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
             <p className="text-xs text-muted-foreground mt-0.5">
               {cloudMode === "reset" && resetToken ? t("login.modeResetTokenDesc") : t(MODE_COPY[cloudMode].desc)}
             </p>
-          </motion.div>
+          </Motion.div>
           {cloudMode === "register" && (
             <div>
               <label htmlFor="display-name" className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
@@ -918,7 +918,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
         <p className="text-center text-[11px] text-muted-foreground mt-6">
           {t("login.footer")}
         </p>
-      </motion.div>
+      </Motion.div>
     </main>
   );
 }

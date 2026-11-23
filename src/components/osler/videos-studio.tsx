@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { m as Motion, AnimatePresence } from "framer-motion";
 import {
   PlayCircle,
   Play,
@@ -748,7 +748,7 @@ export function VideosStudio({
       // Same card animation as the dashboard grids: a shared stagger
       // container orchestrates per-card fadeUp entrances (no hand-rolled
       // per-card delays), with a subtle hover lift + tap scale.
-      <motion.div
+      <Motion.div
         variants={staggerGrid ? staggerContainer : staggerContainerFlat}
         initial="hidden"
         animate="visible"
@@ -757,7 +757,7 @@ export function VideosStudio({
         {displayVideos.map((video, idx) => {
           const lang = video.lang ?? "en";
           return (
-            <motion.button
+            <Motion.button
               key={video.id}
               type="button"
               variants={fadeUp}
@@ -830,10 +830,10 @@ export function VideosStudio({
                   </div>
                 )}
               </div>
-            </motion.button>
+            </Motion.button>
           );
         })}
-      </motion.div>
+      </Motion.div>
     );
   };
 
@@ -1007,7 +1007,7 @@ export function VideosStudio({
       {/* WEBKIT-FLEX-HEIGHT FIX: flex sizing (not a `h-full` percentage chain)
           down to the NavigationStack — older WebKit collapses the percentage
           chain inside a flexed parent and the whole hub renders invisible. */}
-      <motion.div {...swipeDismissProps} className="flex-1 min-h-0 flex flex-col w-full">
+      <Motion.div {...swipeDismissProps} className="flex-1 min-h-0 flex flex-col w-full">
         <NavigationStack
           className="flex-1 min-h-0"
           homeClassName="osler-page"
@@ -1017,7 +1017,7 @@ export function VideosStudio({
           subpage={pathNodes.map((folder, depth) => renderFolderPage(folder, depth))}
           onBack={() => setFolderUidPath((p) => p.slice(0, -1))}
         />
-      </motion.div>
+      </Motion.div>
 
       {activeVideo && (
         <VideoPlayerView
@@ -1903,7 +1903,7 @@ function VideoPlayerView({
                 of which rate the fresh embed actually plays at. */}
             <AnimatePresence>
               {pinnedFlash && (
-                <motion.div
+                <Motion.div
                   key={pinnedFlash.key}
                   initial={{ opacity: 0, scale: 0.8 }}
                   animate={{ opacity: 1, scale: 1 }}
@@ -1915,7 +1915,7 @@ function VideoPlayerView({
                   <span className="rounded-full bg-black/70 px-4 py-2 text-2xl font-bold tabular-nums text-white">
                     {pinnedFlash.rate}×
                   </span>
-                </motion.div>
+                </Motion.div>
               )}
             </AnimatePresence>
           </div>

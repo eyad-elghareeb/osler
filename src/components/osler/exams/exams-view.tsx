@@ -19,7 +19,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { motion } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import {
   ArrowLeft,
   CalendarClock,
@@ -323,7 +323,7 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
   /* ── Render: one result ── */
   if (mode === "result" && resultTarget) {
     return (
-      <motion.div
+      <Motion.div
         {...resultSwipeProps}
         className="flex min-h-0 flex-1 flex-col bg-background"
       >
@@ -332,7 +332,7 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
           attemptId={resultTarget.attemptId}
           onBack={closeResult}
         />
-      </motion.div>
+      </Motion.div>
     );
   }
 
@@ -828,7 +828,7 @@ function ExamRow(props: ({ exam: ExamSummary } | { result: ExamResultSummary }) 
   const auto = isResult ? props.result.autoSubmitted : false;
 
   return (
-    <motion.div
+    <Motion.div
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       className={cn(
@@ -875,7 +875,7 @@ function ExamRow(props: ({ exam: ExamSummary } | { result: ExamResultSummary }) 
           <ChevronRight className="size-3.5 opacity-60" />
         </Button>
       )}
-    </motion.div>
+    </Motion.div>
   );
 }
 

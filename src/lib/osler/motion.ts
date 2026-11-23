@@ -89,7 +89,7 @@ export const MOTION_DURATION = {
 } as const;
 
 export const MOTION_EASE = {
-  /** The one easing curve for all UI motion. */
+  /** The one easing curve for all UI Motion. */
   standard: [0.32, 0.72, 0, 1] as const,
 } as const;
 
@@ -203,7 +203,7 @@ export const scaleIn: Variants = {
 /**
  * Stagger container — children with `variants={fadeUp}` (or any variant
  * with `hidden`/`visible` keys) animate in sequence. Use on the parent
- * `<motion.div variants={staggerContainer} initial="hidden" animate="visible">`.
+ * `<Motion.div variants={staggerContainer} initial="hidden" animate="visible">`.
  *
  * `staggerChildren` is small so lists don't feel slow even with many items.
  */
@@ -280,7 +280,7 @@ export const disclosureVariants: Variants = {
 };
 
 /** Press feedback — a 0.97 scale on tap, restored on release.
- * Use on `motion.button` with `whileTap="press"`. */
+ * Use on `Motion.button` with `whileTap="press"`. */
 export const pressFeedback: Variants = {
   rest: { scale: 1 },
   press: { scale: 0.97, transition: MOTION_TRANSITION.fast },
@@ -314,7 +314,7 @@ export const pageEnter: Variants = {
 
 /**
  * Instagram-carousel-style slide transition for card-based views.
- * Returns `initial`/`animate`/`exit`/`transition` props for a `motion.div`
+ * Returns `initial`/`animate`/`exit`/`transition` props for a `Motion.div`
  * inside `<AnimatePresence mode="wait">`.
  *
  * @param dir  - navigation direction ("next" or "prev")

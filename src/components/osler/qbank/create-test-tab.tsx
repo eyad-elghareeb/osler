@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, m as Motion, useReducedMotion } from "framer-motion";
 import { Minus, Flag, X, Clock, RotateCcw, Plus, ListChecks, Timer as TimerIcon, Sparkles, FileText, Folder, Layers, ArrowUpDown, Tag } from "lucide-react";
 import { ENGINE_META } from "@/lib/osler/content";
 import { buildQuestionPool, filterPoolByTags, filterPoolByProgress, filterPoolByChapters, filterPoolByQuestionType, filterPoolByDifficulty, getChapters, isProgressFilterActive, pickQuestions, poolFamilyForEngine, poolHasSolvedQuestions, sharedPoolFamily, canPoolTogether, toggleProgressFilter, type ChapterSummary, type PoolQuestion, type OnlyMode, type OrderMode, type ProgressResolution } from "@/lib/osler/qbank-pool";
@@ -533,7 +533,7 @@ export function CreateTestTab({
           >
             {t("qbank.create.sources")}
           </SectionHeading>
-          <motion.div layout={!reduceMotion} transition={sourceTransition} className="mt-4 space-y-3">
+          <Motion.div layout={!reduceMotion} transition={sourceTransition} className="mt-4 space-y-3">
             {/* Folder hierarchy browser — shared with the admin export so both
                 surfaces navigate the content tree the same way. */}
             <ContentFolderBrowser
@@ -556,10 +556,10 @@ export function CreateTestTab({
             />
 
             {selectedEntries.length > 0 && (
-              <motion.div layout={!reduceMotion} transition={sourceTransition} className="flex flex-wrap gap-1.5">
+              <Motion.div layout={!reduceMotion} transition={sourceTransition} className="flex flex-wrap gap-1.5">
                 <AnimatePresence initial={false}>
                   {selectedEntries.map(({ node }) => (
-                    <motion.span
+                    <Motion.span
                       key={node.uid}
                       layout={!reduceMotion}
                       initial={{ opacity: 0, scale: reduceMotion ? 1 : 0.96 }}
@@ -576,12 +576,12 @@ export function CreateTestTab({
                       >
                         <X className="size-3" />
                       </button>
-                    </motion.span>
+                    </Motion.span>
                   ))}
                 </AnimatePresence>
-              </motion.div>
+              </Motion.div>
             )}
-          </motion.div>
+          </Motion.div>
         </OslerCard>
 
         {/* Tag filter (P2-3) — question-level tags from selected sources */}

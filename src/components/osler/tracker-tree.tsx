@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, m as Motion, useReducedMotion } from "framer-motion";
 import {
   Check,
   ChevronLeft,
@@ -89,7 +89,7 @@ function SessionsChip({ count }: { count: number }) {
 const Caret = React.memo(function Caret({ open, rtl }: { open: boolean; rtl: boolean }) {
   const Icon = rtl ? ChevronLeft : ChevronRight;
   return (
-    <motion.div
+    <Motion.div
       initial={false}
       animate={{ rotate: open ? (rtl ? -90 : 90) : 0 }}
       transition={MOTION_SPRING.snappy}
@@ -97,7 +97,7 @@ const Caret = React.memo(function Caret({ open, rtl }: { open: boolean; rtl: boo
       aria-hidden="true"
     >
       <Icon className="size-3.5" />
-    </motion.div>
+    </Motion.div>
   );
 });
 
@@ -476,7 +476,7 @@ export function TrackerTree({
           {row}
           <AnimatePresence initial={false}>
             {isOpen && (
-              <motion.div
+              <Motion.div
                 initial={{ height: 0, opacity: 0 }}
                 animate={{ height: "auto", opacity: 1 }}
                 exit={{ height: 0, opacity: 0 }}
@@ -497,7 +497,7 @@ export function TrackerTree({
                     {renderNodes(node.children, depth + 1)}
                   </div>
                 </div>
-              </motion.div>
+              </Motion.div>
             )}
           </AnimatePresence>
         </div>

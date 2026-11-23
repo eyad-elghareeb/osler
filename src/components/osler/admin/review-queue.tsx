@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ClipboardList, CheckCircle2, XCircle, UploadCloud, FolderOpen, Loader2, ArrowUpDown, Pencil, Eye } from "lucide-react";
-import { motion } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
@@ -684,7 +684,7 @@ export function ReviewQueue() {
                 (progress?.kind === "approve" || progress?.kind === "reject") &&
                 (progress.currentIds?.includes(item.id) ?? progress.currentId === item.id);
               return (
-                <motion.div
+                <Motion.div
                   key={item.id}
                   initial={firstPaint ? { opacity: 0, y: 8 } : false}
                   animate={{ opacity: 1, y: 0 }}
@@ -777,7 +777,7 @@ export function ReviewQueue() {
                       {t("admin.review.reject")}
                     </Button>
                   </div>
-                </motion.div>
+                </Motion.div>
               );
             })}
           </section>
@@ -856,7 +856,7 @@ export function ReviewQueue() {
               {stagedGroups.map((group, i) => {
                 const active = preview?.kind === "stagedGroup" && preview.group.dir === group.dir;
                 return (
-                  <motion.div
+                  <Motion.div
                     key={group.dir}
                     initial={{ opacity: 0, y: 8 }}
                     animate={{ opacity: 1, y: 0 }}
@@ -931,7 +931,7 @@ export function ReviewQueue() {
                         {t("admin.review.discard")}
                       </Button>
                     </div>
-                  </motion.div>
+                  </Motion.div>
                 );
               })}
             </div>

@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { m as Motion, AnimatePresence } from "framer-motion";
 import {
   Wifi,
   Smartphone,
@@ -197,7 +197,7 @@ export function NetworkSyncPanel() {
           clobbering each other. */}
       <AnimatePresence>
         {incoming.map((req) => (
-          <motion.div
+          <Motion.div
             key={req.peerId}
             initial={{ opacity: 0, y: 8, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -260,7 +260,7 @@ export function NetworkSyncPanel() {
                 </div>
               </div>
             </Card>
-          </motion.div>
+          </Motion.div>
         ))}
       </AnimatePresence>
 

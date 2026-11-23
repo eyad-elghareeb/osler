@@ -7,7 +7,7 @@
  * prefers-reduced-motion) disables it in one place.
  */
 
-import { motion } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import { Flame } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -26,13 +26,13 @@ export function AnimatedFlame({
   active?: boolean;
 }) {
   return (
-    <motion.span
+    <Motion.span
       className="inline-flex"
       style={{ transformOrigin: "50% 88%" }}
       animate={active ? { rotate: [-2.5, 2.5, -2.5] } : undefined}
       transition={active ? { duration: 2.8, repeat: Infinity, ease: "easeInOut" } : undefined}
     >
-      <motion.span
+      <Motion.span
         className="inline-flex"
         style={{ transformOrigin: "50% 88%" }}
         animate={
@@ -47,7 +47,7 @@ export function AnimatedFlame({
         }
       >
         <Flame className={cn(className)} />
-      </motion.span>
-    </motion.span>
+      </Motion.span>
+    </Motion.span>
   );
 }

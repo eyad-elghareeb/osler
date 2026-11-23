@@ -32,7 +32,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { LoadingState, SegmentedControl } from "@/components/osler/ui-primitives";
 import { haptic } from "@/lib/osler/native";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, m as Motion } from "framer-motion";
 import { loadConfig, type CurriculumCourse, type CurriculumLecture } from "@/lib/osler/config";
 import { loadCategoryTrees } from "@/lib/osler/content";
 import { loadArticleTree } from "@/lib/osler/articles";
@@ -251,7 +251,7 @@ export function LinkPicker({ open, onOpenChange, onAttach, onAttachMany }: LinkP
         )}
 
           <AnimatePresence mode="wait" initial={false}>
-            <motion.div
+            <Motion.div
               key={mode}
               initial={{ opacity: 0, y: 4 }}
               animate={{ opacity: 1, y: 0 }}
@@ -272,7 +272,7 @@ export function LinkPicker({ open, onOpenChange, onAttach, onAttachMany }: LinkP
                   rtl={rtl}
                 />
               )}
-            </motion.div>
+            </Motion.div>
           </AnimatePresence>
         </div>
       </DialogContent>

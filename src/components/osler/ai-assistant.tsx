@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { m as Motion, AnimatePresence } from "framer-motion";
 import {
   Bot,
   Send,
@@ -441,7 +441,7 @@ export function AiAssistant({
       {/* Settings panel */}
       <AnimatePresence>
         {showSettings && (
-          <motion.div
+          <Motion.div
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: "auto", opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
@@ -499,7 +499,7 @@ export function AiAssistant({
                 </select>
               </div>
             </div>
-          </motion.div>
+          </Motion.div>
         )}
       </AnimatePresence>
 
@@ -515,7 +515,7 @@ export function AiAssistant({
           </button>
           <AnimatePresence>
             {showContext && (
-              <motion.div
+              <Motion.div
                 initial={{ height: 0 }}
                 animate={{ height: "auto" }}
                 exit={{ height: 0 }}
@@ -533,7 +533,7 @@ export function AiAssistant({
                     );
                   })}
                 </div>
-              </motion.div>
+              </Motion.div>
             )}
           </AnimatePresence>
         </div>
@@ -619,7 +619,7 @@ export function AiAssistant({
     return (
       <AnimatePresence>
         {open && (
-          <motion.div
+          <Motion.div
             initial={isPhone ? { y: "100%", opacity: 0 } : { x: rtl ? -360 : 360, opacity: 0 }}
             animate={isPhone ? { y: 0, opacity: 1 } : { x: 0, opacity: 1 }}
             exit={isPhone ? { y: "100%", opacity: 0 } : { x: rtl ? -360 : 360, opacity: 0 }}
@@ -647,7 +647,7 @@ export function AiAssistant({
               />
             )}
             {content}
-          </motion.div>
+          </Motion.div>
         )}
       </AnimatePresence>
     );
@@ -659,7 +659,7 @@ export function AiAssistant({
 function EmptyState({ onSuggestion }: { onSuggestion: (s: string) => void }) {
   const { t } = useI18n();
   return (
-    <motion.div
+    <Motion.div
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       className="flex flex-col items-center justify-center h-full text-center py-16"
@@ -683,7 +683,7 @@ function EmptyState({ onSuggestion }: { onSuggestion: (s: string) => void }) {
           </button>
         ))}
       </div>
-    </motion.div>
+    </Motion.div>
   );
 }
 
@@ -704,7 +704,7 @@ const ChatBubble = React.memo(function ChatBubble({ msg, isStreaming }: { msg: M
   if (isStreaming) everStreamedRef.current = true;
   const animate = !isUser && everStreamedRef.current;
   return (
-    <motion.div
+    <Motion.div
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={MOTION_TRANSITION.quick}
@@ -748,7 +748,7 @@ const ChatBubble = React.memo(function ChatBubble({ msg, isStreaming }: { msg: M
           <StreamingMarkdown text={msg.content} animate={animate} />
         )}
       </div>
-    </motion.div>
+    </Motion.div>
   );
 });
 

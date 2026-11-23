@@ -1,6 +1,6 @@
 "use client";
 
-import { motion } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import { Check, X, Sparkles } from "lucide-react";
 import type { ContentTreeNode } from "@/lib/osler/types";
 import { type HighlightItem } from "@/lib/osler/storage";
@@ -112,7 +112,7 @@ export function ExplanationCard({
   const explanationBase = base;
   if (nonMcq) {
     return (
-      <motion.div
+      <Motion.div
         initial={instant ? false : { opacity: 0, y: 6 }}
         animate={{ opacity: 1, y: 0 }}
         transition={MOTION_TRANSITION.normal}
@@ -166,7 +166,7 @@ export function ExplanationCard({
             </div>
           )}
         </div>
-      </motion.div>
+      </Motion.div>
     );
   }
 
@@ -175,7 +175,7 @@ export function ExplanationCard({
   const selectedLetter = selected !== undefined ? choiceLetter(selected, lang) : "—";
 
   return (
-    <motion.div
+    <Motion.div
       initial={instant ? false : { opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={MOTION_TRANSITION.normal}
@@ -235,6 +235,6 @@ export function ExplanationCard({
           </div>
         )}
       </div>
-    </motion.div>
+    </Motion.div>
   );
 }

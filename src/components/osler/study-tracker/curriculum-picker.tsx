@@ -11,7 +11,7 @@
 
 import * as React from "react";
 import { ArrowLeft, CalendarDays, Check, ChevronDown, ChevronRight, FolderOpen, GraduationCap, Import, Plus } from "lucide-react";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, m as Motion } from "framer-motion";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
@@ -178,7 +178,7 @@ export function CurriculumPicker({ boardId, open, onOpenChange }: CurriculumPick
               </Button>
             </div>
             <AnimatePresence mode="wait" initial={false}>
-              <motion.div key={activeRoot.id} variants={fadeUp} initial="hidden" animate="show" exit="hidden" className="grid gap-1.5">
+              <Motion.div key={activeRoot.id} variants={fadeUp} initial="hidden" animate="show" exit="hidden" className="grid gap-1.5">
                 <PickerRows
                   nodes={activeRoot.children}
                   depth={0}
@@ -188,7 +188,7 @@ export function CurriculumPicker({ boardId, open, onOpenChange }: CurriculumPick
                   onPick={importEntry}
                   onImportFolder={importFolder}
                 />
-              </motion.div>
+              </Motion.div>
             </AnimatePresence>
           </div>
         )}

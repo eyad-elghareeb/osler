@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, m as Motion, useReducedMotion } from "framer-motion";
 import { CheckCircle2, ChevronDown, Flag, Timer, X } from "lucide-react";
 import type { EngineType } from "@/lib/osler/types";
 import type { StringKey } from "@/lib/osler/i18n";
@@ -84,7 +84,7 @@ function StatusBadges({ record, wrong, flagged, t }: { record: QuestionRecord; w
 }
 
 /** Inline disclosure for the explanation / model answer under each preview
- *  card. Uses the shared `disclosureVariants` from motion.ts so the height
+ *  card. Uses the shared `disclosureVariants` from Motion.ts so the height
  *  + opacity transition matches every other expandable surface in the app. */
 function Disclosure({ title, html }: { title: string; html: string }) {
   const reduced = useReducedMotion() ?? false;
@@ -101,7 +101,7 @@ function Disclosure({ title, html }: { title: string; html: string }) {
       </button>
       <AnimatePresence initial={false}>
         {open && (
-          <motion.div
+          <Motion.div
             initial="hidden"
             animate="visible"
             exit="exit"
@@ -110,7 +110,7 @@ function Disclosure({ title, html }: { title: string; html: string }) {
             className="overflow-hidden"
           >
             <div className="osler-prose mt-2 text-sm" dir="auto" dangerouslySetInnerHTML={{ __html: html }} />
-          </motion.div>
+          </Motion.div>
         )}
       </AnimatePresence>
     </div>

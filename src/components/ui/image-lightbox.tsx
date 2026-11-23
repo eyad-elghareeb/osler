@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import { X, ZoomIn, ZoomOut } from "lucide-react";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
 
@@ -175,7 +175,7 @@ export function ImageLightbox({ src, alt, onClose }: ImageLightboxProps) {
   };
 
   return (
-    <motion.div
+    <Motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
@@ -276,6 +276,6 @@ export function ImageLightbox({ src, alt, onClose }: ImageLightboxProps) {
         }}
         draggable={false}
       />
-    </motion.div>
+    </Motion.div>
   );
 }

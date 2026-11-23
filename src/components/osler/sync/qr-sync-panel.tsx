@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { m as Motion, AnimatePresence } from "framer-motion";
 import {
   Camera,
   QrCode,
@@ -214,7 +214,7 @@ export function PeerLinkQrPanel({
           {/* Result inline */}
           <AnimatePresence>
             {scanResult && (
-              <motion.div
+              <Motion.div
                 initial={{ opacity: 0, y: 4 }}
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: 4 }}
@@ -238,7 +238,7 @@ export function PeerLinkQrPanel({
                 >
                   <X className="size-3" />
                 </button>
-              </motion.div>
+              </Motion.div>
             )}
           </AnimatePresence>
         </div>
@@ -247,7 +247,7 @@ export function PeerLinkQrPanel({
       {/* Camera viewport — shows inline when scanning */}
       <AnimatePresence>
         {scanning && (
-          <motion.div
+          <Motion.div
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: "auto" }}
             exit={{ opacity: 0, height: 0 }}
@@ -271,7 +271,7 @@ export function PeerLinkQrPanel({
                 </div>
               </div>
             </div>
-          </motion.div>
+          </Motion.div>
         )}
       </AnimatePresence>
 

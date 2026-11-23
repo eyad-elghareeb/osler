@@ -14,7 +14,7 @@
  */
 
 import * as React from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { m as Motion, AnimatePresence } from "framer-motion";
 import {
   X,
   Sliders,
@@ -137,7 +137,7 @@ export function FlashcardSettingsPanel({
   return (
     <AnimatePresence>
       {open && (
-        <motion.div
+        <Motion.div
           initial={inline ? false : isPhone ? { y: "100%", opacity: 0 } : { x: rtl ? -360 : 360, opacity: 0 }}
           animate={inline ? undefined : isPhone ? { y: 0, opacity: 1 } : { x: 0, opacity: 1 }}
           exit={inline ? undefined : isPhone ? { y: "100%", opacity: 0 } : { x: rtl ? -360 : 360, opacity: 0 }}
@@ -391,7 +391,7 @@ export function FlashcardSettingsPanel({
               </Button>
             </div>
           </div>
-        </motion.div>
+        </Motion.div>
       )}
     </AnimatePresence>
   );

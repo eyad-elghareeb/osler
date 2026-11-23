@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { m as Motion, AnimatePresence } from "framer-motion";
 import { ChevronRight, FileText } from "lucide-react";
 import type { ContentTreeNode } from "@/lib/osler/types";
 import { routeForContentNode, ctxLinkAttrs } from "@/lib/osler/deep-link";
@@ -146,7 +146,7 @@ function TreeNodeItem({
 
       <AnimatePresence>
         {isBranch && expanded && (
-          <motion.div
+          <Motion.div
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: "auto", opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
@@ -165,7 +165,7 @@ function TreeNodeItem({
                 selectBranches={selectBranches}
               />
             ))}
-          </motion.div>
+          </Motion.div>
         )}
       </AnimatePresence>
     </div>

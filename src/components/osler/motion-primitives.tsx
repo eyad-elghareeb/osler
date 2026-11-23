@@ -16,12 +16,12 @@
  * Rules for extending:
  *  - Read durations/easings/springs from `@/lib/osler/motion` tokens.
  *  - Never introduce a new `duration` or `ease` value here — add it to the
- *    token table in `motion.ts` first so it has a name and a rationale.
+ *    token table in `Motion.ts` first so it has a name and a rationale.
  *  - Exits are subtler than enters (smaller translate, shorter duration).
  *  - Use `transform` + `opacity` only; never `width`/`height`/`top`/`left`.
  */
 
-import { motion, type HTMLMotionProps } from "framer-motion";
+import { m as Motion, type HTMLMotionProps } from "framer-motion";
 import {
   MOTION_TRANSITION,
   MOTION_SPRING,
@@ -63,14 +63,14 @@ export function FadeIn({
       ? { ...MOTION_TRANSITION[preset], delay }
       : MOTION_TRANSITION[preset];
   return (
-    <motion.div
+    <Motion.div
       initial={{ opacity: 0, y, x }}
       animate={{ opacity: 1, y: 0, x: 0 }}
       transition={transition}
       {...props}
     >
       {children}
-    </motion.div>
+    </Motion.div>
   );
 }
 
@@ -88,14 +88,14 @@ export interface StaggerProps extends Omit<HTMLMotionProps<"div">, "variants" | 
 
 export function Stagger({ slow = false, children, ...props }: StaggerProps) {
   return (
-    <motion.div
+    <Motion.div
       variants={slow ? staggerContainerSlow : staggerContainer}
       initial="hidden"
       animate="visible"
       {...props}
     >
       {children}
-    </motion.div>
+    </Motion.div>
   );
 }
 
@@ -117,9 +117,9 @@ const STAGGER_VARIANTS = {
 
 export function StaggerItem({ variant = "listItem", children, ...props }: StaggerItemProps) {
   return (
-    <motion.div variants={STAGGER_VARIANTS[variant]} {...props}>
+    <Motion.div variants={STAGGER_VARIANTS[variant]} {...props}>
       {children}
-    </motion.div>
+    </Motion.div>
   );
 }
 
@@ -136,9 +136,9 @@ export interface PressableProps extends Omit<HTMLMotionProps<"button">, "whileTa
 }
 
 export function Pressable({ as = "button", children, ...props }: PressableProps) {
-  const Comp = as === "div" ? motion.div : motion.button;
+  const Comp = as === "div" ? Motion.div : Motion.button;
   return (
-    // @ts-expect-error — motion.button vs motion.div prop union is intentionally loose here.
+    // @ts-expect-error — Motion.button vs Motion.div prop union is intentionally loose here.
     <Comp variants={pressFeedback} initial="rest" whileTap="press" {...props}>
       {children}
     </Comp>
@@ -158,12 +158,12 @@ export function HoverLift({
   ...props
 }: Omit<HTMLMotionProps<"span">, "whileHover" | "transition">) {
   return (
-    <motion.span
+    <Motion.span
       whileHover={{ scale: 1.05 }}
       transition={MOTION_SPRING.push}
       {...props}
     >
       {children}
-    </motion.span>
+    </Motion.span>
   );
 }

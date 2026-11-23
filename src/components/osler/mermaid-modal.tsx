@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import { X, ZoomIn, ZoomOut, Download, Maximize2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useI18n } from "./i18n-provider";
@@ -75,7 +75,7 @@ export function MermaidModal({ svg, title, onClose }: MermaidModalProps) {
   const zoomOut = () => { haptic("selection"); setScale((s) => Math.max(0.3, s - 0.25)); };
 
   return (
-    <motion.div
+    <Motion.div
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
@@ -188,6 +188,6 @@ export function MermaidModal({ svg, title, onClose }: MermaidModalProps) {
           Scroll to zoom · Drag to pan · Press Esc to close
         </p>
       </div>
-    </motion.div>
+    </Motion.div>
   );
 }

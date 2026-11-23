@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, m as Motion } from "framer-motion";
 import { BarChart3, BookOpen, Check, ChevronRight, FileText, Flag, Home, Layers, ListChecks, RotateCcw, Target, Timer, Trophy, X } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
@@ -138,7 +138,7 @@ function InsightRow({
       : null;
   return (
     <div className="rounded-xl border border-border bg-card">
-      <motion.button
+      <Motion.button
         type="button"
         whileTap={{ scale: 0.99 }}
         transition={MOTION_TRANSITION.fast}
@@ -181,18 +181,18 @@ function InsightRow({
             </span>
           </span>
         </span>
-        <motion.span
+        <Motion.span
           animate={{ rotate: open ? 90 : 0 }}
           transition={MOTION_TRANSITION.quick}
           className="text-muted-foreground shrink-0"
           aria-hidden
         >
           <ChevronRight className={cn("size-4", rtl && "rtl-flip-x")} />
-        </motion.span>
-      </motion.button>
+        </Motion.span>
+      </Motion.button>
       <AnimatePresence initial={false}>
         {open && (
-          <motion.div
+          <Motion.div
             key="questions"
             variants={disclosureVariants}
             initial="hidden"
@@ -208,7 +208,7 @@ function InsightRow({
                     ? t("qbank.home.correct")
                     : t("qbank.home.incorrect");
                 return (
-                  <motion.button
+                  <Motion.button
                     key={p.index}
                     type="button"
                     whileTap={{ scale: 0.99 }}
@@ -245,11 +245,11 @@ function InsightRow({
                       {p.ms != null ? formatMs(p.ms) : t("qbank.results.noTiming")}
                     </span>
                     <ChevronRight className={cn("size-3.5 text-muted-foreground shrink-0", rtl && "rtl-flip-x")} />
-                  </motion.button>
+                  </Motion.button>
                 );
               })}
             </div>
-          </motion.div>
+          </Motion.div>
         )}
       </AnimatePresence>
     </div>
@@ -672,7 +672,7 @@ export function ResultsView({
                         ? t("qbank.home.correct")
                         : t("qbank.home.incorrect");
                     return (
-                      <motion.button
+                      <Motion.button
                         key={q.id}
                         type="button"
                         whileTap={{ scale: 0.99 }}
@@ -718,7 +718,7 @@ export function ResultsView({
                           {session.flagged[i] && <Flag className="size-3.5 text-warning shrink-0" />}
                           <ChevronRight className="size-4 text-muted-foreground shrink-0 rtl-flip-x" />
                         </span>
-                      </motion.button>
+                      </Motion.button>
                     );
                   })}
                 </div>
