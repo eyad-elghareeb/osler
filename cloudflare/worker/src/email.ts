@@ -1,16 +1,23 @@
 // Designed, email-client-safe HTML templates for Osler's transactional emails.
 // Rendered as table-based layouts with inline CSS only (Outlook/Gmail safe),
-// delivered through one of two interchangeable providers. No images, no
+// delivered through one of four interchangeable providers. No images, no
 // tracking pixels — text + brand colors only, so every template renders
 // offline and unblocks nothing.
 //
-// Provider precedence (sendEmail):
-//   1. EMAIL_WORKER_URL + EMAIL_WORKER_TOKEN — the Gmail SMTP relay worker
+// Provider precedence (sendEmail / sendEmailBatch):
+//   0. EMAIL_SEND + EMAIL_FROM — native Cloudflare Email Sending (paid,
+//      transactional). No external key; sender domain must be onboarded.
+//   1. EMAIL — service binding to the same-account relay Worker.
+//   2. EMAIL_WORKER_URL + EMAIL_WORKER_TOKEN — the Gmail SMTP relay worker
 //      (cloudflare/email-worker): mail goes out from a plain Gmail account
 //      via SMTP, no custom domain or DNS records needed.
-//   2. RESEND_API_KEY + EMAIL_FROM — the Resend API (branded domain sending).
+//   3. RESEND_API_KEY + EMAIL_FROM — the Resend API (branded domain sending).
 
 export interface EmailEnv {
+  /** Native Cloudflare Email Sending binding (paid, transactional). Highest
+   *  precedence: no external API key or relay Worker required. The `from`
+   *  address must use a domain onboarded to Email Sending. */
+  EMAIL_SEND?: { send(message: { to: string; from: string; subject: string; text: string; html: string }): Promise<{ messageId: string }> };
   /** Optional Queue producer. When bound and enabled in config, batch sends
    *  are enqueued and delivered by the consumer instead of inline. */
   EMAIL_QUEUE?: Queue<{ kind: "email"; message: EmailMessage }>;
@@ -32,12 +39,14 @@ export interface EmailEnv {
  *  endpoints gate their email branches on this instead of poking at
  *  individual provider vars. */
 export function emailProviderReady(env: EmailEnv): boolean {
+  if (env.EMAIL_SEND && env.EMAIL_FROM) return true;
   if (env.EMAIL) return true;
   if (env.EMAIL_WORKER_URL && env.EMAIL_WORKER_TOKEN) return true;
   return !!(env.RESEND_API_KEY && env.EMAIL_FROM);
 }
 
-export function emailProviderName(env: EmailEnv): "binding" | "relay" | "resend" {
+export function emailProviderName(env: EmailEnv): "cloudflare" | "binding" | "relay" | "resend" {
+  if (env.EMAIL_SEND && env.EMAIL_FROM) return "cloudflare";
   if (env.EMAIL) return "binding";
   if (env.EMAIL_WORKER_URL && env.EMAIL_WORKER_TOKEN) return "relay";
   return "resend";
@@ -272,6 +281,24 @@ export async function sendEmailBatch(env: EmailEnv, db: D1Database | null, messa
     }
   }
 
+  // Native Email Sending has no batch endpoint: one binding call per message.
+  // Still logged in a single D1 batch per chunk.
+  if (env.EMAIL_SEND && env.EMAIL_FROM) {
+    for (let i = 0; i < messages.length; i += 25) {
+      const chunk = messages.slice(i, i + 25);
+      const outcomes = await Promise.all(chunk.map(async (m) => {
+        try {
+          await env.EMAIL_SEND!.send({ to: m.to, from: env.EMAIL_FROM!, subject: m.subject, text: m.text, html: m.html });
+          return { status: "sent" as const, error: null };
+        } catch (e: any) {
+          return { status: "failed" as const, error: String(e?.message ?? e).slice(0, 300) };
+        }
+      }));
+      await logDeliveryBatch(db, env, chunk, (idx) => outcomes[idx]);
+    }
+    return;
+  }
+
   if (env.EMAIL || (env.EMAIL_WORKER_URL && env.EMAIL_WORKER_TOKEN)) {
     const headers = { "content-type": "application/json", authorization: `Bearer ${env.EMAIL_WORKER_TOKEN ?? ""}` };
     const base = env.EMAIL_WORKER_URL ? env.EMAIL_WORKER_URL.replace(/\/$/, "") : null;
@@ -347,6 +374,16 @@ async function logDeliveryBatch(
 async function deliver(env: EmailEnv, opts: { to: string; subject: string; text: string; html: string }): Promise<Response> {
   const body = JSON.stringify({ to: opts.to, subject: opts.subject, text: opts.text, html: opts.html });
   const headers = { "content-type": "application/json" };
+
+  // 0. Native Email Sending — no external API key, one binding call.
+  if (env.EMAIL_SEND && env.EMAIL_FROM) {
+    try {
+      const result = await env.EMAIL_SEND.send({ to: opts.to, from: env.EMAIL_FROM, subject: opts.subject, text: opts.text, html: opts.html });
+      return new Response(JSON.stringify({ id: result.messageId }), { status: 200, headers: { "content-type": "application/json" } });
+    } catch (e: any) {
+      return new Response(JSON.stringify({ error: e?.message ?? "send failed" }), { status: 500, headers: { "content-type": "application/json" } });
+    }
+  }
 
   // 1. Service binding (preferred): traffic rides Cloudflare's private
   //    network and can only originate from a Worker on the SAME account —

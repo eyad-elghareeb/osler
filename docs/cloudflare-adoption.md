@@ -84,6 +84,7 @@ Stage-2 config lives in the same R2 `_osler.config.json` sections as the caching
 ```jsonc
 {
   "worker": {
+    "paidPlan":   false,
     "telemetry":  { "analyticsEngine": false },
     "analytics":  { "readFrom": "d1", "dataset": "osler_telemetry" },
     "async":      { "emailQueue": false },
@@ -101,6 +102,19 @@ To enable the AE read path: uncomment the `TELEMETRY_AE` binding, set `CF_ACCOUN
 
 Queue delivery is **best-effort**: `sendEmailBatch` logs provider failures to `email_log` and does not throw, so the Queue's retries/dead-letter queue only help with infrastructure failures that actually throw; provider outages are recorded but not retried. There is no per-message dedup, so a redelivered job may send twice. Do not describe this as guaranteed delivery.
 
+### 1.5 Runtime paid-plan sizing
+
+`worker.paidPlan: true` in `_osler.config.json` now sizes every bulk-operation ledger to **900 subrequests/invocation** (free-safe default: 40) with no Worker redeploy. An explicit `BULK_OP_BUDGET` var still wins but is clamped to 900 — above ~1000 subrequests a paid invocation can die mid-loop, which is worse than converging over two runs. The flag is cached 60 s per isolate and invalidated on admin config writes. This replaces the old "set a wrangler var and redeploy" workflow while keeping it as an override.
+
+### 1.6 Stage 3 — paid-plan ergonomics and native email
+
+| Item | What landed | Free / toggle |
+|---|---|---|
+| **Runtime paid-plan sizing** | `worker.paidPlan: true` in `_osler.config.json` sets the bulk-op ledger to 900 (free default 40) with no redeploy; explicit `BULK_OP_BUDGET` still wins, clamped to 900. | Free instances unaffected. |
+| **Native Email Sending** | `EMAIL_SEND` binding is now the first provider in `email.ts` for both single sends and batch fan-out; relay/Resend remain as fallbacks. | Paid + onboarded domain; absent binding = no change. |
+| **Smart Placement documented** | Commented `[placement] mode = "smart"` block with the measurement caveat (fetch-only; can move work away from users). | All plans, opt-in. |
+| **D1 shard activation documented** | Exact uncomment/create/migrate/deploy recipe for the already-coded 6 sync shards + telemetry DB. | Free-tier storage math; opt-in ops. |
+
 ## Part 2 — Roadmap: other Cloudflare surfaces
 
 Surveyed from the installed Cloudflare skills and the current worker. "Plan" labels are directional — confirm current quotas/pricing in the dashboard before committing. Every item below is **deferred**, not blocked by a bug.
@@ -112,14 +126,14 @@ Surveyed from the installed Cloudflare skills and the current worker. "Plan" lab
 | **Turnstile** | Already fully wired (`TURNSTILE_ENABLED`, site key, siteverify on all auth routes) but disabled by default. Flipping it after setting `TURNSTILE_SECRET_KEY` adds free brute-force protection. | Free. Keep off locally; never enable without the secret (fail-closed would reject all auth). | Minutes | Low |
 | **Cloudflare Web Analytics** | Free dashboard-only CWV/traffic data, complementing the existing D1 RUM. Needs `cloudflareinsights.com` in CSP and `spa: true` (query-param routing). | Free. | Low | Low |
 | **Structured Observability** | Stable JSON fields at the Worker error boundary; sampled traces for the monolithic handler. Tail/Logpush export is separate and paid. | Logs free with limits. | Low–Med | Low |
-| **Native Email Sending** | Add a 4th provider behind the existing `email.ts` abstraction (after Service Binding / relay / Resend). Same-account `send_email`, no external API key. | Paid, transactional; keep Resend/relay as free fallback. | Low–Med | Low–Med (SPF/DKIM/DMARC) |
+| **Native Email Sending** | Shipped: `EMAIL_SEND` binding is now the highest-precedence provider in `email.ts` (single sends and batch fan-out both use it), with the relay/Resend paths unchanged as fallbacks. | Paid, transactional. Onboard the sender domain first (`npx wrangler email sending enable <domain>`), add `[[send_email]] name = "EMAIL_SEND"`, set `EMAIL_FROM`. | Done | Deliverability setup |
 | **AI Gateway for Gemini** | Route the existing assistant through the gateway for response caching, rate/spend limits, logs and BYOK without changing the app's model contract. | Generous free allowance; inference billed separately. Keep direct Gemini as a config fallback. | Med | Med (streaming/CSP) |
 
 ### 2.2 Bigger opportunities
 
 | Product | Fit for Osler | Plan / gating | Effort | Risk |
 |---|---|---|---|---|
-| **D1 sync shards + telemetry DB** | Six sync shards and a telemetry DB are already coded (`DB_SYNC_1..6`, `DB_TELEMETRY`) with migrations and a backfill script — only the wrangler blocks are commented. Unlocking them raises the storage ceiling (row quotas stay account-wide). | Free-tier storage math; opt-in by deployment. | Low (ops) | Low |
+| **D1 sync shards + telemetry DB** | Six sync shards and a telemetry DB are already coded (`DB_SYNC_1..6`, `DB_TELEMETRY`) with migrations and a backfill script — only the wrangler blocks are commented. Unlocking them raises the storage ceiling (row quotas stay account-wide). **Activation:** uncomment the seven blocks in `wrangler.toml`, fill the IDs from `wrangler d1 create`, run `npm run db:shard`, deploy. The worker transparently falls back to the core DB when they are absent, so this is a pure ops change. | Free-tier storage math; opt-in by deployment. | Low (ops) | Low |
 | **Split cron schedules** | One hourly trigger currently runs cleanup + scheduled publish/unpublish + exam sweep + twice-daily stats. Dedicated schedules (per-minute exam deadline sweep, daily rollups) reduce latency and wasted hourly runs. | Free; handler can no-op from config. | Low–Med | Low |
 | **Queues + Workflows** | Buffer bulk content adopt/backfill/copy and exam-release email fan-out; replace the `BULK_OP_BUDGET` request-path loops with durable, replay-safe jobs and a DLQ. | Free allowance, paid beyond. Gate behind binding presence; keep inline loops as fallback. | Med–High | Med (at-least-once idempotency) |
 | **Analytics Engine** | Move RUM/telemetry off D1's 100 K rows/day write ceiling with `writeDataPoint()`. Caveat: its SQL API cannot be queried from a Worker, so admin panels need a separate/cached query path. | Free allowance, paid beyond; keep D1 tables as fallback. | Med | Med |

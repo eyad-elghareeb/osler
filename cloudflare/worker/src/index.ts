@@ -99,6 +99,7 @@ import {
 import { telemetryAnalyticsEnabled, writeAeEvents, type AeEvent } from "./telemetry-ae";
 import type { EmailJob } from "./queue";
 import { turnstileResponseValid } from "./turnstile-check";
+import { refreshWorkerPlan, invalidateWorkerPlan } from "./worker-plan";
 import {
   aeAnalyticsEnabled, aeOverview, aeTimeseries, aeTopPages, aeApiPerformance,
   aeWebVitals, aeErrors, aeAiUsage, aeVisitorsNow, aeActiveSessions,
@@ -401,6 +402,8 @@ interface Env {
    *  deploys). Preferred over EMAIL_WORKER_URL: traffic rides Cloudflare's
    *  private network and cannot originate from another account. */
   EMAIL?: Fetcher;
+  /** Native Cloudflare Email Sending binding (highest precedence). */
+  EMAIL_SEND?: { send(message: { to: string; from: string; subject: string; text: string; html: string }): Promise<{ messageId: string }> };
   /** Gmail SMTP relay worker (cloudflare/email-worker) base URL. Takes
    *  precedence over Resend when both are configured. */
   EMAIL_WORKER_URL?: string;
@@ -9407,6 +9410,7 @@ function parseAuditDetail(raw: unknown): unknown {
       // a toggle change takes effect on the very next request.
       await invalidateWorkerConfigCache(env);
       resetCacheFlags();
+      invalidateWorkerPlan();
       await auditLog(env, session.user.id, "update_config", null, { updatedKeys: Object.keys(stored) }, log);
       return json({ ok: true }, 200, origin, log);
     }
@@ -9441,6 +9445,9 @@ function parseAuditDetail(raw: unknown): unknown {
 export default {
   async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
     if (!env.DB) return;
+    // Cron never goes through fetch(), so refresh the plan flag here too —
+    // scheduled publishes use the same bulk-op ledger as admin requests.
+    await refreshWorkerPlan(env);
     // Two triggers share this handler (wrangler.toml): the hourly maintenance
     // and one daily rollup. Branch on the cron expression so the daily run
     // does not repeat cleanup/publish/exam work. Never use a per-minute cron
@@ -9488,6 +9495,9 @@ export default {
     const url = new URL(request.url);
     const ip = clientIp(request);
     const log: Logger = createLogger(request, ctx);
+    // Refresh the cached plan flag BEFORE any bulk op reads its budget.
+    // TTL-bounded, so this is one config read/minute per isolate, not per call.
+    await refreshWorkerPlan(env);
 
     try {
       // ── Public health check ──
@@ -10700,6 +10710,7 @@ export default {
             await e.CONTENT.put(WORKER_CONFIG_KEY, JSON.stringify(cfg, null, 2), { httpMetadata: { contentType: "application/json" } });
             await invalidateWorkerConfigCache(e);
             resetCacheFlags();
+            invalidateWorkerPlan();
           },
           readContentVersion: async (e) => readContentVersion(e),
           getAuditTrail: async (e, opts) => {

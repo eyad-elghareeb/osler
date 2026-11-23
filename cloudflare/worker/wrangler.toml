@@ -151,6 +151,14 @@ enabled = true
 [observability.traces]
 enabled = true
 
+# Smart Placement is available on ALL plans (including Free) and only affects
+# fetch handlers — never Durable Object RPC or the WebSocket hub. This Worker
+# is D1/R2-heavy, so placement near the databases can cut latency, but it can
+# also move execution away from users if traffic is globally distributed.
+# Measure before enabling; verify `placement_status = SUCCESS` in analytics.
+# [placement]
+# mode = "smart"
+
 [vars]
 # Set this to the Pages/custom-domain origin hosting the Osler app.
 # Multiple origins are not supported; set this to the exact origin
@@ -171,14 +179,26 @@ WORKER_URL = "http://localhost:8787"
 # out for the free-safe default of 40) and fast on paid plans (~1000).
 # Paid instances handling large libraries should set:
 # BULK_OP_BUDGET = "800"
+# Or set `worker.paidPlan: true` in _osler.config.json to size the ledger at
+# 900 with NO redeploy. The explicit numeric var wins when present, clamped
+# to 900 (above ~1000 subrequests a paid invocation dies mid-loop).
 # Frontend origin used for password-reset / email-verify links and required
 # by the admin email test endpoint. Must match the Pages/custom-domain origin
 # above in practice. Uncomment and set for any instance that sends email:
 # APP_ORIGIN = "https://your-app.pages.dev"
 
 # ── Optional: transactional email delivery ──
-# Three interchangeable providers (sendEmail picks the first fully configured):
-#   0. Service binding (same-account, PREFERRED) — requests ride Cloudflare's
+# Four interchangeable providers (sendEmail picks the first fully configured):
+#   0. Native Cloudflare Email Sending (paid, transactional). No API key or
+#      relay Worker; `from` must use a domain onboarded to Email Sending:
+#        npx wrangler email sending enable yourdomain.com
+#      then uncomment the binding below (name must be EMAIL_SEND) and set
+#      EMAIL_FROM to an address on that domain, as a var or a secret:
+#        EMAIL_FROM = "no-reply@yourdomain.com"   # in [vars], or
+#        npx wrangler secret put EMAIL_FROM       # if you prefer a secret
+#        [[send_email]]
+#        name = "EMAIL_SEND"
+#   1. Service binding (same-account) — requests ride Cloudflare's
 #      private network and can only originate from a Worker on the SAME
 #      account, so the relay needs no public URL at all. Deploy both workers
 #      on one account, then uncomment:
@@ -187,12 +207,12 @@ WORKER_URL = "http://localhost:8787"
 # service = "osler-email"
 #      plus the shared-token secret (must match the relay's EMAIL_TOKEN):
 #        npx wrangler secret put EMAIL_WORKER_TOKEN
-#   1. Gmail SMTP relay worker (cloudflare/email-worker) over HTTPS —
+#   2. Gmail SMTP relay worker (cloudflare/email-worker) over HTTPS —
 #      cross-account / URL mode. Set EMAIL_WORKER_URL here and
 #      EMAIL_WORKER_TOKEN as a SECRET (must match the relay
 #      worker's EMAIL_TOKEN secret):
 #        npx wrangler secret put EMAIL_WORKER_TOKEN
-#   2. Resend — branded domain sending (RESEND_API_KEY + EMAIL_FROM secrets).
+#   3. Resend — branded domain sending (RESEND_API_KEY + EMAIL_FROM secrets).
 # With none configured, password-reset/verification endpoints report
 # "Email is disabled" instead of failing.
 
