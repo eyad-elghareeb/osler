@@ -118,7 +118,7 @@ import { cn } from "@/lib/utils";
 import { haptic } from "@/lib/osler/native";
 import { MOTION_SPRING, MOTION_TRANSITION } from "@/lib/osler/motion";
 
-/* ───────── Apple-fluid snap physics (see @/lib/osler/Motion.ts) ────
+/* ───────── Apple-fluid snap physics (see @/lib/osler/motion.ts) ────
  * True pager: one flick = exactly one page, snapped on MOTION_SPRING.pager
  * (~200ms, critically damped, zero overshoot — only ±1 neighbours are
  * rendered, so ANY overshoot past the target flashes blank space). The
@@ -533,7 +533,7 @@ function useVerticalSnap(options: UseVerticalSnapOptions): UseVerticalSnapState 
   //   or a push past `threshold` (any speed, judged from the grab point)
   //   still earns one page — slow scrolls must turn pages too.
   // Runs on a static frame (input already ended) so the parent catch-up
-  // burst never overlaps Motion.
+  // burst never overlaps motion.
   const settleOffset = React.useCallback(
     (
       snapDy: number,

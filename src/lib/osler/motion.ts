@@ -89,7 +89,7 @@ export const MOTION_DURATION = {
 } as const;
 
 export const MOTION_EASE = {
-  /** The one easing curve for all UI Motion. */
+  /** The one easing curve for all UI motion. */
   standard: [0.32, 0.72, 0, 1] as const,
 } as const;
 

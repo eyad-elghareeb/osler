@@ -10,7 +10,7 @@
  *    than warn (no graceful fallback exists).
  *  - Patterns are defined as named constants so callers never invent raw
  *    millisecond arrays at the call site. Centralizing patterns makes it
- *    trivial to tune them or strip them under reduced-Motion.
+ *    trivial to tune them or strip them under reduced-motion.
  *  - The user can disable haptics from Settings ("native.haptics.enable"
  *    boolean in localStorage). When disabled, every call short-circuits.
  *  - We also honor `prefers-reduced-motion` automatically — if the OS says
@@ -119,7 +119,7 @@ export function isHapticsEnabled(): boolean {
 
 /**
  * Trigger a haptic pattern. Safe to call anywhere — no-ops on iOS Safari,
- * no-ops when the user has disabled haptics, no-ops under reduced-Motion.
+ * no-ops when the user has disabled haptics, no-ops under reduced-motion.
  */
 export function haptic(pattern: HapticPatternName = "light"): void {
   if (!readEnabled()) return;

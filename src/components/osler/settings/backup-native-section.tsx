@@ -147,7 +147,7 @@ export function NativeSettingsSection() {
       </Card>
 
       {/* UI Animations — user-controlled master switch for framer-motion +
-          CSS transitions across the whole app. See @/lib/osler/Motion.ts. */}
+          CSS transitions across the whole app. See @/lib/osler/motion.ts. */}
       <Card className="p-5">
         <div className="flex items-start gap-3">
           <div className="size-9 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">

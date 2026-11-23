@@ -16,7 +16,7 @@
  * Rules for extending:
  *  - Read durations/easings/springs from `@/lib/osler/motion` tokens.
  *  - Never introduce a new `duration` or `ease` value here — add it to the
- *    token table in `Motion.ts` first so it has a name and a rationale.
+ *    token table in `motion.ts` first so it has a name and a rationale.
  *  - Exits are subtler than enters (smaller translate, shorter duration).
  *  - Use `transform` + `opacity` only; never `width`/`height`/`top`/`left`.
  */

@@ -84,7 +84,7 @@ function StatusBadges({ record, wrong, flagged, t }: { record: QuestionRecord; w
 }
 
 /** Inline disclosure for the explanation / model answer under each preview
- *  card. Uses the shared `disclosureVariants` from Motion.ts so the height
+ *  card. Uses the shared `disclosureVariants` from motion.ts so the height
  *  + opacity transition matches every other expandable surface in the app. */
 function Disclosure({ title, html }: { title: string; html: string }) {
   const reduced = useReducedMotion() ?? false;
