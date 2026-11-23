@@ -115,6 +115,28 @@ Queue delivery is **best-effort**: `sendEmailBatch` logs provider failures to `e
 | **Smart Placement documented** | Commented `[placement] mode = "smart"` block with the measurement caveat (fetch-only; can move work away from users). | All plans, opt-in. |
 | **D1 shard activation documented** | Exact uncomment/create/migrate/deploy recipe for the already-coded 6 sync shards + telemetry DB. | Free-tier storage math; opt-in ops. |
 
+### 1.7 Operator recipes for the remaining paid surfaces
+
+These are deliberately **configuration/ops changes, not code**, so a free instance is never forced onto a paid product. Apply only when the need is real.
+
+| Surface | When to enable | Activation recipe | Watch out |
+|---|---|---|---|
+| **D1 sync/telemetry shards** | Growth beyond one D1 file or a need to isolate exam/analytics traffic | Uncomment the seven `[[d1_databases]]` blocks in `wrangler.toml`, create each DB (`wrangler d1 create …`), paste IDs, run `npm run db:shard`, deploy | Row quotas are account-wide; sharding multiplies storage, not read/write limits |
+| **D1 read replication** | Admin analytics reads competing with student writes | Add read replication to the D1 binding in `wrangler.toml`/dashboard for `DB` (and telemetry DB) | Paid; replication is eventually consistent — never use it for auth/counter reads |
+| **R2 Lifecycle rules** | Staging/export objects piling up | Bucket → Lifecycle: expire `content-staging/*` drafts after N days, noncurrent versions after M days | Never target `content-files/*` published data or `_osler.config.json` |
+| **R2 Event Notifications → Queue** | Need an audit trail of every object change | Create a Queue producer, subscribe the bucket to `object-create/delete`, consumer appends to the existing audit log | At-least-once; dedupe by object key + generation |
+| **Cloudflare Waiting Room** | Exam-day hall burst | Dashboard → Waiting Room on `/exams/*` and `/v1/exams/*`, set a per-user session limit | Paid; test that authenticated students pass through |
+| **Cloudflare Access** | Protect `/admin/*` and the MCP endpoint | Dashboard → Access → Application with an email/IdP policy | Do NOT put it in front of `/v1/content/*` or the sync API |
+| **WAF rate-limiting rules** | Abuse protection beyond the Worker's in-isolate limiters | Dashboard → WAF → Rate limiting on `/v1/auth/*` and `/v1/guest/*` | Keep the Worker's D1 lockout as the authoritative layer |
+| **Cloudflare Images** | Large anatomy figures need resizing/WebP | Onboard Images, upload variants, then add a config-provided `images.accountHash` and resolve `images/<file>` through `imagedelivery.net` | Packs must stay portable — keep originals in R2 and only opt-in per instance |
+| **Cloudflare Stream** | First-party video instead of YouTube/Invidious | Upload MP4 to Stream, add a new `VideoSource.type = "stream"` carrying the customer subdomain + video id, render the Stream iframe | Paid beyond allowance; CSP/player migration, captions, signed playback |
+| **Vectorize + Workers AI embeddings** | Semantic "similar questions" search | Create an index, embed question stems at authoring time, query in a dedicated UI behind a config flag | Index dimensions/metric are immutable; mutations are async (no read-after-write) |
+| **AI Search** | Managed RAG over library articles | Create an AI Search job over the R2 content bucket, pilot one category | Paid; freshness/cost/tenant isolation need a dedicated design |
+| **Secrets Store** | Share JWT/analytics secrets between the main and email Workers | Create account secrets, switch `env.X` reads to `env.X.get()` | Touches auth paths — separate, well-tested change |
+| **Smart Placement** | D1-heavy traffic from a concentrated region | Uncomment `[placement] mode = "smart"`, verify `placement_status = SUCCESS` | Fetch-only; can move work away from globally distributed users |
+
+**Not recommended for Osler:** Cache Reserve (zone-level, long TTL and no range requests — incompatible with 30–300 s content TTLs and HTTP Range video), Browser Rendering (PDFs are generated client-side), and a Worker-side AE→SQL query through the GraphQL endpoint (use the AE SQL API client already shipped in `ae-analytics.ts`).
+
 ## Part 2 — Roadmap: other Cloudflare surfaces
 
 Surveyed from the installed Cloudflare skills and the current worker. "Plan" labels are directional — confirm current quotas/pricing in the dashboard before committing. Every item below is **deferred**, not blocked by a bug.
