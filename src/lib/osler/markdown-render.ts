@@ -70,8 +70,8 @@ function loadPipeline(): Promise<Pipeline> {
 /**
  * KaTeX math support — the SAME katex module the Milkdown Crepe reader/editor
  * bundles (pinned `0.18.4` in package.json so npm dedupes the two, plus the
- * same `katex.min.css` the Crepe theme import chain in globals.css already
- * ships), so styled math costs no extra assets. `remark-math` runs in the
+ * same `katex.min.css` imported globally in globals.css, so styled math costs
+ * no extra assets even when the Milkdown editor chunk is not loaded. `remark-math` runs in the
  * remark phase; rendering happens AFTER sanitization on the `code.language-math`
  * leaves it produced, so the sanitizer never has to whitelist KaTeX's markup
  * and KaTeX's own output stays intact.
@@ -189,7 +189,7 @@ function renderTex(katex: MathSupport["katex"], tex: string, display: boolean): 
  * a bare code, display math wrapped in a `<pre>`) into KaTeX HTML. Runs after
  * rehype-sanitize, so output is trusted library markup, and emits a `raw` node
  * rehype-stringify passes through verbatim — the same `htmlAndMathml` output
- * the Crepe reader produces, styled by the katex.min.css that already ships.
+ * the Crepe reader produces, styled by the globally imported katex.min.css.
  * Attached as `.use(texRenderer, { katex })`, matching rehype plugins. */
 interface TexOptions {
   katex: MathSupport["katex"];

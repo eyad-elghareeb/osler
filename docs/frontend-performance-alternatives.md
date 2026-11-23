@@ -182,9 +182,10 @@ Two concrete wastes were found:
 
 - `RouteGuard` no longer fetches/awaits cloud config; only session `loading` gates render.
 - PDF fonts are no longer warmed at boot; they load on the first export (already awaited).
-- Milkdown/KaTeX CSS moved from `globals.css` into `milkdown-editor.css`, imported only by the
-  dynamically loaded editor. The CSS loaded on `/` dropped from ~423 KB raw to ~332 KB raw; the
-  Milkdown (82 KB) and Plyr (31 KB) stylesheets are now dynamic chunks referenced by their JS.
+- Milkdown editor CSS moved from `globals.css` into `milkdown-editor.css`, imported only by the
+  dynamically loaded editor. KaTeX stays global because `markdown-render.ts` emits KaTeX HTML for
+  QBank stems, explanations and exam results without loading the editor. The CSS loaded on `/`
+  dropped from ~423 KB raw to ~332 KB raw (Milkdown 82 KB and Plyr 31 KB are now dynamic chunks).
 
 Controlled Lighthouse runs (headless Chrome, local `serve`, cold cache) after the changes: perf
 77/80/77, FCP 1.2 s, LCP 6.0/5.4/6.2 s, TBT 60–100 ms, 664 KiB transfer. Before: 78/74,

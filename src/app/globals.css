@@ -2,10 +2,11 @@
 @import "tw-animate-css";
 
 /* Milkdown Crepe theme + feature styles live in milkdown-editor.css and are
- * imported only by the dynamically loaded editor component. Keeping them out
- * of the global sheet removes ~15 KB gzip of unused editor/KaTeX CSS from
- * every route that never opens an editor. The .osler-milkdown-editor overrides
- * below remain global so the editor still maps onto Osler's design tokens. */
+ * imported only by the dynamically loaded editor component. KaTeX stays here
+ * because `markdown-render.ts` emits KaTeX HTML for QBank stems, explanations
+ * and exam results independently of the editor. The .osler-milkdown-editor
+ * overrides below remain global so the editor maps onto Osler's tokens. */
+@import "katex/dist/katex.min.css";
 
 @custom-variant dark (&:is(.dark *));
 
