@@ -249,16 +249,29 @@ faster studios (they are client-bound), or "free SSR" (Free CPU is 10 ms).
 | Scenario | Rating | Notes |
 |---|---|---|
 | Keep Pages as-is until next semester | ✅ Recommended now | Zero risk, students unaffected |
+| **vinext `output:"export"` (CSR only) deployed to the SAME Pages project + same Worker, until next semester** | ✅ **Recommended staging** | Separates the *build-tool* risk from the *hosting* risk. URL, backend, CORS, SW and `_headers` stay untouched; only the toolchain changes. Then next semester's migration is purely a route/domain swap. |
 | Deploy current `out/` as Workers Static Assets, keep `osler-cloud` separate | ✅ Low risk | Best first migration step, instant rollback |
-| vinext with `output:"export"` (CSR only) | ⚠️ Medium | Fonts, ESM scripts, SW paths, `_headers` port — all testable |
+| vinext with `output:"export"` (CSR only) **on Workers** | ⚠️ Medium | Fonts, ESM scripts, SW paths, `_headers` port — all testable |
 | vinext + selective SSR + offline shells | ⚠️ Medium–high | Paid plan, PoC required, keep study views CSR |
 | Fold API + frontend into one Worker and rewrite storage/auth | ❌ Not justified | High effort, no proportionate gain |
 
-**Recommendation:** do **not** migrate this semester. Run Phase 1 and Phase 2 in parallel on the
-`osler` repo, buy the domain and onboard it on Cloudflare, and cut over `mu61` only in the gap
-between semesters, keeping `pages.dev` as a redirect. Choose **OpenNext** over vinext if the PoC
-hits the font/SW/RSC gaps and broad Next.js parity matters more than build speed — Cloudflare still
-documents OpenNext as a supported path.
+**Recommendation:** do **not** change hosting this semester. The best staging is:
+
+1. **This semester:** swap only the *build tool* — adopt vinext with `next.config.ts` kept at
+   `output: "export"`, deploy the resulting static files to the **same Pages project**, and keep the
+   same `osler-cloud` Worker. The URL, CORS, `_headers`, SW, and installed PWAs stay exactly as they
+   are. Do **not** run `vinext init --platform=cloudflare` for this step — that would create a Worker
+   deploy config. Use plain `vinext()` in `vite.config.ts` and point the existing `deploy:pages`
+   script at vinext's export directory (verify the exact path in the PoC — vinext defaults to
+   `dist/`, whereas Pages currently deploys `out/`).
+2. **Between semesters:** do the *hosting* change only — Workers Static Assets (or a Worker with
+   static assets), custom domain, route/domain cutover, `pages.dev` → 301. By then the app already
+   builds with vinext, so the second change is much smaller.
+
+Choose **OpenNext** over vinext if the PoC hits the font/SW/RSC gaps and broad Next.js parity
+matters more than build speed — Cloudflare still documents OpenNext as a supported path. Paying the
+font/ESM/SW compatibility cost once on the current URL, with instant rollback (redeploy the previous
+Pages build), is preferable to discovering those gaps during a domain cutover.
 
 ### Unknowns the PoC must settle
 
