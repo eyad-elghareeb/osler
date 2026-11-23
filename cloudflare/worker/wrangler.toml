@@ -134,14 +134,14 @@ bindings = [{ name = "USER_SYNC_HUB", class_name = "UserSyncHub" }]
 tag = "v1"
 new_sqlite_classes = ["UserSyncHub"]
 
-# Cron trigger — runs the cleanup job (expired sessions, OAuth states,
-# password-reset tokens, audit-log entries older than 1 year) on every hour.
-# The scheduled handler also precomputes answer stats at 00:00/12:00 UTC
-# from this single trigger, so no second overlapping expression is needed.
+# Cron triggers — hourly cleanup (expired sessions, OAuth states, reset
+# tokens, 1-year audit rows), scheduled publish/unpublish and the exam
+# deadline sweep. A second DAILY trigger (03:17 UTC) owns the qstats rollup;
+# the hourly trigger STILL refreshes qstats at 00:00/12:00 so an instance
+# deployed with only one cron expression keeps working (3 refreshes/day when
+# both expressions are active — harmless, the write is an upsert). The handler
+# branches on `event.cron` so the daily run never repeats hourly maintenance.
 [triggers]
-# Hourly: cleanup, scheduled publish/unpublish, exam deadline sweep.
-# Daily 03:17 UTC: the expensive rollups only. The scheduled handler branches
-# on `event.cron`, so the daily run does NOT re-run the hourly maintenance.
 crons = ["0 * * * *", "17 3 * * *"]
 
 # Structured logs + traces are free with limits; trace/OTLP export to external

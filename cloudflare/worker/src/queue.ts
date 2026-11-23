@@ -14,8 +14,6 @@ import type { EmailMessage } from "./email";
 
 export interface EmailJob {
   kind: "email";
-  /** Stable id so a redelivered batch message is not delivered twice. */
-  id: string;
   message: EmailMessage;
 }
 
@@ -41,11 +39,7 @@ export async function enqueueEmails(env: QueueEnv, messages: readonly EmailMessa
   if (!(await emailQueueEnabled(env))) return false;
   try {
     await env.EMAIL_QUEUE!.sendBatch(messages.map((message) => ({
-      body: {
-        kind: "email" as const,
-        id: crypto.randomUUID(),
-        message,
-      },
+      body: { kind: "email" as const, message },
     })));
     return true;
   } catch {

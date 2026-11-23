@@ -92,9 +92,9 @@ Stage-2 config lives in the same R2 `_osler.config.json` sections as the caching
 }
 ```
 
-Bindings are all commented in `wrangler.toml`; enable only the ones you need. `wrangler.vitest.toml` mirrors the cron and observability blocks only — its KV/AE/Queue blocks stay commented intentionally because tests mock those clients directly. Note the AI gateway has **two** fields: `defaults.ai.gatewayUrl` in the public config drives browser-direct calls, while `worker.ai.gatewayUrl` in the R2 admin config drives the Worker proxy; set both to route all HTTP traffic. The Gemini **Live** WebSocket path (`osce-studio.tsx`) is not gateway-routed — AI Gateways may not support that transport, and it already uses the user's key directly.
+Bindings are all commented in `wrangler.toml`; enable only the ones you need. `wrangler.vitest.toml` mirrors the cron and observability blocks; it has a commented KV block but no AE/Queue blocks at all (tests mock those clients directly). Note the AI gateway has **two** fields: `defaults.ai.gatewayUrl` in the public config drives browser-direct calls, while `worker.ai.gatewayUrl` in the R2 admin config drives the Worker proxy; set both to route all HTTP traffic. The Gemini **Live** WebSocket path (`osce-studio.tsx`) is not gateway-routed — AI Gateways may not support that transport, and it already uses the user's key directly.
 
-Queue delivery is **best-effort**: `sendEmailBatch` logs provider failures to `email_log` and does not throw, so retries/DLQ are for infrastructure failures only; there is no per-message dedup beyond the provider's own behaviour. If you need guaranteed delivery, keep the inline path.
+Queue delivery is **best-effort**: `sendEmailBatch` logs provider failures to `email_log` and does not throw, so the Queue's retries/dead-letter queue only help with infrastructure failures that actually throw; provider outages are recorded but not retried. There is no per-message dedup, so a redelivered job may send twice. Do not describe this as guaranteed delivery.
 
 ## Part 2 — Roadmap: other Cloudflare surfaces
 

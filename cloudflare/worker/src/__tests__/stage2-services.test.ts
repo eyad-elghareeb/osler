@@ -57,6 +57,7 @@ describe("emailQueueEnabled", () => {
     expect(bodies).toHaveLength(2);
     expect(bodies[0].body.kind).toBe("email");
     expect(bodies[0].body.message.to).toBe("a@example.com");
+    expect(bodies[1].body.message.to).toBe("b@example.com");
   });
 
   it("enqueue failure returns false so the caller falls back to inline delivery", async () => {

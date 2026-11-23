@@ -13,7 +13,7 @@
 export interface EmailEnv {
   /** Optional Queue producer. When bound and enabled in config, batch sends
    *  are enqueued and delivered by the consumer instead of inline. */
-  EMAIL_QUEUE?: Queue<{ kind: "email"; id: string; message: EmailMessage }>;
+  EMAIL_QUEUE?: Queue<{ kind: "email"; message: EmailMessage }>;
   /** Set by the queue consumer so a delivered job does not re-enqueue itself. */
   EMAIL_QUEUE_BYPASS?: boolean;
   RESEND_API_KEY?: string;
