@@ -49,6 +49,9 @@ interface RealtimeOptions {
   /** Called when an exam changed server-side (grades released, exam
    *  converted). The listener re-pulls the exam list + notifications. */
   onExamPoke?: (examId: string) => void;
+  /** Called when a publish bumps the content version. The listener drops its
+   *  cached stamp so the next hub load refetches manifests right away. */
+  onContentPoke?: (version: string) => void;
 }
 
 let opts: RealtimeOptions | null = null;
@@ -217,7 +220,7 @@ async function connect(): Promise<void> {
       lastPongAt = Date.now();
       if (typeof event.data !== "string") return;
       try {
-        const frame = JSON.parse(event.data) as { t?: unknown; kinds?: unknown; threadId?: unknown; examId?: unknown };
+        const frame = JSON.parse(event.data) as { t?: unknown; kinds?: unknown; threadId?: unknown; examId?: unknown; version?: unknown };
         if (frame?.t === "sync" && Array.isArray(frame.kinds)) {
           const kinds = frame.kinds.filter((k): k is string => typeof k === "string").slice(0, MAX_POKE_KINDS);
           if (kinds.length > 0) o.onSyncPoke(kinds);
@@ -225,6 +228,8 @@ async function connect(): Promise<void> {
           o.onSupportPoke(frame.threadId);
         } else if (frame?.t === "exam" && typeof frame.examId === "string" && frame.examId) {
           o.onExamPoke?.(frame.examId);
+        } else if (frame?.t === "content" && typeof frame.version === "string" && frame.version) {
+          o.onContentPoke?.(frame.version);
         }
       } catch { /* non-JSON frame ("pong" heartbeat or junk) */ }
     };

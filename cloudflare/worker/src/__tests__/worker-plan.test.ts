@@ -1,0 +1,61 @@
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { refreshWorkerPlan, isPaidPlan, workerOpBudget, invalidateWorkerPlan, FREE_SAFE_BUDGET, PAID_BUDGET, MAX_BUDGET } from "../worker-plan";
+import { opBudget, ledgerFrom, opReserve } from "../backfill-scope";
+
+function env(cfg: unknown, bulk?: string | number): any {
+  return {
+    CONTENT: { get: vi.fn(async () => ({ text: async () => JSON.stringify(cfg) })) },
+    BULK_OP_BUDGET: bulk,
+  };
+}
+
+afterEach(() => invalidateWorkerPlan());
+
+describe("plan-aware budgets", () => {
+  it("defaults to the free-safe 40 with no config and no override", async () => {
+    const e = env({});
+    await refreshWorkerPlan(e);
+    expect(isPaidPlan()).toBe(false);
+    expect(workerOpBudget(e)).toBe(FREE_SAFE_BUDGET);
+    expect(opBudget(e)).toBe(FREE_SAFE_BUDGET);
+    expect(ledgerFrom(e).cap).toBe(FREE_SAFE_BUDGET);
+  });
+
+  it("sizes 900 when worker.paidPlan is true", async () => {
+    const e = env({ worker: { paidPlan: true } });
+    await refreshWorkerPlan(e);
+    expect(isPaidPlan()).toBe(true);
+    expect(workerOpBudget(e)).toBe(PAID_BUDGET);
+    expect(ledgerFrom(e).cap).toBe(900);
+    expect(opReserve(900)).toBe(32);
+  });
+
+  it("an explicit numeric override wins but is clamped to 900", async () => {
+    const e = env({ worker: { paidPlan: true } }, "1200");
+    await refreshWorkerPlan(e);
+    expect(workerOpBudget(e)).toBe(MAX_BUDGET);
+    expect(workerOpBudget(env({}, "80"))).toBe(80);
+  });
+
+  it("a failed config read keeps the last known plan, even past the TTL", async () => {
+    await refreshWorkerPlan(env({ worker: { paidPlan: true } }));
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 120_000);
+    try {
+      const broken = env({});
+      broken.CONTENT.get = vi.fn(async () => { throw new Error("R2 down"); });
+      // readWorkerConfig swallows the failure and returns null — that must NOT
+      // be treated as "plan is now free".
+      await refreshWorkerPlan(broken);
+      expect(isPaidPlan()).toBe(true);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("an admin invalidation makes the next read re-resolve the flag", async () => {
+    await refreshWorkerPlan(env({ worker: { paidPlan: true } }));
+    invalidateWorkerPlan();
+    await refreshWorkerPlan(env({}));
+    expect(isPaidPlan()).toBe(false);
+  });
+});

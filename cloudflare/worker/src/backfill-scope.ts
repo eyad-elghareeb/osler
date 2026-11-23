@@ -5,6 +5,8 @@
 // accepts an optional folder prefix and walks only that subtree. This module
 // holds the pure parsing so it can be unit-tested without the Worker runtime.
 
+import { workerOpBudget, type PlanEnv } from "./worker-plan";
+
 /** Categories the backfill is allowed to walk. */
 export const BACKFILL_CATEGORIES = ["qbank", "flashcard", "osce", "library", "videos"] as const;
 
@@ -113,10 +115,9 @@ export function escapeLike(value: string): string {
 export const FREE_SAFE_BUDGET = 40;
 
 export function opBudget(env: unknown): number {
-  const raw = (env as Record<string, unknown> | null | undefined)?.BULK_OP_BUDGET;
-  const n = typeof raw === "string" ? Number(raw) : typeof raw === "number" ? raw : NaN;
-  if (!Number.isFinite(n)) return FREE_SAFE_BUDGET;
-  return Math.min(2000, Math.max(20, Math.floor(n)));
+  // Explicit wrangler var wins, clamped to 900; otherwise the cached
+  // `worker.paidPlan` flag from admin config sizes 900 vs 40.
+  return workerOpBudget(env as PlanEnv);
 }
 
 /** Shared spend ledger: `used` counts logical R2/D1 ops, `cap` is the wall.

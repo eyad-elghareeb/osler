@@ -6,6 +6,7 @@ import {
   DEFAULT_GEMINI_MODEL,
   DEFAULT_GEMINI_LIVE_MODEL,
 } from "@/lib/osler/gemini-models";
+import { geminiApiBase } from "@/lib/osler/gemini-url";
 
 export const MODELS: [string, string][] = GEMINI_MODELS.map(([id, label]) => [id, label]);
 
@@ -34,7 +35,9 @@ export const API_MODEL = "osler_gemini_model";
 export const API_MAX_WAIT = "osler_gemini_max_wait";
 export const LIVE_MODEL_KEY = "osler_osce_live_model";
 
-export const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta";
+// The streaming caller below resolves the base at request time so a gateway
+// configured after module load still applies (config loads from localStorage
+// asynchronously on a cold boot).
 
 export const MAP_STEPS: [string, string][] = [
   ["Opening", "Intro & consent"],
@@ -464,7 +467,7 @@ export async function callGemini(
   if (!key) throw new Error("API key not configured");
   // streamGenerateContent + alt=sse yields token-level deltas so replies can
   // be painted as they are written instead of spawning in one block.
-  const url = `${GEMINI_BASE}/models/${model}:streamGenerateContent?alt=sse&key=${key}`;
+  const url = `${geminiApiBase()}/models/${model}:streamGenerateContent?alt=sse&key=${key}`;
   const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },

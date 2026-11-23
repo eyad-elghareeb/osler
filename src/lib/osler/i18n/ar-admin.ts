@@ -201,6 +201,7 @@ export const arAdmin = {
     "admin.email.configured": "مهيأ",
     "admin.email.notConfigured": "غير مهيأ",
     "admin.email.mode": "الوضع",
+    "admin.email.modeCloudflare": "إرسال البريد من Cloudflare",
     "admin.email.modeBinding": "مرحّل Gmail (ربط الخدمة)",
     "admin.email.modeRelay": "مرحّل Gmail (رابط الـ Worker)",
     "admin.email.modeResend": "Resend",

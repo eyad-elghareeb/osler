@@ -118,11 +118,13 @@ export function EmailAdmin() {
   const logPage = data.log.slice(logPageIdx * LOG_PAGE_SIZE, (logPageIdx + 1) * LOG_PAGE_SIZE);
 
   const modeLabel =
-    data.provider.mode === "binding"
-      ? t("admin.email.modeBinding")
-      : data.provider.mode === "relay"
-        ? t("admin.email.modeRelay")
-        : t("admin.email.modeResend");
+    data.provider.mode === "cloudflare"
+      ? t("admin.email.modeCloudflare")
+      : data.provider.mode === "binding"
+        ? t("admin.email.modeBinding")
+        : data.provider.mode === "relay"
+          ? t("admin.email.modeRelay")
+          : t("admin.email.modeResend");
 
   return (
     <div className="space-y-6">

@@ -83,8 +83,11 @@ export function useTurnstile(options: {
   active: boolean;
   onToken: (token: string) => void;
   onExpired?: () => void;
+  /** Bound into the token so the Worker can reject a solved-for-elsewhere
+   *  challenge. Keep in sync with the server's expected action constants. */
+  action?: string;
 }): UseTurnstileResult {
-  const { sitekey, active, onToken, onExpired } = options;
+  const { sitekey, active, onToken, onExpired, action } = options;
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const widgetIdRef = React.useRef("");
   const generationRef = React.useRef(0);
@@ -119,6 +122,7 @@ export function useTurnstile(options: {
         widgetIdRef.current =
           api.render(container, {
             sitekey,
+            ...(action ? { action } : {}),
             callback: (token: string) => {
               if (generationRef.current !== generation) return;
               setFailed(false);
@@ -175,7 +179,7 @@ export function useTurnstile(options: {
     // onToken/onExpired are intentionally omitted: both wrap setState, and
     // re-running a mount on every render would tear down a live widget
     // mid-verification.
-  }, [sitekey, active, attempt]);
+  }, [sitekey, active, attempt, action]);
 
   const reset = React.useCallback(() => {
     const widgetId = widgetIdRef.current;

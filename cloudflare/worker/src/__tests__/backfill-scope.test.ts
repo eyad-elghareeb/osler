@@ -162,7 +162,8 @@ describe("opBudget / ledgerFrom", () => {
     expect(opBudget({ BULK_OP_BUDGET: 800 })).toBe(800);
     expect(opBudget({ BULK_OP_BUDGET: "nope" })).toBe(FREE_SAFE_BUDGET);
     expect(opBudget({ BULK_OP_BUDGET: 5 })).toBe(20);
-    expect(opBudget({ BULK_OP_BUDGET: 99999 })).toBe(2000);
+    // Clamped to 900: beyond ~1000 subrequests a paid invocation dies mid-loop.
+    expect(opBudget({ BULK_OP_BUDGET: 99999 })).toBe(900);
   });
 
   it("reserve scales with the cap but never starves small budgets", () => {

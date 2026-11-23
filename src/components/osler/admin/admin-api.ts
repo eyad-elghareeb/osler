@@ -1518,7 +1518,7 @@ export interface EmailLogEntry {
 
 export interface EmailOverview {
   provider: {
-    mode: "binding" | "relay" | "resend";
+    mode: "cloudflare" | "binding" | "relay" | "resend";
     binding: boolean;
     relayUrl: string | null;
     resendConfigured: boolean;

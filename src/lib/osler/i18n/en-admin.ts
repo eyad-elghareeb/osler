@@ -201,6 +201,7 @@ export const enAdmin = {
     "admin.email.configured": "Configured",
     "admin.email.notConfigured": "Not configured",
     "admin.email.mode": "Mode",
+    "admin.email.modeCloudflare": "Cloudflare Email Sending",
     "admin.email.modeBinding": "Gmail relay (service binding)",
     "admin.email.modeRelay": "Gmail relay (worker URL)",
     "admin.email.modeResend": "Resend",

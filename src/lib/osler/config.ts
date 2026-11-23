@@ -198,6 +198,14 @@ export interface AiDefaultsConfig {
   enabled: boolean;
   /** Default temperature (0..1). */
   temperature: number;
+  /**
+   * Optional AI Gateway base URL for BYOK traffic, including the `/v1beta`
+   * suffix (e.g. https://gateway.ai.cloudflare.com/v1/<acct>/<gw>/google-ai-studio/v1beta).
+   * When set, browser-direct Gemini calls go through the gateway but STILL
+   * send the user's own key, so no inference is billed to the instance owner.
+   * Empty = call Google directly (unchanged default).
+   */
+  gatewayUrl?: string;
 }
 
 /** Sync defaults. */
@@ -921,6 +929,7 @@ export const DEFAULT_CONFIG: OslerConfig = {
       model: "gemini-3.5-flash-lite",
       enabled: true,
       temperature: 0.4,
+      gatewayUrl: "",
     },
     sync: {
       method: "network",

@@ -142,6 +142,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
     active: cloudActive,
     onToken: setTurnstileToken,
     onExpired: () => setTurnstileToken(""),
+    action: "osler-auth",
   });
   const turnstileRef = turnstile.containerRef;
 
@@ -167,6 +168,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
       setGuestError("");
     },
     onExpired: () => setGuestTurnstileToken(""),
+    action: "osler-guest",
   });
   const guestTurnstileRef = guestTurnstile.containerRef;
   const resetGuestTurnstile = React.useCallback(() => {

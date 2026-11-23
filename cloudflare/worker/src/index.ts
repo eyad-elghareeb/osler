@@ -40,7 +40,7 @@ import { SYNC_KINDS, RETIRED_SYNC_KINDS, mergeKind, gzipString, gunzipBytes, gun
 import { readCurriculumDoc, writeCurriculumDoc } from "./curriculum";
 import { validateContent } from "./content-validation";
 import { SEGMENTED_KINDS, splitSegmentKind, baseKindOfRow, packKindSegments, projectUserStorageBytes, unchangedSegmentKinds } from "./sync-orchestrator";
-import { sendEmail, passwordResetEmail, verifyEmail, emailProviderReady, emailProviderName, testEmail } from "./email";
+import { sendEmail, sendEmailBatch, passwordResetEmail, verifyEmail, emailProviderReady, emailProviderName, testEmail } from "./email";
 import { handleMcpRequest, listApiTokens, mintApiToken, revokeApiToken } from "./mcp";
 import { handleAuthorizeGet, handleAuthorizePost, handleProtectedResource, handleRegister, handleServerMetadata, handleToken, type McpOAuthHost } from "./mcp/oauth";
 import { handleMcpUploadRequest } from "./mcp/upload-route";
@@ -87,6 +87,23 @@ import {
   publishStagedBatch,
   MAX_PUBLISH_PER_RUN,
 } from "./publish-staged";
+import {
+  canonicalCacheKey,
+  getCacheFlags,
+  invalidateWorkerConfigCache,
+  purgePublishedCache,
+  readConfigForRequest,
+  resetCacheFlags,
+  WORKER_CONFIG_KEY,
+} from "./caching";
+import { telemetryAnalyticsEnabled, writeAeEvents, type AeEvent } from "./telemetry-ae";
+import type { EmailJob } from "./queue";
+import { turnstileResponseValid } from "./turnstile-check";
+import { refreshWorkerPlan, invalidateWorkerPlan } from "./worker-plan";
+import {
+  aeAnalyticsEnabled, aeOverview, aeTimeseries, aeTopPages, aeApiPerformance,
+  aeWebVitals, aeErrors, aeAiUsage, aeVisitorsNow, aeActiveSessions,
+} from "./ae-analytics";
 // Durable Object classes must be reachable from the entry module for the
 // wrangler migration to bind them.
 export { UserSyncHub };
@@ -354,6 +371,14 @@ interface Env {
    *  mode). */
   DB_TELEMETRY?: D1Database;
   CONTENT?: R2Bucket;
+  /** Optional KV read-through cache for the admin config document. Absent ⇒
+   *  config is read from R2 exactly as before. Never used for auth/sessions. */
+  CONFIG_CACHE?: KVNamespace;
+  /** Optional Analytics Engine sink for client telemetry. D1 stays the
+   *  authoritative store for admin panels; this is an additive write path. */
+  TELEMETRY_AE?: AnalyticsEngineDataset;
+  /** Optional Queue producer for email fan-out. Absent ⇒ inline delivery. */
+  EMAIL_QUEUE?: Queue<EmailJob>;
   /** Realtime poke hub (per-user Durable Object). Optional binding: instances
    *  that never applied the DO migration keep working — sync still runs over
    *  plain HTTP (push + foreground pull), just without instant pokes. */
@@ -377,6 +402,8 @@ interface Env {
    *  deploys). Preferred over EMAIL_WORKER_URL: traffic rides Cloudflare's
    *  private network and cannot originate from another account. */
   EMAIL?: Fetcher;
+  /** Native Cloudflare Email Sending binding (highest precedence). */
+  EMAIL_SEND?: { send(message: { to: string; from: string; subject: string; text: string; html: string }): Promise<{ messageId: string }> };
   /** Gmail SMTP relay worker (cloudflare/email-worker) base URL. Takes
    *  precedence over Resend when both are configured. */
   EMAIL_WORKER_URL?: string;
@@ -1259,7 +1286,7 @@ async function loginFailureClear(env: Env, identifier: string, ip: string): Prom
 // token, a missing secret, or a siteverify non-success all reject. When
 // disabled, every call passes and the app is unaffected.
 
-async function verifyTurnstile(token: string | undefined, env: Env): Promise<boolean> {
+async function verifyTurnstile(token: string | undefined, env: Env, expectedAction?: string): Promise<boolean> {
   if (env.TURNSTILE_ENABLED !== "true") return true;
   if (!token || !env.TURNSTILE_SECRET_KEY) return false;
   const fb = new FormData();
@@ -1274,8 +1301,10 @@ async function verifyTurnstile(token: string | undefined, env: Env): Promise<boo
   try {
     const result = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", { method: "POST", body: fb });
     if (!result.ok) return false;
-    const payload = await result.json() as { success: boolean };
-    return payload.success === true;
+    const payload = await result.json() as { success?: boolean; action?: unknown; hostname?: unknown };
+    let expectedHost: string | null = null;
+    try { expectedHost = new URL(env.ALLOWED_ORIGIN).hostname; } catch { /* broken origin config: skip host check */ }
+    return turnstileResponseValid(payload, expectedAction, expectedHost);
   } catch {
     return false;
   }
@@ -1288,10 +1317,8 @@ async function verifyTurnstile(token: string | undefined, env: Env): Promise<boo
  * enabled, so instances that never configure it keep working.
  */
 async function emailEnabled(env: Env): Promise<boolean> {
-  const obj = await env.CONTENT!.get("_osler.config.json");
-  if (!obj) return true;
   try {
-    const config = JSON.parse(await obj.text());
+    const config = await readConfigForRequest<{ email?: { enabled?: unknown } }>(env);
     return config?.email?.enabled !== false;
   } catch {
     return true;
@@ -3131,6 +3158,8 @@ async function findManifestLeaf(env: Env, category: string, fp: string): Promise
  * epoch ms — two writes in the same millisecond collapse to one version,
  * which is harmless because they'd ship near-identical manifests. */
 const CONTENT_VERSION_KEY = "content-manifests/version.json";
+/** Must match the second expression in wrangler.toml [triggers].crons. */
+const DAILY_ROLLUP_CRON = "17 3 * * *";
 /** The admin-published broadcast file. Kept in sync with ANNOUNCEMENTS_R2_KEY in
  *  src/lib/osler/notifications.ts — it is the storage key, not a URL. */
 const ANNOUNCEMENTS_R2_KEY = "content-files/notifications/announcements.json";
@@ -3188,13 +3217,10 @@ async function readContentVersion(env: Env): Promise<string | null> {
 
 /** Writes a fresh version stamp and returns it; best-effort, never throws.
  *
- *  Deliberately does NOT evict the edge copy the poll endpoint serves: the
- *  Cache API is keyed on the full request URL, and a publish has no request in
- *  hand to reconstruct it from (an instance on a custom domain would key it
- *  differently from the worker's own hostname, so the delete would silently
- *  miss). The TTL is the whole freshness story instead — 30s against a client
- *  poll cadence of 180s, so the stamp a student reads is at most 30s behind a
- *  publish they would not have seen for minutes anyway. */
+ *  Edge keys use a fixed canonical origin (see caching.ts), so the version
+ *  stamp and category manifests are evicted here instead of waiting out their
+ *  short TTLs. Connected devices also get a realtime poke. TTLs remain as the
+ *  safety net when either mechanism is unavailable. */
 async function bumpContentVersion(env: Env): Promise<string> {
   const version = `${Date.now()}`;
   memoryCachedContentVersion = { version, cachedAt: Date.now() };
@@ -3207,6 +3233,41 @@ async function bumpContentVersion(env: Env): Promise<string> {
     console.error("content version bump failed:", e);
   }
   return version;
+}
+
+/**
+ * Propagate a newly written version stamp: evict canonical edge entries and
+ * poke connected devices. MUST be called after the new manifest object is in
+ * R2 — otherwise poked clients request ?v=<new> while it is still missing and
+ * negative-cache the 404 under an immutable key for 30s.
+ */
+async function propagateContentVersion(env: Env, version: string): Promise<void> {
+  try {
+    const flags = await getCacheFlags(env);
+    if (flags.purgeOnPublish) await purgePublishedCache(Object.keys(CATEGORY_TYPE_MAP));
+    if (flags.realtimePoke) await pokeContentVersion(env, version);
+  } catch (e) {
+    console.warn("content version propagation failed:", e);
+  }
+}
+
+/** Tell connected devices a new content version is live. Best-effort: guests
+ *  have no socket and fall back to the normal 180s version poll. */
+async function pokeContentVersion(env: Env, version: string): Promise<void> {
+  if (!env.USER_SYNC_HUB || !env.DB) return;
+  try {
+    const active = await env.DB.prepare(
+      "SELECT DISTINCT user_id FROM sessions WHERE revoked_at IS NULL AND expires_at > ? LIMIT 250",
+    ).bind(Date.now()).all();
+    const ids = (active.results ?? []).map((row: any) => row.user_id).filter((id: unknown): id is string => typeof id === "string" && !!id).slice(0, 250);
+    // Bound each stub RPC: allSettled waits for the slowest, so without a
+    // timeout one hung Durable Object would stall an admin publish response.
+    const timeout = (p: Promise<unknown>) => Promise.race([p, new Promise((_, reject) => setTimeout(() => reject(new Error("poke timeout")), 1500))]);
+    await Promise.allSettled(ids.map((id) => timeout(env.USER_SYNC_HUB!.getByName(id).notifyContent(version))));
+  } catch (e) {
+    // A poke is a latency optimisation, not a correctness requirement.
+    console.warn("content version poke failed:", e);
+  }
 }
 
 function staleManifestFolders(manifest: any): string[] {
@@ -3238,9 +3299,8 @@ function contentOrderKey(category: string, fp: string): string {
 async function readContentOrder(env: Env): Promise<Record<string, number> | null> {
   try {
     if (!env.CONTENT) return {};
-    const obj = await env.CONTENT.get("_osler.config.json");
-    if (!obj) return {};
-    const cfg = JSON.parse(await obj.text()) as { contentOrder?: unknown };
+    const cfg = await readConfigForRequest<{ contentOrder?: unknown }>(env);
+    if (!cfg) return {};
     const map = cfg?.contentOrder;
     if (!map || typeof map !== "object" || Array.isArray(map)) return {};
     return Object.fromEntries(
@@ -3518,6 +3578,8 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
   await env.CONTENT.put(`content-manifests/${category}/manifest.json`, JSON.stringify(manifest, null, 2), {
     httpMetadata: { contentType: "application/json" },
   });
+  // New manifest is durable — now it is safe to evict old entries and poke.
+  await propagateContentVersion(env, manifest.version);
   log.used += 3;
   return manifest;
 }
@@ -4007,6 +4069,7 @@ async function persistManifestTree(env: Env, category: string, flatNodes: Map<st
   await env.CONTENT.put(manifestKey, JSON.stringify(updatedManifest, null, 2), {
     httpMetadata: { contentType: "application/json" },
   });
+  await propagateContentVersion(env, updatedManifest.version);
   // Manifest put + version read/write: count the write-side ops so callers
   // sharing this ledger keep an honest wall.
   if (ledger) ledger.used += 3;
@@ -4424,7 +4487,7 @@ function sanitizeAnalyticsDetail(raw: unknown): string | null {
  * This is enough to count distinct sessions without identifying anyone.
  * Abuse is bounded by the per-IP rate limit and the global daily write cap.
  */
-async function handleAnalyticsIngest(request: Request, env: Env, origin: string, log: Logger): Promise<Response> {
+async function handleAnalyticsIngest(request: Request, env: Env, origin: string, log: Logger, ctx?: ExecutionContext): Promise<Response> {
   await ensureShardSchema(env, "telemetry");
   // Pre-check Content-Length to avoid parsing a huge body that we'll reject
   // anyway. 20 events * ~1KB each ≈ 20KB; reject anything over 100KB to
@@ -4456,6 +4519,10 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
   const clientSessionId = sanitizeAnalyticsString(body?.sessionId, 64) || id();
   const t = now();
   const candidates: ShedCandidate<D1PreparedStatement>[] = [];
+  // Parallel metadata for the optional Analytics Engine mirror. Keyed by the
+  // prepared statement so only events D1 actually KEPT are mirrored — the two
+  // stores must not drift on shed decisions.
+  const aeByStatement = new Map<D1PreparedStatement, AeEvent>();
   let jsErrorCount = 0;
   let pingCount = 0;
 
@@ -4475,13 +4542,16 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
       const clientTs = typeof (ev as any).ts === "number" && isFinite((ev as any).ts)
         ? Math.min(t, Math.max(t - 60 * 60 * 1000, (ev as any).ts as number))
         : t;
-      candidates.push({
-        item: telemetryDb(env).prepare(
-          `INSERT INTO analytics_presence (session_id, last_seen) VALUES (?, ?)
-           ON CONFLICT(session_id) DO UPDATE SET last_seen = MAX(last_seen, excluded.last_seen)`
-        ).bind(clientSessionId, clientTs),
-        cls: "ping",
+      const pingStmt = telemetryDb(env).prepare(
+        `INSERT INTO analytics_presence (session_id, last_seen) VALUES (?, ?)
+         ON CONFLICT(session_id) DO UPDATE SET last_seen = MAX(last_seen, excluded.last_seen)`
+      ).bind(clientSessionId, clientTs);
+      aeByStatement.set(pingStmt, {
+        eventType: "ping", path: "", metricName: "", value: 0,
+        browser: "", device: "", connection: "", detail: "",
+        createdAt: clientTs, sessionId: clientSessionId,
       });
+      candidates.push({ item: pingStmt, cls: "ping" });
       continue;
     }
     const path = sanitizeAnalyticsPath((ev as any).path);
@@ -4503,10 +4573,13 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
       ? Math.min(t, Math.max(t - 60 * 60 * 1000, (ev as any).ts as number))
       : t;
 
-    candidates.push({
-      item: telemetryDb(env).prepare(
-        "INSERT OR IGNORE INTO analytics_events (id, session_id, event_type, path, metric_name, value, detail, browser, device, connection, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-      ).bind(
+    const aeEvent: AeEvent = {
+      eventType, path, metricName, value,
+      browser, device, connection, detail, createdAt: clientTs, sessionId: clientSessionId,
+    };
+    const aeStmt = telemetryDb(env).prepare(
+      "INSERT OR IGNORE INTO analytics_events (id, session_id, event_type, path, metric_name, value, detail, browser, device, connection, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    ).bind(
         // The client's own id when it sent one, so a re-delivered batch is
         // ignored instead of stored twice. Older clients send no id and fall
         // back to a server-generated one.
@@ -4523,7 +4596,10 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
         device,
         connection,
         clientTs,
-      ),
+      );
+    aeByStatement.set(aeStmt, aeEvent);
+    candidates.push({
+      item: aeStmt,
       // Ping rows never reach this statement branch - they were routed to
       // analytics_presence above - so the only shed class left here is js_error.
       cls: eventType === "js_error" ? eventType : null,
@@ -4582,6 +4658,14 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
     log.error("analytics ingest failed", { error: error.message, count: stmts.length });
     return json({ error: "Failed to store analytics events" }, 500, origin, log);
   }
+  // Optional parallel sink: every row D1 accepted (including pings, so AE can
+  // answer visitorsNow). Fire-and-forget after the D1 commit; a failure here
+  // cannot affect the response, and every AE read falls back to D1.
+  const aeWork = telemetryAnalyticsEnabled(env).then((on) => {
+    if (!on) return;
+    writeAeEvents(env, kept.map((stmt) => aeByStatement.get(stmt)).filter((e): e is AeEvent => !!e));
+  }).catch(() => {});
+  if (ctx) ctx.waitUntil(aeWork);
   return json({ ok: true, accepted: eventWritten, droppedPings, droppedJsErrors, droppedEvents }, 200, origin, log);
 }
 
@@ -5132,6 +5216,12 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
   if (request.method === "GET" && path === "/v1/admin/analytics/overview") {
     const overviewHit = await matchCachedAdminJson(request, origin, log);
     if (overviewHit) return overviewHit;
+    // Optional AE read path: 90-day retention replaces the permanent D1 rollup
+    // here (accepted trade-off). Any failure returns null → D1 fallback below.
+    if (await aeAnalyticsEnabled(env)) {
+      const ae = await aeOverview(env, now() - analyticsRangeMs(url), now() - 86_400_000);
+      if (ae) return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, { range: analyticsRangeLabel(url), ...ae });
+    }
     const since = now() - analyticsRangeMs(url);
     const since24h = now() - 24 * 60 * 60 * 1000;
     const todayIso = utcDateString(now());
@@ -5221,6 +5311,37 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
     if (aiHit) return aiHit;
     const range = analyticsRangeLabel(url);
     const since = now() - analyticsRangeMs(url);
+    // Optional AE read path for the event-derived half. Key/model presence
+    // still comes from the D1 `users` table (BYOK state, not telemetry).
+    const aeAi = await aeAnalyticsEnabled(env) ? await aeAiUsage(env, since) : null;
+    if (aeAi) {
+      const [keyRow, modelRows] = await Promise.all([
+        env.DB.prepare(
+          `SELECT COUNT(*) AS total,
+             SUM(CASE WHEN gemini_api_key IS NOT NULL THEN 1 ELSE 0 END) AS with_key
+           FROM users`
+        ).first<any>(),
+        env.DB.prepare(
+          `SELECT gemini_model AS model, COUNT(*) AS n
+           FROM users WHERE gemini_api_key IS NOT NULL
+           GROUP BY gemini_model ORDER BY n DESC LIMIT 10`
+        ).all<any>(),
+      ]);
+      const totalUsers = Number(keyRow?.total) || 0;
+      const usersWithKey = Number(keyRow?.with_key) || 0;
+      const activeSessions = (await aeActiveSessions(env, since)) ?? 0;
+      return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, {
+        range,
+        keys: { totalUsers, usersWithKey, pct: totalUsers > 0 ? Math.round((usersWithKey / totalUsers) * 1000) / 10 : 0 },
+        models: (modelRows.results || []).map((r: any) => ({ model: r.model ?? null, users: Number(r.n) || 0 })),
+        usage: {
+          proxyCalls: aeAi.proxyCalls,
+          aiSessions: aeAi.aiSessions,
+          activeSessions,
+          aiSessionPct: activeSessions > 0 ? Math.round((aeAi.aiSessions / activeSessions) * 1000) / 10 : 0,
+        },
+      });
+    }
     const [keyRow, modelRows, usageRow, sessionsRow, todayRow] = await Promise.all([
       env.DB.prepare(
         `SELECT COUNT(*) AS total,
@@ -5277,7 +5398,10 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
    *   - `visitorsNow` = rows in the presence table with a heartbeat in the
    *     last 5 minutes. The presence table holds one row per tab session
    *     (cron-pruned after 24h), so this is a tiny full-table count, never
-   *     a scan of raw events. The session id rotates per tab every 30
+   *     a scan of raw events. (With the optional AE read path, visitorsNow is
+   *     instead a distinct-session count over all AE events in the last 5
+   *     minutes; the D1 description here is the fallback.)
+   *     The session id rotates per tab every 30
    *     minutes and carries no identity, so this counts active tabs -
    *     guests and signed-in alike, one id space, no double count.
    *     Idle-but-open tabs stay visible through `ping` heartbeats (the
@@ -5297,6 +5421,10 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
     // tabs prove liveness via pings upserting analytics_presence, so the
     // count reads a couple hundred tiny rows instead of a raw-events scan.
     if (url.searchParams.get("live") === "1") {
+      if (await aeAnalyticsEnabled(env)) {
+        const visitors = await aeVisitorsNow(env);
+        if (visitors !== null) return json({ range, visitorsNow: visitors, at: t }, 200, origin, log);
+      }
       const nowRow = await telemetryDb(env).prepare(
         "SELECT COUNT(*) AS n FROM analytics_presence WHERE last_seen >= ?"
       ).bind(t - 5 * 60 * 1000).first<any>();
@@ -5309,6 +5437,15 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
       // the scanned table is a couple hundred rows).
     const timeseriesHit = await matchCachedAdminJson(request, origin, log);
     if (timeseriesHit) return timeseriesHit;
+    if (await aeAnalyticsEnabled(env)) {
+      const rangeMsAe = analyticsRangeMs(url);
+      const bucketMsAe = range === "24h" ? 3_600_000 : range === "7d" ? 21_600_000 : 86_400_000;
+      const seriesAe = await aeTimeseries(env, t - rangeMsAe, bucketMsAe);
+      if (seriesAe) {
+        const visitorsNowAe = await aeVisitorsNow(env);
+        return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, { range, bucketMs: bucketMsAe, visitorsNow: visitorsNowAe, series: seriesAe });
+      }
+    }
     const rangeMs = analyticsRangeMs(url);
     const since = t - rangeMs;
     // Bucket: 1h for 24h, 6h for 7d, 1d for 30d. Keeps the chart readable.
@@ -5363,6 +5500,18 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
   if (request.method === "GET" && path === "/v1/admin/analytics/web-vitals") {
     const vitalsHit = await matchCachedAdminJson(request, origin, log);
     if (vitalsHit) return vitalsHit;
+    if (await aeAnalyticsEnabled(env)) {
+      const rowsAe = await aeWebVitals(env, now() - analyticsRangeMs(url));
+      if (rowsAe) {
+        const vitals: VitalRow[] = rowsAe.map((r) => ({ metric_name: String(r.metric ?? ""), value: Number(r.value) || null, path: r.path == null ? null : String(r.path), detail: r.detail == null ? null : String(r.detail) }));
+        return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, {
+          range: analyticsRangeLabel(url),
+          metrics: aggregateMetrics(vitals),
+          clsRoutes: aggregateClsRoutes(vitals),
+          topShiftSources: aggregateShiftSources(vitals),
+        });
+      }
+    }
     const since = now() - analyticsRangeMs(url);
     // Two queries, deliberately. The percentile pass needs only metric+value, and
     // pulling the (up to 512-byte) `detail` column alongside it would drag
@@ -5393,6 +5542,11 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
   if (request.method === "GET" && path === "/v1/admin/analytics/top-pages") {
     const pagesHit = await matchCachedAdminJson(request, origin, log);
     if (pagesHit) return pagesHit;
+    if (await aeAnalyticsEnabled(env)) {
+      const limitAe = clampInt(url.searchParams.get("limit"), 20, 100);
+      const itemsAe = await aeTopPages(env, now() - analyticsRangeMs(url), limitAe);
+      if (itemsAe) return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, { range: analyticsRangeLabel(url), items: itemsAe });
+    }
     const since = now() - analyticsRangeMs(url);
     const limit = clampInt(url.searchParams.get("limit"), 20, 100);
     const rows = await telemetryDb(env).prepare(
@@ -5413,6 +5567,19 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
   if (request.method === "GET" && path === "/v1/admin/analytics/errors") {
     const errorsHit = await matchCachedAdminJson(request, origin, log);
     if (errorsHit) return errorsHit;
+    if (await aeAnalyticsEnabled(env)) {
+      const limitAe = clampInt(url.searchParams.get("limit"), 20, 100);
+      const rowsAe = await aeErrors(env, now() - analyticsRangeMs(url), limitAe);
+      if (rowsAe) {
+        const itemsAe = rowsAe.map((r) => {
+          const raw = String(r.message ?? "");
+          let message = raw || "(unknown)";
+          try { const parsed = JSON.parse(raw); message = typeof parsed?.message === "string" ? parsed.message : raw; } catch { /* legacy plain-text detail */ }
+          return { message: message.slice(0, 500), count: Number(r.n) || 0, firstSeen: Number(r.first_seen) || 0, lastSeen: Number(r.last_seen) || 0, affectedPaths: Number(r.paths) || 0, affectedSessions: Number(r.sessions) || 0 };
+        });
+        return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, { range: analyticsRangeLabel(url), items: itemsAe });
+      }
+    }
     const since = now() - analyticsRangeMs(url);
     const limit = clampInt(url.searchParams.get("limit"), 20, 100);
     // Group by the error message (extracted from JSON detail). Falls back
@@ -5450,6 +5617,15 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
   if (request.method === "GET" && path === "/v1/admin/analytics/api-performance") {
     const apiPerfHit = await matchCachedAdminJson(request, origin, log);
     if (apiPerfHit) return apiPerfHit;
+    if (await aeAnalyticsEnabled(env)) {
+      const rowsAe = await aeApiPerformance(env, now() - analyticsRangeMs(url));
+      if (rowsAe) {
+        const itemsAe = rowsAe.map((r) => ({ endpoint: String(r.endpoint ?? "(unknown)"), count: Number(r.n) || 0, p50: Number(r.p50) || null, p95: Number(r.p95) || null, max: Number(r.max) || null }))
+          .sort((a, b) => b.count - a.count)
+          .slice(0, clampInt(url.searchParams.get("limit"), 20, 100));
+        return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, { range: analyticsRangeLabel(url), items: itemsAe });
+      }
+    }
     const since = now() - analyticsRangeMs(url);
     const limit = clampInt(url.searchParams.get("limit"), 20, 100);
     // Fetch raw (endpoint, value) pairs and aggregate in JS so we can compute
@@ -6674,7 +6850,10 @@ async function propagateContentWrite(env: Env, key: string): Promise<void> {
     console.error("content propagation regen failed:", key, e);
   }
   if (bump) {
-    try { await bumpContentVersion(env); } catch (e) { console.error("content propagation bump failed:", key, e); }
+    try {
+      const version = await bumpContentVersion(env);
+      await propagateContentVersion(env, version);
+    } catch (e) { console.error("content propagation bump failed:", key, e); }
   }
 }
 
@@ -9226,7 +9405,12 @@ function parseAuditDetail(raw: unknown): unknown {
         }
         await auditLog(env, session.user.id, "update_curriculum", null, { via: "config_put" }, log);
       }
-      await env.CONTENT.put("_osler.config.json", JSON.stringify(stored, null, 2), { httpMetadata: { contentType: "application/json" } });
+      await env.CONTENT.put(WORKER_CONFIG_KEY, JSON.stringify(stored, null, 2), { httpMetadata: { contentType: "application/json" } });
+      // R2 is written first; drop the KV snapshot and recompute cache flags so
+      // a toggle change takes effect on the very next request.
+      await invalidateWorkerConfigCache(env);
+      resetCacheFlags();
+      invalidateWorkerPlan();
       await auditLog(env, session.user.id, "update_config", null, { updatedKeys: Object.keys(stored) }, log);
       return json({ ok: true }, 200, origin, log);
     }
@@ -9260,18 +9444,46 @@ function parseAuditDetail(raw: unknown): unknown {
 // eslint-disable-next-line import/no-anonymous-default-export -- a default-exported handler object is the Cloudflare Workers platform convention.
 export default {
   async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
-    if (env.DB) {
-      ctx.waitUntil(cleanupStale(env));
-      ctx.waitUntil(processScheduledContent(env));
-      // Exam mode: grade in-progress attempts whose deadline passed without
-      // an explicit submit (their last autosaved answers become the verdict).
-      ctx.waitUntil(sweepExpiredExamAttempts(env));
-      // Precompute student-facing answer stats at 00:00/12:00 UTC. Reuse the
-      // single hourly trigger — a second overlapping expression would run all
-      // the maintenance above twice at those hours.
-      if (QSTATS_REFRESH_HOURS.has(new Date(event.scheduledTime).getUTCHours())) {
-        ctx.waitUntil(refreshQuestionStatsCache(env));
-      }
+    if (!env.DB) return;
+    // Cron never goes through fetch(), so refresh the plan flag here too —
+    // scheduled publishes use the same bulk-op ledger as admin requests.
+    await refreshWorkerPlan(env);
+    // Two triggers share this handler (wrangler.toml): the hourly maintenance
+    // and one daily rollup. Branch on the cron expression so the daily run
+    // does not repeat cleanup/publish/exam work. Never use a per-minute cron
+    // here — exam deadlines have a grace window and the hourly sweep is enough.
+    const isDailyRollup = event.cron === DAILY_ROLLUP_CRON;
+    if (isDailyRollup) {
+      ctx.waitUntil(refreshQuestionStatsCache(env));
+      return;
+    }
+    ctx.waitUntil(cleanupStale(env));
+    ctx.waitUntil(processScheduledContent(env));
+    // Exam mode: grade in-progress attempts whose deadline passed without
+    // an explicit submit (their last autosaved answers become the verdict).
+    ctx.waitUntil(sweepExpiredExamAttempts(env));
+    // Precompute student-facing answer stats on the daily rollup as well: the
+    // twice-daily window is still honoured on the hourly trigger for instances
+    // that deploy only one cron expression (older instances).
+    if (QSTATS_REFRESH_HOURS.has(new Date(event.scheduledTime).getUTCHours())) {
+      ctx.waitUntil(refreshQuestionStatsCache(env));
+    }
+  },
+  /** Queue consumer: delivers email jobs with the inline provider path. The
+   *  bypass flag stops a delivered job from being re-enqueued. */
+  async queue(batch: MessageBatch<EmailJob>, env: Env, _ctx: ExecutionContext): Promise<void> {
+    const messages = batch.messages
+      .filter((m) => m.body?.kind === "email" && !!m.body.message?.to)
+      .map((m) => m.body.message);
+    if (messages.length === 0) return;
+    try {
+      await sendEmailBatch({ ...env, EMAIL_QUEUE_BYPASS: true }, env.DB, messages);
+    } catch (e) {
+      // Throwing retries the whole batch (DLQ after max_retries). Per-message
+      // delivery failures are already logged by sendEmailBatch, so only a
+      // genuine infrastructure failure should reach here.
+      console.error("email queue consumer failed", e);
+      throw e;
     }
   },
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -9283,6 +9495,9 @@ export default {
     const url = new URL(request.url);
     const ip = clientIp(request);
     const log: Logger = createLogger(request, ctx);
+    // Refresh the cached plan flag BEFORE any bulk op reads its budget.
+    // TTL-bounded, so this is one config read/minute per isolate, not per call.
+    await refreshWorkerPlan(env);
 
     try {
       // ── Public health check ──
@@ -9361,6 +9576,7 @@ export default {
         }
         if (!contentPath || contentPath.includes("..") || contentPath.includes("\\") || contentPath.startsWith("/") || /[\u0000-\u001f]/.test(contentPath)) return json({ error: "Not found" }, 404, origin, log);
         if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+        const edgeEnabled = (await getCacheFlags(env)).enabled;
         const r2Key = `content-files/${contentPath}`;
         const ext = contentPath.split(".").pop()?.toLowerCase() ?? "";
         const cacheable = ext !== "json" && ext !== "md";
@@ -9390,11 +9606,10 @@ export default {
         // any query variance (trackers, junk `?x=`). Assets key on path
         // alone; versioned JSON keeps its `?v=` (the immutability marker);
         // announcements + unversioned JSON strip the query entirely.
-        const contentCacheKey = new Request(
+        const contentCacheKey = canonicalCacheKey(
           versionedJson
-            ? `${url.origin}${url.pathname}?v=${encodeURIComponent(url.searchParams.get("v") ?? "")}`
-            : `${url.origin}${url.pathname}`,
-          { method: "GET" },
+            ? `${url.pathname}?v=${encodeURIComponent(url.searchParams.get("v") ?? "")}`
+            : url.pathname,
         );
         // Range requests use range-aware cache keys (the full-body key plus
         // the exact byte range), so a cached slice can never satisfy a
@@ -9409,7 +9624,7 @@ export default {
         // Edge-cache lookup first — an immutable asset served from cache bills
         // neither a Worker subrequest nor an R2 read. Cache hits skip the R2
         // round-trip entirely, protecting the free-tier request budget.
-        if (useEdgeCache && !isRangeRequest) {
+        if (edgeEnabled && useEdgeCache && !isRangeRequest) {
           try {
             const cached = await caches.default.match(contentCacheKey);
             // A hit is the whole point of the cache: no R2 read, no billable
@@ -9462,7 +9677,7 @@ export default {
                   status: 404,
                   headers: { ...Object.fromEntries(nf.headers.entries()), "cache-control": `public, max-age=${CONTENT_NOT_FOUND_EDGE_TTL_S}` } as any,
                 });
-                ctx.waitUntil(caches.default.put(contentCacheKey, neg.clone()).catch(() => {}));
+                if (edgeEnabled) ctx.waitUntil(caches.default.put(contentCacheKey, neg.clone()).catch(() => {}));
               } catch {}
               return stampServerTiming(nf, log.startedAt, "MISS", origin);
             }
@@ -9505,7 +9720,7 @@ export default {
           const rangeKey = range
             ? new Request(`${contentCacheKey.url}${contentCacheKey.url.includes("?") ? "&" : "?"}__range=${range.start}-${range.end}`, { method: "GET" })
             : contentCacheKey;
-          if (range) {
+          if (range && edgeEnabled) {
             try {
               const sliceHit = await caches.default.match(rangeKey);
               if (sliceHit) return stampServerTiming(sliceHit, log.startedAt, "HIT", origin);
@@ -9561,7 +9776,7 @@ export default {
           // null range (malformed header served as full 200) joins the normal
           // full-body key so later plain fetches benefit.
           try {
-            if (!range || range.end - range.start + 1 <= RANGE_CACHE_MAX_BYTES) {
+            if (edgeEnabled && (!range || range.end - range.start + 1 <= RANGE_CACHE_MAX_BYTES)) {
               ctx.waitUntil(caches.default.put(range ? rangeKey : contentCacheKey, rangeResp.clone()).catch(() => {}));
             }
           } catch {}
@@ -9578,7 +9793,7 @@ export default {
               status: 404,
               headers: { ...Object.fromEntries(nf.headers.entries()), "cache-control": `public, max-age=${CONTENT_NOT_FOUND_EDGE_TTL_S}` } as any,
             });
-            ctx.waitUntil(caches.default.put(contentCacheKey, neg).catch(() => {}));
+            if (edgeEnabled) ctx.waitUntil(caches.default.put(contentCacheKey, neg).catch(() => {}));
           } catch {}
           return stampServerTiming(nf, log.startedAt, "MISS", origin);
         }
@@ -9641,7 +9856,7 @@ export default {
         // request + an R2 read, which can exhaust the free-tier 100k
         // requests/day under classroom load. Keyed on the NORMALIZED key
         // above so query variance can't fragment the cache.
-        if (useEdgeCache) {
+        if (edgeEnabled && useEdgeCache) {
           // Edge-cache population is post-response work. Waiting here adds a
           // second network/storage operation to every cold asset request even
           // though the caller can already consume the R2 stream.
@@ -9658,19 +9873,19 @@ export default {
       // nothing, because the value only names the `?v=` they should put on
       // their next manifest fetch. Leaving it uncached meant every poll billed
       // a Worker invocation AND an R2 read to read 40 bytes — and this is the
-      // first Worker call on every page load. Freshness comes from the TTL
-      // alone (`bumpContentVersion` deliberately does NOT evict — the Cache
-      // API is keyed on the full request URL and a publish has no request to
-      // rebuild it from): 30s against a client poll cadence of 180s, so the
-      // stamp a student reads is at most 30s behind a publish they would not
-      // have seen for minutes anyway.
+      // first Worker call on every page load. Freshness comes from the short
+      // TTL plus eviction on publish (canonical keys make the delete exact),
+      // so the stale window is bounded even without a realtime connection.
       if (request.method === "GET" && url.pathname === "/v1/content-version") {
         // The route takes no query params — strip them so a junk `?x=` cannot
         // fragment the cache into one entry per unique query string.
-        const versionCacheKey = new Request(`${url.origin}${url.pathname}`, { method: "GET" });
+        const versionCacheKey = canonicalCacheKey(url.pathname);
+        const versionCacheEnabled = (await getCacheFlags(env)).enabled;
         try {
-          const cachedVersion = await caches.default.match(versionCacheKey);
-          if (cachedVersion) return stampServerTiming(cachedVersion, log.startedAt, "HIT", origin);
+          if (versionCacheEnabled) {
+            const cachedVersion = await caches.default.match(versionCacheKey);
+            if (cachedVersion) return stampServerTiming(cachedVersion, log.startedAt, "HIT", origin);
+          }
         } catch {}
         const version = await readContentVersion(env);
         const versionResponse = new Response(JSON.stringify({ version }), {
@@ -9683,7 +9898,7 @@ export default {
             "cross-origin-resource-policy": "cross-origin",
           },
         });
-        ctx.waitUntil(caches.default.put(versionCacheKey, versionResponse.clone()).catch(() => {}));
+        if (versionCacheEnabled) ctx.waitUntil(caches.default.put(versionCacheKey, versionResponse.clone()).catch(() => {}));
         return stampServerTiming(versionResponse, log.startedAt, "MISS");
       }
 
@@ -9695,13 +9910,13 @@ export default {
       // same exposure class as the verbose security headers around it.
       if (request.method === "GET" && url.pathname === "/v1/config") {
         if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
-        const obj = await env.CONTENT.get("_osler.config.json");
-        if (!obj) return json({ error: "No config yet" }, 404, origin, log);
+        const stored = await readConfigForRequest<Record<string, unknown>>(env);
+        if (!stored) return json({ error: "No config yet" }, 404, origin, log);
         // The curriculum is its own R2 doc now; overlay it so loadConfig's
         // single public payload keeps carrying the live plan (the stored
         // config no longer embeds it once the doc has been written).
         try {
-          const cfg = JSON.parse(await obj.text()) as Record<string, unknown>;
+          const cfg = { ...stored };
           const doc = await readCurriculumDoc(env);
           cfg.curriculum = { ...(cfg.curriculum as Record<string, unknown> | undefined), tracks: doc.tracks, tree: doc.tree, courses: doc.courses, updatedAt: doc.updatedAt };
           return new Response(JSON.stringify(cfg), {
@@ -9709,7 +9924,9 @@ export default {
             headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=60", ...cors(origin), ...SECURITY_HEADERS },
           });
         } catch {
-          return new Response(await obj.text(), {
+          // Curriculum doc unreadable: still serve the stored config so the
+          // app boots with its bundled defaults instead of a 500.
+          return new Response(JSON.stringify(stored), {
             status: 200,
             headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=60", ...cors(origin), ...SECURITY_HEADERS },
           });
@@ -9742,21 +9959,23 @@ export default {
         const knownFile = /^manifest\.json$/i.test(manifestPath.split("/").slice(1).join("/"));
         if (!manifestPath || !category || !knownFile || !(category in CATEGORY_TYPE_MAP)) return json({ error: "Not found" }, 404, origin, log);
         if (manifestPath.includes("..") || manifestPath.includes("\\")) return json({ error: "Not found" }, 404, origin, log);
+        const manifestCacheEnabled = (await getCacheFlags(env)).enabled;
         const versioned = url.searchParams.has("v");
         // Normalized key: versioned keeps `?v=`, unversioned strips the query
         // so junk `?x=` can't fragment the cache.
-        const manifestCacheKey = new Request(
+        const manifestCacheKey = canonicalCacheKey(
           versioned
-            ? `${url.origin}${url.pathname}?v=${encodeURIComponent(url.searchParams.get("v") ?? "")}`
-            : `${url.origin}${url.pathname}`,
-          { method: "GET" },
+            ? `${url.pathname}?v=${encodeURIComponent(url.searchParams.get("v") ?? "")}`
+            : url.pathname,
         );
         try {
+          if (manifestCacheEnabled) {
           const cached = await caches.default.match(manifestCacheKey);
           // Stamped like every other edge HIT: the client tells origin reads
           // apart from cache reads, and ACAO is rebuilt for this request's
           // origin instead of replaying the populating request's.
           if (cached) return stampServerTiming(cached, log.startedAt, "HIT", origin);
+          }
         } catch {}
         // After the lookup, for the same reason as the content route: a class
         // behind one NAT mounting the same 5 category manifests generates
@@ -9775,7 +9994,7 @@ export default {
               status: 404,
               headers: { ...Object.fromEntries(nf.headers.entries()), "cache-control": `public, max-age=${CONTENT_NOT_FOUND_EDGE_TTL_S}` } as any,
             });
-            ctx.waitUntil(caches.default.put(manifestCacheKey, neg).catch(() => {}));
+            if (manifestCacheEnabled) ctx.waitUntil(caches.default.put(manifestCacheKey, neg).catch(() => {}));
           } catch {}
           return stampServerTiming(nf, log.startedAt, "MISS", origin);
         }
@@ -9805,7 +10024,7 @@ export default {
         // Both versioned (immutable) and unversioned (short TTL) manifests
         // populate the edge cache after returning the R2 response so cold
         // loads do not pay cache-write latency on the critical path.
-        ctx.waitUntil(caches.default.put(manifestCacheKey, response.clone()).catch(() => {}));
+        if (manifestCacheEnabled) ctx.waitUntil(caches.default.put(manifestCacheKey, response.clone()).catch(() => {}));
         return stampServerTiming(response, log.startedAt, "MISS", origin);
       }
 
@@ -9930,7 +10149,7 @@ export default {
         const email = body.email ? String(body.email).trim().toLowerCase() : null;
         const displayName = String(body.displayName || username).trim().slice(0, 80);
         if (!validUsername(username) || !validEmail(email) || !validPassword(body.password) || !displayName) return json({ error: "Invalid registration details" }, 400, origin, log);
-        if (!await verifyTurnstile(body.turnstileToken, env)) return json({ error: "Verification failed" }, 400, origin, log);
+        if (!await verifyTurnstile(body.turnstileToken, env, "osler-auth")) return json({ error: "Verification failed" }, 400, origin, log);
         const userId = id(); const password = await passwordHash(body.password);
         try {
           await env.DB.prepare("INSERT INTO users (id, username, email, display_name, password_hash, password_salt, has_password, sync_shard, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)").bind(userId, username, email, displayName, password.hash, password.salt, syncShardForUserId(userId), now(), now()).run();
@@ -9975,7 +10194,7 @@ export default {
           await verifyDummyPassword(body.password);
           return json({ error: "Too many failed attempts - try again later" }, 429, origin, log);
         }
-        if (!await verifyTurnstile(body.turnstileToken, env)) return json({ error: "Verification failed" }, 400, origin, log);
+        if (!await verifyTurnstile(body.turnstileToken, env, "osler-auth")) return json({ error: "Verification failed" }, 400, origin, log);
         // COLLATE NOCASE handles ASCII case-insensitivity; lowercasing first
         // keeps the lookup consistent with the lockout key.
         const user = await env.DB.prepare("SELECT * FROM users WHERE has_password = 1 AND (username = ? COLLATE NOCASE OR email = ? COLLATE NOCASE)").bind(identifierKey, identifierKey).first<any>();
@@ -10052,7 +10271,7 @@ export default {
         // Fail closed on the challenge regardless of email validity so a bot
         // can't probe or mail-bomb the endpoint without first solving
         // Turnstile. Account existence is still never revealed (ok:true below).
-        if (!await verifyTurnstile(body.turnstileToken, env)) return json({ error: "Verification failed" }, 400, origin, log);
+        if (!await verifyTurnstile(body.turnstileToken, env, "osler-auth")) return json({ error: "Verification failed" }, 400, origin, log);
         if (!(await emailEnabled(env))) return json({ error: "Email is disabled" }, 400, origin, log);
         if (validEmail(email)) {
           const user = await env.DB.prepare("SELECT * FROM users WHERE email = ? COLLATE NOCASE").bind(email).first<any>();
@@ -10086,7 +10305,7 @@ export default {
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         // Setting a new password is a high-value action — require a fresh
         // challenge even though the reset link itself is already a bearer of intent.
-        if (!await verifyTurnstile(body.turnstileToken, env)) return json({ error: "Verification failed" }, 400, origin, log);
+        if (!await verifyTurnstile(body.turnstileToken, env, "osler-auth")) return json({ error: "Verification failed" }, 400, origin, log);
         if (typeof body.token !== "string" || !validPassword(body.password)) return json({ error: "Invalid reset request" }, 400, origin, log);
         const row = await env.DB.prepare("SELECT * FROM password_reset_tokens WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?").bind(await sha256(body.token), now()).first<any>();
         if (!row) return json({ error: "This reset link is invalid or expired" }, 400, origin, log);
@@ -10124,7 +10343,7 @@ export default {
         // Verifying sends an email that could otherwise be used to mail-bomb a
         // victim — gate it on the challenge like every other unauthenticated
         // mail-triggering endpoint.
-        if (!await verifyTurnstile(body.turnstileToken, env)) return json({ error: "Verification failed" }, 400, origin, log);
+        if (!await verifyTurnstile(body.turnstileToken, env, "osler-auth")) return json({ error: "Verification failed" }, 400, origin, log);
         if (!(await emailEnabled(env))) return json({ error: "Email is disabled" }, 400, origin, log);
         const email = String(body.email || "").trim().toLowerCase();
         if (!validEmail(email)) return json({ error: "Invalid email" }, 400, origin, log);
@@ -10191,7 +10410,7 @@ export default {
         if (!rateLimit(ip, "guest")) return json({ error: "Too many requests" }, 429, origin, log);
         const body = await readJson(request).catch(() => null);
         if (!body || typeof body.turnstileToken !== "string") return json({ error: "Invalid request" }, 400, origin, log);
-        if (!await verifyTurnstile(body.turnstileToken, env)) return json({ error: "Verification failed" }, 400, origin, log);
+        if (!await verifyTurnstile(body.turnstileToken, env, "osler-guest")) return json({ error: "Verification failed" }, 400, origin, log);
         return json({ ok: true }, 200, origin, log);
       }
 
@@ -10230,7 +10449,7 @@ export default {
         if (ingestSession && !rateLimit(ingestSession.user.id, "analytics_user")) {
           return json({ error: "Too many requests" }, 429, origin, log);
         }
-        return handleAnalyticsIngest(request, env, origin, log);
+        return handleAnalyticsIngest(request, env, origin, log, ctx);
       }
 
       // ── QBank choice stats (pre-auth) ──
@@ -10488,7 +10707,10 @@ export default {
           },
           putConfig: async (e, cfg) => {
             if (!e.CONTENT) throw new Error("Content storage not configured");
-            await e.CONTENT.put("_osler.config.json", JSON.stringify(cfg, null, 2), { httpMetadata: { contentType: "application/json" } });
+            await e.CONTENT.put(WORKER_CONFIG_KEY, JSON.stringify(cfg, null, 2), { httpMetadata: { contentType: "application/json" } });
+            await invalidateWorkerConfigCache(e);
+            resetCacheFlags();
+            invalidateWorkerPlan();
           },
           readContentVersion: async (e) => readContentVersion(e),
           getAuditTrail: async (e, opts) => {
@@ -10867,11 +11089,19 @@ export default {
         const endpoint = typeof body.endpoint === "string" ? body.endpoint : "generateContent";
         const model = (typeof body.model === "string" && body.model.trim()) || row.gemini_model || "gemini-3.5-flash-lite";
         if (!/^[a-zA-Z0-9._-]+$/.test(model)) return json({ error: "Invalid model name" }, 400, origin, log);
+        // Optional AI Gateway base (BYOK/passthrough): the USER key is still
+        // sent on every call, so inference stays on the user's own account.
+        // An instance admin only gains caching/rate limits/logs, never a bill.
+        const cfg = await readConfigForRequest<{ worker?: { ai?: { gatewayUrl?: unknown } } }>(env);
+        const rawGateway = cfg?.worker?.ai?.gatewayUrl;
+        const gatewayBase = typeof rawGateway === "string" && rawGateway.trim()
+          ? rawGateway.trim().replace(/\/+$/, "")
+          : "https://generativelanguage.googleapis.com/v1beta";
         if (!/^(generateContent|streamGenerateContent|countTokens)$/.test(endpoint)) {
-          const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(decryptedKey)}`, { method: "GET", headers: { "content-type": "application/json" } });
+          const r = await fetch(`${gatewayBase}/models?key=${encodeURIComponent(decryptedKey)}`, { method: "GET", headers: { "content-type": "application/json" } });
           return new Response(r.body, { status: r.status, headers: { "content-type": r.headers.get("content-type") || "application/json", "cache-control": "no-store", ...cors(origin), ...SECURITY_HEADERS } as any });
         }
-        const url2 = `https://generativelanguage.googleapis.com/v1beta/models/${model}:${endpoint}?key=${encodeURIComponent(decryptedKey)}`;
+        const url2 = `${gatewayBase}/models/${model}:${endpoint}?key=${encodeURIComponent(decryptedKey)}`;
         const r = await fetch(url2, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body.body ?? {}) });
         return new Response(r.body, { status: r.status, headers: { "content-type": r.headers.get("content-type") || "application/json", "cache-control": "no-store", ...cors(origin), ...SECURITY_HEADERS } as any });
       }

@@ -1899,6 +1899,12 @@ export function startCloudSync(session: CloudSession): () => void {
         void m.refreshExamsCache();
       }).catch(() => {});
     },
+    onContentPoke: (version) => {
+      // A publish is a cue to drop cached hubs/manifests. The version poll
+      // would pick it up within 180s; the poke makes it immediate.
+      window.dispatchEvent(new CustomEvent("osler-content-poke", { detail: { version } }));
+      void import("@/lib/osler/content-version").then((m) => m.invalidateContentVersion()).catch(() => {});
+    },
     onSyncPoke: (kinds) => {
       for (const kind of kinds) {
         if ((SYNC_KINDS as readonly string[]).includes(kind)) pokeKindsBuffer.add(kind as SyncKind);
