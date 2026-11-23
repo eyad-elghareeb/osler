@@ -82,7 +82,7 @@ async function loadFontFiles(files: FontFile[]): Promise<FontCache> {
 
 /**
  * Fetches and caches every PDF webfont. Safe to call from multiple places
- * (e.g. on app mount and again right before an export) — concurrent calls
+ * (always immediately before an export) — concurrent calls
  * share one in-flight request, and once fonts are cached this resolves
  * immediately.
  *

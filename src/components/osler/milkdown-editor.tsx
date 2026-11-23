@@ -1,5 +1,7 @@
 "use client";
 
+import "@/app/milkdown-editor.css";
+
 /**
  * MilkdownEditor — a reusable, controlled WYSIWYG markdown editor built on
  * Milkdown's Crepe flavor (https://milkdown.dev/docs/recipes/react).

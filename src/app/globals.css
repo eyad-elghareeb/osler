@@ -1,27 +1,11 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
-/* Milkdown Crepe WYSIWYG editor — theme + common feature styles.
- *
- * Architecture:
- *   • `classic.css` and `classic-dark.css` set the Crepe CSS VARIABLES
- *     (colors, fonts, shadows) for light and dark modes. They do NOT
- *     include any UI styling.
- *   • `common/style.css` is the master import that pulls in every UI
- *     surface stylesheet (prosemirror, reset, block-edit, toolbar,
- *     slash-menu, code-mirror, link-tooltip, list-item, placeholder,
- *     table, latex, top-bar, cursor, image-block). WITHOUT THIS, the
- *     editor renders unstyled — slash menus appear as static blocks
- *     instead of floating popovers, toolbars don't float, the
- *     `[data-show='false'] { display: none }` rule is missing so hidden
- *     UI stays visible, etc.
- *   • Our `.osler-milkdown-editor` overrides (below) then remap the
- *     Crepe variables onto Osler's design tokens and adjust the layout
- *     for a compact answer field (vs Crepe's default full-page document
- *     layout with 60×120px padding and 42px headings). */
-@import "@milkdown/crepe/theme/classic.css";
-@import "@milkdown/crepe/theme/classic-dark.css";
-@import "@milkdown/crepe/theme/common/style.css";
+/* Milkdown Crepe theme + feature styles live in milkdown-editor.css and are
+ * imported only by the dynamically loaded editor component. Keeping them out
+ * of the global sheet removes ~15 KB gzip of unused editor/KaTeX CSS from
+ * every route that never opens an editor. The .osler-milkdown-editor overrides
+ * below remain global so the editor still maps onto Osler's design tokens. */
 
 @custom-variant dark (&:is(.dark *));
 

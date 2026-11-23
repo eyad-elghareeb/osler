@@ -1,0 +1,12 @@
+/* Milkdown Crepe WYSIWYG editor styles.
+ *
+ * Loaded only with the dynamically imported editor chunk, not on every route.
+ * `classic.css` / `classic-dark.css` define the Crepe CSS variables;
+ * `common/style.css` pulls in every UI surface stylesheet (prosemirror,
+ * toolbar, slash menu, code mirror, link tooltip, table, LaTeX/KaTeX, …).
+ * Our `.osler-milkdown-editor` overrides remain in globals.css so they keep
+ * remapping Crepe variables onto Osler's design tokens.
+ */
+@import "@milkdown/crepe/theme/classic.css";
+@import "@milkdown/crepe/theme/classic-dark.css";
+@import "@milkdown/crepe/theme/common/style.css";
