@@ -5,8 +5,9 @@
 
 import type { WrittenEvaluation } from "./storage";
 import { rubricText } from "./qbank-pool";
+import { geminiApiBase } from "./gemini-url";
 
-const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta";
+// Resolve at CALL time: config may load after this module is evaluated.
 export const WRITTEN_PASSING_PERCENT = 50;
 
 import { GEMINI_MODELS as GRADING_MODELS, DEFAULT_GEMINI_MODEL } from "./gemini-models";
@@ -242,7 +243,7 @@ async function callGemini(
 
   try {
     const response = await fetch(
-      `${GEMINI_BASE}/models/${encodeURIComponent(model)}:generateContent`,
+      `${geminiApiBase()}/models/${encodeURIComponent(model)}:generateContent`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
@@ -361,7 +362,7 @@ export async function transcribePhoto(options: TranscribeOptions): Promise<strin
 
       try {
         const response = await fetch(
-          `${GEMINI_BASE}/models/${encodeURIComponent(m)}:generateContent`,
+          `${geminiApiBase()}/models/${encodeURIComponent(m)}:generateContent`,
           {
             method: "POST",
             headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },

@@ -15,6 +15,7 @@ import {
   DEFAULT_GEMINI_MODEL,
   DEFAULT_GEMINI_LIVE_MODEL,
 } from "@/lib/osler/gemini-models";
+import { geminiApiBase } from "@/lib/osler/gemini-url";
 
 const STORAGE_KEYS = {
   apiKey: "osler_gemini_api_key",
@@ -211,7 +212,7 @@ export function AiSettingsSection() {
     setTesting(true);
     setTestResult(null);
     try {
-      const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models", {
+      const res = await fetch(`${geminiApiBase()}/models`, {
         headers: { "x-goog-api-key": draft.apiKey },
       });
       const data = await res.json();

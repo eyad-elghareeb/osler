@@ -32,6 +32,7 @@ import { StreamingMarkdown } from "@/components/osler/streaming-markdown";
 import { MOTION_TRANSITION, MOTION_SPRING } from "@/lib/osler/motion";
 
 import { GEMINI_MODELS as MODELS, DEFAULT_GEMINI_MODEL } from "@/lib/osler/gemini-models";
+import { geminiApiBase } from "@/lib/osler/gemini-url";
 
 const STORAGE_KEYS = {
   apiKey: "osler_gemini_api_key",
@@ -290,7 +291,7 @@ export function AiAssistant({
       };
 
       const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${apiKey}`,
+        `${geminiApiBase()}/models/${model}:streamGenerateContent?alt=sse&key=${apiKey}`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },

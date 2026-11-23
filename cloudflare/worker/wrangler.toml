@@ -100,6 +100,29 @@ bucket_name = "osler-content"
 # binding = "CONFIG_CACHE"
 # id = "REPLACE_WITH_CONFIG_CACHE_KV_ID"
 
+# ── Optional: Analytics Engine sink for client telemetry ──
+# When bound AND `worker.telemetry.analyticsEngine` is true in the admin
+# config, accepted telemetry events are also written here as data points. D1
+# stays the source of truth for every admin panel, so this is additive and
+# costs nothing on the free plan. Leave commented to opt out entirely.
+# [[analytics_engine_datasets]]
+# binding = "TELEMETRY_AE"
+# dataset = "osler_telemetry"
+
+# ── Optional: Queue for email fan-out (exam results to a whole cohort) ──
+# With the binding AND `worker.async.emailQueue` true in the admin config,
+# sendEmailBatch enqueues instead of looping inline. The consumer below
+# retries with a dead-letter queue after 3 attempts. Leave commented to keep
+# the inline, free-safe path (one request, batched provider calls).
+# [[queues.producers]]
+# binding = "EMAIL_QUEUE"
+# queue = "osler-email"
+# [[queues.consumers]]
+# queue = "osler-email"
+# max_batch_size = 10
+# max_retries = 3
+# dead_letter_queue = "osler-email-dlq"
+
 # Durable Object that holds per-user WebSocket connections for realtime sync
 # pokes ("your other device just pushed — pull now"). SQLite-backed classes
 # are free-tier eligible; the hub hibernates between pokes, so idle sockets
@@ -116,7 +139,17 @@ new_sqlite_classes = ["UserSyncHub"]
 # The scheduled handler also precomputes answer stats at 00:00/12:00 UTC
 # from this single trigger, so no second overlapping expression is needed.
 [triggers]
-crons = ["0 * * * *"]
+# Hourly: cleanup, scheduled publish/unpublish, exam deadline sweep.
+# Daily 03:17 UTC: the expensive rollups only. The scheduled handler branches
+# on `event.cron`, so the daily run does NOT re-run the hourly maintenance.
+crons = ["0 * * * *", "17 3 * * *"]
+
+# Structured logs + traces are free with limits; trace/OTLP export to external
+# systems is a paid add-on and is deliberately not configured here.
+[observability]
+enabled = true
+[observability.traces]
+enabled = true
 
 [vars]
 # Set this to the Pages/custom-domain origin hosting the Osler app.

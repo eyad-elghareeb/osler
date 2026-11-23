@@ -11,6 +11,11 @@
 //   2. RESEND_API_KEY + EMAIL_FROM — the Resend API (branded domain sending).
 
 export interface EmailEnv {
+  /** Optional Queue producer. When bound and enabled in config, batch sends
+   *  are enqueued and delivered by the consumer instead of inline. */
+  EMAIL_QUEUE?: Queue<{ kind: "email"; id: string; message: EmailMessage }>;
+  /** Set by the queue consumer so a delivered job does not re-enqueue itself. */
+  EMAIL_QUEUE_BYPASS?: boolean;
   RESEND_API_KEY?: string;
   EMAIL_FROM?: string;
   /** Gmail relay worker (cloudflare/email-worker) base URL. */
@@ -256,6 +261,16 @@ interface RelayBatchOutcome {
  */
 export async function sendEmailBatch(env: EmailEnv, db: D1Database | null, messages: EmailMessage[]): Promise<void> {
   if (messages.length === 0 || !emailProviderReady(env)) return;
+  // Optional async path: enqueue and return. enqueueEmails is imported lazily
+  // to keep email.ts free of config/R2 dependencies on the free path.
+  if (!env.EMAIL_QUEUE_BYPASS && env.EMAIL_QUEUE && messages.length > 1) {
+    try {
+      const { enqueueEmails } = await import("./queue");
+      if (await enqueueEmails(env, messages)) return;
+    } catch {
+      // Fall through to the inline path — never drop a message on a queue fault.
+    }
+  }
 
   if (env.EMAIL || (env.EMAIL_WORKER_URL && env.EMAIL_WORKER_TOKEN)) {
     const headers = { "content-type": "application/json", authorization: `Bearer ${env.EMAIL_WORKER_TOKEN ?? ""}` };

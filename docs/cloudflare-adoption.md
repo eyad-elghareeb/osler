@@ -2,7 +2,7 @@
 
 This document has two parts:
 
-1. **Shipped** — the caching foundation implemented on `feature/maximize-cloudflare-services`.
+1. **Shipped** — the caching foundation (`feature/maximize-cloudflare-services`) and the Stage-2 free/paid-service work (`feature/cloudflare-stage2`).
 2. **Roadmap** — the other Cloudflare surfaces we surveyed, with fit, plan constraints, and why they were deferred.
 
 The guiding rule for both: **core behaviour must work on Workers Free**. A paid service is either optional behind a binding/config flag, or has a free fallback that keeps the app correct (only slower or less instant).
@@ -65,6 +65,36 @@ Files touched: `cloudflare/worker/src/caching.ts` (new), `index.ts`, `realtime-h
 - No global fan-out to non-signed-in devices; guests have no realtime ticket and keep polling.
 
 ---
+
+### 1.4 Stage 2 — Turnstile hardening, observability, cron split, telemetry, queues and BYOK gateway
+
+All Stage-2 additions are **additive and default-off/default-absent** where they cost anything. Nothing in this section changes an unconfigured instance.
+
+| Item | What landed | Free / toggle |
+|---|---|---|
+| **Turnstile action + hostname binding** | The widget now renders with a fixed action (`osler-auth` for the login form, `osler-guest` for the guest dialog). `verifyTurnstile()` compares the siteverify response's `action` with the endpoint's expected action and its `hostname` with `new URL(ALLOWED_ORIGIN).hostname`. Tokens with no action still pass, so rolling the Worker first cannot lock anyone out. | Free. Only active when `TURNSTILE_ENABLED=true` and a secret is set. |
+| **Structured Observability** | `[observability] enabled = true` and `[observability.traces] enabled = true` in both wrangler files. | Free with limits. Trace/OTLP export is paid and not configured. |
+| **Cron split without a per-minute trigger** | A second daily `17 3 * * *` trigger runs `refreshQuestionStatsCache`; the hourly trigger keeps cleanup, scheduled publish/unpublish and the exam deadline sweep **and** still refreshes qstats at 00:00/12:00 for backwards compatibility with single-cron instances (so qstats refreshes 3×/day when both triggers are deployed). The handler branches on `event.cron`, so the daily run never duplicates hourly maintenance. No per-minute cron was added. | Free. |
+| **Analytics Engine (optional sink)** | `writeDataPoint()` mirror of the telemetry events D1 actually kept, behind the `TELEMETRY_AE` binding **and** `worker.telemetry.analyticsEngine: true`. Every admin panel still reads D1 — AE is write-only here, so no read path or field changes. | Free allowance (10M writes/month per skill docs); absent binding/flag = zero change. Its SQL API is external-only, so a query path is a separate future step. |
+| **Queues (optional email fan-out)** | `EMAIL_QUEUE` producer + consumer. With the binding and `worker.async.emailQueue: true`, `sendEmailBatch` enqueues one job per recipient and the consumer retries (DLQ after 3 attempts). enqueue failure falls back to the inline path. | Free allowance; absent binding = existing inline batched delivery. |
+| **AI Gateway, BYOK preserved** | `defaults.ai.gatewayUrl` (public config, for browser-direct calls) and `worker.ai.gatewayUrl` (R2 admin config, for the proxied key path) point Gemini traffic at a gateway **in passthrough/BYOK mode**. The user's own key is still sent with every request; the instance owner is never billed for inference. Empty = Google direct, unchanged. | Gateway caching/logs are free-ish; inference remains on the user's key. Never inject an account-owned key. |
+
+Stage-2 config lives in the same R2 `_osler.config.json` sections as the caching flags:
+
+```jsonc
+{
+  "worker": {
+    "telemetry": { "analyticsEngine": false },
+    "async":     { "emailQueue": false },
+    "ai":        { "gatewayUrl": "" }
+  },
+  "defaults": { "ai": { "gatewayUrl": "" } }
+}
+```
+
+Bindings are all commented in `wrangler.toml`; enable only the ones you need. `wrangler.vitest.toml` mirrors the cron and observability blocks only — its KV/AE/Queue blocks stay commented intentionally because tests mock those clients directly. Note the AI gateway has **two** fields: `defaults.ai.gatewayUrl` in the public config drives browser-direct calls, while `worker.ai.gatewayUrl` in the R2 admin config drives the Worker proxy; set both to route all HTTP traffic. The Gemini **Live** WebSocket path (`osce-studio.tsx`) is not gateway-routed — AI Gateways may not support that transport, and it already uses the user's key directly.
+
+Queue delivery is **best-effort**: `sendEmailBatch` logs provider failures to `email_log` and does not throw, so retries/DLQ are for infrastructure failures only; there is no per-message dedup beyond the provider's own behaviour. If you need guaranteed delivery, keep the inline path.
 
 ## Part 2 — Roadmap: other Cloudflare surfaces
 

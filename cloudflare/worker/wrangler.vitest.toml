@@ -120,7 +120,12 @@ new_sqlite_classes = ["UserSyncHub"]
 # id = "REPLACE_WITH_CONFIG_CACHE_KV_ID"
 
 [triggers]
-crons = ["0 * * * *"]
+crons = ["0 * * * *", "17 3 * * *"]
+
+[observability]
+enabled = true
+[observability.traces]
+enabled = true
 
 [vars]
 # Set this to the Pages/custom-domain origin hosting the Osler app.

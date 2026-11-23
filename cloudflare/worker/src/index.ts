@@ -40,7 +40,7 @@ import { SYNC_KINDS, RETIRED_SYNC_KINDS, mergeKind, gzipString, gunzipBytes, gun
 import { readCurriculumDoc, writeCurriculumDoc } from "./curriculum";
 import { validateContent } from "./content-validation";
 import { SEGMENTED_KINDS, splitSegmentKind, baseKindOfRow, packKindSegments, projectUserStorageBytes, unchangedSegmentKinds } from "./sync-orchestrator";
-import { sendEmail, passwordResetEmail, verifyEmail, emailProviderReady, emailProviderName, testEmail } from "./email";
+import { sendEmail, sendEmailBatch, passwordResetEmail, verifyEmail, emailProviderReady, emailProviderName, testEmail } from "./email";
 import { handleMcpRequest, listApiTokens, mintApiToken, revokeApiToken } from "./mcp";
 import { handleAuthorizeGet, handleAuthorizePost, handleProtectedResource, handleRegister, handleServerMetadata, handleToken, type McpOAuthHost } from "./mcp/oauth";
 import { handleMcpUploadRequest } from "./mcp/upload-route";
@@ -96,6 +96,9 @@ import {
   resetCacheFlags,
   WORKER_CONFIG_KEY,
 } from "./caching";
+import { telemetryAnalyticsEnabled, writeAeEvents, type AeEvent } from "./telemetry-ae";
+import type { EmailJob } from "./queue";
+import { turnstileResponseValid } from "./turnstile-check";
 // Durable Object classes must be reachable from the entry module for the
 // wrangler migration to bind them.
 export { UserSyncHub };
@@ -366,6 +369,11 @@ interface Env {
   /** Optional KV read-through cache for the admin config document. Absent ⇒
    *  config is read from R2 exactly as before. Never used for auth/sessions. */
   CONFIG_CACHE?: KVNamespace;
+  /** Optional Analytics Engine sink for client telemetry. D1 stays the
+   *  authoritative store for admin panels; this is an additive write path. */
+  TELEMETRY_AE?: AnalyticsEngineDataset;
+  /** Optional Queue producer for email fan-out. Absent ⇒ inline delivery. */
+  EMAIL_QUEUE?: Queue<EmailJob>;
   /** Realtime poke hub (per-user Durable Object). Optional binding: instances
    *  that never applied the DO migration keep working — sync still runs over
    *  plain HTTP (push + foreground pull), just without instant pokes. */
@@ -1271,7 +1279,7 @@ async function loginFailureClear(env: Env, identifier: string, ip: string): Prom
 // token, a missing secret, or a siteverify non-success all reject. When
 // disabled, every call passes and the app is unaffected.
 
-async function verifyTurnstile(token: string | undefined, env: Env): Promise<boolean> {
+async function verifyTurnstile(token: string | undefined, env: Env, expectedAction?: string): Promise<boolean> {
   if (env.TURNSTILE_ENABLED !== "true") return true;
   if (!token || !env.TURNSTILE_SECRET_KEY) return false;
   const fb = new FormData();
@@ -1286,8 +1294,10 @@ async function verifyTurnstile(token: string | undefined, env: Env): Promise<boo
   try {
     const result = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", { method: "POST", body: fb });
     if (!result.ok) return false;
-    const payload = await result.json() as { success: boolean };
-    return payload.success === true;
+    const payload = await result.json() as { success?: boolean; action?: unknown; hostname?: unknown };
+    let expectedHost: string | null = null;
+    try { expectedHost = new URL(env.ALLOWED_ORIGIN).hostname; } catch { /* broken origin config: skip host check */ }
+    return turnstileResponseValid(payload, expectedAction, expectedHost);
   } catch {
     return false;
   }
@@ -3141,6 +3151,8 @@ async function findManifestLeaf(env: Env, category: string, fp: string): Promise
  * epoch ms — two writes in the same millisecond collapse to one version,
  * which is harmless because they'd ship near-identical manifests. */
 const CONTENT_VERSION_KEY = "content-manifests/version.json";
+/** Must match the second expression in wrangler.toml [triggers].crons. */
+const DAILY_ROLLUP_CRON = "17 3 * * *";
 /** The admin-published broadcast file. Kept in sync with ANNOUNCEMENTS_R2_KEY in
  *  src/lib/osler/notifications.ts — it is the storage key, not a URL. */
 const ANNOUNCEMENTS_R2_KEY = "content-files/notifications/announcements.json";
@@ -4468,7 +4480,7 @@ function sanitizeAnalyticsDetail(raw: unknown): string | null {
  * This is enough to count distinct sessions without identifying anyone.
  * Abuse is bounded by the per-IP rate limit and the global daily write cap.
  */
-async function handleAnalyticsIngest(request: Request, env: Env, origin: string, log: Logger): Promise<Response> {
+async function handleAnalyticsIngest(request: Request, env: Env, origin: string, log: Logger, ctx?: ExecutionContext): Promise<Response> {
   await ensureShardSchema(env, "telemetry");
   // Pre-check Content-Length to avoid parsing a huge body that we'll reject
   // anyway. 20 events * ~1KB each ≈ 20KB; reject anything over 100KB to
@@ -4500,6 +4512,10 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
   const clientSessionId = sanitizeAnalyticsString(body?.sessionId, 64) || id();
   const t = now();
   const candidates: ShedCandidate<D1PreparedStatement>[] = [];
+  // Parallel metadata for the optional Analytics Engine mirror. Keyed by the
+  // prepared statement so only events D1 actually KEPT are mirrored — the two
+  // stores must not drift on shed decisions.
+  const aeByStatement = new Map<D1PreparedStatement, AeEvent>();
   let jsErrorCount = 0;
   let pingCount = 0;
 
@@ -4547,10 +4563,13 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
       ? Math.min(t, Math.max(t - 60 * 60 * 1000, (ev as any).ts as number))
       : t;
 
-    candidates.push({
-      item: telemetryDb(env).prepare(
-        "INSERT OR IGNORE INTO analytics_events (id, session_id, event_type, path, metric_name, value, detail, browser, device, connection, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-      ).bind(
+    const aeEvent: AeEvent = {
+      eventType, path, metricName, value,
+      browser, device, connection, createdAt: clientTs, sessionId: clientSessionId,
+    };
+    const aeStmt = telemetryDb(env).prepare(
+      "INSERT OR IGNORE INTO analytics_events (id, session_id, event_type, path, metric_name, value, detail, browser, device, connection, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    ).bind(
         // The client's own id when it sent one, so a re-delivered batch is
         // ignored instead of stored twice. Older clients send no id and fall
         // back to a server-generated one.
@@ -4567,7 +4586,10 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
         device,
         connection,
         clientTs,
-      ),
+      );
+    aeByStatement.set(aeStmt, aeEvent);
+    candidates.push({
+      item: aeStmt,
       // Ping rows never reach this statement branch - they were routed to
       // analytics_presence above - so the only shed class left here is js_error.
       cls: eventType === "js_error" ? eventType : null,
@@ -4626,6 +4648,14 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
     log.error("analytics ingest failed", { error: error.message, count: stmts.length });
     return json({ error: "Failed to store analytics events" }, 500, origin, log);
   }
+  // Optional parallel sink: only events D1 accepted, never pings. Fire-and-
+  // forget after the successful D1 commit; a failure here cannot affect the
+  // response or any admin panel (all of which still read D1).
+  const aeWork = telemetryAnalyticsEnabled(env).then((on) => {
+    if (!on) return;
+    writeAeEvents(env, kept.map((stmt) => aeByStatement.get(stmt)).filter((e): e is AeEvent => !!e));
+  }).catch(() => {});
+  if (ctx) ctx.waitUntil(aeWork);
   return json({ ok: true, accepted: eventWritten, droppedPings, droppedJsErrors, droppedEvents }, 200, origin, log);
 }
 
@@ -9311,18 +9341,43 @@ function parseAuditDetail(raw: unknown): unknown {
 // eslint-disable-next-line import/no-anonymous-default-export -- a default-exported handler object is the Cloudflare Workers platform convention.
 export default {
   async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
-    if (env.DB) {
-      ctx.waitUntil(cleanupStale(env));
-      ctx.waitUntil(processScheduledContent(env));
-      // Exam mode: grade in-progress attempts whose deadline passed without
-      // an explicit submit (their last autosaved answers become the verdict).
-      ctx.waitUntil(sweepExpiredExamAttempts(env));
-      // Precompute student-facing answer stats at 00:00/12:00 UTC. Reuse the
-      // single hourly trigger — a second overlapping expression would run all
-      // the maintenance above twice at those hours.
-      if (QSTATS_REFRESH_HOURS.has(new Date(event.scheduledTime).getUTCHours())) {
-        ctx.waitUntil(refreshQuestionStatsCache(env));
-      }
+    if (!env.DB) return;
+    // Two triggers share this handler (wrangler.toml): the hourly maintenance
+    // and one daily rollup. Branch on the cron expression so the daily run
+    // does not repeat cleanup/publish/exam work. Never use a per-minute cron
+    // here — exam deadlines have a grace window and the hourly sweep is enough.
+    const isDailyRollup = event.cron === DAILY_ROLLUP_CRON;
+    if (isDailyRollup) {
+      ctx.waitUntil(refreshQuestionStatsCache(env));
+      return;
+    }
+    ctx.waitUntil(cleanupStale(env));
+    ctx.waitUntil(processScheduledContent(env));
+    // Exam mode: grade in-progress attempts whose deadline passed without
+    // an explicit submit (their last autosaved answers become the verdict).
+    ctx.waitUntil(sweepExpiredExamAttempts(env));
+    // Precompute student-facing answer stats on the daily rollup as well: the
+    // twice-daily window is still honoured on the hourly trigger for instances
+    // that deploy only one cron expression (older instances).
+    if (QSTATS_REFRESH_HOURS.has(new Date(event.scheduledTime).getUTCHours())) {
+      ctx.waitUntil(refreshQuestionStatsCache(env));
+    }
+  },
+  /** Queue consumer: delivers email jobs with the inline provider path. The
+   *  bypass flag stops a delivered job from being re-enqueued. */
+  async queue(batch: MessageBatch<EmailJob>, env: Env, _ctx: ExecutionContext): Promise<void> {
+    const messages = batch.messages
+      .filter((m) => m.body?.kind === "email" && !!m.body.message?.to)
+      .map((m) => m.body.message);
+    if (messages.length === 0) return;
+    try {
+      await sendEmailBatch({ ...env, EMAIL_QUEUE_BYPASS: true }, env.DB, messages);
+    } catch (e) {
+      // Throwing retries the whole batch (DLQ after max_retries). Per-message
+      // delivery failures are already logged by sendEmailBatch, so only a
+      // genuine infrastructure failure should reach here.
+      console.error("email queue consumer failed", e);
+      throw e;
     }
   },
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -9985,7 +10040,7 @@ export default {
         const email = body.email ? String(body.email).trim().toLowerCase() : null;
         const displayName = String(body.displayName || username).trim().slice(0, 80);
         if (!validUsername(username) || !validEmail(email) || !validPassword(body.password) || !displayName) return json({ error: "Invalid registration details" }, 400, origin, log);
-        if (!await verifyTurnstile(body.turnstileToken, env)) return json({ error: "Verification failed" }, 400, origin, log);
+        if (!await verifyTurnstile(body.turnstileToken, env, "osler-auth")) return json({ error: "Verification failed" }, 400, origin, log);
         const userId = id(); const password = await passwordHash(body.password);
         try {
           await env.DB.prepare("INSERT INTO users (id, username, email, display_name, password_hash, password_salt, has_password, sync_shard, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)").bind(userId, username, email, displayName, password.hash, password.salt, syncShardForUserId(userId), now(), now()).run();
@@ -10030,7 +10085,7 @@ export default {
           await verifyDummyPassword(body.password);
           return json({ error: "Too many failed attempts - try again later" }, 429, origin, log);
         }
-        if (!await verifyTurnstile(body.turnstileToken, env)) return json({ error: "Verification failed" }, 400, origin, log);
+        if (!await verifyTurnstile(body.turnstileToken, env, "osler-auth")) return json({ error: "Verification failed" }, 400, origin, log);
         // COLLATE NOCASE handles ASCII case-insensitivity; lowercasing first
         // keeps the lookup consistent with the lockout key.
         const user = await env.DB.prepare("SELECT * FROM users WHERE has_password = 1 AND (username = ? COLLATE NOCASE OR email = ? COLLATE NOCASE)").bind(identifierKey, identifierKey).first<any>();
@@ -10107,7 +10162,7 @@ export default {
         // Fail closed on the challenge regardless of email validity so a bot
         // can't probe or mail-bomb the endpoint without first solving
         // Turnstile. Account existence is still never revealed (ok:true below).
-        if (!await verifyTurnstile(body.turnstileToken, env)) return json({ error: "Verification failed" }, 400, origin, log);
+        if (!await verifyTurnstile(body.turnstileToken, env, "osler-auth")) return json({ error: "Verification failed" }, 400, origin, log);
         if (!(await emailEnabled(env))) return json({ error: "Email is disabled" }, 400, origin, log);
         if (validEmail(email)) {
           const user = await env.DB.prepare("SELECT * FROM users WHERE email = ? COLLATE NOCASE").bind(email).first<any>();
@@ -10141,7 +10196,7 @@ export default {
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         // Setting a new password is a high-value action — require a fresh
         // challenge even though the reset link itself is already a bearer of intent.
-        if (!await verifyTurnstile(body.turnstileToken, env)) return json({ error: "Verification failed" }, 400, origin, log);
+        if (!await verifyTurnstile(body.turnstileToken, env, "osler-auth")) return json({ error: "Verification failed" }, 400, origin, log);
         if (typeof body.token !== "string" || !validPassword(body.password)) return json({ error: "Invalid reset request" }, 400, origin, log);
         const row = await env.DB.prepare("SELECT * FROM password_reset_tokens WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?").bind(await sha256(body.token), now()).first<any>();
         if (!row) return json({ error: "This reset link is invalid or expired" }, 400, origin, log);
@@ -10179,7 +10234,7 @@ export default {
         // Verifying sends an email that could otherwise be used to mail-bomb a
         // victim — gate it on the challenge like every other unauthenticated
         // mail-triggering endpoint.
-        if (!await verifyTurnstile(body.turnstileToken, env)) return json({ error: "Verification failed" }, 400, origin, log);
+        if (!await verifyTurnstile(body.turnstileToken, env, "osler-auth")) return json({ error: "Verification failed" }, 400, origin, log);
         if (!(await emailEnabled(env))) return json({ error: "Email is disabled" }, 400, origin, log);
         const email = String(body.email || "").trim().toLowerCase();
         if (!validEmail(email)) return json({ error: "Invalid email" }, 400, origin, log);
@@ -10246,7 +10301,7 @@ export default {
         if (!rateLimit(ip, "guest")) return json({ error: "Too many requests" }, 429, origin, log);
         const body = await readJson(request).catch(() => null);
         if (!body || typeof body.turnstileToken !== "string") return json({ error: "Invalid request" }, 400, origin, log);
-        if (!await verifyTurnstile(body.turnstileToken, env)) return json({ error: "Verification failed" }, 400, origin, log);
+        if (!await verifyTurnstile(body.turnstileToken, env, "osler-guest")) return json({ error: "Verification failed" }, 400, origin, log);
         return json({ ok: true }, 200, origin, log);
       }
 
@@ -10285,7 +10340,7 @@ export default {
         if (ingestSession && !rateLimit(ingestSession.user.id, "analytics_user")) {
           return json({ error: "Too many requests" }, 429, origin, log);
         }
-        return handleAnalyticsIngest(request, env, origin, log);
+        return handleAnalyticsIngest(request, env, origin, log, ctx);
       }
 
       // ── QBank choice stats (pre-auth) ──
@@ -10924,11 +10979,19 @@ export default {
         const endpoint = typeof body.endpoint === "string" ? body.endpoint : "generateContent";
         const model = (typeof body.model === "string" && body.model.trim()) || row.gemini_model || "gemini-3.5-flash-lite";
         if (!/^[a-zA-Z0-9._-]+$/.test(model)) return json({ error: "Invalid model name" }, 400, origin, log);
+        // Optional AI Gateway base (BYOK/passthrough): the USER key is still
+        // sent on every call, so inference stays on the user's own account.
+        // An instance admin only gains caching/rate limits/logs, never a bill.
+        const cfg = await readConfigForRequest<{ worker?: { ai?: { gatewayUrl?: unknown } } }>(env);
+        const rawGateway = cfg?.worker?.ai?.gatewayUrl;
+        const gatewayBase = typeof rawGateway === "string" && rawGateway.trim()
+          ? rawGateway.trim().replace(/\/+$/, "")
+          : "https://generativelanguage.googleapis.com/v1beta";
         if (!/^(generateContent|streamGenerateContent|countTokens)$/.test(endpoint)) {
-          const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(decryptedKey)}`, { method: "GET", headers: { "content-type": "application/json" } });
+          const r = await fetch(`${gatewayBase}/models?key=${encodeURIComponent(decryptedKey)}`, { method: "GET", headers: { "content-type": "application/json" } });
           return new Response(r.body, { status: r.status, headers: { "content-type": r.headers.get("content-type") || "application/json", "cache-control": "no-store", ...cors(origin), ...SECURITY_HEADERS } as any });
         }
-        const url2 = `https://generativelanguage.googleapis.com/v1beta/models/${model}:${endpoint}?key=${encodeURIComponent(decryptedKey)}`;
+        const url2 = `${gatewayBase}/models/${model}:${endpoint}?key=${encodeURIComponent(decryptedKey)}`;
         const r = await fetch(url2, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body.body ?? {}) });
         return new Response(r.body, { status: r.status, headers: { "content-type": r.headers.get("content-type") || "application/json", "cache-control": "no-store", ...cors(origin), ...SECURITY_HEADERS } as any });
       }
