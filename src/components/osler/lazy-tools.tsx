@@ -129,6 +129,22 @@ export const AutoResumeSessionDialog = withChunkBoundary(dynamic(
   { ssr: false, loading: nullFallback },
 ));
 
+/**
+ * QBank's active session + results views. Only needed once a test starts (or
+ * a deep link opens a review), so keeping them out of the hub's initial chunk
+ * saves ~100 KB gzip on the plain /qbank/ browse view. The hub itself stays
+ * mounted — these are conditional children, not route swaps.
+ */
+export const QuizView = withChunkBoundary(dynamic(
+  () => resilientImport(() => import("@/components/osler/qbank/quiz-view").then((m) => ({ default: m.QuizView }))),
+  { ssr: false, loading: spinnerFallback },
+));
+
+export const ResultsView = withChunkBoundary(dynamic(
+  () => resilientImport(() => import("@/components/osler/qbank/results-view").then((m) => ({ default: m.ResultsView }))),
+  { ssr: false, loading: spinnerFallback },
+));
+
 export const PdfExportDialog = withChunkBoundary(dynamic(
   () => resilientImport(() => import("@/components/osler/pdf-export-dialog").then((m) => ({ default: m.PdfExportDialog }))),
   { ssr: false, loading: nullFallback },
