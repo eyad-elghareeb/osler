@@ -241,6 +241,18 @@ Measured on the same local static server, three runs each:
 ~29 KB gzip (~6 %) removed from first load, with a small but consistent score/TBT improvement and no
 console errors. An early outlier showed TBT 810 ms; two follow-up runs ruled that out as noise.
 
+### QBank hub code split (follow-up)
+
+`QBankStudio` statically imported `QuizView` and `ResultsView`, so the plain browse hub shipped both
+the active-session and results engines. They are conditional children only needed after a test
+starts or a review deep link opens, so they now go through `lazy-tools.tsx` with a small spinner
+fallback and resilient chunk loading. The hub component itself stays mounted across `?uid=`
+changes, as before.
+
+Measured first-load JS on `/qbank/`: **553 KB → 474 KB gzip** (39 → 35 script refs). Lighthouse on
+that route: perf 66, TBT 200 ms, zero console errors. The dynamic chunks are not referenced by any
+route's initial HTML.
+
 ### Deliberately not done yet
 
 - Per-route critical English dictionary (~35–40 KiB, needs new build tooling, high i18n/RTL risk).
