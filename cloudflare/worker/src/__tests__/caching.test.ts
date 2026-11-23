@@ -16,6 +16,7 @@ import {
   WORKER_CONFIG_KEY,
   canonicalCacheKey,
   getCacheFlags,
+  readConfigForRequest,
   readWorkerConfig,
   resetCacheFlags,
 } from "../caching";
@@ -74,6 +75,37 @@ describe("readWorkerConfig", () => {
   it("returns null (not a throw) for a corrupt or missing document", async () => {
     expect(await readWorkerConfig(r2Env(null))).toBeNull();
     expect(await readWorkerConfig(r2Env("{not json"))).toBeNull();
+  });
+});
+
+describe("readConfigForRequest", () => {
+  it("honours kvConfig:false by reading R2 even when KV is bound", async () => {
+    const env = r2Env(JSON.stringify({ worker: { cache: { kvConfig: false } }, site: { name: "Osler" } }));
+    env.CONFIG_CACHE = {
+      get: vi.fn(async () => ({ stale: true })),
+      put: vi.fn(async () => {}),
+      delete: vi.fn(async () => {}),
+    };
+    resetCacheFlags();
+    const cfg = await readConfigForRequest<any>(env);
+    expect(cfg.site.name).toBe("Osler");
+    expect(env.CONTENT.get).toHaveBeenCalled();
+    expect(env.CONFIG_CACHE.get).not.toHaveBeenCalled();
+  });
+
+  it("uses the KV snapshot when the flag is left at its default", async () => {
+    const env = r2Env(null);
+    env.CONFIG_CACHE = {
+      get: vi.fn(async () => ({ worker: { cache: { kvConfig: true } }, site: { name: "KV" } })),
+      put: vi.fn(async () => {}),
+      delete: vi.fn(async () => {}),
+    };
+    resetCacheFlags();
+    expect((await readConfigForRequest<any>(env)).site.name).toBe("KV");
+    expect(env.CONFIG_CACHE.get).toHaveBeenCalled();
+    // The one R2 read is the flag lookup itself (getCacheFlags bypasses KV);
+    // the config document came from the KV snapshot.
+    expect(env.CONTENT.get).toHaveBeenCalledTimes(1);
   });
 });
 

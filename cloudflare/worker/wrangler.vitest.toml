@@ -113,6 +113,12 @@ new_sqlite_classes = ["UserSyncHub"]
 
 # Cron trigger — cleanup hourly; answer stats precomputed at 00:00/12:00 UTC
 # by the same handler. Keep this block identical to wrangler.toml.
+# Optional KV config cache — mirrored from wrangler.toml so this file stays a
+# faithful copy. Keep commented: tests mock KV directly and the pool has no KV.
+# [[kv_namespaces]]
+# binding = "CONFIG_CACHE"
+# id = "REPLACE_WITH_CONFIG_CACHE_KV_ID"
+
 [triggers]
 crons = ["0 * * * *"]
 

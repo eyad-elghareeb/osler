@@ -62,8 +62,13 @@ export function canonicalCacheKey(pathAndQuery: string): Request {
 /** Read the admin config through KV when available, falling back to R2.
  *  Returns null when the object is missing or unreadable — callers keep their
  *  existing defaults on that path. */
-export async function readWorkerConfig<T = Record<string, unknown>>(env: CacheEnv): Promise<T | null> {
-  const kv = env.CONFIG_CACHE;
+export async function readWorkerConfig<T = Record<string, unknown>>(
+  env: CacheEnv,
+  opts: { useKv?: boolean } = {},
+): Promise<T | null> {
+  // `useKv` is read directly from the fetched document by getCacheFlags (which
+  // calls this with useKv:false) to avoid a self-referential flag lookup.
+  const kv = opts.useKv === false ? undefined : env.CONFIG_CACHE;
   if (kv) {
     try {
       const hit = await kv.get(KV_CONFIG_CACHE_KEY, "json");
@@ -87,6 +92,16 @@ export async function readWorkerConfig<T = Record<string, unknown>>(env: CacheEn
   }
 }
 
+/**
+ * Read config for the flag lookup itself. Bypasses KV on every call so a stale
+ * snapshot can never revert a flag that was just toggled; the in-isolate memory
+ * cache still bounds R2 reads to one per TTL window per isolate.
+ */
+export async function readWorkerConfigForFlags(env: CacheEnv): Promise<Record<string, unknown> | null> {
+  const cfg = await readWorkerConfig<{ worker?: { cache?: Partial<CacheFlags> } }>(env, { useKv: false });
+  return cfg ?? null;
+}
+
 /** Drop the KV config snapshot after an admin write. R2 stays authoritative. */
 export async function invalidateWorkerConfigCache(env: CacheEnv): Promise<void> {
   const kv = env.CONFIG_CACHE;
@@ -105,8 +120,8 @@ let flagsMemory: { flags: CacheFlags; at: number } | null = null;
 export async function getCacheFlags(env: CacheEnv): Promise<CacheFlags> {
   const now = Date.now();
   if (flagsMemory && now - flagsMemory.at < CONFIG_CACHE_TTL_S * 1000) return flagsMemory.flags;
-  const cfg = await readWorkerConfig<{ worker?: { cache?: Partial<CacheFlags> } }>(env);
-  const raw = cfg?.worker?.cache ?? {};
+  const cfg = await readWorkerConfigForFlags(env);
+  const raw = (cfg?.worker as { cache?: Partial<CacheFlags> } | undefined)?.cache ?? {};
   const flags: CacheFlags = {
     enabled: raw.enabled !== false,
     kvConfig: raw.kvConfig !== false,
@@ -120,6 +135,13 @@ export async function getCacheFlags(env: CacheEnv): Promise<CacheFlags> {
 /** After a config write, recompute flags on the next read. */
 export function resetCacheFlags(): void {
   flagsMemory = null;
+}
+
+/** Read the admin config for a normal request, honouring the `kvConfig` flag.
+ *  getCacheFlags reads R2 directly, so there is no circular dependency. */
+export async function readConfigForRequest<T = Record<string, unknown>>(env: CacheEnv): Promise<T | null> {
+  const flags = await getCacheFlags(env);
+  return readWorkerConfig<T>(env, { useKv: flags.kvConfig });
 }
 
 /** Delete the canonical edge entries a publish must invalidate: the version

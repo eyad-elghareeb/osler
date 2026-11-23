@@ -92,7 +92,7 @@ import {
   getCacheFlags,
   invalidateWorkerConfigCache,
   purgePublishedCache,
-  readWorkerConfig,
+  readConfigForRequest,
   resetCacheFlags,
   WORKER_CONFIG_KEY,
 } from "./caching";
@@ -1301,7 +1301,7 @@ async function verifyTurnstile(token: string | undefined, env: Env): Promise<boo
  */
 async function emailEnabled(env: Env): Promise<boolean> {
   try {
-    const config = await readWorkerConfig<{ email?: { enabled?: unknown } }>(env);
+    const config = await readConfigForRequest<{ email?: { enabled?: unknown } }>(env);
     return config?.email?.enabled !== false;
   } catch {
     return true;
@@ -3213,14 +3213,23 @@ async function bumpContentVersion(env: Env): Promise<string> {
   } catch (e) {
     console.error("content version bump failed:", e);
   }
-  // Canonical keys make eviction possible: a publish may be triggered from a
-  // different host than the students' reads, but both now use one key origin.
-  // TTLs stay in place as the safety net if a delete fails.
-  if ((await getCacheFlags(env)).purgeOnPublish) {
-    await purgePublishedCache(Object.keys(CATEGORY_TYPE_MAP));
-  }
-  await pokeContentVersion(env, version);
   return version;
+}
+
+/**
+ * Propagate a newly written version stamp: evict canonical edge entries and
+ * poke connected devices. MUST be called after the new manifest object is in
+ * R2 — otherwise poked clients request ?v=<new> while it is still missing and
+ * negative-cache the 404 under an immutable key for 30s.
+ */
+async function propagateContentVersion(env: Env, version: string): Promise<void> {
+  try {
+    const flags = await getCacheFlags(env);
+    if (flags.purgeOnPublish) await purgePublishedCache(Object.keys(CATEGORY_TYPE_MAP));
+    if (flags.realtimePoke) await pokeContentVersion(env, version);
+  } catch (e) {
+    console.warn("content version propagation failed:", e);
+  }
 }
 
 /** Tell connected devices a new content version is live. Best-effort: guests
@@ -3228,12 +3237,14 @@ async function bumpContentVersion(env: Env): Promise<string> {
 async function pokeContentVersion(env: Env, version: string): Promise<void> {
   if (!env.USER_SYNC_HUB || !env.DB) return;
   try {
-    if (!(await getCacheFlags(env)).realtimePoke) return;
     const active = await env.DB.prepare(
-      "SELECT DISTINCT user_id FROM sessions WHERE revoked_at IS NULL AND expires_at > ? LIMIT 500",
+      "SELECT DISTINCT user_id FROM sessions WHERE revoked_at IS NULL AND expires_at > ? LIMIT 250",
     ).bind(Date.now()).all();
-    const ids = (active.results ?? []).map((row: any) => row.user_id).filter((id: unknown): id is string => typeof id === "string" && !!id);
-    await Promise.allSettled(ids.map((id) => env.USER_SYNC_HUB!.getByName(id).notifyContent(version)));
+    const ids = (active.results ?? []).map((row: any) => row.user_id).filter((id: unknown): id is string => typeof id === "string" && !!id).slice(0, 250);
+    // Bound each stub RPC: allSettled waits for the slowest, so without a
+    // timeout one hung Durable Object would stall an admin publish response.
+    const timeout = (p: Promise<unknown>) => Promise.race([p, new Promise((_, reject) => setTimeout(() => reject(new Error("poke timeout")), 1500))]);
+    await Promise.allSettled(ids.map((id) => timeout(env.USER_SYNC_HUB!.getByName(id).notifyContent(version))));
   } catch (e) {
     // A poke is a latency optimisation, not a correctness requirement.
     console.warn("content version poke failed:", e);
@@ -3269,7 +3280,7 @@ function contentOrderKey(category: string, fp: string): string {
 async function readContentOrder(env: Env): Promise<Record<string, number> | null> {
   try {
     if (!env.CONTENT) return {};
-    const cfg = await readWorkerConfig<{ contentOrder?: unknown }>(env);
+    const cfg = await readConfigForRequest<{ contentOrder?: unknown }>(env);
     if (!cfg) return {};
     const map = cfg?.contentOrder;
     if (!map || typeof map !== "object" || Array.isArray(map)) return {};
@@ -3548,6 +3559,8 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
   await env.CONTENT.put(`content-manifests/${category}/manifest.json`, JSON.stringify(manifest, null, 2), {
     httpMetadata: { contentType: "application/json" },
   });
+  // New manifest is durable — now it is safe to evict old entries and poke.
+  await propagateContentVersion(env, manifest.version);
   log.used += 3;
   return manifest;
 }
@@ -4037,6 +4050,7 @@ async function persistManifestTree(env: Env, category: string, flatNodes: Map<st
   await env.CONTENT.put(manifestKey, JSON.stringify(updatedManifest, null, 2), {
     httpMetadata: { contentType: "application/json" },
   });
+  await propagateContentVersion(env, updatedManifest.version);
   // Manifest put + version read/write: count the write-side ops so callers
   // sharing this ledger keep an honest wall.
   if (ledger) ledger.used += 3;
@@ -6704,7 +6718,10 @@ async function propagateContentWrite(env: Env, key: string): Promise<void> {
     console.error("content propagation regen failed:", key, e);
   }
   if (bump) {
-    try { await bumpContentVersion(env); } catch (e) { console.error("content propagation bump failed:", key, e); }
+    try {
+      const version = await bumpContentVersion(env);
+      await propagateContentVersion(env, version);
+    } catch (e) { console.error("content propagation bump failed:", key, e); }
   }
 }
 
@@ -9496,7 +9513,7 @@ export default {
                   status: 404,
                   headers: { ...Object.fromEntries(nf.headers.entries()), "cache-control": `public, max-age=${CONTENT_NOT_FOUND_EDGE_TTL_S}` } as any,
                 });
-                ctx.waitUntil(caches.default.put(contentCacheKey, neg.clone()).catch(() => {}));
+                if (edgeEnabled) ctx.waitUntil(caches.default.put(contentCacheKey, neg.clone()).catch(() => {}));
               } catch {}
               return stampServerTiming(nf, log.startedAt, "MISS", origin);
             }
@@ -9539,7 +9556,7 @@ export default {
           const rangeKey = range
             ? new Request(`${contentCacheKey.url}${contentCacheKey.url.includes("?") ? "&" : "?"}__range=${range.start}-${range.end}`, { method: "GET" })
             : contentCacheKey;
-          if (range) {
+          if (range && edgeEnabled) {
             try {
               const sliceHit = await caches.default.match(rangeKey);
               if (sliceHit) return stampServerTiming(sliceHit, log.startedAt, "HIT", origin);
@@ -9729,7 +9746,7 @@ export default {
       // same exposure class as the verbose security headers around it.
       if (request.method === "GET" && url.pathname === "/v1/config") {
         if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
-        const stored = await readWorkerConfig<Record<string, unknown>>(env);
+        const stored = await readConfigForRequest<Record<string, unknown>>(env);
         if (!stored) return json({ error: "No config yet" }, 404, origin, log);
         // The curriculum is its own R2 doc now; overlay it so loadConfig's
         // single public payload keeps carrying the live plan (the stored
@@ -9743,7 +9760,9 @@ export default {
             headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=60", ...cors(origin), ...SECURITY_HEADERS },
           });
         } catch {
-          return new Response(await obj.text(), {
+          // Curriculum doc unreadable: still serve the stored config so the
+          // app boots with its bundled defaults instead of a 500.
+          return new Response(JSON.stringify(stored), {
             status: 200,
             headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=60", ...cors(origin), ...SECURITY_HEADERS },
           });

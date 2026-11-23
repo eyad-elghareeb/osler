@@ -46,6 +46,16 @@ id = "<KV namespace id>"
 
 The `worker` top-level key was already in the admin config PUT allowlist (`index.ts`), so this needs no new endpoint. `wrangler.vitest.toml` intentionally has no KV binding; tests exercise the R2 fallback.
 
+**How an admin actually writes these flags:** the Worker reads `_osler.config.json` from **R2**, not the static `public/osler.config.json` bundled with the app. Edit the R2 document through the Content Studio raw config editor, the admin `PUT /v1/admin/config` endpoint, or the `update_config` MCP tool — adding a `worker` section to the static file has no effect. A quick raw write:
+
+```bash
+curl -X PUT https://<worker>/v1/admin/config \
+  -H "Authorization: Bearer <admin-token>" -H "Content-Type: application/json" \
+  -d '{"worker":{"cache":{"enabled":true,"kvConfig":false,"purgeOnPublish":true,"realtimePoke":true}}}'
+```
+
+(That PUT replaces the whole section set — read the current config first and merge, or use the Content Studio editor.) After any write the Worker deletes the KV snapshot and clears its in-isolate flag cache, so a change takes effect on the next request. Direct R2 writes (rclone/Tauri) bypass that invalidation; the 60 s TTL bounds the delay.
+
 Files touched: `cloudflare/worker/src/caching.ts` (new), `index.ts`, `realtime-hub.ts`, `wrangler.toml`, `src/lib/osler/cloud.ts`, `src/lib/osler/cloud/realtime.ts`.
 
 ### 1.3 What was deliberately *not* done
@@ -82,6 +92,10 @@ Surveyed from the installed Cloudflare skills and the current worker. "Plan" lab
 | **Images** | Resize/WebP/responsive variants for R2-hosted anatomy figures, keeping originals in R2. | Free allowance, paid beyond. | Med | Low |
 | **Vectorize + Workers AI** | "Similar questions" / related cards via embeddings. Index dimensions/metric are immutable; plan the schema first. | Free allowance, paid beyond. Config-gated. | High | Med–High |
 | **AI Search** | Managed RAG over R2 library articles and question banks ("ask your notes"). Highest product upside, highest cost/freshness complexity. | Paid / check availability; pilot one category. | High | High |
+| **Basin (Iceberg + SQL)** | R2 Iceberg tables plus Basin SQL is a *queryable* path for telemetry — it directly addresses the Analytics Engine caveat that its SQL API cannot be called from a Worker. Very new; pricing/availability unconfirmed, so defer and re-check before adopting. | New / confirm availability. | High | Med–High |
+| **K2 Streams** | Durable producer/consumer log; another candidate buffer for the RUM event stream that currently hits D1's 100 K rows/day ceiling. Very new; defer pending availability. | New / confirm availability. | Med–High | Med |
+| **Waiting Room** | Queue arrivals during exam-day hall bursts instead of shedding them with rate limits. Zone-level dashboard configuration. | Paid; config only, no code. | Low | Low |
+| **Cloudflare Access** | Put an identity gate in front of the admin panel, which holds powerful content/config tools. | Free tier for core Access policies. | Med | Med |
 | **Stream** | First-party HLS video with signed playback, captions, thumbnails; removes YouTube/Invidious dependency and gives proper range support. | Paid beyond allowance. Large content/player/CSP migration. | High | High |
 | **Workers Static Assets** | Cloudflare now recommends Workers Static Assets for new apps. Osler's Pages + query-param routing works; consider only as a deliberate migration. | All plans. | High | High |
 
@@ -93,7 +107,7 @@ Surveyed from the installed Cloudflare skills and the current worker. "Plan" lab
 
 ### 2.4 Gating policy
 
-1. Free-tier baseline: Workers Cache, D1, R2, one SQLite DO, cron, Turnstile, Web Analytics.
+1. Free-tier baseline: Workers Cache, D1, R2, one SQLite DO, cron, Turnstile, Web Analytics, and Worker Logs (add `[observability]` with `enabled = true` and `traces.enabled = true` to `wrangler.toml`; logs are free with limits, trace/OTLP export is paid).
 2. Paid/add-on integrations go behind an **optional binding** (absent ⇒ fallback) or a **config flag** defaulting to the free path.
 3. KV stays non-authoritative: config, flags and caches only — never sessions, tokens or atomic counters.
 4. Re-run the project audits (`audit:i18n`, `audit:colors`, `audit:themes`, worker tests) whenever a provider or config shape changes; add UI strings to both `en` and `ar`.
