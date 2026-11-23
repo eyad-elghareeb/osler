@@ -195,6 +195,35 @@ background download/main-thread decode and removing Worker RTT from the boot pat
 run-to-run variance means the numbers should be read as "no regression + less work", not a
 dramatic Lighthouse score jump.
 
+### Controlled A/B after review — did it actually help?
+
+The first Lighthouse medians were too noisy to answer this, so I built both commits into identical
+`out/` trees and served them through a tiny static server plus a fake Worker that delays
+`/v1/config` by 2,500 ms (matching a cold/slow Worker):
+
+| Build | FCP | LCP | LCP render delay |
+|---|---:|---:|---:|
+| Before (commit `a078fe7`) | 3.2 s | **30.5 s** | 30.0 s |
+| After first pass (`9fd9434`) | 2.9 s | 14.3 s | 13.8 s |
+| After also decoupling session boot (`this branch`) | 2.9 s | **14.0 s** | 13.5 s |
+| Before, no config delay | 3.2 s | 14.1 s | — |
+| After, no config delay | 2.9 s | 14.0 s | — |
+
+So a slow Worker used to add **~16 s** to LCP; after the fix the delayed run matches the no-delay
+run. The first pass only removed *one* of two gates — `session-context.tsx` still awaited
+`cloudEnabled()` (i.e. the Worker overlay) before `loading` became false. The final fix adds
+`loadBootConfig()`, which reads only the same-origin static `/osler.config.json` for the
+cloud-enabled decision and warms the full overlay in the background.
+
+With no config delay, neither build shows a Lighthouse score jump (both ~64–78 depending on the
+server/compression profile). The honest answer is: **yes, real gains, but conditional** — the
+~2.9 MB boot-time font download and the Worker-RTT-to-LCP coupling are gone; the ordinary
+cold-load score is unchanged because the remaining 4–5 s is hydration/session work, not bytes.
+
+Network evidence from the same runs: the old build fetched **17 `/fonts/*.ttf` files on every
+boot**; the new build fetches **zero** until a PDF export. The first-load CSS shrank from 410 KB to
+353 KB raw.
+
 ### Deliberately not done yet
 
 - `framer-motion` → `LazyMotion`/`m` codemod (~30–50 KiB estimated, 88 files, medium-high risk).
