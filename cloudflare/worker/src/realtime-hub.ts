@@ -171,6 +171,13 @@ export class UserSyncHub extends DurableObject<Record<string, unknown>> {
     await this.broadcast(origin, { t: "support", threadId });
   }
 
+  /** Notify every device that published content changed. Clients invalidate
+   *  their content-version stamp and refresh manifests immediately instead of
+   *  waiting for the next poll. A missed frame is backstopped by the poll. */
+  async notifyContent(version: string): Promise<void> {
+    await this.broadcast("", { t: "content", version });
+  }
+
   /** Notify a user's devices that an exam changed state — grades released, or
    *  the exam was converted to a normal pack. The client treats it as a cue
    *  to re-pull /v1/exams and refresh notifications; a missed frame is

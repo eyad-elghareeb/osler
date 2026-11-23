@@ -87,6 +87,15 @@ import {
   publishStagedBatch,
   MAX_PUBLISH_PER_RUN,
 } from "./publish-staged";
+import {
+  canonicalCacheKey,
+  getCacheFlags,
+  invalidateWorkerConfigCache,
+  purgePublishedCache,
+  readWorkerConfig,
+  resetCacheFlags,
+  WORKER_CONFIG_KEY,
+} from "./caching";
 // Durable Object classes must be reachable from the entry module for the
 // wrangler migration to bind them.
 export { UserSyncHub };
@@ -354,6 +363,9 @@ interface Env {
    *  mode). */
   DB_TELEMETRY?: D1Database;
   CONTENT?: R2Bucket;
+  /** Optional KV read-through cache for the admin config document. Absent ⇒
+   *  config is read from R2 exactly as before. Never used for auth/sessions. */
+  CONFIG_CACHE?: KVNamespace;
   /** Realtime poke hub (per-user Durable Object). Optional binding: instances
    *  that never applied the DO migration keep working — sync still runs over
    *  plain HTTP (push + foreground pull), just without instant pokes. */
@@ -1288,10 +1300,8 @@ async function verifyTurnstile(token: string | undefined, env: Env): Promise<boo
  * enabled, so instances that never configure it keep working.
  */
 async function emailEnabled(env: Env): Promise<boolean> {
-  const obj = await env.CONTENT!.get("_osler.config.json");
-  if (!obj) return true;
   try {
-    const config = JSON.parse(await obj.text());
+    const config = await readWorkerConfig<{ email?: { enabled?: unknown } }>(env);
     return config?.email?.enabled !== false;
   } catch {
     return true;
@@ -3188,13 +3198,10 @@ async function readContentVersion(env: Env): Promise<string | null> {
 
 /** Writes a fresh version stamp and returns it; best-effort, never throws.
  *
- *  Deliberately does NOT evict the edge copy the poll endpoint serves: the
- *  Cache API is keyed on the full request URL, and a publish has no request in
- *  hand to reconstruct it from (an instance on a custom domain would key it
- *  differently from the worker's own hostname, so the delete would silently
- *  miss). The TTL is the whole freshness story instead — 30s against a client
- *  poll cadence of 180s, so the stamp a student reads is at most 30s behind a
- *  publish they would not have seen for minutes anyway. */
+ *  Edge keys use a fixed canonical origin (see caching.ts), so the version
+ *  stamp and category manifests are evicted here instead of waiting out their
+ *  short TTLs. Connected devices also get a realtime poke. TTLs remain as the
+ *  safety net when either mechanism is unavailable. */
 async function bumpContentVersion(env: Env): Promise<string> {
   const version = `${Date.now()}`;
   memoryCachedContentVersion = { version, cachedAt: Date.now() };
@@ -3206,7 +3213,31 @@ async function bumpContentVersion(env: Env): Promise<string> {
   } catch (e) {
     console.error("content version bump failed:", e);
   }
+  // Canonical keys make eviction possible: a publish may be triggered from a
+  // different host than the students' reads, but both now use one key origin.
+  // TTLs stay in place as the safety net if a delete fails.
+  if ((await getCacheFlags(env)).purgeOnPublish) {
+    await purgePublishedCache(Object.keys(CATEGORY_TYPE_MAP));
+  }
+  await pokeContentVersion(env, version);
   return version;
+}
+
+/** Tell connected devices a new content version is live. Best-effort: guests
+ *  have no socket and fall back to the normal 180s version poll. */
+async function pokeContentVersion(env: Env, version: string): Promise<void> {
+  if (!env.USER_SYNC_HUB || !env.DB) return;
+  try {
+    if (!(await getCacheFlags(env)).realtimePoke) return;
+    const active = await env.DB.prepare(
+      "SELECT DISTINCT user_id FROM sessions WHERE revoked_at IS NULL AND expires_at > ? LIMIT 500",
+    ).bind(Date.now()).all();
+    const ids = (active.results ?? []).map((row: any) => row.user_id).filter((id: unknown): id is string => typeof id === "string" && !!id);
+    await Promise.allSettled(ids.map((id) => env.USER_SYNC_HUB!.getByName(id).notifyContent(version)));
+  } catch (e) {
+    // A poke is a latency optimisation, not a correctness requirement.
+    console.warn("content version poke failed:", e);
+  }
 }
 
 function staleManifestFolders(manifest: any): string[] {
@@ -3238,9 +3269,8 @@ function contentOrderKey(category: string, fp: string): string {
 async function readContentOrder(env: Env): Promise<Record<string, number> | null> {
   try {
     if (!env.CONTENT) return {};
-    const obj = await env.CONTENT.get("_osler.config.json");
-    if (!obj) return {};
-    const cfg = JSON.parse(await obj.text()) as { contentOrder?: unknown };
+    const cfg = await readWorkerConfig<{ contentOrder?: unknown }>(env);
+    if (!cfg) return {};
     const map = cfg?.contentOrder;
     if (!map || typeof map !== "object" || Array.isArray(map)) return {};
     return Object.fromEntries(
@@ -9226,7 +9256,11 @@ function parseAuditDetail(raw: unknown): unknown {
         }
         await auditLog(env, session.user.id, "update_curriculum", null, { via: "config_put" }, log);
       }
-      await env.CONTENT.put("_osler.config.json", JSON.stringify(stored, null, 2), { httpMetadata: { contentType: "application/json" } });
+      await env.CONTENT.put(WORKER_CONFIG_KEY, JSON.stringify(stored, null, 2), { httpMetadata: { contentType: "application/json" } });
+      // R2 is written first; drop the KV snapshot and recompute cache flags so
+      // a toggle change takes effect on the very next request.
+      await invalidateWorkerConfigCache(env);
+      resetCacheFlags();
       await auditLog(env, session.user.id, "update_config", null, { updatedKeys: Object.keys(stored) }, log);
       return json({ ok: true }, 200, origin, log);
     }
@@ -9361,6 +9395,7 @@ export default {
         }
         if (!contentPath || contentPath.includes("..") || contentPath.includes("\\") || contentPath.startsWith("/") || /[\u0000-\u001f]/.test(contentPath)) return json({ error: "Not found" }, 404, origin, log);
         if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+        const edgeEnabled = (await getCacheFlags(env)).enabled;
         const r2Key = `content-files/${contentPath}`;
         const ext = contentPath.split(".").pop()?.toLowerCase() ?? "";
         const cacheable = ext !== "json" && ext !== "md";
@@ -9390,11 +9425,10 @@ export default {
         // any query variance (trackers, junk `?x=`). Assets key on path
         // alone; versioned JSON keeps its `?v=` (the immutability marker);
         // announcements + unversioned JSON strip the query entirely.
-        const contentCacheKey = new Request(
+        const contentCacheKey = canonicalCacheKey(
           versionedJson
-            ? `${url.origin}${url.pathname}?v=${encodeURIComponent(url.searchParams.get("v") ?? "")}`
-            : `${url.origin}${url.pathname}`,
-          { method: "GET" },
+            ? `${url.pathname}?v=${encodeURIComponent(url.searchParams.get("v") ?? "")}`
+            : url.pathname,
         );
         // Range requests use range-aware cache keys (the full-body key plus
         // the exact byte range), so a cached slice can never satisfy a
@@ -9409,7 +9443,7 @@ export default {
         // Edge-cache lookup first — an immutable asset served from cache bills
         // neither a Worker subrequest nor an R2 read. Cache hits skip the R2
         // round-trip entirely, protecting the free-tier request budget.
-        if (useEdgeCache && !isRangeRequest) {
+        if (edgeEnabled && useEdgeCache && !isRangeRequest) {
           try {
             const cached = await caches.default.match(contentCacheKey);
             // A hit is the whole point of the cache: no R2 read, no billable
@@ -9561,7 +9595,7 @@ export default {
           // null range (malformed header served as full 200) joins the normal
           // full-body key so later plain fetches benefit.
           try {
-            if (!range || range.end - range.start + 1 <= RANGE_CACHE_MAX_BYTES) {
+            if (edgeEnabled && (!range || range.end - range.start + 1 <= RANGE_CACHE_MAX_BYTES)) {
               ctx.waitUntil(caches.default.put(range ? rangeKey : contentCacheKey, rangeResp.clone()).catch(() => {}));
             }
           } catch {}
@@ -9578,7 +9612,7 @@ export default {
               status: 404,
               headers: { ...Object.fromEntries(nf.headers.entries()), "cache-control": `public, max-age=${CONTENT_NOT_FOUND_EDGE_TTL_S}` } as any,
             });
-            ctx.waitUntil(caches.default.put(contentCacheKey, neg).catch(() => {}));
+            if (edgeEnabled) ctx.waitUntil(caches.default.put(contentCacheKey, neg).catch(() => {}));
           } catch {}
           return stampServerTiming(nf, log.startedAt, "MISS", origin);
         }
@@ -9641,7 +9675,7 @@ export default {
         // request + an R2 read, which can exhaust the free-tier 100k
         // requests/day under classroom load. Keyed on the NORMALIZED key
         // above so query variance can't fragment the cache.
-        if (useEdgeCache) {
+        if (edgeEnabled && useEdgeCache) {
           // Edge-cache population is post-response work. Waiting here adds a
           // second network/storage operation to every cold asset request even
           // though the caller can already consume the R2 stream.
@@ -9658,19 +9692,19 @@ export default {
       // nothing, because the value only names the `?v=` they should put on
       // their next manifest fetch. Leaving it uncached meant every poll billed
       // a Worker invocation AND an R2 read to read 40 bytes — and this is the
-      // first Worker call on every page load. Freshness comes from the TTL
-      // alone (`bumpContentVersion` deliberately does NOT evict — the Cache
-      // API is keyed on the full request URL and a publish has no request to
-      // rebuild it from): 30s against a client poll cadence of 180s, so the
-      // stamp a student reads is at most 30s behind a publish they would not
-      // have seen for minutes anyway.
+      // first Worker call on every page load. Freshness comes from the short
+      // TTL plus eviction on publish (canonical keys make the delete exact),
+      // so the stale window is bounded even without a realtime connection.
       if (request.method === "GET" && url.pathname === "/v1/content-version") {
         // The route takes no query params — strip them so a junk `?x=` cannot
         // fragment the cache into one entry per unique query string.
-        const versionCacheKey = new Request(`${url.origin}${url.pathname}`, { method: "GET" });
+        const versionCacheKey = canonicalCacheKey(url.pathname);
+        const versionCacheEnabled = (await getCacheFlags(env)).enabled;
         try {
-          const cachedVersion = await caches.default.match(versionCacheKey);
-          if (cachedVersion) return stampServerTiming(cachedVersion, log.startedAt, "HIT", origin);
+          if (versionCacheEnabled) {
+            const cachedVersion = await caches.default.match(versionCacheKey);
+            if (cachedVersion) return stampServerTiming(cachedVersion, log.startedAt, "HIT", origin);
+          }
         } catch {}
         const version = await readContentVersion(env);
         const versionResponse = new Response(JSON.stringify({ version }), {
@@ -9683,7 +9717,7 @@ export default {
             "cross-origin-resource-policy": "cross-origin",
           },
         });
-        ctx.waitUntil(caches.default.put(versionCacheKey, versionResponse.clone()).catch(() => {}));
+        if (versionCacheEnabled) ctx.waitUntil(caches.default.put(versionCacheKey, versionResponse.clone()).catch(() => {}));
         return stampServerTiming(versionResponse, log.startedAt, "MISS");
       }
 
@@ -9695,13 +9729,13 @@ export default {
       // same exposure class as the verbose security headers around it.
       if (request.method === "GET" && url.pathname === "/v1/config") {
         if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
-        const obj = await env.CONTENT.get("_osler.config.json");
-        if (!obj) return json({ error: "No config yet" }, 404, origin, log);
+        const stored = await readWorkerConfig<Record<string, unknown>>(env);
+        if (!stored) return json({ error: "No config yet" }, 404, origin, log);
         // The curriculum is its own R2 doc now; overlay it so loadConfig's
         // single public payload keeps carrying the live plan (the stored
         // config no longer embeds it once the doc has been written).
         try {
-          const cfg = JSON.parse(await obj.text()) as Record<string, unknown>;
+          const cfg = { ...stored };
           const doc = await readCurriculumDoc(env);
           cfg.curriculum = { ...(cfg.curriculum as Record<string, unknown> | undefined), tracks: doc.tracks, tree: doc.tree, courses: doc.courses, updatedAt: doc.updatedAt };
           return new Response(JSON.stringify(cfg), {
@@ -9742,21 +9776,23 @@ export default {
         const knownFile = /^manifest\.json$/i.test(manifestPath.split("/").slice(1).join("/"));
         if (!manifestPath || !category || !knownFile || !(category in CATEGORY_TYPE_MAP)) return json({ error: "Not found" }, 404, origin, log);
         if (manifestPath.includes("..") || manifestPath.includes("\\")) return json({ error: "Not found" }, 404, origin, log);
+        const manifestCacheEnabled = (await getCacheFlags(env)).enabled;
         const versioned = url.searchParams.has("v");
         // Normalized key: versioned keeps `?v=`, unversioned strips the query
         // so junk `?x=` can't fragment the cache.
-        const manifestCacheKey = new Request(
+        const manifestCacheKey = canonicalCacheKey(
           versioned
-            ? `${url.origin}${url.pathname}?v=${encodeURIComponent(url.searchParams.get("v") ?? "")}`
-            : `${url.origin}${url.pathname}`,
-          { method: "GET" },
+            ? `${url.pathname}?v=${encodeURIComponent(url.searchParams.get("v") ?? "")}`
+            : url.pathname,
         );
         try {
+          if (manifestCacheEnabled) {
           const cached = await caches.default.match(manifestCacheKey);
           // Stamped like every other edge HIT: the client tells origin reads
           // apart from cache reads, and ACAO is rebuilt for this request's
           // origin instead of replaying the populating request's.
           if (cached) return stampServerTiming(cached, log.startedAt, "HIT", origin);
+          }
         } catch {}
         // After the lookup, for the same reason as the content route: a class
         // behind one NAT mounting the same 5 category manifests generates
@@ -9775,7 +9811,7 @@ export default {
               status: 404,
               headers: { ...Object.fromEntries(nf.headers.entries()), "cache-control": `public, max-age=${CONTENT_NOT_FOUND_EDGE_TTL_S}` } as any,
             });
-            ctx.waitUntil(caches.default.put(manifestCacheKey, neg).catch(() => {}));
+            if (manifestCacheEnabled) ctx.waitUntil(caches.default.put(manifestCacheKey, neg).catch(() => {}));
           } catch {}
           return stampServerTiming(nf, log.startedAt, "MISS", origin);
         }
@@ -9805,7 +9841,7 @@ export default {
         // Both versioned (immutable) and unversioned (short TTL) manifests
         // populate the edge cache after returning the R2 response so cold
         // loads do not pay cache-write latency on the critical path.
-        ctx.waitUntil(caches.default.put(manifestCacheKey, response.clone()).catch(() => {}));
+        if (manifestCacheEnabled) ctx.waitUntil(caches.default.put(manifestCacheKey, response.clone()).catch(() => {}));
         return stampServerTiming(response, log.startedAt, "MISS", origin);
       }
 
@@ -10488,7 +10524,9 @@ export default {
           },
           putConfig: async (e, cfg) => {
             if (!e.CONTENT) throw new Error("Content storage not configured");
-            await e.CONTENT.put("_osler.config.json", JSON.stringify(cfg, null, 2), { httpMetadata: { contentType: "application/json" } });
+            await e.CONTENT.put(WORKER_CONFIG_KEY, JSON.stringify(cfg, null, 2), { httpMetadata: { contentType: "application/json" } });
+            await invalidateWorkerConfigCache(e);
+            resetCacheFlags();
           },
           readContentVersion: async (e) => readContentVersion(e),
           getAuditTrail: async (e, opts) => {

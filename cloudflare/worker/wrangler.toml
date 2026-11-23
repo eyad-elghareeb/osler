@@ -88,6 +88,18 @@ migrations_dir = "migrations-exams"
 binding = "CONTENT"
 bucket_name = "osler-content"
 
+# ── Optional: KV read-through cache for the admin config document ──
+# The Worker reads `_osler.config.json` from R2 on many requests. With this
+# binding it caches the parsed document in KV for 60s (writes delete the key
+# immediately), turning repeat reads into a single fast KV get shared by every
+# isolate. WITHOUT the binding the Worker reads R2 exactly as before, so this
+# is free-plan safe and needs no code change to opt out — just leave it
+# commented. KV is never used for sessions, tokens or auth decisions.
+# Create with: wrangler kv namespace create OSLER_CONFIG_CACHE
+# [[kv_namespaces]]
+# binding = "CONFIG_CACHE"
+# id = "REPLACE_WITH_CONFIG_CACHE_KV_ID"
+
 # Durable Object that holds per-user WebSocket connections for realtime sync
 # pokes ("your other device just pushed — pull now"). SQLite-backed classes
 # are free-tier eligible; the hub hibernates between pokes, so idle sockets
