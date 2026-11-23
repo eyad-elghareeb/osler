@@ -5395,7 +5395,10 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
    *   - `visitorsNow` = rows in the presence table with a heartbeat in the
    *     last 5 minutes. The presence table holds one row per tab session
    *     (cron-pruned after 24h), so this is a tiny full-table count, never
-   *     a scan of raw events. The session id rotates per tab every 30
+   *     a scan of raw events. (With the optional AE read path, visitorsNow is
+   *     instead a distinct-session count over all AE events in the last 5
+   *     minutes; the D1 description here is the fallback.)
+   *     The session id rotates per tab every 30
    *     minutes and carries no identity, so this counts active tabs -
    *     guests and signed-in alike, one id space, no double count.
    *     Idle-but-open tabs stay visible through `ping` heartbeats (the
@@ -5566,7 +5569,7 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
       const rowsAe = await aeErrors(env, now() - analyticsRangeMs(url), limitAe);
       if (rowsAe) {
         const itemsAe = rowsAe.map((r) => {
-          const raw = String(r.detail ?? "");
+          const raw = String(r.message ?? "");
           let message = raw || "(unknown)";
           try { const parsed = JSON.parse(raw); message = typeof parsed?.message === "string" ? parsed.message : raw; } catch { /* legacy plain-text detail */ }
           return { message: message.slice(0, 500), count: Number(r.n) || 0, firstSeen: Number(r.first_seen) || 0, lastSeen: Number(r.last_seen) || 0, affectedPaths: Number(r.paths) || 0, affectedSessions: Number(r.sessions) || 0 };
