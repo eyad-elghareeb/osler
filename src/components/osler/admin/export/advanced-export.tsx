@@ -84,7 +84,7 @@ function ScrollSegment<T extends string>({
   options: Array<{ value: T; label: string }>;
 }) {
   return (
-    <div className="max-w-full touch-pan-x overflow-x-auto pb-0.5 osler-scroll">
+    <div className="max-w-full overflow-x-auto pb-0.5 osler-scroll">
       <SegmentedControl<T>
         label={label}
         value={value}
