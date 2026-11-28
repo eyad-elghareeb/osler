@@ -160,7 +160,7 @@ function findSiblings(nodes: ContentTreeNode[], id: string): { siblings: Content
 }
 
 export function ContentStudio({ capabilities, initialFolder }: ContentStudioProps) {
-  const { t } = useI18n();
+  const { t, rtl } = useI18n();
   const { toast } = useToast();
   const router = useRouter();
   // Drives the "My work" panel: only the caller's own content is theirs to
@@ -1560,7 +1560,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
 
       {/* ── Mobile sheets for side panels ──────────────────────────────── */}
       <Sheet open={mobileRailOpen} onOpenChange={setMobileRailOpen}>
-        <SheetContent side="left" className="w-72 max-w-[calc(100vw-2rem)] p-0">
+        <SheetContent side={rtl ? "right" : "left"} className="w-72 max-w-[calc(100vw-2rem)] p-0">
           <SheetHeader className="sr-only">
             <SheetTitle>{t("admin.studio.allCategories")}</SheetTitle>
           </SheetHeader>
@@ -1600,7 +1600,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
       </Sheet>
 
       <Sheet open={mobileDetailOpen} onOpenChange={setMobileDetailOpen}>
-        <SheetContent side="right" className="w-80 max-w-[calc(100vw-2rem)] p-0">
+        <SheetContent side={rtl ? "left" : "right"} className="w-80 max-w-[calc(100vw-2rem)] p-0">
           <SheetHeader className="sr-only">
             <SheetTitle>{t("admin.studio.noSelection")}</SheetTitle>
           </SheetHeader>

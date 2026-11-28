@@ -149,24 +149,26 @@ export function ContentDiff({ id }: ContentDiffProps) {
         <div className="flex items-center gap-1.5 shrink-0">
           <Button
             size="sm"
-            className="bg-success/20 text-success border border-success/30 hover:bg-success/30"
+            className="border border-success/30 bg-success-soft text-success hover:bg-success-soft/70"
             onClick={approve}
             disabled={busy}
+            aria-label={t("admin.review.approve")}
+            title={t("admin.review.approve")}
           >
-            <CheckCircle2 className="me-1.5 size-3.5" />
+            <CheckCircle2 className="size-3.5 sm:me-1.5" />
             <span className="hidden sm:inline">{t("admin.review.approve")}</span>
-            <span className="sm:hidden"><CheckCircle2 className="size-3.5" /></span>
           </Button>
           <Button
             variant="outline"
             size="sm"
-            className="text-destructive border-destructive/30 hover:bg-destructive/10 hover:text-destructive"
+            className="border-destructive/30 text-destructive hover:bg-destructive-soft hover:text-destructive"
             onClick={() => setRejectOpen(true)}
             disabled={busy}
+            aria-label={t("admin.review.reject")}
+            title={t("admin.review.reject")}
           >
-            <XCircle className="me-1.5 size-3.5" />
+            <XCircle className="size-3.5 sm:me-1.5" />
             <span className="hidden sm:inline">{t("admin.review.reject")}</span>
-            <span className="sm:hidden"><XCircle className="size-3.5" /></span>
           </Button>
         </div>
       </div>

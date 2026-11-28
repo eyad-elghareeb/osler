@@ -580,11 +580,23 @@ export function TrackerTab({
     const uids = new Set([...selectedKeys].map((key) => key.split(":")[0]));
     return [...uids].flatMap((uid) => resolveItems(uid)).filter((it) => selectedKeys.has(it.key));
   }, [selectedPreviewOpen, selectedKeys, resolveItems]);
-  const selectedPreviewPack = React.useMemo(() => ({
-    uid: "__selected__",
-    title: t("qbank.tracker.wrongAndFlagged"),
-    type: "quiz" as EngineType,
-  }), [t]);
+  const selectedPreviewPack = React.useMemo(() => {
+    const langs = new Set(
+      [...selectedKeys].map((key) => contentByUid.get(key.split(":")[0])?.meta.lang).filter(Boolean),
+    );
+    return {
+      uid: "__selected__",
+      title: t("qbank.tracker.wrongAndFlagged"),
+      type: "quiz" as EngineType,
+      // One shared language for the whole sheet; mixed selections fall back
+      // to the UI language via choiceLetter's default.
+      lang: langs.size === 1 ? [...langs][0] : undefined,
+    };
+  }, [t, selectedKeys, contentByUid]);
+
+  React.useEffect(() => {
+    if (selectedPreviewOpen && selectedKeys.size === 0) setSelectedPreviewOpen(false);
+  }, [selectedPreviewOpen, selectedKeys.size]);
 
   const openSelectedPreview = () => {
     if (selectedKeys.size === 0) return;
@@ -596,8 +608,9 @@ export function TrackerTab({
   /** Resolve the selected record keys into real questions, loading pack
    *  content on demand. Shared by Start review, full preview and PDF export
    *  so all three surfaces see exactly the same questions. */
-  const buildSelectedPool = React.useCallback(async (): Promise<PoolQuestion[]> => {
+  const buildSelectedPool = React.useCallback(async (warn = false): Promise<PoolQuestion[]> => {
     const pool: PoolQuestion[] = [];
+    let failed = 0;
     const bySource = new Map<string, string[]>();
     for (const key of selectedKeys) {
       const [uid, qid] = key.split(":");
@@ -612,6 +625,7 @@ export function TrackerTab({
           content = await loadContentByUid(uid);
         } catch (e) {
           console.warn(`[tracker] Failed to load pack ${uid}:`, e);
+          failed += 1;
           continue;
         }
       }
@@ -622,8 +636,11 @@ export function TrackerTab({
         if (q) pool.push(q);
       }
     }
+    if (warn && failed > 0) {
+      toast({ title: t("pdf.context.contentUnavailable"), variant: "destructive" });
+    }
     return pool;
-  }, [selectedKeys, contentByUid, nodeByUid]);
+  }, [selectedKeys, contentByUid, nodeByUid, t]);
 
   // P5-5: build a review pool from selected records.
   const handleStartReview = async () => {
@@ -631,7 +648,7 @@ export function TrackerTab({
     if (selectedKeys.size === 0) return;
     setReviewStarting(true);
     try {
-      const pool = await buildSelectedPool();
+      const pool = await buildSelectedPool(true);
       const firstUid = pool[0]?.sourceUid;
       if (pool.length === 0) {
         haptic("error");
@@ -890,11 +907,11 @@ export function TrackerTab({
   const handleExportSelectedQuestionsPdf = React.useCallback(async (opts: PdfExportOptions) => {
     setBusy("questions-pdf");
     try {
-      const pool = await buildSelectedPool();
+      const pool = await buildSelectedPool(true);
       if (pool.length === 0) {
         haptic("error");
-        toast({ title: t("qbank.tracker.reviewFailed"), variant: "destructive" });
-        return;
+        toast({ title: t("pdf.exportFailed"), variant: "destructive" });
+        throw new Error(t("pdf.exportFailed"));
       }
       const chapters: PdfExportConfig["chapters"] = [];
       const byUid = new Map<string, FullQuestion[]>();
@@ -906,7 +923,9 @@ export function TrackerTab({
           choices: q.choices ?? [],
           correct: q.correct ?? 0,
           explanation: q.explanation ?? "",
-          modelAnswer: q.modelAnswer,
+          // Written/OSCE records carry their answer as `explanation` with no
+          // `modelAnswer`; PdfDoc only prints modelAnswer for open questions.
+          modelAnswer: q.modelAnswer ?? (q.correct < 0 ? q.explanation : undefined),
           rubric: q.rubric,
           isWritten: q.correct < 0,
           difficulty: q.difficulty,
@@ -943,6 +962,9 @@ export function TrackerTab({
       console.error("[osler/pdf] wrong/flagged export failed:", err);
       haptic("error");
       toast({ title: t("pdf.exportFailed"), description: String(err), variant: "destructive" });
+      // Let PdfExportDialog know: it must keep the dialog open and must not
+      // fire its success haptic when generation failed.
+      throw err;
     } finally {
       setBusy(null);
     }
@@ -1106,7 +1128,7 @@ export function TrackerTab({
                 <PlayCircle className="size-5" />
               </div>
               <div className="flex-1 min-w-0">
-                <div className="text-sm font-semibold truncate">{activeSession.itemTitle}</div>
+                <div className="truncate text-sm font-semibold" title={activeSession.itemTitle}>{activeSession.itemTitle}</div>
                 <div className="flex items-center gap-2 text-[11px] text-muted-foreground flex-wrap">
                   <Badge variant="secondary" className="text-[11px] capitalize">
                     {ENGINE_META[activeSession.engine]?.label ?? activeSession.engine}
@@ -1177,7 +1199,7 @@ export function TrackerTab({
                     <Clock className="size-5" />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <div className="text-sm font-semibold truncate">{r.title}</div>
+                    <div className="truncate text-sm font-semibold" title={r.title}>{r.title}</div>
                     <div className="flex items-center gap-2 text-[11px] text-muted-foreground flex-wrap">
                       <Badge variant="secondary" className="text-[11px]">
                         {t("engine.exam")}
@@ -1275,7 +1297,7 @@ export function TrackerTab({
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 mb-1 flex-wrap">
-                        <span className="text-sm font-semibold truncate">{r.title}</span>
+                        <span className="truncate text-sm font-semibold" title={r.title}>{r.title}</span>
                         <Badge variant="secondary" className="text-[11px]">
                           {t("engine.exam")}
                         </Badge>
@@ -1340,7 +1362,7 @@ export function TrackerTab({
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 mb-1 flex-wrap">
-                      <span className="text-sm font-semibold truncate">{s.packTitle}</span>
+                      <span className="truncate text-sm font-semibold" title={s.packTitle}>{s.packTitle}</span>
                       <Badge variant="secondary" className="text-[11px] capitalize">
                         {ENGINE_META[s.engine]?.label ?? s.engine}
                       </Badge>
@@ -1602,6 +1624,7 @@ export function TrackerTab({
         onOpenChange={setQuestionsPdfOpen}
         defaultTitle={t("qbank.tracker.wrongAndFlagged")}
         defaultAuthor={username ?? undefined}
+        contentLang={selectedPreviewPack.lang}
         variant="quiz"
         onExport={handleExportSelectedQuestionsPdf}
       />

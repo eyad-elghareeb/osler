@@ -57,7 +57,7 @@ function TodayRow({
       </span>
       <span className="min-w-0 flex-1">
         <span className="block text-[11px] font-medium uppercase tracking-wider text-muted-foreground">{label}</span>
-        <span className="block truncate text-sm font-semibold text-foreground">{value}</span>
+        <span className="block truncate text-sm font-semibold text-foreground" title={value}>{value}</span>
       </span>
       {onClick && <ArrowUpRight className="size-4 shrink-0 text-muted-foreground rtl-flip-x" />}
       <span className="sr-only">{t("dash.today.open")}</span>

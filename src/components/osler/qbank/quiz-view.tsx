@@ -947,7 +947,7 @@ export function QuizView({
       : undefined;
 
     return (
-      <div className="h-full overflow-y-auto osler-scroll pr-1 -mr-1 pb-4" style={{ touchAction }}>
+      <div className="h-full overflow-y-auto osler-scroll pe-1 -me-1 pb-4" style={{ touchAction }}>
         {/* Optional subtle difficulty indicator */}
         {question.difficulty && question.difficulty !== "standard" && (
           <div className="mb-2 text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
@@ -1750,7 +1750,7 @@ export function QuizView({
         data-walkthrough="qbank-session-bar"
         className={cn(
           !preview && "osler-wco-bar osler-titlebar-safe-x",
-          "h-[calc(3rem+var(--osler-top-inset,0px))] flex items-center pl-3 sm:pl-4 pr-1 sm:pr-2 gap-1.5 sm:gap-2 shrink-0 border-b border-primary-foreground/10 osler-titlebar-pt",
+          "h-[calc(3rem+var(--osler-top-inset,0px))] flex items-center ps-3 sm:ps-4 pe-1 sm:pe-2 gap-1.5 sm:gap-2 shrink-0 border-b border-primary-foreground/10 osler-titlebar-pt",
         )}
         style={{ backgroundColor: "var(--primary)", color: "var(--primary-foreground)" }}
       >

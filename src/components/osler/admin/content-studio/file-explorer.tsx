@@ -634,11 +634,11 @@ function ListRow({
         />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
-            <span className="truncate font-semibold text-foreground text-xs">{node.name}</span>
+            <span className="truncate text-xs font-semibold text-foreground" title={node.name}>{node.name}</span>
             <NodeBadges node={node} variant="compact" />
           </div>
           {hasDistinctSlug && (
-            <p className="truncate font-mono text-[11px] text-muted-foreground/80">{rawKey}</p>
+            <p className="truncate font-mono text-[11px] text-muted-foreground/80" title={rawKey}>{rawKey}</p>
           )}
         </div>
       </div>

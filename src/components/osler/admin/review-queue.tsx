@@ -213,6 +213,15 @@ export function ReviewQueue() {
       REVIEW_CATEGORIES.map((folder) => adminApi.listR2Keys(folder, undefined, "content-staging")),
     )
       .then((results) => {
+        const anyOk = results.some((r) => r.status === "fulfilled");
+        if (!anyOk) {
+          // A listing outage must not look like "nothing staged" — show the
+          // shared retry surface instead.
+          setFailed(true);
+          toast({ title: t("admin.toast.failedLoadQueue"), variant: "destructive" });
+        } else {
+          setFailed(false);
+        }
         setStaged(
           results.flatMap((r) => (r.status === "fulfilled" ? r.value.items ?? [] : [])),
         );

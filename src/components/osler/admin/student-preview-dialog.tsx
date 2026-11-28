@@ -216,17 +216,15 @@ export function StudentPreviewDialog({
     setError(null);
 
     const load = async () => {
+      setLoading(true);
       let raw = body;
       if (raw == null && itemId) {
-        setLoading(true);
         try {
           const obj = await adminApi.getContent(itemId);
           raw = obj.body ?? null;
         } catch (err) {
           if (!cancelled) setError(err instanceof Error ? err.message : String(err));
           return;
-        } finally {
-          if (!cancelled) setLoading(false);
         }
       }
       if (cancelled) return;
@@ -288,6 +286,8 @@ export function StudentPreviewDialog({
         });
       } catch {
         setError(t("admin.preview.parseFailed"));
+      } finally {
+        if (!cancelled) setLoading(false);
       }
     };
     void load();
