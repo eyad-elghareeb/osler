@@ -31,8 +31,12 @@ import {
 import { SparkTrend, defaultSparkDelta } from "@/components/osler/analytics-spark";
 import { TrackerTree, type TrackerTreeNode, type TrackerQuestionRow } from "@/components/osler/tracker-tree";
 import { TrackerPreviewSheet, type TrackerPreviewItem } from "@/components/osler/tracker-preview";
-import { generateResultsPdf, generateDashboardPdf, downloadPdf, type FullQuestion } from "@/lib/osler/pdf";
+import {
+  generateResultsPdf, generateDashboardPdf, generateQuizCompilationPdf, downloadPdf,
+  type FullQuestion, type PdfExportConfig,
+} from "@/lib/osler/pdf";
 import { type PdfExportOptions } from "@/components/osler/pdf-export-dialog";
+import { ensureUiLang, loadUiLang } from "@/lib/osler/i18n";
 import { PdfExportDialog } from "@/components/osler/lazy-tools";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useExamTries } from "@/components/osler/exams/tracker-exam-results";
@@ -185,6 +189,8 @@ export function TrackerTab({
   const [includeDismissed, setIncludeDismissed] = React.useState(false);
   // Pack currently open in the tracker preview sheet.
   const [previewUid, setPreviewUid] = React.useState<string | null>(null);
+  // Cross-pack sheet for the questions selected in the Wrong & Flagged toolbar.
+  const [selectedPreviewOpen, setSelectedPreviewOpen] = React.useState(false);
   const [userResolution, setUserResolution] = React.useState<ProgressResolution>(
     quizSettings.getSync().progressResolution ?? "override",
   );
@@ -564,44 +570,69 @@ export function TrackerTab({
   }, [previewUid, data, contentByUid]);
   const previewItems = previewUid ? resolveItems(previewUid) : [];
 
+  // Cross-pack preview of the current selection. The existing preview sheet
+  // already renders full stems, choices, correct answers and explanations —
+  // it just needs the selected items instead of a single pack's items.
+  // Resolve only the selected packs, and only once the sheet is actually
+  // open — resolving every pack on every render made the toolbar feel heavy.
+  const selectedPreviewItems = React.useMemo(() => {
+    if (!selectedPreviewOpen || selectedKeys.size === 0) return [];
+    const uids = new Set([...selectedKeys].map((key) => key.split(":")[0]));
+    return [...uids].flatMap((uid) => resolveItems(uid)).filter((it) => selectedKeys.has(it.key));
+  }, [selectedPreviewOpen, selectedKeys, resolveItems]);
+  const selectedPreviewPack = React.useMemo(() => ({
+    uid: "__selected__",
+    title: t("qbank.tracker.wrongAndFlagged"),
+    type: "quiz" as EngineType,
+  }), [t]);
+
+  const openSelectedPreview = () => {
+    if (selectedKeys.size === 0) return;
+    haptic("selection");
+    for (const uid of new Set([...selectedKeys].map((key) => key.split(":")[0]))) loadPackContent(uid);
+    setSelectedPreviewOpen(true);
+  };
+
+  /** Resolve the selected record keys into real questions, loading pack
+   *  content on demand. Shared by Start review, full preview and PDF export
+   *  so all three surfaces see exactly the same questions. */
+  const buildSelectedPool = React.useCallback(async (): Promise<PoolQuestion[]> => {
+    const pool: PoolQuestion[] = [];
+    const bySource = new Map<string, string[]>();
+    for (const key of selectedKeys) {
+      const [uid, qid] = key.split(":");
+      const list = bySource.get(uid) ?? [];
+      list.push(qid);
+      bySource.set(uid, list);
+    }
+    for (const [uid, qids] of bySource.entries()) {
+      let content = contentByUid.get(uid);
+      if (!content) {
+        try {
+          content = await loadContentByUid(uid);
+        } catch (e) {
+          console.warn(`[tracker] Failed to load pack ${uid}:`, e);
+          continue;
+        }
+      }
+      const stamped = poolContentToQuestions(content, uid, content.meta.title, nodeByUid.get(uid));
+      const byId = new Map(stamped.map((q) => [q.id, q]));
+      for (const qid of qids) {
+        const q = byId.get(qid);
+        if (q) pool.push(q);
+      }
+    }
+    return pool;
+  }, [selectedKeys, contentByUid, nodeByUid]);
+
   // P5-5: build a review pool from selected records.
   const handleStartReview = async () => {
     if (!onStartCustomSession || reviewStarting) return;
     if (selectedKeys.size === 0) return;
     setReviewStarting(true);
-    const pool: PoolQuestion[] = [];
     try {
-      // Group selected keys by sourceUid to minimize content loads.
-      const bySource = new Map<string, string[]>();
-      for (const key of selectedKeys) {
-        const [uid, qid] = key.split(":");
-        const list = bySource.get(uid) ?? [];
-        list.push(qid);
-        bySource.set(uid, list);
-      }
-      let firstUid: string | undefined;
-      for (const [uid, qids] of bySource.entries()) {
-        // Selecting a pack in the tree does not open its preview, so its
-        // content may never have been loaded. Fetch it on demand.
-        let content = contentByUid.get(uid);
-        if (!content) {
-          try {
-            content = await loadContentByUid(uid);
-          } catch (e) {
-            console.warn(`[tracker] Failed to load pack ${uid}:`, e);
-            continue;
-          }
-        }
-        const stamped = poolContentToQuestions(content, uid, content.meta.title, nodeByUid.get(uid));
-        const byId = new Map(stamped.map((q) => [q.id, q]));
-        for (const qid of qids) {
-          const q = byId.get(qid);
-          if (q) {
-            pool.push(q);
-            firstUid ??= q.sourceUid ?? uid;
-          }
-        }
-      }
+      const pool = await buildSelectedPool();
+      const firstUid = pool[0]?.sourceUid;
       if (pool.length === 0) {
         haptic("error");
         toast({ title: t("qbank.tracker.reviewFailed"), variant: "destructive" });
@@ -832,6 +863,7 @@ export function TrackerTab({
   );
 
   const [trackerPdfOpen, setTrackerPdfOpen] = React.useState(false);
+  const [questionsPdfOpen, setQuestionsPdfOpen] = React.useState(false);
 
   const handleExportTrackerPdf = React.useCallback(async (opts: PdfExportOptions) => {
     const doc = await generateDashboardPdf({
@@ -854,6 +886,67 @@ export function TrackerTab({
     downloadPdf(doc, t("pdf.exportReport"));
     toast({ title: t("pdf.pdfReady"), description: t("pdf.pdfReadyDesc") });
   }, [overall, sessionList, t, username]);
+
+  const handleExportSelectedQuestionsPdf = React.useCallback(async (opts: PdfExportOptions) => {
+    setBusy("questions-pdf");
+    try {
+      const pool = await buildSelectedPool();
+      if (pool.length === 0) {
+        haptic("error");
+        toast({ title: t("qbank.tracker.reviewFailed"), variant: "destructive" });
+        return;
+      }
+      const chapters: PdfExportConfig["chapters"] = [];
+      const byUid = new Map<string, FullQuestion[]>();
+      for (const q of pool) {
+        const uid = q.sourceUid ?? "other";
+        const list = byUid.get(uid) ?? [];
+        list.push({
+          stem: q.stem,
+          choices: q.choices ?? [],
+          correct: q.correct ?? 0,
+          explanation: q.explanation ?? "",
+          modelAnswer: q.modelAnswer,
+          rubric: q.rubric,
+          isWritten: q.correct < 0,
+          difficulty: q.difficulty,
+          tags: q.tags,
+        });
+        byUid.set(uid, list);
+      }
+      for (const [uid, questions] of byUid.entries()) {
+        chapters.push({
+          title: nodeByUid.get(uid)?.title ?? contentByUid.get(uid)?.meta.title ?? pool.find((q) => q.sourceUid === uid)?.sourceTitle ?? uid,
+          questions,
+        });
+      }
+      const cfg: PdfExportConfig = {
+        page: opts.page,
+        cover: { title: opts.title, subtitle: opts.subtitle },
+        includeCover: opts.includeCover,
+        styleMode: opts.styleMode,
+        answersMode: opts.answersMode,
+        showExplanations: opts.showExplanations,
+        twoCol: opts.twoCol,
+        fontSize: opts.fontSize,
+        fontType: opts.fontType,
+        lang: opts.lang ?? loadUiLang(),
+        author: opts.author,
+        chapters,
+      };
+      await ensureUiLang(cfg.lang ?? "en").catch(() => {});
+      const doc = await generateQuizCompilationPdf(cfg);
+      downloadPdf(doc, opts.title);
+      haptic("success");
+      toast({ title: t("pdf.pdfReady"), description: t("pdf.pdfReadyDesc") });
+    } catch (err) {
+      console.error("[osler/pdf] wrong/flagged export failed:", err);
+      haptic("error");
+      toast({ title: t("pdf.exportFailed"), description: String(err), variant: "destructive" });
+    } finally {
+      setBusy(null);
+    }
+  }, [buildSelectedPool, contentByUid, nodeByUid, t]);
 
   if (!data) {
     return <LoadingState label={t("qbank.tracker.loading")} />;
@@ -1422,30 +1515,55 @@ export function TrackerTab({
 
             {/* Review actions live below the tree, next to the selection they
                 act on — not as a second toolbar above the content. */}
-            <div className="osler-card--default flex flex-wrap items-center gap-3">
-              <Button variant="ghost" size="sm" onClick={toggleAllVisible} className="text-xs text-primary">
-                {t("qbank.tracker.selectAll")}
-              </Button>
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {t("qbank.tracker.selected", { n: selectedKeys.size })}
-              </span>
-              <label className="flex items-center gap-2 text-xs cursor-pointer">
-                <Checkbox
-                  checked={dismissAfterCorrect}
-                  onCheckedChange={(checked) => { haptic("selection"); setDismissAfterCorrect(checked === true); }}
-                  aria-label={t("qbank.tracker.removeOnCorrect")}
-                />
-                {t("qbank.tracker.removeOnCorrect")}
-              </label>
-              <Button
-                onClick={() => { haptic("selection"); void handleStartReview(); }}
-                disabled={selectedKeys.size === 0 || !onStartCustomSession || reviewStarting}
-                loading={reviewStarting}
-                size="sm"
-                className="ms-auto"
-              >
-                {t("qbank.tracker.startReview")}
-              </Button>
+            <div className="osler-card--default flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+              {/* Selection controls — what the actions below operate on. */}
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <Button variant="ghost" size="sm" onClick={toggleAllVisible} className="text-xs text-primary">
+                  {t("qbank.tracker.selectAll")}
+                </Button>
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {t("qbank.tracker.selected", { n: selectedKeys.size })}
+                </span>
+                <label className="flex cursor-pointer items-center gap-2 text-xs">
+                  <Checkbox
+                    checked={dismissAfterCorrect}
+                    onCheckedChange={(checked) => { haptic("selection"); setDismissAfterCorrect(checked === true); }}
+                    aria-label={t("qbank.tracker.removeOnCorrect")}
+                  />
+                  {t("qbank.tracker.removeOnCorrect")}
+                </label>
+              </div>
+              {/* Actions on the selection: inspect → export → study. */}
+              <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={openSelectedPreview}
+                  disabled={selectedKeys.size === 0}
+                  className="text-xs text-primary"
+                >
+                  <Eye className="me-1.5 size-3.5" />
+                  {t("qbank.tracker.previewQuestions")}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => { haptic("light"); setQuestionsPdfOpen(true); }}
+                  disabled={selectedKeys.size === 0 || busy === "questions-pdf"}
+                  loading={busy === "questions-pdf"}
+                >
+                  <FileText className="me-1.5 size-3.5" />
+                  {t("qbank.tracker.exportQuestionsPdf")}
+                </Button>
+                <Button
+                  onClick={() => { haptic("selection"); void handleStartReview(); }}
+                  disabled={selectedKeys.size === 0 || !onStartCustomSession || reviewStarting}
+                  loading={reviewStarting}
+                  size="sm"
+                >
+                  {t("qbank.tracker.startReview")}
+                </Button>
+              </div>
             </div>
 
             <TrackerPreviewSheet
@@ -1455,6 +1573,14 @@ export function TrackerTab({
               }}
               pack={previewPack}
               items={previewItems}
+              selectedKeys={selectedKeys}
+              onToggleRecord={toggleSelected}
+            />
+            <TrackerPreviewSheet
+              open={selectedPreviewOpen}
+              onOpenChange={setSelectedPreviewOpen}
+              pack={selectedPreviewPack}
+              items={selectedPreviewItems}
               selectedKeys={selectedKeys}
               onToggleRecord={toggleSelected}
             />
@@ -1469,6 +1595,15 @@ export function TrackerTab({
         defaultAuthor={username ?? undefined}
         variant="dashboard"
         onExport={handleExportTrackerPdf}
+      />
+
+      <PdfExportDialog
+        open={questionsPdfOpen}
+        onOpenChange={setQuestionsPdfOpen}
+        defaultTitle={t("qbank.tracker.wrongAndFlagged")}
+        defaultAuthor={username ?? undefined}
+        variant="quiz"
+        onExport={handleExportSelectedQuestionsPdf}
       />
 
       <PdfExportDialog

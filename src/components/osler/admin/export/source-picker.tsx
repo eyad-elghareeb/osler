@@ -146,7 +146,7 @@ export function SourcePicker({
             if (!source) return null;
             if (source.origin === "draft") {
               return (
-                <p className="mt-0.5 text-xs font-medium uppercase tracking-wider text-warning">
+                <p className="mt-0.5 break-words text-xs font-medium uppercase tracking-wider text-warning">
                   {t("admin.export.sources.draft")}
                   {source.path ? ` · ${source.path.replace(/\/$/, "")}` : ""}
                 </p>
@@ -192,7 +192,7 @@ export function SourcePicker({
               <li
                 key={source.id}
                 className={cn(
-                  "flex items-center gap-2 rounded-lg border px-2 py-1.5",
+                  "flex flex-wrap items-center gap-2 rounded-lg border px-2 py-1.5",
                   failed?.has(source.id)
                     ? "border-destructive/30 bg-destructive-soft"
                     : "border-border bg-muted/30",
@@ -205,11 +205,11 @@ export function SourcePicker({
                 )}
                 <span
                   className={cn(
-                    "min-w-0 flex-1 truncate text-xs font-medium",
+                    "min-w-0 flex-1 break-words text-xs font-medium",
                     failed?.has(source.id) && "text-destructive",
                   )}
                 >
-                  {source.title}
+                  <span className="block break-words" title={source.title}>{source.title}</span>
                 </span>
                 {!single && (
                   <>

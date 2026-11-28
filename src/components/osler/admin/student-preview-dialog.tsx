@@ -323,7 +323,7 @@ export function StudentPreviewDialog({
         <DialogHeader className="shrink-0 border-b border-border px-4 py-3">
           <DialogTitle className="flex items-center gap-2 text-sm font-semibold">
             <Eye className="size-4 text-primary" />
-            <span className="min-w-0 truncate">{title || t("admin.preview.title")}</span>
+            <span className="min-w-0 break-words" title={title || undefined}>{title || t("admin.preview.title")}</span>
           </DialogTitle>
           <p className="text-xs text-muted-foreground">{t("admin.preview.hint")}</p>
         </DialogHeader>

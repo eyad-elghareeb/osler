@@ -95,14 +95,14 @@ export function TagFilter({
               disabled={disabled}
               onClick={() => toggle(facet.tag)}
               className={cn(
-                "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors",
+                "inline-flex min-h-9 items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors sm:min-h-0",
                 active
                   ? "border-primary bg-primary/10 text-primary"
                   : "border-border bg-card text-muted-foreground hover:border-primary/40 hover:text-foreground",
               )}
             >
               {active && <X className="size-3" aria-hidden />}
-              <span className="max-w-[14rem] truncate">{facet.tag}</span>
+              <span className="max-w-full truncate" title={facet.tag}>{facet.tag}</span>
               <span className="tabular-nums opacity-70">{facet.count}</span>
             </button>
           );
@@ -113,7 +113,7 @@ export function TagFilter({
         <button
           type="button"
           onClick={() => { haptic("selection"); setShowAll((v) => !v); }}
-          className="mt-3 text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
+          className="mt-3 inline-flex min-h-9 items-center text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
         >
           {showAll
             ? t("admin.export.tags.showLess")

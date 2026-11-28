@@ -207,7 +207,7 @@ export function ContentFolderBrowser({
   return (
     <div
       className={cn(
-        "rounded-xl border border-border bg-card max-h-80 overflow-y-auto osler-scroll",
+        "rounded-xl border border-border bg-card max-h-[min(60dvh,24rem)] overflow-y-auto osler-scroll md:max-h-80",
         className,
       )}
     >
@@ -365,7 +365,7 @@ function BrowserRow({
           <Folder className="size-4" />
         </div>
         <div className="min-w-0 flex-1">
-          <h4 className="text-sm font-medium truncate">{node.title}</h4>
+          <h4 className="break-words text-sm font-medium" title={node.title}>{node.title}</h4>
           <p className="text-[11px] text-muted-foreground">{folderCountLabel}</p>
           {folderNote}
         </div>
@@ -408,7 +408,7 @@ function BrowserRow({
         <NodeIcon className="size-4" />
       </div>
       <div className="min-w-0 flex-1">
-        <h4 className="text-sm font-medium truncate">{node.title}</h4>
+        <h4 className="break-words text-sm font-medium" title={node.title}>{node.title}</h4>
         <p className="text-[11px] text-muted-foreground">{countLabel}</p>
         {leafNote}
       </div>

@@ -991,6 +991,8 @@ export const ar = {
     "qbank.preview.explanation": "الشرح",
     "qbank.preview.modelAnswer": "الإجابة النموذجية",
     "qbank.preview.noContent": "لم يعد هذا السؤال متاحًا.",
+    "qbank.tracker.previewQuestions": "معاينة الأسئلة كاملة",
+    "qbank.tracker.exportQuestionsPdf": "تصدير الأسئلة PDF",
 
     /* ── Tracker pacing / first-try metrics ─────────────────────────── */
     "qbank.tracker.avgTime": "متوسط / سؤال",

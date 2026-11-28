@@ -309,8 +309,8 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
 
       {/* Body preview (managed + loose/staged R2 files) */}
       {node.r2Key && (
-        <div className="min-h-0 flex-1 overflow-hidden border-b border-border">
-          <div className="flex items-center justify-between px-3 pt-2.5 pb-1">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden border-b border-border">
+          <div className="flex shrink-0 items-center justify-between px-3 pt-2.5 pb-1">
             <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               {t("admin.studio.content")}
             </p>
@@ -600,7 +600,7 @@ function R2Preview({ node }: { node: ContentTreeNode }) {
 
   if (isEpub) {
     return (
-      <div className="flex h-full flex-col overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <div className="min-h-0 flex-1 overflow-hidden">
           {loading ? (
             <div className="py-6 text-center text-xs text-muted-foreground">{t("common.loading")}</div>
@@ -644,7 +644,7 @@ function R2Preview({ node }: { node: ContentTreeNode }) {
 
   if (isImage) {
     return (
-      <div className="flex h-full flex-col overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <div className="flex-1 min-h-0 overflow-auto osler-scroll-y p-2.5">
           {loading ? (
             <div className="text-xs text-muted-foreground text-center py-6">{t("common.loading")}</div>
@@ -698,8 +698,8 @@ function R2Preview({ node }: { node: ContentTreeNode }) {
   const lang = parsed?.meta?.lang ?? node.cloudObject?.language;
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
-      <div dir={lang === "ar" ? "rtl" : "ltr"} className="flex-1 min-h-0 overflow-auto osler-scroll-y p-2.5">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div dir={lang === "ar" ? "rtl" : "ltr"} className="min-h-0 flex-1 overflow-auto osler-scroll-y px-2.5 pt-2.5 pb-3">
         {loading ? (
           <div className="text-xs text-muted-foreground text-center py-6">{t("common.loading")}</div>
         ) : renderable && body != null ? (

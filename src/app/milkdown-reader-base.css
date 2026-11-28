@@ -1,0 +1,15 @@
+/* Base Milkdown Crepe typography for the READ-ONLY article reader.
+ *
+ * The editor's full Crepe theme lives in milkdown-editor.css and is loaded only
+ * with the editor chunk. The reader uses the same ProseMirror DOM, so it still
+ * needs the reset/base rules (box sizing, node defaults) to render consistently.
+ * Reader-specific overrides in globals.css keep their higher specificity and
+ * remain the source of truth for line height, spacing and theme colors.
+ */
+@import "@milkdown/crepe/theme/common/reset.css";
+
+.osler-milkdown-article .milkdown *,
+.osler-milkdown-article .milkdown *::before,
+.osler-milkdown-article .milkdown *::after {
+  box-sizing: border-box;
+}

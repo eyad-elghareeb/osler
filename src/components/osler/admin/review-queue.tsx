@@ -690,7 +690,7 @@ export function ReviewQueue() {
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ ...MOTION_TRANSITION.quick, delay: firstPaint ? Math.min(i * 0.04, 0.24) : 0 }}
                   className={cn(
-                    "rounded-xl border bg-card p-4 flex items-start gap-3 transition-colors",
+                    "rounded-xl border bg-card p-4 flex flex-col items-start gap-3 transition-colors sm:flex-row",
                     active ? "border-primary/40 ring-1 ring-primary/20" : "border-border",
                     focused && "outline outline-2 outline-offset-2 outline-primary/40",
                   )}
@@ -709,7 +709,7 @@ export function ReviewQueue() {
                     className="min-w-0 flex-1 text-start"
                     aria-label={t("admin.review.previewItem", { title: item.title ?? item.id })}
                   >
-                    <div className="font-semibold text-sm break-words">
+                    <div className="break-words text-sm font-semibold" title={item.title ?? undefined}>
                       {item.title ?? <span className="italic text-muted-foreground">{t("admin.review.untitled")}</span>}
                     </div>
                     <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
@@ -734,7 +734,7 @@ export function ReviewQueue() {
                   </button>
 
                   {/* Actions */}
-                  <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                  <div className="flex w-full basis-full flex-wrap items-center justify-start gap-1.5 sm:w-auto sm:shrink-0 sm:basis-auto sm:justify-end">
                     <Button variant="outline" size="sm" onClick={() => router.push(`/admin/content?id=${encodeURIComponent(item.id)}`)}>
                       <Pencil className="me-1.5 size-3.5" />
                       {t("admin.review.openEditor")}
@@ -862,7 +862,7 @@ export function ReviewQueue() {
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ ...MOTION_TRANSITION.quick, delay: Math.min(i * 0.04, 0.24) }}
                     className={cn(
-                      "rounded-xl border bg-card p-4 flex items-start gap-3 transition-colors",
+                      "rounded-xl border bg-card p-4 flex flex-col items-start gap-3 transition-colors sm:flex-row",
                       active ? "border-primary/40 ring-1 ring-primary/20" : "border-border",
                     )}
                   >
@@ -881,7 +881,7 @@ export function ReviewQueue() {
                     >
                       <div className="flex items-center gap-2">
                         <FolderOpen className="size-4 text-muted-foreground shrink-0" />
-                        <span className="font-semibold text-sm font-mono truncate">
+                        <span className="min-w-0 break-all font-mono text-sm font-semibold" title={group.dir || undefined}>
                           {group.dir || t("admin.review.stagedRoot")}
                         </span>
                       </div>
@@ -902,7 +902,7 @@ export function ReviewQueue() {
                       </div>
                     </button>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex w-full basis-full flex-wrap items-center justify-start gap-1.5 sm:w-auto sm:shrink-0 sm:basis-auto sm:justify-end">
                       <Button
                         size="sm"
                         className="bg-success-soft text-success border border-success/30 hover:bg-success-soft/70"
