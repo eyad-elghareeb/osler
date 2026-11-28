@@ -240,6 +240,12 @@ const DATA_ONLY_DIFFERENT = {
 const stripOverrideBlock = (s) =>
   s.replace(/(CONTENT_TITLE_OVERRIDES(?:[^=]*)?=\s*\{)[\s\S]*?(\n\})/, "$1 /* per-instance entries elided */$2");
 
+/** The override block's entries only. A commented-out line is not an entry. */
+const overrideEntries = (s) =>
+  (s.match(/(?:export\s+)?CONTENT_TITLE_OVERRIDES(?:[^=]*)?=\s*\{([\s\S]*?)\n\}/)?.[1] ?? "")
+    .split("\n")
+    .filter((line) => /^\s*["'][^"']+["']\s*:/.test(line));
+
 const norm = (s) => s.replace(/\r\n/g, "\n");
 
 const drift = [];
@@ -286,7 +292,7 @@ for (const [f, why] of Object.entries(DATA_ONLY_DIFFERENT)) {
   }
   const raw = (x) => norm(readFileSync(x, "utf8"));
   const sameCode = stripOverrideBlock(raw(p)) === stripOverrideBlock(raw(q));
-  const hasEntries = /CONTENT_TITLE_OVERRIDES[^=]*=\s*\{[\s\S]*?"[^"]+"\s*:/.test(raw(q));
+  const hasEntries = overrideEntries(raw(q)).length > 0;
   console.log(
     `  ${(sameCode ? "code identical" : "CODE DRIFTED").padEnd(18)} ${f}  — ${why}` +
       (sameCode && hasEntries ? "" : sameCode ? "  (mu61 has no entry — allowance covers nothing)" : ""),
