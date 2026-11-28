@@ -1,5 +1,7 @@
 "use client";
 
+import "@/app/milkdown-reader-base.css";
+
 /**
  * MilkdownArticleView — read-only article renderer built on Milkdown Crepe.
  *
@@ -344,8 +346,12 @@ function InnerArticleView({ markdown, highlights }: InnerArticleViewProps) {
         [Crepe.Feature.TopBar]: false,
         [Crepe.Feature.ImageBlock]: true,
         [Crepe.Feature.CodeMirror]: true,
-        [Crepe.Feature.ListItem]: true,
-        [Crepe.Feature.LinkTooltip]: true,
+        // The read-only reader uses native list markers. Keeping Crepe's
+        // ListItem node view here renders its own label next to the native
+        // marker, producing "1. 1.". The link tooltip is an editing affordance
+        // and leaked a "Paste link..." input into the article footer.
+        [Crepe.Feature.ListItem]: false,
+        [Crepe.Feature.LinkTooltip]: false,
         [Crepe.Feature.Cursor]: false,
         [Crepe.Feature.BlockEdit]: false,
         [Crepe.Feature.Toolbar]: false,

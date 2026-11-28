@@ -139,7 +139,7 @@ export function ContentDiff({ id }: ContentDiffProps) {
           <ArrowLeft className="size-4 rtl-flip-x" />
         </Button>
         <div className="flex-1 min-w-0">
-          <span className="font-semibold text-sm truncate block">{obj.title ?? t("admin.content.untitled")}</span>
+          <span className="block break-words text-sm font-semibold" title={obj.title ?? undefined}>{obj.title ?? t("admin.content.untitled")}</span>
           {obj.creator_username && (
             <span className="text-xs text-muted-foreground">
               {t("admin.review.submittedBy", { name: `@${obj.creator_username}` })}

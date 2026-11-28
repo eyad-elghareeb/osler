@@ -84,7 +84,7 @@ function ScrollSegment<T extends string>({
   options: Array<{ value: T; label: string }>;
 }) {
   return (
-    <div className="-mx-1 overflow-x-auto px-1 pb-0.5 osler-scroll">
+    <div className="max-w-full touch-pan-x overflow-x-auto pb-0.5 osler-scroll">
       <SegmentedControl<T>
         label={label}
         value={value}
@@ -310,8 +310,8 @@ export function AdvancedExport() {
         onClick={() => { haptic("selection"); setFormat(value); }}
         className={
           active
-            ? "inline-flex items-center gap-1.5 border-b-2 border-primary px-3 py-2 text-sm font-semibold text-primary"
-            : "inline-flex items-center gap-1.5 border-b-2 border-transparent px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
+            ? "inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap border-b-2 border-primary px-3 py-2 text-sm font-semibold text-primary"
+            : "inline-flex min-h-11 items-center gap-1.5 whitespace-nowrap border-b-2 border-transparent px-3 py-2 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
         }
       >
         <Icon className="size-4" />
@@ -395,8 +395,8 @@ export function AdvancedExport() {
                 </div>
               </div>
 
-              <div className="flex items-center justify-between">
-                <Label className="text-xs">{t("pdf.includeCover")}</Label>
+              <div className="flex items-center justify-between gap-3">
+                <Label className="min-w-0 text-xs">{t("pdf.includeCover")}</Label>
                 <Switch
                   checked={includeCover}
                   onCheckedChange={(v) => { haptic("selection"); setIncludeCover(v); }}
@@ -422,7 +422,7 @@ export function AdvancedExport() {
                   disabled={busy}
                   onChange={(e) => { void handleLogoFile(e.target.files?.[0]); e.target.value = ""; }}
                 />
-                <div className="mt-1.5 flex items-center gap-2">
+                <div className="mt-1.5 flex flex-wrap items-center gap-2">
                   <Button
                     type="button"
                     variant="outline"
@@ -480,8 +480,8 @@ export function AdvancedExport() {
           <section className="osler-card--default">
             <SectionHeading>{t("admin.export.options.structure")}</SectionHeading>
             <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <Label className="text-xs">{t("admin.export.options.toc")}</Label>
+              <div className="flex items-center justify-between gap-3">
+                <Label className="min-w-0 text-xs">{t("admin.export.options.toc")}</Label>
                 <Switch
                   checked={includeToc}
                   onCheckedChange={(v) => { haptic("selection"); setIncludeToc(v); }}
@@ -492,7 +492,7 @@ export function AdvancedExport() {
 
               {includeToc && (
                 <div className="space-y-1">
-                  <Label className="text-xs">{t("admin.export.options.tocDepth")}</Label>
+                  <Label className="min-w-0 text-xs">{t("admin.export.options.tocDepth")}</Label>
                   <ScrollSegment
                     label={t("admin.export.options.tocDepth")}
                     value={tocDepth}
@@ -506,7 +506,7 @@ export function AdvancedExport() {
               )}
 
               <div className="space-y-1">
-                <Label className="text-xs">{t("admin.export.options.chapters")}</Label>
+                <Label className="min-w-0 text-xs">{t("admin.export.options.chapters")}</Label>
                 <ScrollSegment
                   label={t("admin.export.options.chapters")}
                   value={chapterMode}
@@ -521,7 +521,7 @@ export function AdvancedExport() {
 
               {chapterMode === "fixed" && (
                 <div className="space-y-1">
-                  <Label className="text-xs">{t("admin.export.options.chapters.size")}</Label>
+                  <Label className="min-w-0 text-xs">{t("admin.export.options.chapters.size")}</Label>
                   <SegmentedControl
                     label={t("admin.export.options.chapters.size")}
                     value={String(chapterSize)}
@@ -537,7 +537,7 @@ export function AdvancedExport() {
               )}
 
               <div className="space-y-1">
-                <Label className="text-xs">{t("admin.export.options.numbering")}</Label>
+                <Label className="min-w-0 text-xs">{t("admin.export.options.numbering")}</Label>
                 <ScrollSegment
                   label={t("admin.export.options.numbering")}
                   value={numbering}
@@ -557,7 +557,7 @@ export function AdvancedExport() {
               <SectionHeading>{t("admin.export.options.answerKey")}</SectionHeading>
               <div className="space-y-3">
                 <div className="space-y-1">
-                  <Label className="text-xs">{t("admin.export.options.answerPlacement")}</Label>
+                  <Label className="min-w-0 text-xs">{t("admin.export.options.answerPlacement")}</Label>
                   <ScrollSegment
                     label={t("pdf.answersMode")}
                     value={answersMode}
@@ -565,8 +565,8 @@ export function AdvancedExport() {
                     options={ANSWER_MODES.map((m) => ({ value: m, label: t(`pdf.answer.${m}` as "pdf.answer.inline") }))}
                   />
                 </div>
-                <div className="flex items-center justify-between">
-                  <Label className="text-xs">{t("pdf.showExplanations")}</Label>
+                <div className="flex items-center justify-between gap-3">
+                  <Label className="min-w-0 text-xs">{t("pdf.showExplanations")}</Label>
                   <Switch
                     checked={showExplanations}
                     onCheckedChange={(v) => { haptic("selection"); setShowExplanations(v); }}
@@ -583,8 +583,8 @@ export function AdvancedExport() {
             <section className="osler-card--default">
               <SectionHeading>{t("admin.export.options.layout")}</SectionHeading>
               <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <Label className="text-xs">{t("pdf.twoColumn")}</Label>
+                <div className="flex items-center justify-between gap-3">
+                  <Label className="min-w-0 text-xs">{t("pdf.twoColumn")}</Label>
                   <Switch
                     checked={twoCol}
                     onCheckedChange={(v) => { haptic("selection"); setTwoCol(v); }}
@@ -594,7 +594,7 @@ export function AdvancedExport() {
                 </div>
 
                 <div className="space-y-1">
-                  <Label className="text-xs">{t("pdf.styleMode")}</Label>
+                  <Label className="min-w-0 text-xs">{t("pdf.styleMode")}</Label>
                   <SegmentedControl
                     label={t("pdf.styleMode")}
                     value={styleMode}
@@ -606,7 +606,7 @@ export function AdvancedExport() {
 
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="space-y-1">
-                    <Label className="text-xs">{t("pdf.pageSize")}</Label>
+                    <Label className="min-w-0 text-xs">{t("pdf.pageSize")}</Label>
                     <SegmentedControl
                       label={t("pdf.pageSize")}
                       value={pageSize}
@@ -616,7 +616,7 @@ export function AdvancedExport() {
                     />
                   </div>
                   <div className="space-y-1">
-                    <Label className="text-xs">{t("pdf.orientation")}</Label>
+                    <Label className="min-w-0 text-xs">{t("pdf.orientation")}</Label>
                     <SegmentedControl
                       label={t("pdf.orientation")}
                       value={orientation}
@@ -629,7 +629,7 @@ export function AdvancedExport() {
                     />
                   </div>
                   <div className="space-y-1">
-                    <Label className="text-xs">{t("pdf.fontSize")}</Label>
+                    <Label className="min-w-0 text-xs">{t("pdf.fontSize")}</Label>
                     <SegmentedControl
                       label={t("pdf.fontSize")}
                       value={fontSize}
@@ -642,7 +642,7 @@ export function AdvancedExport() {
                     />
                   </div>
                   <div className="space-y-1">
-                    <Label className="text-xs">{t("pdf.fontType")}</Label>
+                    <Label className="min-w-0 text-xs">{t("pdf.fontType")}</Label>
                     <SegmentedControl
                       label={t("pdf.fontType")}
                       value={fontType}
@@ -657,7 +657,7 @@ export function AdvancedExport() {
                 </div>
 
                 <div className="space-y-1">
-                  <Label className="text-xs">{t("pdf.lang")}</Label>
+                  <Label className="min-w-0 text-xs">{t("pdf.lang")}</Label>
                   <SegmentedControl
                     label={t("pdf.lang")}
                     value={lang}
@@ -676,7 +676,7 @@ export function AdvancedExport() {
       </div>
 
       {/* ── Action bar ── */}
-      <div className="osler-card--default sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-3 py-3 shadow-e1">
+      <div className="osler-card--default safe-pb sticky bottom-0 z-10 flex flex-wrap items-center justify-between gap-3 py-3 shadow-e1">
         <div className="text-sm">
           {parts.length === 0 ? (
             <span className="text-muted-foreground">{t("admin.export.nothingSelected")}</span>
@@ -689,7 +689,7 @@ export function AdvancedExport() {
             </span>
           )}
         </div>
-        <Button onClick={handleExport} loading={busy} disabled={!canExport}>
+        <Button size="lg" onClick={handleExport} loading={busy} disabled={!canExport}>
           {!busy && (format === "pdf" ? (
             <FileText className="size-4 me-1.5" />
           ) : (

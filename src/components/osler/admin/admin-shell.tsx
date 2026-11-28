@@ -590,7 +590,7 @@ function AdminShellInner({ children }: AdminShellProps) {
             unavailable. Each admin page already renders its own skeleton /
             loading state while its data fetches, so the swap is instant and
             the identity provider stays mounted across navigations. */}
-        <main className="flex-1 min-h-0 overflow-y-auto osler-scroll-y">
+        <main className="min-w-0 flex-1 min-h-0 overflow-y-auto overflow-x-hidden osler-scroll-y">
           <AdminProvider identity={identity}>
             {/* EpubReader (studio/detail + review previews) calls
                 useLightbox for its image viewer — the student app-shell owns

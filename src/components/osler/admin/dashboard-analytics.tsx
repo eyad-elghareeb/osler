@@ -20,6 +20,7 @@ import {
   type AnalyticsOverview,
   type AnalyticsTimeseries,
 } from "@/components/osler/admin/admin-api";
+import { markSessionAutoLoad, useAutoPrime } from "@/components/osler/admin/opt-in-data";
 
 /**
  * DashboardAnalyticsPreview — compact 24h analytics digest for the admin
@@ -87,6 +88,12 @@ export function DashboardAnalyticsPreview() {
     return () => { alive = false; clearInterval(id); };
   }, [enabled, failed]);
 
+  // The dashboard is the one admin page whose deferred tile stayed outside
+  // the opt-in system: the persisted "Load sections automatically" setting
+  // and session-scoped "Load data" clicks on sibling tiles could not start
+  // it. Rejoin the shared system so "load everything" really loads it.
+  useAutoPrime(() => setEnabled(true));
+
   // A failed fetch used to render nothing, so the card silently vanished and
   // the dashboard looked like a shorter page. Keep the frame and say why, with
   // a retry — an admin can't tell "no traffic" from "the request failed".
@@ -148,6 +155,7 @@ export function DashboardAnalyticsPreview() {
             size="sm"
             onClick={() => {
               haptic("light");
+              markSessionAutoLoad();
               setEnabled(true);
             }}
           >

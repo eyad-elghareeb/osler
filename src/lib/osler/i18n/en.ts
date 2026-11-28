@@ -990,6 +990,8 @@ export const en = {
     "qbank.preview.explanation": "Explanation",
     "qbank.preview.modelAnswer": "Model answer",
     "qbank.preview.noContent": "This question is no longer available.",
+    "qbank.tracker.previewQuestions": "Preview full questions",
+    "qbank.tracker.exportQuestionsPdf": "Export questions PDF",
 
     /* ── Tracker pacing / first-try metrics ─────────────────────────── */
     "qbank.tracker.avgTime": "Avg / question",
