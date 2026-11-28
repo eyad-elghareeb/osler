@@ -356,7 +356,11 @@ function InnerArticleView({ markdown, highlights }: InnerArticleViewProps) {
         [Crepe.Feature.BlockEdit]: false,
         [Crepe.Feature.Toolbar]: false,
         [Crepe.Feature.Placeholder]: false,
-        [Crepe.Feature.Table]: true,
+        // Crepe always loads the GFM preset, so tables still render with this
+        // feature off. The Table feature adds an editing node view whose drag
+        // handles, add-row/column buttons and delete buttons stayed visible in
+        // read-only articles and leaked into the student reader.
+        [Crepe.Feature.Table]: false,
         [Crepe.Feature.Latex]: true,
       },
       featureConfigs: {
