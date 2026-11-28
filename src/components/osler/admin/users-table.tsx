@@ -445,10 +445,10 @@ export function UsersTable() {
                   >
                     <AvatarInitials name={user.displayName} role={user.role} />
                     <div className="min-w-0 flex-1">
-                      <div className="font-medium text-sm truncate group-hover:text-primary transition-colors">
+                      <div className="truncate text-sm font-medium transition-colors group-hover:text-primary" title={user.displayName}>
                         {user.displayName}
                       </div>
-                      <div className="text-xs text-muted-foreground truncate">
+                      <div className="truncate text-xs text-muted-foreground" title={`@${user.username}${user.email ? ` · ${user.email}` : ""}`}>
                         @{user.username}
                         {user.email && <span className="hidden sm:inline"> · {user.email}</span>}
                         <span className="sm:hidden"> · </span>

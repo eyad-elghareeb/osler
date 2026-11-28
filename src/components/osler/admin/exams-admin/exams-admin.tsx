@@ -251,7 +251,8 @@ export function ExamsAdmin() {
           <Button variant="ghost" size="icon" aria-label={t("admin.exams.refresh")} onClick={() => { haptic("light"); void load(); }}>
             <RefreshCw className={cn("size-4", loading && "animate-spin")} />
           </Button>
-          <Button variant="outline" size="sm" className="gap-1.5" onClick={() => { haptic("selection"); setImportOpen(true); }}>
+          <Button variant="outline" size="sm" className="gap-1.5" onClick={() => { haptic("selection"); setImportOpen(true); }}
+            aria-label={t("admin.exams.gradingImport")} title={t("admin.exams.gradingImport")}>
             <Upload className="size-3.5" />
             <span className="hidden md:inline">{t("admin.exams.gradingImport")}</span>
           </Button>
@@ -260,6 +261,8 @@ export function ExamsAdmin() {
             size="sm"
             className="gap-1.5"
             disabled={exporting}
+            aria-label={t("admin.exams.exportGradebook")}
+            title={t("admin.exams.exportGradebook")}
             onClick={async () => {
               haptic("light");
               setExporting(true);
@@ -277,7 +280,8 @@ export function ExamsAdmin() {
               {t("admin.exams.gradingQueue", { n: String(pendingGradingTotal) })}
             </Button>
           )}
-          <Button variant="outline" size="sm" className="gap-1.5" onClick={() => { haptic("selection"); setFolderDialog({ mode: "create", parentId: null }); }}>
+          <Button variant="outline" size="sm" className="gap-1.5" onClick={() => { haptic("selection"); setFolderDialog({ mode: "create", parentId: null }); }}
+            aria-label={t("admin.exams.folders.newFolder")} title={t("admin.exams.folders.newFolder")}>
             <FolderPlus className="size-3.5" />
             <span className="hidden md:inline">{t("admin.exams.folders.newFolder")}</span>
           </Button>
@@ -355,7 +359,7 @@ export function ExamsAdmin() {
                 label: t("admin.exams.colTitle"),
                 render: (e) => (
                   <div className="min-w-0">
-                    <div className="truncate font-medium">{e.title}</div>
+                    <div className="truncate font-medium" title={e.title}>{e.title}</div>
                     <div className="text-xs text-muted-foreground">
                       {t("admin.exams.rowQuestions", { n: String(e.questionCount) })} ·{" "}
                       {e.attemptsPolicy === "single"

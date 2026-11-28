@@ -217,7 +217,7 @@ export function PdfExportDialog({
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            handleExport();
+            void handleExport().catch(() => {});
           }}
           className="space-y-3 py-1"
         >

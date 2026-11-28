@@ -842,7 +842,7 @@ export function CreateTestTab({
                 <button
                   onClick={() => { haptic("selection"); setOrder("sequential"); }}
                   className={cn(
-                    "px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none",
+                    "min-h-10 px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-none sm:min-h-0 sm:py-1.5",
                     order === "sequential" ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground",
                   )}
                 >
@@ -851,7 +851,7 @@ export function CreateTestTab({
                 <button
                   onClick={() => { haptic("selection"); setOrder("random"); }}
                   className={cn(
-                    "px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none",
+                    "min-h-10 px-3 py-2 text-xs font-medium transition-colors focus-visible:outline-none sm:min-h-0 sm:py-1.5",
                     order === "random" ? "bg-primary/10 text-primary" : "text-muted-foreground hover:text-foreground",
                   )}
                 >

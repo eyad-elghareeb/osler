@@ -330,6 +330,7 @@ export function CardStudio({ initialSpec, compact = false }: CardStudioProps = {
   };
 
   const handleDeleteDraft = (id: string) => {
+    haptic("warning");
     deleteCardDraft(id);
     setDrafts(listCardDrafts());
   };

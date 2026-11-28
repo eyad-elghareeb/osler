@@ -85,6 +85,9 @@ const LANDING_OPTIONS: [AdminLanding, string, "all" | "admin"][] = [
   ["audit", "admin.nav.audit", "admin"],
 ];
 
+/** Landings only a super-admin can actually open (see AdminHomeRedirect). */
+const SUPER_ADMIN_ONLY = new Set<string>(["dashboard", "review", "audit", "tickets", "users", "analytics", "notifications", "email"]);
+
 function renderSection(id: string) {
   switch (id) {
     case "appearance":
@@ -266,6 +269,12 @@ function BehaviorSettingsSection() {
   const { t } = useI18n();
   const { settings, update } = useAdminSettings();
   const identity = useAdminIdentity();
+  // Mirror AdminHomeRedirect: a content_admin cannot open the super-admin
+  // landings, so show the value that is actually in effect instead of a blank
+  // Select for the stored default ("dashboard").
+  const effectiveLanding = identity.user.role === "admin" || !SUPER_ADMIN_ONLY.has(settings.defaultLanding)
+    ? settings.defaultLanding
+    : "content";
 
   return (
     <SettingsCard icon={RotateCcw} title={t("admin.settings.section.behavior")}>
@@ -317,7 +326,7 @@ function BehaviorSettingsSection() {
               {t("admin.settings.behavior.landing")}
             </Label>
             <Select
-              value={settings.defaultLanding}
+              value={effectiveLanding}
               onValueChange={(v) => update("defaultLanding", v as AdminLanding, t("admin.settings.behavior.landing"))}
             >
               <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>

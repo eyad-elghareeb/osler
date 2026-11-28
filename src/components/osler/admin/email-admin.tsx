@@ -213,7 +213,7 @@ export function EmailAdmin() {
       <div className="rounded-xl border border-border bg-card p-4">
         <div className="flex items-center justify-between">
           <SectionHeading>{t("admin.email.logTitle")}</SectionHeading>
-          <Button variant="ghost" size="sm" onClick={() => void load()}>
+          <Button variant="ghost" size="sm" onClick={() => { haptic("light"); void load(); }}>
             <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
             {t("common.refresh")}
           </Button>
@@ -240,8 +240,8 @@ export function EmailAdmin() {
                   {logPage.map((entry, i) => (
                     <tr key={`${entry.createdAt}-${i}`} className="hover:bg-muted/30">
                       <td className="text-muted-foreground whitespace-nowrap">{fmtTime(entry.createdAt)}</td>
-                      <td className="font-mono text-[11px] max-w-[220px] truncate">{entry.to}</td>
-                      <td className="max-w-[240px] truncate">{entry.subject}</td>
+                      <td className="max-w-[220px] truncate font-mono text-[11px]" title={entry.to}>{entry.to}</td>
+                      <td className="max-w-[240px] truncate" title={entry.subject}>{entry.subject}</td>
                       <td className="font-mono text-[11px] text-muted-foreground">{entry.provider}</td>
                       <td>
                         {entry.status === "sent" ? (

@@ -1160,7 +1160,7 @@ function MobileArticleRow({
         {a.contentType === "pdf" ? <FileText className="size-4" /> : <BookOpen className="size-4" />}
       </div>
       <div className="flex-1 min-w-0">
-        <div className="font-medium text-sm truncate">{a.title}</div>
+        <div className="truncate text-sm font-medium" title={a.title}>{a.title}</div>
         <div className="flex items-center gap-2 text-[11px] text-muted-foreground mt-0.5">
           {a.readTimeMin && (
             <span className="flex items-center gap-1">
@@ -1373,7 +1373,7 @@ function MobileReader({
           </button>
 
           <div className="flex-1 min-w-0">
-            <h1 className="text-sm font-semibold truncate">{article.title}</h1>
+            <h1 className="truncate text-sm font-semibold" title={article.title}>{article.title}</h1>
             <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
               <span className="truncate">
                 {article.contentType === "epub" && epub?.state ? epub.state.chapterLabel : article.specialty}
@@ -1737,7 +1737,7 @@ function SidebarContent({
                 )}
               >
                 <BookOpen className={cn("size-3.5 shrink-0", a.file === activeFile ? "text-primary" : "text-muted-foreground")} />
-                <span className="flex-1 truncate">{a.title}</span>
+                <span className="flex-1 truncate" title={a.title}>{a.title}</span>
                 <BookmarkCheck className="size-3 text-primary shrink-0" />
               </button>
             ))}
@@ -2190,7 +2190,7 @@ function EmptyState({
                   onClick={() => onOpen(a.file)}
                   className="text-left text-xs px-3 py-2 rounded-md border border-border bg-card hover:border-primary/40 transition-colors"
                 >
-                  <div className="font-medium truncate">{a.title}</div>
+                  <div className="truncate font-medium" title={a.title}>{a.title}</div>
                   <div className="text-muted-foreground text-[11px] mt-0.5">
                     {a.specialty} &middot; {a.readTimeMin} min
                   </div>

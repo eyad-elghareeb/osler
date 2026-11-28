@@ -705,7 +705,7 @@ export function Dashboard({
                       <Activity className="size-4" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <h3 className="text-sm font-semibold truncate">
+                      <h3 className="truncate text-sm font-semibold" title={node.title}>
                         {node.title}
                       </h3>
                       <p className="text-xs text-muted-foreground mb-1.5">

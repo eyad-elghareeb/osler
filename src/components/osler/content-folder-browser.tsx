@@ -249,9 +249,9 @@ export function ContentFolderBrowser({
           <button
             onClick={goBack}
             disabled={disabled}
-            className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors mb-3 disabled:opacity-50 disabled:cursor-not-allowed"
+            className="-my-2 flex min-h-10 items-center gap-1.5 py-2 text-xs text-muted-foreground transition-colors hover:text-foreground disabled:cursor-not-allowed disabled:opacity-50 mb-3"
           >
-            <ArrowLeft className="size-3.5" />
+            <ArrowLeft className="size-3.5 rtl-flip-x" />
             {labels.back}
           </button>
           <div className="grid grid-cols-1 gap-2">
@@ -369,7 +369,7 @@ function BrowserRow({
           <p className="text-[11px] text-muted-foreground">{folderCountLabel}</p>
           {folderNote}
         </div>
-        <ChevronRight className="size-4 text-muted-foreground/40 group-hover:text-muted-foreground transition-colors shrink-0" />
+        <ChevronRight className="size-4 shrink-0 text-muted-foreground/40 transition-colors group-hover:text-muted-foreground rtl-flip-x" />
       </button>
     );
   }
