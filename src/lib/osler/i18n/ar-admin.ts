@@ -144,6 +144,7 @@ export const arAdmin = {
     "admin.content.saveDraft": "حفظ المسودة",
     "admin.content.saved": "تم حفظ المسودة",
     "admin.content.saveConflict": "تم تغيير هذه الحزمة أثناء تحريرها",
+    "admin.content.reloadDraft": "إعادة تحميل المسودة",
     "admin.content.submit": "إرسال للمراجعة",
     "admin.content.submitted": "تم الإرسال للمراجعة",
     "admin.content.publishDirect": "نشر مباشر",

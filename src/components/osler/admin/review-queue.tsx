@@ -214,10 +214,10 @@ export function ReviewQueue() {
       REVIEW_CATEGORIES.map((folder) => adminApi.listR2Keys(folder, undefined, "content-staging")),
     )
       .then((results) => {
-        const anyOk = results.some((r) => r.status === "fulfilled");
-        if (!anyOk) {
-          // A listing outage must not look like "nothing staged" — show the
-          // shared retry surface instead.
+        const anyFailed = results.some((r) => r.status === "rejected");
+        if (anyFailed) {
+          // Even one failed category can hide staged uploads from that folder.
+          // Keep the fulfilled results visible but surface retry.
           setStagedFailed(true);
           toast({ title: t("admin.toast.failedLoadQueue"), variant: "destructive" });
         } else {

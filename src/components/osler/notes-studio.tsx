@@ -1015,7 +1015,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
                 description={t("qbank.notes.empty.body")}
                 actions={
                   <Button size="sm" onClick={() => void handleCreate()}>
-                    <Plus className="size-3.5 mr-1" />
+                    <Plus className="size-3.5 me-1" />
                     {t("qbank.notes.empty.createFirst")}
                   </Button>
                 }
@@ -1078,7 +1078,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
                 description={t("notes.page.emptyFolder.body")}
                 actions={
                   <Button size="sm" variant="outline" onClick={() => void handleCreate()}>
-                    <Plus className="size-3.5 mr-1" />
+                    <Plus className="size-3.5 me-1" />
                     {t("qbank.notes.newNote")}
                   </Button>
                 }
@@ -1121,7 +1121,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
                 description={t("notes.page.emptyFolder.body")}
                 actions={
                   <Button size="sm" variant="outline" onClick={() => void handleCreate()}>
-                    <Plus className="size-3.5 mr-1" />
+                    <Plus className="size-3.5 me-1" />
                     {t("qbank.notes.newNote")}
                   </Button>
                 }

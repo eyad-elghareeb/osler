@@ -380,7 +380,7 @@ function OsceStudioInner({
         streamSettleRef.current = null;
         setStreamingText(null);
         if (err instanceof Error && err.name === "AbortError") return;
-        setError(err instanceof Error ? err.message : "Failed to get response");
+        setError(err instanceof Error ? err.message : t("osce.error.getResponse"));
       } finally {
         setSending(false);
       }
@@ -434,7 +434,7 @@ function OsceStudioInner({
 
   function startGeminiLive() {
     stopGeminiLive();
-    if (!hasApiKey()) { setError("API key required for Gemini Live mode."); return; }
+    if (!hasApiKey()) { setError(t("osce.error.apiKeyRequiredLive")); return; }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       setError(t("osce.session.voice.micUnavailable"));
       return;
@@ -645,7 +645,7 @@ function OsceStudioInner({
           else if (ev.code === 1008) reason = "Policy violation — check your Gemini API key and model name.";
           else reason = `Connection closed (code ${ev.code})`;
         }
-        setError("Gemini Live disconnected: " + reason + " Falling back to text mode.");
+        setError(t("osce.error.liveDisconnected", { reason }));
       }
     };
   }
@@ -820,7 +820,7 @@ function OsceStudioInner({
       liveMicProcessorRef.current = processor;
     } catch {
       stopGeminiLive();
-      setError("Microphone init failed.");
+      setError(t("osce.error.micInit"));
     }
   }
 
@@ -923,7 +923,7 @@ function OsceStudioInner({
   }
 
   function toggleVoice() {
-    if (!hasApiKey()) { setError("Set a Gemini API key in Settings first."); return; }
+    if (!hasApiKey()) { setError(t("osce.error.apiKeySettings")); return; }
     const next = !voiceOn;
     haptic("selection");
     setVoiceOn(next);
@@ -1175,7 +1175,7 @@ function OsceStudioInner({
       }
       if (!content) {
         setError(
-          "Could not load this OSCE pack. Check your connection and try again."
+          t("osce.error.packLoad")
         );
         return;
       }
@@ -1574,7 +1574,7 @@ function OsceStudioInner({
           <div className="fixed inset-0 z-50 bg-background/80 backdrop-blur-sm flex items-center justify-center pointer-events-none">
             <div className="flex items-center gap-2 rounded-lg bg-card border border-border px-4 py-3 shadow-e3">
               <Loader2 className="size-4 animate-spin text-primary" />
-              <span className="text-sm font-medium">Loading pack…</span>
+              <span className="text-sm font-medium">{t("osce.session.loadingPack")}</span>
             </div>
           </div>
         )}
@@ -1819,11 +1819,11 @@ function OsceStudioInner({
       // the next question so transcript order and session saves stay sane.
       if (streamingText !== null) return;
       if (!hasApiKey()) {
-        setError("Configure your Gemini API key in Settings first.");
+        setError(t("osce.error.configureApiKey"));
         return;
       }
       if (userTurnCount(transcript) >= MAX_TURNS) {
-        setError(`Maximum ${MAX_TURNS} questions reached. Click Submit for feedback.`);
+        setError(t("osce.error.maxTurns", { n: String(MAX_TURNS) }));
         return;
       }
       // The student cut the professor off by typing their answer — interrupt
@@ -1878,7 +1878,7 @@ function OsceStudioInner({
           }
           return;
         }
-        setError(err instanceof Error ? err.message : "Failed to get response");
+        setError(err instanceof Error ? err.message : t("osce.error.getResponse"));
       } finally {
         setSending(false);
         if (inputRef.current) inputRef.current.focus();
@@ -1886,9 +1886,9 @@ function OsceStudioInner({
     }
 
     async function handleSubmit() {
-      if (!hasApiKey()) { setError("Configure your Gemini API key first."); return; }
+      if (!hasApiKey()) { setError(t("osce.error.apiKeyFirst")); return; }
       if (!transcript.filter((m) => m.role === "user").length) {
-        setError("Ask at least one question first.");
+        setError(t("osce.error.askFirst"));
         return;
       }
       if (!activeCase) return;
@@ -1910,7 +1910,7 @@ function OsceStudioInner({
         if (r.score >= 80) setTimeout(launchConfetti, 400);
       } catch (err: unknown) {
         haptic("error");
-        setError(err instanceof Error ? err.message : "Feedback failed");
+        setError(err instanceof Error ? err.message : t("osce.error.feedback"));
       } finally {
         setThinking(false);
       }
@@ -2111,7 +2111,7 @@ function OsceStudioInner({
               <div className="bg-card border border-border rounded-xl p-3 space-y-2.5 shadow-e1">
                 <div className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">{t("osce.home.progress")}</div>
                 <div className="flex justify-between text-[11px]">
-                  <span className="text-muted-foreground">Questions</span>
+                  <span className="text-muted-foreground">{t("osce.session.questions")}</span>
                   <span className="font-semibold tabular-nums">{turnCount} / {MAX_TURNS}</span>
                 </div>
                 <div className="h-1.5 bg-border/40 rounded-full overflow-hidden">
@@ -2548,16 +2548,16 @@ function OsceStudioInner({
                 className="bg-card border border-border rounded-xl p-6 max-w-sm w-full shadow-e3"
                 onClick={(e) => e.stopPropagation()}
               >
-                <h3 className="text-base font-semibold mb-1">Reset Consultation?</h3>
+                <h3 className="mb-1 text-base font-semibold">{t("osce.session.resetTitle")}</h3>
                 <p className="text-sm text-muted-foreground mb-5 leading-relaxed">
-                  This will clear the entire conversation, timer, and progress. This cannot be undone.
+                  {t("osce.session.resetBody")}
                 </p>
                 <div className="flex gap-2 justify-end">
                   <button
                     onClick={() => setResetModalOpen(false)}
                     className="h-9 px-4 rounded-md border border-border text-sm font-medium hover:bg-muted/60 transition-colors"
                   >
-                    Cancel
+                    {t("osce.session.resetCancel")}
                   </button>
                   <button
                     onClick={() => {
@@ -2576,7 +2576,7 @@ function OsceStudioInner({
                     }}
                     className="h-9 px-4 rounded-lg bg-destructive/10 border border-destructive/30 text-destructive text-sm font-medium hover:bg-destructive/20 transition-colors"
                   >
-                    Reset
+                    {t("osce.session.resetConfirm")}
                   </button>
                 </div>
               </Motion.div>

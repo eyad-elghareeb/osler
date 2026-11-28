@@ -107,7 +107,10 @@ export function AuditLogTable() {
     }
     adminApi.auditLog(page, action === "all" ? undefined : action, pageSize, filters)
       .then((r) => { setEntries(r.items); setTotal(r.total); setFailed(false); })
-      .catch(() => toast({ title: t("admin.toast.failedLoadAuditLog"), variant: "destructive" }))
+      .catch((err) => {
+        setFailed(true);
+        toast({ title: t("admin.toast.failedLoadAuditLog"), description: String(err), variant: "destructive" });
+      })
       .finally(() => setLoading(false));
   }, [page, action, appliedQuery, from, to, pageSize]);
 

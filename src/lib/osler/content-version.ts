@@ -114,29 +114,11 @@ export async function refreshContentVersion(force = false): Promise<boolean> {
       // instances (and dev with NEXT_PUBLIC_CLOUD_API_URL set) fall back to
       // the local generated file so a non-running worker doesn't wedge the
       // poll loop in an error state.
-      const cloudUrl = versionDocUrl();
-      let recovered = false;
-      if (cloudUrl !== LOCAL_VERSION_URL) {
-        try {
-          const res = await fetch(LOCAL_VERSION_URL, { cache: "no-store" });
-          if (res.ok) {
-            const doc = (await res.json()) as { version?: unknown };
-            const next = typeof doc.version === "string" && doc.version ? doc.version : null;
-            if (next !== currentVersion) {
-              currentVersion = next;
-              try {
-                localStorage.setItem(storageKey(), next ?? "");
-              } catch {}
-              notify();
-              return true;
-            }
-            recovered = true;
-          }
-        } catch {
-          // fall through to the shared error path
-        }
-      }
-      if (!recovered && !failedOnce && currentVersion == null) {
+      // A bundled `content-version.json` is stale by design in cloud mode.
+      // Falling back to it on a transient Worker error rolled the cache-buster
+      // backwards and cleared every content cache. Keep the last known cloud
+      // version until the Worker recovers instead.
+      if (!failedOnce && currentVersion == null) {
         console.warn("content-version check failed:", e);
       }
       failedOnce = true;

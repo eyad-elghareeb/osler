@@ -458,6 +458,7 @@ export function SessionHistoryView() {
       } catch (err) {
         console.error("[osler/pdf] session export failed:", err);
         toast({ title: t("pdf.exportFailed"), description: String(err), variant: "destructive" });
+        throw err;
       } finally {
         setPdfBusy(null);
       }
@@ -696,7 +697,8 @@ export function SessionHistoryView() {
           contentLang={pdfTargetId ? previewSessions.find((sess) => sess.id === pdfTargetId)?.packLang : undefined}
           onExport={(opts) => {
             const s = previewSessions.find((sess) => sess.id === pdfTargetId);
-            if (s) void handleExportSession(s, opts);
+            if (!s) throw new Error(t("pdf.exportFailed"));
+            return handleExportSession(s, opts);
           }}
         />
       </div>

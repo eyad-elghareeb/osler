@@ -573,13 +573,34 @@ export function TrackerTab({
   // Cross-pack preview of the current selection. The existing preview sheet
   // already renders full stems, choices, correct answers and explanations —
   // it just needs the selected items instead of a single pack's items.
-  // Resolve only the selected packs, and only once the sheet is actually
-  // open — resolving every pack on every render made the toolbar feel heavy.
+  // Resolve ONLY the selected records, and only once the sheet is open.
+  // `resolveItems` materialises every wrong/flagged record in a pack, which
+  // made a handful of selected questions expensive in large packs.
   const selectedPreviewItems = React.useMemo(() => {
     if (!selectedPreviewOpen || selectedKeys.size === 0) return [];
-    const uids = new Set([...selectedKeys].map((key) => key.split(":")[0]));
-    return [...uids].flatMap((uid) => resolveItems(uid)).filter((it) => selectedKeys.has(it.key));
-  }, [selectedPreviewOpen, selectedKeys, resolveItems]);
+    const pools = new Map<string, Map<string, PoolQuestion>>();
+    const items: TrackerPreviewItem[] = [];
+    for (const key of selectedKeys) {
+      const [uid, qid] = key.split(":");
+      const record = recordsByUid.get(uid)?.find((r) => r.key === key);
+      if (!record) continue;
+      let byId = pools.get(uid);
+      if (!byId) {
+        const content = contentByUid.get(uid);
+        const pool = content ? poolContentToQuestions(content, uid, content.meta.title, nodeByUid.get(uid)) : [];
+        byId = new Map(pool.map((q) => [q.id, q]));
+        pools.set(uid, byId);
+      }
+      items.push({
+        key,
+        record,
+        question: byId.get(qid) ?? null,
+        wrong: record.wrong,
+        flagged: record.flagged,
+      });
+    }
+    return items;
+  }, [selectedPreviewOpen, selectedKeys, recordsByUid, contentByUid, nodeByUid]);
   const selectedPreviewPack = React.useMemo(() => {
     const langs = new Set(
       [...selectedKeys].map((key) => contentByUid.get(key.split(":")[0])?.meta.lang).filter(Boolean),
@@ -636,7 +657,9 @@ export function TrackerTab({
         if (q) pool.push(q);
       }
     }
-    if (warn && failed > 0) {
+    // An empty pool gets a more specific "export/review failed" toast from
+    // the caller; warn here only for a partial result so the two don't stack.
+    if (warn && failed > 0 && pool.length > 0) {
       toast({ title: t("pdf.context.contentUnavailable"), variant: "destructive" });
     }
     return pool;
@@ -874,6 +897,7 @@ export function TrackerTab({
       } catch (err) {
         console.error("[osler/pdf] session export failed:", err);
         toast({ title: t("pdf.exportFailed"), description: String(err), variant: "destructive" });
+        throw err;
       }
     },
     [buildPoolForSession, t],
@@ -883,6 +907,7 @@ export function TrackerTab({
   const [questionsPdfOpen, setQuestionsPdfOpen] = React.useState(false);
 
   const handleExportTrackerPdf = React.useCallback(async (opts: PdfExportOptions) => {
+    try {
     const doc = await generateDashboardPdf({
       username: username || t("pdf.tpl.report"),
       stats: {
@@ -900,8 +925,13 @@ export function TrackerTab({
         })),
       opts,
     });
-    downloadPdf(doc, t("pdf.exportReport"));
-    toast({ title: t("pdf.pdfReady"), description: t("pdf.pdfReadyDesc") });
+      downloadPdf(doc, t("pdf.exportReport"));
+      toast({ title: t("pdf.pdfReady"), description: t("pdf.pdfReadyDesc") });
+    } catch (err) {
+      console.error("[osler/pdf] tracker export failed:", err);
+      toast({ title: t("pdf.exportFailed"), description: String(err), variant: "destructive" });
+      throw err;
+    }
   }, [overall, sessionList, t, username]);
 
   const handleExportSelectedQuestionsPdf = React.useCallback(async (opts: PdfExportOptions) => {
@@ -909,7 +939,6 @@ export function TrackerTab({
     try {
       const pool = await buildSelectedPool(true);
       if (pool.length === 0) {
-        haptic("error");
         toast({ title: t("pdf.exportFailed"), variant: "destructive" });
         throw new Error(t("pdf.exportFailed"));
       }
@@ -956,11 +985,9 @@ export function TrackerTab({
       await ensureUiLang(cfg.lang ?? "en").catch(() => {});
       const doc = await generateQuizCompilationPdf(cfg);
       downloadPdf(doc, opts.title);
-      haptic("success");
       toast({ title: t("pdf.pdfReady"), description: t("pdf.pdfReadyDesc") });
     } catch (err) {
       console.error("[osler/pdf] wrong/flagged export failed:", err);
-      haptic("error");
       toast({ title: t("pdf.exportFailed"), description: String(err), variant: "destructive" });
       // Let PdfExportDialog know: it must keep the dialog open and must not
       // fire its success haptic when generation failed.
@@ -1641,7 +1668,8 @@ export function TrackerTab({
         variant="results"
         onExport={(opts) => {
           const s = sessionList.find((s) => s.id === sessionPdfTargetId);
-          if (s) handleExportSession(s, opts);
+          if (!s) throw new Error(t("pdf.exportFailed"));
+          return handleExportSession(s, opts);
         }}
       />
 

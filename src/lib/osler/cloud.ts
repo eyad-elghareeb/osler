@@ -233,11 +233,17 @@ export function readStoredCloudSession(): CloudSession | null {
   if (typeof window === "undefined") return null;
   let fromStorage: CloudSession | null = null;
   let fromLocal: CloudSession | null = null;
+  let localReadable = true;
   try { fromStorage = parseCloudSession(sessionStorage.getItem(SESSION_STORAGE_KEY)); } catch {}
-  try { fromLocal = parseCloudSession(localStorage.getItem(SESSION_STORAGE_KEY)); } catch {}
+  try { fromLocal = parseCloudSession(localStorage.getItem(SESSION_STORAGE_KEY)); } catch { localReadable = false; }
   let session: CloudSession | null = null;
   if (fromStorage && fromLocal) {
     session = fromStorage.expiresAt >= fromLocal.expiresAt ? fromStorage : fromLocal;
+  } else if (localReadable && fromStorage && !fromLocal) {
+    // Another tab explicitly logged out: the shared mirror is absent. Never
+    // resurrect that account from this tab's stale sessionStorage copy.
+    try { sessionStorage.removeItem(SESSION_STORAGE_KEY); } catch {}
+    return null;
   } else {
     session = fromStorage ?? fromLocal;
   }

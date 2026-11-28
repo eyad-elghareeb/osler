@@ -282,6 +282,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   // save and revert the draft).
   const bodyRef = React.useRef(body);
   const savingRef = React.useRef(false);
+  const mutatingRef = React.useRef(false);
   const editRevRef = React.useRef(0);
   /** updated_at the loaded draft was read with — the compare-and-swap token
    *  for every draft write. Refreshed on each successful save so rapid
@@ -1137,6 +1138,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
     flushFormBody();
     warnIntraPackDuplicates();
     const latest = bodyRef.current;
+    const savedRev = editRevRef.current;
     try {
       if (isRawMode && rawR2Key) {
         // Save raw R2 key directly. The upload-file endpoint accepts a text
@@ -1160,7 +1162,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
       } else {
         throw new Error("Nothing to save");
       }
-      setDirty(false);
+      if (editRevRef.current === savedRev) setDirty(false);
       setLastSavedAt(Date.now());
       toast({ title: t("admin.content.saved") });
     } catch (err) {          toast({ title: t("admin.toast.saveFailed"), description: errText(err), variant: "destructive" });
@@ -1256,30 +1258,40 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   }
 
   async function submit() {
-    if (!id || !canEdit) return;
+    if (!id || !canEdit || mutatingRef.current) return;
+    mutatingRef.current = true;
     haptic("light");
     flushFormBody();
-    // Binary artifacts hold no body — persist the sidecar only.
-    if (binaryArtifact) await persistArticleMeta();
-    else {
-      const saved = await persistDraft(bodyRef.current);
-      if (!saved.ok && saved.conflict) {
-        // The pre-submit save lost a race — submitting the older stored
-        // draft now would silently drop the user's latest edits.
-        haptic("error");
-        toast({ title: t("admin.content.saveConflict"), description: errText(saved.error), variant: "destructive" });
-        return;
-      }
-      await persistArticleMeta();
-    }
+    const savedRev = editRevRef.current;
     try {
+      // Binary artifacts hold no body — persist the sidecar only.
+      if (binaryArtifact) await persistArticleMeta();
+      else {
+        const saved = await persistDraft(bodyRef.current);
+        if (!saved.ok && saved.conflict) {
+          // The pre-submit save lost a race — submitting the older stored
+          // draft now would silently drop the user's latest edits.
+          haptic("error");
+          toast({
+            title: t("admin.content.saveConflict"),
+            description: errText(saved.error),
+            variant: "destructive",
+            action: <Button variant="outline" size="sm" onClick={() => setLoadNonce((n) => n + 1)}>{t("admin.content.reloadDraft")}</Button>,
+          });
+          return;
+        }
+        await persistArticleMeta();
+      }
       const res = await adminApi.submitForReview(id);
       if (res.updatedAt !== undefined) draftTokenRef.current = res.updatedAt;
       setObj((o) => (o ? { ...o, status: res.status as any } : o));
-      setDirty(false);
+      if (editRevRef.current === savedRev) setDirty(false);
       setLastSavedAt(Date.now());
       toast({ title: t("admin.content.submitted") });
-    } catch (err) {          toast({ title: t("admin.toast.submitFailed"), description: errText(err), variant: "destructive" });
+    } catch (err) {
+      toast({ title: t("admin.toast.submitFailed"), description: errText(err), variant: "destructive" });
+    } finally {
+      mutatingRef.current = false;
     }
   }
 
@@ -1304,25 +1316,32 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   }
 
   async function doPublish(targetPath?: string, force = false, silent = false): Promise<boolean> {
-    if (!id || !canEdit) return false;
+    if (!id || !canEdit || mutatingRef.current) return false;
+    mutatingRef.current = true;
     haptic("light");
     flushFormBody();
     warnIntraPackDuplicates();
-    // Binary artifacts hold no body — persist the sidecar only, then publish
-    // the stored draft as-is.
-    if (binaryArtifact) await persistArticleMeta();
-    else {
-      const saved = await persistDraft(bodyRef.current);
-      if (!saved.ok && saved.conflict) {
-        // Same race as submit: publishing the older stored draft now would
-        // silently drop the user's latest edits.
-        haptic("error");
-        toast({ title: t("admin.content.saveConflict"), description: errText(saved.error), variant: "destructive" });
-        return false;
-      }
-      await persistArticleMeta();
-    }
+    const savedRev = editRevRef.current;
     try {
+      // Binary artifacts hold no body — persist the sidecar only, then publish
+      // the stored draft as-is.
+      if (binaryArtifact) await persistArticleMeta();
+      else {
+        const saved = await persistDraft(bodyRef.current);
+        if (!saved.ok && saved.conflict) {
+          // Same race as submit: publishing the older stored draft now would
+          // silently drop the user's latest edits.
+          haptic("error");
+          toast({
+            title: t("admin.content.saveConflict"),
+            description: errText(saved.error),
+            variant: "destructive",
+            action: <Button variant="outline" size="sm" onClick={() => setLoadNonce((n) => n + 1)}>{t("admin.content.reloadDraft")}</Button>,
+          });
+          return false;
+        }
+        await persistArticleMeta();
+      }
       const res = await adminApi.publishDirect(id, { ...(targetPath ? { targetPath } : {}), ...(force ? { force: true } : {}), ...(silent ? { silent: true } : {}) });
       if (res.updatedAt !== undefined) draftTokenRef.current = res.updatedAt;
       // Mirror the sidecar next to the freshly published article so the
@@ -1333,7 +1352,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
         clearSidecarCache();
       }
       setObj((o) => (o ? { ...o, status: res.status as any } : o));
-      setDirty(false);
+      if (editRevRef.current === savedRev) setDirty(false);
       setLastSavedAt(Date.now());
       toast({
         title: t("admin.content.published"),
@@ -1353,6 +1372,8 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
       }
       toast({ title: t("admin.toast.publishFailed"), description: msg, variant: "destructive" });
       return false;
+    } finally {
+      mutatingRef.current = false;
     }
   }
 

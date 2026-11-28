@@ -144,6 +144,7 @@ export const enAdmin = {
     "admin.content.saveDraft": "Save draft",
     "admin.content.saved": "Draft saved",
     "admin.content.saveConflict": "Someone changed this pack while you were editing",
+    "admin.content.reloadDraft": "Reload draft",
     "admin.content.submit": "Submit for review",
     "admin.content.submitted": "Submitted for review",
     "admin.content.publishDirect": "Publish directly",

@@ -422,6 +422,7 @@ export function ResultsView({
     } catch (err) {
       console.error("[osler/pdf] results export failed:", err);
       toast({ title: t("pdf.exportFailed"), description: String(err), variant: "destructive" });
+      throw err;
     }
   };
 

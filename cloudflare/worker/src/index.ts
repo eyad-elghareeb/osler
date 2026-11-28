@@ -1521,8 +1521,21 @@ async function refreshSession(request: Request, env: Env): Promise<{ token: stri
   if (!row) return null;
   const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(claims.sub).first<UserRow>();
   if (!user) return null;
-  await env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE id = ?").bind(now(), claims.sid).run();
-  return issueSession(user, env, request.headers.get("user-agent"));
+  // Spend the access session exactly once. Two tabs racing with the same
+  // bearer must not both mint live sessions.
+  const spentAt = now();
+  const spent = await env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL")
+    .bind(spentAt, claims.sid).run();
+  if ((spent.meta?.changes ?? 0) < 1) return null;
+  try {
+    return await issueSession(user, env, request.headers.get("user-agent"));
+  } catch (err) {
+    // Compensation: don't strand the user with no usable session if issuance
+    // fails after the CAS spend.
+    await env.DB.prepare("UPDATE sessions SET revoked_at = NULL WHERE id = ? AND revoked_at = ?")
+      .bind(claims.sid, spentAt).run().catch(() => {});
+    throw err;
+  }
 }
 
 /**
@@ -2252,10 +2265,13 @@ async function auditLog(env: Env, actorId: string, action: string, targetId: str
     // false "chain broken" in verifyAuditChain.
     const prev = await env.DB.prepare("SELECT row_hash FROM admin_audit ORDER BY rowid DESC LIMIT 1").first<{ row_hash: string }>();
     const prevHash = prev?.row_hash || "";
-    const chainInput = prevHash + action + (targetId || "") + (detailJson || "") + String(now());
+    // One timestamp for both the hash input and the stored row — a second
+    // now() after the awaited HMAC could cross a millisecond and break verify.
+    const createdAt = now();
+    const chainInput = prevHash + action + (targetId || "") + (detailJson || "") + String(createdAt);
     const rowHash = await hmac(chainInput, auditKey);
     await env.DB.prepare("INSERT INTO admin_audit (id, actor_id, action, target_id, detail, prev_hash, row_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-      .bind(auditId, actorId, action, targetId ?? null, detailJson, prevHash, rowHash, now()).run();
+      .bind(auditId, actorId, action, targetId ?? null, detailJson, prevHash, rowHash, createdAt).run();
   } catch (error: any) {
     const logger = _log || createLogger();
     logger.error("auditLog write failed", { error: error.message, actorId, action, targetId });
@@ -2268,7 +2284,10 @@ async function verifyAuditChain(env: Env): Promise<{ valid: boolean; totalRows: 
   const rows = await env.DB.prepare("SELECT id, action, target_id, detail, prev_hash, row_hash, created_at FROM admin_audit ORDER BY rowid ASC").all<any>();
   const all = rows.results || [];
   if (all.length === 0) return { valid: true, totalRows: 0, checkedRows: 0, firstBreak: null };
-  let expectedPrev = "";
+  // Retention pruning removes older rows, so the surviving suffix starts at
+  // an arbitrary prev_hash. Seed from the first survivor rather than "" —
+  // otherwise every verify fails one year after the first audit entry.
+  let expectedPrev = all[0].prev_hash || "";
   for (let i = 0; i < all.length; i++) {
     const r = all[i];
     if (r.prev_hash !== expectedPrev) return { valid: false, totalRows: all.length, checkedRows: i, firstBreak: i };
@@ -2569,6 +2588,15 @@ async function processScheduledContent(env: Env, _log?: Logger): Promise<void> {
   const log = _log || createLogger();
   try {
     const t = now();
+    // Both stamps elapsed: clear them without publishing, otherwise the
+    // unpublish pass would flip a manual publish immediately afterwards.
+    const elapsed = await env.DB.prepare(
+      "SELECT id FROM content_objects WHERE scheduled_publish_at IS NOT NULL AND scheduled_publish_at <= ? " +
+      "AND scheduled_unpublish_at IS NOT NULL AND scheduled_unpublish_at <= ?"
+    ).bind(t, t).all<{ id: string }>();
+    for (const row of elapsed.results || []) {
+      await env.DB.prepare("UPDATE content_objects SET scheduled_publish_at = NULL, scheduled_unpublish_at = NULL WHERE id = ?").bind(row.id).run();
+    }
     // A window already fully elapsed must not be published at all — the
     // unpublish pass below would immediately revert it, flapping every hour.
     const toPublish = await env.DB.prepare(
@@ -5503,7 +5531,7 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
     if (await aeAnalyticsEnabled(env)) {
       const rowsAe = await aeWebVitals(env, now() - analyticsRangeMs(url));
       if (rowsAe) {
-        const vitals: VitalRow[] = rowsAe.map((r) => ({ metric_name: String(r.metric ?? ""), value: Number(r.value) || null, path: r.path == null ? null : String(r.path), detail: r.detail == null ? null : String(r.detail) }));
+        const vitals: VitalRow[] = rowsAe.map((r) => ({ metric_name: String(r.metric ?? ""), value: Number.isFinite(Number(r.value)) ? Number(r.value) : null, path: r.path == null ? null : String(r.path), detail: r.detail == null ? null : String(r.detail) }));
         return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, {
           range: analyticsRangeLabel(url),
           metrics: aggregateMetrics(vitals),
