@@ -18,7 +18,7 @@
  *   node scripts/mirror-commit-to-instance-staged.mjs <commit> --apply
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 const OSLER = process.env.OSLER_ROOT ?? "D:/Study/Projects/osler";
@@ -31,15 +31,18 @@ const INSTANCE_OWNED = ["package.json", "cloudflare/worker/wrangler.toml"];
 const git = (repo, args) =>
   execFileSync("git", args, { cwd: repo, encoding: "utf8", maxBuffer: 1 << 28 });
 
-/** A file's content at a commit, or null when the commit does not have it. */
+/** A file's content at a commit, or null when the commit does not have it.
+ *  Binary files are returned as Buffers — encoding them as UTF-8 mangles
+ *  WOFF2/PNG bytes (which is how the instance's fonts got corrupted). */
 const atCommit = (rev, file) => {
   try {
-    return execFileSync("git", ["show", `${rev}:${file}`], {
+    const raw = execFileSync("git", ["show", `${rev}:${file}`], {
       cwd: OSLER,
-      encoding: "utf8",
+      encoding: null,
       maxBuffer: 1 << 28,
       stdio: ["ignore", "pipe", "ignore"],
     });
+    return raw.includes(0) ? raw : raw.toString("utf8");
   } catch {
     return null;
   }
@@ -81,12 +84,15 @@ for (const f of files) {
     if (APPLY && existsSync(dest)) rmSync(dest);
     continue;
   }
-  if (existsSync(dest) && execFileSync("git", ["show", `HEAD:${f}`], {
-    cwd: MU61,
-    encoding: "utf8",
-    maxBuffer: 1 << 28,
-    stdio: ["ignore", "pipe", "ignore"],
-  }) === content) {
+  const same = existsSync(dest) && (Buffer.isBuffer(content)
+    ? readFileSync(dest).equals(content)
+    : execFileSync("git", ["show", `HEAD:${f}`], {
+        cwd: MU61,
+        encoding: "utf8",
+        maxBuffer: 1 << 28,
+        stdio: ["ignore", "pipe", "ignore"],
+      }) === content);
+  if (same) {
     console.log(`  no change               ${f}`);
     continue;
   }
