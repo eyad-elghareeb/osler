@@ -81,8 +81,8 @@ export function MarkdownBody({ md, r2Key, compact }: { md: string; r2Key?: strin
           img({ src, alt, ...props }) {
             const resolved = resolveImageForPreview(String(src ?? ""), { rawR2Key: r2Key });
             return (
-              <img
-                src={resolved}
+              <AdminAssetImage
+                url={resolved}
                 alt={alt ?? ""}
                 {...props}
                 onError={(e) => {

@@ -513,6 +513,7 @@ export function Library({ initialArticleId, initialPackUid, onNavigateBack: prop
     } catch (err) {
       console.error("[osler/pdf] article export failed:", err);
       toast({ title: t("pdf.exportFailed"), description: String(err), variant: "destructive" });
+      throw err;
     }
   }, [activeArticle, processedArticleHtml, toast, t]);
 
@@ -1366,7 +1367,7 @@ function MobileReader({
         <div className="flex items-center gap-2 px-3 h-12">
           <button
             onClick={onBack}
-            className="size-9 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60 active:bg-muted/80 transition-colors -ml-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
+            className="size-9 rounded-lg flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted/60 active:bg-muted/80 transition-colors -ms-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
             aria-label={t("library.backToLibrary")}
           >
             <ArrowLeft className="size-5" />
@@ -1654,7 +1655,7 @@ function SidebarContent({
             {onClose && (
               <button
                 onClick={onClose}
-                className="size-8 -mr-1 rounded-lg flex items-center justify-center text-muted-foreground hover:bg-muted/60 active:bg-muted/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
+                className="size-8 -me-1 rounded-lg flex items-center justify-center text-muted-foreground hover:bg-muted/60 active:bg-muted/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 active:scale-95"
                 aria-label={t("common.close")}
               >
                 <ChevronRight className="size-4" />
@@ -2035,7 +2036,7 @@ function ArticleHeader({
       </div>
       <div className="flex items-center gap-1 shrink-0">
         {article.readTimeMin && (
-          <div className="flex items-center gap-1 text-xs text-muted-foreground mr-2">
+          <div className="flex items-center gap-1 text-xs text-muted-foreground me-2">
             <Clock className="size-3.5" />
             <span>{article.readTimeMin} min</span>
           </div>

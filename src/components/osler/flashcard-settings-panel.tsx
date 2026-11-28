@@ -386,7 +386,7 @@ export function FlashcardSettingsPanel({
                 onClick={() => { haptic("light"); void reset(); }}
                 className="w-full h-9 rounded-lg"
               >
-                <RotateCcw className="size-3.5 mr-1.5" />
+                <RotateCcw className="size-3.5 me-1.5" />
                 {t("flash.settings.sched.reset")}
               </Button>
             </div>

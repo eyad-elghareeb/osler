@@ -241,7 +241,22 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
           //    never show a "logged in" shell without a usable token.
           const stored = readStoredCloudSession();
           if (!cancelled && stored) {
-            const refreshed = await restoreCloudSession(stored);
+            // A wedged radio / captive portal can leave a rotation fetch
+            // hanging forever. Bound boot restoration; a timeout is transient,
+            // not an expired credential, so don't flag SESSION_EXPIRED_FLAG.
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            const result = await Promise.race([
+              restoreCloudSession(stored).then((s) => ({ timedOut: false, session: s })),
+              new Promise<{ timedOut: true; session: null }>((resolve) => {
+                timer = setTimeout(() => resolve({ timedOut: true, session: null }), 8000);
+              }),
+            ]);
+            if (timer) clearTimeout(timer);
+            if (result.timedOut) {
+              if (!cancelled) setLoading(false);
+              return;
+            }
+            const refreshed = result.session;
             if (!cancelled && refreshed) {
               setCloudSession(refreshed);
               setUsername(refreshed.user.displayName);

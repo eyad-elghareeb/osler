@@ -214,10 +214,10 @@ export function ReviewQueue() {
       REVIEW_CATEGORIES.map((folder) => adminApi.listR2Keys(folder, undefined, "content-staging")),
     )
       .then((results) => {
-        const anyOk = results.some((r) => r.status === "fulfilled");
-        if (!anyOk) {
-          // A listing outage must not look like "nothing staged" — show the
-          // shared retry surface instead.
+        const anyFailed = results.some((r) => r.status === "rejected");
+        if (anyFailed) {
+          // Even one failed category can hide staged uploads from that folder.
+          // Keep the fulfilled results visible but surface retry.
           setStagedFailed(true);
           toast({ title: t("admin.toast.failedLoadQueue"), variant: "destructive" });
         } else {
@@ -546,7 +546,7 @@ export function ReviewQueue() {
   // Deferred gate — after every hook so hook order never changes between
   // the prompt and the queue renders.
   useAutoPrime(() => setPrimed(true));
-  if (!primed || failed || stagedFailed) {
+  if (!primed || failed) {
     return (
       <OptInBlock
         icon={ClipboardList}
@@ -802,9 +802,17 @@ export function ReviewQueue() {
             an "empty" explainer on every instance that stages nothing, which
             read as work outstanding. It appears the moment a file is
             uploaded into content-staging/. */}
-        {(stagedLoading || stagedGroups.length > 0) && (
+        {(stagedLoading || stagedGroups.length > 0 || stagedFailed) && (
         <section className="space-y-3">
           <SectionHeading icon={UploadCloud}>{t("admin.review.stagedTitle")}</SectionHeading>
+          {stagedFailed && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/30 bg-destructive-soft p-3">
+              <p className="text-xs text-destructive">{t("admin.review.stagedLoadFailed")}</p>
+              <Button variant="outline" size="sm" onClick={() => { haptic("light"); loadStaged(); }}>
+                {t("common.retry")}
+              </Button>
+            </div>
+          )}
           {/* First paint gates on the page-level spinner above; afterwards the
               committed groups stay mounted under refreshes instead of flashing
               a spinner on every background reload. */}

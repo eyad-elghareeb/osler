@@ -527,7 +527,7 @@ export function AiAssistant({
                     const letter = choiceLetter(i, questionContext.lang);
                     const isCorrect = questionContext.submitted && questionContext.correct != null && i === questionContext.correct;
                     return (
-                      <p key={i} className={`pl-2 ${isCorrect ? "text-primary-bright font-medium" : "text-muted-foreground"}`}>
+                      <p key={i} className={`ps-2 ${isCorrect ? "text-primary-bright font-medium" : "text-muted-foreground"}`}>
                         {letter}. {opt} {isCorrect ? "✓" : ""}
                       </p>
                     );

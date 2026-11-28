@@ -879,7 +879,7 @@ export function WrittenEngineView({
             {children.map((child, ci) => {
               const childAns = draft.childAnswers?.[ci] ?? "";
               return (
-                <div key={child.id} className="space-y-2 pl-4 border-l-2 border-muted">
+                <div key={child.id} className="space-y-2 ps-4 border-s-2 border-muted">
                   <div className="text-xs font-semibold text-muted-foreground">
                     {child.label || t("qbank.written.partLabel", { n: ci + 1 })}
                   </div>

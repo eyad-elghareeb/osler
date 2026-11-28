@@ -888,7 +888,7 @@ async function precacheAppShell(client: Client | null, urls: string[]) {
         const existing = await targetCache.match(u.href);
         if (existing) continue;
       }
-      const res = await fetch(u.href, { cache: "default" }).then(cleanResponse);
+      const res = await fetch(u.href, { cache: immutable ? "default" : "no-store" }).then(cleanResponse);
       if (res.ok && !isUnusableForCache(res)) {
         // Same keyspace rule as the fetch handler: flight payloads are keyed
         // by canonical pathname + `__rsc` marker (query-independent, see

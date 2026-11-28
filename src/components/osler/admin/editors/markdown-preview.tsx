@@ -12,6 +12,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { resolveImageForPreview } from "@/components/osler/admin/editors/image-upload";
+import { AdminAssetImage } from "@/components/osler/admin/use-asset-url";
 
 // ── Frontmatter ────────────────────────────────────────────────────────────
 
@@ -122,8 +123,8 @@ export function MarkdownPreview({
             img({ src, alt, ...props }: any) {
               const resolved = resolveImageForPreview(String(src ?? ""), { r2KeyBase, rawR2Key });
               return (
-                <img
-                  src={resolved}
+                <AdminAssetImage
+                  url={resolved}
                   alt={alt}
                   {...props}
                   onError={(e) => {

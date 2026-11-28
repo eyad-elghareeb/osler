@@ -281,6 +281,14 @@ function InnerMilkdownEditor({
   const crepeRef = React.useRef<Crepe | null>(null);
   const r2Ref = React.useRef<{ r2KeyBase?: string; rawR2Key?: string }>({ r2KeyBase, rawR2Key });
   r2Ref.current = { r2KeyBase, rawR2Key };
+
+  /** Resolve a markdown image reference for DOM display only. The document
+   *  keeps its canonical `images/foo.png` reference so drafts and published
+   *  articles agree; only the preview <img src> is rewritten. */
+  const resolveImageSrc = React.useCallback((src: string): string | Promise<string> => {
+    const url = resolveImageForPreview(src, r2Ref.current ?? {});
+    return needsAdminAuth(url) ? resolveAssetObjectUrl(url) : url;
+  }, []);
   const onTopBarInsertRef = React.useRef(onTopBarInsertMermaid);
   onTopBarInsertRef.current = onTopBarInsertMermaid;
   const onSlashInsertRef = React.useRef(onSlashInsertMermaid);
@@ -316,9 +324,10 @@ function InnerMilkdownEditor({
             : t("admin.markdown.uploaded", { name: file.name }),
           description: result.key,
         });
-        const resolved = resolveImageForPreview(result.ref, { r2KeyBase: kb, rawR2Key: rk });
-        if (resolved && resolved !== result.ref) return resolved;
-        return result.dataUri || result.ref;
+        // Keep the canonical ref in the document. `proxyDomURL` resolves it
+        // for display; baking an auth-gated admin URL into the markdown would
+        // break the published student view.
+        return result.ref;
       } catch (err: any) {
         const msg = err?.message ?? String(err);
         toast({ title: t("admin.markdown.uploadFailed"), description: msg, variant: "destructive" });
@@ -390,6 +399,7 @@ function InnerMilkdownEditor({
         [Crepe.Feature.ImageBlock]: {
           blockOnUpload: handleImageUpload,
           inlineOnUpload: handleImageUpload,
+          proxyDomURL: resolveImageSrc,
           blockUploadPlaceholderText: t("editor.uploading"),
           inlineUploadPlaceholderText: t("editor.uploading"),
         },
@@ -516,10 +526,7 @@ function InnerMilkdownEditor({
     // shared node view before any DOM is created.
     crepe.editor.use(htmlEmbedsPlugin({
       defaultTitle: t("editor.embed.embeddedContent"),
-      resolveImage: (src) => {
-        const url = resolveImageForPreview(src, r2Ref.current ?? {});
-        return needsAdminAuth(url) ? resolveAssetObjectUrl(url) : url;
-      },
+      resolveImage: resolveImageSrc,
     }));
 
     registerCrepe(crepe);

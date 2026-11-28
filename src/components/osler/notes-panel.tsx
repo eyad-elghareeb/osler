@@ -1286,7 +1286,7 @@ function EmptyNotesState({
       </p>
       {!searching && (
         <Button onClick={onCreate} size="sm" className="rounded-lg">
-          <Plus className="size-3.5 mr-1" />
+          <Plus className="size-3.5 me-1" />
           {t("qbank.notes.empty.createFirst")}
         </Button>
       )}

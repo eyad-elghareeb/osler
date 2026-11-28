@@ -1299,7 +1299,7 @@ export function QuizView({
             Spacing: mt-3 (tight, not mt-6), border-t border-border
             (soft separator), py-3 sm:py-4 (compact on mobile). */}
         {interactive && qSubmitted && !useSplitExplanation && (
-          <div className="mt-3 border-t border-border bg-muted/20 py-3 sm:py-4 px-4 sm:px-6 lg:px-8 -mr-1 rounded-lg">
+          <div className="mt-3 border-t border-border bg-muted/20 py-3 sm:py-4 px-4 sm:px-6 lg:px-8 -me-1 rounded-lg">
             <div className={contentAlignClass}>
               {qIsWritten ? (
                 <WrittenEvaluationPanel
@@ -1347,7 +1347,7 @@ export function QuizView({
         {/* Non-MCQ explanation panel — exam mode (not tutor).
             Shown inline in continuous mode for non-MCQ questions. */}
         {interactive && qSubmitted && !qIsMCQ && session.mode !== "tutor" && !useSplitExplanation && (
-          <div className="mt-3 border-t border-border bg-muted/20 py-3 sm:py-4 px-4 sm:px-6 lg:px-8 -mr-1 rounded-lg">
+          <div className="mt-3 border-t border-border bg-muted/20 py-3 sm:py-4 px-4 sm:px-6 lg:px-8 -me-1 rounded-lg">
             <div className={contentAlignClass}>
               {qIsWritten ? (
                 <WrittenEvaluationPanel
