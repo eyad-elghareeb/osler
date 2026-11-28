@@ -32,6 +32,8 @@ import {
   BellOff,
   FilePenLine,
   MessageSquareWarning,
+  Eye,
+  BarChart3,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { Button, buttonVariants } from "@/components/ui/button";
@@ -73,7 +75,7 @@ import { useAdminSettings } from "@/components/osler/admin/admin-settings-contex
 import type { AdminRecentItem } from "@/components/osler/admin/admin-settings-context";
 import { useAdminIdentity } from "@/components/osler/admin/admin-context";
 import { haptic } from "@/lib/osler/native";
-import { motion } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { useHideOnScroll } from "@/hooks/use-hide-on-scroll";
 import { useShortcutBindings } from "@/hooks/use-shortcuts";
@@ -94,6 +96,8 @@ import {
   type AdminSupportTicket,
 } from "@/components/osler/admin/admin-api";
 import { previewPublishChanges, type PublishPreview } from "@/lib/osler/publish-preview";
+import { StudentPreviewDialog } from "@/components/osler/admin/student-preview-dialog";
+import { ContentQuestionStatsDialog } from "@/components/osler/admin/content-question-stats-dialog";
 import { useToast } from "@/hooks/use-toast";
 import { JsonCodeEditor } from "@/components/osler/admin/editors/json-code-editor";
 import {
@@ -215,6 +219,13 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   const [convertOpen, setConvertOpen] = React.useState(false);
   // Duplicate dialog state — intra-pack pairs merge in place, the library
   // tab scans every other MCQ pack read-only.
+  const [previewOpen, setPreviewOpen] = React.useState(false);
+  const [qstatsOpen, setQstatsOpen] = React.useState(false);
+  // Driven by the URL on load, and later by the analytics dialog's Fix action.
+  // The structured editors use this to expand a collapsed parent row before
+  // scrolling, which a one-shot querySelector cannot do for nested questions.
+  const [activeFocusId, setActiveFocusId] = React.useState<string | null>(focusId ?? null);
+  React.useEffect(() => { setActiveFocusId(focusId ?? null); }, [focusId, id]);
   const [dupeOpen, setDupeOpen] = React.useState(false);
   const [dupeTab, setDupeTab] = React.useState<"intra" | "library">("intra");
   const [dupePhase, setDupePhase] = React.useState<"loading" | "comparing" | "done">("loading");
@@ -271,6 +282,8 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   // save and revert the draft).
   const bodyRef = React.useRef(body);
   const savingRef = React.useRef(false);
+  const mutatingRef = React.useRef(false);
+  const editRevRef = React.useRef(0);
   /** updated_at the loaded draft was read with — the compare-and-swap token
    *  for every draft write. Refreshed on each successful save so rapid
    *  autosaves never trip over each other; a write based on an older token is
@@ -403,8 +416,26 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
     haptic("selection");
     const root = editorRootRef.current;
     if (!root || typeof document === "undefined") return;
-    const el = root.querySelector(`[data-focus-id="${CSS.escape(qid)}"]`);
+    const safeId = typeof CSS !== "undefined" && typeof CSS.escape === "function" ? CSS.escape(qid) : qid.replace(/["\\]/g, "\\$&");
+    const el = root.querySelector(`[data-focus-id="${safeId}"]`);
     el?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }
+
+  /** Route both the breadcrumb and the analytics Fix action through the focused
+   *  id: the structured editors expand collapsed parent rows for nested ids
+   *  (bank passage sub-questions, EMQ stems) before scrolling to them. */
+  function focusQuestion(qid: string) {
+    haptic("selection");
+    // The editors expand a collapsed parent only when focusId CHANGES. On a
+    // repeat click (or when the id arrived via ?focus= at mount) the id is
+    // already current, so bounce it to null and back to re-run that effect;
+    // a plain scroll would land on a collapsed, invisible row.
+    if (activeFocusId === qid) {
+      setActiveFocusId(null);
+      window.setTimeout(() => setActiveFocusId(qid), 0);
+    } else {
+      setActiveFocusId(qid);
+    }
   }
 
   function scrollEditorTo(edge: "top" | "bottom") {
@@ -605,6 +636,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
         // truth, the serialized body follows (debounced on large packs).
         parsedRef.current = res.next;
         setParseState({ parsed: res.next, error: null, parsing: false });
+        editRevRef.current++;
         setDirty(true);
         if (validationErrors !== null) setValidationErrors(null);
         if (!isRawMode && settings.autoSaveDrafts) {
@@ -1008,6 +1040,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
     if (!canEdit) return;
     bodyRef.current = value;
     setBody(value);
+    editRevRef.current++;
     setDirty(true);
     if (validationErrors !== null) setValidationErrors(null);
     if (isRawMode) return; // no autosave in raw mode (would be confusing without explicit save)
@@ -1029,11 +1062,16 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
     // sentinel over the stored archive.
     if (binaryArtifact || bodyRef.current.startsWith("data:")) return;
     flushFormBody();
+    const savedBody = bodyRef.current;
+    const savedRev = editRevRef.current;
     try {
-      const saved = await persistDraft(bodyRef.current);
+      const saved = await persistDraft(savedBody);
       if (!saved.ok) return; // conflict or error — stay silent; a manual save surfaces it
       await persistArticleMeta();
       setLastSavedAt(Date.now());
+      // A newer edit may have landed while the request was in flight — only
+      // clear the unsaved flag if the editor still shows what we persisted.
+      if (bodyRef.current === savedBody && editRevRef.current === savedRev) setDirty(false);
     } catch {}
   }
 
@@ -1042,9 +1080,11 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
     if (!canEdit || !binaryArtifact) return;
     if (savingRef.current) return;
     if (!dirty) return;
+    const savedRev = editRevRef.current;
     try {
       await persistArticleMeta();
       setLastSavedAt(Date.now());
+      if (editRevRef.current === savedRev) setDirty(false);
     } catch {}
   }
   /**
@@ -1075,7 +1115,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   }
 
   async function saveDraft() {
-    if (!canEdit) return;
+    if (!canEdit || savingRef.current || mutatingRef.current) return;
     haptic("light");
     if (debounceRef.current) { clearTimeout(debounceRef.current); debounceRef.current = null; }
     // Binary artifacts persist the sidecar only — there is no body in editor
@@ -1098,6 +1138,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
     flushFormBody();
     warnIntraPackDuplicates();
     const latest = bodyRef.current;
+    const savedRev = editRevRef.current;
     try {
       if (isRawMode && rawR2Key) {
         // Save raw R2 key directly. The upload-file endpoint accepts a text
@@ -1121,7 +1162,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
       } else {
         throw new Error("Nothing to save");
       }
-      setDirty(false);
+      if (editRevRef.current === savedRev) setDirty(false);
       setLastSavedAt(Date.now());
       toast({ title: t("admin.content.saved") });
     } catch (err) {          toast({ title: t("admin.toast.saveFailed"), description: errText(err), variant: "destructive" });
@@ -1217,30 +1258,40 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   }
 
   async function submit() {
-    if (!id || !canEdit) return;
+    if (!id || !canEdit || mutatingRef.current) return;
+    mutatingRef.current = true;
     haptic("light");
-    flushFormBody();
-    // Binary artifacts hold no body — persist the sidecar only.
-    if (binaryArtifact) await persistArticleMeta();
-    else {
-      const saved = await persistDraft(bodyRef.current);
-      if (!saved.ok && saved.conflict) {
-        // The pre-submit save lost a race — submitting the older stored
-        // draft now would silently drop the user's latest edits.
-        haptic("error");
-        toast({ title: t("admin.content.saveConflict"), description: errText(saved.error), variant: "destructive" });
-        return;
-      }
-      await persistArticleMeta();
-    }
+    const savedRev = editRevRef.current;
     try {
+      flushFormBody();
+      // Binary artifacts hold no body — persist the sidecar only.
+      if (binaryArtifact) await persistArticleMeta();
+      else {
+        const saved = await persistDraft(bodyRef.current);
+        if (!saved.ok && saved.conflict) {
+          // The pre-submit save lost a race — submitting the older stored
+          // draft now would silently drop the user's latest edits.
+          haptic("error");
+          toast({
+            title: t("admin.content.saveConflict"),
+            description: errText(saved.error),
+            variant: "destructive",
+            action: <Button variant="outline" size="sm" onClick={() => setLoadNonce((n) => n + 1)}>{t("admin.content.reloadDraft")}</Button>,
+          });
+          return;
+        }
+        await persistArticleMeta();
+      }
       const res = await adminApi.submitForReview(id);
       if (res.updatedAt !== undefined) draftTokenRef.current = res.updatedAt;
       setObj((o) => (o ? { ...o, status: res.status as any } : o));
-      setDirty(false);
+      if (editRevRef.current === savedRev) setDirty(false);
       setLastSavedAt(Date.now());
       toast({ title: t("admin.content.submitted") });
-    } catch (err) {          toast({ title: t("admin.toast.submitFailed"), description: errText(err), variant: "destructive" });
+    } catch (err) {
+      toast({ title: t("admin.toast.submitFailed"), description: errText(err), variant: "destructive" });
+    } finally {
+      mutatingRef.current = false;
     }
   }
 
@@ -1265,25 +1316,32 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   }
 
   async function doPublish(targetPath?: string, force = false, silent = false): Promise<boolean> {
-    if (!id || !canEdit) return false;
+    if (!id || !canEdit || mutatingRef.current) return false;
+    mutatingRef.current = true;
     haptic("light");
-    flushFormBody();
-    warnIntraPackDuplicates();
-    // Binary artifacts hold no body — persist the sidecar only, then publish
-    // the stored draft as-is.
-    if (binaryArtifact) await persistArticleMeta();
-    else {
-      const saved = await persistDraft(bodyRef.current);
-      if (!saved.ok && saved.conflict) {
-        // Same race as submit: publishing the older stored draft now would
-        // silently drop the user's latest edits.
-        haptic("error");
-        toast({ title: t("admin.content.saveConflict"), description: errText(saved.error), variant: "destructive" });
-        return false;
-      }
-      await persistArticleMeta();
-    }
+    const savedRev = editRevRef.current;
     try {
+      flushFormBody();
+      warnIntraPackDuplicates();
+      // Binary artifacts hold no body — persist the sidecar only, then publish
+      // the stored draft as-is.
+      if (binaryArtifact) await persistArticleMeta();
+      else {
+        const saved = await persistDraft(bodyRef.current);
+        if (!saved.ok && saved.conflict) {
+          // Same race as submit: publishing the older stored draft now would
+          // silently drop the user's latest edits.
+          haptic("error");
+          toast({
+            title: t("admin.content.saveConflict"),
+            description: errText(saved.error),
+            variant: "destructive",
+            action: <Button variant="outline" size="sm" onClick={() => setLoadNonce((n) => n + 1)}>{t("admin.content.reloadDraft")}</Button>,
+          });
+          return false;
+        }
+        await persistArticleMeta();
+      }
       const res = await adminApi.publishDirect(id, { ...(targetPath ? { targetPath } : {}), ...(force ? { force: true } : {}), ...(silent ? { silent: true } : {}) });
       if (res.updatedAt !== undefined) draftTokenRef.current = res.updatedAt;
       // Mirror the sidecar next to the freshly published article so the
@@ -1294,7 +1352,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
         clearSidecarCache();
       }
       setObj((o) => (o ? { ...o, status: res.status as any } : o));
-      setDirty(false);
+      if (editRevRef.current === savedRev) setDirty(false);
       setLastSavedAt(Date.now());
       toast({
         title: t("admin.content.published"),
@@ -1314,6 +1372,8 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
       }
       toast({ title: t("admin.toast.publishFailed"), description: msg, variant: "destructive" });
       return false;
+    } finally {
+      mutatingRef.current = false;
     }
   }
 
@@ -1501,6 +1561,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
     // over the stored archive.
     if (binaryArtifact) {
       if (typeof next === "object" && next !== null && "meta" in next) setArticleMeta(next.meta ?? null);
+      editRevRef.current++;
       setDirty(true);
       if (validationErrors !== null) setValidationErrors(null);
       if (settings.autoSaveDrafts) {
@@ -1538,6 +1599,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
       // document on every keystroke is what freezes typing on big packs.
       parsedRef.current = next;
       setParseState({ parsed: next, error: null, parsing: false });
+      editRevRef.current++;
       setDirty(true);
       if (validationErrors !== null) setValidationErrors(null);
       if (settings.autoSaveDrafts) {
@@ -1586,11 +1648,29 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
     }
   })();
 
+  // Preview assets resolve against a PACK FOLDER, not a data-file path, and
+  // contentFileUrl() re-adds the category — so the path here is category-relative.
+  const previewPackPath = (() => {
+    if (isRawMode && rawR2Key) {
+      const rel = rawR2Key.replace(/^content-files\//, "").replace(/\/[^/]+\.(json|md|html|pdf|epub)$/i, "");
+      return rel.split("/").slice(1).join("/");
+    }
+    const raw = (obj?.target_path || suggestedPath || "").replace(/\/+$/, "");
+    return raw.replace(/\/[^/]+\.(json|md|html|pdf|epub)$/i, "");
+  })();
+
   // Toolbar overflow — Save (+ Delete) stay visible on phones; everything
   // else collapses into the More menu below `sm`. Computed once so the
   // desktop row and the mobile menu cannot disagree about what's offered.
   const showValidate = !binaryArtifact;
   const showDupes = mode === "form" && isMcqPack && canEdit && !binaryArtifact;
+  // The student preview reads the CURRENT editor body, so unsaved edits are
+  // visible exactly as they will render — including in raw (unmanaged) mode.
+  const showPreview = !binaryArtifact && !!body &&
+    (draftType === "quiz" || draftType === "bank" || draftType === "written" || draftType === "mixed");
+  // The per-question stats endpoint is admin-only on the worker (isAdmin),
+  // so mirror that gate here instead of showing a button that always 403s.
+  const showQStats = !isRawMode && mode === "form" && isMcqPack && !binaryArtifact && !!capabilities.viewStats;
   const showConvert = !isRawMode && !binaryArtifact && !!obj && convertOptionsFrom(obj.content_type as ContentType).length > 0;
   const showSubmit = !isRawMode && canEdit && !isPublished;
   const showPublish = !isRawMode && !!capabilities.publishDirect && canEdit;
@@ -1598,6 +1678,8 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   const showDelete = !isRawMode && !!capabilities.manageUsers;
   const mobileMenuCount =
     (showValidate ? 1 : 0) +
+    (showPreview ? 1 : 0) +
+    (showQStats ? 1 : 0) +
     (!isRawMode && showDupes ? 1 : 0) +
     (showConvert ? 1 : 0) +
     (showSubmit ? 1 : 0) +
@@ -1739,6 +1821,18 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
                 {validating ? <Loader2 className="size-3 animate-spin" /> : <ShieldCheck className="size-3" />}
               </Button>
               )}
+              {/* Student preview — renders the CURRENT (unsaved) body in QuizView */}
+              {showPreview && (
+              <Button variant="outline" size="xs" onClick={() => { haptic("selection"); setPreviewOpen(true); }} title={t("admin.preview.button")} aria-label={t("admin.preview.button")} className="hidden sm:inline-flex">
+                <Eye className="size-3" />
+              </Button>
+              )}
+              {/* Question analytics — answer distribution vs the answer key */}
+              {showQStats && (
+              <Button variant="outline" size="xs" onClick={() => { haptic("selection"); setQstatsOpen(true); }} title={t("admin.content.qstats.title")} aria-label={t("admin.content.qstats.title")} className="hidden sm:inline-flex">
+                <BarChart3 className="size-3" />
+              </Button>
+              )}
               {/* Duplicate review — intra-pack merge + library scan */}
               {showDupes && (
               <Button variant="outline" size="xs" onClick={openDupeDialog} title={t("admin.content.editor.duplicates")} aria-label={t("admin.content.editor.duplicates")} className="hidden sm:inline-flex">
@@ -1789,6 +1883,18 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
                   <DropdownMenuItem onSelect={() => void runValidation()} disabled={validating}>
                     <ShieldCheck className="size-3.5" />
                     {t("admin.content.editor.validate")}
+                  </DropdownMenuItem>
+                )}
+                {showPreview && (
+                  <DropdownMenuItem onSelect={() => { haptic("selection"); setPreviewOpen(true); }}>
+                    <Eye className="size-3.5" />
+                    {t("admin.preview.button")}
+                  </DropdownMenuItem>
+                )}
+                {showQStats && (
+                  <DropdownMenuItem onSelect={() => { haptic("selection"); setQstatsOpen(true); }}>
+                    <BarChart3 className="size-3.5" />
+                    {t("admin.content.qstats.title")}
                   </DropdownMenuItem>
                 )}
                 {!isRawMode && showDupes && (
@@ -1886,7 +1992,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
           is scroll-away chrome (same shared controller as the mobile
           topbar): it hides on scroll-down and returns on scroll-up, so
           reading room is reclaimed by scrolling, not by a mode switch. */}
-      <motion.div
+      <Motion.div
         // Remount per file so the bar is always freshly expanded on arrival
         // (same reason as the mobile topbar's per-view key).
         key={isRawMode ? (rawR2Key ?? "raw") : (id ?? "editor")}
@@ -1930,15 +2036,15 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
             ? ((rawR2Key ?? "").split("/").pop() ?? t("admin.content.untitled"))
             : (obj?.title ?? t("admin.content.untitled"))}
         </span>
-        {focusId && (
+        {activeFocusId && (
           <>
             <ChevronRight className="size-3 shrink-0 opacity-50 rtl-flip-x" />
             <button
               type="button"
-              onClick={() => scrollToQuestionRow(focusId)}
+              onClick={() => focusQuestion(activeFocusId)}
               className="shrink-0 rounded px-1 py-0.5 font-mono hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
             >
-              {focusId}
+              {activeFocusId}
             </button>
           </>
         )}
@@ -1996,7 +2102,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
           </span>
         )}
       </nav>
-      </motion.div>
+      </Motion.div>
 
       {/* Raw-mode banner */}
       {isRawMode && (
@@ -2215,7 +2321,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
                   readOnly={isReadOnly}
                   r2KeyBase={isRawMode ? undefined : obj?.r2_key_base}
                   rawR2Key={isRawMode ? rawR2Key : undefined}
-                  focusId={focusId}
+                  focusId={activeFocusId}
                   twoColumn={settings.twoColumnEditor}
                 />
               )}
@@ -2487,6 +2593,12 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
             <Button variant="outline" onClick={() => setPublishOpen(false)}>
               {t("common.cancel")}
             </Button>
+            {showPreview && (
+              <Button variant="outline" onClick={() => { haptic("selection"); setPublishOpen(false); setPreviewOpen(true); }}>
+                <Eye className="size-3.5 me-1.5" />
+                {t("admin.preview.button")}
+              </Button>
+            )}
             <Button
               onClick={() => {
                 setPublishOpen(false);
@@ -2501,6 +2613,27 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Student preview of the current (possibly unsaved) draft. */}
+      <StudentPreviewDialog
+        open={previewOpen}
+        onOpenChange={setPreviewOpen}
+        body={isRawMode ? body : JSON.stringify(parsed)}
+        itemId={isRawMode ? null : id}
+        title={obj?.title}
+        engine={draftType}
+        lang={obj?.language}
+        packPath={previewPackPath}
+      />
+
+      {/* Per-question answer distribution joined to the live answer key. */}
+      <ContentQuestionStatsDialog
+        open={qstatsOpen}
+        onOpenChange={setQstatsOpen}
+        obj={isRawMode ? null : obj}
+        parsed={parsed}
+        onFixQuestion={focusQuestion}
+      />
 
       {/* Live-divergence dialog — the live student file changed since the
           last publish, so the draft must not overwrite it blindly. */}

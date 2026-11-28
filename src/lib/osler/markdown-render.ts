@@ -70,8 +70,8 @@ function loadPipeline(): Promise<Pipeline> {
 /**
  * KaTeX math support — the SAME katex module the Milkdown Crepe reader/editor
  * bundles (pinned `0.18.4` in package.json so npm dedupes the two, plus the
- * same `katex.min.css` the Crepe theme import chain in globals.css already
- * ships), so styled math costs no extra assets. `remark-math` runs in the
+ * same `katex.min.css` imported globally in globals.css, so styled math costs
+ * no extra assets even when the Milkdown editor chunk is not loaded. `remark-math` runs in the
  * remark phase; rendering happens AFTER sanitization on the `code.language-math`
  * leaves it produced, so the sanitizer never has to whitelist KaTeX's markup
  * and KaTeX's own output stays intact.
@@ -189,7 +189,7 @@ function renderTex(katex: MathSupport["katex"], tex: string, display: boolean): 
  * a bare code, display math wrapped in a `<pre>`) into KaTeX HTML. Runs after
  * rehype-sanitize, so output is trusted library markup, and emits a `raw` node
  * rehype-stringify passes through verbatim — the same `htmlAndMathml` output
- * the Crepe reader produces, styled by the katex.min.css that already ships.
+ * the Crepe reader produces, styled by the globally imported katex.min.css.
  * Attached as `.use(texRenderer, { katex })`, matching rehype plugins. */
 interface TexOptions {
   katex: MathSupport["katex"];
@@ -272,7 +272,13 @@ function schemaFor(base: Record<string, unknown>): Record<string, unknown> {
       "del",
       "input",
     ],
-    protocols: { ...(base.protocols as Record<string, string[]>), src: ["http", "https", "mailto"] },
+    // `data:` is allowed so the admin student-preview can inline private draft
+    // assets as data URIs without changing the player's image resolution.
+    // Scope: hast-util-sanitize's schema permits `src` only on <img> (no
+    // iframe/object/embed), and browsers do not run scripts in an <img> data
+    // URI, so this widening cannot execute authored markup. Preview output is
+    // explicitly excluded from the module render cache (see above).
+    protocols: { ...(base.protocols as Record<string, string[]>), src: ["http", "https", "mailto", "data"] },
   };
 }
 
@@ -313,8 +319,12 @@ export async function renderFullMarkdown(
 ): Promise<string> {
   const fallback = renderRichText(markdown, category, packPath);
   if (!markdown.trim()) return fallback;
+  // Admin preview inlines private draft images as data URIs. Never put those
+  // base64 strings in (or as the key of) the module-global render cache — they
+  // would evict real student entries and duplicate megabytes in memory.
+  const cacheable = !markdown.includes("data:image/");
   const key = JSON.stringify([category, packPath, markdown]);
-  const cached = cache.get(key);
+  const cached = cacheable ? cache.get(key) : undefined;
   if (cached !== undefined) {
     // Refresh LRU position.
     cache.delete(key);
@@ -370,7 +380,7 @@ export async function renderFullMarkdown(
       .use(p.rehypeStringify as never, math ? { allowDangerousHtml: true } : {})
       .process(prepared);
     const html = String(file);
-    cache.set(key, html);
+    if (cacheable) cache.set(key, html);
     if (cache.size > CACHE_LIMIT) {
       const oldest = cache.keys().next().value;
       if (oldest !== undefined) cache.delete(oldest);

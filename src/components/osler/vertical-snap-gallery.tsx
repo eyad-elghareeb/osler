@@ -108,7 +108,7 @@
 
 import * as React from "react";
 import {
-  motion,
+  m as Motion,
   useMotionValue,
   useTransform,
   animate,
@@ -1112,7 +1112,7 @@ export function VerticalSnapGallery<T>({
     >
       <div ref={stageRef} className="relative w-full h-full">
         {hasPrev && (
-          <motion.div
+          <Motion.div
             key={`vsg-prev-${shown - 1}`}
             style={{ y: prevCardY, visibility: prevVisible, pointerEvents: "none" as const }}
             // Off-screen neighbours skip rendering until a drag brings them
@@ -1122,13 +1122,13 @@ export function VerticalSnapGallery<T>({
             aria-hidden
           >
             {renderItem(items[shown - 1], shown - 1, false)}
-          </motion.div>
+          </Motion.div>
         )}
 
         {/* Keyed by index so each page mounts fresh: the incoming question
             never inherits the previous page's scrollTop or reconciled
             choice-button DOM (the split-second stale-status flash). */}
-        <motion.div
+        <Motion.div
           key={`vsg-current-${shown}`}
           style={{ y: swipeY }}
           onClick={() => {
@@ -1138,10 +1138,10 @@ export function VerticalSnapGallery<T>({
           className={cn("relative w-full h-full", cardClassName)}
         >
           {renderItem(items[shown], shown, true)}
-        </motion.div>
+        </Motion.div>
 
         {hasNext && (
-          <motion.div
+          <Motion.div
             key={`vsg-next-${shown + 1}`}
             style={{ y: nextCardY, visibility: nextVisible, pointerEvents: "none" as const }}
             // See prev card above: skip off-screen render work.
@@ -1149,7 +1149,7 @@ export function VerticalSnapGallery<T>({
             aria-hidden
           >
             {renderItem(items[shown + 1], shown + 1, false)}
-          </motion.div>
+          </Motion.div>
         )}
       </div>
     </div>

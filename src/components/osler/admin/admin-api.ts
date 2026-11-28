@@ -1401,6 +1401,8 @@ export interface AnalyticsContent {
   accuracyBands: ContentBucketStat[];
   packs: ContentPackStat[];
   topUsers: ContentUserTotal[];
+  /** Window the server actually applied; absent on workers predating it. */
+  windowDays?: number;
 }
 
 export interface CloudflareLimitMetric {
@@ -1516,7 +1518,7 @@ export interface EmailLogEntry {
 
 export interface EmailOverview {
   provider: {
-    mode: "binding" | "relay" | "resend";
+    mode: "cloudflare" | "binding" | "relay" | "resend";
     binding: boolean;
     relayUrl: string | null;
     resendConfigured: boolean;
@@ -1550,7 +1552,7 @@ export const analyticsApi = {
                                                     req<AnalyticsApiPerformance>(`/v1/admin/analytics/api-performance?range=${range}&limit=${limit}`),
   ai:             (range: AnalyticsRange = "24h") =>
                                                     req<AnalyticsAi>(`/v1/admin/analytics/ai?range=${range}`),
-  content:         (limit = 20)                   => req<AnalyticsContent>(`/v1/admin/analytics/content?limit=${limit}`),
+  content:         (limit = 20, windowDays = 0)   => req<AnalyticsContent>(`/v1/admin/analytics/content?limit=${limit}&window=${windowDays}`),
   cloudflareLimits: ()                            => req<CloudflareLimitsData>("/v1/admin/analytics/cloudflare-limits"),
 };
 

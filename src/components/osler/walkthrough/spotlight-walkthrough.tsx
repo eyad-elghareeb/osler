@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { createPortal } from "react-dom";
-import { motion } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import { ArrowLeft, ArrowRight, Check, Lightbulb, MousePointerClick, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/osler/i18n-provider";
@@ -421,7 +421,7 @@ export function SpotlightWalkthrough({
           height snap in style — animating top/left/width here emitted a
           layout-shift entry every frame (~0.03 CLS on first tour run). */}
       {spotlightRect.found && (
-        <motion.div
+        <Motion.div
           key={`halo-${index}`}
           initial={false}
           animate={{ x: spotlightRect.left, y: spotlightRect.top }}
@@ -431,7 +431,7 @@ export function SpotlightWalkthrough({
           aria-hidden="true"
         >
           {/* Pulse beacon */}
-          <motion.span
+          <Motion.span
             key={`beacon-${pulseKey}`}
             className="absolute -top-1.5 -right-1.5 flex size-3"
             animate={pulseKey > 0 ? { scale: [1, 1.8, 1], opacity: [1, 0.4, 1] } : {}}
@@ -439,8 +439,8 @@ export function SpotlightWalkthrough({
           >
             <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-70" />
             <span className="relative inline-flex rounded-full size-3 bg-primary border-2 border-background" />
-          </motion.span>
-        </motion.div>
+          </Motion.span>
+        </Motion.div>
       )}
 
       {/* ── Coach mark card ──
@@ -449,7 +449,7 @@ export function SpotlightWalkthrough({
           Position rides on x/y transforms (compositor-only, zero CLS) with
           width pinned in style — the old top/left/width tween shifted layout
           every frame while the target rect settled. */}
-      <motion.div
+      <Motion.div
           key={index}
           ref={attachCard}
           data-walkthrough-card
@@ -534,7 +534,7 @@ export function SpotlightWalkthrough({
               <div
                 key={i}
                 className={cn(
-                  "h-0.5 flex-1 rounded-full transition-all duration-300",
+                  "h-0.5 flex-1 rounded-full transition-[width] duration-200",
                   i <= index ? "bg-primary" : "bg-muted-foreground/20",
                 )}
               />
@@ -566,7 +566,7 @@ export function SpotlightWalkthrough({
                 : <ArrowRight className={cn("size-3.5", rtl && "rtl-flip-x")} />}
             </Button>
           </div>
-      </motion.div>
+      </Motion.div>
     </div>,
     document.body,
   );

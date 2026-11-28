@@ -1,7 +1,6 @@
 "use client";
 
-import * as React from "react";
-import { motion } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import { Smartphone } from "lucide-react";
 import { NetworkSyncPanel } from "./network-sync-panel";
 import { CloudSyncStatusCard } from "./cloud-sync-status";
@@ -24,24 +23,24 @@ export function SyncSettingsSection() {
 
       {/* Cloud account sync — same card as the Account section, so users can
           check their cloud status / quota without leaving the sync hub. */}
-      <motion.div
+      <Motion.div
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
         transition={MOTION_TRANSITION.quick}
       >
         <CloudSyncStatusCard />
-      </motion.div>
+      </Motion.div>
 
       {/* The Network panel is the sole P2P sync surface here. The Peer-link QR
           is embedded inline in the Network panel. File backup/restore has its
           own top-level settings tab. */}
-      <motion.div
+      <Motion.div
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
         transition={MOTION_TRANSITION.quick}
       >
         <NetworkSyncPanel />
-      </motion.div>
+      </Motion.div>
     </div>
   );
 }

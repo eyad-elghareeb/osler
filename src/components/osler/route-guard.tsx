@@ -6,7 +6,6 @@ import { Loader2, RefreshCw } from "lucide-react";
 import { OslerMark } from "@/components/osler/osler-mark";
 import { Button } from "@/components/ui/button";
 import { useOslerSession } from "@/lib/osler/session-context";
-import { cloudEnabled } from "@/lib/osler/cloud";
 import { haptic } from "@/lib/osler/native";
 import { useI18n } from "@/components/osler/i18n-provider";
 
@@ -123,7 +122,7 @@ function BootScreen() {
       aria-label={t("common.loading")}
       className="min-h-dvh w-full flex flex-col items-center justify-center gap-4 bg-background px-6"
     >
-      <OslerMark className="w-16 h-16 rounded-2xl shadow-e2" />
+      <OslerMark className="w-16 h-16 rounded-xl shadow-e2" />
       <div className="text-center">
         {/* The name/tagline come from the loaded osler.config.json, which the
             client provider resolves AFTER the static prerender painted the
@@ -170,23 +169,13 @@ export function RouteGuard({ children }: { children: React.ReactNode }) {
   const { username, loading } = useOslerSession();
   const router = useRouter();
   const pathname = usePathname() || "/";
-  const [isCloudEnabled, setIsCloudEnabled] = React.useState<boolean | null>(null);
   const hasSession = !!username;
-
-  // Determine whether cloud is enabled (one-time).
-  React.useEffect(() => {
-    let cancelled = false;
-    void cloudEnabled().then((enabled) => {
-      if (!cancelled) setIsCloudEnabled(enabled);
-    });
-    return () => { cancelled = true; };
-  }, []);
 
 // Session-based redirects. These fire after the render below has already
   // chosen the safe surface (boot screen), so a redirect never reveals
   // protected UI to a guest.
   React.useEffect(() => {
-    if (loading || isCloudEnabled === null) return;
+    if (loading) return;
     if (isPublicPath(pathname)) return;
 
     const search = window.location.search || "";
@@ -251,7 +240,7 @@ export function RouteGuard({ children }: { children: React.ReactNode }) {
       const ticketHash = window.location.hash || "";
       router.replace(`${loginUrl.pathname}${loginUrl.search}${ticketHash.startsWith("#cloudAuth") ? ticketHash : ""}`);
     }
-  }, [loading, isCloudEnabled, hasSession, pathname, router]);
+  }, [loading, hasSession, pathname, router]);
 
   // Public paths (admin, assets, service worker, …) always pass through —
   // AdminShell gates its own auth.
@@ -267,7 +256,11 @@ export function RouteGuard({ children }: { children: React.ReactNode }) {
   }
 
   // Session not restored yet — branded boot screen, never content.
-  if (loading || isCloudEnabled === null) return <BootScreen />;
+  // Cloud config is deliberately NOT part of this gate: a slow /v1/config
+  // response used to transfer its RTT straight into LCP. Guests stay behind
+  // the splash via `!hasSession` below, and protected content never mounts
+  // before the session resolves.
+  if (loading) return <BootScreen />;
 
   // /login: signed-in users are redirected to `next`; guests get the login.
   if (isLoginPath(pathname)) {

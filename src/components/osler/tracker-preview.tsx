@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, m as Motion, useReducedMotion } from "framer-motion";
 import { CheckCircle2, ChevronDown, Flag, Timer, X } from "lucide-react";
 import type { EngineType } from "@/lib/osler/types";
 import type { StringKey } from "@/lib/osler/i18n";
@@ -10,12 +10,11 @@ import { renderRichText } from "@/lib/osler/richtext";
 import type { PoolQuestion } from "@/lib/osler/qbank-pool";
 import type { QuestionRecord } from "@/lib/osler/storage";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Sheet } from "@/components/ui/sheet";
 import { useI18n } from "./i18n-provider";
-import { EmptyState, PackSheetHeader, PackSheetFooter, SwipeableSideSheetContent } from "./ui-primitives";
+import { EmptyState, PackSheetHeader, SwipeableSideSheetContent } from "./ui-primitives";
 import { disclosureVariants } from "@/lib/osler/motion";
 import { formatMs } from "@/lib/osler/format";
 import { choiceLetter } from "@/components/osler/qbank/shared";
@@ -25,6 +24,10 @@ export interface TrackerPreviewItem {
   key: string;
   record: QuestionRecord;
   question: PoolQuestion | null;
+  /** Lane membership under the active resolution — may differ from the raw
+   *  latest-attempt fields (e.g. ever-wrong but latest correct). */
+  wrong?: boolean;
+  flagged?: boolean;
 }
 
 export interface TrackerPreviewPack {
@@ -41,15 +44,16 @@ interface TrackerPreviewSheetProps {
   items: TrackerPreviewItem[];
   selectedKeys: Set<string>;
   onToggleRecord: (key: string) => void;
-  onToggleAll: () => void;
-  onStartReview: () => void;
 }
 
 function previewHtml(text: string, q: PoolQuestion): string {
   return renderRichText(text, q.sourceCategory ?? "qbank", q.sourcePath ?? "");
 }
 
-function StatusBadges({ record, t }: { record: QuestionRecord; t: (key: StringKey) => string }) {
+function StatusBadges({ record, wrong, flagged, t }: { record: QuestionRecord; wrong?: boolean; flagged?: boolean; t: (key: StringKey) => string }) {
+  const isWrong = wrong ?? !record.correct;
+  const isFlagged = flagged ?? !!record.flagged;
+  const isCorrect = record.correct && !isWrong;
   return (
     <div className="flex items-center gap-1.5 flex-wrap">
       {record.dismissed && (
@@ -57,20 +61,20 @@ function StatusBadges({ record, t }: { record: QuestionRecord; t: (key: StringKe
           {t("qbank.tracker.dismissed")}
         </Badge>
       )}
-      {!record.correct && (
-        <Badge variant="outline" className="text-xs border-destructive/30 text-destructive">
+      {isWrong && (
+        <Badge variant="outline" className="text-xs border-destructive/30 bg-destructive-soft text-destructive">
           <X className="size-2.5 me-1" />
           {t("qbank.tracker.wrongLabel")}
         </Badge>
       )}
-      {record.flagged && (
-        <Badge variant="outline" className="text-xs border-warning/30 text-warning">
+      {isFlagged && (
+        <Badge variant="outline" className="text-xs border-warning/30 bg-warning-soft text-warning">
           <Flag className="size-2.5 me-1" />
           {t("qbank.tracker.flaggedLabel")}
         </Badge>
       )}
-      {record.correct && (
-        <Badge variant="outline" className="text-xs border-success/30 text-success">
+      {isCorrect && (
+        <Badge variant="outline" className="text-xs border-success/30 bg-success-soft text-success">
           <CheckCircle2 className="size-2.5 me-1" />
           {t("qbank.tracker.correctLabel")}
         </Badge>
@@ -97,7 +101,7 @@ function Disclosure({ title, html }: { title: string; html: string }) {
       </button>
       <AnimatePresence initial={false}>
         {open && (
-          <motion.div
+          <Motion.div
             initial="hidden"
             animate="visible"
             exit="exit"
@@ -106,7 +110,7 @@ function Disclosure({ title, html }: { title: string; html: string }) {
             className="overflow-hidden"
           >
             <div className="osler-prose mt-2 text-sm" dir="auto" dangerouslySetInnerHTML={{ __html: html }} />
-          </motion.div>
+          </Motion.div>
         )}
       </AnimatePresence>
     </div>
@@ -132,7 +136,7 @@ function PreviewCard({ item, pack, selected, onToggle, t }: {
         />
         <div className="min-w-0 flex-1 space-y-2">
           <div className="flex items-center justify-between gap-2 flex-wrap">
-            <StatusBadges record={record} t={t} />
+            <StatusBadges record={record} wrong={item.wrong} flagged={item.flagged} t={t} />
             <span className="flex items-center gap-2 text-[11px] text-muted-foreground tabular-nums">
               <span>{new Date(record.timestamp).toLocaleDateString()}</span>
               {(record.timeMs ?? 0) > 0 && (
@@ -162,9 +166,9 @@ function PreviewCard({ item, pack, selected, onToggle, t }: {
                         className={cn(
                           "rounded-lg px-2.5 py-1.5 text-sm",
                           isCorrect
-                            ? "bg-success/10 font-medium text-success"
+                            ? "bg-success-soft font-medium text-success"
                             : isSelected
-                              ? "bg-destructive/10 text-destructive line-through"
+                              ? "bg-destructive-soft text-destructive line-through"
                               : "bg-muted/40 text-muted-foreground",
                         )}
                       >
@@ -198,8 +202,6 @@ export function TrackerPreviewSheet({
   items,
   selectedKeys,
   onToggleRecord,
-  onToggleAll,
-  onStartReview,
 }: TrackerPreviewSheetProps) {
   const { t, rtl } = useI18n();
   // Keep the last non-null pack + items around so the sheet stays populated
@@ -211,10 +213,8 @@ export function TrackerPreviewSheet({
   const shownPack = shown.pack;
   const shownItems = shown.items;
   const meta = ENGINE_META[shownPack.type] ?? ENGINE_META.quiz;
-  const selectedCount = items.reduce((n, it) => n + (selectedKeys.has(it.key) ? 1 : 0), 0);
-  const allSelected = items.length > 0 && selectedCount === items.length;
-  const wrongCount = shownItems.reduce((n, it) => n + (it.record.correct ? 0 : 1), 0);
-  const flaggedCount = shownItems.reduce((n, it) => n + (it.record.flagged ? 1 : 0), 0);
+  const wrongCount = shownItems.reduce((n, it) => n + ((it.wrong ?? !it.record.correct) ? 1 : 0), 0);
+  const flaggedCount = shownItems.reduce((n, it) => n + ((it.flagged ?? !!it.record.flagged) ? 1 : 0), 0);
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -271,24 +271,8 @@ export function TrackerPreviewSheet({
             </div>
           </ScrollArea>
 
-          <PackSheetFooter>
-            <div className="flex items-center gap-3">
-              <label className="flex cursor-pointer items-center gap-2 text-xs">
-                <Checkbox
-                  checked={allSelected}
-                  onCheckedChange={onToggleAll}
-                  className="size-4"
-                />
-                {t("qbank.preview.selectAll")}
-              </label>
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {t("qbank.tracker.selected", { n: selectedCount })}
-              </span>
-              <Button size="sm" className="ms-auto" disabled={selectedCount === 0} onClick={onStartReview}>
-                {t("qbank.tracker.startReview")}
-              </Button>
-            </div>
-          </PackSheetFooter>
+          {/* Selection + review live in the tree's single action bar below —
+              a second set here used a different (pack-local) count. */}
       </SwipeableSideSheetContent>
     </Sheet>
   );

@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono, Cairo, Newsreader, Playfair_Display, JetBrains_Mono } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 import { Toaster } from "@/components/ui/toaster";
 import { OslerThemeProvider, THEME_INIT_SCRIPT } from "@/components/osler/theme-provider";
@@ -10,65 +10,97 @@ import { AnalyticsProvider } from "@/components/osler/analytics-provider";
 import { LANG_INIT_SCRIPT } from "@/lib/osler/i18n";
 import { getBuildTimeSiteConfig } from "@/lib/osler/config.server";
 
-const geistSans = Geist({
+/**
+ * Fonts are self-hosted with next/font/local. The previous next/font/google
+ * setup fetched them from fonts.googleapis.com at build/dev time, which broke
+ * every offline or proxied checkout with a wall of download warnings. The
+ * woff2 files live in src/fonts/ (Google Fonts, SIL Open Font License) and are
+ * emitted as hashed static assets, so the app still ships zero external font
+ * requests and no layout shift from a network fallback.
+ */
+const geistSans = localFont({
+  src: "../fonts/geist-latin.woff2",
   variable: "--font-geist-sans",
-  subsets: ["latin"],
+  weight: "100 900",
+  display: "swap",
+  // Fallback only in the LTR stack now — Google Sans is the primary face.
+  preload: false,
 });
 
-const geistMono = Geist_Mono({
+const geistMono = localFont({
+  src: "../fonts/geist-mono-latin.woff2",
   variable: "--font-geist-mono",
-  subsets: ["latin"],
+  weight: "100 900",
+  display: "swap",
 });
 
-// Editorial serif for Library article body — high readability, warm tone.
-// Content font: NOT preloaded (fetched lazily only by pages that render it)
-// and `swap` — first paint never blocks on it; the service worker caches the
-// files so repeat visits render the real face instantly.
-//
-// WHY `swap` AND NOT `optional`: `optional` gives the font a ~100ms block
-// period and then PERMANENTLY drops it for that page load — the browser
-// never swaps it in later. On a slow connection the download was skipped and
-// the heading silently fell back to Georgia for the whole session ("Welcome
-// back," on the dashboard rendering in the wrong face, intermittently, on
-// exactly the slow devices that notice). `swap` always fetches the face and
-// swaps it in when it arrives; next/font's metric-adjusted local fallback
-// keeps the reflow invisible.
-const newsreader = Newsreader({
+// English UI face. LTR only: Arabic stays on Cairo (see globals.css).
+const googleSans = localFont({
+  src: "../fonts/google-sans-latin.woff2",
+  variable: "--font-google-sans",
+  weight: "400 700",
+  display: "swap",
+});
+
+// Condensed display face for English section labels and numeric stat values.
+const oswald = localFont({
+  src: "../fonts/oswald-latin.woff2",
+  variable: "--font-oswald",
+  weight: "500 700",
+  display: "swap",
+  preload: false,
+});
+
+// Content faces are intentionally NOT preloaded: they are fetched only by the
+// pages that render them, and swap always swaps the real face in when it
+// arrives. optional would drop it permanently on a slow connection.
+const newsreader = localFont({
+  src: [
+    { path: "../fonts/newsreader-latin.woff2", weight: "400", style: "normal" },
+    { path: "../fonts/newsreader-latin-italic.woff2", weight: "400", style: "italic" },
+  ],
   variable: "--font-newsreader",
-  subsets: ["latin"],
-  weight: ["400"],
-  style: ["normal", "italic"],
   display: "swap",
   preload: false,
 });
 
-// Display serif for headings, pull quotes, brand moments — high contrast, elegant.
-// Same lazy/swap treatment as Newsreader (see the note above).
-const playfair = Playfair_Display({
+const playfair = localFont({
+  src: [
+    { path: "../fonts/playfair-latin.woff2", weight: "400 900", style: "normal" },
+    { path: "../fonts/playfair-latin-italic.woff2", weight: "400 900", style: "italic" },
+  ],
   variable: "--font-playfair",
-  subsets: ["latin"],
-  weight: ["400", "700", "900"],
-  style: ["normal", "italic"],
   display: "swap",
   preload: false,
 });
 
-// Purpose-built monospace for code — better legibility than Geist Mono at small sizes.
-// Same lazy/swap treatment as Newsreader (see the note above).
-const jetbrainsMono = JetBrains_Mono({
+const jetbrainsMono = localFont({
+  src: "../fonts/jetbrains-mono-latin.woff2",
   variable: "--font-jetbrains-mono",
-  subsets: ["latin"],
-  weight: ["400", "500", "700"],
+  weight: "400 700",
   display: "swap",
   preload: false,
 });
 
-// Cairo covers Latin + Arabic; we load it as a variable font so the same family
-// can render both UI English and UI Arabic without reflow.
-const cairo = Cairo({
-  variable: "--font-cairo",
-  subsets: ["arabic", "latin"],
+// Cairo carries both scripts. next/font/local cannot attach unicode ranges to
+// combined sources, so each subset gets its own variable and --font-cairo is
+// assembled as a stack in globals.css.
+const cairoArabic = localFont({
+  src: "../fonts/cairo-arabic.woff2",
+  variable: "--font-cairo-arabic",
+  weight: "200 1000",
   display: "swap",
+  // next/font would otherwise inject a no-unicode-range Arial fallback face
+  // between the two subsets, shadowing Cairo's own Latin glyphs.
+  adjustFontFallback: false,
+});
+
+const cairoLatin = localFont({
+  src: "../fonts/cairo-latin.woff2",
+  variable: "--font-cairo-latin",
+  weight: "200 1000",
+  display: "swap",
+  adjustFontFallback: false,
 });
 
 /**
@@ -227,7 +259,7 @@ export const viewport = {
 
 import { OslerSessionProvider } from "@/lib/osler/session-context";
 import { RouteGuard } from "@/components/osler/route-guard";
-import { AccountConflictDialog } from "@/components/osler/account-conflict-dialog";
+import { AccountConflictDialog } from "@/components/osler/lazy-account-conflict";
 
 export default function RootLayout({
   children,
@@ -235,7 +267,12 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning className="dark" data-blur="off">
+    <html
+      lang="en"
+      suppressHydrationWarning
+      className={`dark ${geistSans.variable} ${geistMono.variable} ${newsreader.variable} ${playfair.variable} ${jetbrainsMono.variable} ${cairoArabic.variable} ${cairoLatin.variable} ${googleSans.variable} ${oswald.variable}`}
+      data-blur="off"
+    >
       <head>
         <meta name="theme-color" content="#050911" media="(prefers-color-scheme: dark)" />
         <meta name="theme-color" content="#f9fcff" media="(prefers-color-scheme: light)" />
@@ -285,7 +322,7 @@ export default function RootLayout({
         <script dangerouslySetInnerHTML={{ __html: BOOT_GATE_SCRIPT }} />
       </head>
       <body
-        className={`${geistSans.variable} ${geistMono.variable} ${newsreader.variable} ${playfair.variable} ${jetbrainsMono.variable} ${cairo.variable} antialiased bg-background text-foreground`}
+        className="antialiased bg-background text-foreground"
       >
         <SerwistProvider>
           <OslerThemeProvider>
@@ -293,14 +330,18 @@ export default function RootLayout({
               <OslerSessionProvider>
                 <RouteGuard>
                   <AnalyticsProvider>
-                    <AnimationsProvider>{children}</AnimationsProvider>
+                    <AnimationsProvider>
+                      {children}
+                      {/* Account-switch / guest-upgrade conflict prompt. Mounted at
+                          the root layout (not inside AppShell) so it can also fire
+                          on /login after a register — the user picks a resolution
+                          before the RouteGuard redirects them to the app. Inside
+                          AnimationsProvider so its lazy `m` components get a
+                          LazyMotion renderer. */}
+                      <AccountConflictDialog />
+                    </AnimationsProvider>
                   </AnalyticsProvider>
                 </RouteGuard>
-                {/* Account-switch / guest-upgrade conflict prompt. Mounted at
-                    the root layout (not inside AppShell) so it can also fire
-                    on /login after a register — the user picks a resolution
-                    before the RouteGuard redirects them to the app. */}
-                <AccountConflictDialog />
               </OslerSessionProvider>
             </OslerI18nProvider>
           </OslerThemeProvider>

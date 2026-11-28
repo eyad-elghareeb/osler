@@ -18,7 +18,7 @@ import dynamic from "next/dynamic";
 import {
   Eye, Pencil, Send, CloudUpload, Copy, Download, Trash2,
   PackagePlus, Archive, Sparkles, Repeat2, Layers, FolderOpen, FolderInput, FileText,
-  Clock, Undo2,
+  Clock, Undo2, ArrowUp, ArrowDown,
 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
@@ -68,6 +68,13 @@ export interface DetailPanelProps {
   onRename: (node: ContentTreeNode) => void;
   onDelete: (node: ContentTreeNode | ContentTreeNode[]) => void;
   onMove?: (nodes: ContentTreeNode | ContentTreeNode[]) => void;
+  /** Reorder a folder/pack among its siblings. Also surfaced here because a
+   *  touch device has no right-click context menu. */
+  onMoveUp?: (node: ContentTreeNode) => void;
+  onMoveDown?: (node: ContentTreeNode) => void;
+  canMoveUp?: (node: ContentTreeNode) => boolean;
+  canMoveDown?: (node: ContentTreeNode) => boolean;
+  reordering?: boolean;
   onDuplicate: (node: ContentTreeNode) => void;
   onDownload: (node: ContentTreeNode) => void;
   /** Download managed pack(s) as an offline-editable bundle. */
@@ -180,11 +187,11 @@ function BatchSummary({
         </p>
         {hasStaged && canManage && (
           <>
-            <Button size="xs" variant="outline" className="justify-start" onClick={() => onPublishStaged(nodes)} disabled={busy}>
+            <Button size="sm" variant="outline" className="justify-start" onClick={() => onPublishStaged(nodes)} disabled={busy}>
               <Sparkles className="me-1.5 size-3" /> {t("admin.studio.publishStaged")}
             </Button>
             <Button
-              size="xs"
+              size="sm"
               variant="outline"
               className="justify-start text-destructive hover:text-destructive hover:bg-destructive/10 hover:border-destructive/40"
               onClick={() => onDiscardStaged(nodes)}
@@ -199,7 +206,7 @@ function BatchSummary({
             which of the selected items it will act on. */}
         {managedCount > 0 && (
           <Button
-            size="xs"
+            size="sm"
             variant="outline"
             className="justify-start"
             onClick={() => onConvert(nodes[0])}
@@ -210,7 +217,7 @@ function BatchSummary({
         )}
         {managedCount > 0 && (
           <Button
-            size="xs"
+            size="sm"
             variant="outline"
             className="justify-start"
             onClick={() => onExport?.(nodes)}
@@ -219,12 +226,12 @@ function BatchSummary({
           </Button>
         )}
         {canManage && onMove && (
-          <Button size="xs" variant="outline" className="justify-start text-primary hover:text-primary" onClick={() => onMove(nodes)}>
+          <Button size="sm" variant="outline" className="justify-start text-primary hover:text-primary" onClick={() => onMove(nodes)}>
             <FolderInput className="me-1.5 size-3" /> {t("admin.studio.context.move")}
           </Button>
         )}
         {canManage && (
-          <Button size="xs" variant="outline" className="justify-start text-destructive hover:text-destructive hover:bg-destructive/10 hover:border-destructive/40" onClick={() => onDelete(nodes)} disabled={busy}>
+          <Button size="sm" variant="outline" className="justify-start text-destructive hover:text-destructive hover:bg-destructive/10 hover:border-destructive/40" onClick={() => onDelete(nodes)} disabled={busy}>
             <Trash2 className="me-1.5 size-3" /> {t("admin.studio.batchDelete")}
           </Button>
         )}
@@ -248,6 +255,11 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
         onRename={props.onRename}
         onDelete={props.onDelete}
         onMove={props.onMove}
+        onMoveUp={props.onMoveUp}
+        onMoveDown={props.onMoveDown}
+        canMoveUp={props.canMoveUp}
+        canMoveDown={props.canMoveDown}
+        reordering={props.reordering}
         onPublishStaged={props.onPublishStaged}
       />
     );
@@ -260,8 +272,8 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
         <div className="flex items-start gap-2.5">
           <FileTypeIcon node={node} className="size-11" />
           <div className="min-w-0 flex-1">
-            <h3 className="truncate text-sm font-semibold">{node.name}</h3>
-            <p className="truncate font-mono text-xs text-muted-foreground">
+            <h3 className="truncate text-sm font-semibold" title={node.name}>{node.name}</h3>
+            <p className="truncate font-mono text-xs text-muted-foreground" title={node.sourcePath ?? node.r2Key ?? node.id}>
               {node.sourcePath ?? node.r2Key ?? node.id}
             </p>
             <div className="mt-1.5 flex flex-wrap items-center gap-1">
@@ -297,8 +309,8 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
 
       {/* Body preview (managed + loose/staged R2 files) */}
       {node.r2Key && (
-        <div className="min-h-0 flex-1 overflow-hidden border-b border-border">
-          <div className="flex items-center justify-between px-3 pt-2.5 pb-1">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden border-b border-border">
+          <div className="flex shrink-0 items-center justify-between px-3 pt-2.5 pb-1">
             <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
               {t("admin.studio.content")}
             </p>
@@ -316,7 +328,7 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
           {t("admin.studio.quickActions")}
         </p>
         <div className="grid grid-cols-2 gap-1.5">
-          <Button size="xs" className="col-span-2" onClick={() => onOpen(node)}>
+          <Button size="sm" className="col-span-2" onClick={() => onOpen(node)}>
             <Eye className="me-1 size-3" /> {t("admin.studio.openEditor")}
           </Button>
 
@@ -325,11 +337,11 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
               had no way to reach them at all. */}
           {node.staged && canManage && (
             <>
-              <Button size="xs" variant="outline" className="col-span-2" onClick={() => props.onPublishStaged(node)} disabled={busy}>
+              <Button size="sm" variant="outline" className="col-span-2" onClick={() => props.onPublishStaged(node)} disabled={busy}>
                 <Sparkles className="me-1 size-3 text-success" /> {t("admin.studio.publishStagedStudents")}
               </Button>
               <Button
-                size="xs"
+                size="sm"
                 variant="outline"
                 className="col-span-2 text-destructive hover:text-destructive hover:bg-destructive/10 hover:border-destructive/40"
                 onClick={() => props.onDiscardStaged(node)}
@@ -341,12 +353,12 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
           )}
 
           {canManage && props.onMove && !node.staged && (
-            <Button size="xs" variant="outline" onClick={() => props.onMove?.(node)}>
+            <Button size="sm" variant="outline" onClick={() => props.onMove?.(node)}>
               <FolderInput className="me-1 size-3 text-primary" /> {t("admin.studio.context.move")}
             </Button>
           )}
           {canManage && node.managed && (
-            <Button size="xs" variant="outline" onClick={() => onConvert(node)}>
+            <Button size="sm" variant="outline" onClick={() => onConvert(node)}>
               <Repeat2 className="me-1 size-3" /> {t("admin.studio.convert")}
             </Button>
           )}
@@ -354,7 +366,7 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
               meant a pending or rejected object could be pushed live from
               here while the editor deliberately hid the same button. */}
           {node.managed && canManage && props.onPublish && node.cloudObject?.status === "draft" && (
-            <Button size="xs" variant="outline" onClick={() => props.onPublish?.(node)}>
+            <Button size="sm" variant="outline" onClick={() => props.onPublish?.(node)}>
               <Send className="me-1 size-3" /> {t("admin.studio.publish")}
             </Button>
           )}
@@ -371,20 +383,20 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
             </span>
           )}
           {node.managed && canManage && props.onUnpublish && node.cloudObject?.status === "published" && (
-            <Button size="xs" variant="outline" onClick={() => props.onUnpublish?.(node)}>
+            <Button size="sm" variant="outline" onClick={() => props.onUnpublish?.(node)}>
               <CloudUpload className="me-1 size-3" /> {t("admin.studio.unpublish")}
             </Button>
           )}
           {canManage && (
-            <Button size="xs" variant="outline" onClick={() => props.onDuplicate(node)}>
+            <Button size="sm" variant="outline" onClick={() => props.onDuplicate(node)}>
               <Copy className="me-1 size-3" /> {t("admin.studio.duplicate")}
             </Button>
           )}
-          <Button size="xs" variant="outline" onClick={() => props.onDownload(node)}>
+          <Button size="sm" variant="outline" onClick={() => props.onDownload(node)}>
             <Download className="me-1 size-3" /> {t("admin.studio.download")}
           </Button>
           {node.managed && node.cloudObject && props.onExport && (
-            <Button size="xs" variant="outline" onClick={() => props.onExport?.(node)}>
+            <Button size="sm" variant="outline" onClick={() => props.onExport?.(node)}>
               <Archive className="me-1 size-3" /> {t("admin.studio.exportBundle")}
             </Button>
           )}
@@ -392,7 +404,7 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
               files too, where the Worker answers `key must start with
               content-files/`. */}
           {canManage && !node.managed && !node.staged && (
-            <Button size="xs" variant="outline" onClick={() => props.onPromote(node)}>
+            <Button size="sm" variant="outline" onClick={() => props.onPromote(node)}>
               <PackagePlus className="me-1 size-3" /> {t("admin.studio.promoteToManaged")}
             </Button>
           )}
@@ -400,12 +412,12 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
               opened a dialog whose only outcome was the refusal toast - the
               context menu already hides it for managed leaves. */}
           {canManage && node.r2Key && (
-            <Button size="xs" variant="outline" onClick={() => props.onRename?.(node)}>
+            <Button size="sm" variant="outline" onClick={() => props.onRename?.(node)}>
               <Pencil className="me-1 size-3" /> {t("admin.studio.rename")}
             </Button>
           )}
           {canManage && (
-            <Button size="xs" variant="outline" className="text-destructive hover:text-destructive hover:bg-destructive/10 hover:border-destructive/40" onClick={() => props.onDelete(node)}>
+            <Button size="sm" variant="outline" className="text-destructive hover:text-destructive hover:bg-destructive/10 hover:border-destructive/40" onClick={() => props.onDelete(node)}>
               <Trash2 className="me-1 size-3" /> {t("admin.studio.delete")}
             </Button>
           )}
@@ -417,13 +429,18 @@ function SingleDetail(props: DetailPanelProps & { node: ContentTreeNode }) {
 
 // ── Folder detail ───────────────────────────────────────────────────────────
 
-function FolderDetail({ node, canManage, busy, onRename, onDelete, onMove, onPublishStaged }: {
+function FolderDetail({ node, canManage, busy, onRename, onDelete, onMove, onMoveUp, onMoveDown, canMoveUp, canMoveDown, reordering, onPublishStaged }: {
   node: ContentTreeNode;
   canManage: boolean;
   busy?: boolean;
   onRename?: (node: ContentTreeNode) => void;
   onDelete?: (node: ContentTreeNode | ContentTreeNode[]) => void;
   onMove?: (node: ContentTreeNode | ContentTreeNode[]) => void;
+  onMoveUp?: (node: ContentTreeNode) => void;
+  onMoveDown?: (node: ContentTreeNode) => void;
+  canMoveUp?: (node: ContentTreeNode) => boolean;
+  canMoveDown?: (node: ContentTreeNode) => boolean;
+  reordering?: boolean;
   onPublishStaged?: (node: ContentTreeNode | ContentTreeNode[]) => void;
 }) {
   const { t } = useI18n();
@@ -461,21 +478,33 @@ function FolderDetail({ node, canManage, busy, onRename, onDelete, onMove, onPub
           the mobile sheets both route selection into this panel. */}
       {canManage && !isDrafts && node.r2Key && stripKeyspace(node.r2Key).includes("/") && (
         <div className="grid grid-cols-2 gap-1.5">
-          <Button size="xs" variant="outline" onClick={() => onRename?.(node)}>
+          <Button size="sm" variant="outline" onClick={() => onRename?.(node)}>
             <Pencil className="me-1 size-3" /> {t("admin.content.context.renameFolder")}
           </Button>
           {onMove && (
-            <Button size="xs" variant="outline" onClick={() => onMove?.(node)}>
+            <Button size="sm" variant="outline" onClick={() => onMove?.(node)}>
               <FolderInput className="me-1 size-3 text-primary" /> {t("admin.studio.context.move")}
             </Button>
           )}
+          {onMoveUp && (
+            <Button size="sm" variant="outline" onClick={() => onMoveUp(node)}
+              disabled={reordering || canMoveUp?.(node) === false}>
+              <ArrowUp className="me-1 size-3" /> {t("admin.studio.reorderUp")}
+            </Button>
+          )}
+          {onMoveDown && (
+            <Button size="sm" variant="outline" onClick={() => onMoveDown(node)}
+              disabled={reordering || canMoveDown?.(node) === false}>
+              <ArrowDown className="me-1 size-3" /> {t("admin.studio.reorderDown")}
+            </Button>
+          )}
           {stagedCount > 0 && onPublishStaged && (
-            <Button size="xs" variant="outline" onClick={() => onPublishStaged?.(node)} disabled={busy}>
+            <Button size="sm" variant="outline" onClick={() => onPublishStaged?.(node)} disabled={busy}>
               <Sparkles className="me-1 size-3 text-success" /> {t("admin.studio.publishStaged")}
             </Button>
           )}
           <Button
-            size="xs"
+            size="sm"
             variant="outline"
             className="text-destructive hover:text-destructive hover:bg-destructive/10 hover:border-destructive/40"
             onClick={() => onDelete?.(node)}
@@ -571,7 +600,7 @@ function R2Preview({ node }: { node: ContentTreeNode }) {
 
   if (isEpub) {
     return (
-      <div className="flex h-full flex-col overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <div className="min-h-0 flex-1 overflow-hidden">
           {loading ? (
             <div className="py-6 text-center text-xs text-muted-foreground">{t("common.loading")}</div>
@@ -615,7 +644,7 @@ function R2Preview({ node }: { node: ContentTreeNode }) {
 
   if (isImage) {
     return (
-      <div className="flex h-full flex-col overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <div className="flex-1 min-h-0 overflow-auto osler-scroll-y p-2.5">
           {loading ? (
             <div className="text-xs text-muted-foreground text-center py-6">{t("common.loading")}</div>
@@ -669,8 +698,8 @@ function R2Preview({ node }: { node: ContentTreeNode }) {
   const lang = parsed?.meta?.lang ?? node.cloudObject?.language;
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
-      <div dir={lang === "ar" ? "rtl" : "ltr"} className="flex-1 min-h-0 overflow-auto osler-scroll-y p-2.5">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <div dir={lang === "ar" ? "rtl" : "ltr"} className="min-h-0 flex-1 overflow-auto osler-scroll-y px-2.5 pt-2.5 pb-3">
         {loading ? (
           <div className="text-xs text-muted-foreground text-center py-6">{t("common.loading")}</div>
         ) : renderable && body != null ? (

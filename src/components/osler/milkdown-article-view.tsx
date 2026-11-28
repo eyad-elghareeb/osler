@@ -1,5 +1,7 @@
 "use client";
 
+import "@/app/milkdown-reader-base.css";
+
 /**
  * MilkdownArticleView — read-only article renderer built on Milkdown Crepe.
  *
@@ -34,6 +36,7 @@ import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { parseCalloutMarker, CALLOUT_DEFAULT_TITLES } from "@/lib/osler/callouts";
 import { resolveArticleAsset } from "@/lib/osler/articles";
+import { sanitizeMarkdownLinks } from "@/lib/osler/markdown-sanitize";
 import {
   HL_CLASS,
   findNearestOccurrence,
@@ -41,6 +44,7 @@ import {
 } from "@/lib/osler/article-highlights";
 import { resolveHighlightColor } from "@/lib/osler/highlight-palette";
 import { MermaidModal } from "./mermaid-modal";
+import { htmlEmbedsPlugin } from "./milkdown-html-embeds";
 
 /* ── Markdown prep ────────────────────────────────────────────────────── */
 
@@ -70,7 +74,9 @@ function resolveMarkdownImages(markdown: string, articleDir: string): string {
       },
     );
   }
-  return text;
+  // Milkdown parses the raw markdown directly; the old rehype protocol
+  // allowlist no longer runs, so neutralise dangerous link targets here.
+  return sanitizeMarkdownLinks(text);
 }
 
 /* ── Decorations: callouts + highlights ───────────────────────────────── */
@@ -340,8 +346,12 @@ function InnerArticleView({ markdown, highlights }: InnerArticleViewProps) {
         [Crepe.Feature.TopBar]: false,
         [Crepe.Feature.ImageBlock]: true,
         [Crepe.Feature.CodeMirror]: true,
-        [Crepe.Feature.ListItem]: true,
-        [Crepe.Feature.LinkTooltip]: true,
+        // The read-only reader uses native list markers. Keeping Crepe's
+        // ListItem node view here renders its own label next to the native
+        // marker, producing "1. 1.". The link tooltip is an editing affordance
+        // and leaked a "Paste link..." input into the article footer.
+        [Crepe.Feature.ListItem]: false,
+        [Crepe.Feature.LinkTooltip]: false,
         [Crepe.Feature.Cursor]: false,
         [Crepe.Feature.BlockEdit]: false,
         [Crepe.Feature.Toolbar]: false,
@@ -365,6 +375,10 @@ function InnerArticleView({ markdown, highlights }: InnerArticleViewProps) {
 
     crepe.setReadonly(true);
     crepe.editor.use(decorationsPlugin);
+    // Raw HTML atoms (sandboxed iframes, widget placeholders, images) render
+    // as real embeds in the student reader — the same node view the author
+    // sees, so the preview cannot drift from what students get.
+    crepe.editor.use(htmlEmbedsPlugin({ defaultTitle: t("editor.embed.embeddedContent") }));
 
     return crepe;
   }, [markdown]);

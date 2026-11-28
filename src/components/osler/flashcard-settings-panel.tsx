@@ -14,7 +14,7 @@
  */
 
 import * as React from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { m as Motion, AnimatePresence } from "framer-motion";
 import {
   X,
   Sliders,
@@ -137,7 +137,7 @@ export function FlashcardSettingsPanel({
   return (
     <AnimatePresence>
       {open && (
-        <motion.div
+        <Motion.div
           initial={inline ? false : isPhone ? { y: "100%", opacity: 0 } : { x: rtl ? -360 : 360, opacity: 0 }}
           animate={inline ? undefined : isPhone ? { y: 0, opacity: 1 } : { x: 0, opacity: 1 }}
           exit={inline ? undefined : isPhone ? { y: "100%", opacity: 0 } : { x: rtl ? -360 : 360, opacity: 0 }}
@@ -193,7 +193,7 @@ export function FlashcardSettingsPanel({
                       key={variant}
                       onClick={() => { haptic("selection"); setVariant(variant); }}
                       className={cn(
-                        "flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg border transition-all",
+                        "flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg border transition-colors",
                         active
                           ? "border-primary bg-primary/5 text-primary"
                           : "border-border hover:border-primary/40 text-muted-foreground",
@@ -265,7 +265,7 @@ export function FlashcardSettingsPanel({
                         key={opt.id}
                         onClick={() => { haptic("selection"); update({ textAlign: opt.id }); }}
                         className={cn(
-                          "flex flex-col items-center gap-1.5 px-2 py-3 rounded-lg border transition-all",
+                          "flex flex-col items-center gap-1.5 px-2 py-3 rounded-lg border transition-colors",
                           active
                             ? "border-primary bg-primary/5 text-primary"
                             : "border-border hover:border-primary/40 text-muted-foreground",
@@ -286,7 +286,7 @@ export function FlashcardSettingsPanel({
                       key={w}
                       onClick={() => { haptic("selection"); update({ cardWidth: w }); }}
                       className={cn(
-                        "py-2 px-2 rounded-lg border text-xs transition-all",
+                        "py-2 px-2 rounded-lg border text-xs transition-colors",
                         settings.cardWidth === w
                           ? "border-primary bg-primary/5 text-primary"
                           : "border-border hover:border-primary/40 text-muted-foreground",
@@ -386,12 +386,12 @@ export function FlashcardSettingsPanel({
                 onClick={() => { haptic("light"); void reset(); }}
                 className="w-full h-9 rounded-lg"
               >
-                <RotateCcw className="size-3.5 mr-1.5" />
+                <RotateCcw className="size-3.5 me-1.5" />
                 {t("flash.settings.sched.reset")}
               </Button>
             </div>
           </div>
-        </motion.div>
+        </Motion.div>
       )}
     </AnimatePresence>
   );

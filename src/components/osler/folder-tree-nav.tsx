@@ -1,12 +1,13 @@
 "use client";
 
 import * as React from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import { ChevronRight, Folder, FileText } from "lucide-react";
+import { m as Motion, AnimatePresence } from "framer-motion";
+import { ChevronRight, FileText } from "lucide-react";
 import type { ContentTreeNode } from "@/lib/osler/types";
 import { routeForContentNode, ctxLinkAttrs } from "@/lib/osler/deep-link";
 import { cn } from "@/lib/utils";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
+import { useI18n } from "@/components/osler/i18n-provider";
 
 interface FolderTreeNavProps {
   /** The tree nodes to render */
@@ -72,6 +73,7 @@ function TreeNodeItem({
   renderExtra?: (node: ContentTreeNode) => React.ReactNode;
   selectBranches?: boolean;
 }) {
+  const { rtl } = useI18n();
   const isBranch = node.items.length > 0;
   const [expanded, setExpanded] = React.useState(
     () => defaultExpanded?.includes(node.uid) ?? false
@@ -106,13 +108,13 @@ function TreeNodeItem({
         // menu can copy/share a URL that opens this exact content.
         {...ctxLinkAttrs(isBranch ? null : routeForContentNode(node), node.title)}
         className={cn(
-          "w-full flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm transition-colors text-left",
+          "w-full flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm transition-colors text-start",
           "hover:bg-muted/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/30",
           node.uid === selected
             ? "bg-primary/10 text-foreground font-medium"
             : "text-foreground",
         )}
-        style={{ paddingLeft: `${12 + depth * 16}px` }}
+        style={{ paddingInlineStart: `${12 + depth * 16}px` }}
       >
         {isBranch ? (
           <span
@@ -128,17 +130,17 @@ function TreeNodeItem({
               className={cn(
                 "size-3.5 shrink-0 transition-transform",
                 node.uid === selected ? "text-primary" : "text-muted-foreground",
-                expanded && "rotate-90",
+                expanded && "rotate-90", rtl && "rtl-flip-x",
               )}
             />
           </span>
         ) : (
           <FileText className={cn("size-3.5 shrink-0", node.uid === selected ? "text-primary" : "text-muted-foreground")} />
         )}
-        <span className="truncate">{node.title}</span>
+        <span className="truncate" title={node.title}>{node.title}</span>
         {renderExtra?.(node)}
         {isBranch && !expanded && node.items.length > 0 && (
-          <span className="ml-auto text-[11px] text-muted-foreground/50 tabular-nums">
+          <span className="ms-auto text-[11px] text-muted-foreground/50 tabular-nums">
             {node.items.length}
           </span>
         )}
@@ -146,7 +148,7 @@ function TreeNodeItem({
 
       <AnimatePresence>
         {isBranch && expanded && (
-          <motion.div
+          <Motion.div
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: "auto", opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
@@ -165,7 +167,7 @@ function TreeNodeItem({
                 selectBranches={selectBranches}
               />
             ))}
-          </motion.div>
+          </Motion.div>
         )}
       </AnimatePresence>
     </div>

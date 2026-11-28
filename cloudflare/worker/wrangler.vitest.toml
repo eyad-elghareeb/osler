@@ -111,11 +111,22 @@ bindings = [{ name = "USER_SYNC_HUB", class_name = "UserSyncHub" }]
 tag = "v1"
 new_sqlite_classes = ["UserSyncHub"]
 
-# Cron triggers — runs the cleanup job (expired sessions, OAuth states,
-# password-reset tokens, audit-log entries older than 1 year). The free tier
-# allows up to 5 cron triggers.
+# Cron triggers — hourly maintenance and the 03:17 UTC qstats rollup.
+# Keep this block identical to wrangler.toml. Optional KV/AE/Queue bindings
+# stay commented here: tests mock those clients directly.
+# Optional KV config cache — mirrored from wrangler.toml so this file stays a
+# faithful copy. Keep commented: tests mock KV directly and the pool has no KV.
+# [[kv_namespaces]]
+# binding = "CONFIG_CACHE"
+# id = "REPLACE_WITH_CONFIG_CACHE_KV_ID"
+
 [triggers]
-crons = ["0 * * * *"]
+crons = ["0 * * * *", "17 3 * * *"]
+
+[observability]
+enabled = true
+[observability.traces]
+enabled = true
 
 [vars]
 # Set this to the Pages/custom-domain origin hosting the Osler app.

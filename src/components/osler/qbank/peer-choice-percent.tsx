@@ -23,8 +23,10 @@ export function PeerChoicePercent({
   const { t } = useI18n();
   if (!stat || !stat.t || stat.c.length === 0) return null;
   if (stat.oc > 0 && stat.oc !== optionsCount) return null;
+  // Use the worker's precomputed percentage when present; derive it locally
+  // only when serving from an older worker that doesn't ship `p`.
   const count = idx < stat.c.length ? stat.c[idx] : 0;
-  const pct = Math.round((count / stat.t) * 100);
+  const pct = idx < (stat.p?.length ?? 0) ? stat.p![idx] : Math.round((count / stat.t) * 100);
   return (
     <div
       className="shrink-0 self-center ps-1 text-xs font-medium tabular-nums text-muted-foreground"

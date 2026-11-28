@@ -182,6 +182,7 @@ export function LibraryArticleEditor({ value, onChange, readOnly, r2KeyBase, raw
             // Article editor is a long-form writing context — enable mermaid
             // diagrams and the persistent top formatting bar.
             enableMermaid
+            enableEmbeds
             enableTopBar
             showCounters
           />

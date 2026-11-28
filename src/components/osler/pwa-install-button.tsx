@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { m as Motion, AnimatePresence } from "framer-motion";
 import { Download, Share, X, MoreVertical } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -138,7 +138,7 @@ export function PwaInstallButton({ className }: { className?: string }) {
       {iconBtn(t("pwa.installApp"), () => setHint((s) => !s), <Download className="size-4" />)}
       <AnimatePresence>
         {hint && (
-          <motion.div
+          <Motion.div
             initial={{ opacity: 0, y: 6, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 6, scale: 0.96 }}
@@ -189,7 +189,7 @@ export function PwaInstallButton({ className }: { className?: string }) {
               />
               <span className="text-muted-foreground">{t("pwa.dontShowAgain")}</span>
             </label>
-          </motion.div>
+          </Motion.div>
         )}
       </AnimatePresence>
     </div>

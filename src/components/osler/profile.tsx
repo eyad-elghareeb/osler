@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import dynamic from "next/dynamic";
-import { motion, AnimatePresence } from "framer-motion";
+import { m as Motion, AnimatePresence } from "framer-motion";
 import {
   Activity,
   Award,
@@ -11,7 +11,6 @@ import {
   Clock,
   TrendingUp,
   Calendar,
-  CalendarDays,
   Zap,
   Flame,
   Star,
@@ -19,7 +18,6 @@ import {
   Medal,
   CheckCircle2,
   BookOpen,
-  Settings as SettingsIcon,
   Cog,
   NotebookPen,
   Wifi,
@@ -29,7 +27,6 @@ import {
   Timer,
   Repeat2,
   Gauge,
-  TrendingDown,
   AlertTriangle,
 } from "lucide-react";
 import {
@@ -55,7 +52,7 @@ import type { StringKey } from "@/lib/osler/i18n";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { Button } from "@/components/ui/button";
+
 import { withChunkBoundary } from "./lazy-tools";
 import { resilientImport } from "@/lib/osler/dynamic-import";
 // Split: the sync modal pulls PeerJS + MQTT (+QR) — ~160KB that has no
@@ -67,7 +64,6 @@ const SyncModal = withChunkBoundary(dynamic(
 ));
 import { haptic } from "@/lib/osler/native";
 import {
-  PageHeader,
   StatTile as SharedStatTile,
   OslerCard,
   HubSkeleton,
@@ -238,7 +234,7 @@ export function Profile({
         {(() => {
           const cloudSession = session.cloudSession;
           return (
-            <motion.div
+            <Motion.div
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               className="osler-card--roomy mb-6 flex items-center gap-4"
@@ -306,7 +302,7 @@ export function Profile({
                   </button>
                 </>
               )}
-            </motion.div>
+            </Motion.div>
           );
         })()}
 
@@ -1066,7 +1062,7 @@ const ProfileStreakSection = React.memo(function ProfileStreakSection() {
           {/* Interactive Tooltip */}
           <AnimatePresence>
             {hovered !== null && activity[hovered] && (
-              <motion.div
+              <Motion.div
                 key={hovered}
                 ref={tipRef}
                 initial={{ opacity: 0, y: 4, scale: 0.95 }}
@@ -1093,7 +1089,7 @@ const ProfileStreakSection = React.memo(function ProfileStreakSection() {
                   </span>
                   <div className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-popover" />
                 </div>
-              </motion.div>
+              </Motion.div>
             )}
           </AnimatePresence>
 
@@ -1257,7 +1253,7 @@ function Achievement({
       {/* Unlocked achievements keep a slow celebratory pulse on their icon
        *  chip — locked ones stay perfectly still. Gated by the global
        *  MotionConfig (animations toggle + prefers-reduced-motion). */}
-      <motion.div
+      <Motion.div
         className={cn(
           "w-10 h-10 rounded-lg flex items-center justify-center shrink-0",
           unlocked
@@ -1268,7 +1264,7 @@ function Achievement({
         transition={unlocked ? { duration: 2.6, repeat: Infinity, ease: "easeInOut" } : undefined}
       >
         <Icon className="size-5" />
-      </motion.div>
+      </Motion.div>
       <div className="flex-1 min-w-0">
         <div className="text-sm font-semibold">{title}</div>
         <div className="text-xs text-muted-foreground">{description}</div>

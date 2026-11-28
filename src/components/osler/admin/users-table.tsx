@@ -4,7 +4,7 @@ import * as React from "react";
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { Search, ChevronLeft, ChevronRight, ChevronDown, Check, Filter, KeyRound, Eye, MoreVertical, ShieldCheck, Trash2, UserRound, Loader2, X } from "lucide-react";
-import { motion } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -171,6 +171,11 @@ export function UsersTable() {
   // the API as `limit` and break pagination math below.
   const pageSize = Number.isFinite(rawPageSize) && rawPageSize > 0 ? Math.min(100, Math.floor(rawPageSize)) : 25;
   React.useEffect(() => { setPage(1); }, [pageSize]);
+  // After deleting the last row on a page, totalPages shrinks — clamp the
+  // page back into range so the view doesn't strand on an empty page.
+  React.useEffect(() => {
+    if (total > 0 && (page - 1) * pageSize >= total) setPage(Math.max(1, Math.ceil(total / pageSize)));
+  }, [total, page, pageSize]);
 
   // Debounce search
   useEffect(() => {
@@ -202,7 +207,10 @@ export function UsersTable() {
     setLoading(true);
     adminApi.users(page, debouncedQ, filters, pageSize)
       .then((r) => { setUsers(r.users); setTotal(r.total); setGuests(r.guests ?? []); setGuestTotal(r.guestTotal ?? 0); setFailed(false); })
-      .catch(() => toast({ title: t("admin.toast.failedLoadUsers"), variant: "destructive" }))
+      .catch((err) => {
+        setFailed(true);
+        toast({ title: t("admin.toast.failedLoadUsers"), description: errText(err), variant: "destructive" });
+      })
       .finally(() => setLoading(false));
   }, [page, debouncedQ, filters, pageSize]);
 
@@ -306,7 +314,7 @@ export function UsersTable() {
             <Filter className="size-3.5" />
             {t("admin.users.filters.title")}
             {activeFilterCount > 0 && (
-              <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">
+              <span className="rounded-full bg-primary-soft px-1.5 py-0.5 text-[11px] font-medium text-foreground">
                 {activeFilterCount}
               </span>
             )}
@@ -422,7 +430,7 @@ export function UsersTable() {
           {users.map((user, i) => {
             const detailHref = `/admin/users?id=${encodeURIComponent(user.id)}`;
             return (
-              <motion.div
+              <Motion.div
                 key={user.id}
                 initial={{ opacity: 0, y: 4 }}
                 animate={{ opacity: 1, y: 0 }}
@@ -437,10 +445,10 @@ export function UsersTable() {
                   >
                     <AvatarInitials name={user.displayName} role={user.role} />
                     <div className="min-w-0 flex-1">
-                      <div className="font-medium text-sm truncate group-hover:text-primary transition-colors">
+                      <div className="truncate text-sm font-medium transition-colors group-hover:text-primary" title={user.displayName}>
                         {user.displayName}
                       </div>
-                      <div className="text-xs text-muted-foreground truncate">
+                      <div className="truncate text-xs text-muted-foreground" title={`@${user.username}${user.email ? ` · ${user.email}` : ""}`}>
                         @{user.username}
                         {user.email && <span className="hidden sm:inline"> · {user.email}</span>}
                         <span className="sm:hidden"> · </span>
@@ -496,7 +504,7 @@ export function UsersTable() {
                     </DropdownMenuContent>
                   </DropdownMenu>
                 </div>
-              </motion.div>
+              </Motion.div>
             );
           })}
         </div>
@@ -529,7 +537,7 @@ export function UsersTable() {
           </SectionHeading>
           <div className="space-y-2">
             {guests.map((guest, i) => (
-              <motion.div
+              <Motion.div
                 key={guest.aid}
                 initial={{ opacity: 0, y: 4 }}
                 animate={{ opacity: 1, y: 0 }}
@@ -548,11 +556,11 @@ export function UsersTable() {
                       {t("admin.users.answeredCount", { n: String(guest.answers) })}
                     </div>
                   </div>
-                  <span className="inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium bg-info/15 text-info border-info/30 shrink-0">
+                  <span className="inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium bg-info-soft text-info border-info/30 shrink-0">
                     {t("admin.users.guestBadge")}
                   </span>
                 </div>
-              </motion.div>
+              </Motion.div>
             ))}
           </div>
         </div>
@@ -571,7 +579,7 @@ export function UsersTable() {
             <Label htmlFor="reset-password" className="text-sm font-medium">{t("admin.users.newPassword")}</Label>
             <Input
               id="reset-password"
-              type="text"
+              type="password"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
               placeholder={t("admin.users.passwordPlaceholder")}

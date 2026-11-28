@@ -7,7 +7,6 @@ import {
   Settings2,
   ChevronDown,
   ChevronUp,
-  Loader2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -34,7 +33,7 @@ export interface PdfExportOptions {
   includeCover: boolean;
   page: PdfPageConfig;
   styleMode: "standard" | "compact" | "mcqnotes";
-  answersMode: "inline" | "endchapter" | "endbook" | "none";
+  answersMode: "inline" | "endchapter" | "endbook" | "bottom" | "none";
   showExplanations: boolean;
   twoCol: boolean;
   showScoreSummary?: boolean;
@@ -74,7 +73,7 @@ interface PdfExportDialogProps {
 }
 
 const STYLE_MODES = ["standard", "compact", "mcqnotes"] as const;
-const ANSWER_MODES = ["inline", "endchapter", "endbook", "none"] as const;
+const ANSWER_MODES = ["inline", "endchapter", "endbook", "bottom", "none"] as const;
 const PAGE_SIZES = ["a4", "a3", "a5", "letter"] as const;
 
 /** Shared pill row — one canonical recipe for the option pills. */
@@ -218,7 +217,7 @@ export function PdfExportDialog({
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            handleExport();
+            void handleExport().catch(() => {});
           }}
           className="space-y-3 py-1"
         >
@@ -282,6 +281,7 @@ export function PdfExportDialog({
                   value: mode,
                   label:
                     mode === "endbook" ? t("pdf.answer.endbook") :
+                    mode === "bottom" ? t("pdf.answer.bottom") :
                     mode === "endchapter" ? t("pdf.answer.endchapter") :
                     mode === "inline" ? t("pdf.answer.inline") :
                     t("pdf.answer.none"),

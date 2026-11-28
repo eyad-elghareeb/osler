@@ -1,14 +1,13 @@
 "use client";
 
 import * as React from "react";
-import { motion } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import {
   BookOpen,
   Layers,
   Stethoscope,
   PlayCircle,
   ArrowRight,
-  Sparkles,
   SquareKanban,
   NotebookPen,
   type LucideIcon,
@@ -214,21 +213,19 @@ export function Learn({ onNavigate: propOnNavigate }: LearnProps = {}) {
     <div className="osler-page flex-1 min-h-0">
       <div className="osler-page__inner">
         {/* Header */}
-        <motion.div
+        <Motion.div
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={MOTION_TRANSITION.slow}
         >
           <PageHeader
-            eyebrow={t("nav.learn")}
-            eyebrowIcon={Sparkles}
             title={t("learn.title")}
             subtitle={t("learn.subtitle")}
           />
-        </motion.div>
+        </Motion.div>
 
         {/* Simple 2×2 grid (1 col on mobile, 2 cols on md+) */}
-        <motion.div
+        <Motion.div
           variants={staggerContainer}
           initial="hidden"
           animate="visible"
@@ -247,7 +244,7 @@ export function Learn({ onNavigate: propOnNavigate }: LearnProps = {}) {
           ))}
           <TrackerCard onOpen={() => onNavigate("study-tracker")} />
           <NotesCard onOpen={() => onNavigate("notes")} count={noteCount} />
-        </motion.div>
+        </Motion.div>
       </div>
     </div>
   );
@@ -271,7 +268,7 @@ function ModuleCard({
   const Icon = def.icon;
   const meta = getEngineMeta(def.engine);
   return (
-    <motion.button
+    <Motion.button
       type="button"
       onClick={onOpen}
       variants={fadeUp}
@@ -320,7 +317,7 @@ function ModuleCard({
           </div>
         </div>
       </div>
-    </motion.button>
+    </Motion.button>
   );
 }
 
@@ -329,7 +326,7 @@ function ModuleCard({
 function TrackerCard({ onOpen }: { onOpen: () => void }) {
   const { t, rtl } = useI18n();
   return (
-    <motion.button
+    <Motion.button
       type="button"
       onClick={onOpen}
       variants={fadeUp}
@@ -351,7 +348,7 @@ function TrackerCard({ onOpen }: { onOpen: () => void }) {
           </div>
         </div>
       </div>
-    </motion.button>
+    </Motion.button>
   );
 }
 
@@ -360,7 +357,7 @@ function TrackerCard({ onOpen }: { onOpen: () => void }) {
 function NotesCard({ onOpen, count }: { onOpen: () => void; count: number | null }) {
   const { t, rtl } = useI18n();
   return (
-    <motion.button
+    <Motion.button
       type="button"
       onClick={onOpen}
       variants={fadeUp}
@@ -385,6 +382,6 @@ function NotesCard({ onOpen, count }: { onOpen: () => void; count: number | null
           </div>
         </div>
       </div>
-    </motion.button>
+    </Motion.button>
   );
 }

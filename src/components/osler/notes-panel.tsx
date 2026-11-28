@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { createPortal } from "react-dom";
-import { motion, AnimatePresence } from "framer-motion";
+import { m as Motion, AnimatePresence } from "framer-motion";
 import { springSoft } from "@/lib/osler/motion";
 import {
   Plus,
@@ -63,7 +63,6 @@ import {
   exportNotesZip,
   downloadNoteMarkdown,
   useNoteDraft,
-  MoveDestinationMenu,
   SelectionBar,
   NoteCard,
   EditorView,
@@ -676,7 +675,7 @@ export function NotesPanel({
   return createPortal(
     <AnimatePresence>
       {open && (
-        <motion.div
+        <Motion.div
           initial={useFullscreen ? { y: "100%", opacity: 0 } : { x: rtl ? -448 : 448, opacity: 0 }}
           animate={useFullscreen ? { y: 0, opacity: 1 } : { x: 0, opacity: 1 }}
           exit={useFullscreen ? { y: "100%", opacity: 0 } : { x: rtl ? -448 : 448, opacity: 0 }}
@@ -710,7 +709,7 @@ export function NotesPanel({
             />
           )}
           {inner}
-        </motion.div>
+        </Motion.div>
       )}
     </AnimatePresence>,
     document.body,
@@ -1287,7 +1286,7 @@ function EmptyNotesState({
       </p>
       {!searching && (
         <Button onClick={onCreate} size="sm" className="rounded-lg">
-          <Plus className="size-3.5 mr-1" />
+          <Plus className="size-3.5 me-1" />
           {t("qbank.notes.empty.createFirst")}
         </Button>
       )}

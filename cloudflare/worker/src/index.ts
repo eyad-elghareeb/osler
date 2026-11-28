@@ -40,13 +40,21 @@ import { SYNC_KINDS, RETIRED_SYNC_KINDS, mergeKind, gzipString, gunzipBytes, gun
 import { readCurriculumDoc, writeCurriculumDoc } from "./curriculum";
 import { validateContent } from "./content-validation";
 import { SEGMENTED_KINDS, splitSegmentKind, baseKindOfRow, packKindSegments, projectUserStorageBytes, unchangedSegmentKinds } from "./sync-orchestrator";
-import { sendEmail, passwordResetEmail, verifyEmail, emailProviderReady, emailProviderName, testEmail } from "./email";
+import { sendEmail, sendEmailBatch, passwordResetEmail, verifyEmail, emailProviderReady, emailProviderName, testEmail } from "./email";
 import { handleMcpRequest, listApiTokens, mintApiToken, revokeApiToken } from "./mcp";
 import { handleAuthorizeGet, handleAuthorizePost, handleProtectedResource, handleRegister, handleServerMetadata, handleToken, type McpOAuthHost } from "./mcp/oauth";
 import { handleMcpUploadRequest } from "./mcp/upload-route";
 import { UserSyncHub, mintRealtimeTicket, verifyRealtimeTicket, REALTIME_TICKET_TTL_MS } from "./realtime-hub";
 import { asTicketSource } from "./support-ticket-sources";
 import { planShed, type ShedCandidate } from "./analytics-shed";
+import {
+  QBANK_STATS_MAX_OPTIONS,
+  type ChoiceCountRow,
+  type ChoiceCounts,
+  groupChoiceRows,
+  qstatsMinSample,
+  toPercentages,
+} from "./question-stats-aggregate";
 import { parseHttpRange } from "./http-range";
 import { getObjectMeta, setObjectMeta } from "./media-meta";
 import { buildAdminUsersListQuery } from "./admin-users";
@@ -79,6 +87,23 @@ import {
   publishStagedBatch,
   MAX_PUBLISH_PER_RUN,
 } from "./publish-staged";
+import {
+  canonicalCacheKey,
+  getCacheFlags,
+  invalidateWorkerConfigCache,
+  purgePublishedCache,
+  readConfigForRequest,
+  resetCacheFlags,
+  WORKER_CONFIG_KEY,
+} from "./caching";
+import { telemetryAnalyticsEnabled, writeAeEvents, type AeEvent } from "./telemetry-ae";
+import type { EmailJob } from "./queue";
+import { turnstileResponseValid } from "./turnstile-check";
+import { refreshWorkerPlan, invalidateWorkerPlan } from "./worker-plan";
+import {
+  aeAnalyticsEnabled, aeOverview, aeTimeseries, aeTopPages, aeApiPerformance,
+  aeWebVitals, aeErrors, aeAiUsage, aeVisitorsNow, aeActiveSessions,
+} from "./ae-analytics";
 // Durable Object classes must be reachable from the entry module for the
 // wrangler migration to bind them.
 export { UserSyncHub };
@@ -293,13 +318,9 @@ const ANALYTICS_JS_ERROR_DAILY_WRITE_CAP = 2_000;
 // in question_choice_stats, one upsert row per answered question per finished
 // session. Caps bound the shared D1 write quota independently of analytics.
 const QBANK_STATS_MAX_BATCH = 250;
-const QBANK_STATS_MAX_OPTIONS = 12;
 const QBANK_STATS_ID_MAX_LEN = 160;
-// Percentages are hidden below this respondent count so individuals in small
-// cohorts can't be identified from an unusual choice. Instances can override
-// it per-deployment via the QBANK_STATS_MIN_SAMPLE env var (e.g. "1" on a
-// small self-hosted instance, where the default would hide all data).
-const QBANK_STATS_DEFAULT_MIN_SAMPLE = 5;
+// Options/min-sample live in the shared pure aggregation module so the cron,
+// the student read and the admin read cannot drift.
 // Logical rows/day for choice-stats reports, sized in D1's BILLED units: each
 // answer writes a stats upsert (PK + updated_at index + row ≈ 2.3) and a
 // respondent insert (PK + created_at index + row ≈ 3), so this bound is worth
@@ -314,14 +335,6 @@ const QBANK_STATS_DAILY_WRITE_CAP = 10_000;
  *  nothing — only a longer interval does. See the heartbeat in `requireUser`
  *  for the full write-budget argument. */
 const SESSION_BEAT_INTERVAL_MS = 5 * 60 * 1000;
-
-/** Resolve the effective student-facing minimum sample from the environment.
- *  Invalid/absent values fall back to the privacy-safe default of 5. */
-function qstatsMinSample(env: Env): number {
-  const raw = Number(env.QBANK_STATS_MIN_SAMPLE);
-  if (!Number.isFinite(raw) || raw < 0) return QBANK_STATS_DEFAULT_MIN_SAMPLE;
-  return Math.min(50, Math.floor(raw));
-}
 
 // Contributor dedup: each (contributor, question) pair increments the
 // aggregate counters exactly once, ever. Respondent rows are pruned after
@@ -358,6 +371,14 @@ interface Env {
    *  mode). */
   DB_TELEMETRY?: D1Database;
   CONTENT?: R2Bucket;
+  /** Optional KV read-through cache for the admin config document. Absent ⇒
+   *  config is read from R2 exactly as before. Never used for auth/sessions. */
+  CONFIG_CACHE?: KVNamespace;
+  /** Optional Analytics Engine sink for client telemetry. D1 stays the
+   *  authoritative store for admin panels; this is an additive write path. */
+  TELEMETRY_AE?: AnalyticsEngineDataset;
+  /** Optional Queue producer for email fan-out. Absent ⇒ inline delivery. */
+  EMAIL_QUEUE?: Queue<EmailJob>;
   /** Realtime poke hub (per-user Durable Object). Optional binding: instances
    *  that never applied the DO migration keep working — sync still runs over
    *  plain HTTP (push + foreground pull), just without instant pokes. */
@@ -381,6 +402,8 @@ interface Env {
    *  deploys). Preferred over EMAIL_WORKER_URL: traffic rides Cloudflare's
    *  private network and cannot originate from another account. */
   EMAIL?: Fetcher;
+  /** Native Cloudflare Email Sending binding (highest precedence). */
+  EMAIL_SEND?: { send(message: { to: string; from: string; subject: string; text: string; html: string }): Promise<{ messageId: string }> };
   /** Gmail SMTP relay worker (cloudflare/email-worker) base URL. Takes
    *  precedence over Resend when both are configured. */
   EMAIL_WORKER_URL?: string;
@@ -599,6 +622,17 @@ const SHARD_SCHEMA_SQL: Record<"sync" | "telemetry", string[]> = {
   id       INTEGER NOT NULL PRIMARY KEY CHECK (id = 1),
   last_day TEXT NOT NULL
 )`,
+    // Precomputed student-facing choice stats. The 12h cron refreshes each
+    // pack's JSON blob from question_choice_stats; students read ONLY this
+    // table instead of aggregating raw counters on every request.
+    `CREATE TABLE IF NOT EXISTS question_choice_stats_cache (
+  uid                TEXT NOT NULL PRIMARY KEY,
+  stats              TEXT NOT NULL,
+  percentages        TEXT NOT NULL,
+  computed_at        INTEGER NOT NULL,
+  source_max_updated INTEGER NOT NULL,
+  min_sample         INTEGER NOT NULL DEFAULT 0
+) WITHOUT ROWID`,
   ],
 };
 
@@ -1119,7 +1153,7 @@ function clampPageSize(raw: string | null, fallback: number): number {
  * exact regression the split exists to prevent, and nothing else would notice.
  */
 export function adminRateBucket(path: string): "admin" | "admin:bulk" {
-  return /^\/v1\/admin\/content\/(adopt-folder|backfill|copy-prefix|gc-orphans|discard-staged|regenerate-manifest|verify-prefix|r2-delete-prefix|upload-multipart)(\/|$|\?)/.test(path) ||
+  return /^\/v1\/admin\/content\/(adopt-folder|backfill|copy-prefix|gc-orphans|discard-staged|regenerate-manifest|verify-prefix|r2-delete-prefix|upload-multipart|publish-staged|r2-rename-prefix)(\/|$|\?)/.test(path) ||
     // NOT \b: a hyphen is a non-word character, so `/^\/v1\/mcp\b/` also matches
     // `/v1/mcp-authorize` — the interactive OAuth page — and charged it to the
     // bulk bucket.
@@ -1252,7 +1286,7 @@ async function loginFailureClear(env: Env, identifier: string, ip: string): Prom
 // token, a missing secret, or a siteverify non-success all reject. When
 // disabled, every call passes and the app is unaffected.
 
-async function verifyTurnstile(token: string | undefined, env: Env): Promise<boolean> {
+async function verifyTurnstile(token: string | undefined, env: Env, expectedAction?: string): Promise<boolean> {
   if (env.TURNSTILE_ENABLED !== "true") return true;
   if (!token || !env.TURNSTILE_SECRET_KEY) return false;
   const fb = new FormData();
@@ -1267,8 +1301,10 @@ async function verifyTurnstile(token: string | undefined, env: Env): Promise<boo
   try {
     const result = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", { method: "POST", body: fb });
     if (!result.ok) return false;
-    const payload = await result.json() as { success: boolean };
-    return payload.success === true;
+    const payload = await result.json() as { success?: boolean; action?: unknown; hostname?: unknown };
+    let expectedHost: string | null = null;
+    try { expectedHost = new URL(env.ALLOWED_ORIGIN).hostname; } catch { /* broken origin config: skip host check */ }
+    return turnstileResponseValid(payload, expectedAction, expectedHost);
   } catch {
     return false;
   }
@@ -1281,10 +1317,8 @@ async function verifyTurnstile(token: string | undefined, env: Env): Promise<boo
  * enabled, so instances that never configure it keep working.
  */
 async function emailEnabled(env: Env): Promise<boolean> {
-  const obj = await env.CONTENT!.get("_osler.config.json");
-  if (!obj) return true;
   try {
-    const config = JSON.parse(await obj.text());
+    const config = await readConfigForRequest<{ email?: { enabled?: unknown } }>(env);
     return config?.email?.enabled !== false;
   } catch {
     return true;
@@ -1326,28 +1360,60 @@ export function shouldRequireEmailVerification(input: {
 }
 
 /**
- * Issue (or re-send) the address-verification mail for a user. Reuses an
- * outstanding token when one exists so repeated triggers don't pile rows
- * into email_verify_tokens — registration, the login gate, the resend form,
- * and email changes all funnel through here. Never throws: callers treat
- * mail as best-effort and must not fail auth on a mail outage.
+ * Issue the address-verification mail for a user. Without `forceNew`, an
+ * outstanding unexpired token is left alone (the login gate must not keep
+ * invalidating links the user is about to click). With `forceNew` a fresh
+ * link is mailed and the old token revoked only after delivery succeeds —
+ * a relay failure leaves the original link intact. Never throws: callers
+ * treat mail as best-effort and must not fail auth on a mail outage.
  */
-async function issueVerifyEmail(env: Env, userId: string, email: string): Promise<boolean> {
+export async function issueVerifyEmail(env: Env, userId: string, email: string, forceNew = false): Promise<boolean> {
+  let issuedTokenId: string | null = null;
   try {
     if (!(await emailEnabled(env)) || !emailProviderReady(env) || !env.APP_ORIGIN) return false;
     const address = email.trim().toLowerCase();
     if (!address) return false;
-    const existing = await env.DB.prepare("SELECT id FROM email_verify_tokens WHERE user_id = ? AND used_at IS NULL AND expires_at > ?").bind(userId, now()).first<any>();
-    if (!existing) {
-      const token = `${id()}${id()}`; const expiresAt = now() + RESET_TTL_MS;
-      await env.DB.prepare("INSERT INTO email_verify_tokens (id, user_id, token_hash, email, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(id(), userId, await sha256(token), address, expiresAt, now()).run();
-      const link = `${env.APP_ORIGIN.replace(/\/$/, "")}/?verify=${encodeURIComponent(token)}`;
-      const { html, text } = verifyEmail(link);
-      await sendEmail(env, env.DB, { to: address, subject: "Verify your Osler email address", text, html });
+    // Only a token for THIS address can be reused — a stale token for a
+    // previous address must never suppress a fresh link for the current one.
+    const existing = await env.DB.prepare("SELECT id FROM email_verify_tokens WHERE user_id = ? AND email = ? AND used_at IS NULL AND expires_at > ?").bind(userId, address, now()).first<any>();
+    // A still-valid link is enough for the login gate — don't invalidate it
+    // on every attempt. Explicit resends must deliver a fresh link instead.
+    if (existing && !forceNew) return true;
+    const token = `${id()}${id()}`; const expiresAt = now() + RESET_TTL_MS;
+    const newId = id();
+    issuedTokenId = newId;
+    await env.DB.prepare("INSERT INTO email_verify_tokens (id, user_id, token_hash, email, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(newId, userId, await sha256(token), address, expiresAt, now()).run();
+    const link = `${env.APP_ORIGIN.replace(/\/$/, "")}/?verify=${encodeURIComponent(token)}`;
+    const { html, text } = verifyEmail(link);
+    const sent = await sendEmail(env, env.DB, { to: address, subject: "Verify your Osler email address", text, html });
+    if (!sent.ok) {
+      // Keep the original link alive when the relay fails — otherwise the
+      // user loses the working link and never receives the replacement.
+      await env.DB.prepare("DELETE FROM email_verify_tokens WHERE id = ?").bind(newId).run();
+      issuedTokenId = null;
+      return false;
+    }
+    // Delivery succeeded: from here on a secondary cleanup failure must NOT
+    // delete the link the user is holding in their inbox.
+    issuedTokenId = null;
+    if (existing) {
+      // Revoking the old token is housekeeping, not a delivery outcome — a
+      // failure here must not report "could not send" when the link is already
+      // sitting in the user's inbox.
+      try {
+        await env.DB.prepare("UPDATE email_verify_tokens SET used_at = ? WHERE id = ?").bind(now(), existing.id).run();
+      } catch { /* best effort */ }
     }
     return true;
   } catch (error) {
     console.error("verify-email send failed:", error);
+    // A thrown provider/fetch failure must not leave an undelivered but valid
+    // token that the login gate would mistake for a sent link.
+    if (issuedTokenId) {
+      try {
+        await env.DB.prepare("DELETE FROM email_verify_tokens WHERE id = ?").bind(issuedTokenId).run();
+      } catch { /* best effort */ }
+    }
     return false;
   }
 }
@@ -1455,8 +1521,21 @@ async function refreshSession(request: Request, env: Env): Promise<{ token: stri
   if (!row) return null;
   const user = await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(claims.sub).first<UserRow>();
   if (!user) return null;
-  await env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE id = ?").bind(now(), claims.sid).run();
-  return issueSession(user, env, request.headers.get("user-agent"));
+  // Spend the access session exactly once. Two tabs racing with the same
+  // bearer must not both mint live sessions.
+  const spentAt = now();
+  const spent = await env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL")
+    .bind(spentAt, claims.sid).run();
+  if ((spent.meta?.changes ?? 0) < 1) return null;
+  try {
+    return await issueSession(user, env, request.headers.get("user-agent"));
+  } catch (err) {
+    // Compensation: don't strand the user with no usable session if issuance
+    // fails after the CAS spend.
+    await env.DB.prepare("UPDATE sessions SET revoked_at = NULL WHERE id = ? AND revoked_at = ?")
+      .bind(claims.sid, spentAt).run().catch(() => {});
+    throw err;
+  }
 }
 
 /**
@@ -2186,10 +2265,13 @@ async function auditLog(env: Env, actorId: string, action: string, targetId: str
     // false "chain broken" in verifyAuditChain.
     const prev = await env.DB.prepare("SELECT row_hash FROM admin_audit ORDER BY rowid DESC LIMIT 1").first<{ row_hash: string }>();
     const prevHash = prev?.row_hash || "";
-    const chainInput = prevHash + action + (targetId || "") + (detailJson || "") + String(now());
+    // One timestamp for both the hash input and the stored row — a second
+    // now() after the awaited HMAC could cross a millisecond and break verify.
+    const createdAt = now();
+    const chainInput = prevHash + action + (targetId || "") + (detailJson || "") + String(createdAt);
     const rowHash = await hmac(chainInput, auditKey);
     await env.DB.prepare("INSERT INTO admin_audit (id, actor_id, action, target_id, detail, prev_hash, row_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-      .bind(auditId, actorId, action, targetId ?? null, detailJson, prevHash, rowHash, now()).run();
+      .bind(auditId, actorId, action, targetId ?? null, detailJson, prevHash, rowHash, createdAt).run();
   } catch (error: any) {
     const logger = _log || createLogger();
     logger.error("auditLog write failed", { error: error.message, actorId, action, targetId });
@@ -2202,7 +2284,10 @@ async function verifyAuditChain(env: Env): Promise<{ valid: boolean; totalRows: 
   const rows = await env.DB.prepare("SELECT id, action, target_id, detail, prev_hash, row_hash, created_at FROM admin_audit ORDER BY rowid ASC").all<any>();
   const all = rows.results || [];
   if (all.length === 0) return { valid: true, totalRows: 0, checkedRows: 0, firstBreak: null };
-  let expectedPrev = "";
+  // Retention pruning removes older rows, so the surviving suffix starts at
+  // an arbitrary prev_hash. Seed from the first survivor rather than "" —
+  // otherwise every verify fails one year after the first audit entry.
+  let expectedPrev = all[0].prev_hash || "";
   for (let i = 0; i < all.length; i++) {
     const r = all[i];
     if (r.prev_hash !== expectedPrev) return { valid: false, totalRows: all.length, checkedRows: i, firstBreak: i };
@@ -2296,6 +2381,62 @@ async function dispatchWebhook(env: Env, event: string, payload: Record<string, 
 }
 
 // ─── Maintenance cron ────────────────────────────────────────────────────────
+
+/** The single configured cron is hourly; the heavy answer-stat precompute
+ *  gates on the UTC hour so it runs at 00:00 and 12:00 without a second,
+ *  overlapping trigger (which would double-run every other maintenance job). */
+const QSTATS_REFRESH_HOURS = new Set([0, 12]);
+
+/**
+ * Rebuild the student-facing answer-stat cache from the raw counter table.
+ *
+ * Uses the updated_at watermark so a run only recomputes packs whose source
+ * actually changed — the raw table is never pruned, so a full scan would grow
+ * unbounded. Both the grouped counts and the PERCENTAGES the student renders
+ * are computed here, with the privacy min-sample gate applied. Admin keeps
+ * reading the raw table at minSample=0.
+ */
+async function refreshQuestionStatsCache(env: Env): Promise<void> {
+  await ensureShardSchema(env, "telemetry");
+  const db = telemetryDb(env);
+  const minSample = qstatsMinSample(env);
+  try {
+    const [cached, sources] = await Promise.all([
+      db.prepare("SELECT uid, source_max_updated FROM question_choice_stats_cache").all<{ uid: string; source_max_updated: number }>(),
+      db.prepare(`SELECT s.uid AS uid, MAX(s.updated_at) AS max_updated,
+               MAX(COALESCE(c.min_sample, -1)) AS cached_min_sample
+        FROM question_choice_stats s
+        LEFT JOIN question_choice_stats_cache c ON c.uid = s.uid
+        GROUP BY s.uid
+        HAVING MAX(s.updated_at) > COALESCE(c.source_max_updated, -1)
+           OR COALESCE(c.min_sample, -1) != ?
+        ORDER BY (c.uid IS NULL) DESC, COALESCE(c.computed_at, 0) ASC
+        LIMIT 500`).bind(minSample).all<{ uid: string; max_updated: number; cached_min_sample: number }>(),
+    ]);
+    const watermarks = new Map((cached.results ?? []).map((r) => [r.uid, r.source_max_updated]));
+    const computedAt = now();
+    for (const source of sources.results ?? []) {
+      const staleSource = (watermarks.get(source.uid) ?? -1) < source.max_updated;
+      const staleGate = (source.cached_min_sample ?? -1) !== minSample;
+      if (!staleSource && !staleGate) continue;
+      const rows = await db.prepare(
+        "SELECT qid, choice, options_count, count FROM question_choice_stats WHERE uid = ?"
+      ).bind(source.uid).all<ChoiceCountRow>();
+      const stats = groupChoiceRows(rows.results ?? [], minSample);
+      await db.prepare(
+        `INSERT INTO question_choice_stats_cache (uid, stats, percentages, computed_at, source_max_updated, min_sample)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(uid) DO UPDATE SET
+           stats = excluded.stats, percentages = excluded.percentages,
+           computed_at = excluded.computed_at, source_max_updated = excluded.source_max_updated,
+            min_sample = excluded.min_sample`
+      ).bind(source.uid, JSON.stringify(stats), JSON.stringify(toPercentages(stats)), computedAt, source.max_updated, minSample).run();
+    }
+  } catch (error) {
+    // Cached reads have a live fallback, so a failed precompute is not fatal.
+    console.error("[qstats] cache refresh failed:", error);
+  }
+}
 
 async function cleanupStale(env: Env, _log?: Logger): Promise<void> {
   const log = _log || createLogger();
@@ -2424,27 +2565,61 @@ async function cleanupStale(env: Env, _log?: Logger): Promise<void> {
   }
 }
 
+/** Run a per-item cron batch without letting one bad object abort the rest. */
+export async function runScheduledBatch<T extends { id?: string }>(
+  items: T[],
+  label: string,
+  run: (item: T) => Promise<void>,
+  log: { error(message: string, meta?: Record<string, unknown>): void },
+): Promise<void> {
+  for (const item of items) {
+    try {
+      await run(item);
+    } catch (error: any) {
+      // A missing binding, ownership collision or live divergence on ONE
+      // pack must not skip every other scheduled publish/unpublish.
+      log.error(`scheduled ${label} failed`, { contentId: item.id, error: error?.message });
+    }
+  }
+}
+
 // M3: Content scheduling — part of the cron handler
 async function processScheduledContent(env: Env, _log?: Logger): Promise<void> {
   const log = _log || createLogger();
   try {
     const t = now();
+    // Both stamps elapsed: clear them without publishing, otherwise the
+    // unpublish pass would flip a manual publish immediately afterwards.
+    const elapsed = await env.DB.prepare(
+      "SELECT id FROM content_objects WHERE status = 'draft' AND scheduled_publish_at IS NOT NULL AND scheduled_publish_at <= ? " +
+      "AND scheduled_unpublish_at IS NOT NULL AND scheduled_unpublish_at <= ?"
+    ).bind(t, t).all<{ id: string }>();
+    for (const row of elapsed.results || []) {
+      await env.DB.prepare("UPDATE content_objects SET scheduled_publish_at = NULL, scheduled_unpublish_at = NULL WHERE id = ?").bind(row.id).run();
+    }
+    // A window already fully elapsed must not be published at all — the
+    // unpublish pass below would immediately revert it, flapping every hour.
     const toPublish = await env.DB.prepare(
-      "SELECT * FROM content_objects WHERE scheduled_publish_at IS NOT NULL AND scheduled_publish_at <= ? AND status = 'draft'"
-    ).bind(t).all<any>();
-    for (const obj of (toPublish.results || [])) {
-      await env.DB.prepare("UPDATE content_objects SET status = 'published', updated_at = ? WHERE id = ?").bind(t, obj.id).run();
+      "SELECT * FROM content_objects WHERE scheduled_publish_at IS NOT NULL AND scheduled_publish_at <= ? " +
+      "AND (scheduled_unpublish_at IS NULL OR scheduled_unpublish_at > ?) AND status = 'draft'"
+    ).bind(t, t).all<any>();
+    await runScheduledBatch(toPublish.results || [], "publish", async (obj) => {
+      // Bare status updates never reached R2 or the manifest, so students
+      // could not see scheduled content. Use the real publish path.
+      await publishContentObject(env, obj.id, obj.created_by || "system", null, { silent: true });
+      await env.DB.prepare("UPDATE content_objects SET scheduled_publish_at = NULL WHERE id = ?").bind(obj.id).run();
       await auditLog(env, obj.created_by, "scheduled_publish", obj.id, { title: obj.title }, log);
       log.info("scheduled publish", { contentId: obj.id, title: obj.title });
-    }
+    }, log);
     const toUnpublish = await env.DB.prepare(
       "SELECT * FROM content_objects WHERE scheduled_unpublish_at IS NOT NULL AND scheduled_unpublish_at <= ? AND status = 'published'"
     ).bind(t).all<any>();
-    for (const obj of (toUnpublish.results || [])) {
-      await env.DB.prepare("UPDATE content_objects SET status = 'draft', updated_at = ? WHERE id = ?").bind(t, obj.id).run();
+    await runScheduledBatch(toUnpublish.results || [], "unpublish", async (obj) => {
+      await unpublishContentObject(env, obj.id, obj.created_by || "system");
+      await env.DB.prepare("UPDATE content_objects SET scheduled_unpublish_at = NULL WHERE id = ?").bind(obj.id).run();
       await auditLog(env, obj.created_by, "scheduled_unpublish", obj.id, { title: obj.title }, log);
       log.info("scheduled unpublish", { contentId: obj.id, title: obj.title });
-    }
+    }, log);
   } catch (error: any) {
     log.error("processScheduledContent failed", { error: error.message });
   }
@@ -3011,6 +3186,8 @@ async function findManifestLeaf(env: Env, category: string, fp: string): Promise
  * epoch ms — two writes in the same millisecond collapse to one version,
  * which is harmless because they'd ship near-identical manifests. */
 const CONTENT_VERSION_KEY = "content-manifests/version.json";
+/** Must match the second expression in wrangler.toml [triggers].crons. */
+const DAILY_ROLLUP_CRON = "17 3 * * *";
 /** The admin-published broadcast file. Kept in sync with ANNOUNCEMENTS_R2_KEY in
  *  src/lib/osler/notifications.ts — it is the storage key, not a URL. */
 const ANNOUNCEMENTS_R2_KEY = "content-files/notifications/announcements.json";
@@ -3068,13 +3245,10 @@ async function readContentVersion(env: Env): Promise<string | null> {
 
 /** Writes a fresh version stamp and returns it; best-effort, never throws.
  *
- *  Deliberately does NOT evict the edge copy the poll endpoint serves: the
- *  Cache API is keyed on the full request URL, and a publish has no request in
- *  hand to reconstruct it from (an instance on a custom domain would key it
- *  differently from the worker's own hostname, so the delete would silently
- *  miss). The TTL is the whole freshness story instead — 30s against a client
- *  poll cadence of 180s, so the stamp a student reads is at most 30s behind a
- *  publish they would not have seen for minutes anyway. */
+ *  Edge keys use a fixed canonical origin (see caching.ts), so the version
+ *  stamp and category manifests are evicted here instead of waiting out their
+ *  short TTLs. Connected devices also get a realtime poke. TTLs remain as the
+ *  safety net when either mechanism is unavailable. */
 async function bumpContentVersion(env: Env): Promise<string> {
   const version = `${Date.now()}`;
   memoryCachedContentVersion = { version, cachedAt: Date.now() };
@@ -3089,6 +3263,41 @@ async function bumpContentVersion(env: Env): Promise<string> {
   return version;
 }
 
+/**
+ * Propagate a newly written version stamp: evict canonical edge entries and
+ * poke connected devices. MUST be called after the new manifest object is in
+ * R2 — otherwise poked clients request ?v=<new> while it is still missing and
+ * negative-cache the 404 under an immutable key for 30s.
+ */
+async function propagateContentVersion(env: Env, version: string): Promise<void> {
+  try {
+    const flags = await getCacheFlags(env);
+    if (flags.purgeOnPublish) await purgePublishedCache(Object.keys(CATEGORY_TYPE_MAP));
+    if (flags.realtimePoke) await pokeContentVersion(env, version);
+  } catch (e) {
+    console.warn("content version propagation failed:", e);
+  }
+}
+
+/** Tell connected devices a new content version is live. Best-effort: guests
+ *  have no socket and fall back to the normal 180s version poll. */
+async function pokeContentVersion(env: Env, version: string): Promise<void> {
+  if (!env.USER_SYNC_HUB || !env.DB) return;
+  try {
+    const active = await env.DB.prepare(
+      "SELECT DISTINCT user_id FROM sessions WHERE revoked_at IS NULL AND expires_at > ? LIMIT 250",
+    ).bind(Date.now()).all();
+    const ids = (active.results ?? []).map((row: any) => row.user_id).filter((id: unknown): id is string => typeof id === "string" && !!id).slice(0, 250);
+    // Bound each stub RPC: allSettled waits for the slowest, so without a
+    // timeout one hung Durable Object would stall an admin publish response.
+    const timeout = (p: Promise<unknown>) => Promise.race([p, new Promise((_, reject) => setTimeout(() => reject(new Error("poke timeout")), 1500))]);
+    await Promise.allSettled(ids.map((id) => timeout(env.USER_SYNC_HUB!.getByName(id).notifyContent(version))));
+  } catch (e) {
+    // A poke is a latency optimisation, not a correctness requirement.
+    console.warn("content version poke failed:", e);
+  }
+}
+
 function staleManifestFolders(manifest: any): string[] {
   const stale: string[] = [];
   const visit = (nodes: any[]) => {
@@ -3101,10 +3310,58 @@ function staleManifestFolders(manifest: any): string[] {
   return stale;
 }
 
+/** One canonical key shape for every builder and the admin writer: the
+ *  category root is `<category>`, not `<category>/`. */
+function contentOrderKey(category: string, fp: string): string {
+  return fp ? `${category}/${fp}` : category;
+}
+
+/**
+ * Manual display order for content folders/packs, keyed by
+ * `<category>/<relative path>`. Stored in the shared admin config so the
+ * Content Studio's reorder controls survive a manifest rebuild. Returns null
+ * only when the READ itself failed — distinct from "no order configured" ({}).
+ * An incremental writer must preserve existing node.order fields in the former
+ * case, or one transient R2 error would silently wipe every admin's ordering.
+ */
+async function readContentOrder(env: Env): Promise<Record<string, number> | null> {
+  try {
+    if (!env.CONTENT) return {};
+    const cfg = await readConfigForRequest<{ contentOrder?: unknown }>(env);
+    if (!cfg) return {};
+    const map = cfg?.contentOrder;
+    if (!map || typeof map !== "object" || Array.isArray(map)) return {};
+    return Object.fromEntries(
+      Object.entries(map).filter(([, rank]) => typeof rank === "number" && Number.isFinite(rank)),
+    ) as Record<string, number>;
+  } catch {
+    return null;
+  }
+}
+
+/** Sibling comparator: an explicit rank wins, alphabetical is the tie-breaker
+ *  and is also where unranked nodes land (after every ranked node). */
+function compareManifestNodes(a: any, b: any): number {
+  // Root-level packs represent the category itself — keep them first in
+  // both generators so students see the same order from either source.
+  const aRoot = !a?.path || a.path === "/";
+  const bRoot = !b?.path || b.path === "/";
+  if (aRoot !== bRoot) return aRoot ? -1 : 1;
+  const ao = typeof a?.order === "number" ? a.order : undefined;
+  const bo = typeof b?.order === "number" ? b.order : undefined;
+  if (ao !== undefined && bo !== undefined && ao !== bo) return ao - bo;
+  if (ao !== undefined && bo === undefined) return -1;
+  if (ao === undefined && bo !== undefined) return 1;
+  return String(a?.title ?? "").localeCompare(String(b?.title ?? ""));
+}
+
 async function regenerateManifestForCategory(env: Env, category: string, ledger?: OpLedger): Promise<any> {
   const log = ledger ?? ledgerFrom(env);
   const reserve = opReserve(log.cap);
   if (!env.CONTENT) return null;
+  // Fresh nodes have no order field, so a failed read (null) is harmless here.
+  const contentOrder = await readContentOrder(env);
+  log.used += 1; // the config read is a real R2 subrequest
   const prefix = `content-files/${category}/`;
   const objects: any[] = [];
   // list() returns at most 1000 keys per page — a category with more files
@@ -3220,6 +3477,8 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
     // port (tauri-admin/src/manifest.rs) so progress/cache keys stay stable
     // across sources. buildFolderNode derives it from the resolved type.
     const built = await buildFolderNode(env, category, fp, info, { oldNode: oldNodes.get(fp), metaBudget });
+    const rank = contentOrder?.[contentOrderKey(category, fp)];
+    if (rank !== undefined) built.node.order = rank;
     nodes.set(fp, built.node);
   }
   // Charged ONCE here, for both paths below. This line used to be duplicated
@@ -3245,13 +3504,16 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
           title: folderNodeTitle(category, branchPath, parts[depth - 1].replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())),
           type: parentType || "quiz",
           path: `${branchPath}/`,
+          ...(contentOrder?.[contentOrderKey(category, branchPath)] !== undefined
+            ? { order: contentOrder?.[contentOrderKey(category, branchPath)] }
+            : {}),
           files: [],
           images: [],
           items: [],
         });
       }
     }
-    return persistManifestTree(env, category, oldNodes, log);
+    return persistManifestTree(env, category, oldNodes, log, contentOrder);
   }
   if (listingTruncated) return null;
   // Synthesize branch nodes for pure grouping folders. `folders` only records
@@ -3273,10 +3535,24 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
         title: folderNodeTitle(category, branchPath, parts[depth - 1].replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())),
         type: branchType,
         path: `${branchPath}/`,
+        ...(contentOrder?.[contentOrderKey(category, branchPath)] !== undefined
+          ? { order: contentOrder?.[contentOrderKey(category, branchPath)] }
+          : {}),
         files: [],
         images: [],
         items: [],
       });
+    }
+  }
+  // Full-regeneration path: buildFolderNode carries the previous rank so a
+  // failed config read can preserve it. On a SUCCESSFUL read we must also
+  // delete ranks the admin removed — otherwise the carried value is written
+  // straight back. (The truncated path does this inside persistManifestTree.)
+  if (contentOrder) {
+    for (const [fp, node] of nodes.entries()) {
+      const rank = contentOrder[contentOrderKey(category, fp)];
+      if (rank !== undefined) node.order = rank;
+      else delete node.order;
     }
   }
   const roots: any[] = [];
@@ -3290,7 +3566,7 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
     }
   }
   const summarizeNode = (node: any): { questionCount: number; itemCount: number; packCount: number } => {
-    node.items.sort((a: any, b: any) => a.title.localeCompare(b.title));
+    node.items.sort(compareManifestNodes);
     if (node.items.length === 0) return node;
     // Roll up OSCE station-summary fields so a branch folder (e.g. a
     // specialty with multiple OSCE sub-packs) can render a card from the
@@ -3324,12 +3600,14 @@ async function regenerateManifestForCategory(env: Env, category: string, ledger?
   for (const root of roots) summarizeNode(root);
   const manifest = {
     type: parentType || (roots.length > 0 ? roots[0].type : "quiz"),
-    items: roots.sort((a, b) => a.title.localeCompare(b.title)),
+    items: roots.sort(compareManifestNodes),
     version: await bumpContentVersion(env),
   };
   await env.CONTENT.put(`content-manifests/${category}/manifest.json`, JSON.stringify(manifest, null, 2), {
     httpMetadata: { contentType: "application/json" },
   });
+  // New manifest is durable — now it is safe to evict old entries and poke.
+  await propagateContentVersion(env, manifest.version);
   log.used += 3;
   return manifest;
 }
@@ -3566,6 +3844,7 @@ async function buildFolderNode(
     ...aggregate,
   };
   if (stale) node.countsStale = true;
+  if (typeof opts.oldNode?.order === "number") node.order = opts.oldNode.order;
   return { node, stale };
 }
 
@@ -3746,10 +4025,26 @@ async function updateManifestIncremental(env: Env, category: string, touchedPath
 /** Rebuild the manifest tree from a flattened path→node map and persist it.
  *  Shared finalize for the incremental updater and the scoped rebuilder: reset
  *  child lists, reattach parents, roll up counts, bump the content version. */
-async function persistManifestTree(env: Env, category: string, flatNodes: Map<string, any>, ledger?: OpLedger): Promise<any> {
+async function persistManifestTree(env: Env, category: string, flatNodes: Map<string, any>, ledger?: OpLedger, contentOrderOverride?: Record<string, number> | null): Promise<any> {
   if (!env.CONTENT) return null;
   const manifestKey = `content-manifests/${category}/manifest.json`;
   const parentType = CATEGORY_TYPE_MAP[category] || null;
+  // A full regen has already read the config — reuse it instead of charging a
+  // second R2 subrequest for the same map in the same invocation.
+  const contentOrder = contentOrderOverride !== undefined ? contentOrderOverride : await readContentOrder(env);
+  if (contentOrderOverride === undefined && ledger) ledger.used += 1;
+  // Nodes can arrive here from a full scan, an incremental update or a
+  // partial merge. Incremental nodes are the SAME objects parsed out of the
+  // previous manifest, so a rank REMOVED from config must be deleted
+  // explicitly — stamping only when a rank exists would pin stale order.
+  // But a failed config read returns null: never wipe ranks in that case.
+  if (contentOrder) {
+    for (const [fp, node] of flatNodes.entries()) {
+      const rank = contentOrder[contentOrderKey(category, fp)];
+      if (rank !== undefined) node.order = rank;
+      else delete node.order;
+    }
+  }
   // Rebuild tree
   for (const n of flatNodes.values()) n.items = [];
   const roots: any[] = [];
@@ -3764,7 +4059,7 @@ async function persistManifestTree(env: Env, category: string, flatNodes: Map<st
   }
 
   const summarizeNode = (node: any): { questionCount: number; itemCount: number; packCount: number } => {
-    node.items.sort((a: any, b: any) => a.title.localeCompare(b.title));
+    node.items.sort(compareManifestNodes);
     if (node.items.length === 0) return node;
     const summary = node.items.reduce(
       (total: any, child: any) => {
@@ -3796,12 +4091,13 @@ async function persistManifestTree(env: Env, category: string, flatNodes: Map<st
   for (const root of roots) summarizeNode(root);
   const updatedManifest = {
     type: parentType || (roots.length > 0 ? roots[0].type : "quiz"),
-    items: roots.sort((a, b) => a.title.localeCompare(b.title)),
+    items: roots.sort(compareManifestNodes),
     version: await bumpContentVersion(env),
   };
   await env.CONTENT.put(manifestKey, JSON.stringify(updatedManifest, null, 2), {
     httpMetadata: { contentType: "application/json" },
   });
+  await propagateContentVersion(env, updatedManifest.version);
   // Manifest put + version read/write: count the write-side ops so callers
   // sharing this ledger keep an honest wall.
   if (ledger) ledger.used += 3;
@@ -4219,7 +4515,7 @@ function sanitizeAnalyticsDetail(raw: unknown): string | null {
  * This is enough to count distinct sessions without identifying anyone.
  * Abuse is bounded by the per-IP rate limit and the global daily write cap.
  */
-async function handleAnalyticsIngest(request: Request, env: Env, origin: string, log: Logger): Promise<Response> {
+async function handleAnalyticsIngest(request: Request, env: Env, origin: string, log: Logger, ctx?: ExecutionContext): Promise<Response> {
   await ensureShardSchema(env, "telemetry");
   // Pre-check Content-Length to avoid parsing a huge body that we'll reject
   // anyway. 20 events * ~1KB each ≈ 20KB; reject anything over 100KB to
@@ -4251,6 +4547,10 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
   const clientSessionId = sanitizeAnalyticsString(body?.sessionId, 64) || id();
   const t = now();
   const candidates: ShedCandidate<D1PreparedStatement>[] = [];
+  // Parallel metadata for the optional Analytics Engine mirror. Keyed by the
+  // prepared statement so only events D1 actually KEPT are mirrored — the two
+  // stores must not drift on shed decisions.
+  const aeByStatement = new Map<D1PreparedStatement, AeEvent>();
   let jsErrorCount = 0;
   let pingCount = 0;
 
@@ -4270,13 +4570,16 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
       const clientTs = typeof (ev as any).ts === "number" && isFinite((ev as any).ts)
         ? Math.min(t, Math.max(t - 60 * 60 * 1000, (ev as any).ts as number))
         : t;
-      candidates.push({
-        item: telemetryDb(env).prepare(
-          `INSERT INTO analytics_presence (session_id, last_seen) VALUES (?, ?)
-           ON CONFLICT(session_id) DO UPDATE SET last_seen = MAX(last_seen, excluded.last_seen)`
-        ).bind(clientSessionId, clientTs),
-        cls: "ping",
+      const pingStmt = telemetryDb(env).prepare(
+        `INSERT INTO analytics_presence (session_id, last_seen) VALUES (?, ?)
+         ON CONFLICT(session_id) DO UPDATE SET last_seen = MAX(last_seen, excluded.last_seen)`
+      ).bind(clientSessionId, clientTs);
+      aeByStatement.set(pingStmt, {
+        eventType: "ping", path: "", metricName: "", value: 0,
+        browser: "", device: "", connection: "", detail: "",
+        createdAt: clientTs, sessionId: clientSessionId,
       });
+      candidates.push({ item: pingStmt, cls: "ping" });
       continue;
     }
     const path = sanitizeAnalyticsPath((ev as any).path);
@@ -4298,10 +4601,13 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
       ? Math.min(t, Math.max(t - 60 * 60 * 1000, (ev as any).ts as number))
       : t;
 
-    candidates.push({
-      item: telemetryDb(env).prepare(
-        "INSERT OR IGNORE INTO analytics_events (id, session_id, event_type, path, metric_name, value, detail, browser, device, connection, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-      ).bind(
+    const aeEvent: AeEvent = {
+      eventType, path, metricName, value,
+      browser, device, connection, detail, createdAt: clientTs, sessionId: clientSessionId,
+    };
+    const aeStmt = telemetryDb(env).prepare(
+      "INSERT OR IGNORE INTO analytics_events (id, session_id, event_type, path, metric_name, value, detail, browser, device, connection, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+    ).bind(
         // The client's own id when it sent one, so a re-delivered batch is
         // ignored instead of stored twice. Older clients send no id and fall
         // back to a server-generated one.
@@ -4318,7 +4624,10 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
         device,
         connection,
         clientTs,
-      ),
+      );
+    aeByStatement.set(aeStmt, aeEvent);
+    candidates.push({
+      item: aeStmt,
       // Ping rows never reach this statement branch - they were routed to
       // analytics_presence above - so the only shed class left here is js_error.
       cls: eventType === "js_error" ? eventType : null,
@@ -4377,6 +4686,14 @@ async function handleAnalyticsIngest(request: Request, env: Env, origin: string,
     log.error("analytics ingest failed", { error: error.message, count: stmts.length });
     return json({ error: "Failed to store analytics events" }, 500, origin, log);
   }
+  // Optional parallel sink: every row D1 accepted (including pings, so AE can
+  // answer visitorsNow). Fire-and-forget after the D1 commit; a failure here
+  // cannot affect the response, and every AE read falls back to D1.
+  const aeWork = telemetryAnalyticsEnabled(env).then((on) => {
+    if (!on) return;
+    writeAeEvents(env, kept.map((stmt) => aeByStatement.get(stmt)).filter((e): e is AeEvent => !!e));
+  }).catch(() => {});
+  if (ctx) ctx.waitUntil(aeWork);
   return json({ ok: true, accepted: eventWritten, droppedPings, droppedJsErrors, droppedEvents }, 200, origin, log);
 }
 
@@ -4507,6 +4824,35 @@ async function handleQuestionStatsGet(url: URL, env: Env, origin: string, log: L
   const uid = sanitizeStatsId(url.searchParams.get("uid"));
   if (!uid) return json({ error: "Missing uid" }, 400, origin, log);
 
+  // Preferred path: one primary-key read of the cron-precomputed blob. The
+  // payload already carries the privacy gate and the rendered percentages, so
+  // no grouping or division happens on the student's request.
+  try {
+    const cached = await telemetryDb(env).prepare(
+      "SELECT stats, percentages, computed_at, min_sample FROM question_choice_stats_cache WHERE uid = ?"
+    ).bind(uid).first<{ stats: string; percentages: string; computed_at: number; min_sample: number }>();
+    if (cached && (cached.min_sample ?? 0) <= qstatsMinSample(env)) {
+      // Re-apply the CURRENT privacy gate. The cron wrote it at its own
+      // config, but an operator can raise QBANK_STATS_MIN_SAMPLE and redeploy;
+      // serving the older, smaller cohorts for 12h would violate the new rule.
+      const minSample = qstatsMinSample(env);
+      const allStats = JSON.parse(cached.stats) as Record<string, ChoiceCounts>;
+      const allPcts = JSON.parse(cached.percentages) as Record<string, number[]>;
+      const stats: Record<string, ChoiceCounts> = {};
+      const percentages: Record<string, number[]> = {};
+      for (const [qid, stat] of Object.entries(allStats)) {
+        if (stat.t < minSample) continue;
+        stats[qid] = stat;
+        if (allPcts[qid]) percentages[qid] = allPcts[qid];
+      }
+      return json({ stats, percentages, computedAt: cached.computed_at, source: "cron" }, 200, origin, log);
+    }
+  } catch (error) {
+    log.warn("choice stats cache read failed — falling back to live", { error: String(error) });
+  }
+
+  // Fallback for fresh installs / first 12h before the first cron run: the
+  // historical live aggregation, still gated by the min-sample rule.
   interface StatsRow { qid: string; choice: number; options_count: number; count: number }
   let rows: StatsRow[];
   try {
@@ -4518,39 +4864,8 @@ async function handleQuestionStatsGet(url: URL, env: Env, origin: string, log: L
     return json({ error: "Failed to read choice stats" }, 500, origin, log);
   }
 
-  // Drop questions below the minimum sample so percentages can't single out
-  // individuals in tiny cohorts (the admin endpoint sees raw numbers).
-  return json({ stats: groupChoiceRows(rows || [], qstatsMinSample(env)) }, 200, origin, log);
-}
-
-/** Group raw counter rows into dense per-choice arrays. Rows with an
- *  out-of-range choice are dropped defensively; questions whose total is
- *  below `minSample` are omitted (pass 0 for raw/admin views). */
-function groupChoiceRows(rows: Array<{ qid: string; choice: number; options_count: number; count: number }>, minSample: number): Record<string, { c: number[]; t: number; oc: number }> {
-  const grouped = new Map<string, Map<number, number>>();
-  const optionCounts = new Map<string, number>();
-  for (const row of rows) {
-    if (!row || typeof row.qid !== "string") continue;
-    let counts = grouped.get(row.qid);
-    if (!counts) grouped.set(row.qid, (counts = new Map()));
-    counts.set(row.choice, (counts.get(row.choice) ?? 0) + (row.count ?? 0));
-    if ((row.options_count ?? 0) > (optionCounts.get(row.qid) ?? 0)) {
-      optionCounts.set(row.qid, row.options_count);
-    }
-  }
-  const stats: Record<string, { c: number[]; t: number; oc: number }> = {};
-  for (const [qid, counts] of grouped) {
-    const choices = [...counts.keys()].sort((a, b) => a - b);
-    if (choices.length === 0 || choices[choices.length - 1] >= QBANK_STATS_MAX_OPTIONS) continue;
-    // DENSE array indexed by choice position — unchosen options must occupy
-    // (and report as) 0, or the client's c[idx] lookup would misalign.
-    const maxIdx = choices[choices.length - 1];
-    const c = Array.from({ length: maxIdx + 1 }, (_, i) => counts.get(i) ?? 0);
-    const total = c.reduce((sum, n) => sum + n, 0);
-    if (total < minSample) continue;
-    stats[qid] = { c, t: total, oc: optionCounts.get(qid) ?? 0 };
-  }
-  return stats;
+  const stats = groupChoiceRows(rows || [], qstatsMinSample(env));
+  return json({ stats, percentages: toPercentages(stats), source: "live" }, 200, origin, log);
 }
 
 /* ── Analytics read (admin only) ──
@@ -4669,7 +4984,15 @@ const contentAnalyticsCache = new Map<string, { at: number; data: unknown }>();
 
 async function contentAnalytics(env: Env, url: URL): Promise<unknown> {
   const limit = clampInt(url.searchParams.get("limit"), 20, 100);
-  const cacheKey = `limit:${limit}`;
+  // Optional activity window for "top monthly learners" cards. 0 (default)
+  // keeps the historical all-time panel unchanged.
+  // clampInt floors at 1, which would silently turn the default window=0
+  // (all-time) into a 1-day snapshot. Parse 0-allowing values ourselves.
+  const rawWindow = url.searchParams.get("window");
+  const parsedWindow = rawWindow == null ? 0 : Math.trunc(Number(rawWindow));
+  const windowDays = Number.isFinite(parsedWindow) ? Math.min(365, Math.max(0, parsedWindow)) : 0;
+  const windowFloor = windowDays > 0 ? now() - windowDays * 86_400_000 : 0;
+  const cacheKey = `limit:${limit}:window:${windowDays}`;
   const cached = contentAnalyticsCache.get(cacheKey);
   if (cached && now() - cached.at < CONTENT_ANALYTICS_CACHE_TTL_MS) return cached.data;
 
@@ -4727,6 +5050,7 @@ async function contentAnalytics(env: Env, url: URL): Promise<unknown> {
         ts = Number(rec.timestamp) || 0;
       }
       if (!packUid || attempts <= 0) continue;
+      if (windowFloor > 0 && ts < windowFloor) continue;
       const engine = isFlashcard ? "flashcard" : (typeof rec.engine === "string" ? rec.engine : "quiz");
       // The record key is `${packUid}:${itemId}` — the part after the first
       // colon is the distinct question/card id within the pack.
@@ -4899,6 +5223,9 @@ async function contentAnalytics(env: Env, url: URL): Promise<unknown> {
     accuracyBands,
     packs: packList.slice(0, limit),
     topUsers,
+    // Lets clients detect an older worker that ignored `?window=` and would
+    // otherwise label all-time leaders as "this month".
+    windowDays,
   };
   contentAnalyticsCache.set(cacheKey, { at: now(), data });
   return data;
@@ -4917,6 +5244,12 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
   if (request.method === "GET" && path === "/v1/admin/analytics/overview") {
     const overviewHit = await matchCachedAdminJson(request, origin, log);
     if (overviewHit) return overviewHit;
+    // Optional AE read path: 90-day retention replaces the permanent D1 rollup
+    // here (accepted trade-off). Any failure returns null → D1 fallback below.
+    if (await aeAnalyticsEnabled(env)) {
+      const ae = await aeOverview(env, now() - analyticsRangeMs(url), now() - 86_400_000);
+      if (ae) return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, { range: analyticsRangeLabel(url), ...ae });
+    }
     const since = now() - analyticsRangeMs(url);
     const since24h = now() - 24 * 60 * 60 * 1000;
     const todayIso = utcDateString(now());
@@ -5006,6 +5339,37 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
     if (aiHit) return aiHit;
     const range = analyticsRangeLabel(url);
     const since = now() - analyticsRangeMs(url);
+    // Optional AE read path for the event-derived half. Key/model presence
+    // still comes from the D1 `users` table (BYOK state, not telemetry).
+    const aeAi = await aeAnalyticsEnabled(env) ? await aeAiUsage(env, since) : null;
+    if (aeAi) {
+      const [keyRow, modelRows] = await Promise.all([
+        env.DB.prepare(
+          `SELECT COUNT(*) AS total,
+             SUM(CASE WHEN gemini_api_key IS NOT NULL THEN 1 ELSE 0 END) AS with_key
+           FROM users`
+        ).first<any>(),
+        env.DB.prepare(
+          `SELECT gemini_model AS model, COUNT(*) AS n
+           FROM users WHERE gemini_api_key IS NOT NULL
+           GROUP BY gemini_model ORDER BY n DESC LIMIT 10`
+        ).all<any>(),
+      ]);
+      const totalUsers = Number(keyRow?.total) || 0;
+      const usersWithKey = Number(keyRow?.with_key) || 0;
+      const activeSessions = (await aeActiveSessions(env, since)) ?? 0;
+      return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, {
+        range,
+        keys: { totalUsers, usersWithKey, pct: totalUsers > 0 ? Math.round((usersWithKey / totalUsers) * 1000) / 10 : 0 },
+        models: (modelRows.results || []).map((r: any) => ({ model: r.model ?? null, users: Number(r.n) || 0 })),
+        usage: {
+          proxyCalls: aeAi.proxyCalls,
+          aiSessions: aeAi.aiSessions,
+          activeSessions,
+          aiSessionPct: activeSessions > 0 ? Math.round((aeAi.aiSessions / activeSessions) * 1000) / 10 : 0,
+        },
+      });
+    }
     const [keyRow, modelRows, usageRow, sessionsRow, todayRow] = await Promise.all([
       env.DB.prepare(
         `SELECT COUNT(*) AS total,
@@ -5062,7 +5426,10 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
    *   - `visitorsNow` = rows in the presence table with a heartbeat in the
    *     last 5 minutes. The presence table holds one row per tab session
    *     (cron-pruned after 24h), so this is a tiny full-table count, never
-   *     a scan of raw events. The session id rotates per tab every 30
+   *     a scan of raw events. (With the optional AE read path, visitorsNow is
+   *     instead a distinct-session count over all AE events in the last 5
+   *     minutes; the D1 description here is the fallback.)
+   *     The session id rotates per tab every 30
    *     minutes and carries no identity, so this counts active tabs -
    *     guests and signed-in alike, one id space, no double count.
    *     Idle-but-open tabs stay visible through `ping` heartbeats (the
@@ -5082,6 +5449,10 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
     // tabs prove liveness via pings upserting analytics_presence, so the
     // count reads a couple hundred tiny rows instead of a raw-events scan.
     if (url.searchParams.get("live") === "1") {
+      if (await aeAnalyticsEnabled(env)) {
+        const visitors = await aeVisitorsNow(env);
+        if (visitors !== null) return json({ range, visitorsNow: visitors, at: t }, 200, origin, log);
+      }
       const nowRow = await telemetryDb(env).prepare(
         "SELECT COUNT(*) AS n FROM analytics_presence WHERE last_seen >= ?"
       ).bind(t - 5 * 60 * 1000).first<any>();
@@ -5094,6 +5465,15 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
       // the scanned table is a couple hundred rows).
     const timeseriesHit = await matchCachedAdminJson(request, origin, log);
     if (timeseriesHit) return timeseriesHit;
+    if (await aeAnalyticsEnabled(env)) {
+      const rangeMsAe = analyticsRangeMs(url);
+      const bucketMsAe = range === "24h" ? 3_600_000 : range === "7d" ? 21_600_000 : 86_400_000;
+      const seriesAe = await aeTimeseries(env, t - rangeMsAe, bucketMsAe);
+      if (seriesAe) {
+        const visitorsNowAe = await aeVisitorsNow(env);
+        return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, { range, bucketMs: bucketMsAe, visitorsNow: visitorsNowAe, series: seriesAe });
+      }
+    }
     const rangeMs = analyticsRangeMs(url);
     const since = t - rangeMs;
     // Bucket: 1h for 24h, 6h for 7d, 1d for 30d. Keeps the chart readable.
@@ -5148,6 +5528,18 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
   if (request.method === "GET" && path === "/v1/admin/analytics/web-vitals") {
     const vitalsHit = await matchCachedAdminJson(request, origin, log);
     if (vitalsHit) return vitalsHit;
+    if (await aeAnalyticsEnabled(env)) {
+      const rowsAe = await aeWebVitals(env, now() - analyticsRangeMs(url));
+      if (rowsAe) {
+        const vitals: VitalRow[] = rowsAe.map((r) => ({ metric_name: String(r.metric ?? ""), value: Number.isFinite(Number(r.value)) ? Number(r.value) : null, path: r.path == null ? null : String(r.path), detail: r.detail == null ? null : String(r.detail) }));
+        return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, {
+          range: analyticsRangeLabel(url),
+          metrics: aggregateMetrics(vitals),
+          clsRoutes: aggregateClsRoutes(vitals),
+          topShiftSources: aggregateShiftSources(vitals),
+        });
+      }
+    }
     const since = now() - analyticsRangeMs(url);
     // Two queries, deliberately. The percentile pass needs only metric+value, and
     // pulling the (up to 512-byte) `detail` column alongside it would drag
@@ -5178,6 +5570,11 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
   if (request.method === "GET" && path === "/v1/admin/analytics/top-pages") {
     const pagesHit = await matchCachedAdminJson(request, origin, log);
     if (pagesHit) return pagesHit;
+    if (await aeAnalyticsEnabled(env)) {
+      const limitAe = clampInt(url.searchParams.get("limit"), 20, 100);
+      const itemsAe = await aeTopPages(env, now() - analyticsRangeMs(url), limitAe);
+      if (itemsAe) return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, { range: analyticsRangeLabel(url), items: itemsAe });
+    }
     const since = now() - analyticsRangeMs(url);
     const limit = clampInt(url.searchParams.get("limit"), 20, 100);
     const rows = await telemetryDb(env).prepare(
@@ -5198,6 +5595,19 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
   if (request.method === "GET" && path === "/v1/admin/analytics/errors") {
     const errorsHit = await matchCachedAdminJson(request, origin, log);
     if (errorsHit) return errorsHit;
+    if (await aeAnalyticsEnabled(env)) {
+      const limitAe = clampInt(url.searchParams.get("limit"), 20, 100);
+      const rowsAe = await aeErrors(env, now() - analyticsRangeMs(url), limitAe);
+      if (rowsAe) {
+        const itemsAe = rowsAe.map((r) => {
+          const raw = String(r.message ?? "");
+          let message = raw || "(unknown)";
+          try { const parsed = JSON.parse(raw); message = typeof parsed?.message === "string" ? parsed.message : raw; } catch { /* legacy plain-text detail */ }
+          return { message: message.slice(0, 500), count: Number(r.n) || 0, firstSeen: Number(r.first_seen) || 0, lastSeen: Number(r.last_seen) || 0, affectedPaths: Number(r.paths) || 0, affectedSessions: Number(r.sessions) || 0 };
+        });
+        return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, { range: analyticsRangeLabel(url), items: itemsAe });
+      }
+    }
     const since = now() - analyticsRangeMs(url);
     const limit = clampInt(url.searchParams.get("limit"), 20, 100);
     // Group by the error message (extracted from JSON detail). Falls back
@@ -5235,6 +5645,15 @@ async function handleAnalytics(request: Request, env: Env, url: URL, origin: str
   if (request.method === "GET" && path === "/v1/admin/analytics/api-performance") {
     const apiPerfHit = await matchCachedAdminJson(request, origin, log);
     if (apiPerfHit) return apiPerfHit;
+    if (await aeAnalyticsEnabled(env)) {
+      const rowsAe = await aeApiPerformance(env, now() - analyticsRangeMs(url));
+      if (rowsAe) {
+        const itemsAe = rowsAe.map((r) => ({ endpoint: String(r.endpoint ?? "(unknown)"), count: Number(r.n) || 0, p50: Number(r.p50) || null, p95: Number(r.p95) || null, max: Number(r.max) || null }))
+          .sort((a, b) => b.count - a.count)
+          .slice(0, clampInt(url.searchParams.get("limit"), 20, 100));
+        return putCachedAdminJson(request, ctx, origin, log, ADMIN_ANALYTICS_EDGE_TTL_S, { range: analyticsRangeLabel(url), items: itemsAe });
+      }
+    }
     const since = now() - analyticsRangeMs(url);
     const limit = clampInt(url.searchParams.get("limit"), 20, 100);
     // Fetch raw (endpoint, value) pairs and aggregate in JS so we can compute
@@ -6459,7 +6878,10 @@ async function propagateContentWrite(env: Env, key: string): Promise<void> {
     console.error("content propagation regen failed:", key, e);
   }
   if (bump) {
-    try { await bumpContentVersion(env); } catch (e) { console.error("content propagation bump failed:", key, e); }
+    try {
+      const version = await bumpContentVersion(env);
+      await propagateContentVersion(env, version);
+    } catch (e) { console.error("content propagation bump failed:", key, e); }
   }
 }
 
@@ -6698,7 +7120,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       env.DB.prepare(`SELECT a.*, u.username as actor_username, u.display_name as actor_display_name FROM admin_audit a LEFT JOIN users u ON u.id = a.actor_id ${where} ORDER BY a.created_at DESC LIMIT ? OFFSET ?`).bind(...args, limit, offset).all(),
       env.DB.prepare(`SELECT COUNT(*) as n FROM admin_audit a LEFT JOIN users u ON u.id = a.actor_id ${where}`).bind(...args).first(),
     ]);
-    return json({ items: (rows.results || []).map((r: any) => ({ id: r.id, actorId: r.actor_id, actorUsername: r.actor_username ?? null, actorDisplayName: r.actor_display_name ?? null, action: r.action, targetId: r.target_id ?? null, detail: r.detail ? JSON.parse(r.detail) : null, createdAt: r.created_at })), total: (total as any)?.n ?? 0, page, limit }, 200, origin, log);
+    return json({ items: (rows.results || []).map((r: any) => ({ id: r.id, actorId: r.actor_id, actorUsername: r.actor_username ?? null, actorDisplayName: r.actor_display_name ?? null, action: r.action, targetId: r.target_id ?? null, detail: parseAuditDetail(r.detail), createdAt: r.created_at })), total: (total as any)?.n ?? 0, page, limit }, 200, origin, log);
   }
 
   /* ── Audit verify (M6 HMAC chain) ── */
@@ -6708,7 +7130,13 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
     return json(result, 200, origin, log);
   }
 
-  /* ── Support tickets ── */
+/** One malformed audit row must not 500 the whole list. */
+function parseAuditDetail(raw: unknown): unknown {
+  if (!raw || typeof raw !== "string") return null;
+  try { return JSON.parse(raw); } catch { return raw; }
+}
+
+/* ── Support tickets ── */
   if (path.startsWith("/v1/admin/tickets")) {
     if (!isAdmin(session)) return json({ error: "Forbidden" }, 403, origin, log);
     const ticketPatch = path.match(/^\/v1\/admin\/tickets\/([^/]+)$/);
@@ -6938,6 +7366,15 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
           env.DB.prepare("DELETE FROM password_reset_tokens WHERE user_id = ?").bind(targetId),
           env.DB.prepare("DELETE FROM auth_identities WHERE user_id = ?").bind(targetId),
           env.DB.prepare("DELETE FROM auth_handoffs WHERE user_id = ?").bind(targetId),
+          // Support/email PII is not covered by the user FK — scrub it before
+          // the user row disappears, while keeping the admin audit trail.
+          env.DB.prepare("DELETE FROM support_messages WHERE thread_id IN (SELECT id FROM support_threads WHERE user_id = ?)").bind(targetId),
+          env.DB.prepare("UPDATE support_threads SET user_id = NULL, username = ?, subject = ?, context = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", Date.now(), targetId),
+          env.DB.prepare("UPDATE support_tickets SET user_id = NULL, username = ?, subject = ?, message = ?, context = NULL, reply = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", "[deleted]", Date.now(), targetId),
+          env.DB.prepare("DELETE FROM email_log WHERE to_address = ?").bind(String(user.email ?? "").toLowerCase()),
+          // D1 does not enforce FKs, so declared ON DELETE CASCADE is inert —
+          // delete these PII-bearing rows explicitly before the user row goes.
+          env.DB.prepare("DELETE FROM email_verify_tokens WHERE user_id = ?").bind(targetId),
           env.DB.prepare("DELETE FROM users WHERE id = ?").bind(targetId),
         ]);
         // progress_documents may live on any sync shard, where the users FK
@@ -8954,7 +9391,7 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
     if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
     if (request.method === "GET") {
       const obj = await env.CONTENT.get("_osler.config.json");
-      if (!obj) return json({ site: { name: "Osler", shortName: "Osler", tagline: "Your medical companion", githubRepo: "", organisation: "", supportEmail: "" }, engines: {}, themes: { default: "light", custom: [] }, defaults: { view: "dashboard", language: { ui: "en", content: "all" }, quiz: { count: 10, secPerQuestion: 90, tutor: false, shuffle: true }, ai: { model: "gemini-3.5-flash-lite", enabled: true, temperature: 0.7 }, sync: { method: "webrtc", room: "" } }, wizard: { completed: false } }, 200, origin, log);
+      if (!obj) return json({ site: { name: "Osler", shortName: "Osler", tagline: "Your medical companion", githubRepo: "", organisation: "", supportEmail: "" }, engines: {}, themes: { default: "light", custom: [] }, defaults: { view: "dashboard", language: { ui: "en", content: "all" }, quiz: { count: 10, secPerQuestion: 90, tutor: false, shuffle: true }, ai: { model: "gemini-3.5-flash-lite", enabled: true, temperature: 0.4 }, sync: { method: "webrtc", room: "" } }, wizard: { completed: false } }, 200, origin, log);
       const text = await obj.text();
       try { JSON.parse(text); } catch { return json({ error: "Corrupt config" }, 500, origin, log); }
       return new Response(text, { status: 200, headers: { "content-type": "application/json; charset=utf-8", ...cors(origin), ...SECURITY_HEADERS, "x-request-id": log.requestId } as any });
@@ -8967,11 +9404,23 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
       const body = await readJson(request);
       const text = JSON.stringify(body ?? {});
       if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "Config must be a JSON object" }, 400, origin, log);
-      const CONFIG_KEYS = new Set(["site", "engines", "themes", "defaults", "cloud", "email", "wizard", "sync", "curriculum", "schemaVersion", "$schema", "$comment"]);
+      const CONFIG_KEYS = new Set(["site", "engines", "themes", "defaults", "cloud", "email", "wizard", "sync", "curriculum", "contentOrder", "worker", "schemaVersion", "$schema", "$comment"]);
       for (const key of Object.keys(body)) {
         if (!CONFIG_KEYS.has(key)) return json({ error: `Unknown config section: ${key}` }, 400, origin, log);
       }
       if (jsonDepth(text) > 16) return json({ error: "Config is too deeply nested" }, 400, origin, log);
+      // contentOrder is written by the Studio with plain integer ranks, but a
+      // raw admin PUT can send anything. Bound it here as well as in the
+      // client's mergeConfig so a hostile map cannot bloat the shared config.
+      if (body.contentOrder !== undefined) {
+        const co = body.contentOrder;
+        if (!co || typeof co !== "object" || Array.isArray(co)) return json({ error: "Invalid contentOrder" }, 400, origin, log);
+        const entries = Object.entries(co as Record<string, unknown>);
+        if (entries.length > 2000) return json({ error: "contentOrder has too many entries" }, 400, origin, log);
+        if (entries.some(([key, rank]) => key.length > 200 || typeof rank !== "number" || !Number.isFinite(rank))) {
+          return json({ error: "Invalid contentOrder entry" }, 400, origin, log);
+        }
+      }
       // The curriculum lives in its own R2 doc now — a `curriculum` section on
       // the envelope is forwarded through the dedicated writer and stripped
       // from the stored config so the doc stays the single source of truth.
@@ -8984,7 +9433,12 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
         }
         await auditLog(env, session.user.id, "update_curriculum", null, { via: "config_put" }, log);
       }
-      await env.CONTENT.put("_osler.config.json", JSON.stringify(stored, null, 2), { httpMetadata: { contentType: "application/json" } });
+      await env.CONTENT.put(WORKER_CONFIG_KEY, JSON.stringify(stored, null, 2), { httpMetadata: { contentType: "application/json" } });
+      // R2 is written first; drop the KV snapshot and recompute cache flags so
+      // a toggle change takes effect on the very next request.
+      await invalidateWorkerConfigCache(env);
+      resetCacheFlags();
+      invalidateWorkerPlan();
       await auditLog(env, session.user.id, "update_config", null, { updatedKeys: Object.keys(stored) }, log);
       return json({ ok: true }, 200, origin, log);
     }
@@ -9018,12 +9472,46 @@ async function handleAdmin(request: Request, env: Env, session: Session, url: UR
 // eslint-disable-next-line import/no-anonymous-default-export -- a default-exported handler object is the Cloudflare Workers platform convention.
 export default {
   async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
-    if (env.DB) {
-      ctx.waitUntil(cleanupStale(env));
-      ctx.waitUntil(processScheduledContent(env));
-      // Exam mode: grade in-progress attempts whose deadline passed without
-      // an explicit submit (their last autosaved answers become the verdict).
-      ctx.waitUntil(sweepExpiredExamAttempts(env));
+    if (!env.DB) return;
+    // Cron never goes through fetch(), so refresh the plan flag here too —
+    // scheduled publishes use the same bulk-op ledger as admin requests.
+    await refreshWorkerPlan(env);
+    // Two triggers share this handler (wrangler.toml): the hourly maintenance
+    // and one daily rollup. Branch on the cron expression so the daily run
+    // does not repeat cleanup/publish/exam work. Never use a per-minute cron
+    // here — exam deadlines have a grace window and the hourly sweep is enough.
+    const isDailyRollup = event.cron === DAILY_ROLLUP_CRON;
+    if (isDailyRollup) {
+      ctx.waitUntil(refreshQuestionStatsCache(env));
+      return;
+    }
+    ctx.waitUntil(cleanupStale(env));
+    ctx.waitUntil(processScheduledContent(env));
+    // Exam mode: grade in-progress attempts whose deadline passed without
+    // an explicit submit (their last autosaved answers become the verdict).
+    ctx.waitUntil(sweepExpiredExamAttempts(env));
+    // Precompute student-facing answer stats on the daily rollup as well: the
+    // twice-daily window is still honoured on the hourly trigger for instances
+    // that deploy only one cron expression (older instances).
+    if (QSTATS_REFRESH_HOURS.has(new Date(event.scheduledTime).getUTCHours())) {
+      ctx.waitUntil(refreshQuestionStatsCache(env));
+    }
+  },
+  /** Queue consumer: delivers email jobs with the inline provider path. The
+   *  bypass flag stops a delivered job from being re-enqueued. */
+  async queue(batch: MessageBatch<EmailJob>, env: Env, _ctx: ExecutionContext): Promise<void> {
+    const messages = batch.messages
+      .filter((m) => m.body?.kind === "email" && !!m.body.message?.to)
+      .map((m) => m.body.message);
+    if (messages.length === 0) return;
+    try {
+      await sendEmailBatch({ ...env, EMAIL_QUEUE_BYPASS: true }, env.DB, messages);
+    } catch (e) {
+      // Throwing retries the whole batch (DLQ after max_retries). Per-message
+      // delivery failures are already logged by sendEmailBatch, so only a
+      // genuine infrastructure failure should reach here.
+      console.error("email queue consumer failed", e);
+      throw e;
     }
   },
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
@@ -9035,6 +9523,9 @@ export default {
     const url = new URL(request.url);
     const ip = clientIp(request);
     const log: Logger = createLogger(request, ctx);
+    // Refresh the cached plan flag BEFORE any bulk op reads its budget.
+    // TTL-bounded, so this is one config read/minute per isolate, not per call.
+    await refreshWorkerPlan(env);
 
     try {
       // ── Public health check ──
@@ -9113,6 +9604,7 @@ export default {
         }
         if (!contentPath || contentPath.includes("..") || contentPath.includes("\\") || contentPath.startsWith("/") || /[\u0000-\u001f]/.test(contentPath)) return json({ error: "Not found" }, 404, origin, log);
         if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
+        const edgeEnabled = (await getCacheFlags(env)).enabled;
         const r2Key = `content-files/${contentPath}`;
         const ext = contentPath.split(".").pop()?.toLowerCase() ?? "";
         const cacheable = ext !== "json" && ext !== "md";
@@ -9142,11 +9634,10 @@ export default {
         // any query variance (trackers, junk `?x=`). Assets key on path
         // alone; versioned JSON keeps its `?v=` (the immutability marker);
         // announcements + unversioned JSON strip the query entirely.
-        const contentCacheKey = new Request(
+        const contentCacheKey = canonicalCacheKey(
           versionedJson
-            ? `${url.origin}${url.pathname}?v=${encodeURIComponent(url.searchParams.get("v") ?? "")}`
-            : `${url.origin}${url.pathname}`,
-          { method: "GET" },
+            ? `${url.pathname}?v=${encodeURIComponent(url.searchParams.get("v") ?? "")}`
+            : url.pathname,
         );
         // Range requests use range-aware cache keys (the full-body key plus
         // the exact byte range), so a cached slice can never satisfy a
@@ -9161,7 +9652,7 @@ export default {
         // Edge-cache lookup first — an immutable asset served from cache bills
         // neither a Worker subrequest nor an R2 read. Cache hits skip the R2
         // round-trip entirely, protecting the free-tier request budget.
-        if (useEdgeCache && !isRangeRequest) {
+        if (edgeEnabled && useEdgeCache && !isRangeRequest) {
           try {
             const cached = await caches.default.match(contentCacheKey);
             // A hit is the whole point of the cache: no R2 read, no billable
@@ -9210,11 +9701,11 @@ export default {
             if (!head) {
               const nf = json({ error: "Not found" }, 404, origin, log);
               try {
-                const neg = new Response(nf.body, {
+                const neg = new Response(nf.clone().body, {
                   status: 404,
                   headers: { ...Object.fromEntries(nf.headers.entries()), "cache-control": `public, max-age=${CONTENT_NOT_FOUND_EDGE_TTL_S}` } as any,
                 });
-                ctx.waitUntil(caches.default.put(contentCacheKey, neg.clone()).catch(() => {}));
+                if (edgeEnabled) ctx.waitUntil(caches.default.put(contentCacheKey, neg.clone()).catch(() => {}));
               } catch {}
               return stampServerTiming(nf, log.startedAt, "MISS", origin);
             }
@@ -9257,7 +9748,7 @@ export default {
           const rangeKey = range
             ? new Request(`${contentCacheKey.url}${contentCacheKey.url.includes("?") ? "&" : "?"}__range=${range.start}-${range.end}`, { method: "GET" })
             : contentCacheKey;
-          if (range) {
+          if (range && edgeEnabled) {
             try {
               const sliceHit = await caches.default.match(rangeKey);
               if (sliceHit) return stampServerTiming(sliceHit, log.startedAt, "HIT", origin);
@@ -9313,7 +9804,7 @@ export default {
           // null range (malformed header served as full 200) joins the normal
           // full-body key so later plain fetches benefit.
           try {
-            if (!range || range.end - range.start + 1 <= RANGE_CACHE_MAX_BYTES) {
+            if (edgeEnabled && (!range || range.end - range.start + 1 <= RANGE_CACHE_MAX_BYTES)) {
               ctx.waitUntil(caches.default.put(range ? rangeKey : contentCacheKey, rangeResp.clone()).catch(() => {}));
             }
           } catch {}
@@ -9330,7 +9821,7 @@ export default {
               status: 404,
               headers: { ...Object.fromEntries(nf.headers.entries()), "cache-control": `public, max-age=${CONTENT_NOT_FOUND_EDGE_TTL_S}` } as any,
             });
-            ctx.waitUntil(caches.default.put(contentCacheKey, neg).catch(() => {}));
+            if (edgeEnabled) ctx.waitUntil(caches.default.put(contentCacheKey, neg).catch(() => {}));
           } catch {}
           return stampServerTiming(nf, log.startedAt, "MISS", origin);
         }
@@ -9393,7 +9884,7 @@ export default {
         // request + an R2 read, which can exhaust the free-tier 100k
         // requests/day under classroom load. Keyed on the NORMALIZED key
         // above so query variance can't fragment the cache.
-        if (useEdgeCache) {
+        if (edgeEnabled && useEdgeCache) {
           // Edge-cache population is post-response work. Waiting here adds a
           // second network/storage operation to every cold asset request even
           // though the caller can already consume the R2 stream.
@@ -9410,19 +9901,19 @@ export default {
       // nothing, because the value only names the `?v=` they should put on
       // their next manifest fetch. Leaving it uncached meant every poll billed
       // a Worker invocation AND an R2 read to read 40 bytes — and this is the
-      // first Worker call on every page load. Freshness comes from the TTL
-      // alone (`bumpContentVersion` deliberately does NOT evict — the Cache
-      // API is keyed on the full request URL and a publish has no request to
-      // rebuild it from): 30s against a client poll cadence of 180s, so the
-      // stamp a student reads is at most 30s behind a publish they would not
-      // have seen for minutes anyway.
+      // first Worker call on every page load. Freshness comes from the short
+      // TTL plus eviction on publish (canonical keys make the delete exact),
+      // so the stale window is bounded even without a realtime connection.
       if (request.method === "GET" && url.pathname === "/v1/content-version") {
         // The route takes no query params — strip them so a junk `?x=` cannot
         // fragment the cache into one entry per unique query string.
-        const versionCacheKey = new Request(`${url.origin}${url.pathname}`, { method: "GET" });
+        const versionCacheKey = canonicalCacheKey(url.pathname);
+        const versionCacheEnabled = (await getCacheFlags(env)).enabled;
         try {
-          const cachedVersion = await caches.default.match(versionCacheKey);
-          if (cachedVersion) return stampServerTiming(cachedVersion, log.startedAt, "HIT", origin);
+          if (versionCacheEnabled) {
+            const cachedVersion = await caches.default.match(versionCacheKey);
+            if (cachedVersion) return stampServerTiming(cachedVersion, log.startedAt, "HIT", origin);
+          }
         } catch {}
         const version = await readContentVersion(env);
         const versionResponse = new Response(JSON.stringify({ version }), {
@@ -9435,7 +9926,7 @@ export default {
             "cross-origin-resource-policy": "cross-origin",
           },
         });
-        ctx.waitUntil(caches.default.put(versionCacheKey, versionResponse.clone()).catch(() => {}));
+        if (versionCacheEnabled) ctx.waitUntil(caches.default.put(versionCacheKey, versionResponse.clone()).catch(() => {}));
         return stampServerTiming(versionResponse, log.startedAt, "MISS");
       }
 
@@ -9447,23 +9938,25 @@ export default {
       // same exposure class as the verbose security headers around it.
       if (request.method === "GET" && url.pathname === "/v1/config") {
         if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
-        const obj = await env.CONTENT.get("_osler.config.json");
-        if (!obj) return json({ error: "No config yet" }, 404, origin, log);
+        const stored = await readConfigForRequest<Record<string, unknown>>(env);
+        if (!stored) return json({ error: "No config yet" }, 404, origin, log);
         // The curriculum is its own R2 doc now; overlay it so loadConfig's
         // single public payload keeps carrying the live plan (the stored
         // config no longer embeds it once the doc has been written).
         try {
-          const cfg = JSON.parse(await obj.text()) as Record<string, unknown>;
+          const cfg = { ...stored };
           const doc = await readCurriculumDoc(env);
           cfg.curriculum = { ...(cfg.curriculum as Record<string, unknown> | undefined), tracks: doc.tracks, tree: doc.tree, courses: doc.courses, updatedAt: doc.updatedAt };
           return new Response(JSON.stringify(cfg), {
             status: 200,
-            headers: { "content-type": "application/json; charset=utf-8", ...cors(origin), ...SECURITY_HEADERS },
+            headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=60", ...cors(origin), ...SECURITY_HEADERS },
           });
         } catch {
-          return new Response(await obj.text(), {
+          // Curriculum doc unreadable: still serve the stored config so the
+          // app boots with its bundled defaults instead of a 500.
+          return new Response(JSON.stringify(stored), {
             status: 200,
-            headers: { "content-type": "application/json; charset=utf-8", ...cors(origin), ...SECURITY_HEADERS },
+            headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=60", ...cors(origin), ...SECURITY_HEADERS },
           });
         }
       }
@@ -9474,7 +9967,11 @@ export default {
       // secrets — just the teaching plan.
       if (request.method === "GET" && url.pathname === "/v1/curriculum") {
         if (!env.CONTENT) return json({ error: "Content storage not configured" }, 503, origin, log);
-        return json(await readCurriculumDoc(env), 200, origin, log);
+        const doc = await readCurriculumDoc(env);
+        return new Response(JSON.stringify(doc), {
+          status: 200,
+          headers: { "content-type": "application/json; charset=utf-8", "cache-control": "public, max-age=60", ...cors(origin), ...SECURITY_HEADERS },
+        });
       }
 
       // ── Public content manifests (R2-backed) ──
@@ -9490,21 +9987,23 @@ export default {
         const knownFile = /^manifest\.json$/i.test(manifestPath.split("/").slice(1).join("/"));
         if (!manifestPath || !category || !knownFile || !(category in CATEGORY_TYPE_MAP)) return json({ error: "Not found" }, 404, origin, log);
         if (manifestPath.includes("..") || manifestPath.includes("\\")) return json({ error: "Not found" }, 404, origin, log);
+        const manifestCacheEnabled = (await getCacheFlags(env)).enabled;
         const versioned = url.searchParams.has("v");
         // Normalized key: versioned keeps `?v=`, unversioned strips the query
         // so junk `?x=` can't fragment the cache.
-        const manifestCacheKey = new Request(
+        const manifestCacheKey = canonicalCacheKey(
           versioned
-            ? `${url.origin}${url.pathname}?v=${encodeURIComponent(url.searchParams.get("v") ?? "")}`
-            : `${url.origin}${url.pathname}`,
-          { method: "GET" },
+            ? `${url.pathname}?v=${encodeURIComponent(url.searchParams.get("v") ?? "")}`
+            : url.pathname,
         );
         try {
+          if (manifestCacheEnabled) {
           const cached = await caches.default.match(manifestCacheKey);
           // Stamped like every other edge HIT: the client tells origin reads
           // apart from cache reads, and ACAO is rebuilt for this request's
           // origin instead of replaying the populating request's.
           if (cached) return stampServerTiming(cached, log.startedAt, "HIT", origin);
+          }
         } catch {}
         // After the lookup, for the same reason as the content route: a class
         // behind one NAT mounting the same 5 category manifests generates
@@ -9523,7 +10022,7 @@ export default {
               status: 404,
               headers: { ...Object.fromEntries(nf.headers.entries()), "cache-control": `public, max-age=${CONTENT_NOT_FOUND_EDGE_TTL_S}` } as any,
             });
-            ctx.waitUntil(caches.default.put(manifestCacheKey, neg).catch(() => {}));
+            if (manifestCacheEnabled) ctx.waitUntil(caches.default.put(manifestCacheKey, neg).catch(() => {}));
           } catch {}
           return stampServerTiming(nf, log.startedAt, "MISS", origin);
         }
@@ -9553,7 +10052,7 @@ export default {
         // Both versioned (immutable) and unversioned (short TTL) manifests
         // populate the edge cache after returning the R2 response so cold
         // loads do not pay cache-write latency on the critical path.
-        ctx.waitUntil(caches.default.put(manifestCacheKey, response.clone()).catch(() => {}));
+        if (manifestCacheEnabled) ctx.waitUntil(caches.default.put(manifestCacheKey, response.clone()).catch(() => {}));
         return stampServerTiming(response, log.startedAt, "MISS", origin);
       }
 
@@ -9678,7 +10177,7 @@ export default {
         const email = body.email ? String(body.email).trim().toLowerCase() : null;
         const displayName = String(body.displayName || username).trim().slice(0, 80);
         if (!validUsername(username) || !validEmail(email) || !validPassword(body.password) || !displayName) return json({ error: "Invalid registration details" }, 400, origin, log);
-        if (!await verifyTurnstile(body.turnstileToken, env)) return json({ error: "Verification failed" }, 400, origin, log);
+        if (!await verifyTurnstile(body.turnstileToken, env, "osler-auth")) return json({ error: "Verification failed" }, 400, origin, log);
         const userId = id(); const password = await passwordHash(body.password);
         try {
           await env.DB.prepare("INSERT INTO users (id, username, email, display_name, password_hash, password_salt, has_password, sync_shard, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)").bind(userId, username, email, displayName, password.hash, password.salt, syncShardForUserId(userId), now(), now()).run();
@@ -9691,12 +10190,13 @@ export default {
         // nothing to verify and sign straight in. Best-effort mail: an
         // outage must never fail the registration itself.
         if (email) {
-          const mailed = await issueVerifyEmail(env, userId, email);
-          // Withholding the session only makes sense when a challenge can
-          // actually be delivered. On an instance with no relay worker there
-          // is no mail to wait for, so the account signs straight in like a
-          // username-only signup instead of stranding the user in a state
-          // they cannot exit.
+          const mailed = await issueVerifyEmail(env, userId, email, true);
+          // Withhold the session only when a challenge can actually be
+          // delivered. A configured-but-failing relay still enters verification
+          // mode — but the next login reissues the mail once the relay is
+          // healthy, so the user is not permanently stranded. Signing straight
+          // in on any delivery failure would let an unverified address gain a
+          // session, defeating the ownership check.
           if (!mailed && !(await emailVerificationRequired(env))) {
             return json(await issueSessionWithRefresh(user, env, request.headers.get("user-agent")), 201, origin, log);
           }
@@ -9722,7 +10222,7 @@ export default {
           await verifyDummyPassword(body.password);
           return json({ error: "Too many failed attempts - try again later" }, 429, origin, log);
         }
-        if (!await verifyTurnstile(body.turnstileToken, env)) return json({ error: "Verification failed" }, 400, origin, log);
+        if (!await verifyTurnstile(body.turnstileToken, env, "osler-auth")) return json({ error: "Verification failed" }, 400, origin, log);
         // COLLATE NOCASE handles ASCII case-insensitivity; lowercasing first
         // keeps the lookup consistent with the lockout key.
         const user = await env.DB.prepare("SELECT * FROM users WHERE has_password = 1 AND (username = ? COLLATE NOCASE OR email = ? COLLATE NOCASE)").bind(identifierKey, identifierKey).first<any>();
@@ -9740,13 +10240,14 @@ export default {
         // sign in — mass-registered bot accounts stay inert and never build
         // sessions, sync rows, or mail volume. Username-only accounts (no
         // email) and Google-provisioned accounts (stamped at link time) are
-        // unaffected. A fresh link goes out with the rejection and the resend
-        // form is the fallback. The password was correct, so this reveals
+        // unaffected. An outstanding valid link is reused; otherwise a new
+        // one is mailed. The resend form is always available. The password was
+        // correct, so this reveals
         // nothing beyond what the requester already proved. Skipped entirely
         // when the instance has no way to deliver the challenge.
         if (user.email && !user.email_verified_at && (await emailVerificationRequired(env))) {
           await issueVerifyEmail(env, user.id, user.email);
-          return json({ error: "Verify your email address to sign in — a fresh link is on its way.", code: "email_unverified" }, 403, origin, log);
+          return json({ error: "Verify your email address to sign in — use the link we sent, or request a new one.", code: "email_unverified" }, 403, origin, log);
         }
         return json(await issueSessionWithRefresh(user, env, request.headers.get("user-agent")), 200, origin, log);
       }
@@ -9798,7 +10299,7 @@ export default {
         // Fail closed on the challenge regardless of email validity so a bot
         // can't probe or mail-bomb the endpoint without first solving
         // Turnstile. Account existence is still never revealed (ok:true below).
-        if (!await verifyTurnstile(body.turnstileToken, env)) return json({ error: "Verification failed" }, 400, origin, log);
+        if (!await verifyTurnstile(body.turnstileToken, env, "osler-auth")) return json({ error: "Verification failed" }, 400, origin, log);
         if (!(await emailEnabled(env))) return json({ error: "Email is disabled" }, 400, origin, log);
         if (validEmail(email)) {
           const user = await env.DB.prepare("SELECT * FROM users WHERE email = ? COLLATE NOCASE").bind(email).first<any>();
@@ -9832,17 +10333,33 @@ export default {
         if (!body) return json({ error: "Malformed request body" }, 400, origin, log);
         // Setting a new password is a high-value action — require a fresh
         // challenge even though the reset link itself is already a bearer of intent.
-        if (!await verifyTurnstile(body.turnstileToken, env)) return json({ error: "Verification failed" }, 400, origin, log);
+        if (!await verifyTurnstile(body.turnstileToken, env, "osler-auth")) return json({ error: "Verification failed" }, 400, origin, log);
         if (typeof body.token !== "string" || !validPassword(body.password)) return json({ error: "Invalid reset request" }, 400, origin, log);
         const row = await env.DB.prepare("SELECT * FROM password_reset_tokens WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?").bind(await sha256(body.token), now()).first<any>();
         if (!row) return json({ error: "This reset link is invalid or expired" }, 400, origin, log);
         const password = await passwordHash(body.password);
-        await env.DB.batch([
-          env.DB.prepare("UPDATE users SET password_hash = ?, password_salt = ?, has_password = 1, updated_at = ? WHERE id = ?").bind(password.hash, password.salt, now(), row.user_id),
-          env.DB.prepare("UPDATE password_reset_tokens SET used_at = ? WHERE id = ?").bind(now(), row.id),
-          env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), row.user_id),
-          env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), row.user_id),
-        ]);
+        // CAS-spend the token FIRST so two concurrent confirms cannot both
+        // reset the password — only the first to spend the token wins.
+        const spentAt = now();
+        const spent = await env.DB.prepare("UPDATE password_reset_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL").bind(spentAt, row.id).run();
+        if ((spent.meta?.changes ?? 0) < 1) {
+          return json({ error: "This reset link is invalid or expired" }, 400, origin, log);
+        }
+        try {
+          await env.DB.batch([
+            env.DB.prepare("UPDATE users SET password_hash = ?, password_salt = ?, has_password = 1, updated_at = ? WHERE id = ?").bind(password.hash, password.salt, now(), row.user_id),
+            env.DB.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), row.user_id),
+            env.DB.prepare("UPDATE refresh_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), row.user_id),
+          ]);
+        } catch (error) {
+          // Compensate the spend so a transient batch failure does not burn
+          // the link and leave the user unable to retry. Guarded by the exact
+          // spend value so a concurrent confirm cannot be undone.
+          try {
+            await env.DB.prepare("UPDATE password_reset_tokens SET used_at = NULL WHERE id = ? AND used_at = ?").bind(row.id, spentAt).run();
+          } catch { /* best effort */ }
+          throw error;
+        }
         return json({ ok: true }, 200, origin, log);
       }
 
@@ -9854,15 +10371,16 @@ export default {
         // Verifying sends an email that could otherwise be used to mail-bomb a
         // victim — gate it on the challenge like every other unauthenticated
         // mail-triggering endpoint.
-        if (!await verifyTurnstile(body.turnstileToken, env)) return json({ error: "Verification failed" }, 400, origin, log);
+        if (!await verifyTurnstile(body.turnstileToken, env, "osler-auth")) return json({ error: "Verification failed" }, 400, origin, log);
         if (!(await emailEnabled(env))) return json({ error: "Email is disabled" }, 400, origin, log);
         const email = String(body.email || "").trim().toLowerCase();
         if (!validEmail(email)) return json({ error: "Invalid email" }, 400, origin, log);
         const user = await env.DB.prepare("SELECT * FROM users WHERE email = ? COLLATE NOCASE AND email_verified_at IS NULL").bind(email).first<any>();
-        // The query above only matches unverified addresses; the helper
-        // reuses an outstanding token instead of piling up rows.
-        if (user) await issueVerifyEmail(env, user.id, email);
-        return json({ ok: true }, 200, origin, log);
+        // A fresh link is issued each time; the old token is revoked only
+        // after the new mail is delivered. Report actual delivery so the UI
+        // cannot claim success when mail was not sent.
+        const verified = user ? await issueVerifyEmail(env, user.id, email, true) : true;
+        return json({ ok: true, verifySent: verified }, 200, origin, log);
       }
       if (request.method === "POST" && url.pathname === "/v1/auth/verify/confirm") {
         if (!rateLimit(ip, "auth:register")) return json({ error: "Too many attempts" }, 429, origin, log);
@@ -9881,10 +10399,19 @@ export default {
         if (!currentEmail || !tokenEmail || currentEmail !== tokenEmail) {
           return json({ error: "This verification link was issued for a different email address" }, 400, origin, log);
         }
-        await env.DB.batch([
-          env.DB.prepare("UPDATE users SET email_verified_at = ? WHERE id = ?").bind(now(), row.user_id),
-          env.DB.prepare("UPDATE email_verify_tokens SET used_at = ? WHERE id = ?").bind(now(), row.id),
+        // Self-validating writes: if the address changed between the check
+        // above and here, or another request spent the token first, the
+        // guarded UPDATE touches no row and we refuse instead of stamping a
+        // different (possibly attacker-controlled) address as verified.
+        const applied = await env.DB.batch([
+          env.DB.prepare("UPDATE users SET email_verified_at = ? WHERE id = ? AND email = ? COLLATE NOCASE")
+            .bind(now(), row.user_id, tokenEmail),
+          env.DB.prepare("UPDATE email_verify_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL")
+            .bind(now(), row.id),
         ]);
+        if ((applied[0]?.meta?.changes ?? 0) < 1 || (applied[1]?.meta?.changes ?? 0) < 1) {
+          return json({ error: "This verification link is invalid or expired" }, 400, origin, log);
+        }
         return json({ ok: true, verified: true }, 200, origin, log);
       }
 
@@ -9911,7 +10438,7 @@ export default {
         if (!rateLimit(ip, "guest")) return json({ error: "Too many requests" }, 429, origin, log);
         const body = await readJson(request).catch(() => null);
         if (!body || typeof body.turnstileToken !== "string") return json({ error: "Invalid request" }, 400, origin, log);
-        if (!await verifyTurnstile(body.turnstileToken, env)) return json({ error: "Verification failed" }, 400, origin, log);
+        if (!await verifyTurnstile(body.turnstileToken, env, "osler-guest")) return json({ error: "Verification failed" }, 400, origin, log);
         return json({ ok: true }, 200, origin, log);
       }
 
@@ -9950,7 +10477,7 @@ export default {
         if (ingestSession && !rateLimit(ingestSession.user.id, "analytics_user")) {
           return json({ error: "Too many requests" }, 429, origin, log);
         }
-        return handleAnalyticsIngest(request, env, origin, log);
+        return handleAnalyticsIngest(request, env, origin, log, ctx);
       }
 
       // ── QBank choice stats (pre-auth) ──
@@ -10208,7 +10735,10 @@ export default {
           },
           putConfig: async (e, cfg) => {
             if (!e.CONTENT) throw new Error("Content storage not configured");
-            await e.CONTENT.put("_osler.config.json", JSON.stringify(cfg, null, 2), { httpMetadata: { contentType: "application/json" } });
+            await e.CONTENT.put(WORKER_CONFIG_KEY, JSON.stringify(cfg, null, 2), { httpMetadata: { contentType: "application/json" } });
+            await invalidateWorkerConfigCache(e);
+            resetCacheFlags();
+            invalidateWorkerPlan();
           },
           readContentVersion: async (e) => readContentVersion(e),
           getAuditTrail: async (e, opts) => {
@@ -10474,7 +11004,7 @@ export default {
         try { await env.DB.prepare("UPDATE users SET display_name = ?, email = ?, email_verified_at = ?, updated_at = ? WHERE id = ?").bind(displayName, email, emailChanged ? null : session.user.email_verified_at ?? null, now(), session.user.id).run(); } catch { return json({ error: "That email is already in use" }, 409, origin, log); }
         // A changed address must be re-verified before the next password
         // login — send the link now so the user isn't locked out without one.
-        if (emailChanged && email) await issueVerifyEmail(env, session.user.id, email);
+        if (emailChanged && email) await issueVerifyEmail(env, session.user.id, email, true);
         return json(await accountPayload(env, await env.DB.prepare("SELECT * FROM users WHERE id = ?").bind(session.user.id).first<any>()), 200, origin, log);
       }
       if (request.method === "POST" && url.pathname === "/v1/account/reset/request") {
@@ -10534,6 +11064,15 @@ export default {
           env.DB.prepare("DELETE FROM password_reset_tokens WHERE user_id = ?").bind(session.user.id),
           env.DB.prepare("DELETE FROM auth_identities WHERE user_id = ?").bind(session.user.id),
           env.DB.prepare("DELETE FROM auth_handoffs WHERE user_id = ?").bind(session.user.id),
+          env.DB.prepare("DELETE FROM support_messages WHERE thread_id IN (SELECT id FROM support_threads WHERE user_id = ?)").bind(session.user.id),
+          env.DB.prepare("UPDATE support_threads SET user_id = NULL, username = ?, subject = ?, context = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", Date.now(), session.user.id),
+          env.DB.prepare("UPDATE support_tickets SET user_id = NULL, username = ?, subject = ?, message = ?, context = NULL, reply = NULL, access_token_hash = NULL, deleted_at = ? WHERE user_id = ?").bind("Deleted user", "[deleted]", "[deleted]", Date.now(), session.user.id),
+          env.DB.prepare("DELETE FROM email_log WHERE to_address = ?").bind(String(session.user.email ?? "").toLowerCase()),
+          // D1 does not enforce FKs — declared cascades are inert. Delete the
+          // PII-bearing token rows and owned content explicitly (the API docs
+          // promise self-delete cascades the user's content objects).
+          env.DB.prepare("DELETE FROM email_verify_tokens WHERE user_id = ?").bind(session.user.id),
+          env.DB.prepare("DELETE FROM content_objects WHERE created_by = ?").bind(session.user.id),
           env.DB.prepare("DELETE FROM users WHERE id = ?").bind(session.user.id),
         ]);
         // Sync shard: no FK cascade across databases (see admin user delete).
@@ -10578,11 +11117,19 @@ export default {
         const endpoint = typeof body.endpoint === "string" ? body.endpoint : "generateContent";
         const model = (typeof body.model === "string" && body.model.trim()) || row.gemini_model || "gemini-3.5-flash-lite";
         if (!/^[a-zA-Z0-9._-]+$/.test(model)) return json({ error: "Invalid model name" }, 400, origin, log);
+        // Optional AI Gateway base (BYOK/passthrough): the USER key is still
+        // sent on every call, so inference stays on the user's own account.
+        // An instance admin only gains caching/rate limits/logs, never a bill.
+        const cfg = await readConfigForRequest<{ worker?: { ai?: { gatewayUrl?: unknown } } }>(env);
+        const rawGateway = cfg?.worker?.ai?.gatewayUrl;
+        const gatewayBase = typeof rawGateway === "string" && rawGateway.trim()
+          ? rawGateway.trim().replace(/\/+$/, "")
+          : "https://generativelanguage.googleapis.com/v1beta";
         if (!/^(generateContent|streamGenerateContent|countTokens)$/.test(endpoint)) {
-          const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(decryptedKey)}`, { method: "GET", headers: { "content-type": "application/json" } });
+          const r = await fetch(`${gatewayBase}/models?key=${encodeURIComponent(decryptedKey)}`, { method: "GET", headers: { "content-type": "application/json" } });
           return new Response(r.body, { status: r.status, headers: { "content-type": r.headers.get("content-type") || "application/json", "cache-control": "no-store", ...cors(origin), ...SECURITY_HEADERS } as any });
         }
-        const url2 = `https://generativelanguage.googleapis.com/v1beta/models/${model}:${endpoint}?key=${encodeURIComponent(decryptedKey)}`;
+        const url2 = `${gatewayBase}/models/${model}:${endpoint}?key=${encodeURIComponent(decryptedKey)}`;
         const r = await fetch(url2, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body.body ?? {}) });
         return new Response(r.body, { status: r.status, headers: { "content-type": r.headers.get("content-type") || "application/json", "cache-control": "no-store", ...cors(origin), ...SECURITY_HEADERS } as any });
       }

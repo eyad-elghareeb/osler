@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { CheckCircle2, ImagePlus, Plus, Trash2, Tags } from "lucide-react";
+import { CheckCircle2, ImagePlus, Plus, Trash2 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
 import { AnimatedDisclosure } from "@/components/osler/ui-primitives";

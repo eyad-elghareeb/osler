@@ -9,7 +9,6 @@
  * component just decides which items to show.
  */
 
-import * as React from "react";
 import {
   Eye,
   Pencil,
@@ -34,6 +33,8 @@ import {
   Upload,
   Pin,
   PinOff,
+  ArrowUp,
+  ArrowDown,
 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useToast } from "@/hooks/use-toast";
@@ -282,7 +283,26 @@ export function ExplorerContextMenu({ node, canManage, actions }: ExplorerContex
             )}
             {folderPinned ? t("admin.studio.unpinFolder") : t("admin.studio.pinFolder")}
           </ContextMenuItem>
-        )}        {folderHasStaged && (
+        )}
+        {!isDrafts && !actions.reordering && (
+          (actions.onMoveUp && actions.canMoveUp?.(node) !== false) ||
+          (actions.onMoveDown && actions.canMoveDown?.(node) !== false)
+        ) && (
+          <>
+            <ContextMenuSeparator />
+            {actions.onMoveUp && actions.canMoveUp?.(node) !== false && (
+              <ContextMenuItem onClick={() => actions.onMoveUp?.(node)}>
+                <ArrowUp className="size-3.5 me-2" /> {t("admin.studio.reorderUp")}
+              </ContextMenuItem>
+            )}
+            {actions.onMoveDown && actions.canMoveDown?.(node) !== false && (
+              <ContextMenuItem onClick={() => actions.onMoveDown?.(node)}>
+                <ArrowDown className="size-3.5 me-2" /> {t("admin.studio.reorderDown")}
+              </ContextMenuItem>
+            )}
+          </>
+        )}
+        {folderHasStaged && (
           <>
             <ContextMenuItem onClick={() => actions.onPublishStaged(node)}>
               <Sparkles className="size-3.5 me-2" /> {t("admin.studio.publishStaged")}

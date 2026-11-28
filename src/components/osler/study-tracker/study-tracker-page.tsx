@@ -8,7 +8,7 @@
  */
 
 import * as React from "react";
-import { motion } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import { GraduationCap, ListPlus, MoreHorizontal, Pencil, Plus, SquareKanban, Trash2 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { toast } from "@/hooks/use-toast";
@@ -27,7 +27,6 @@ import {
   updateItem,
   useTracker,
   groupLanes,
-  todayLocal,
   type TrackerBoard,
   type TrackerGroupBy,
   type TrackerItem,
@@ -344,7 +343,7 @@ export function StudyTrackerPage() {
             )}
           </div>
 
-          <motion.div
+          <Motion.div
             key={`${board.id}-${view}`}
             initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
@@ -379,7 +378,7 @@ export function StudyTrackerPage() {
                 onOpenItem={openEditorFor}
               />
             )}
-          </motion.div>
+          </Motion.div>
         </div>
       )}
 

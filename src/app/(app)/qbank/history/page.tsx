@@ -1,6 +1,5 @@
 "use client";
 
-import * as React from "react";
 import { SessionHistoryView } from "@/components/osler/session-history";
 import { RouteReady } from "@/components/osler/route-ready";
 

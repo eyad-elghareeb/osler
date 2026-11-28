@@ -1,11 +1,11 @@
 "use client";
 
 import * as React from "react";
-import { ClipboardCheck, Check, Pause, Sparkles, BookOpen, PenTool, Activity, Keyboard, Layers, Video as VideoIcon, FileBadge } from "lucide-react";
-import { contentToQuestions as poolContentToQuestions, countQuestions as poolCountQuestions, buildQuestionPool, type OnlyMode, type PoolQuestion } from "@/lib/osler/qbank-pool";
+import { ClipboardCheck, Check, Sparkles, BookOpen, PenTool, Activity, Layers, Video as VideoIcon, FileBadge } from "lucide-react";
+import { contentToQuestions as poolContentToQuestions, countQuestions as poolCountQuestions, type OnlyMode, type PoolQuestion } from "@/lib/osler/qbank-pool";
 import type { AnyContent, ContentImage, EngineType, ContentTreeNode } from "@/lib/osler/types";
 import { sessions, type SavedSession, type WrittenDraft, type HighlightItem } from "@/lib/osler/storage";
-import { renderRichText, resolveContentAsset } from "@/lib/osler/richtext";
+import { resolveContentAsset } from "@/lib/osler/richtext";
 import { HIGHLIGHT_COLOR_KEYS } from "@/lib/osler/highlight-palette";
 import { cn } from "@/lib/utils";
 import { parseBinding, chordMatches } from "@/lib/osler/shortcuts";
@@ -296,6 +296,21 @@ export interface SessionQuestionChild {
   explanation?: string;
 }
 
+/** Pool questions from different packs routinely share bare ids (q1, q2…).
+ *  Stamp times under a composite key; fall back to the legacy bare key when
+ *  reading sessions saved before this change. */
+export function questionTimeKey(q: { id: string; sourceUid?: string }): string {
+  return q.sourceUid ? `${q.sourceUid}|${q.id}` : q.id;
+}
+
+export function readQuestionTimeMs(
+  times: Record<string, number> | undefined,
+  q: { id: string; sourceUid?: string },
+): number | null {
+  if (!times) return null;
+  return times[questionTimeKey(q)] ?? times[q.id] ?? null;
+}
+
 export interface SessionQuestion {
   id: string;
   stem: string;
@@ -334,6 +349,39 @@ export interface SessionQuestion {
   examWritten?: boolean;
 }
 export type PackEntry = { node: ContentTreeNode; content: AnyContent | null };
+
+/**
+ * Whether a question has actually been answered, across every engine and mode.
+ * MCQs carry a stored `answers[i]` from selection (including timed attempts
+ * that reveal only at the end); non-MCQs are answered once revealed with a
+ * rating/rubric/draft. Using `revealed` alone misreports both an in-progress
+ * timed attempt (0 answered) and a completed one with skipped MCQs (all answered).
+ */
+export function questionIsAnswered(session: SessionData, q: SessionQuestion, idx: number): boolean {
+  // A stored selection is an answer in every mode — including scheduled exams,
+  // whose questions are key-stripped (correct:-1) and never reveal locally.
+  if (session.answers[idx] !== undefined) return true;
+  // A key-stripped exam written question carries its answer in the draft.
+  if (q.examWritten && session.writtenDrafts[q.id]?.text?.trim()) return true;
+  // A normal MCQ with no stored selection was skipped. `revealed` is set
+  // wholesale at the end of a timed test, so it must NOT count as answered.
+  if (q.correct >= 0) return false;
+  if (!session.revealed[idx]) return false;
+  if (session.engine === "flashcard" && !q.rubric?.length) return session.ratings[q.id] != null;
+  if (q.rubric && q.rubric.length > 0) return (session.rubricState[q.id] ?? []).some(Boolean);
+  return true; // written/OSCE: a revealed response counts as answered
+}
+
+/** Unified per-question outcome — MCQ, written/OSCE rubric, or flashcard rating. */
+export function questionIsCorrect(session: SessionData, q: SessionQuestion, idx: number): boolean {
+  if (!session.revealed[idx]) return false;
+  if (q.correct >= 0) return session.answers[idx] === q.correct;
+  if (session.engine === "flashcard" && !q.rubric?.length) return session.ratings[q.id] === "easy";
+  if (q.rubric && q.rubric.length > 0) {
+    return (session.rubricState[q.id] ?? []).filter(Boolean).length / q.rubric.length >= WRITTEN_PASSING_PERCENT / 100;
+  }
+  return false;
+}
 /* ─────────────────────────────────────────────────────────────────────────
  * CONTENT TAB — Grid of premade content packs grouped by engine type
  * ───────────────────────────────────────────────────────────────────────── */
@@ -550,31 +598,13 @@ export function remapSessionIndexMaps(
 
 export function saveSession(s: SessionData) {
   const total = s.questions.length;
-  const answeredCount = Object.keys(s.answers).filter(
-    (k) => s.answers[+k] !== undefined
-  ).length;
-  const mcqCorrect = s.questions.filter(
-    (q, i) => s.revealed[i] && s.answers[i] === q.correct
-  ).length;
-  const nonMcqCorrect = s.questions.filter((q, i) => {
-    if (q.correct >= 0) return false;
-    if (!s.revealed[i]) return false;
-    if (s.engine === "flashcard") return s.ratings[q.id] === "easy";
-    // Rubric-graded written questions count wherever they appear — pure
-    // written/OSCE sessions as well as quiz/bank/mixed sessions that now
-    // freely include written questions.
-    if (q.rubric && q.rubric.length > 0) {
-      const rubric = s.rubricState[q.id] ?? [];
-      return (
-        q.rubric &&
-        q.rubric.length > 0 &&
-        rubric.filter(Boolean).length / q.rubric.length >= WRITTEN_PASSING_PERCENT / 100
-      );
-    }
-    return false;
-  }).length;
-  const correctCount = mcqCorrect + nonMcqCorrect;
-  const incorrectCount = answeredCount - mcqCorrect;
+  let answeredCount = 0;
+  let correctCount = 0;
+  s.questions.forEach((q, i) => {
+    if (questionIsAnswered(s, q, i)) answeredCount++;
+    if (questionIsCorrect(s, q, i)) correctCount++;
+  });
+  const incorrectCount = answeredCount - correctCount;
   const flaggedCount = Object.values(s.flagged).filter(Boolean).length;
 
   // P2-6: persist questionRefs (id+sourceUid parallel to the questions array),

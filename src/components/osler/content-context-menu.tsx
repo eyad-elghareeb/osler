@@ -32,7 +32,7 @@
  */
 
 import * as React from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { m as Motion, AnimatePresence } from "framer-motion";
 import { Copy, Link2, Share2, FileDown, Download } from "lucide-react";
 import { useI18n } from "./i18n-provider";
 import { useToast } from "@/hooks/use-toast";
@@ -355,7 +355,7 @@ export function ContentContextMenu() {
   return (
     <AnimatePresence>
       {open && visibleItems.length > 0 && (
-        <motion.div
+        <Motion.div
           ref={menuRef}
           initial={{ opacity: 0, scale: 0.96 }}
           animate={{ opacity: 1, scale: 1 }}
@@ -385,7 +385,7 @@ export function ContentContextMenu() {
               <span className="flex-1">{item.label}</span>
             </button>
           ))}
-        </motion.div>
+        </Motion.div>
       )}
     </AnimatePresence>
   );

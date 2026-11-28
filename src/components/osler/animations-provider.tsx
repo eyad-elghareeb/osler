@@ -14,7 +14,7 @@
  */
 
 import * as React from "react";
-import { MotionConfig } from "framer-motion";
+import { LazyMotion, MotionConfig } from "framer-motion";
 import {
   useAnimationsEnabled,
   applyAnimationsFlag,
@@ -23,6 +23,9 @@ import {
 } from "@/lib/osler/motion";
 import { isBlurEffectsEnabled, applyBlurEffectsFlag } from "@/lib/osler/native";
 import { applyPerformanceTier } from "@/lib/osler/performance";
+
+const loadMotionFeatures = () =>
+  import("@/lib/osler/motion-features").then((mod) => mod.default);
 
 export function AnimationsProvider({ children }: { children: React.ReactNode }) {
   const enabled = useAnimationsEnabled();
@@ -52,8 +55,10 @@ export function AnimationsProvider({ children }: { children: React.ReactNode }) 
   }, []);
 
   return (
-    <MotionConfig reducedMotion={enabled ? "user" : "always"} transition={MOTION_TRANSITION.normal}>
-      {children}
-    </MotionConfig>
+    <LazyMotion features={loadMotionFeatures}>
+      <MotionConfig reducedMotion={enabled ? "user" : "always"} transition={MOTION_TRANSITION.normal}>
+        {children}
+      </MotionConfig>
+    </LazyMotion>
   );
 }

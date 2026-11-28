@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { m as Motion, AnimatePresence } from "framer-motion";
 import { springSoft } from "@/lib/osler/motion";
 import {
   X,
@@ -17,8 +17,6 @@ import {
   History,
   Sun,
   Moon,
-  Plus,
-  Minus,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -36,7 +34,6 @@ import {
 import {
   SettingsSection as Section,
   SettingsField as Field,
-  SettingsStepper as Stepper,
   TypographyControls,
   TypographyIcon as TypeIcon,
 } from "./settings-controls";
@@ -163,7 +160,7 @@ export function QuizSettingsPanel({
               <button
                 onClick={() => { haptic("selection"); setVariant("light"); }}
                 className={cn(
-                  "flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg border transition-all",
+                  "flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg border transition-colors",
                   !isDark
                     ? "border-primary bg-primary/5 text-primary"
                     : "border-border hover:border-primary/40 text-muted-foreground"
@@ -175,7 +172,7 @@ export function QuizSettingsPanel({
               <button
                 onClick={() => { haptic("selection"); setVariant("dark"); }}
                 className={cn(
-                  "flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg border transition-all",
+                  "flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg border transition-colors",
                   isDark
                     ? "border-primary bg-primary/5 text-primary"
                     : "border-border hover:border-primary/40 text-muted-foreground"
@@ -317,7 +314,7 @@ export function QuizSettingsPanel({
                     key={sec}
                     onClick={() => update({ timerWarnSec: sec })}
                     className={cn(
-                      "px-2 py-2 rounded-lg border text-xs transition-all tabular-nums",
+                      "px-2 py-2 rounded-lg border text-xs transition-colors tabular-nums",
                       (settings.timerWarnSec ?? 300) === sec
                         ? "border-primary bg-primary/5 text-primary"
                         : "border-border hover:border-primary/40 text-muted-foreground"
@@ -353,7 +350,7 @@ export function QuizSettingsPanel({
                 <button
                   onClick={() => { haptic("selection"); update({ proximitySidebar: !settings.proximitySidebar }); }}
                   className={cn(
-                    "mt-2 flex w-full items-center justify-between gap-3 rounded-lg border px-3 py-2.5 text-start transition-all",
+                    "mt-2 flex w-full items-center justify-between gap-3 rounded-lg border px-3 py-2.5 text-start transition-colors",
                     settings.proximitySidebar
                       ? "border-primary bg-primary/5"
                       : "border-border hover:border-primary/40"
@@ -391,7 +388,7 @@ export function QuizSettingsPanel({
                 <button
                   onClick={() => update({ progressResolution: "override" })}
                   className={cn(
-                    "px-2 py-2.5 rounded-lg border transition-all text-start",
+                    "px-2 py-2.5 rounded-lg border transition-colors text-start",
                     (settings.progressResolution ?? "override") === "override"
                       ? "border-primary bg-primary/5 text-primary"
                       : "border-border hover:border-primary/40 text-muted-foreground"
@@ -403,7 +400,7 @@ export function QuizSettingsPanel({
                 <button
                   onClick={() => update({ progressResolution: "accumulate" })}
                   className={cn(
-                    "px-2 py-2.5 rounded-lg border transition-all text-start",
+                    "px-2 py-2.5 rounded-lg border transition-colors text-start",
                     settings.progressResolution === "accumulate"
                       ? "border-primary bg-primary/5 text-primary"
                       : "border-border hover:border-primary/40 text-muted-foreground"
@@ -435,7 +432,7 @@ export function QuizSettingsPanel({
                     key={opt.id}
                     onClick={() => update({ questionAlign: opt.id })}
                     className={cn(
-                      "flex flex-col items-center gap-1.5 px-2 py-3 rounded-lg border transition-all",
+                      "flex flex-col items-center gap-1.5 px-2 py-3 rounded-lg border transition-colors",
                       active
                         ? "border-primary bg-primary/5 text-primary"
                         : "border-border hover:border-primary/40 text-muted-foreground"
@@ -459,7 +456,7 @@ export function QuizSettingsPanel({
             onClick={() => reset()}
             className="w-full h-9 rounded-lg"
           >
-            <RotateCcw className="size-3.5 mr-1.5" />
+            <RotateCcw className="size-3.5 me-1.5" />
             {t("qbank.settings.reset")}
           </Button>
         </div>
@@ -470,7 +467,7 @@ export function QuizSettingsPanel({
   return (
     <AnimatePresence>
       {open && (
-        <motion.div
+        <Motion.div
           initial={isPhone ? { y: "100%", opacity: 0 } : { x: rtl ? -360 : 360, opacity: 0 }}
           animate={isPhone ? { y: 0, opacity: 1 } : { x: 0, opacity: 1 }}
           exit={isPhone ? { y: "100%", opacity: 0 } : { x: rtl ? -360 : 360, opacity: 0 }}
@@ -505,7 +502,7 @@ export function QuizSettingsPanel({
             />
           )}
           {content}
-        </motion.div>
+        </Motion.div>
       )}
     </AnimatePresence>
   );
@@ -529,7 +526,7 @@ function LayoutOption({
     <button
       onClick={onClick}
       className={cn(
-        "flex flex-col items-start gap-1 px-3 py-2.5 rounded-lg border text-start transition-all",
+        "flex flex-col items-start gap-1 px-3 py-2.5 rounded-lg border text-start transition-colors",
         active
           ? "border-primary bg-primary/5 text-primary"
           : "border-border hover:border-primary/40 text-muted-foreground"

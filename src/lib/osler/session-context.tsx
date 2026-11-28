@@ -5,8 +5,6 @@ import { useRouter } from "next/navigation";
 import {
   CLOUD_SYNC_PREF_EVENT,
   CloudApiError,
-  cloudEnabled,
-  clearCloudSession,
   consumeGoogleLogin,
   fetchRemoteDataSummary,
   getCloudSyncEnabled,
@@ -17,19 +15,20 @@ import {
   pushAllToCloud,
   readCloudSession,
   readStoredCloudSession,
+  readCloudSessionFromMirror,
   restoreCloudSession,
   SESSION_EXPIRED_FLAG,
   sessionNeedsRefresh,
   startCloudSync,
   logoutCloudAccount,
+  clearCloudSession,
   subscribeSessionChanges,
   type CloudSession,
 } from "@/lib/osler/cloud";
 import { flushPendingTickets } from "@/lib/osler/support";
 import { maybeReportGuestPresence } from "@/lib/osler/guest-presence";
-import { getConfig, isConfigCached } from "@/lib/osler/config";
+import { getConfig, isConfigCached, loadBootConfig, loadConfig } from "@/lib/osler/config";
 import { hasConflict, claimGuestScopedSettings, setActiveAccountScope, storage, type DataSummary } from "@/lib/osler/storage";
-import { isConstrainedDevice } from "@/lib/osler/performance";
 
 interface SessionContextType {
   username: string | null;
@@ -180,32 +179,11 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
     if (!mayRevive) setLoading(false);
   }, []);
 
-  // PDF fonts expand to several megabytes once decoded to base64. Do not do
-  // that work at startup on constrained Android devices: exports load them
-  // immediately before generating instead. Capable devices retain a delayed
-  // idle warm-up so their first export remains instant.
-  React.useEffect(() => {
-    if (isConstrainedDevice()) return;
-    let cancelled = false;
-    const warm = () => {
-      if (cancelled) return;
-      void import("@/lib/osler/pdf-fonts").then(({ loadPdfFonts }) => loadPdfFonts());
-    };
-    const host = window as Window & {
-      requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number;
-      cancelIdleCallback?: (handle: number) => void;
-    };
-    const canIdle = "requestIdleCallback" in host;
-    const handle = canIdle
-      ? host.requestIdleCallback!(warm, { timeout: 12_000 })
-      : window.setTimeout(warm, 8_000);
-    return () => {
-      cancelled = true;
-      if (canIdle) host.cancelIdleCallback?.(handle);
-      else window.clearTimeout(handle);
-    };
-  }, []);
-
+  // PDF font data is intentionally NOT warmed at boot: it is ~2.9 MB of TTF
+  // files decoded to base64 on the main thread. The PDF module awaits
+  // `loadPdfFonts()` immediately before every export (src/lib/osler/pdf/index.ts),
+  // so removing this idle warm-up costs nothing except a little latency on
+  // the first export while the files are fetched from the SW/browser cache.
   /**
    * Persist a local-mode username to sessionStorage (per-tab) + localStorage
    * (cross-tab mirror). Cloud sessions are handled by `saveCloudSession()` in
@@ -234,7 +212,11 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
     void (async () => {
       let refreshFailed = false;
       try {
-        const isCloud = await cloudEnabled();
+        // Read the static config only — never await the cross-origin Worker
+        // overlay here. Warm the full overlay in the background instead.
+        const bootConfig = await loadBootConfig();
+        const isCloud = !!bootConfig.cloud.enabled;
+        void loadConfig();
 
         // 1. Valid cloud session — sessionStorage fast path, then the
         //    localStorage mirror (so a new tab / browser restart keeps the
@@ -243,9 +225,9 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
           const cSession = readCloudSession();
           if (!cancelled && cSession) {
             // Trust the stored session for initial render. If it turns out
-            // stale/revoked, the cloud sync loop detects the 401 and fires
-            // `osler-cloud-session-expired`, which degrades to local mode
-            // instead of logging the user out.
+            // stale/revoked, the 401 path fires `osler-cloud-session-expired`;
+            // when silent rotation also fails we clear the credentials and
+            // sign out to /login with an explanatory flag.
             setCloudSession(cSession);
             setUsername(cSession.user.displayName);
             setLoading(false);
@@ -259,7 +241,22 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
           //    never show a "logged in" shell without a usable token.
           const stored = readStoredCloudSession();
           if (!cancelled && stored) {
-            const refreshed = await restoreCloudSession(stored);
+            // A wedged radio / captive portal can leave a rotation fetch
+            // hanging forever. Bound boot restoration; a timeout is transient,
+            // not an expired credential, so don't flag SESSION_EXPIRED_FLAG.
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            const result = await Promise.race([
+              restoreCloudSession(stored).then((s) => ({ timedOut: false, session: s })),
+              new Promise<{ timedOut: true; session: null }>((resolve) => {
+                timer = setTimeout(() => resolve({ timedOut: true, session: null }), 8000);
+              }),
+            ]);
+            if (timer) clearTimeout(timer);
+            if (result.timedOut) {
+              if (!cancelled) setLoading(false);
+              return;
+            }
+            const refreshed = result.session;
             if (!cancelled && refreshed) {
               setCloudSession(refreshed);
               setUsername(refreshed.user.displayName);
@@ -273,7 +270,10 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
         // 3. Local guest session (no cloud, or no valid cloud session on this
         //    device). sessionStorage fast path, then the localStorage mirror.
         const storedLocal = sessionStorage.getItem(LOCAL_SESSION_KEY) ?? localStorage.getItem(LOCAL_SESSION_KEY);
-        if (!cancelled && storedLocal) {
+        // A dead cloud session must not silently degrade to a guest name
+        // left over from an older local login — that hides the expiry from
+        // the user and stops cloud sync without explanation.
+        if (!cancelled && storedLocal && !refreshFailed) {
           setUsername(storedLocal);
           setLoading(false);
           // Count the guest by name for admin statistics (throttled,
@@ -328,6 +328,9 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
     void consumeGoogleLogin(ticket)
       .then((session) => {
         if (cancelled) return;
+        // Clear any stale guest identity on every cloud sign-in route,
+        // including OAuth ticket consumption (this callback precedes login()).
+        persistLocalUsername(null);
         setCloudSession(session);
         setUsername(session.user.displayName);
         // Clean up the URL.
@@ -661,6 +664,11 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
   React.useEffect(() => {
     const unsub = subscribeSessionChanges((kind, name) => {
       if (kind === "logout") {
+        // The originating tab cleared the shared mirror, but THIS tab still
+        // holds a sessionStorage copy — without clearing it a reload would
+        // resurrect a signed-in UI with a revoked token.
+        clearCloudSession({ notify: "none" });
+        persistLocalUsername(null);
         setCloudSession(null);
         setUsername(null);
       } else if (kind === "expired") {
@@ -671,14 +679,28 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
             setCloudSession(restored);
             setUsername(restored.user.displayName);
           } else if (cloudSessionRef.current) {
+            clearCloudSession({ notify: "none" });
+            persistLocalUsername(null);
             signOutToLogin();
           }
         });
       } else if (kind === "login" && name) {
-        // Another tab logged in — the full session was written to the shared
-        // localStorage mirror, so this tab's UI can safely surface the name
-        // (the next readCloudSession / refresh picks up the real token).
-        if (!username) setUsername(name);
+        // Another tab logged in — adopt its session into this tab too. The
+        // shared localStorage mirror holds the winning token; this tab's
+        // sessionStorage copy may be an older account or a guest, so read the
+        // mirror explicitly rather than trusting the stale per-tab copy.
+        const adopted = readCloudSessionFromMirror();
+        if (adopted && adopted.expiresAt > Date.now()) {
+          // readCloudSessionFromMirror already replaced this tab's stale
+          // sessionStorage copy with the mirror's winning session. Do NOT call
+          // clearCloudSession here — that would wipe the shared localStorage
+          // mirror AND the persistent refresh token for every tab.
+          setCloudSession(adopted);
+          setUsername(adopted.user.displayName);
+        } else {
+          persistLocalUsername(null);
+          setUsername(name);
+        }
       }
     });
     return unsub;
@@ -697,6 +719,9 @@ export function OslerSessionProvider({ children }: { children: React.ReactNode }
     (name: string, cSession?: CloudSession | null) => {
       const sessionToUse = cSession ?? readCloudSession();
       if (sessionToUse) {
+        // A cloud session supersedes any previous guest identity — leaving
+        // the local key behind resurrects it on a later failed cloud refresh.
+        persistLocalUsername(null);
         setCloudSession(sessionToUse);
         setUsername(sessionToUse.user.displayName);
       } else {

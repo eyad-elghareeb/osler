@@ -131,3 +131,26 @@ describe("countTreeNodes", () => {
     expect(countTreeNodes(tree)).toEqual({ lectures: 3, folders: 2 });
   });
 });
+
+describe("curriculum sync fixes", () => {
+  it("rebuilds a folder/lecture tree from a legacy courses-only seed", async () => {
+    const h = makeEnv();
+    h.stored.set(CONFIG_KEY, JSON.stringify({
+      curriculum: { courses: [{ id: "c1", name: "Cardiology", lectures: [{ id: "l1", name: "ECG" }] }] },
+    }));
+    const doc = await readCurriculumDoc(h.env);
+    expect(doc.tree).toHaveLength(1);
+    expect((doc.tree[0] as any).children[0]).toMatchObject({ id: "l1", type: "lecture" });
+  });
+
+  it("rejects a non-external link without a uid (the client would drop it)", () => {
+    expect(() => validateCurriculumTree([lecture("l1", "A", { links: [{ kind: "qbank", title: "ECG" }] })])).toThrow(/need a uid/);
+  });
+
+  it("does not serve a stale cached doc after a write", async () => {
+    const h = makeEnv();
+    expect((await readCurriculumDoc(h.env)).tree).toHaveLength(0);
+    await writeCurriculumDoc(h.env, { tree: [folder("f1", "Cardio")] }, "admin-1");
+    expect((await readCurriculumDoc(h.env)).tree).toHaveLength(1);
+  });
+});

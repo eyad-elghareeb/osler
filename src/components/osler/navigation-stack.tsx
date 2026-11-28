@@ -53,7 +53,7 @@
  */
 
 import * as React from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { m as Motion, AnimatePresence } from "framer-motion";
 import { cn } from "@/lib/utils";
 import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
 import { MOTION_SPRING, MOTION_TRANSITION } from "@/lib/osler/motion";
@@ -150,14 +150,14 @@ export function NavigationStack({
           fading in from behind" effect. The dim is a calm tween (springs can
           overshoot opacity past 1 and flash) and stays shallow (0.85) so
           rapid folder drilling doesn't strobe the home layer. */}
-      <motion.div
+      <Motion.div
         initial={false}
         animate={{ opacity: hasPages ? 0.85 : 1 }}
         transition={MOTION_TRANSITION.normal}
         className={cn("absolute inset-0", homeClassName)}
       >
         {home}
-      </motion.div>
+      </Motion.div>
 
       {/* Stacked subpage overlays — each slides in from the inline-end
           side. Only the topmost is draggable (gets `dismissProps`); the
@@ -174,7 +174,7 @@ export function NavigationStack({
               ? `navstack-page-${String(page.key)}`
               : `navstack-page-${idx}`;
           return (
-            <motion.div
+            <Motion.div
               key={layerKey}
               initial={{ x: enterX }}
               animate={{ x: 0 }}
@@ -190,7 +190,7 @@ export function NavigationStack({
               )}
             >
               {page}
-            </motion.div>
+            </Motion.div>
           );
         })}
       </AnimatePresence>

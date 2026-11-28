@@ -1,7 +1,6 @@
 "use client";
 
-import * as React from "react";
-import { motion, useReducedMotion } from "framer-motion";
+import { m as Motion, useReducedMotion } from "framer-motion";
 import { cn } from "@/lib/utils";
 
 export interface ActivityRingData {
@@ -94,7 +93,7 @@ export function ActivityRings({
               />
 
               {/* Main Progress Arc */}
-              <motion.circle
+              <Motion.circle
                 cx={center}
                 cy={center}
                 r={radius}
@@ -110,7 +109,7 @@ export function ActivityRings({
 
               {/* Overachievement Ring Arc (Apple Fitness style overlapping glow) */}
               {overFraction > 0 && (
-                <motion.circle
+                <Motion.circle
                   cx={center}
                   cy={center}
                   r={radius}

@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion, animate } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import { ClipboardCheck, Plus, Activity, Grid3x3, FileBadge } from "lucide-react";
 import { loadCategoryTree, getCachedCategoryTree, loadContentByUid, flattenTree, ENGINE_META } from "@/lib/osler/content";
 import { type PoolQuestion, type OnlyMode } from "@/lib/osler/qbank-pool";
@@ -264,7 +264,7 @@ export function HomeView({
         {/* Page header — mobile: animates away on scroll-down exactly like
             the app scroll-away bar (height + staggered opacity via the
             collapseBar preset), leaving the lean 3-tab strip. Desktop: static. */}
-        <motion.div
+        <Motion.div
           initial={false}
           animate={{
             height: headerCollapsed ? 0 : "auto",
@@ -287,7 +287,7 @@ export function HomeView({
               subtitle={activeTab === "exams" ? t("exam.hub.subtitle") : t("qbank.home.subtitle")}
             />
           </div>
-        </motion.div>
+        </Motion.div>
         {/* Tab bar — in-flow sibling above the scroller (nothing renders
             behind it), so it stays opaque; no backdrop blur to pay for on
             every frame of the collapse. Shadow flips instantly rather than
@@ -342,13 +342,13 @@ export function HomeView({
 
         {/* Content zone — fills remaining height; each tab owns its own
             padding and scroll so we don't double-apply horizontal padding.
-            Keyed motion.div gives an enter-only fade on tab switch — no exit
+            Keyed Motion.div gives an enter-only fade on tab switch — no exit
             animation, which blanked the pane between tabs. */}
         <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
           {/* WEBKIT-FLEX-HEIGHT FIX: flex sizing (no `h-full` percentage chain)
               down to the tab content — older WebKit treats flexed heights as
               indefinite for percentage children, collapsing the pane. */}
-          <motion.div
+          <Motion.div
             key={activeTab}
             initial={{ opacity: 0, y: 4 }}
             animate={{ opacity: 1, y: 0 }}
@@ -402,7 +402,7 @@ export function HomeView({
                   <ExamsView onStartExam={onStartExam} examFocus={examFocus} />
                 </div>
               )}
-          </motion.div>
+          </Motion.div>
         </div>
       </div>
 

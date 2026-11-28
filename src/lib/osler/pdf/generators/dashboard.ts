@@ -10,6 +10,7 @@ import { F, hs } from "../fonts";
 import { makeT, tlabel, tracked, trunc } from "../text";
 import { PdfDoc } from "../doc";
 import type { DashboardPdfConfig } from "../types";
+import { applyPdfBranding } from "../branding";
 
 export function generateDashboardPdf(cfg: DashboardPdfConfig): jsPDF {
   const opts = cfg.opts;
@@ -21,7 +22,7 @@ export function generateDashboardPdf(cfg: DashboardPdfConfig): jsPDF {
 
   if (opts.includeCover) {
     doc.drawCover(
-      {
+      applyPdfBranding({
         title: opts.title || t("pdf.tpl.userProgress", { name: cfg.username }),
         subtitle: opts.subtitle || t("pdf.tpl.report"),
         eyebrow: t("pdf.tpl.oslerReport"),
@@ -30,7 +31,7 @@ export function generateDashboardPdf(cfg: DashboardPdfConfig): jsPDF {
         logoDataUrl: opts.logoDataUrl,
         features: [t("pdf.tpl.feature.overallAccuracy"), t("pdf.tpl.feature.packBreakdownFeature"), t("pdf.tpl.feature.studyStats")],
         footerNote: t("pdf.tpl.preparedByOsler"),
-      },
+      }, opts.branding),
       cfg.stats.attempted,
       cfg.stats.packs,
     );

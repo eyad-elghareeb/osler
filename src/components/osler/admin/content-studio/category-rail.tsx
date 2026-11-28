@@ -177,7 +177,7 @@ function ShortcutGroup({
 }) {
   return (
     <div className="mb-1">
-      <div className="px-1.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+      <div className="px-1.5 pb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
         {label}
       </div>
       <div className="flex flex-col gap-0.5">
@@ -198,7 +198,7 @@ function ShortcutGroup({
               <FileText className="size-3.5 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-[11px] font-medium leading-tight">{item.title}</span>
-                <span className="block truncate text-[10px] leading-tight text-muted-foreground/70">{item.type}</span>
+                <span className="block truncate text-xs leading-tight text-muted-foreground/70">{item.type}</span>
               </span>
             </button>
             <span className="flex shrink-0 items-center opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
@@ -252,7 +252,7 @@ function PinnedFoldersGroup({
   const { t } = useI18n();
   return (
     <div className="mb-1">
-      <div className="px-1.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+      <div className="px-1.5 pb-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
         {t("admin.studio.pinnedFolders")}
       </div>
       <div className="flex flex-col gap-0.5">
@@ -283,7 +283,7 @@ function PinnedFoldersGroup({
                 <Folder className={cn("size-3.5 shrink-0", active ? "text-primary" : "text-muted-foreground")} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[11px] font-medium leading-tight">{name}</span>
-                  <span className="block truncate text-[10px] leading-tight text-muted-foreground/70">{folder}</span>
+                  <span className="block truncate text-xs leading-tight text-muted-foreground/70">{folder}</span>
                 </span>
               </button>
               {onUnpinFolder && (

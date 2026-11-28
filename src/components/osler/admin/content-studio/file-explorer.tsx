@@ -100,6 +100,15 @@ export interface ContextMenuActions {
   onPinFolder?: (node: ContentTreeNode) => void;
   /** Whether a folder is currently pinned. */
   isFolderPinned?: (node: ContentTreeNode) => boolean;
+  /** Move a folder/pack one position earlier among its siblings. */
+  onMoveUp?: (node: ContentTreeNode) => void;
+  /** Move a folder/pack one position later among its siblings. */
+  onMoveDown?: (node: ContentTreeNode) => void;
+  /** False at a boundary — the menu item is hidden rather than inert. */
+  canMoveUp?: (node: ContentTreeNode) => boolean;
+  canMoveDown?: (node: ContentTreeNode) => boolean;
+  /** A reorder write is in flight. */
+  reordering?: boolean;
 }
 
 // ── Component ───────────────────────────────────────────────────────────────
@@ -625,11 +634,11 @@ function ListRow({
         />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1.5">
-            <span className="truncate font-semibold text-foreground text-xs">{node.name}</span>
+            <span className="truncate text-xs font-semibold text-foreground" title={node.name}>{node.name}</span>
             <NodeBadges node={node} variant="compact" />
           </div>
           {hasDistinctSlug && (
-            <p className="truncate font-mono text-[11px] text-muted-foreground/80">{rawKey}</p>
+            <p className="truncate font-mono text-[11px] text-muted-foreground/80" title={rawKey}>{rawKey}</p>
           )}
         </div>
       </div>

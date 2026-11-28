@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import { Calculator, X, History, Trash2 } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
@@ -335,15 +335,21 @@ export function CalculatorModal({ onClose }: { onClose: () => void }) {
       // (or any field on the page) pressed its buttons: `c` cleared the
       // equation, digits and `+`/`-` were swallowed into it.
       if (isTextInput(e.target)) return;
+      // Never hijack browser shortcuts (Ctrl/Cmd+C/V, Alt combos).
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === "Escape") { onClose(); return; }
-      if (e.key === "Enter") { (ref.current?.querySelector('[data-key="="]') as HTMLButtonElement)?.click(); return; }
-      if (e.key === "Backspace") { (ref.current?.querySelector('[data-key="←"]') as HTMLButtonElement)?.click(); return; }
-      if (e.key === "c" || e.key === "C") { (ref.current?.querySelector('[data-key="C"]') as HTMLButtonElement)?.click(); return; }
+      // Suppress the browser default: a keypad button keeps focus after a
+      // mouse click, so Enter would otherwise click it a SECOND time after
+      // our synthesized key (e.g. "7" + Enter → "77").
+      if (e.key === "Enter") { e.preventDefault(); (ref.current?.querySelector('[data-key="="]') as HTMLButtonElement)?.click(); return; }
+      if (e.key === "Backspace") { e.preventDefault(); (ref.current?.querySelector('[data-key="←"]') as HTMLButtonElement)?.click(); return; }
+      if (e.key === "c" || e.key === "C") { e.preventDefault(); (ref.current?.querySelector('[data-key="C"]') as HTMLButtonElement)?.click(); return; }
       // Keyboard ⇄ keypad mapping. "e" maps to Euler's constant like the
       // keypad; "p" gives π. Functions stay keypad-only.
       const map: Record<string, string> = { "*": "×", "/": "÷", "-": "−", p: "π", e: "e", "(": "(", ")": ")", "^": "^", "!": "!", "%": "%" };
       const mapped = map[e.key] ?? (/^[0-9.]$/.test(e.key) ? e.key : null);
       if (mapped) {
+        e.preventDefault();
         (ref.current?.querySelector(`[data-key="${CSS.escape(mapped)}"]`) as HTMLButtonElement)?.click();
       }
     };
@@ -383,8 +389,16 @@ export function CalculatorModal({ onClose }: { onClose: () => void }) {
       if (/^[0-9.]$/.test(key)) {
         // Continuing a number (after digit/dot) or after a clean start.
         if (eq === "0" && key !== ".") return key;
+        if (key === "." && last === ".") return eq; // no double decimal point
         if (/[0-9.]/.test(last) || last === "") return eq + key;
         return eq + "×" + key;
+      }
+      if (/^-?\d+(\.\d+)?$/.test(key)) {
+        // A complete recalled numeric value (MR/Ans), possibly multi-digit or
+        // negative. Single digits are handled above; this must precede the
+        // "no operand" guard so recall works on an empty equation.
+        if (lastIsValue) return eq + "×" + key;
+        return eq + key;
       }
       if (key === ")") {
         if (last === "(" || balancedParens(eq) <= 0) return eq;
@@ -486,7 +500,7 @@ export function CalculatorModal({ onClose }: { onClose: () => void }) {
   const numKeys = ["C", "←", "÷", "×", "7", "8", "9", "−", "4", "5", "6", "+", "1", "2", "3", "=", "0", "."] as const;
 
   return (
-    <motion.div
+    <Motion.div
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: 20 }}
@@ -641,6 +655,6 @@ export function CalculatorModal({ onClose }: { onClose: () => void }) {
           })}
         </div>
       </div>
-    </motion.div>
+    </Motion.div>
   );
 }

@@ -1,5 +1,7 @@
 "use client";
 
+import "@/app/milkdown-editor.css";
+
 /**
  * MilkdownEditor — a reusable, controlled WYSIWYG markdown editor built on
  * Milkdown's Crepe flavor (https://milkdown.dev/docs/recipes/react).
@@ -45,6 +47,7 @@ import { ensureAdminStrings } from "@/lib/osler/i18n";
 import { useToast } from "@/hooks/use-toast";
 import { CALLOUT_DEFAULT_TITLES, parseCalloutMarker } from "@/lib/osler/callouts";
 import { CALLOUT_MENU_TYPES, calloutIconSvg } from "@/lib/osler/callout-icons";
+import { sanitizeMarkdownLinks } from "@/lib/osler/markdown-sanitize";
 import {
   uploadImageForEditor,
   resolveImageForPreview,
@@ -57,6 +60,8 @@ import {
   useMermaidModal,
   renderMermaidToSvg,
 } from "@/components/osler/admin/editors/mermaid-editor";
+import { htmlEmbedsPlugin } from "@/components/osler/milkdown-html-embeds";
+import { useEmbedModal } from "@/components/osler/admin/editors/embed-editor";
 
 // ── Callout authoring helpers ────────────────────────────────────────────
 
@@ -176,109 +181,12 @@ const calloutProsePlugin = $prose(
     }),
 );
 
-// ── Inline HTML images ─────────────────────────────────────────────────
-//
-// Milkdown parses raw HTML in a markdown body into an `html` ATOM node whose
-// `toDOM` renders the tag as literal text inside a <span> (that is how the
-// markdown round-trips losslessly). So a card body carrying
-// `<img src="paste-37c758c….jpg">` — which is how the live flashcard packs
-// store every one of their images — displayed as that raw string in the editor
-// while rendering perfectly in the student session, and there was no way for an
-// author to tell the two apart.
-//
-// This node view renders such a node as the image it is, resolving the src
-// through the same base the rest of the admin uses (a draft's R2 key, not the
-// published URL). It is DISPLAY ONLY: the node's attrs and the serialized
-// markdown are untouched, so saving never rewrites authored content.
-
-/** The `src` of an `<img>` in an html-node value, or null when the value is not
- *  a single image tag (mixed inline HTML falls back to the plain text view). */
-function htmlImageSrc(value: string): { src: string; alt: string } | null {
-  const raw = value.trim();
-  // ONE self-contained image tag. `[^>]*?` cannot cross the closing bracket, so
-  // this rejects `<img ...> trailing text` and any non-image tag — both of
-  // which must keep rendering as their own text. (A second `/>?` test looked
-  // right and matched nothing: `\/?` is an OPTIONAL slash, not a slash before
-  // `>`, so the trailing `>` was never accepted.)
-  const tag = raw.match(/^<img\b([^>]*?)\/?>$/i);
-  if (!tag) return null;
-  const src = tag[1].match(/\bsrc=["']([^"']+)["']/i)?.[1];
-  if (!src) return null;
-  return { src, alt: tag[1].match(/\balt=["']([^"']*)["']/i)?.[1] ?? "" };
-}
-
-/** Node view for the `html` atom that renders an `<img>` as an image.
- *  `r2Ref` is the editor's live R2 base — node views are created once per
- *  document, so they read the ref rather than closing over a snapshot. */
-function inlineHtmlImagePlugin(
-  r2Ref: React.RefObject<{ r2KeyBase?: string; rawR2Key?: string }>,
-) {
-  return $prose(
-    () =>
-      new ProseMirrorPlugin({
-        props: {
-          nodeViews: {
-            html: (node) => {
-              const value = String(node.attrs.value ?? "");
-              const span = document.createElement("span");
-              const img = htmlImageSrc(value);
-              if (img) {
-                span.className = "osler-inline-image";
-                span.dataset.type = "html";
-                span.dataset.value = value;
-                const el = document.createElement("img");
-                const url = resolveImageForPreview(img.src, r2Ref.current ?? {});
-                // The admin API is Bearer-token only, and an <img> cannot send
-                // one — so an admin URL is fetched WITH the token and handed back
-                // as an object URL. A public URL goes straight on the element.
-                // Until it resolves, show the placeholder rather than firing
-                // onerror against an empty src.
-                if (needsAdminAuth(url)) {
-                  resolveAssetObjectUrl(url)
-                    .then((objectUrl) => { el.src = objectUrl; })
-                    .catch(() => { el.dispatchEvent(new Event("error")); });
-                } else {
-                  el.src = url;
-                }
-                el.alt = img.alt;
-                el.loading = "lazy";
-                el.decoding = "async";
-                // A missing asset must not read as "the editor is broken": show
-                // a labelled placeholder carrying the authored src, so an author
-                // sees exactly which reference failed to resolve.
-                el.onerror = () => {
-                  span.classList.add("osler-inline-image--missing");
-                  el.replaceWith(
-                    Object.assign(document.createElement("span"), {
-                      className: "osler-inline-image__missing-label",
-                      textContent: img.src,
-                    }),
-                  );
-                };
-                span.appendChild(el);
-              } else {
-                // Not an image tag — the same view Milkdown's own toDOM gives.
-                span.dataset.type = "html";
-                span.dataset.value = value;
-                span.textContent = value;
-              }
-              return {
-                dom: span,
-                // The atom's attrs are immutable in practice, but a node view
-                // must still answer `update`; false asks ProseMirror to rebuild.
-                update: (next: import("@milkdown/kit/prose/model").Node) =>
-                  next.type.name === "html" && String(next.attrs.value ?? "") === value,
-                // Nothing inside is editable content; without this ProseMirror
-                // re-reads the DOM and considers the node changed.
-                ignoreMutation: () => true,
-                stopEvent: () => true,
-              };
-            },
-          },
-        },
-      }),
-  );
-}
+// Embeds share one top-bar affordance; Crepe menus take raw SVG markup.
+const embedIcon = `
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+    <path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 1.6a8.4 8.4 0 0 1 0 16.8M3.8 9h16.4M3.8 15h16.4M12 3.6c2.2 2.2 3.4 5.1 3.4 8.4S14.2 18.2 12 20.4C9.8 18.2 8.6 15.3 8.6 12S9.8 5.8 12 3.6z"
+      fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+  </svg>`;
 
 // ── Mermaid top-bar icon ─────────────────────────────────────────────────
 
@@ -314,6 +222,9 @@ export interface MilkdownEditorProps {
    *  Enable only in long-form contexts that actually use mermaid diagrams
    *  (article editor, notes). Compact answer fields don't need it. */
   enableMermaid?: boolean;
+  /** Enable sandboxed iframe + widget embeds (default: false). Adds an embed
+   *  button to the top bar and two slash-menu items. */
+  enableEmbeds?: boolean;
   /** Show Crepe's always-visible top formatting bar (default: false).
    *  Enable only for long-form writing (article editor, notes). Compact
    *  answer fields use the inline selection bubble + slash menu instead. */
@@ -339,6 +250,8 @@ interface InnerEditorProps extends MilkdownEditorProps {
    *  code block at the cursor. Wired into the slash menu ("/" menu) when
    *  `enableMermaid` is set. */
   onSlashInsertMermaid?: (ctx: Ctx) => void;
+  onTopBarInsertEmbed?: () => void;
+  onSlashInsertEmbed?: (ctx: Ctx, kind: "iframe" | "widget") => void;
 }
 
 function InnerMilkdownEditor({
@@ -350,10 +263,13 @@ function InnerMilkdownEditor({
   rawR2Key,
   enableTopBar = false,
   enableMermaid = false,
+  enableEmbeds = false,
   enableImageUpload = true,
   registerCrepe,
   onTopBarInsertMermaid,
   onSlashInsertMermaid,
+  onTopBarInsertEmbed,
+  onSlashInsertEmbed,
 }: InnerEditorProps) {
   const { t } = useI18n();
   const { toast } = useToast();
@@ -365,10 +281,22 @@ function InnerMilkdownEditor({
   const crepeRef = React.useRef<Crepe | null>(null);
   const r2Ref = React.useRef<{ r2KeyBase?: string; rawR2Key?: string }>({ r2KeyBase, rawR2Key });
   r2Ref.current = { r2KeyBase, rawR2Key };
+
+  /** Resolve a markdown image reference for DOM display only. The document
+   *  keeps its canonical `images/foo.png` reference so drafts and published
+   *  articles agree; only the preview <img src> is rewritten. */
+  const resolveImageSrc = React.useCallback((src: string): string | Promise<string> => {
+    const url = resolveImageForPreview(src, r2Ref.current ?? {});
+    return needsAdminAuth(url) ? resolveAssetObjectUrl(url) : url;
+  }, []);
   const onTopBarInsertRef = React.useRef(onTopBarInsertMermaid);
   onTopBarInsertRef.current = onTopBarInsertMermaid;
   const onSlashInsertRef = React.useRef(onSlashInsertMermaid);
   onSlashInsertRef.current = onSlashInsertMermaid;
+  const onTopBarEmbedRef = React.useRef(onTopBarInsertEmbed);
+  onTopBarEmbedRef.current = onTopBarInsertEmbed;
+  const onSlashEmbedRef = React.useRef(onSlashInsertEmbed);
+  onSlashEmbedRef.current = onSlashInsertEmbed;
   const [uploading, setUploading] = React.useState(false);
 
   // ── Image upload handler ──────────────────────────────────────────────
@@ -396,9 +324,10 @@ function InnerMilkdownEditor({
             : t("admin.markdown.uploaded", { name: file.name }),
           description: result.key,
         });
-        const resolved = resolveImageForPreview(result.ref, { r2KeyBase: kb, rawR2Key: rk });
-        if (resolved && resolved !== result.ref) return resolved;
-        return result.dataUri || result.ref;
+        // Keep the canonical ref in the document. `proxyDomURL` resolves it
+        // for display; baking an auth-gated admin URL into the markdown would
+        // break the published student view.
+        return result.ref;
       } catch (err: any) {
         const msg = err?.message ?? String(err);
         toast({ title: t("admin.markdown.uploadFailed"), description: msg, variant: "destructive" });
@@ -440,7 +369,7 @@ function InnerMilkdownEditor({
 
     const crepe = new Crepe({
       root,
-      defaultValue: value,
+      defaultValue: sanitizeMarkdownLinks(value),
       features: {
         [Crepe.Feature.AI]: false,
         // TopBar (always-visible formatting bar) is opt-in via `enableTopBar`.
@@ -470,6 +399,7 @@ function InnerMilkdownEditor({
         [Crepe.Feature.ImageBlock]: {
           blockOnUpload: handleImageUpload,
           inlineOnUpload: handleImageUpload,
+          proxyDomURL: resolveImageSrc,
           blockUploadPlaceholderText: t("editor.uploading"),
           inlineUploadPlaceholderText: t("editor.uploading"),
         },
@@ -499,6 +429,13 @@ function InnerMilkdownEditor({
                     icon: mermaidIcon,
                     active: () => false,
                     onRun: () => onTopBarInsertRef.current?.(),
+                  });
+                }
+                if (enableEmbeds) {
+                  builder.getGroup("insert").addItem("embed", {
+                    icon: embedIcon,
+                    active: () => false,
+                    onRun: () => onTopBarEmbedRef.current?.(),
                   });
                 }
                 const calloutGroup = builder.addGroup("callout", t("editor.callout.group"));
@@ -555,6 +492,18 @@ function InnerMilkdownEditor({
                 onRun: (ctx) => onSlashInsertRef.current?.(ctx),
               });
             }
+            if (enableEmbeds) {
+              builder.getGroup("advanced").addItem("embed-iframe", {
+                label: t("editor.embed.insertIframe"),
+                icon: embedIcon,
+                onRun: (ctx) => onSlashEmbedRef.current?.(ctx, "iframe"),
+              });
+              builder.getGroup("advanced").addItem("embed-widget", {
+                label: t("editor.embed.insertWidget"),
+                icon: embedIcon,
+                onRun: (ctx) => onSlashEmbedRef.current?.(ctx, "widget"),
+              });
+            }
           },
         },
       },
@@ -571,10 +520,14 @@ function InnerMilkdownEditor({
     // only, works across every editor context (notes, answers, admin).
     crepe.editor.use(calloutProsePlugin);
 
-    // Raw inline `<img>` in a markdown body renders as the image it is. Live
-    // flashcard packs store every image this way, and the node view is the only
-    // thing standing between the author and a card whose images look broken.
-    crepe.editor.use(inlineHtmlImagePlugin(r2Ref));
+    // Raw HTML atoms (images, sandboxed iframes, widget placeholders) render
+    // as the thing they are instead of as literal tag text. Draft images go
+    // through the authenticated asset resolver; embeds are re-validated by the
+    // shared node view before any DOM is created.
+    crepe.editor.use(htmlEmbedsPlugin({
+      defaultTitle: t("editor.embed.embeddedContent"),
+      resolveImage: resolveImageSrc,
+    }));
 
     registerCrepe(crepe);
     crepeRef.current = crepe;
@@ -647,6 +600,7 @@ export function MilkdownEditor({
   rawR2Key,
   showCounters = true,
   enableMermaid = false,
+  enableEmbeds = false,
   enableTopBar = false,
   enableImageUpload = true,
 }: MilkdownEditorProps) {
@@ -657,6 +611,19 @@ export function MilkdownEditor({
   const [uploading, setUploading] = React.useState(false);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
   const { openModal, modal } = useMermaidModal();
+  // Embed insertion remembers whether the slash menu (cursor) or top bar
+  // (append) opened the dialog, so the chosen markup lands in the right place.
+  const embedTargetRef = React.useRef<Ctx | null>(null);
+  const { openIframe, openWidget, modal: embedModal } = useEmbedModal((markup) => {
+    const ctx = embedTargetRef.current;
+    embedTargetRef.current = null;
+    if (ctx) {
+      ctx.get(commandsCtx).call(clearTextInCurrentBlockCommand.key);
+      insert(markup)(ctx);
+    } else {
+      onChange(value + `\n\n${markup}\n\n`);
+    }
+  });
 
   // The mermaid flow-editor's strings live in the ADMIN i18n namespace —
   // admin surfaces mount it with that table already merged, but a student
@@ -810,6 +777,17 @@ export function MilkdownEditor({
     [openMermaid],
   );
 
+  // Embed keys live in the main i18n table, so the dialog must not wait on
+  // the ADMIN chunk — a failed admin import used to stop it opening at all.
+  const handleTopBarEmbed = React.useCallback(() => {
+    embedTargetRef.current = null;
+    openIframe();
+  }, [openIframe]);
+  const handleSlashEmbed = React.useCallback((ctx: Ctx, kind: "iframe" | "widget") => {
+    embedTargetRef.current = ctx;
+    if (kind === "iframe") openIframe(); else openWidget();
+  }, [openIframe, openWidget]);
+
   // Minimal word count — just the number, no "words" suffix, no chars/lines.
   const words = value.trim() ? value.trim().split(/\s+/).length : 0;
 
@@ -877,9 +855,12 @@ export function MilkdownEditor({
             rawR2Key={rawR2Key}
             enableTopBar={enableTopBar}
             enableMermaid={enableMermaid}
+            enableEmbeds={enableEmbeds}
             enableImageUpload={enableImageUpload}
             onTopBarInsertMermaid={handleInsertMermaid}
             onSlashInsertMermaid={handleSlashInsertMermaid}
+            onTopBarInsertEmbed={handleTopBarEmbed}
+            onSlashInsertEmbed={handleSlashEmbed}
             registerCrepe={registerCrepe}
           />
         </MilkdownProvider>
@@ -900,6 +881,8 @@ export function MilkdownEditor({
 
       {/* Mermaid editor modal */}
       {modal}
+      {/* Embed insert dialog */}
+      {embedModal}
     </div>
   );
 }

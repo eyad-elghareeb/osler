@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { m as Motion, AnimatePresence } from "framer-motion";
 import {
   Wifi,
   Smartphone,
@@ -197,7 +197,7 @@ export function NetworkSyncPanel() {
           clobbering each other. */}
       <AnimatePresence>
         {incoming.map((req) => (
-          <motion.div
+          <Motion.div
             key={req.peerId}
             initial={{ opacity: 0, y: 8, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -220,6 +220,17 @@ export function NetworkSyncPanel() {
                       progress: req.preview.progressCount,
                     })}
                   </p>
+                  {(() => {
+                    const ageSec = Math.max(0, Math.floor((Date.now() - req.receivedAt) / 1000));
+                    const age = ageSec < 60
+                      ? t("dash.timeAgo.justNow")
+                      : ageSec < 3600
+                        ? t("dash.timeAgo.minutes", { n: Math.floor(ageSec / 60) })
+                        : ageSec < 86400
+                          ? t("dash.timeAgo.hours", { n: Math.floor(ageSec / 3600) })
+                          : t("dash.timeAgo.days", { n: Math.floor(ageSec / 86400) });
+                    return <p className="text-[11px] text-muted-foreground mb-3">{age}</p>;
+                  })()}
                   <div className="flex gap-2">
                     <Button
                       size="sm"
@@ -249,7 +260,7 @@ export function NetworkSyncPanel() {
                 </div>
               </div>
             </Card>
-          </motion.div>
+          </Motion.div>
         ))}
       </AnimatePresence>
 

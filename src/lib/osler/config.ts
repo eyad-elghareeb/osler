@@ -198,6 +198,14 @@ export interface AiDefaultsConfig {
   enabled: boolean;
   /** Default temperature (0..1). */
   temperature: number;
+  /**
+   * Optional AI Gateway base URL for BYOK traffic, including the `/v1beta`
+   * suffix (e.g. https://gateway.ai.cloudflare.com/v1/<acct>/<gw>/google-ai-studio/v1beta).
+   * When set, browser-direct Gemini calls go through the gateway but STILL
+   * send the user's own key, so no inference is billed to the instance owner.
+   * Empty = call Google directly (unchanged default).
+   */
+  gatewayUrl?: string;
 }
 
 /** Sync defaults. */
@@ -433,6 +441,13 @@ export interface OslerConfig {
   /** Admin-defined course → lecture structure imported into the study
    *  tracker. Defaults to empty; students' own tasks are unaffected. */
   curriculum: CurriculumConfig;
+  /**
+   * Manual display order for content folders and packs, keyed by
+   * `<category>/<relative path>` (e.g. `qbank/cardiology/acute-coronary`).
+   * Lower numbers appear first; entries absent from the map fall back to
+   * alphabetical order. Written by the Content Studio's reorder controls.
+   */
+  contentOrder?: Record<string, number>;
 }
 
 /* ─────────────────────────── Defaults ─────────────────────────────── */
@@ -914,6 +929,7 @@ export const DEFAULT_CONFIG: OslerConfig = {
       model: "gemini-3.5-flash-lite",
       enabled: true,
       temperature: 0.4,
+      gatewayUrl: "",
     },
     sync: {
       method: "network",
@@ -937,6 +953,7 @@ export const DEFAULT_CONFIG: OslerConfig = {
   curriculum: {
     courses: [],
   },
+  contentOrder: {},
 };
 
 /** The 7 engine plugin ids in canonical order. */
@@ -961,6 +978,7 @@ const STORAGE_KEY = "osler-config-cache";
 
 let cached: OslerConfig | null = null;
 let loadingPromise: Promise<OslerConfig> | null = null;
+let bootPromise: Promise<OslerConfig> | null = null;
 
 /**
  * Deep clone for config-shaped data.
@@ -1063,6 +1081,17 @@ function mergeConfig(user: unknown): OslerConfig {
   // valid link kinds. A malformed course/lecture/link is dropped, not fatal.
   if (u.curriculum !== undefined) {
     out.curriculum = normalizeCurriculum(u.curriculum);
+  }
+
+  // contentOrder — a bounded path → rank map. Only finite numbers under
+  // sane-length keys survive, so a malformed config can never inject NaN
+  // ranks or an unbounded object into the manifest builders.
+  if (u.contentOrder && typeof u.contentOrder === "object" && !Array.isArray(u.contentOrder)) {
+    out.contentOrder = Object.fromEntries(
+      Object.entries(u.contentOrder as Record<string, unknown>)
+        .filter(([key, rank]) => key.length <= 200 && typeof rank === "number" && Number.isFinite(rank))
+        .slice(0, 2000),
+    ) as Record<string, number>;
   }
 
   return out;
@@ -1170,7 +1199,10 @@ function normalizeCurriculum(input: unknown): CurriculumConfig {
   if (!input || typeof input !== "object") return { courses: [] };
   const raw = (input as { tree?: unknown; courses?: unknown }) ?? {};
 
-  if (Array.isArray(raw.tree)) {
+  // An empty `tree` array is what a legacy courses-only seed looks like once
+  // the Worker overlays the curriculum doc — treating it as "authoritative
+  // empty" used to wipe the picker. Only a NON-EMPTY tree wins.
+  if (Array.isArray(raw.tree) && raw.tree.length > 0) {
     const seq = { folder: 0, lecture: 0 };
     const stats = { lectureCount: 0 };
     const tree = normalizeCurriculumNodes(raw.tree, 0, seq, stats);
@@ -1242,6 +1274,29 @@ function preconnectCloudApi(cfg: OslerConfig): void {
     if (crossOrigin) link.crossOrigin = "anonymous";
     document.head.appendChild(link);
   }
+}
+
+/**
+ * Boot-time config read: the static bundle file ONLY, never the cross-origin
+ * `/v1/config` overlay. Session restoration only needs to know whether cloud
+ * is enabled and which session keys to look for; waiting for the Worker here
+ * transferred its cold-start/RTT straight into first meaningful paint (a
+ * 2-second delayed Worker cost ~16 seconds of LCP in an A/B run). The full
+ * overlay still loads in the background via `loadConfig()`.
+ */
+export function loadBootConfig(): Promise<OslerConfig> {
+  if (bootPromise) return bootPromise;
+  bootPromise = (async () => {
+    try {
+      const res = await fetch(CONFIG_URL, { signal: AbortSignal.timeout(4000) });
+      if (!res.ok) throw new Error(`config ${res.status}`);
+      return mergeConfig((await res.json()) as unknown);
+    } catch {
+      // localStorage mirror first, then defaults — same fallback as loadConfig.
+      return getConfig();
+    }
+  })();
+  return bootPromise;
 }
 
 /**

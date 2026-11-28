@@ -1,0 +1,64 @@
+// ---------------------------------------------------------------------------
+// Plan-aware budget sizing.
+//
+// Historically the only paid-plan signal was a wrangler [vars] number
+// (`BULK_OP_BUDGET`), which meant an operator had to redeploy the Worker to
+// unlock the larger per-invocation subrequest ledger. The instance config in
+// R2 already has an allowlisted `worker` section, so `worker.paidPlan: true`
+// can size the ledger at runtime — no redeploy, and free instances stay on
+// the free-safe 40-op budget.
+//
+// The explicit numeric var still wins when present (it is the documented
+// override for tuning), but is clamped to 900: above ~1000 subrequests a paid
+// invocation can die mid-loop, which is worse than converging over two runs.
+// ---------------------------------------------------------------------------
+
+import { readConfigForRequest } from "./caching";
+
+export interface PlanEnv {
+  CONTENT?: R2Bucket;
+  CONFIG_CACHE?: KVNamespace;
+  BULK_OP_BUDGET?: string | number;
+}
+
+export const FREE_SAFE_BUDGET = 40;
+export const PAID_BUDGET = 900;
+export const MAX_BUDGET = 900;
+const PLAN_TTL_MS = 60_000;
+
+let planMemory: { paid: boolean; at: number } | null = null;
+
+/** Refresh the cached plan flag from admin config. Call once per request
+ *  (await it early in the fetch handler); the TTL keeps it to one read/minute
+ *  per isolate. */
+export async function refreshWorkerPlan(env: PlanEnv): Promise<void> {
+  const now = Date.now();
+  if (planMemory && now - planMemory.at < PLAN_TTL_MS) return;
+  try {
+    const cfg = await readConfigForRequest<{ worker?: { paidPlan?: unknown } }>(env);
+    // readWorkerConfig returns null on ANY read failure. Keep the last known
+    // plan in that case instead of silently dropping a paid instance to the
+    // 40-op free ledger for a minute.
+    if (cfg === null && planMemory) return;
+    planMemory = { paid: cfg?.worker?.paidPlan === true, at: now };
+  } catch {
+    // A failed read must not change the last known plan (fail-safe).
+  }
+}
+
+export function isPaidPlan(): boolean {
+  return planMemory?.paid === true;
+}
+
+/** Effective budget for an explicit override or the cached plan flag. */
+export function workerOpBudget(env: PlanEnv): number {
+  const raw = env?.BULK_OP_BUDGET;
+  const n = typeof raw === "string" ? Number(raw) : typeof raw === "number" ? raw : NaN;
+  if (Number.isFinite(n)) return Math.min(MAX_BUDGET, Math.max(20, Math.floor(n)));
+  return isPaidPlan() ? PAID_BUDGET : FREE_SAFE_BUDGET;
+}
+
+/** Drop the cached flag after an admin config write. */
+export function invalidateWorkerPlan(): void {
+  planMemory = null;
+}

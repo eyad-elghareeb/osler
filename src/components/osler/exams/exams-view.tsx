@@ -19,7 +19,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { motion, AnimatePresence } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import {
   ArrowLeft,
   CalendarClock,
@@ -28,7 +28,6 @@ import {
   FileBadge,
   Flag,
   Folder,
-  Home,
   Hourglass,
   Info,
   Lock,
@@ -53,7 +52,7 @@ import { cn } from "@/lib/utils";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { toast } from "@/hooks/use-toast";
-import { readCloudSession, cloudEnabled, startExamAttempt, fetchExamAttempt, type ExamSummary, type ExamResultSummary, type ExamFolderInfo, CloudApiError } from "@/lib/osler/cloud";
+import { readCloudSession, startExamAttempt, fetchExamAttempt, type ExamSummary, type ExamResultSummary, type ExamFolderInfo } from "@/lib/osler/cloud";
 import {
   activeExamFromPayload,
   clearActiveExam,
@@ -62,6 +61,7 @@ import {
   refreshExamsCache,
   saveActiveExam,
   getCachedExamsSync,
+  canStartExam,
   EXAMS_EVENT,
   type ActiveExamState,
 } from "@/lib/osler/exams";
@@ -323,7 +323,7 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
   /* ── Render: one result ── */
   if (mode === "result" && resultTarget) {
     return (
-      <motion.div
+      <Motion.div
         {...resultSwipeProps}
         className="flex min-h-0 flex-1 flex-col bg-background"
       >
@@ -332,7 +332,7 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
           attemptId={resultTarget.attemptId}
           onBack={closeResult}
         />
-      </motion.div>
+      </Motion.div>
     );
   }
 
@@ -382,15 +382,7 @@ export function ExamsView({ onStartExam, examFocus = null }: ExamsViewProps) {
   const currentScope = scopeFor(folderId);
   const releasedResults = currentScope.results;
 
-  const canStart = (e: ExamSummary): boolean => {
-    if (e.myActiveAttempt) return false;
-    if (e.status !== "active") return false;
-    if (e.availableFrom != null && now < e.availableFrom) return false;
-    if (e.availableUntil != null && now > e.availableUntil) return false;
-    if (e.attemptsPolicy === "single") return e.myAttempts === 0;
-    if (e.maxAttempts != null) return e.myAttempts < e.maxAttempts;
-    return true;
-  };
+  const canStart = (e: ExamSummary): boolean => canStartExam(e, now);
 
   const windowState = (e: ExamSummary): "not-open" | "open" | "closed-window" => {
     if (e.availableFrom != null && now < e.availableFrom) return "not-open";
@@ -836,7 +828,7 @@ function ExamRow(props: ({ exam: ExamSummary } | { result: ExamResultSummary }) 
   const auto = isResult ? props.result.autoSubmitted : false;
 
   return (
-    <motion.div
+    <Motion.div
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       className={cn(
@@ -883,7 +875,7 @@ function ExamRow(props: ({ exam: ExamSummary } | { result: ExamResultSummary }) 
           <ChevronRight className="size-3.5 opacity-60" />
         </Button>
       )}
-    </motion.div>
+    </Motion.div>
   );
 }
 

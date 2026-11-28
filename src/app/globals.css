@@ -1,34 +1,24 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
-/* Milkdown Crepe WYSIWYG editor — theme + common feature styles.
- *
- * Architecture:
- *   • `classic.css` and `classic-dark.css` set the Crepe CSS VARIABLES
- *     (colors, fonts, shadows) for light and dark modes. They do NOT
- *     include any UI styling.
- *   • `common/style.css` is the master import that pulls in every UI
- *     surface stylesheet (prosemirror, reset, block-edit, toolbar,
- *     slash-menu, code-mirror, link-tooltip, list-item, placeholder,
- *     table, latex, top-bar, cursor, image-block). WITHOUT THIS, the
- *     editor renders unstyled — slash menus appear as static blocks
- *     instead of floating popovers, toolbars don't float, the
- *     `[data-show='false'] { display: none }` rule is missing so hidden
- *     UI stays visible, etc.
- *   • Our `.osler-milkdown-editor` overrides (below) then remap the
- *     Crepe variables onto Osler's design tokens and adjust the layout
- *     for a compact answer field (vs Crepe's default full-page document
- *     layout with 60×120px padding and 42px headings). */
-@import "@milkdown/crepe/theme/classic.css";
-@import "@milkdown/crepe/theme/classic-dark.css";
-@import "@milkdown/crepe/theme/common/style.css";
+/* Milkdown Crepe theme + feature styles live in milkdown-editor.css and are
+ * imported only by the dynamically loaded editor component. KaTeX stays here
+ * because `markdown-render.ts` emits KaTeX HTML for QBank stems, explanations
+ * and exam results independently of the editor. The .osler-milkdown-editor
+ * overrides below remain global so the editor maps onto Osler's tokens. */
+@import "katex/dist/katex.min.css";
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
+  /* Cairo ships as two locally hosted subsets; assemble the family here so
+     components keep reading a single --font-cairo token. */
+  --font-cairo: var(--font-cairo-arabic), var(--font-cairo-latin);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --font-sans: var(--font-geist-sans);
+  --font-english: var(--font-google-sans);
+  --font-english-display: var(--font-oswald);
   --font-mono: var(--font-geist-mono);
   --font-serif: var(--font-newsreader);
   --font-display: var(--font-playfair);
@@ -581,6 +571,29 @@
   @apply max-w-none mx-auto px-4 md:px-6 lg:px-8 py-6 md:py-8;
 }
 
+/* English typography. Google Sans is the quiet UI face; Oswald is reserved
+ * for uppercase section labels and numeric values. RTL keeps Cairo and the
+ * editorial serifs — neither Latin face carries Arabic glyphs. */
+:root:not([dir="rtl"]) {
+  --font-english: var(--font-google-sans), var(--font-geist-sans), system-ui, sans-serif;
+  --font-english-display: var(--font-oswald), var(--font-geist-sans), sans-serif;
+  --font-sans: var(--font-english);
+  --default-font-family: var(--font-english);
+}
+/* @theme inline bakes values into utilities, so the utility itself must be
+   remapped too — changing only the token leaves `font-sans` on Geist. */
+:root:not([dir="rtl"]) .font-sans { font-family: var(--font-english); }
+:root:not([dir="rtl"]) .osler-page-header__title {
+  font-family: var(--font-english);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+:root:not([dir="rtl"]) .osler-section-heading,
+:root:not([dir="rtl"]) .osler-stat-tile__value {
+  font-family: var(--font-english-display);
+  letter-spacing: 0.01em;
+}
+
 /* Page header block — eyebrow + title + subtitle stack.
  * Use inside `.osler-page__inner` at the top of a hub view. */
 .osler-page-header {
@@ -789,7 +802,7 @@ button.osler-stat-tile--compact:hover {
   @apply inline-flex items-center gap-1 p-1 rounded-lg bg-muted/60 border border-border;
 }
 .osler-segmented__item {
-  @apply inline-flex items-center justify-center gap-1.5 h-7 px-3 rounded-md text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 cursor-pointer select-none whitespace-nowrap;
+  @apply inline-flex min-h-10 items-center justify-center gap-1.5 whitespace-normal rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 sm:h-7 sm:min-h-0 sm:whitespace-nowrap sm:px-3 cursor-pointer select-none;
 }
 .osler-segmented__item[aria-checked="true"] {
   @apply text-foreground;
@@ -1081,6 +1094,49 @@ button.osler-stat-tile--compact:hover {
   font-family: var(--font-code);
   font-size: 0.75rem;
   word-break: break-all;
+}
+
+/* Sandboxed article embeds. The iframe node view re-applies the attributes on
+ * every render, so styling here only controls presentation — never security. */
+.osler-embed {
+  display: block;
+  margin: 1rem 0;
+  width: 100%;
+  overflow: hidden;
+  border-radius: var(--radius-xl, 0.75rem);
+  border: 1px solid var(--border);
+  background: var(--muted);
+}
+.osler-embed iframe {
+  display: block;
+  width: 100%;
+  min-height: 16rem;
+  aspect-ratio: 16 / 9;
+  border: 0;
+  background: var(--background);
+}
+.osler-widget {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin: 1rem 0;
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius-xl, 0.75rem);
+  border: 1px dashed var(--border-strong, var(--border));
+  background: var(--muted);
+}
+.osler-widget__badge {
+  padding: 0.1rem 0.5rem;
+  border-radius: var(--radius-md, 0.375rem);
+  background: var(--primary-soft);
+  color: var(--primary);
+  font-family: var(--font-code);
+  font-size: 0.75rem;
+}
+.osler-widget__label {
+  color: var(--muted-foreground);
+  font-size: 0.875rem;
 }
 
 /* ── Borderless window drag region ──────────────────────────────────────
@@ -2897,15 +2953,6 @@ html.osler-ar body,
   .osler-mermaid { border: 1px solid #ccc !important; background: #fff !important; }
 }
 
-/* ── Admin panel: reduced-motion mode ─────────────────────────────────── */
-
-/* Reduced motion: disable framer-motion enter/exit animations */
-.admin-reduced-motion * {
-  animation-duration: 0.001ms !important;
-  animation-delay: 0ms !important;
-  transition-duration: 0.001ms !important;
-}
-
 /* RTL adjustments for admin sidebar (chevrons flip etc.) */
 [dir="rtl"] .osler-icon-btn { transform: scaleX(1); }
 
@@ -4304,7 +4351,7 @@ html.osler-ar body,
   font-family: var(--osler-reader-heading-font);
   font-weight: 700;
   color: var(--foreground);
-  line-height: 1.25;
+  line-height: 1.3;
   padding: 0 !important;
   text-wrap: balance;
 }
@@ -4312,55 +4359,71 @@ html.osler-ar body,
    scale the whole document, not just body text. */
 .osler-milkdown-article .milkdown .ProseMirror h1 {
   font-size: 1.9em;
-  margin: 0 0 0.5rem 0;
+  margin: 0 0 0.6em 0;
   letter-spacing: -0.01em;
 }
 .osler-milkdown-article .milkdown .ProseMirror h2 {
   font-size: 1.4em;
-  margin: 1.75em 0 0.55em;
+  margin: 1.4em 0 0.5em;
   padding-bottom: 0.3em !important;
   border-bottom: 1px solid var(--border);
 }
 .osler-milkdown-article .milkdown .ProseMirror h3 {
   font-size: 1.15em;
-  margin: 1.4em 0 0.45em;
+  margin: 1.4em 0 0.5em;
   color: var(--primary);
 }
 .osler-milkdown-article .milkdown .ProseMirror h4 {
   font-size: 1.05em;
-  margin: 1.2em 0 0.45em;
+  margin: 1.2em 0 0.5em;
 }
 .osler-milkdown-article .milkdown .ProseMirror h5 {
   font-size: 0.975em;
-  margin: 1em 0 0.4em;
+  margin: 1em 0 0.5em;
 }
 .osler-milkdown-article .milkdown .ProseMirror h6 {
   font-size: 0.9em;
-  margin: 1em 0 0.4em;
+  margin: 1em 0 0.5em;
   color: var(--muted-foreground);
 }
 .osler-milkdown-article .milkdown .ProseMirror p {
   font-size: 1em;
   line-height: inherit;
   padding: 0 !important;
-  margin: 0.65rem 0;
+  margin: 0.75em 0;
 }
+/* The HTML article pipeline styles `.library-article > p:first-of-type`, but
+   Milkdown nests paragraphs inside ProseMirror. Restore the lead treatment
+   here with em units so it scales with the reader's zoom control. */
+.osler-milkdown-article .milkdown .ProseMirror > p:first-child {
+  font-size: 1.05em;
+  line-height: inherit;
+  color: var(--foreground);
+}
+/* Editing affordances must never leak into the read-only article: the link
+   input and Crepe's list-item labels are disabled in the reader features, but
+   hide them defensively in case an editor chunk carries their DOM/CSS. */
+.osler-milkdown-article .milkdown .milkdown-link-preview,
+.osler-milkdown-article .milkdown .milkdown-list-item-block li .label-wrapper {
+  display: none !important;
+}
+
 .osler-milkdown-article .milkdown .ProseMirror ul,
 .osler-milkdown-article .milkdown .ProseMirror ol {
-  margin: 0.5rem 0;
-  padding-inline-start: 1.5rem !important;
+  margin: 0.6em 0;
+  padding-inline-start: 1.6em !important;
 }
 .osler-milkdown-article .milkdown .ProseMirror ul { list-style: disc; }
 .osler-milkdown-article .milkdown .ProseMirror ol { list-style: decimal; }
 .osler-milkdown-article .milkdown .ProseMirror li {
-  margin: 0.25rem 0;
+  margin: 0.3em 0;
   padding: 0;
 }
 /* Plain blockquotes (callouts get their own .osler-callout styling). */
 .osler-milkdown-article .milkdown .ProseMirror blockquote {
   border-inline-start: 3px solid var(--primary);
   padding: 0.25rem 0 0.25rem 1rem !important;
-  margin: 0.75rem 0;
+  margin: 0.8em 0;
   color: var(--muted-foreground);
   font-style: italic;
   background: transparent;
@@ -4422,7 +4485,7 @@ html.osler-ar body,
 .osler-milkdown-article .milkdown .ProseMirror table {
   width: 100%;
   border-collapse: collapse;
-  margin: 0.75rem 0;
+  margin: 0.5em 0 0.75em;
   /* em — table text scales with the reader's font size / zoom options. */
   font-size: 0.9em;
 }
@@ -4477,13 +4540,13 @@ html[dir="rtl"] .osler-milkdown-article .milkdown .ProseMirror :is(h2, h3).osler
 /* ── Compact line-spacing — tighter block rhythm on top of the reduced
    line-height the reader style already applies. */
 .osler-milkdown-article.osler-compact-spacing .milkdown .ProseMirror p {
-  margin: 0.3rem 0;
+  margin: 0.5em 0;
 }
 .osler-milkdown-article.osler-compact-spacing .milkdown .ProseMirror li {
-  margin: 0.1rem 0;
+  margin: 0.15em 0;
 }
 .osler-milkdown-article.osler-compact-spacing .milkdown .ProseMirror blockquote {
-  margin: 0.5rem 0;
+  margin: 0.6em 0;
 }
 
 /* Code blocks (mermaid diagrams etc.) render as themed cards in the

@@ -1,19 +1,16 @@
 "use client";
 
 import * as React from "react";
-import { motion } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import {
   ArrowRight,
   BookOpen,
   ListChecks,
   Layers,
-  Bot,
   Clock,
   CheckCircle2,
-  Sparkles,
+  Target,
   Activity,
-  TrendingUp,
-  Award,
   Library as LibraryIcon,
   Flame,
   PlayCircle,
@@ -42,24 +39,25 @@ import type { ArticleMeta } from "@/lib/osler/articles";
 import type { OslerView } from "./app-shell";
 import { useI18n } from "./i18n-provider";
 import { cn } from "@/lib/utils";
-import { MOTION_TRANSITION, fadeUp, staggerContainer, staggerContainerSlow } from "@/lib/osler/motion";
+import { MOTION_TRANSITION, fadeUp, staggerContainerSlow } from "@/lib/osler/motion";
 import { FadeIn, Stagger } from "@/components/osler/motion-primitives";
 import {
   PageHeader,
   SectionHeading,
   StatTile as SharedStatTile,
   HubSkeleton,
-  SkeletonCard,
   type StatTileProps,
 } from "./ui-primitives";
-import { toast } from "@/hooks/use-toast";
+
 import { useCountUp } from "@/hooks/use-count-up";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { WalkthroughDialog, isWalkthroughCompleted } from "@/components/osler/walkthrough";
 import { haptic } from "@/lib/osler/native";
 
 import { StreakCard } from "./streak-card";
-import { useOslerRouter, routeFor } from "@/lib/osler/navigation";
+import { DashboardToday } from "./dashboard-today";
+import { DashboardInsights } from "./dashboard-insights";
+import { useOslerRouter } from "@/lib/osler/navigation";
 import { ctxLinkAttrs, routeForContentNode } from "@/lib/osler/deep-link";
 import { useOslerSession } from "@/lib/osler/session-context";
 import {
@@ -178,9 +176,16 @@ export function Dashboard({
     update();
     const unsub = storage.subscribe(update);
     const unsubHydrated = storage.onHydrated(update);
+    // The Today/Insights widgets also read tracker items and saved sessions;
+    // those stores emit their own events and would otherwise stay stale while
+    // the dashboard is mounted.
+    const bump = () => setProgressRev((r) => r + 1);
+    const events = ["osler-tracker-changed", "osler-sessions-changed", "osler-flashcard-changed"];
+    for (const name of events) window.addEventListener(name, bump);
     return () => {
       unsub();
       unsubHydrated();
+      for (const name of events) window.removeEventListener(name, bump);
     };
   }, []);
 
@@ -368,10 +373,8 @@ export function Dashboard({
   const correctCount = useCountUp(stats.correct ?? 0, { onceKey: "dash-correct" });
   const accuracyCount = useCountUp(accuracy, { suffix: "%", onceKey: "dash-accuracy" });
 
-  const [featuredArticles, setFeaturedArticles] = React.useState<ArticleMeta[]>([]);
   const [articleCount, setArticleCount] = React.useState(() => getCachedAllArticles()?.length ?? 0);
   const [videoCount, setVideoCount] = React.useState(() => getCachedVideoCount() ?? 0);
-  const [featuredLoading, setFeaturedLoading] = React.useState(true);
 
   const loadArticlesData = React.useCallback(() => {
     (async () => {
@@ -379,12 +382,7 @@ export function Dashboard({
         const all = await listAllArticles();
         setArticleCount(all.length);
         setAllArticles(all);
-        // Featured cards are metadata-only previews — no HTML/sidecar fetch,
-        // so the dashboard never fires the {.meta.json} lookup that otherwise
-        // spams the console with 404s for articles without a sidecar.
-        setFeaturedArticles(all.slice(0, 3));
       } catch {}
-      setFeaturedLoading(false);
     })();
   }, []);
 
@@ -478,7 +476,7 @@ export function Dashboard({
             Falls back to the most-recently-studied pack when there's no
             active session, so the hero card is never empty. */}
         {activeSession ? (
-          <motion.button
+          <Motion.button
             type="button"
             data-walkthrough="dash-continue"
             initial={{ opacity: 0, y: 6 }}
@@ -532,16 +530,14 @@ export function Dashboard({
                   </span>
                 </div>
               </div>
-              <Button
-                size="lg"
-                className="shrink-0 pointer-events-none"
-                tabIndex={-1}
-              >
+              {/* Decorative affordance — the whole card above is the button,
+                  so a real <button> here would nest and break hydration. */}
+              <span className={cn(buttonVariants({ size: "lg" }), "shrink-0 pointer-events-none")}>
                 <RotateCcw className={cn("size-4", rtl && "rtl-flip-x")} />
                 {t("common.resume")}
-              </Button>
+              </span>
             </div>
-          </motion.button>
+          </Motion.button>
         ) : continueItem ? (
           <ContinueHeroCard
             item={continueItem}
@@ -552,7 +548,7 @@ export function Dashboard({
             onOpenVideo={(id) => navigate("videos", { video: id })}
           />
         ) : (
-          <motion.div
+          <Motion.div
             data-walkthrough="dash-continue"
             initial={{ opacity: 0, y: 6 }}
             animate={{ opacity: 1, y: 0 }}
@@ -561,11 +557,7 @@ export function Dashboard({
           >
             <div className="flex items-start justify-between gap-4 flex-wrap">
               <div className="flex-1 min-w-0">
-                <span className="text-[11px] uppercase tracking-wider text-muted-foreground font-medium flex items-center gap-1.5">
-                  <Sparkles className="size-3" />
-                  {t("dash.continueLearning")}
-                </span>
-                <h2 className="text-lg md:text-xl font-semibold tracking-tight mt-1 mb-1">
+                <h2 className="text-lg md:text-xl font-semibold tracking-tight mb-1">
                   {t("dash.empty.title")}
                 </h2>
                 <p className="text-xs text-muted-foreground mb-3 line-clamp-2" dir="auto">
@@ -596,7 +588,7 @@ export function Dashboard({
                 </Button>
               </div>
             </div>
-          </motion.div>
+          </Motion.div>
         )}
 
         {/* Stat cards */}
@@ -628,15 +620,20 @@ export function Dashboard({
           <StatTile
             label={t("dash.accuracy")}
             value={accuracyCount.display}
-            icon={Sparkles}
+            icon={Target}
             color="warning"
             playOnceKey="dash-tile-accuracy"
             onClick={() => onViewChange("profile")}
           />
         </div>
 
-        {/* Streak & Consistency Graph */}
-        <StreakCard />
+        {/* Streak + Today — the two most glanceable cards share one row on
+            wide screens and stack on phones. Both stay lightweight. */}
+        <div className="mb-6 grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_20rem]">
+          <StreakCard />
+          <DashboardToday progressRev={progressRev} />
+        </div>
+        <DashboardInsights progressRev={progressRev} />
 
         {/* Quick actions — Stagger so the whole grid sweeps in as one rhythm.
             The variant lives on each card (not a wrapper div) so the buttons
@@ -676,85 +673,18 @@ export function Dashboard({
           />
         </Stagger>
 
-        {/* Featured articles */}
-        <SectionHeading
-          actions={
-            <Button
-              variant="link"
-              size="sm"
-              onClick={() => onViewChange("library")}
-              className="text-xs h-auto p-0"
-            >
-              {t("common.viewAll")}
-              <ArrowRight className={cn("size-3", rtl && "rtl-flip-x")} />
-            </Button>
-          }
-        >
-          {t("dash.featuredArticles")}
-        </SectionHeading>
-        {/* Featured articles — the loading skeleton sits OUTSIDE the stagger
-            container so placeholders never animate in/out; when previews
-            arrive they mount into their own container and stagger up exactly
-            once (swapping children inside an animated container re-ran the
-            entrance on every article, reading as a double flash). */}
-        {featuredLoading ? (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-8">
-            {Array.from({ length: 3 }).map((_, i) => (
-              <div key={i} className="osler-card--default">
-                <SkeletonCard lines={3} />
-              </div>
-            ))}
-          </div>
-        ) : featuredArticles.length > 0 ? (
-          <motion.div
-            variants={staggerContainer}
-            initial="hidden"
-            animate="visible"
-            className="grid grid-cols-1 md:grid-cols-3 gap-3 mb-8"
-          >
-            {featuredArticles.map((a) => (
-              <motion.button
-                key={a.file}
-                type="button"
-                variants={fadeUp}
-                whileHover={{ y: -2 }}
-                whileTap={{ scale: 0.99 }}
-                onClick={() => onOpenArticle?.(a.file)}
-                {...ctxLinkAttrs(routeFor("library", { article: a.file }), a.title)}
-                className="text-start osler-card--default osler-motion-card group hover:border-primary/40 hover:shadow-e2"
-              >
-                <div className="flex items-center gap-2 mb-2 text-xs text-muted-foreground">
-                  <BookOpen className="size-3.5" />
-                  <span>{a.specialty}</span>
-                  <span>·</span>
-                  <span className="flex items-center gap-1">
-                    <Clock className="size-3" />
-                    {a.readTimeMin} min
-                  </span>
-                </div>
-                <h3 className="text-sm font-semibold mb-1 line-clamp-2 group-hover:text-primary-bright transition-colors">
-                  {a.title}
-                </h3>
-                <p className="text-xs text-muted-foreground line-clamp-2">
-                  {a.system ?? a.specialty ?? ""}
-                </p>
-              </motion.button>
-            ))}
-          </motion.div>
-        ) : null}
-
         {/* Recent packs */}
         {recentPacks.length > 0 ? (
           <>
             <SectionHeading>{t("dash.recentActivity")}</SectionHeading>
-            <motion.div
+            <Motion.div
               variants={staggerContainerSlow}
               initial="hidden"
               animate="visible"
               className="grid grid-cols-1 md:grid-cols-2 gap-3"
             >
               {recentPacks.map(({ node, progress }) => (
-                <motion.button
+                <Motion.button
                   key={node.uid}
                   type="button"
                   variants={fadeUp}
@@ -775,7 +705,7 @@ export function Dashboard({
                       <Activity className="size-4" />
                     </div>
                     <div className="flex-1 min-w-0">
-                      <h3 className="text-sm font-semibold truncate">
+                      <h3 className="truncate text-sm font-semibold" title={node.title}>
                         {node.title}
                       </h3>
                       <p className="text-xs text-muted-foreground mb-1.5">
@@ -795,9 +725,9 @@ export function Dashboard({
                       </div>
                     </div>
                   </div>
-                </motion.button>
+                </Motion.button>
               ))}
-            </motion.div>
+            </Motion.div>
           </>
         ) : null}
       </div>
@@ -875,7 +805,7 @@ function ContinueHeroCard({
           : () => onOpenArticle(item.article.file);
 
   return (
-    <motion.div
+    <Motion.div
       data-walkthrough="dash-continue"
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
@@ -950,7 +880,7 @@ function ContinueHeroCard({
           <ArrowRight className={cn("size-4", rtl && "rtl-flip-x")} />
         </Button>
       </div>
-    </motion.div>
+    </Motion.div>
   );
 }
 
@@ -1000,7 +930,7 @@ function QuickAction({
 }) {
   const { rtl } = useI18n();
   return (
-    <motion.button
+    <Motion.button
       type="button"
       data-walkthrough={walkthrough}
       onClick={onClick}
@@ -1025,17 +955,6 @@ function QuickAction({
           rtl && "rtl-flip-x",
         )}
       />
-    </motion.button>
+    </Motion.button>
   );
-}
-
-function timeAgo(ts: number, t: (k: any, p?: any) => string): string {
-  const diff = Date.now() - ts;
-  const m = Math.floor(diff / 60000);
-  if (m < 1) return t("dash.timeAgo.justNow");
-  if (m < 60) return t("dash.timeAgo.minutes", { n: m });
-  const h = Math.floor(m / 60);
-  if (h < 24) return t("dash.timeAgo.hours", { n: h });
-  const d = Math.floor(h / 24);
-  return t("dash.timeAgo.days", { n: d });
 }

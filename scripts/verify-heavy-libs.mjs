@@ -28,7 +28,10 @@ const OUT_DIR = new URL("../out/", import.meta.url);
 
 /** Runtime markers each minified library is guaranteed to carry. */
 const LIBS = [
-  { name: "recharts", marker: /Recharts/ },
+  // recharts v3 minifies away its display name but keeps its CSS classes.
+  // Require TWO distinctive tokens so authored text containing "recharts-"
+  // cannot make the audit report a false leak.
+  { name: "recharts", markers: [/recharts-surface/, /recharts-tooltip-wrapper/] },
   { name: "plyr", marker: /plyr__/ },
   // epubjs embellishes its banner on some minifications; both probes lead.
   { name: "epubjs", marker: /epub\.js v|epubjs:/ },
@@ -68,11 +71,13 @@ for (const html of htmlFiles) {
 /* ── 2. marker scan + 3. leak detection ───────────────────────────────── */
 const reports = [];
 let failures = 0;
-for (const { name, marker } of LIBS) {
+for (const { name, marker, markers } of LIBS) {
+  const probes = markers ?? [marker];
   const hits = [];
   for (const js of jsFiles) {
     const chunk = path.basename(js);
-    if (marker.test(fs.readFileSync(js, "utf8"))) hits.push(chunk);
+    const source = fs.readFileSync(js, "utf8");
+    if (probes.every((probe) => probe.test(source))) hits.push(chunk);
   }
   const leaking = hits.filter((h) => firstLoadRefs.has(h));
   const verdict = leaking.length ? "LEAK" : hits.length ? "OK" : "BLIND";

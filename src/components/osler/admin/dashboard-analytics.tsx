@@ -14,11 +14,13 @@ import {
   ChartContainer, ChartEmpty, ChartLegend, ChartTooltip, chartSeries,
 } from "@/components/osler/analytics-primitives";
 import { Skeleton } from "@/components/ui/skeleton";
+import { SparkTrend } from "@/components/osler/analytics-spark";
 import {
   analyticsApi,
   type AnalyticsOverview,
   type AnalyticsTimeseries,
 } from "@/components/osler/admin/admin-api";
+import { markSessionAutoLoad, useAutoPrime } from "@/components/osler/admin/opt-in-data";
 
 /**
  * DashboardAnalyticsPreview — compact 24h analytics digest for the admin
@@ -86,6 +88,12 @@ export function DashboardAnalyticsPreview() {
     return () => { alive = false; clearInterval(id); };
   }, [enabled, failed]);
 
+  // The dashboard is the one admin page whose deferred tile stayed outside
+  // the opt-in system: the persisted "Load sections automatically" setting
+  // and session-scoped "Load data" clicks on sibling tiles could not start
+  // it. Rejoin the shared system so "load everything" really loads it.
+  useAutoPrime(() => setEnabled(true));
+
   // A failed fetch used to render nothing, so the card silently vanished and
   // the dashboard looked like a shorter page. Keep the frame and say why, with
   // a retry — an admin can't tell "no traffic" from "the request failed".
@@ -147,6 +155,7 @@ export function DashboardAnalyticsPreview() {
             size="sm"
             onClick={() => {
               haptic("light");
+              markSessionAutoLoad();
               setEnabled(true);
             }}
           >
@@ -163,6 +172,11 @@ export function DashboardAnalyticsPreview() {
   // rather than charting a flat zero line.
   const visitorsSupported =
     timeseries != null && timeseries.series.some((p) => typeof p.visitors === "number");
+  // Drop buckets with no visitors value rather than inventing a zero that
+  // reads as a crash in the sparkline.
+  const visitorSeries = (timeseries?.series ?? []).flatMap((p) =>
+    typeof p.visitors === "number" ? [p.visitors] : [],
+  );
   const fmt = (n: number | null | undefined) => (n == null ? "—" : n.toLocaleString());
   const formatX = (ts: number) =>
     new Date(ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -241,29 +255,14 @@ export function DashboardAnalyticsPreview() {
                 icon={Users}
                 color="success"
                 footer={
-                  <div className="h-10 mt-2 -mb-1" aria-hidden>
-                    <ResponsiveContainer width="100%" height="100%">
-                      <AreaChart
-                        data={timeseries.series}
-                        margin={{ top: 2, right: 0, left: 0, bottom: 0 }}
-                      >
-                        <defs>
-                          <linearGradient id="dash-grad-visitors" x1="0" y1="0" x2="0" y2="1">
-                            <stop offset="5%" stopColor={chartSeries(2)} stopOpacity={0.35} />
-                            <stop offset="95%" stopColor={chartSeries(2)} stopOpacity={0} />
-                          </linearGradient>
-                        </defs>
-                        <Area
-                          type="monotone"
-                          dataKey="visitors"
-                          stroke={chartSeries(2)}
-                          strokeWidth={1.5}
-                          fill="url(#dash-grad-visitors)"
-                          isAnimationActive={false}
-                        />
-                      </AreaChart>
-                    </ResponsiveContainer>
-                  </div>
+                  // A 40px spark does not need Recharts — the dependency-free
+                  // SparkTrend keeps the first paint light. Neutral tone: a
+                  // falling visitor count must not be painted success-green.
+                  visitorSeries.length >= 2 ? (
+                    <div className="mt-2 -mb-1">
+                      <SparkTrend data={visitorSeries} width={88} height={34} tone="neutral" />
+                    </div>
+                  ) : undefined
                 }
               />
             )}

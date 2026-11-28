@@ -70,7 +70,14 @@ export function ContentDiff({ id }: ContentDiffProps) {
     haptic("success");
     setBusy(true);
     try {
-      await adminApi.approveContent(id);
+      // Preserve the pack's existing student-facing location on re-approval,
+      // exactly as the batch review queue does — otherwise a moved/legacy pack
+      // gets republished to a derived slug at the category root.
+      const pubKey = obj?.published_r2_key;
+      const targetPath = pubKey
+        ? pubKey.replace(/^content-files\//, "").split("/").slice(1).join("/") || undefined
+        : undefined;
+      await adminApi.approveContent(id, targetPath);
       toast({ title: t("admin.review.approve") });
       router.push("/admin/review");
     } catch (err) {
@@ -132,7 +139,7 @@ export function ContentDiff({ id }: ContentDiffProps) {
           <ArrowLeft className="size-4 rtl-flip-x" />
         </Button>
         <div className="flex-1 min-w-0">
-          <span className="font-semibold text-sm truncate block">{obj.title ?? t("admin.content.untitled")}</span>
+          <span className="block break-words text-sm font-semibold" title={obj.title ?? undefined}>{obj.title ?? t("admin.content.untitled")}</span>
           {obj.creator_username && (
             <span className="text-xs text-muted-foreground">
               {t("admin.review.submittedBy", { name: `@${obj.creator_username}` })}
@@ -142,24 +149,26 @@ export function ContentDiff({ id }: ContentDiffProps) {
         <div className="flex items-center gap-1.5 shrink-0">
           <Button
             size="sm"
-            className="bg-success/20 text-success border border-success/30 hover:bg-success/30"
+            className="border border-success/30 bg-success-soft text-success hover:bg-success-soft/70"
             onClick={approve}
             disabled={busy}
+            aria-label={t("admin.review.approve")}
+            title={t("admin.review.approve")}
           >
-            <CheckCircle2 className="me-1.5 size-3.5" />
+            <CheckCircle2 className="size-3.5 sm:me-1.5" />
             <span className="hidden sm:inline">{t("admin.review.approve")}</span>
-            <span className="sm:hidden"><CheckCircle2 className="size-3.5" /></span>
           </Button>
           <Button
             variant="outline"
             size="sm"
-            className="text-destructive border-destructive/30 hover:bg-destructive/10 hover:text-destructive"
+            className="border-destructive/30 text-destructive hover:bg-destructive-soft hover:text-destructive"
             onClick={() => setRejectOpen(true)}
             disabled={busy}
+            aria-label={t("admin.review.reject")}
+            title={t("admin.review.reject")}
           >
-            <XCircle className="me-1.5 size-3.5" />
+            <XCircle className="size-3.5 sm:me-1.5" />
             <span className="hidden sm:inline">{t("admin.review.reject")}</span>
-            <span className="sm:hidden"><XCircle className="size-3.5" /></span>
           </Button>
         </div>
       </div>

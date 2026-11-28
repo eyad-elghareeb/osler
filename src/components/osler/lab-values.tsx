@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { m as Motion, AnimatePresence } from "framer-motion";
 import { FlaskConical, X, Search } from "lucide-react";
 import { usePlatform } from "@/hooks/use-platform";
 import {
@@ -12,6 +12,7 @@ import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
 import { useI18n } from "./i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { MOTION_SPRING } from "@/lib/osler/motion";
+import { cn } from "@/lib/utils";
 import type { StringKey } from "@/lib/osler/i18n";
 import {
   DEFAULT_LABS,
@@ -175,11 +176,12 @@ export function LabValuesSidebar({ open, onClose }: { open?: boolean; onClose: (
                 type="button"
                 onClick={() => { haptic("selection"); setSystem(s); }}
                 aria-pressed={unitSystem === s}
-                className={`px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                className={cn(
+                  "px-2.5 py-1 text-[11px] font-semibold transition-colors",
                   unitSystem === s
                     ? "bg-primary text-primary-foreground"
-                    : "bg-card text-muted-foreground hover:text-foreground"
-                }`}
+                    : "bg-card text-muted-foreground hover:text-foreground",
+                )}
               >
                 {s === "conv" ? t("lab.conv") : t("lab.si")}
               </button>
@@ -192,12 +194,15 @@ export function LabValuesSidebar({ open, onClose }: { open?: boolean; onClose: (
         {tabs.map((tb) => (
           <button
             key={tb.id}
-            onClick={() => setTab(tb.id)}
-            className={`px-3 py-2 text-[11px] font-semibold uppercase tracking-wider transition-colors border-b-2 whitespace-nowrap ${
+            type="button"
+            onClick={() => { haptic("selection"); setTab(tb.id); }}
+            aria-pressed={activeTab === tb.id}
+            className={cn(
+              "px-3 py-2 text-[11px] font-semibold uppercase tracking-wider transition-colors border-b-2 whitespace-nowrap",
               activeTab === tb.id
                 ? "border-primary text-primary bg-card"
-                : "border-transparent text-muted-foreground hover:text-foreground"
-            }`}
+                : "border-transparent text-muted-foreground hover:text-foreground",
+            )}
           >
             {override?.labels[tb.id] ?? t(tb.key)}
           </button>
@@ -235,11 +240,12 @@ export function LabValuesSidebar({ open, onClose }: { open?: boolean; onClose: (
                       type="button"
                       onClick={() => { haptic("selection"); setLabUnit(lab.name, i); }}
                       aria-pressed={uIdx === i}
-                      className={`px-1.5 py-0.5 rounded-md text-[11px] font-semibold tabular-nums border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${
+                      className={cn(
+                        "px-1.5 py-0.5 rounded-md text-[11px] font-semibold tabular-nums border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
                         uIdx === i
                           ? "border-primary bg-primary/10 text-primary"
-                          : "border-border text-muted-foreground hover:text-foreground hover:border-primary/40 active:bg-muted/60"
-                      }`}
+                          : "border-border text-muted-foreground hover:text-foreground hover:border-primary/40 active:bg-muted/60",
+                      )}
                     >
                       {u.label}
                     </button>
@@ -263,7 +269,7 @@ export function LabValuesSidebar({ open, onClose }: { open?: boolean; onClose: (
     return (
       <AnimatePresence>
         {open && (
-          <motion.div
+          <Motion.div
             initial={isPhone ? { y: "100%", opacity: 0 } : { x: rtl ? -360 : 360, opacity: 0 }}
             animate={isPhone ? { y: 0, opacity: 1 } : { x: 0, opacity: 1 }}
             exit={isPhone ? { y: "100%", opacity: 0 } : { x: rtl ? -360 : 360, opacity: 0 }}
@@ -287,11 +293,11 @@ export function LabValuesSidebar({ open, onClose }: { open?: boolean; onClose: (
               <SidebarResizeHandle
                 onPointerDown={resizable.onHandlePointerDown}
                 active={resizable.isResizing}
-                ariaLabel="Drag to resize"
+                ariaLabel={t("lab.resize")}
               />
             )}
             {content}
-          </motion.div>
+          </Motion.div>
         )}
       </AnimatePresence>
     );

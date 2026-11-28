@@ -19,7 +19,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { motion } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import {
   ArrowLeft,
   CheckSquare,
@@ -643,7 +643,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
   if (view === "editor" && activeNote) {
     return (
       <div className="flex-1 min-h-0 flex flex-col w-full p-0 sm:p-4 lg:p-6">
-        <div className="flex-1 min-h-0 flex flex-col w-full max-w-6xl sm:mx-auto rounded-none sm:rounded-2xl border border-border sm:shadow-e1 overflow-hidden bg-card">
+        <div className="flex-1 min-h-0 flex flex-col w-full max-w-6xl sm:mx-auto rounded-none sm:rounded-xl border border-border sm:shadow-e1 overflow-hidden bg-card">
           <div className="h-12 flex items-center px-3 sm:px-4 gap-2 shrink-0 border-b border-border bg-card/60 backdrop-blur-md safe-pt">
             <Button variant="ghost" size="sm" onClick={backToGrid}>
               <ArrowLeft className={cn("size-4", rtl && "rtl-flip-x")} />
@@ -1015,7 +1015,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
                 description={t("qbank.notes.empty.body")}
                 actions={
                   <Button size="sm" onClick={() => void handleCreate()}>
-                    <Plus className="size-3.5 mr-1" />
+                    <Plus className="size-3.5 me-1" />
                     {t("qbank.notes.empty.createFirst")}
                   </Button>
                 }
@@ -1078,7 +1078,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
                 description={t("notes.page.emptyFolder.body")}
                 actions={
                   <Button size="sm" variant="outline" onClick={() => void handleCreate()}>
-                    <Plus className="size-3.5 mr-1" />
+                    <Plus className="size-3.5 me-1" />
                     {t("qbank.notes.newNote")}
                   </Button>
                 }
@@ -1121,7 +1121,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
                 description={t("notes.page.emptyFolder.body")}
                 actions={
                   <Button size="sm" variant="outline" onClick={() => void handleCreate()}>
-                    <Plus className="size-3.5 mr-1" />
+                    <Plus className="size-3.5 me-1" />
                     {t("qbank.notes.newNote")}
                   </Button>
                 }
@@ -1134,7 +1134,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
   };
 
   return (
-    <motion.div className="flex-1 min-h-0 flex flex-col w-full" {...outerDismiss}>
+    <Motion.div className="flex-1 min-h-0 flex flex-col w-full" {...outerDismiss}>
       <NavigationStack
         className="flex-1 min-h-0"
         subpageClassName="osler-page"
@@ -1144,7 +1144,7 @@ export function NotesStudio({ onNavigateBack, noteParam, folderParam }: NotesStu
         onBack={popLayer}
       />
       <DragGhost drag={drag} folders={folders} noteCounts={folderNoteCounts} />
-    </motion.div>
+    </Motion.div>
   );
 }
 

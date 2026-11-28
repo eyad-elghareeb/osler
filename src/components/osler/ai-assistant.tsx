@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { m as Motion, AnimatePresence } from "framer-motion";
 import {
   Bot,
   Send,
@@ -31,20 +31,8 @@ import { ThinkingStatus } from "@/components/osler/thinking-status";
 import { StreamingMarkdown } from "@/components/osler/streaming-markdown";
 import { MOTION_TRANSITION, MOTION_SPRING } from "@/lib/osler/motion";
 
-const MODELS = [
-  ["gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite (default, fastest & cost-efficient)"],
-  ["gemini-3.8-flash", "Gemini 3.8 Flash (newest, most capable Flash)"],
-  ["gemini-3.7-flash", "Gemini 3.7 Flash (previous-gen, capable Flash)"],
-  ["gemini-3.6-flash", "Gemini 3.6 Flash (fast & efficient)"],
-  ["gemini-3.5-flash", "Gemini 3.5 Flash (stable, high-throughput)"],
-  ["gemini-3.1-flash-lite", "Gemini 3.1 Flash-Lite (fast & modern)"],
-  ["gemini-3.1-pro-preview", "Gemini 3.1 Pro Preview (most capable, premium)"],
-  ["gemini-3-flash-preview", "Gemini 3 Flash Preview (experimental)"],
-  ["gemma-4-26b-a4b-it", "Gemma 4 26B IT (open model, strong & free)"],
-  ["gemma-4-31b-it", "Gemma 4 31B IT (larger open model)"],
-  ["gemini-2.5-flash-lite", "Gemini 2.5 Flash-Lite (budget fallback)"],
-  ["gemini-2.5-flash", "Gemini 2.5 Flash (older fallback)"],
-] as const;
+import { GEMINI_MODELS as MODELS, DEFAULT_GEMINI_MODEL } from "@/lib/osler/gemini-models";
+import { geminiApiBase } from "@/lib/osler/gemini-url";
 
 const STORAGE_KEYS = {
   apiKey: "osler_gemini_api_key",
@@ -144,7 +132,7 @@ export function AiAssistant({
   const [showContext, setShowContext] = React.useState(false);
 
   const [apiKey, setApiKey] = React.useState("");
-  const [model, setModel] = React.useState<string>(MODELS[0][0]);
+  const [model, setModel] = React.useState<string>(DEFAULT_GEMINI_MODEL);
   const [maxWait, setMaxWait] = React.useState("30");
 
   const scrollRef = React.useRef<HTMLDivElement>(null);
@@ -168,7 +156,7 @@ export function AiAssistant({
 
   React.useEffect(() => {
     setApiKey(localStorage.getItem(STORAGE_KEYS.apiKey) || "");
-    setModel(localStorage.getItem(STORAGE_KEYS.model) || MODELS[0][0]);
+    setModel(localStorage.getItem(STORAGE_KEYS.model) || DEFAULT_GEMINI_MODEL);
     setMaxWait(localStorage.getItem(STORAGE_KEYS.maxWait) || "30");
   }, []);
 
@@ -303,7 +291,7 @@ export function AiAssistant({
       };
 
       const res = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${apiKey}`,
+        `${geminiApiBase()}/models/${model}:streamGenerateContent?alt=sse&key=${apiKey}`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -453,7 +441,7 @@ export function AiAssistant({
       {/* Settings panel */}
       <AnimatePresence>
         {showSettings && (
-          <motion.div
+          <Motion.div
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: "auto", opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
@@ -511,7 +499,7 @@ export function AiAssistant({
                 </select>
               </div>
             </div>
-          </motion.div>
+          </Motion.div>
         )}
       </AnimatePresence>
 
@@ -527,7 +515,7 @@ export function AiAssistant({
           </button>
           <AnimatePresence>
             {showContext && (
-              <motion.div
+              <Motion.div
                 initial={{ height: 0 }}
                 animate={{ height: "auto" }}
                 exit={{ height: 0 }}
@@ -539,13 +527,13 @@ export function AiAssistant({
                     const letter = choiceLetter(i, questionContext.lang);
                     const isCorrect = questionContext.submitted && questionContext.correct != null && i === questionContext.correct;
                     return (
-                      <p key={i} className={`pl-2 ${isCorrect ? "text-primary-bright font-medium" : "text-muted-foreground"}`}>
+                      <p key={i} className={`ps-2 ${isCorrect ? "text-primary-bright font-medium" : "text-muted-foreground"}`}>
                         {letter}. {opt} {isCorrect ? "✓" : ""}
                       </p>
                     );
                   })}
                 </div>
-              </motion.div>
+              </Motion.div>
             )}
           </AnimatePresence>
         </div>
@@ -631,7 +619,7 @@ export function AiAssistant({
     return (
       <AnimatePresence>
         {open && (
-          <motion.div
+          <Motion.div
             initial={isPhone ? { y: "100%", opacity: 0 } : { x: rtl ? -360 : 360, opacity: 0 }}
             animate={isPhone ? { y: 0, opacity: 1 } : { x: 0, opacity: 1 }}
             exit={isPhone ? { y: "100%", opacity: 0 } : { x: rtl ? -360 : 360, opacity: 0 }}
@@ -659,7 +647,7 @@ export function AiAssistant({
               />
             )}
             {content}
-          </motion.div>
+          </Motion.div>
         )}
       </AnimatePresence>
     );
@@ -671,7 +659,7 @@ export function AiAssistant({
 function EmptyState({ onSuggestion }: { onSuggestion: (s: string) => void }) {
   const { t } = useI18n();
   return (
-    <motion.div
+    <Motion.div
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       className="flex flex-col items-center justify-center h-full text-center py-16"
@@ -695,7 +683,7 @@ function EmptyState({ onSuggestion }: { onSuggestion: (s: string) => void }) {
           </button>
         ))}
       </div>
-    </motion.div>
+    </Motion.div>
   );
 }
 
@@ -716,7 +704,7 @@ const ChatBubble = React.memo(function ChatBubble({ msg, isStreaming }: { msg: M
   if (isStreaming) everStreamedRef.current = true;
   const animate = !isUser && everStreamedRef.current;
   return (
-    <motion.div
+    <Motion.div
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={MOTION_TRANSITION.quick}
@@ -760,7 +748,7 @@ const ChatBubble = React.memo(function ChatBubble({ msg, isStreaming }: { msg: M
           <StreamingMarkdown text={msg.content} animate={animate} />
         )}
       </div>
-    </motion.div>
+    </Motion.div>
   );
 });
 

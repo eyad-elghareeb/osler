@@ -1,9 +1,15 @@
 "use client";
 
+import * as React from "react";
 import type { ReactNode } from "react";
 import {
-  BookOpenCheck, Flag, Gauge, Layers, Target, Timer, Users, Zap,
+  BookOpenCheck, Flag, Gauge, Layers, Share2, Target, Timer, Users, Zap,
 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { haptic } from "@/lib/osler/native";
+import { getSiteName } from "@/lib/osler/config";
+import { specFromTopUsers, type CardSpec } from "@/lib/osler/cards";
+import { CardComposerDialog } from "@/components/osler/admin/cards/card-composer-dialog";
 import {
   Cell, Pie, PieChart, ResponsiveContainer, Tooltip,
 } from "recharts";
@@ -15,7 +21,8 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { ENGINE_META } from "@/lib/osler/content";
 import { cn } from "@/lib/utils";
-import type { AnalyticsContent } from "@/components/osler/admin/admin-api";
+import { analyticsApi, type AnalyticsContent } from "@/components/osler/admin/admin-api";
+import { toast } from "@/hooks/use-toast";
 
 interface AnalyticsContentPanelProps {
   data: AnalyticsContent | null;
@@ -80,6 +87,45 @@ function BarListRow({ label, value, max, color, unit }: {
 
 export function AnalyticsContentPanel({ data, loading }: AnalyticsContentPanelProps) {
   const { t } = useI18n();
+  const [cardOpen, setCardOpen] = React.useState(false);
+  const [cardSpec, setCardSpec] = React.useState<CardSpec | null>(null);
+
+  const openLearnersCard = async () => {
+    if (!data?.topUsers.length) return;
+    haptic("selection");
+    // Pull a 30-day window just for the card; the panel itself stays all-time.
+    // An older worker ignores `window`, so this degrades to the loaded list.
+    let learners = data.topUsers.slice(0, 5);
+    try {
+      const monthly = await analyticsApi.content(5, 30);
+      // An old worker ignores `window` and returns 200 with the all-time list.
+      // The worker now reports the applied window, so detect that case instead
+      // of silently putting all-time data under a monthly label.
+      if (monthly.windowDays !== 30 || !monthly.topUsers.length) {
+        toast({ title: t("admin.cards.fromLearners.fallback"), variant: "default" });
+      } else {
+        learners = monthly.topUsers.slice(0, 5);
+      }
+    } catch {
+      toast({ title: t("admin.cards.fromLearners.fallback"), variant: "default" });
+    }
+    setCardSpec(specFromTopUsers({
+      siteName: getSiteName(),
+      users: learners.map((u) => ({
+        name: u.username,
+        attempts: u.attempts,
+        accuracy: u.accuracy ?? undefined,
+      })),
+      labels: {
+        eyebrow: t("admin.cards.fromLearners.eyebrow"),
+        title: t("admin.cards.fromLearners.title"),
+        support: t("admin.cards.fromLearners.support"),
+        unknown: t("admin.cards.unknownUser"),
+        attemptUnit: t("admin.cards.fromLearners.attemptUnit"),
+      },
+    }));
+    setCardOpen(true);
+  };
 
   const fmtWhen = (ts: number | null): string => {
     if (!ts) return "—";
@@ -411,6 +457,12 @@ export function AnalyticsContentPanel({ data, loading }: AnalyticsContentPanelPr
             <AnimatedDisclosure
               label={t("admin.analytics.content.topUsers")}
               icon={Users}
+              actions={data?.topUsers.length ? (
+                <Button variant="ghost" size="sm" className="gap-1.5 text-xs" onClick={openLearnersCard}>
+                  <Share2 className="size-3.5" />
+                  {t("admin.cards.fromLearners.action")}
+                </Button>
+              ) : undefined}
             >
               <ul className="divide-y divide-border">
                 {data.topUsers.map((u, i) => {
@@ -449,6 +501,12 @@ export function AnalyticsContentPanel({ data, loading }: AnalyticsContentPanelPr
           </div>
         </div>
       )}
+      <CardComposerDialog
+        open={cardOpen}
+        onOpenChange={setCardOpen}
+        spec={cardSpec}
+        title={t("admin.cards.fromLearners.title")}
+      />
     </div>
   );
 }

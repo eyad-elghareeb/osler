@@ -1,12 +1,19 @@
 "use client";
 
 import * as React from "react";
-import { animate } from "framer-motion";
+import { AnimatePresence, m as Motion, useReducedMotion } from "framer-motion";
 import { useRouter } from "next/navigation";
-import { Flag, X, Clock, Play, RotateCcw, ListChecks, Loader2, Timer, FileText, Trash2, Eye, CheckCircle2, Activity, History, ArrowRight, BarChart3, Target, PlayCircle, FileBadge, Hourglass } from "lucide-react";
+import { Flag, X, Clock, Play, RotateCcw, ListChecks, Loader2, Timer, FileText, Trash2, Eye, CheckCircle2, Activity, History, ArrowRight, BarChart3, Target, PlayCircle, FileBadge, Hourglass, CircleAlert, Bookmark, ChevronDown } from "lucide-react";
 import { loadContentByUid, loadNodeByUid, ENGINE_META } from "@/lib/osler/content";
 import { toast } from "@/hooks/use-toast";
-import { contentToQuestions as poolContentToQuestions, filterPoolByProgress, type PoolQuestion, type OnlyMode } from "@/lib/osler/qbank-pool";
+import {
+  contentToQuestions as poolContentToQuestions,
+  filterPoolByProgress,
+  recordIsWrong,
+  recordIsFlagged,
+  type PoolQuestion,
+  type OnlyMode,
+} from "@/lib/osler/qbank-pool";
 import type { ProgressResolution } from "@/lib/osler/types";
 import { RetakeResolutionDialog } from "@/components/osler/qbank/retake-resolution-dialog";
 import type { AnyContent, EngineType, ContentTreeNode } from "@/lib/osler/types";
@@ -15,13 +22,21 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { haptic } from "@/lib/osler/native";
+import { MOTION_TRANSITION } from "@/lib/osler/motion";
 import { useI18n } from "@/components/osler/i18n-provider";
-import { SectionHeading, StatTile, EmptyState, LoadingState, MetricBar, SectionList, SectionItem } from "@/components/osler/ui-primitives";
+import {
+  SectionHeading, StatTile, EmptyState, LoadingState, MetricBar, SectionList, SectionItem,
+  Pill, OslerCard,
+} from "@/components/osler/ui-primitives";
 import { SparkTrend, defaultSparkDelta } from "@/components/osler/analytics-spark";
-import { TrackerTree, type TrackerTreeNode } from "@/components/osler/tracker-tree";
+import { TrackerTree, type TrackerTreeNode, type TrackerQuestionRow } from "@/components/osler/tracker-tree";
 import { TrackerPreviewSheet, type TrackerPreviewItem } from "@/components/osler/tracker-preview";
-import { generateResultsPdf, generateDashboardPdf, downloadPdf, type FullQuestion } from "@/lib/osler/pdf";
+import {
+  generateResultsPdf, generateDashboardPdf, generateQuizCompilationPdf, downloadPdf,
+  type FullQuestion, type PdfExportConfig,
+} from "@/lib/osler/pdf";
 import { type PdfExportOptions } from "@/components/osler/pdf-export-dialog";
+import { ensureUiLang, loadUiLang } from "@/lib/osler/i18n";
 import { PdfExportDialog } from "@/components/osler/lazy-tools";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useExamTries } from "@/components/osler/exams/tracker-exam-results";
@@ -165,12 +180,26 @@ export function TrackerTab({
 
   // Selection of question records for the "Start review session" action.
   const [selectedKeys, setSelectedKeys] = React.useState<Set<string>>(new Set());
+  const [reviewStarting, setReviewStarting] = React.useState(false);
   // "Keep in tracker" vs "Remove once answered correctly".
   const [dismissAfterCorrect, setDismissAfterCorrect] = React.useState(false);
-  // Show dismissed records in the wrong & flagged list (P5-6).
-  const [showDismissed, setShowDismissed] = React.useState(false);
+  // Including dismissed items means "show the full history", which is only
+  // meaningful under Accumulate. The user's manual choice is kept separately
+  // and restored when the toggle goes off — never persisted as a side effect.
+  const [includeDismissed, setIncludeDismissed] = React.useState(false);
   // Pack currently open in the tracker preview sheet.
   const [previewUid, setPreviewUid] = React.useState<string | null>(null);
+  // Cross-pack sheet for the questions selected in the Wrong & Flagged toolbar.
+  const [selectedPreviewOpen, setSelectedPreviewOpen] = React.useState(false);
+  const [userResolution, setUserResolution] = React.useState<ProgressResolution>(
+    quizSettings.getSync().progressResolution ?? "override",
+  );
+  const progressResolution: ProgressResolution = includeDismissed ? "accumulate" : userResolution;
+  // The behaviour controls stay collapsed by default — the counts above are
+  // the headline; this is the explanation you open when you need it.
+  const [behaviourOpen, setBehaviourOpen] = React.useState(false);
+  const reduceMotion = useReducedMotion() ?? false;
+
 
   // Active in-progress session (resumable) — reactive across saves/clears so
   // the panel appears the moment work is paused mid-test.
@@ -340,9 +369,8 @@ export function TrackerTab({
     return rows.sort((a, b) => b.time - a.time).slice(0, RECENT_SESSION_PREVIEW_COUNT);
   }, [sessionList, examTries.results]);
 
-  // P5-4: wrong & flagged question records. We compute across ALL QBank-owned
-  // pack uids (not just selected ones). Dismissed records are filtered by
-  // default; showDismissed reveals them.
+  // Wrong & flagged records across ALL QBank-owned packs. Dismissed records
+  // are revealed by the include-dismissed toggle under Accumulate semantics.
   const allQBankUids = React.useMemo(() => {
     if (!data) return [] as string[];
     return data.items
@@ -350,46 +378,50 @@ export function TrackerTab({
       .map((e) => e.node.uid);
   }, [data]);
 
-  const wrongAndFlagged = React.useMemo(() => {
-    if (allQBankUids.length === 0) return [] as Array<QuestionRecord & { key: string }>;
-    // Use the dedicated helper — much cheaper than scanning memoryCache in userland.
-    const raw = storage.wrongOrFlagged(allQBankUids);
-    const out: Array<QuestionRecord & { key: string }> = raw.map((r) => ({
-      ...r,
-      key: `${r.uid}:${r.qid}`,
-    }));
-    // Sort newest-first.
+  type TrackerRecord = QuestionRecord & { key: string; wrong: boolean; flagged: boolean };
+  // ONE classify pass feeds the counts, the tree and the review pool. A
+  // dismissed record is included iff the history toggle is on — and then only
+  // when it was EVER wrong/flagged, which is exactly Accumulate semantics.
+  const visibleRecords = React.useMemo(() => {
+    if (allQBankUids.length === 0) return [] as TrackerRecord[];
+    const out: TrackerRecord[] = [];
+    for (const r of storage.recordsForUids(allQBankUids)) {
+      const wrong = recordIsWrong(r, progressResolution, includeDismissed);
+      const flagged = recordIsFlagged(r, progressResolution, includeDismissed);
+      // Only records that are wrong/flagged under Accumulate belong here.
+      // A dismissed question answered correctly on the first try is NOT
+      // revealed — there is nothing to revisit.
+      if (!wrong && !flagged) continue;
+      out.push({ ...r, key: `${r.uid}:${r.qid}`, wrong, flagged });
+    }
     out.sort((a, b) => b.timestamp - a.timestamp);
     return out;
-  }, [allQBankUids, data]);
+  }, [allQBankUids, data, progressResolution, includeDismissed, force]);
 
-  // If showDismissed is on, also pull dismissed records (they're filtered
-  // out by wrongOrFlagged). We re-scan storage.recordsForUids and include
-  // dismissed ones.
-  const dismissedRecords = React.useMemo(() => {
-    if (!showDismissed) return [] as Array<QuestionRecord & { key: string }>;
-    const all = storage.recordsForUids(allQBankUids);
-    return all
-      .filter((r) => r.dismissed)
-      .map((r) => ({ ...r, key: `${r.uid}:${r.qid}` }))
-      .sort((a, b) => b.timestamp - a.timestamp);
-  }, [showDismissed, allQBankUids, data]);
-
-  const visibleRecords = showDismissed
-    ? [...wrongAndFlagged, ...dismissedRecords]
-    : wrongAndFlagged;
+  const totalWrong = visibleRecords.filter((r) => r.wrong).length;
+  const totalFlagged = visibleRecords.filter((r) => r.flagged).length;
+  const totalDismissed = visibleRecords.filter((r) => r.dismissed).length;
+  // Wrong and flagged are shown TOGETHER — there is no lane to switch. This
+  // alias keeps the downstream naming stable while the source is one list.
+  const laneRecords = visibleRecords;
 
   // Group visible records by their pack uid so the tree can aggregate counts
   // and only render packs that actually have wrong/flagged questions.
   const recordsByUid = React.useMemo(() => {
-    const map = new Map<string, Array<QuestionRecord & { key: string }>>();
-    for (const rec of visibleRecords) {
+    const map = new Map<string, TrackerRecord[]>();
+    for (const rec of laneRecords) {
       const list = map.get(rec.uid);
       if (list) list.push(rec);
       else map.set(rec.uid, [rec]);
     }
     return map;
-  }, [visibleRecords]);
+  }, [laneRecords]);
+
+  // A resolution switch can drop the open pack out of the lane. Snapshotting
+  // the previous (non-empty) items would otherwise leave a stale, inert sheet.
+  React.useEffect(() => {
+    if (previewUid && !recordsByUid.has(previewUid)) setPreviewUid(null);
+  }, [previewUid, recordsByUid]);
 
   // Lazily resolve a pack's wrong/flagged records into briefable questions.
   // Cached per uid (keyed on the uid) and cleared whenever the record set
@@ -408,7 +440,13 @@ export function TrackerTab({
       const cached = resolveCache.current.get(uid);
       if (cached) return cached;
       const records = recordsByUid.get(uid) ?? [];
-      const items: TrackerPreviewItem[] = records.map((r) => ({ key: r.key, record: r, question: null }));
+      const items: TrackerPreviewItem[] = records.map((r) => ({
+        key: r.key,
+        record: r,
+        question: null,
+        wrong: r.wrong,
+        flagged: r.flagged,
+      }));
       const content = contentByUid.get(uid);
       if (content && items.length > 0) {
         const pool = poolContentToQuestions(content, uid, content.meta.title, nodeByUid.get(uid));
@@ -431,40 +469,34 @@ export function TrackerTab({
   // the question stems/choices.
   React.useEffect(() => {
     resolveCache.current.clear();
-  }, [visibleRecords, contentByUid]);
+  }, [laneRecords, contentByUid]);
+
+  // Load a pack's content on demand — triggered both by expanding it in the
+  // tree (so question rows get real stems) and by opening the preview sheet.
+  const loadingPacks = React.useRef(new Set<string>());
+  const loadPackContent = React.useCallback((uid: string) => {
+    if (!onLoadPack || !data || contentByUid.has(uid) || loadingPacks.current.has(uid)) return;
+    const entry = data.items.find((e) => e.node.uid === uid);
+    if (!entry) return;
+    loadingPacks.current.add(uid);
+    void onLoadPack(entry.node)
+      .then((content) => {
+        if (!content) return;
+        resolveCache.current.delete(uid);
+        force();
+      })
+      .catch((error) => console.error(`[tracker] Failed to load pack ${uid}:`, error))
+      .finally(() => loadingPacks.current.delete(uid));
+  }, [onLoadPack, data, contentByUid, force]);
 
   // When the user opens a pack in the preview sheet, ensure its content JSON
   // is loaded. Without this, packs the user hasn't already opened in the
   // Content tab have `content: null` in `contentByUid`, so `resolveItems`
   // can't attach question stems/choices — every card renders the
-  // "no content" fallback. We also clear the resolver cache entry so the
-  // next `resolveItems(previewUid)` call rebuilds items with the freshly
-  // loaded content.
+  // "no content" fallback.
   React.useEffect(() => {
-    if (!previewUid) return;
-    if (!onLoadPack) return;
-    if (!data) return;
-    if (contentByUid.has(previewUid)) return;
-    const entry = data.items.find((e) => e.node.uid === previewUid);
-    if (!entry) return;
-    let cancelled = false;
-    void (async () => {
-      try {
-        const content = await onLoadPack(entry.node);
-        if (cancelled || !content) return;
-        // The cache key for this uid is now stale (its previous entry was
-        // built with `content: null`). Drop it so the next resolve picks
-        // up the new content.
-        resolveCache.current.delete(previewUid);
-        force();
-      } catch (error) {
-        console.error(`[tracker] Failed to load pack ${previewUid}:`, error);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [previewUid, onLoadPack, data, contentByUid]);
+    if (previewUid) loadPackContent(previewUid);
+  }, [previewUid, loadPackContent]);
 
   // Prune the content hierarchy down to branches/packs that have wrong or
   // flagged records, mirroring the real folder structure in the tree.
@@ -482,7 +514,7 @@ export function TrackerTab({
             title: node.title,
             type: node.type,
             isPack: true,
-            wrong: records.reduce((n, r) => n + (r.correct ? 0 : 1), 0),
+            wrong: records.reduce((n, r) => n + (r.wrong ? 1 : 0), 0),
             flagged: records.reduce((n, r) => n + (r.flagged ? 1 : 0), 0),
             children: [],
           });
@@ -505,6 +537,25 @@ export function TrackerTab({
     return transform(qbankTree);
   }, [recordsByUid, data]);
 
+  // Question rows for the tree: each expanded pack reveals the actual
+  // questions that need revisiting, not just another hop to a side sheet.
+  const questionsByUid = React.useMemo(() => {
+    const map = new Map<string, TrackerQuestionRow[]>();
+    for (const uid of recordsByUid.keys()) {
+      map.set(uid, resolveItems(uid).map((it, idx) => {
+        const stem = typeof it.question?.stem === "string" ? it.question.stem.trim() : "";
+        return {
+          key: it.key,
+          title: stem ? stem.slice(0, 90) : t("qbank.tracker.questionFallback", { n: idx + 1 }),
+          wrong: it.wrong ?? !it.record.correct,
+          flagged: it.flagged ?? !!it.record.flagged,
+          dismissed: !!it.record.dismissed,
+        };
+      }));
+    }
+    return map;
+  }, [recordsByUid, resolveItems, t]);
+
   // Preview-sheet data: the resolved pack + its entry in the content list.
   const previewPack = React.useMemo(() => {
     if (!previewUid || !data) return null;
@@ -519,56 +570,68 @@ export function TrackerTab({
   }, [previewUid, data, contentByUid]);
   const previewItems = previewUid ? resolveItems(previewUid) : [];
 
-  // Start a brief tutor review of exactly the questions in a pack.
-  const handleStartPackReview = React.useCallback(
-    (uid: string) => {
-      if (!onStartCustomSession) return;
-      const items = resolveItems(uid);
-      const pool = items
-        .map((it) => it.question)
-        .filter((q): q is PoolQuestion => q !== null);
-      if (pool.length === 0) return;
-      const entry = data?.items.find((e) => e.node.uid === uid);
-      onStartCustomSession(pool, {
-        title: `${pool.length} ${t("qbank.tracker.startReview")}`,
-        engine: (entry?.node.type as EngineType) ?? pool[0].sourceUid
-          ? (contentByUid.get(pool[0].sourceUid!)?.type as EngineType) ?? "quiz"
-          : "quiz",
-        mode: "tutor",
-        dismissAfterCorrect,
+  // Cross-pack preview of the current selection. The existing preview sheet
+  // already renders full stems, choices, correct answers and explanations —
+  // it just needs the selected items instead of a single pack's items.
+  // Resolve ONLY the selected records, and only once the sheet is open.
+  // `resolveItems` materialises every wrong/flagged record in a pack, which
+  // made a handful of selected questions expensive in large packs.
+  const selectedPreviewItems = React.useMemo(() => {
+    if (!selectedPreviewOpen || selectedKeys.size === 0) return [];
+    const pools = new Map<string, Map<string, PoolQuestion>>();
+    const items: TrackerPreviewItem[] = [];
+    for (const key of selectedKeys) {
+      const [uid, qid] = key.split(":");
+      const record = recordsByUid.get(uid)?.find((r) => r.key === key);
+      if (!record) continue;
+      let byId = pools.get(uid);
+      if (!byId) {
+        const content = contentByUid.get(uid);
+        const pool = content ? poolContentToQuestions(content, uid, content.meta.title, nodeByUid.get(uid)) : [];
+        byId = new Map(pool.map((q) => [q.id, q]));
+        pools.set(uid, byId);
+      }
+      items.push({
+        key,
+        record,
+        question: byId.get(qid) ?? null,
+        wrong: record.wrong,
+        flagged: record.flagged,
       });
-      setPreviewUid(null);
-      setSelectedKeys(new Set());
-      haptic("success");
-    },
-    [onStartCustomSession, resolveItems, data, contentByUid, dismissAfterCorrect, t],
-  );
+    }
+    return items;
+  }, [selectedPreviewOpen, selectedKeys, recordsByUid, contentByUid, nodeByUid]);
+  const selectedPreviewPack = React.useMemo(() => {
+    const langs = new Set(
+      [...selectedKeys].map((key) => contentByUid.get(key.split(":")[0])?.meta.lang).filter(Boolean),
+    );
+    return {
+      uid: "__selected__",
+      title: t("qbank.tracker.wrongAndFlagged"),
+      type: "quiz" as EngineType,
+      // One shared language for the whole sheet; mixed selections fall back
+      // to the UI language via choiceLetter's default.
+      lang: langs.size === 1 ? [...langs][0] : undefined,
+    };
+  }, [t, selectedKeys, contentByUid]);
 
-  // Select / deselect every question in the previewed pack.
-  const handleTogglePackSelection = React.useCallback(
-    (uid: string) => {
-      const keys = resolveItems(uid).map((it) => it.key);
-      if (keys.length === 0) return;
-      setSelectedKeys((prev) => {
-        const allSelected = keys.every((k) => prev.has(k));
-        const next = new Set(prev);
-        for (const k of keys) {
-          if (allSelected) next.delete(k);
-          else next.add(k);
-        }
-        return next;
-      });
-      haptic("selection");
-    },
-    [resolveItems],
-  );
+  React.useEffect(() => {
+    if (selectedPreviewOpen && selectedKeys.size === 0) setSelectedPreviewOpen(false);
+  }, [selectedPreviewOpen, selectedKeys.size]);
 
-  // P5-5: build a review pool from selected records.
-  const handleStartReview = () => {
-    if (!onStartCustomSession) return;
+  const openSelectedPreview = () => {
     if (selectedKeys.size === 0) return;
+    haptic("selection");
+    for (const uid of new Set([...selectedKeys].map((key) => key.split(":")[0]))) loadPackContent(uid);
+    setSelectedPreviewOpen(true);
+  };
+
+  /** Resolve the selected record keys into real questions, loading pack
+   *  content on demand. Shared by Start review, full preview and PDF export
+   *  so all three surfaces see exactly the same questions. */
+  const buildSelectedPool = React.useCallback(async (warn = false): Promise<PoolQuestion[]> => {
     const pool: PoolQuestion[] = [];
-    // Group selected keys by sourceUid to minimize content loads.
+    let failed = 0;
     const bySource = new Map<string, string[]>();
     for (const key of selectedKeys) {
       const [uid, qid] = key.split(":");
@@ -577,8 +640,16 @@ export function TrackerTab({
       bySource.set(uid, list);
     }
     for (const [uid, qids] of bySource.entries()) {
-      const content = contentByUid.get(uid);
-      if (!content) continue;
+      let content = contentByUid.get(uid);
+      if (!content) {
+        try {
+          content = await loadContentByUid(uid);
+        } catch (e) {
+          console.warn(`[tracker] Failed to load pack ${uid}:`, e);
+          failed += 1;
+          continue;
+        }
+      }
       const stamped = poolContentToQuestions(content, uid, content.meta.title, nodeByUid.get(uid));
       const byId = new Map(stamped.map((q) => [q.id, q]));
       for (const qid of qids) {
@@ -586,18 +657,53 @@ export function TrackerTab({
         if (q) pool.push(q);
       }
     }
-    if (pool.length === 0) return;
-    onStartCustomSession(pool, {
-      title: `${pool.length} ${t("qbank.tracker.startReview")}`,
-      engine: pool[0]?.sourceUid ? (contentByUid.get(pool[0].sourceUid!)?.type as EngineType) ?? "quiz" : "quiz",
-      mode: "tutor",
-      dismissAfterCorrect,
-    });
-    // Clear selection after starting.
-    setSelectedKeys(new Set());
+    // An empty pool gets a more specific "export/review failed" toast from
+    // the caller; warn here only for a partial result so the two don't stack.
+    if (warn && failed > 0 && pool.length > 0) {
+      toast({ title: t("pdf.context.contentUnavailable"), variant: "destructive" });
+    }
+    return pool;
+  }, [selectedKeys, contentByUid, nodeByUid, t]);
+
+  // P5-5: build a review pool from selected records.
+  const handleStartReview = async () => {
+    if (!onStartCustomSession || reviewStarting) return;
+    if (selectedKeys.size === 0) return;
+    setReviewStarting(true);
+    try {
+      const pool = await buildSelectedPool(true);
+      const firstUid = pool[0]?.sourceUid;
+      if (pool.length === 0) {
+        haptic("error");
+        toast({ title: t("qbank.tracker.reviewFailed"), variant: "destructive" });
+        return;
+      }
+      // Prefer the node's engine — on-demand content never reaches contentByUid.
+      const engine: EngineType = firstUid
+        ? nodeByUid.get(firstUid)?.type
+          ?? (contentByUid.get(firstUid)?.type as EngineType | undefined)
+          ?? "quiz"
+        : "quiz";
+      onStartCustomSession(pool, {
+        title: `${pool.length} ${t("qbank.tracker.startReview")}`,
+        engine,
+        mode: "tutor",
+        dismissAfterCorrect,
+        progressResolution,
+      });
+      setSelectedKeys(new Set());
+      haptic("success");
+    } catch (error) {
+      console.error("[tracker] Failed to start review:", error);
+      haptic("error");
+      toast({ title: t("qbank.tracker.reviewFailed"), variant: "destructive" });
+    } finally {
+      setReviewStarting(false);
+    }
   };
 
   const toggleSelected = (key: string) => {
+    haptic("selection");
     setSelectedKeys((prev) => {
       const next = new Set(prev);
       if (next.has(key)) next.delete(key);
@@ -607,11 +713,22 @@ export function TrackerTab({
   };
 
   const toggleAllVisible = () => {
+    haptic("selection");
     setSelectedKeys((prev) => {
-      if (prev.size === visibleRecords.length) return new Set();
-      return new Set(visibleRecords.map((r) => r.key));
+      if (prev.size === laneRecords.length) return new Set();
+      return new Set(laneRecords.map((r) => r.key));
     });
   };
+
+  // A resolution or lane switch changes which records are on screen; stale
+  // keys would silently ride into the review pool. Prune them on change.
+  React.useEffect(() => {
+    const visible = new Set(laneRecords.map((r) => r.key));
+    setSelectedKeys((prev) => {
+      const next = new Set([...prev].filter((k) => visible.has(k)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [laneRecords]);
 
   /**
    * Build a PoolQuestion[] for a saved session by loading each distinct
@@ -708,7 +825,11 @@ export function TrackerTab({
     async (s: SavedSession, resolution: ProgressResolution, rememberDefault: boolean) => {
       if (!onStartCustomSession) return;
       setRetakeAsk(null);
-      if (rememberDefault) void quizSettings.save({ progressResolution: resolution });
+      if (rememberDefault) {
+        void quizSettings.save({ progressResolution: resolution });
+        setUserResolution(resolution);
+        setRetakeResolution(resolution);
+      }
       setBusy(s.id + "-retake");
       setSessionError(null);
       try {
@@ -776,14 +897,17 @@ export function TrackerTab({
       } catch (err) {
         console.error("[osler/pdf] session export failed:", err);
         toast({ title: t("pdf.exportFailed"), description: String(err), variant: "destructive" });
+        throw err;
       }
     },
     [buildPoolForSession, t],
   );
 
   const [trackerPdfOpen, setTrackerPdfOpen] = React.useState(false);
+  const [questionsPdfOpen, setQuestionsPdfOpen] = React.useState(false);
 
   const handleExportTrackerPdf = React.useCallback(async (opts: PdfExportOptions) => {
+    try {
     const doc = await generateDashboardPdf({
       username: username || t("pdf.tpl.report"),
       stats: {
@@ -801,9 +925,77 @@ export function TrackerTab({
         })),
       opts,
     });
-    downloadPdf(doc, t("pdf.exportReport"));
-    toast({ title: t("pdf.pdfReady"), description: t("pdf.pdfReadyDesc") });
+      downloadPdf(doc, t("pdf.exportReport"));
+      toast({ title: t("pdf.pdfReady"), description: t("pdf.pdfReadyDesc") });
+    } catch (err) {
+      console.error("[osler/pdf] tracker export failed:", err);
+      toast({ title: t("pdf.exportFailed"), description: String(err), variant: "destructive" });
+      throw err;
+    }
   }, [overall, sessionList, t, username]);
+
+  const handleExportSelectedQuestionsPdf = React.useCallback(async (opts: PdfExportOptions) => {
+    setBusy("questions-pdf");
+    try {
+      const pool = await buildSelectedPool(true);
+      if (pool.length === 0) {
+        toast({ title: t("pdf.exportFailed"), variant: "destructive" });
+        throw new Error(t("pdf.exportFailed"));
+      }
+      const chapters: PdfExportConfig["chapters"] = [];
+      const byUid = new Map<string, FullQuestion[]>();
+      for (const q of pool) {
+        const uid = q.sourceUid ?? "other";
+        const list = byUid.get(uid) ?? [];
+        list.push({
+          stem: q.stem,
+          choices: q.choices ?? [],
+          correct: q.correct ?? 0,
+          explanation: q.explanation ?? "",
+          // Written/OSCE records carry their answer as `explanation` with no
+          // `modelAnswer`; PdfDoc only prints modelAnswer for open questions.
+          modelAnswer: q.modelAnswer ?? (q.correct < 0 ? q.explanation : undefined),
+          rubric: q.rubric,
+          isWritten: q.correct < 0,
+          difficulty: q.difficulty,
+          tags: q.tags,
+        });
+        byUid.set(uid, list);
+      }
+      for (const [uid, questions] of byUid.entries()) {
+        chapters.push({
+          title: nodeByUid.get(uid)?.title ?? contentByUid.get(uid)?.meta.title ?? pool.find((q) => q.sourceUid === uid)?.sourceTitle ?? uid,
+          questions,
+        });
+      }
+      const cfg: PdfExportConfig = {
+        page: opts.page,
+        cover: { title: opts.title, subtitle: opts.subtitle },
+        includeCover: opts.includeCover,
+        styleMode: opts.styleMode,
+        answersMode: opts.answersMode,
+        showExplanations: opts.showExplanations,
+        twoCol: opts.twoCol,
+        fontSize: opts.fontSize,
+        fontType: opts.fontType,
+        lang: opts.lang ?? loadUiLang(),
+        author: opts.author,
+        chapters,
+      };
+      await ensureUiLang(cfg.lang ?? "en").catch(() => {});
+      const doc = await generateQuizCompilationPdf(cfg);
+      downloadPdf(doc, opts.title);
+      toast({ title: t("pdf.pdfReady"), description: t("pdf.pdfReadyDesc") });
+    } catch (err) {
+      console.error("[osler/pdf] wrong/flagged export failed:", err);
+      toast({ title: t("pdf.exportFailed"), description: String(err), variant: "destructive" });
+      // Let PdfExportDialog know: it must keep the dialog open and must not
+      // fire its success haptic when generation failed.
+      throw err;
+    } finally {
+      setBusy(null);
+    }
+  }, [buildSelectedPool, contentByUid, nodeByUid, t]);
 
   if (!data) {
     return <LoadingState label={t("qbank.tracker.loading")} />;
@@ -963,7 +1155,7 @@ export function TrackerTab({
                 <PlayCircle className="size-5" />
               </div>
               <div className="flex-1 min-w-0">
-                <div className="text-sm font-semibold truncate">{activeSession.itemTitle}</div>
+                <div className="truncate text-sm font-semibold" title={activeSession.itemTitle}>{activeSession.itemTitle}</div>
                 <div className="flex items-center gap-2 text-[11px] text-muted-foreground flex-wrap">
                   <Badge variant="secondary" className="text-[11px] capitalize">
                     {ENGINE_META[activeSession.engine]?.label ?? activeSession.engine}
@@ -1034,7 +1226,7 @@ export function TrackerTab({
                     <Clock className="size-5" />
                   </div>
                   <div className="flex-1 min-w-0">
-                    <div className="text-sm font-semibold truncate">{r.title}</div>
+                    <div className="truncate text-sm font-semibold" title={r.title}>{r.title}</div>
                     <div className="flex items-center gap-2 text-[11px] text-muted-foreground flex-wrap">
                       <Badge variant="secondary" className="text-[11px]">
                         {t("engine.exam")}
@@ -1132,7 +1324,7 @@ export function TrackerTab({
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2 mb-1 flex-wrap">
-                        <span className="text-sm font-semibold truncate">{r.title}</span>
+                        <span className="truncate text-sm font-semibold" title={r.title}>{r.title}</span>
                         <Badge variant="secondary" className="text-[11px]">
                           {t("engine.exam")}
                         </Badge>
@@ -1197,7 +1389,7 @@ export function TrackerTab({
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 mb-1 flex-wrap">
-                      <span className="text-sm font-semibold truncate">{s.packTitle}</span>
+                      <span className="truncate text-sm font-semibold" title={s.packTitle}>{s.packTitle}</span>
                       <Badge variant="secondary" className="text-[11px] capitalize">
                         {ENGINE_META[s.engine]?.label ?? s.engine}
                       </Badge>
@@ -1274,69 +1466,154 @@ export function TrackerTab({
       </div>
       )}
 
-      {/* Wrong & Flagged browser + Start review */}
+      {/* Wrong & Flagged — two lanes, one shared resolution model */}
       <div>
-        <SectionHeading
-          icon={Flag}
-          actions={
-            <div className="flex items-center gap-3">
-              <button
-                onClick={() => setShowDismissed((s) => !s)}
-                className="text-xs text-muted-foreground hover:text-foreground transition-colors"
-              >
-                {showDismissed ? t("qbank.tracker.hideDismissed") : t("qbank.tracker.showDismissed")}
-              </button>
-              {visibleRecords.length > 0 && (
-                <button
-                  onClick={toggleAllVisible}
-                  className="text-xs text-primary hover:underline"
-                >
-                  {t("qbank.tracker.selectAll")}
-                </button>
-              )}
-            </div>
-          }
-        >
+        <SectionHeading icon={Flag} description={t("qbank.tracker.wrongDesc")}>
           {t("qbank.tracker.wrongAndFlagged")}
         </SectionHeading>
 
-        {visibleRecords.length === 0 ? (
+        {/* One card: the counts and the behaviour that produced them. */}
+        <OslerCard padding="compact" className="mb-3">
+          <div className="grid grid-cols-2 gap-3">
+            <StatTile label={t("qbank.tracker.wrongLabel")} value={totalWrong} icon={CircleAlert} color="destructive" compact />
+            <StatTile label={t("qbank.tracker.flaggedLabel")} value={totalFlagged} icon={Bookmark} color="warning" compact />
+          </div>
+          <div className="mt-3 border-t border-border pt-3">
+            <button
+              type="button"
+              onClick={() => { haptic("selection"); setBehaviourOpen((v) => !v); }}
+              aria-expanded={behaviourOpen}
+              className="flex w-full items-center gap-1.5 rounded-sm text-[11px] font-medium uppercase tracking-wider text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/40"
+            >
+              <History className="size-3.5" aria-hidden="true" />
+              {t("qbank.progressResolution")}
+              <ChevronDown className={cn("ms-auto size-3.5 transition-transform", behaviourOpen && "rotate-180")} aria-hidden="true" />
+            </button>
+            <AnimatePresence initial={false}>
+            {behaviourOpen && (
+            <Motion.div
+              key="behaviour"
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: "auto", opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={reduceMotion ? { duration: 0 } : MOTION_TRANSITION.quick}
+              className="overflow-hidden"
+            >
+            <p className="mb-2 mt-2 text-xs text-muted-foreground">{t("qbank.progressResolutionHint")}</p>
+            <div className="flex flex-wrap items-center gap-2">
+              <Pill
+                active={includeDismissed}
+                onClick={() => {
+                  haptic("selection");
+                  setIncludeDismissed((v) => !v);
+                  setPreviewUid(null);
+                }}
+                aria-label={t("qbank.tracker.includeDismissed")}
+              >
+                <CheckCircle2 className="size-3 me-1" />
+                {t("qbank.tracker.includeDismissed")}
+                {includeDismissed && totalDismissed > 0 ? ` · ${totalDismissed}` : ""}
+              </Pill>
+              <span className="mx-1 hidden h-4 w-px bg-border sm:block" />
+              <Pill
+                active={progressResolution === "override"}
+                disabled={includeDismissed}
+                onClick={() => { haptic("selection"); setUserResolution("override"); }}
+                aria-label={t("qbank.progressResolutionOverride")}
+              >
+                {t("qbank.progressResolutionOverride")}
+              </Pill>
+              <Pill
+                active={progressResolution === "accumulate"}
+                disabled={includeDismissed}
+                onClick={() => { haptic("selection"); setUserResolution("accumulate"); }}
+                aria-label={t("qbank.progressResolutionAccumulate")}
+              >
+                {t("qbank.progressResolutionAccumulate")}
+              </Pill>
+            </div>
+            {includeDismissed && (
+              <p className="mt-2 text-xs text-muted-foreground">{t("qbank.tracker.dismissedForcesAccumulate")}</p>
+            )}
+            </Motion.div>
+            )}
+            </AnimatePresence>
+          </div>
+        </OslerCard>
+
+        {laneRecords.length === 0 ? (
           <EmptyState icon={Flag} title={t("qbank.tracker.noRecords")} />
         ) : (
           <>
-            {/* Review-session toolbar */}
-            <div className="osler-card--default flex flex-wrap items-center gap-3 mb-3">
-              <span className="text-xs text-muted-foreground tabular-nums">
-                {t("qbank.tracker.selected", { n: selectedKeys.size })}
-              </span>
-              <label className="flex items-center gap-2 text-xs cursor-pointer">
-                <Checkbox
-                  checked={dismissAfterCorrect}
-                  onCheckedChange={(checked) => setDismissAfterCorrect(checked === true)}
-                  aria-label={t("qbank.tracker.removeOnCorrect")}
-                />
-                {t("qbank.tracker.removeOnCorrect")}
-              </label>
-              <Button
-                onClick={handleStartReview}
-                disabled={selectedKeys.size === 0 || !onStartCustomSession}
-                size="sm"
-                className="ms-auto"
-              >
-                {t("qbank.tracker.startReview")}
-              </Button>
-            </div>
+            {/* Content wrong-tree: folders → packs → the actual questions. */}
+            <OslerCard padding="compact" className="mb-3">
+              <TrackerTree
+                nodes={trackerTree}
+                label={t("qbank.tracker.wrongAndFlagged")}
+                selectedUid={previewUid}
+                questionsByUid={questionsByUid}
+                selectedKeys={selectedKeys}
+                onToggleQuestion={toggleSelected}
+                onExpandPack={loadPackContent}
+                onOpenPack={(node) => {
+                  setPreviewUid(node.uid);
+                  haptic("selection");
+                }}
+              />
+            </OslerCard>
 
-            {/* Wrong & Flagged browser — grouped by the content hierarchy */}
-            <TrackerTree
-              nodes={trackerTree}
-              label={t("qbank.tracker.wrongAndFlagged")}
-              selectedUid={previewUid}
-              onOpenPack={(node) => {
-                setPreviewUid(node.uid);
-                haptic("selection");
-              }}
-            />
+            {/* Review actions live below the tree, next to the selection they
+                act on — not as a second toolbar above the content. */}
+            <div className="osler-card--default flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+              {/* Selection controls — what the actions below operate on. */}
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <Button variant="ghost" size="sm" onClick={toggleAllVisible} className="text-xs text-primary">
+                  {t("qbank.tracker.selectAll")}
+                </Button>
+                <span className="text-xs text-muted-foreground tabular-nums">
+                  {t("qbank.tracker.selected", { n: selectedKeys.size })}
+                </span>
+                <label className="flex cursor-pointer items-center gap-2 text-xs">
+                  <Checkbox
+                    checked={dismissAfterCorrect}
+                    onCheckedChange={(checked) => { haptic("selection"); setDismissAfterCorrect(checked === true); }}
+                    aria-label={t("qbank.tracker.removeOnCorrect")}
+                  />
+                  {t("qbank.tracker.removeOnCorrect")}
+                </label>
+              </div>
+              {/* Actions on the selection: inspect → export → study. */}
+              <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={openSelectedPreview}
+                  disabled={selectedKeys.size === 0}
+                  className="text-xs text-primary"
+                >
+                  <Eye className="me-1.5 size-3.5" />
+                  {t("qbank.tracker.previewQuestions")}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => { haptic("light"); setQuestionsPdfOpen(true); }}
+                  disabled={selectedKeys.size === 0 || busy === "questions-pdf"}
+                  loading={busy === "questions-pdf"}
+                >
+                  <FileText className="me-1.5 size-3.5" />
+                  {t("qbank.tracker.exportQuestionsPdf")}
+                </Button>
+                <Button
+                  onClick={() => { haptic("selection"); void handleStartReview(); }}
+                  disabled={selectedKeys.size === 0 || !onStartCustomSession || reviewStarting}
+                  loading={reviewStarting}
+                  size="sm"
+                >
+                  {t("qbank.tracker.startReview")}
+                </Button>
+              </div>
+            </div>
 
             <TrackerPreviewSheet
               open={previewPack !== null}
@@ -1347,8 +1624,14 @@ export function TrackerTab({
               items={previewItems}
               selectedKeys={selectedKeys}
               onToggleRecord={toggleSelected}
-              onToggleAll={() => previewUid && handleTogglePackSelection(previewUid)}
-              onStartReview={() => previewUid && handleStartPackReview(previewUid)}
+            />
+            <TrackerPreviewSheet
+              open={selectedPreviewOpen}
+              onOpenChange={setSelectedPreviewOpen}
+              pack={selectedPreviewPack}
+              items={selectedPreviewItems}
+              selectedKeys={selectedKeys}
+              onToggleRecord={toggleSelected}
             />
           </>
         )}
@@ -1364,6 +1647,16 @@ export function TrackerTab({
       />
 
       <PdfExportDialog
+        open={questionsPdfOpen}
+        onOpenChange={setQuestionsPdfOpen}
+        defaultTitle={t("qbank.tracker.wrongAndFlagged")}
+        defaultAuthor={username ?? undefined}
+        contentLang={selectedPreviewPack.lang}
+        variant="quiz"
+        onExport={handleExportSelectedQuestionsPdf}
+      />
+
+      <PdfExportDialog
         open={sessionPdfOpen}
         onOpenChange={(open) => {
           setSessionPdfOpen(open);
@@ -1375,7 +1668,8 @@ export function TrackerTab({
         variant="results"
         onExport={(opts) => {
           const s = sessionList.find((s) => s.id === sessionPdfTargetId);
-          if (s) handleExportSession(s, opts);
+          if (!s) throw new Error(t("pdf.exportFailed"));
+          return handleExportSession(s, opts);
         }}
       />
 

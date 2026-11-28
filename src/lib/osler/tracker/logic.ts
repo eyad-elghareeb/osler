@@ -398,6 +398,10 @@ export function normalizeRecord(input: unknown): TrackerRecord | null {
       todos,
       links,
       notes: typeof it.notes === "string" ? it.notes.slice(0, 10000) : "",
+      // Manual kanban lane order must survive every untrusted merge — without
+      // this, any cloud pull/import snaps cards back to date/creation order.
+      ...(typeof it.order === "number" && Number.isFinite(it.order)
+        ? { order: it.order } : {}),
       ...(typeof it.manualProgress === "number" && Number.isFinite(it.manualProgress)
         ? { manualProgress: Math.max(0, Math.min(100, Math.round(it.manualProgress))) }
         : {}),

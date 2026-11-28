@@ -1,19 +1,16 @@
 "use client";
 
 import * as React from "react";
-import { motion } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import {
   ArrowRight,
   Check,
   Loader2,
-  MailWarning,
   ShieldCheck,
   ShieldAlert,
   Eye,
   EyeOff,
   X,
-  AlertTriangle,
-  CheckCircle2,
   RotateCcw,
 } from "lucide-react";
 
@@ -145,6 +142,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
     active: cloudActive,
     onToken: setTurnstileToken,
     onExpired: () => setTurnstileToken(""),
+    action: "osler-auth",
   });
   const turnstileRef = turnstile.containerRef;
 
@@ -170,6 +168,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
       setGuestError("");
     },
     onExpired: () => setGuestTurnstileToken(""),
+    action: "osler-guest",
   });
   const guestTurnstileRef = guestTurnstile.containerRef;
   const resetGuestTurnstile = React.useCallback(() => {
@@ -366,6 +365,12 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
       setCloudBusy(true);
       setCloudError("");
       setUnverified(false);
+      if ((cloudMode === "register" || (cloudMode === "reset" && !!resetToken)) && (!pwAllMet || password.length > 200)) {
+        setCloudError(t("login.passwordWeak"));
+        haptic("error");
+        setCloudBusy(false);
+        return;
+      }
       try {
         if (cloudMode === "register") {
           if (password !== passwordConfirm) {
@@ -385,10 +390,11 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
             // verification form with the address prefilled and the link
             // already on its way.
             if (email.trim()) setEmail(email.trim());
-            setVerifySent(true);
+            if ("verifySent" in res && !res.verifySent) setCloudError(t("login.verifySendFailed"));
+            setVerifySent("verifySent" in res && res.verifySent);
             setCloudMode("verify");
-            startCooldown();
-            haptic("success");
+            if ("verifySent" in res && res.verifySent) startCooldown();
+            haptic("verifySent" in res && res.verifySent ? "success" : "error");
             return;
           }
           haptic("success");
@@ -411,7 +417,13 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
           return;
         }
         if (cloudMode === "verify") {
-          await requestEmailVerify(email, turnstileToken || undefined);
+          const result = await requestEmailVerify(email, turnstileToken || undefined);
+          if (!result.verifySent) {
+            setVerifySent(false);
+            setCloudError(t("login.verifySendFailed"));
+            haptic("error");
+            return;
+          }
           setVerifySent(true);
           startCooldown();
           haptic("success");
@@ -476,14 +488,14 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
             "radial-gradient(60% 50% at 50% 35%, color-mix(in oklch, var(--primary) 14%, transparent), transparent 70%)",
         }}
       />
-      <motion.div
+      <Motion.div
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={MOTION_TRANSITION.slow}
         className="w-full max-w-md relative my-auto"
       >
         {/* Brand header — Motion Primitives staggered entrance */}
-        <motion.div
+        <Motion.div
           className="text-center mb-8"
           initial="hidden"
           animate="visible"
@@ -492,7 +504,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
             visible: { transition: { staggerChildren: 0.08, delayChildren: 0.05 } },
           }}
         >
-          <motion.div
+          <Motion.div
             variants={{
               hidden: { scale: 0.9, opacity: 0, y: 6 },
               visible: {
@@ -504,9 +516,9 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
             }}
             className="w-16 h-16 mx-auto mb-4"
           >
-            <OslerMark className="w-16 h-16 rounded-2xl shadow-e2" />
-          </motion.div>
-          <motion.h1
+            <OslerMark className="w-16 h-16 rounded-xl shadow-e2" />
+          </Motion.div>
+          <Motion.h1
             variants={{
               hidden: { opacity: 0, y: 6 },
               visible: { opacity: 1, y: 0, transition: MOTION_TRANSITION.normal },
@@ -514,8 +526,8 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
             className="osler-display text-2xl md:text-3xl font-bold"
           >
             {t("login.title")}
-          </motion.h1>
-          <motion.p
+          </Motion.h1>
+          <Motion.p
             variants={{
               hidden: { opacity: 0, y: 6 },
               visible: { opacity: 1, y: 0, transition: MOTION_TRANSITION.normal },
@@ -523,15 +535,15 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
             className="text-sm text-muted-foreground mt-1 max-w-md mx-auto"
           >
             {t("login.subtitle")}
-          </motion.p>
-        </motion.div>
+          </Motion.p>
+        </Motion.div>
 
         <form
           onSubmit={submit}
           className="bg-card border border-border rounded-xl p-6 space-y-4 shadow-e1"
         >
           {/* Mode heading — re-announces itself on every mode switch. */}
-          <motion.div
+          <Motion.div
             key={cloudMode + (resetToken ? "-token" : "")}
             initial={{ opacity: 0, y: 4 }}
             animate={{ opacity: 1, y: 0 }}
@@ -541,7 +553,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
             <p className="text-xs text-muted-foreground mt-0.5">
               {cloudMode === "reset" && resetToken ? t("login.modeResetTokenDesc") : t(MODE_COPY[cloudMode].desc)}
             </p>
-          </motion.div>
+          </Motion.div>
           {cloudMode === "register" && (
             <div>
               <label htmlFor="display-name" className="text-xs font-medium uppercase tracking-wider text-muted-foreground">
@@ -554,7 +566,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
                 onChange={(e) => setDisplayName(e.target.value)}
                 placeholder={t("login.displayNamePlaceholder")}
                 autoComplete="name"
-                className="w-full h-10 px-3 bg-background border border-border-strong rounded-md text-sm outline-none transition-all focus:border-primary focus:ring-2 focus:ring-primary/20"
+                className="w-full h-10 px-3 bg-background border border-border-strong rounded-md text-sm outline-none transition-[color,background-color,border-color,box-shadow] focus:border-primary focus:ring-2 focus:ring-primary/20"
               />
             </div>
           )}
@@ -579,7 +591,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
               autoCorrect="off"
               spellCheck={false}
               autoFocus
-              className="w-full h-10 px-3 bg-background border border-border-strong rounded-md text-sm outline-none transition-all focus:border-primary focus:ring-2 focus:ring-primary/20"
+              className="w-full h-10 px-3 bg-background border border-border-strong rounded-md text-sm outline-none transition-[color,background-color,border-color,box-shadow] focus:border-primary focus:ring-2 focus:ring-primary/20"
             />
             {cloudActive && cloudMode === "register" && usernameStatus !== "idle" && (
               <p className={cn("text-xs mt-1", usernameStatus === "available" ? "text-success" : usernameStatus === "taken" ? "text-destructive" : "text-muted-foreground")}>
@@ -603,7 +615,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
                 autoComplete="email"
                 autoFocus
                 required={cloudMode === "reset" || cloudMode === "verify"}
-                className="w-full h-10 px-3 bg-background border border-border-strong rounded-md text-sm outline-none transition-all focus:border-primary focus:ring-2 focus:ring-primary/20"
+                className="w-full h-10 px-3 bg-background border border-border-strong rounded-md text-sm outline-none transition-[color,background-color,border-color,box-shadow] focus:border-primary focus:ring-2 focus:ring-primary/20"
               />
               {cloudMode === "register" && (
                 <p className="text-xs text-muted-foreground mt-1">
@@ -622,6 +634,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
                 <input
                   id="password"
                   type={showPassword ? "text" : "password"}
+                  maxLength={200}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder={cloudActive ? t("login.passwordSecurePlaceholder") : t("login.passwordPlaceholder")}
@@ -633,7 +646,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
                   autoCapitalize="none"
                   autoCorrect="off"
                   spellCheck={false}
-                  className="w-full h-10 ps-3 pe-10 bg-background border border-border-strong rounded-md text-sm outline-none transition-all focus:border-primary focus:ring-2 focus:ring-primary/20"
+                  className="w-full h-10 ps-3 pe-10 bg-background border border-border-strong rounded-md text-sm outline-none transition-[color,background-color,border-color,box-shadow] focus:border-primary focus:ring-2 focus:ring-primary/20"
                 />
                 <button
                   type="button"
@@ -681,13 +694,14 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
                 <input
                   id="password-confirm"
                   type={showPasswordConfirm ? "text" : "password"}
+                  maxLength={200}
                   value={passwordConfirm}
                   onChange={(e) => setPasswordConfirm(e.target.value)}
                   placeholder={t("login.passwordSecurePlaceholder")}
                   autoComplete="new-password"
                   minLength={8}
                   required
-                  className="w-full h-10 ps-3 pe-10 bg-background border border-border-strong rounded-md text-sm outline-none transition-all focus:border-primary focus:ring-2 focus:ring-primary/20"
+                  className="w-full h-10 ps-3 pe-10 bg-background border border-border-strong rounded-md text-sm outline-none transition-[color,background-color,border-color,box-shadow] focus:border-primary focus:ring-2 focus:ring-primary/20"
                 />
                 <button
                   type="button"
@@ -863,7 +877,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
                       void handleGuestContinue();
                     }
                   }}
-                  className="mt-1.5 w-full h-10 px-3 bg-background border border-border-strong rounded-md text-sm outline-none transition-all focus:border-primary focus:ring-2 focus:ring-primary/20"
+                  className="mt-1.5 w-full h-10 px-3 bg-background border border-border-strong rounded-md text-sm outline-none transition-[color,background-color,border-color,box-shadow] focus:border-primary focus:ring-2 focus:ring-primary/20"
                 />
               </div>
               {guestTurnstileEnabled && (
@@ -904,7 +918,7 @@ export function LoginScreen({ onLogin, cloudAuthError, hideGuest, googleReturnTo
         <p className="text-center text-[11px] text-muted-foreground mt-6">
           {t("login.footer")}
         </p>
-      </motion.div>
+      </Motion.div>
     </main>
   );
 }

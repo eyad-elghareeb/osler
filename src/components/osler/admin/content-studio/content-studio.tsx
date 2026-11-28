@@ -137,8 +137,30 @@ function isValidStudioFolder(path: string): boolean {
   return /^(qbank|flashcard|osce|library|videos)(\/[^?]*)?$/.test(path);
 }
 
+/** Top-level config sections the worker's config PUT accepts. `curriculum` is
+ *  deliberately excluded: the Worker forwards it to the dedicated curriculum
+ *  document, and echoing the config snapshot here would overwrite live edits
+ *  with a stale seed tree. */
+const CONFIG_SAVE_KEYS = new Set([
+  "site", "engines", "themes", "defaults", "cloud", "email", "wizard", "sync",
+  "contentOrder", "worker", "schemaVersion", "$schema", "$comment",
+]);
+
+/** Locate a node's sibling array and its index inside it — needed to swap a
+ *  folder/pack with the neighbour above or below it. */
+function findSiblings(nodes: ContentTreeNode[], id: string): { siblings: ContentTreeNode[]; index: number } | null {
+  for (const node of nodes) {
+    if (node.id === id) return { siblings: nodes, index: nodes.indexOf(node) };
+    if (node.items) {
+      const found = findSiblings(node.items, id);
+      if (found) return found;
+    }
+  }
+  return null;
+}
+
 export function ContentStudio({ capabilities, initialFolder }: ContentStudioProps) {
-  const { t } = useI18n();
+  const { t, rtl } = useI18n();
   const { toast } = useToast();
   const router = useRouter();
   // Drives the "My work" panel: only the caller's own content is theirs to
@@ -211,9 +233,27 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
   // without this key a manifest failure could never be retried — the R2-only
   // retry could not heal the half of the tree that comes from manifests.
   const [manifestReloadKey, setManifestReloadKey] = React.useState(0);
+  // Manual folder/pack order from the shared admin config. Kept here so both
+  // the admin tree (below) and the student manifest (on regenerate) use the
+  // same map; the reorder handlers write it back through the config API.
+  const [contentOrder, setContentOrder] = React.useState<Record<string, number>>({});
   // Deferred: the studio's manifest pass + full R2 listing wait for an
   // explicit click (the workspace is unusable without the tree anyway).
   const [studioPrimed, setStudioPrimed] = React.useState(false);
+  React.useEffect(() => {
+    if (!studioPrimed || !canBulkStorage) return;
+    let cancelled = false;
+    void adminApi.getSiteConfig()
+      .then((cfg) => {
+        const map = cfg?.contentOrder;
+        if (cancelled || !map || typeof map !== "object" || Array.isArray(map)) return;
+        setContentOrder(Object.fromEntries(
+          Object.entries(map).filter(([, rank]) => typeof rank === "number" && Number.isFinite(rank)),
+        ) as Record<string, number>);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [studioPrimed, canBulkStorage]);
   const [statusFilter, setStatusFilter] = React.useState<StatusFilter>("all");
   const [r2Missing, setR2Missing] = React.useState(false);
   /** Irreversible bulk operations confirm first. `backfill` and `gcOrphans`
@@ -531,6 +571,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
             managedByCat.get(cat.folder) ?? [],
             statusFilter,
             t(cat.labelKey as any),
+            contentOrder,
           ),
         };
       }
@@ -543,7 +584,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
         }
       );
     });
-  }, [manifestTree, unifiedObjects, unifiedR2ByCat, unifiedStagedByCat, statusFilter, t]);
+  }, [manifestTree, unifiedObjects, unifiedR2ByCat, unifiedStagedByCat, statusFilter, contentOrder, t]);
 
   // ── Derived: current category + path ──────────────────────────────────
   const { currentCategory, currentPathWithinCat } = React.useMemo(() => {
@@ -917,6 +958,115 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
     },
     [],
   );
+  // Only a published folder below a category has a student-facing order. A
+  // category tile, a staged pack or the drafts overlay has no manifest node
+  // to move, so reordering it would toast success while doing nothing.
+  const isReorderable = (node: ContentTreeNode): boolean =>
+    node.kind === "folder" && !isDraftsFolder(node) &&
+    !!node.r2Key?.startsWith("content-files/") && stripKeyspace(node.r2Key).includes("/");
+
+  // Reorder is hidden while searching: the explorer shows a filtered list but
+  // ranks are assigned from the full tree, so a search-active move would swap
+  // with a sibling the admin cannot see.
+  const canReorder = canBulkStorage && !search.trim();
+  const canMove = (node: ContentTreeNode, delta: number): boolean => {
+    if (!canReorder || !isReorderable(node)) return false;
+    const found = findSiblings(unifiedTree, node.id);
+    if (!found) return false;
+    // Index among reorderable siblings only — files and the drafts folder
+    // have no manifest node and must not become invisible swap targets.
+    const ranks = found.siblings.filter(isReorderable);
+    const pos = ranks.findIndex((n) => n.id === node.id);
+    return pos >= 0 && pos + delta >= 0 && pos + delta < ranks.length;
+  };
+
+  // One reorder at a time. The config PUT is a whole-document replace, so two
+  // overlapping writes would snapshot the same ranks and clobber each other.
+  const reorderingRef = React.useRef(false);
+  const [reordering, setReordering] = React.useState(false);
+
+  // Reorder a folder/pack among its siblings and persist the resulting ranks.
+  // Packs are folders in storage, so this single handler covers both "folder"
+  // and "content pack" ordering. The config is read-modify-written because the
+  // worker's PUT replaces the whole document; a manifest rebuild then pushes
+  // the new order to students on their next hub load.
+  const reorderNode = React.useCallback((node: ContentTreeNode, delta: number) => {
+    if (reorderingRef.current || !canBulkStorage || search.trim() || !isReorderable(node)) return;
+    const found = findSiblings(unifiedTree, node.id);
+    if (!found) return;
+    const ranks = found.siblings.filter(isReorderable);
+    const pos = ranks.findIndex((n) => n.id === node.id);
+    const target = pos + delta;
+    if (pos < 0 || target < 0 || target >= ranks.length) return;
+    reorderingRef.current = true;
+    setReordering(true);
+    haptic("selection");
+
+    const reordered = [...ranks];
+    [reordered[pos], reordered[target]] = [reordered[target], reordered[pos]];
+
+    const rel = stripKeyspace(node.r2Key);
+    const category = rel.split("/")[0];
+    void (async () => {
+      const cfg = await adminApi.getSiteConfig();
+      // Build ranks from the config we just read, not the state snapshot this
+      // handler captured — another admin tab may have written in between.
+      const base = cfg.contentOrder && typeof cfg.contentOrder === "object" && !Array.isArray(cfg.contentOrder)
+        ? cfg.contentOrder as Record<string, number>
+        : {};
+      const updated = { ...base };
+      for (let i = 0; i < reordered.length; i++) {
+        const sibRel = stripKeyspace(reordered[i].r2Key);
+        if (sibRel) updated[sibRel] = i;
+      }
+      // Prune ranks for folders/packs that no longer exist in this category.
+      // Without this, a move or delete leaves orphan keys behind until the
+      // worker's 2,000-entry cap makes every later reorder fail with a 400.
+      const liveKeys = new Set<string>();
+      const collectKeys = (nodes: ContentTreeNode[]) => {
+        for (const n of nodes) {
+          if (n.r2Key) liveKeys.add(stripKeyspace(n.r2Key));
+          if (n.items?.length) collectKeys(n.items);
+        }
+      };
+      // Only prune from an unfiltered view — otherwise ranks for packs whose
+      // status is hidden by the current filter would be silently deleted.
+      if (statusFilter === "all") {
+        collectKeys(unifiedTree);
+        for (const key of Object.keys(updated)) {
+          if (key.startsWith(`${category}/`) && !liveKeys.has(key)) delete updated[key];
+        }
+      }
+      // The worker's PUT accepts a fixed allowlist; echoing an instance-owned
+      // section it does not know would make every reorder 400.
+      const safeCfg = Object.fromEntries(Object.entries(cfg).filter(([key]) => CONFIG_SAVE_KEYS.has(key)));
+      await adminApi.putSiteConfig({ ...safeCfg, contentOrder: updated });
+      // The rank is already persisted here. Apply it locally before the
+      // rebuild so a rebuild failure leaves the admin view consistent with
+      // what a reload would show.
+      setContentOrder(updated);
+      let rebuildPending = false;
+      if (category) {
+        const result = await adminApi.regenerateManifest(category);
+        const outcome = result.results?.[category];
+        // The no-prefix regenerate response has results[category] =
+        // "ok" | "partial" | "incomplete" | "error: <msg>" and NO top-level
+        // `partial` (that field only exists on the prefix path). Treat every
+        // non-"ok" outcome as pending, so a failed/partial rebuild is never
+        // reported as a fully-applied green "Order saved".
+        rebuildPending = result.partial === true || (!!outcome && outcome !== "ok");
+      }
+      haptic("success");
+      toast({ title: t(rebuildPending ? "admin.studio.reorder.pending" : "admin.studio.reorder.saved") });
+    })().catch((err) => {
+      haptic("error");
+      toast({ title: t("admin.studio.reorder.failed"), description: errText(err), variant: "destructive" });
+    }).finally(() => {
+      reorderingRef.current = false;
+      setReordering(false);
+    });
+  }, [unifiedTree, canBulkStorage, search, toast, t]);
+
   const contextActions: ContextMenuActions = {
     onOpen: handleOpen,
     onRename: actions.openRenameDialog,
@@ -954,6 +1104,11 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
     onUnpublish: (node) => requestBulkConfirm("unpublish")(node),
     onPinFolder: (node) => togglePinFolder(folderPathOf(node)),
     isFolderPinned: (node) => (adminSettings.pinnedFolders ?? []).includes(folderPathOf(node)),
+    onMoveUp: canReorder ? (node) => reorderNode(node, -1) : undefined,
+    onMoveDown: canReorder ? (node) => reorderNode(node, 1) : undefined,
+    canMoveUp: (node) => canMove(node, -1),
+    canMoveDown: (node) => canMove(node, 1),
+    reordering,
   };
 
   const runBulkConfirm = React.useCallback(() => {
@@ -1380,6 +1535,11 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
                   onRename={actions.openRenameDialog}
                   onDelete={actions.openDeleteDialog}
                   onMove={(nodes) => actions.openMoveDialog(nodes)}
+                  onMoveUp={contextActions.onMoveUp}
+                  onMoveDown={contextActions.onMoveDown}
+                  canMoveUp={contextActions.canMoveUp}
+                  canMoveDown={contextActions.canMoveDown}
+                  reordering={reordering}
                   onDuplicate={actions.duplicate}
                   onDownload={actions.download}
                   onExport={(nodes) => openExportDialog(nodes)}
@@ -1400,7 +1560,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
 
       {/* ── Mobile sheets for side panels ──────────────────────────────── */}
       <Sheet open={mobileRailOpen} onOpenChange={setMobileRailOpen}>
-        <SheetContent side="left" className="w-72 max-w-[calc(100vw-2rem)] p-0">
+        <SheetContent side={rtl ? "right" : "left"} className="w-72 max-w-[calc(100vw-2rem)] p-0">
           <SheetHeader className="sr-only">
             <SheetTitle>{t("admin.studio.allCategories")}</SheetTitle>
           </SheetHeader>
@@ -1440,7 +1600,7 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
       </Sheet>
 
       <Sheet open={mobileDetailOpen} onOpenChange={setMobileDetailOpen}>
-        <SheetContent side="right" className="w-80 max-w-[calc(100vw-2rem)] p-0">
+        <SheetContent side={rtl ? "left" : "right"} className="w-80 max-w-[calc(100vw-2rem)] p-0">
           <SheetHeader className="sr-only">
             <SheetTitle>{t("admin.studio.noSelection")}</SheetTitle>
           </SheetHeader>
@@ -1457,6 +1617,11 @@ export function ContentStudio({ capabilities, initialFolder }: ContentStudioProp
                 onRename={actions.openRenameDialog}
                 onDelete={actions.openDeleteDialog}
                 onMove={(nodes) => actions.openMoveDialog(nodes)}
+                onMoveUp={contextActions.onMoveUp}
+                onMoveDown={contextActions.onMoveDown}
+                canMoveUp={contextActions.canMoveUp}
+                canMoveDown={contextActions.canMoveDown}
+                reordering={reordering}
                 onDuplicate={actions.duplicate}
                 onDownload={actions.download}
                 onExport={(nodes) => openExportDialog(nodes)}

@@ -123,7 +123,7 @@ The Osler design system lives in three places:
 - Use `font-[var(--font-display)]` (or the `--font-display` CSS variable directly) for headings inside `.library-article` and `.osler-prose` — never Geist Sans for editorial headings.
 - Use `font-[var(--font-serif)]` for long-form body text (Library articles). Short UI text stays on Geist Sans.
 - Use `font-[var(--font-code)]` for all code — never raw `ui-monospace` or the system monospace fallback.
-- All five fonts are loaded via `next/font/google` (self-hosted, zero layout shift). Never add a `<link>` to Google fonts. The two UI families (Geist Sans, Geist Mono) plus Cairo are preloaded with `display: swap`; the content families (Newsreader, Playfair Display, JetBrains Mono) are `display: "swap"` + `preload: false` — fetched lazily only by pages that render them, never blocking first paint, but ALWAYS fetched. `display: "optional"` must not come back: it gives the font a ~100ms block period and then drops it for the whole page load, so on a slow connection the face silently fell back to Georgia (the dashboard "Welcome back," title intermittently rendering in the wrong face). Keep that split when touching `layout.tsx`.
+- Fonts are self-hosted from `src/fonts/*.woff2` via `next/font/local` (zero layout shift, works offline). Never add a `<link>` to Google fonts. The primary LTR face (Google Sans), Geist Mono and Cairo (Arabic + Latin subsets) are preloaded with `display: swap`; Geist Sans is now a fallback (`preload: false`), as are Oswald and the content families (Newsreader, Playfair Display, JetBrains Mono) which are fetched lazily only by pages that render them. `display: "optional"` must not come back: it gives the font a ~100ms block period and then drops it for the whole page load, so on a slow connection the face silently fell back to Georgia. Keep the preload split when touching `layout.tsx`.
 - Custom themes cannot override font families — they're structural, not stylistic.
 
 **Rules:**
@@ -190,7 +190,7 @@ Every hub view (Dashboard, Learn, Profile, Settings desktop, QBank hub, Flashcar
 <SectionHeading>{t("dash.quickActions")}</SectionHeading>
 <SectionHeading icon={NotebookPen}>{t("qbank.notes.title")}</SectionHeading>
 <SectionHeading actions={<Button size="sm" variant="link">View all</Button>}>
-  {t("dash.featuredArticles")}
+  {t("dash.recentActivity")}
 </SectionHeading>
 ```
 
@@ -206,7 +206,7 @@ Pick exactly one padding scale per card, and prefer `.osler-card--*` CSS classes
 | Variant | Padding | When to use |
 |---|---|---|
 | `.osler-card--compact` | `p-3` | Dense grids, sidebar panels, lab-value rows |
-| `.osler-card--default` | `p-4` | Default for most cards (stat tiles, quick actions, featured articles) |
+| `.osler-card--default` | `p-4` | Default for most cards (stat tiles, quick actions, recent-activity cards) |
 | `.osler-card--roomy` | `p-5 md:p-6` | Hero cards, primary content cards, profile header |
 | `.osler-card--interactive` | `p-5 md:p-6` + hover | Clickable pack/module cards |
 

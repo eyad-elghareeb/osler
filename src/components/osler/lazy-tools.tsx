@@ -129,6 +129,22 @@ export const AutoResumeSessionDialog = withChunkBoundary(dynamic(
   { ssr: false, loading: nullFallback },
 ));
 
+/**
+ * QBank's active session + results views. Only needed once a test starts (or
+ * a deep link opens a review), so keeping them out of the hub's initial chunk
+ * saves ~100 KB gzip on the plain /qbank/ browse view. The hub itself stays
+ * mounted — these are conditional children, not route swaps.
+ */
+export const QuizView = withChunkBoundary(dynamic(
+  () => resilientImport(() => import("@/components/osler/qbank/quiz-view").then((m) => ({ default: m.QuizView }))),
+  { ssr: false, loading: spinnerFallback },
+));
+
+export const ResultsView = withChunkBoundary(dynamic(
+  () => resilientImport(() => import("@/components/osler/qbank/results-view").then((m) => ({ default: m.ResultsView }))),
+  { ssr: false, loading: spinnerFallback },
+));
+
 export const PdfExportDialog = withChunkBoundary(dynamic(
   () => resilientImport(() => import("@/components/osler/pdf-export-dialog").then((m) => ({ default: m.PdfExportDialog }))),
   { ssr: false, loading: nullFallback },
@@ -152,8 +168,8 @@ export const MarkdownPreview = withChunkBoundary(dynamic(
  * the modal silently never appears (the null loading fallback renders forever).
  * Importing the modules here fetches the same webpack chunks through the
  * SW's CacheFirst /_next/static/ handler, so one online session makes every
- * later offline open instant. Admin-only editors (Milkdown, MarkdownPreview)
- * are deliberately left out to keep the warm payload small. Fire-and-forget:
+ * later offline open instant. Heavy editors load on demand through this
+  * module's wrappers. Fire-and-forget:
  * failures (offline gap, deploy race) just mean the next open retries.
  *
  * Runtime vendor libs follow the same rule: plyr (direct-file video
@@ -163,8 +179,7 @@ export const MarkdownPreview = withChunkBoundary(dynamic(
  * admin-only editors above.
  *
  * Sequencing: the small modal surfaces all resolve together (they own early
- * taps), but the heavyweight modules — notes-panel statically bundles the
- * Milkdown editor (941 KB) and epubjs is 511 KB — fire one at a time behind
+ * taps), but the heavyweight modules (epubjs is 511 KB) fire one at a time behind
  * idle callbacks. Fired together they turned the idle warm into a ~900 ms
  * main-thread burst just after boot: three 300 ms chunk evaluations
  * back-to-back stalled the first taps on the hub that had just handed over

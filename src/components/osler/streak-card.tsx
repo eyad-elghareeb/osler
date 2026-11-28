@@ -1,185 +1,22 @@
 "use client";
 
 import * as React from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import { TrendingUp, CalendarCheck, Hourglass, Target, CheckCircle2 } from "lucide-react";
+import { m as Motion, AnimatePresence } from "framer-motion";
+import { TrendingUp, CalendarCheck, Hourglass, Target, CheckCircle2, Award } from "lucide-react";
 import { streak, dailyGoal, type StreakData, type DailyActivity } from "@/lib/osler/storage";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
-import { useChartTooltip } from "@/hooks/use-chart-tooltip";
 import { haptic } from "@/lib/osler/native";
-import { OslerCard } from "./ui-primitives";
+import { OslerCard, MetricBar, SegmentedControl } from "./ui-primitives";
+import { TrendArea } from "@/components/osler/analytics-spark";
 import { AnimatedFlame } from "./animated-icons";
 import { MOTION_TRANSITION, MOTION_SPRING } from "@/lib/osler/motion";
 import { ActivityRings, type ActivityRingData } from "./activity-rings";
 import { DailyGoalDialog } from "./daily-goal-dialog";
 
-/* ── Bar chart ────────────────────────────────────────────────────────── */
 
+/** The curve covers 14 days so both toggle states share one fetch. */
 const CHART_DAYS = 14;
-const BAR_GAP = 4;
-
-const ActivityBarChart = React.memo(function ActivityBarChart({ activity, today }: { activity: DailyActivity[]; today: string }) {
-  const { t } = useI18n();
-
-  const maxCount = Math.max(...activity.map((d) => d.count), 1);
-  const chartW = 280;
-  const barRegionH = 70;
-  const labelRegionH = 20;
-  const chartH = barRegionH + labelRegionH;
-  const barW = Math.floor((chartW - BAR_GAP * (CHART_DAYS - 1)) / CHART_DAYS);
-
-  const { wrapRef, svgRef, tipRef, hovered, left, show, hide } = useChartTooltip({
-    chartW,
-    chartH,
-    barW,
-    barGap: BAR_GAP,
-  });
-
-  return (
-    <div className="relative select-none w-full" ref={wrapRef}>
-      {/* Tooltip Popup */}
-      <AnimatePresence>
-        {hovered !== null && activity[hovered] && (
-          <motion.div
-            // Stable key: sliding across bars updates content + position in
-            // place instead of remounting (no re-pop per bar, Apple §7).
-            key="activity-tip"
-            ref={tipRef}
-            initial={{ opacity: 0, y: 4, scale: 0.95, x: "-50%" }}
-            animate={{ opacity: 1, y: 0, scale: 1, x: "-50%" }}
-            exit={{ opacity: 0, y: 4, scale: 0.95, x: "-50%" }}
-            transition={MOTION_TRANSITION.fast}
-            className="absolute -top-12 z-30 pointer-events-none origin-bottom"
-            style={{
-              left: `${left}px`,
-            }}
-          >
-            <div className="relative bg-popover border border-border text-popover-foreground rounded-lg px-2.5 py-1.5 text-xs font-medium shadow-e4 whitespace-nowrap flex items-center gap-1.5">
-              <span className="text-foreground font-semibold">
-                {activity[hovered].date === today
-                  ? `${t("dash.streak.today")} (${new Date(activity[hovered].date + "T00:00:00Z").toLocaleDateString(undefined, { weekday: "short" })})`
-                  : new Date(activity[hovered].date + "T00:00:00Z").toLocaleDateString(undefined, {
-                      weekday: "short",
-                      month: "short",
-                      day: "numeric",
-                    })}
-              </span>
-              <span className="text-muted-foreground">·</span>
-              <span className="text-primary font-bold">
-                {t("dash.streak.questions", { n: activity[hovered].count })}
-              </span>
-              {/* Tooltip arrow down */}
-              <div className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-popover" />
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      <svg
-        ref={svgRef}
-        viewBox={`0 0 ${chartW} ${chartH}`}
-        className="w-full overflow-visible"
-        style={{ height: chartH }}
-        role="img"
-        aria-label={t("dash.streak.chartLabel")}
-      >
-        <defs>
-          <linearGradient id="bar-gradient-active" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="var(--primary)" stopOpacity="0.95" />
-            <stop offset="100%" stopColor="var(--primary)" stopOpacity="0.35" />
-          </linearGradient>
-          <linearGradient id="bar-gradient-today" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="var(--warning)" stopOpacity="1" />
-            <stop offset="100%" stopColor="var(--warning)" stopOpacity="0.5" />
-          </linearGradient>
-          <linearGradient id="bar-gradient-empty" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="var(--muted-foreground)" stopOpacity="0.2" />
-            <stop offset="100%" stopColor="var(--muted-foreground)" stopOpacity="0.06" />
-          </linearGradient>
-        </defs>
-
-        {activity.map((d, i) => {
-          const x = i * (barW + BAR_GAP);
-          const isToday = d.date === today;
-          const isEmpty = d.count === 0;
-          const barH = isEmpty
-            ? 4
-            : Math.max(8, Math.round((d.count / maxCount) * (barRegionH - 8)));
-          const y = barRegionH - barH;
-          const fill = isToday
-            ? "url(#bar-gradient-today)"
-            : isEmpty
-            ? "url(#bar-gradient-empty)"
-            : "url(#bar-gradient-active)";
-          const isHovered = hovered === i;
-          const date = new Date(d.date + "T00:00:00Z");
-          const dow = date.getUTCDay();
-          const showLabel = dow === 1 || dow === 3 || dow === 5 || dow === 0 || isToday;
-
-          return (
-            <g key={d.date}>
-              {/* Bar rect — grows from its base (transform-only, spring from
-                  the live value so re-renders never jump). */}
-              <motion.rect
-                x={x}
-                y={y}
-                width={barW}
-                height={barH}
-                rx={Math.min(3, barW / 2)}
-                fill={fill}
-                initial={{ opacity: 0, scaleY: 0.25 }}
-                animate={{ opacity: isHovered ? 1 : 0.85, scaleY: 1 }}
-                transition={{ ...MOTION_SPRING.soft, delay: Math.min(i * 0.02, 0.2) }}
-                style={{ transformBox: "fill-box", transformOrigin: "50% 100%" }}
-              />
-
-              {/* Day label inside SVG for 100% exact alignment under bar */}
-              {showLabel && (
-                <text
-                  x={x + barW / 2}
-                  y={barRegionH + 14}
-                  textAnchor="middle"
-                  fontSize="11"
-                  fontWeight={isToday ? "700" : "500"}
-                  fill={isToday ? "var(--warning)" : "var(--muted-foreground)"}
-                  opacity={isToday ? 1 : 0.7}
-                >
-                  {isToday ? "●" : date.toLocaleDateString(undefined, { weekday: "narrow" })}
-                </text>
-              )}
-
-              {/* Invisible hit target — full pitch (half-gaps included) so
-                  there are no dead zones. Hover owns the tooltip on precise
-                  pointers; taps own it on touch (tap again to hide). The
-                  split matters: a tap emulates mouseenter first, so an
-                  untargeted toggle would show-then-hide on every touch. */}
-              <rect
-                x={Math.max(0, x - BAR_GAP / 2)}
-                y={0}
-                width={Math.min(barW + BAR_GAP, chartW - Math.max(0, x - BAR_GAP / 2))}
-                height={chartH}
-                fill="transparent"
-                onMouseEnter={() => {
-                  if (window.matchMedia("(pointer: fine)").matches) show(i);
-                }}
-                onMouseLeave={hide}
-                onClick={() => {
-                  if (window.matchMedia("(pointer: fine)").matches) return;
-                  if (hovered === i) hide();
-                  else show(i);
-                }}
-                className="cursor-pointer"
-              />
-            </g>
-          );
-        })}
-      </svg>
-    </div>
-  );
-});
-
-/* ── Flame badge ──────────────────────────────────────────────────────── */
 
 function FlameCounter({ count, active }: { count: number; active: boolean }) {
   // Static badge shell — only the flame icon itself moves (inside
@@ -191,7 +28,7 @@ function FlameCounter({ count, active }: { count: number; active: boolean }) {
         className={cn(
           "size-13 rounded-xl flex items-center justify-center shrink-0 border",
           active
-            ? "bg-warning/15 border-warning/40 text-warning shadow-[0_0_20px_oklch(var(--warning)/0.25)]"
+            ? "bg-warning-soft border-warning/30 text-warning shadow-e1"
             : "bg-muted/40 border-border text-muted-foreground/40"
         )}
       >
@@ -199,7 +36,7 @@ function FlameCounter({ count, active }: { count: number; active: boolean }) {
       </div>
 
       <div>
-        <motion.div
+        <Motion.div
           key={count}
           initial={{ scale: 0.7, opacity: 0 }}
           animate={{ scale: 1, opacity: 1 }}
@@ -210,11 +47,60 @@ function FlameCounter({ count, active }: { count: number; active: boolean }) {
           )}
         >
           {count}
-        </motion.div>
+        </Motion.div>
       </div>
     </div>
   );
 }
+
+/** One curve for the activity rhythm, with a 7d / 14d toggle. Replaces the
+ *  old weekly mini-bars + hidden 14-day chart — two idioms for one series. */
+const ActivityCurve = React.memo(function ActivityCurve({
+  activity,
+  today,
+}: {
+  activity: DailyActivity[];
+  today: string;
+}) {
+  const { t } = useI18n();
+  const [days, setDays] = React.useState<"7" | "14">("7");
+  const shown = React.useMemo(() => activity.slice(-Number(days)), [activity, days]);
+  const data = shown.map((d) => d.count);
+  const hasData = data.some((n) => n > 0);
+  return (
+    <div>
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+          {days === "7" ? t("dash.streak.days7") : t("dash.streak.days14")}
+        </span>
+        <SegmentedControl<"7" | "14">
+          label={t("dash.streak.activityRange")}
+          value={days}
+          options={[
+            { value: "7", label: t("dash.streak.days7") },
+            { value: "14", label: t("dash.streak.days14") },
+          ]}
+          onChange={(next) => { haptic("selection"); setDays(next); }}
+        />
+      </div>
+      {hasData ? (
+        <TrendArea
+          data={data}
+          width={280}
+          height={72}
+          tone="neutral"
+          ariaLabel={t(days === "7" ? "dash.streak.chartLabel7" : "dash.streak.chartLabel14")}
+        />
+      ) : (
+        <p className="py-4 text-center text-xs text-muted-foreground">{t("dash.streak.noActivity")}</p>
+      )}
+      <div className="mt-1 flex justify-between text-[11px] text-muted-foreground tabular-nums">
+        <span>{shown[0]?.date.slice(-2)}</span>
+        <span className="text-warning">{t("dash.streak.today")} · {today.slice(-2)}</span>
+      </div>
+    </div>
+  );
+});
 
 /* ── StreakCard ────────────────────────────────────────────────────────── */
 
@@ -246,6 +132,12 @@ export const StreakCard = React.memo(function StreakCard() {
   const target = Math.max(1, goalSettings.target);
   const percentAchieved = Math.round((todayCounts.total / target) * 100);
   const isAchieved = todayCounts.total >= target;
+  const remaining = Math.max(0, target - todayCounts.total);
+  const todayAccuracy = todayCounts.qbank > 0
+    ? Math.round((todayCounts.correct / todayCounts.qbank) * 100)
+    : null;
+  const milestone = data.current < 7 ? 7 : data.current < 30 ? 30 : data.current < 100 ? 100 : Math.ceil((data.current + 1) / 50) * 50;
+  const toMilestone = Math.max(0, milestone - data.current);
 
   const openGoal = React.useCallback(() => {
     haptic("light");
@@ -279,7 +171,7 @@ export const StreakCard = React.memo(function StreakCard() {
   }, [t, todayCounts, target, data.activeToday]);
 
   return (
-    <OslerCard padding="roomy" className="mb-6 overflow-hidden">
+    <OslerCard padding="roomy" className="overflow-hidden">
       {/* Top section: two columns (streak + daily goal). Flat layout on one
           material — no nested translucent panel stacked inside the card. */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center mb-6 pb-6 border-b border-border">
@@ -290,14 +182,23 @@ export const StreakCard = React.memo(function StreakCard() {
             <div className="osler-display text-lg font-bold text-foreground leading-tight flex items-center gap-1.5">
               <span>{t("dash.streak.title")}</span>
               {data.activeToday && (
-                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-success bg-success/15 px-2 py-0.5 rounded-full border border-success/30">
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-success bg-success-soft px-2 py-0.5 rounded-full border border-success/30">
                   <CalendarCheck className="size-3" />
                   {t("dash.streak.today")}
                 </span>
               )}
             </div>
-            <div className="text-xs text-muted-foreground">
-              {t("dash.streak.longest", { n: data.longest })}
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground">
+              <span className="inline-flex items-center gap-1">
+                <Award className="size-3 text-warning" />
+                {t("dash.streak.best", { n: data.longest })}
+              </span>
+              {todayAccuracy !== null && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span>{t("dash.streak.todayAccuracy", { percent: todayAccuracy })}</span>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -311,7 +212,7 @@ export const StreakCard = React.memo(function StreakCard() {
                 {t("dash.goal.title")}
               </span>
               {isAchieved && (
-                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-success bg-success/15 px-1.5 py-0.5 rounded-full border border-success/30">
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-success bg-success-soft px-1.5 py-0.5 rounded-full border border-success/30">
                   <CheckCircle2 className="size-3" />
                   {t("dash.goal.achieved")}
                 </span>
@@ -340,7 +241,7 @@ export const StreakCard = React.memo(function StreakCard() {
             </div>
           </div>
 
-          <motion.button
+          <Motion.button
             type="button"
             onClick={openGoal}
             aria-label={t("dash.goal.title")}
@@ -355,8 +256,28 @@ export const StreakCard = React.memo(function StreakCard() {
               strokeWidth={8}
               gap={3}
             />
-          </motion.button>
+          </Motion.button>
         </div>
+      </div>
+
+      {/* Motivation + next milestone — a single compact strip, no extra card */}
+      <div className="mb-4">
+        <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
+          <span className="font-medium text-foreground">
+            {isAchieved
+              ? t("dash.goal.achieved")
+              : t("dash.streak.motivation", { n: remaining })}
+          </span>
+          <span className="text-muted-foreground tabular-nums">
+            {t("dash.streak.nextMilestone", { n: toMilestone, milestone })}
+          </span>
+        </div>
+        <MetricBar
+          label={t("dash.streak.title")}
+          value={Math.min(data.current, milestone)}
+          max={milestone}
+          color="warning"
+        />
       </div>
 
       {/* 48h restore-window indicator when the streak is at risk */}
@@ -366,11 +287,8 @@ export const StreakCard = React.memo(function StreakCard() {
         )}
       </AnimatePresence>
 
-      {/* Activity label + Bar chart */}
-      <div className="flex items-center justify-between mb-3">
-        <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-          {t("dash.streak.activity")}
-        </span>
+      {/* One curve for the rhythm — 7d / 14d in place. No second chart. */}
+      <div className="mb-3 flex items-center justify-between gap-2">
         <div className="flex items-center gap-1 text-[11px] text-muted-foreground">
           <TrendingUp className="size-3.5 text-primary" />
           <span className="tabular-nums font-semibold">{t("dash.streak.questions", { n: todayCounts.total })}</span>
@@ -378,7 +296,7 @@ export const StreakCard = React.memo(function StreakCard() {
         </div>
       </div>
 
-      <ActivityBarChart activity={activity} today={today} />
+      <ActivityCurve activity={activity} today={today} />
 
       <DailyGoalDialog
         open={dialogOpen}
@@ -414,16 +332,18 @@ export function StreakRestoreBanner({ deadline }: { deadline: number }) {
   const totalMin = Math.ceil(remainingMs / 60_000);
   const h = Math.floor(totalMin / 60);
   const m = totalMin % 60;
-  const time = h > 0 ? `${h}h ${m}m` : `${m}m`;
+  const time = h > 0
+    ? t("dash.streak.hoursMinutes", { h, m })
+    : t("dash.streak.minutesOnly", { m });
   const fraction = Math.max(0.02, Math.min(1, remainingMs / (48 * 3_600_000)));
 
   return (
-    <motion.div
+    <Motion.div
       initial={{ opacity: 0, y: -4 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: -4 }}
       transition={MOTION_TRANSITION.normal}
-      className="mb-4 rounded-xl border border-warning/30 bg-warning/10 px-3 py-2.5"
+      className="mb-4 rounded-xl border border-warning/30 bg-warning-soft px-3 py-2.5"
     >
       <div className="flex items-center gap-2 text-xs font-semibold text-warning">
         <Hourglass className="size-3.5 shrink-0" />
@@ -431,7 +351,7 @@ export function StreakRestoreBanner({ deadline }: { deadline: number }) {
         <span className="ms-auto tabular-nums">{t("dash.streak.timeLeft", { time })}</span>
       </div>
       <div className="mt-2 h-1 rounded-full bg-warning/20 overflow-hidden">
-        <motion.div
+        <Motion.div
           className="h-full w-full rounded-full bg-warning origin-left rtl:origin-right"
           initial={false}
           animate={{ scaleX: fraction }}
@@ -439,7 +359,7 @@ export function StreakRestoreBanner({ deadline }: { deadline: number }) {
         />
       </div>
       <p className="mt-1.5 text-[11px] text-warning/80">{t("dash.streak.keepGoing")}</p>
-    </motion.div>
+    </Motion.div>
   );
 }
 

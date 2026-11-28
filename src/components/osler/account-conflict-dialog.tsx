@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { m as Motion, AnimatePresence } from "framer-motion";
 import { AlertTriangle, Cloud, CloudDownload, CloudUpload, GitMerge, Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useOslerSession, type ConflictResolution, type PendingConflict } from "@/lib/osler/session-context";
@@ -56,13 +56,13 @@ export function AccountConflictDialog() {
   return (
     <AnimatePresence>
       {pendingConflict && (
-        <motion.div
+        <Motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           className="fixed inset-0 z-[60] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 safe-pt safe-pb"
         >
-          <motion.div
+          <Motion.div
             initial={{ opacity: 0, scale: 0.96, y: 8 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.96, y: 8 }}
@@ -121,8 +121,8 @@ export function AccountConflictDialog() {
                 tone="ghost"
               />
             </div>
-          </motion.div>
-        </motion.div>
+          </Motion.div>
+        </Motion.div>
       )}
     </AnimatePresence>
   );

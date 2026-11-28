@@ -11,11 +11,10 @@
  * irreversible actions — these qualify; copying a path does not.
  */
 
-import * as React from "react";
 import { AlertTriangle, Download } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useI18n } from "@/components/osler/i18n-provider";
-import { Button, buttonVariants } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button";
 import {
   AlertDialog,
   AlertDialogAction,

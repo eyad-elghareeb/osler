@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Mail, Send, RefreshCw, CheckCircle2, XCircle, AlertTriangle, ChevronLeft, ChevronRight, Clock } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
-import { LoadingState, EmptyState, StatTile } from "@/components/osler/ui-primitives";
+import { LoadingState, EmptyState, StatTile, SectionHeading } from "@/components/osler/ui-primitives";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { haptic } from "@/lib/osler/native";
@@ -118,21 +118,22 @@ export function EmailAdmin() {
   const logPage = data.log.slice(logPageIdx * LOG_PAGE_SIZE, (logPageIdx + 1) * LOG_PAGE_SIZE);
 
   const modeLabel =
-    data.provider.mode === "binding"
-      ? t("admin.email.modeBinding")
-      : data.provider.mode === "relay"
-        ? t("admin.email.modeRelay")
-        : t("admin.email.modeResend");
+    data.provider.mode === "cloudflare"
+      ? t("admin.email.modeCloudflare")
+      : data.provider.mode === "binding"
+        ? t("admin.email.modeBinding")
+        : data.provider.mode === "relay"
+          ? t("admin.email.modeRelay")
+          : t("admin.email.modeResend");
 
   return (
     <div className="space-y-6">
       {/* Provider status */}
       <div className="rounded-xl border border-border bg-card p-4">
-        <div className="flex items-center justify-between gap-2 mb-3">
-          <h3 className="text-sm font-semibold text-foreground flex items-center gap-2">
-            <Mail className="size-4 text-primary" />
+        <div className="flex items-center justify-between gap-2">
+          <SectionHeading icon={Mail}>
             {t("admin.email.providerTitle")}
-          </h3>
+          </SectionHeading>
           {data.provider.ready ? (
             <span className="inline-flex items-center gap-1 text-xs text-success">
               <CheckCircle2 className="size-3.5" />
@@ -210,9 +211,9 @@ export function EmailAdmin() {
 
       {/* Delivery log */}
       <div className="rounded-xl border border-border bg-card p-4">
-        <div className="flex items-center justify-between mb-3">
-          <h3 className="text-sm font-semibold text-foreground">{t("admin.email.logTitle")}</h3>
-          <Button variant="ghost" size="sm" onClick={() => void load()}>
+        <div className="flex items-center justify-between">
+          <SectionHeading>{t("admin.email.logTitle")}</SectionHeading>
+          <Button variant="ghost" size="sm" onClick={() => { haptic("light"); void load(); }}>
             <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
             {t("common.refresh")}
           </Button>
@@ -239,8 +240,8 @@ export function EmailAdmin() {
                   {logPage.map((entry, i) => (
                     <tr key={`${entry.createdAt}-${i}`} className="hover:bg-muted/30">
                       <td className="text-muted-foreground whitespace-nowrap">{fmtTime(entry.createdAt)}</td>
-                      <td className="font-mono text-[11px] max-w-[220px] truncate">{entry.to}</td>
-                      <td className="max-w-[240px] truncate">{entry.subject}</td>
+                      <td className="max-w-[220px] truncate font-mono text-[11px]" title={entry.to}>{entry.to}</td>
+                      <td className="max-w-[240px] truncate" title={entry.subject}>{entry.subject}</td>
                       <td className="font-mono text-[11px] text-muted-foreground">{entry.provider}</td>
                       <td>
                         {entry.status === "sent" ? (

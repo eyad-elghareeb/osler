@@ -706,6 +706,33 @@ export function filterPoolByDifficulty(
 
 /* ── Progress filtering ─────────────────────────────────────────────── */
 
+/** The minimal shape the wrong/flagged predicates need — QuestionRecord and
+ *  the records surfaced by the tracker both satisfy it structurally. */
+export interface ProgressRecordLike {
+  attempts?: number;
+  correctCount?: number;
+  correct?: boolean;
+  flagged?: boolean;
+  /** Stored either as a boolean or as the timestamp it was first flagged. */
+  everFlagged?: boolean | number;
+  dismissed?: boolean;
+}
+
+/** One home for the wrong predicate so the tracker's list, its counts and the
+ *  review-session pool cannot disagree. Dismissed records are never wrong. */
+export function recordIsWrong(rec: ProgressRecordLike, resolution: ProgressResolution, includeDismissed = false): boolean {
+  if (rec.dismissed && !includeDismissed) return false;
+  return resolution === "accumulate"
+    ? (rec.attempts ?? 0) > (rec.correctCount ?? 0)
+    : (rec.attempts ?? 0) > 0 && !rec.correct;
+}
+
+/** Flag predicate with the same resolution semantics as recordIsWrong. */
+export function recordIsFlagged(rec: ProgressRecordLike, resolution: ProgressResolution, includeDismissed = false): boolean {
+  if (rec.dismissed && !includeDismissed) return false;
+  return resolution === "accumulate" ? !!(rec.flagged || rec.everFlagged) : !!rec.flagged;
+}
+
 /**
  * Filter a pool based on stored progress for each question.
  *
@@ -727,7 +754,6 @@ export function filterPoolByProgress(
 ): PoolQuestion[] {
   const filters = progressFiltersForMode(mode);
   if (filters.length === 0) return pool;
-  const everWrong = resolution === "accumulate";
   return pool.filter((q) => {
     const uid = q.sourceUid || fallbackUid;
     if (!uid) return false;
@@ -735,9 +761,8 @@ export function filterPoolByProgress(
     if (filters.includes("new") && (!rec || (!(rec.attempts ?? 0) && !rec.dismissed))) return true;
     if (!rec || rec.dismissed) return false;
     return (
-      (filters.includes("wrong") &&
-        (everWrong ? (rec.attempts ?? 0) > (rec.correctCount ?? 0) : (rec.attempts ?? 0) > 0 && !rec.correct)) ||
-      (filters.includes("flagged") && (everWrong ? !!(rec.flagged || rec.everFlagged) : !!rec.flagged))
+      (filters.includes("wrong") && recordIsWrong(rec, resolution)) ||
+      (filters.includes("flagged") && recordIsFlagged(rec, resolution))
     );
   });
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { m as Motion, AnimatePresence } from "framer-motion";
 import {
   PlayCircle,
   Play,
@@ -11,13 +11,11 @@ import {
   ArrowLeft,
   Clock,
   Tag,
-  Loader2,
   Folder,
   Video as VideoIcon,
   ListVideo,
   BookOpen,
   ExternalLink,
-  Sun,
   ArrowDownUp,
   Check,
   CheckCircle2,
@@ -60,10 +58,9 @@ import { useI18n } from "./i18n-provider";
 import { HubSkeleton, EmptyState, ComingSoonState, PageHeader, SectionHeading, MetricBar, ContentUnavailableState } from "./ui-primitives";
 import { NavigationStack } from "./navigation-stack";
 import {
+  haptic,
   acquireWakeLock,
   releaseWakeLock,
-  isWakeLockSupported,
-  haptic,
 } from "@/lib/osler/native";
 import { useSwipeBackDismiss } from "@/hooks/use-swipe-back-dismiss";
 import { staggerContainer, staggerContainerFlat, fadeUp, MOTION_TRANSITION } from "@/lib/osler/motion";
@@ -438,6 +435,20 @@ export function VideosStudio({
     return () => setImmersiveMode(false);
   }, [activeVideo]);
 
+  // Keep the screen awake while the player is open. The wrapper re-acquires
+  // on visibility change and no-ops on unsupported browsers.
+  React.useEffect(() => {
+    if (!activeVideo) return;
+    let cancelled = false;
+    void acquireWakeLock(() => !cancelled && !!activeVideo)
+      .then((handle) => { if (cancelled) void handle?.release(); })
+      .catch((err) => console.warn("[videos] wake lock acquisition failed", err));
+    return () => {
+      cancelled = true;
+      void releaseWakeLock();
+    };
+  }, [activeVideo]);
+
   /* ── Actions ── */
   function openVideo(video: VideoListItem | (VideoResource & { nodeUid?: string; nodePath?: string; rawId?: string })) {
     const item: VideoListItem = {
@@ -737,7 +748,7 @@ export function VideosStudio({
       // Same card animation as the dashboard grids: a shared stagger
       // container orchestrates per-card fadeUp entrances (no hand-rolled
       // per-card delays), with a subtle hover lift + tap scale.
-      <motion.div
+      <Motion.div
         variants={staggerGrid ? staggerContainer : staggerContainerFlat}
         initial="hidden"
         animate="visible"
@@ -746,7 +757,7 @@ export function VideosStudio({
         {displayVideos.map((video, idx) => {
           const lang = video.lang ?? "en";
           return (
-            <motion.button
+            <Motion.button
               key={video.id}
               type="button"
               variants={fadeUp}
@@ -819,10 +830,10 @@ export function VideosStudio({
                   </div>
                 )}
               </div>
-            </motion.button>
+            </Motion.button>
           );
         })}
-      </motion.div>
+      </Motion.div>
     );
   };
 
@@ -996,7 +1007,7 @@ export function VideosStudio({
       {/* WEBKIT-FLEX-HEIGHT FIX: flex sizing (not a `h-full` percentage chain)
           down to the NavigationStack — older WebKit collapses the percentage
           chain inside a flexed parent and the whole hub renders invisible. */}
-      <motion.div {...swipeDismissProps} className="flex-1 min-h-0 flex flex-col w-full">
+      <Motion.div {...swipeDismissProps} className="flex-1 min-h-0 flex flex-col w-full">
         <NavigationStack
           className="flex-1 min-h-0"
           homeClassName="osler-page"
@@ -1006,7 +1017,7 @@ export function VideosStudio({
           subpage={pathNodes.map((folder, depth) => renderFolderPage(folder, depth))}
           onBack={() => setFolderUidPath((p) => p.slice(0, -1))}
         />
-      </motion.div>
+      </Motion.div>
 
       {activeVideo && (
         <VideoPlayerView
@@ -1061,7 +1072,7 @@ function VideoThumb({ video, eager, alt, iconClass }: {
       src={src}
       alt={alt}
       onError={() => setFailed((n) => n + 1)}
-      className="absolute inset-0 w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-300"
+      className="absolute inset-0 w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-200"
       loading={eager ? "eager" : "lazy"}
       decoding="async"
     />
@@ -1892,7 +1903,7 @@ function VideoPlayerView({
                 of which rate the fresh embed actually plays at. */}
             <AnimatePresence>
               {pinnedFlash && (
-                <motion.div
+                <Motion.div
                   key={pinnedFlash.key}
                   initial={{ opacity: 0, scale: 0.8 }}
                   animate={{ opacity: 1, scale: 1 }}
@@ -1904,7 +1915,7 @@ function VideoPlayerView({
                   <span className="rounded-full bg-black/70 px-4 py-2 text-2xl font-bold tabular-nums text-white">
                     {pinnedFlash.rate}×
                   </span>
-                </motion.div>
+                </Motion.div>
               )}
             </AnimatePresence>
           </div>

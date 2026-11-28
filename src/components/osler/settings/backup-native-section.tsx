@@ -1,14 +1,14 @@
 "use client";
 
 import * as React from "react";
-import { motion } from "framer-motion";
-import { Sparkles, FileArchive, Vibrate, SwitchCamera, Sun, Wifi, Info, User, GlassWater } from "lucide-react";
+
+import { Gauge, FileArchive, Vibrate, SwitchCamera, Sun, Wifi, GlassWater } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { FileSyncPanel } from "@/components/osler/sync/file-sync-panel";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
-import { isHapticsEnabled, setHapticsEnabled, haptic, isViewTransitionsSupported, isWakeLockSupported, isBlurEffectsEnabled, setBlurEffectsEnabled } from "@/lib/osler/native";
+import { isHapticsEnabled, setHapticsEnabled, haptic, isViewTransitionsSupported, isWakeLockSupported, subscribeWakeLockState, isBlurEffectsEnabled, setBlurEffectsEnabled } from "@/lib/osler/native";
 import { isAnimationsEnabled, setAnimationsEnabled } from "@/lib/osler/motion";
 export function BackupSettingsSection() {
   const { t } = useI18n();
@@ -34,6 +34,7 @@ export function NativeSettingsSection() {
   const [vtOn, setVtOn] = React.useState(false);
   const [animationsOn, setAnimationsOn] = React.useState(true);
   const [blurOn, setBlurOn] = React.useState(false);
+  const [wakeLockOn, setWakeLockOn] = React.useState(false);
 
   // Hydrate initial state from the lib helpers.
   React.useEffect(() => {
@@ -41,6 +42,7 @@ export function NativeSettingsSection() {
     setVtOn(isViewTransitionsSupported());
     setAnimationsOn(isAnimationsEnabled());
     setBlurOn(isBlurEffectsEnabled());
+    return subscribeWakeLockState(setWakeLockOn);
   }, []);
 
   const toggleHaptics = () => {
@@ -149,7 +151,7 @@ export function NativeSettingsSection() {
       <Card className="p-5">
         <div className="flex items-start gap-3">
           <div className="size-9 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
-            <Sparkles className="size-4" />
+            <Gauge className="size-4" />
           </div>
           <div className="flex-1 min-w-0">
             <h3 className="text-sm font-semibold">{t("animations.title")}</h3>
@@ -210,13 +212,15 @@ export function NativeSettingsSection() {
               <span
                 className={cn(
                   "size-2 rounded-full",
-                  isWakeLockSupported() ? "bg-success" : "bg-muted-foreground",
+                  wakeLockOn ? "bg-success" : "bg-muted-foreground",
                 )}
               />
               <span className="text-muted-foreground">
-                {isWakeLockSupported()
-                  ? t("native.wakeLock.acquired")
-                  : t("native.wakeLock.unsupported")}
+                {!isWakeLockSupported()
+                  ? t("native.wakeLock.unsupported")
+                  : wakeLockOn
+                    ? t("native.wakeLock.active")
+                    : t("native.wakeLock.inactive")}
               </span>
             </div>
           </div>

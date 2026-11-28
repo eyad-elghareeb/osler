@@ -1,6 +1,5 @@
 "use client";
 
-import * as React from "react";
 import { Camera, Compass, Download, Languages, Palette, ShieldCheck, Sparkles, Target } from "lucide-react";
 import { OslerMark } from "@/components/osler/osler-mark";
 
@@ -22,7 +21,7 @@ export function WelcomeStep() {
 
   return (
     <div className="text-center">
-      <OslerMark className="w-14 h-14 rounded-2xl shadow-e2 mx-auto mb-4" />
+      <OslerMark className="w-14 h-14 rounded-xl shadow-e2 mx-auto mb-4" />
       <h1 className="text-2xl font-bold tracking-tight">
         {t("onboarding.welcome.title", { name: t("app.name") })}
       </h1>

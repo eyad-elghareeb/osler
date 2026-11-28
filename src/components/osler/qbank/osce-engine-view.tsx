@@ -1,7 +1,6 @@
 "use client";
 
-import * as React from "react";
-import { Check, ListChecks, CheckCircle2, Circle, Activity, User, AlertTriangle, Stethoscope } from "lucide-react";
+import { ListChecks, CheckCircle2, Circle, Activity, User, AlertTriangle, Stethoscope } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { SessionQuestion } from "./shared";
 

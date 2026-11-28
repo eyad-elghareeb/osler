@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { cn } from "@/lib/utils";
+import { geminiApiBase } from "@/lib/osler/gemini-url";
 
 // Same storage key + validation as settings/ai-section.tsx and
 // ai-assistant.tsx — the key saved here is picked up everywhere.
@@ -62,7 +63,7 @@ export function AiStep() {
     setTesting(true);
     setTestResult(null);
     try {
-      const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models", {
+      const res = await fetch(`${geminiApiBase()}/models`, {
         headers: { "x-goog-api-key": key.trim() },
       });
       const data = await res.json();

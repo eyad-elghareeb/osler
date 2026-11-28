@@ -28,7 +28,24 @@ export interface WakeLockHandle {
 let activeSentinel: any | null = null;
 let activePredicate: (() => boolean) | null = null;
 let visibilityHandler: (() => void) | null = null;
-let releaseListeners: Array<() => void> = [];
+/** Incremented by every NEW acquire and by explicit release. A request that
+ *  was still in flight when the generation changed must discard its lock. */
+let acquireGeneration = 0;
+let reacquireInFlight = false;
+const stateListeners = new Set<(active: boolean) => void>();
+const pendingRetries = new Set<() => void>();
+
+function notifyState(): void {
+  const active = isWakeLockActive();
+  stateListeners.forEach((fn) => fn(active));
+}
+
+/** Live wake-lock state for surfaces like Settings → Native Features. */
+export function subscribeWakeLockState(fn: (active: boolean) => void): () => void {
+  stateListeners.add(fn);
+  fn(isWakeLockActive());
+  return () => { stateListeners.delete(fn); };
+}
 
 export function isWakeLockSupported(): boolean {
   if (typeof navigator === "undefined") return false;
@@ -49,43 +66,84 @@ export async function acquireWakeLock(
 ): Promise<WakeLockHandle | null> {
   if (!isWakeLockSupported()) return null;
   if (typeof document === "undefined") return null;
+  const gen = ++acquireGeneration;
   // Wake locks cannot be acquired while the document is hidden — wait for
   // visibility change if needed.
   if (document.visibilityState === "hidden") {
+    // Drop any previous lock/handler first: its stale predicate would run on
+    // the same visibility event and could release the new request before it
+    // ever starts.
+    await releaseWakeLockInternal();
+    if (gen !== acquireGeneration) return null;
+    // A lock cannot be requested while hidden. Remember the request and try
+    // once when the tab becomes visible again — otherwise switching videos in
+    // a background tab leaves the screen free to sleep for the rest of the
+    // session.
+    const retry = () => {
+      if (document.visibilityState !== "visible") return;
+      document.removeEventListener("visibilitychange", retry);
+      pendingRetries.delete(retry);
+      if (gen !== acquireGeneration || !predicate()) return;
+      void acquireWakeLock(predicate).catch(() => {});
+    };
+    pendingRetries.add(retry);
+    document.addEventListener("visibilitychange", retry);
     return null;
   }
 
-  // Release any existing lock first.
-  await releaseWakeLock();
+  // Release any existing lock first, without bumping this acquire's generation.
+  await releaseWakeLockInternal();
+  if (gen !== acquireGeneration) return null;
 
   activePredicate = predicate;
+  let sentinel: any;
   try {
-    activeSentinel = await (navigator as any).wakeLock.request("screen");
+    sentinel = await (navigator as any).wakeLock.request("screen");
   } catch (err: any) {
     if (err?.name === "NotAllowedError") return null;
     if (err?.name === "NotSupportedError") return null;
     // Re-throw unexpected errors so the caller can surface them.
     throw err;
   }
+  // The player closed (or another acquire started) while the browser was
+  // granting the request — release OUR sentinel, never the current one.
+  if (gen !== acquireGeneration) {
+    try { await sentinel?.release?.(); } catch { /* noop */ }
+    return null;
+  }
+  activeSentinel = sentinel;
+  notifyState();
 
   // Wire up visibility handling — re-acquire when visible again.
   if (!visibilityHandler) {
     visibilityHandler = async () => {
+      const gen = acquireGeneration;
       if (document.visibilityState !== "visible") return;
       if (!activePredicate || !activePredicate()) {
         await releaseWakeLock();
         return;
       }
       // The sentinel may have been auto-released by the browser — try to
-      // re-acquire a new one.
+      // re-acquire a new one, with the same generation guard as the main path.
       if (!activeSentinel || activeSentinel.released) {
+        // Two rapid hide/show transitions would otherwise both start a
+        // request with the same generation and orphan one of the sentinels.
+        if (reacquireInFlight) return;
+        reacquireInFlight = true;
+        let sentinel: any;
         try {
-          activeSentinel = await (navigator as any).wakeLock.request("screen");
-          // Re-fire release listeners if they need to know about the new sentinel.
-          releaseListeners.forEach((fn) => fn());
+          sentinel = await (navigator as any).wakeLock.request("screen");
         } catch {
-          /* ignore — best effort */
+          return; /* best effort */
+        } finally {
+          reacquireInFlight = false;
         }
+        if (gen !== acquireGeneration || !activePredicate) {
+          try { await sentinel?.release?.(); } catch { /* noop */ }
+          return;
+        }
+        activeSentinel = sentinel;
+        notifyState();
       }
     };
     document.addEventListener("visibilitychange", visibilityHandler);
@@ -97,7 +155,7 @@ export async function acquireWakeLock(
   };
 }
 
-export async function releaseWakeLock(): Promise<void> {
+async function releaseWakeLockInternal(): Promise<void> {
   if (activeSentinel && typeof activeSentinel.release === "function") {
     try {
       await activeSentinel.release();
@@ -105,11 +163,21 @@ export async function releaseWakeLock(): Promise<void> {
   }
   activeSentinel = null;
   activePredicate = null;
-  releaseListeners = [];
+  notifyState();
+  for (const retry of pendingRetries) {
+    if (typeof document !== "undefined") document.removeEventListener("visibilitychange", retry);
+  }
+  pendingRetries.clear();
   if (visibilityHandler && typeof document !== "undefined") {
     document.removeEventListener("visibilitychange", visibilityHandler);
     visibilityHandler = null;
   }
+}
+
+/** Explicit release invalidates any acquire still waiting on the browser. */
+export async function releaseWakeLock(): Promise<void> {
+  acquireGeneration++;
+  await releaseWakeLockInternal();
 }
 
 /** Whether a wake lock is currently held. */

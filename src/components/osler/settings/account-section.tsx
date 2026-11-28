@@ -1,8 +1,8 @@
 "use client";
 
 import * as React from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import { Trash2, AlertTriangle, Save, Download, User, Cloud, LogOut, KeyRound, Database, ShieldCheck, Loader2, Target, CheckCircle2 } from "lucide-react";
+import { m as Motion, AnimatePresence } from "framer-motion";
+import { Trash2, AlertTriangle, Save, Download, User, LogOut, KeyRound, Database, ShieldCheck, Loader2, Target, CheckCircle2 } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { CloudSyncStatusCard } from "@/components/osler/sync/cloud-sync-status";
@@ -25,6 +25,7 @@ export function AccountSettingsSection() {
   // Daily Goal state
   const [goalTarget, setGoalTarget] = React.useState(() => dailyGoal.getSync().target);
   const [goalSavedMsg, setGoalSavedMsg] = React.useState(false);
+  const goalDirtyRef = React.useRef(false);
 
   React.useEffect(() => {
     const unsub = dailyGoal.subscribe(() => {
@@ -327,22 +328,28 @@ export function AccountSettingsSection() {
         </div>
 
         <div className="flex items-center gap-3 pt-1">
-          <label className="text-xs text-muted-foreground whitespace-nowrap">
+          <label htmlFor="custom-daily-goal" className="text-xs text-muted-foreground whitespace-nowrap">
             {t("dash.goal.customTarget")}:
           </label>
           <input
+            id="custom-daily-goal"
             type="number"
             min="5"
             max="500"
             value={goalTarget}
             onChange={async (e) => {
               const val = parseInt(e.target.value, 10);
-              if (!isNaN(val) && val > 0) {
+              if (!isNaN(val) && val >= 5 && val <= 500) {
+                goalDirtyRef.current = true;
                 setGoalTarget(val);
                 await dailyGoal.save({ target: val });
                 setGoalSavedMsg(true);
                 setTimeout(() => setGoalSavedMsg(false), 2000);
               }
+            }}
+            onBlur={() => {
+              if (goalDirtyRef.current) haptic("success");
+              goalDirtyRef.current = false;
             }}
             className="w-24 h-8 px-2.5 bg-background border border-border rounded-md text-xs font-semibold outline-none focus:border-primary tabular-nums"
           />
@@ -518,7 +525,7 @@ export function AccountSettingsSection() {
       <AnimatePresence>
         {deleteOpen && (
           <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-            <motion.div
+            <Motion.div
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
@@ -577,7 +584,7 @@ export function AccountSettingsSection() {
                   {t("settings.account.deleteConfirmButton")}
                 </Button>
               </div>
-            </motion.div>
+            </Motion.div>
           </div>
         )}
       </AnimatePresence>

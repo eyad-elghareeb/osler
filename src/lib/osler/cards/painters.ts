@@ -9,7 +9,7 @@ import {
   type DeviceFrame,
 } from "./primitives";
 import { CARD_PALETTES, CARD_SIZES, type CardPalette } from "./tokens";
-import { drawLines, effectiveDirection, fitText } from "./text";
+import { cardFontStack, drawLines, effectiveDirection, fitText } from "./text";
 import type { CardDevice, CardDirection, CardSpec, DeviceKind } from "./types";
 
 /**
@@ -45,6 +45,11 @@ export interface HeadlineLayout {
   support: LineBlock | null;
   chipsHeight: number;
   totalHeight: number;
+  /** How many stat rows fit after shrink-to-fit. */
+  statRows: number;
+  /** The type scale actually used — shrink-to-fit may have scaled it down.
+   *  Drawing MUST use this, not the original scale, or gaps/rows overflow. */
+  type: HeadlineType;
 }
 
 /** Scale every size in a type scale. Used when the copy is too tall for its box. */
@@ -86,6 +91,7 @@ function layoutHeadline(
   type: HeadlineType,
   maxWidth: number,
   maxHeight?: number,
+  depth = 0,
 ): HeadlineLayout {
   const eyebrowText = spec.headline.eyebrow?.trim();
   const eyebrow: LineBlock | null = eyebrowText
@@ -156,7 +162,33 @@ function layoutHeadline(
       })()
     : null;
 
-  const chipsHeight = spec.chips.length > 0 ? type.chips.size * 2 + type.chips.gapTop : 0;
+  // Match paintChips' real geometry: padY is size*0.5 per side and each row
+  // consumes an extra gap*0.5. An undercount here makes the stat block overlap
+  // the chips (and wrapped chip rows overlap each other).
+  const chipsHeight = (() => {
+    if (spec.chips.length === 0) return 0;
+    const size = type.chips.size;
+    const gap = size * 0.64;
+    ctx.save();
+    ctx.font = `700 ${Math.round(size)}px ${cardFontStack()}`;
+    const widths = spec.chips.map((chip) => ctx.measureText(chip.label).width + size * 2.2);
+    ctx.restore();
+    let rows = 1;
+    let rowWidth = 0;
+    for (const width of widths) {
+      if (rowWidth > 0 && rowWidth + gap + width > maxWidth) { rows++; rowWidth = 0; }
+      rowWidth += (rowWidth > 0 ? gap : 0) + width;
+    }
+    return type.chips.gapTop + rows * (size * 2 + gap * 0.5);
+  })();
+  // Stat rows are painted under the headline; measure them here too, or the
+  // centered block sits low and a five-row leaderboard can overflow the card.
+  // Small templates cannot fit a five-row leaderboard even at half scale.
+  // Three rows is the floor that keeps the block legible without overflow.
+  const rowCount = Math.min(spec.statRows?.length ?? 0, maxHeight && maxHeight < 320 ? 3 : 5);
+  const statRowHeight = rowCount > 0
+    ? rowCount * Math.max(34, type.chips.size * 2) + (rowCount - 1) * Math.max(6, type.chips.size * 0.35)
+    : 0;
 
   let total = 0;
   if (eyebrow) total += eyebrow.height + type.eyebrow.gap;
@@ -164,14 +196,16 @@ function layoutHeadline(
   total += accent.height + type.accent.gap;
   if (support) total += support.height + type.support.gap;
   total += chipsHeight;
+  total += statRowHeight;
 
   // Too tall for the box: step the whole scale down and measure again.
   if (maxHeight && total > maxHeight) {
     const factor = Math.max(0.5, maxHeight / total);
-    return layoutHeadline(ctx, spec, scaleType(type, factor), maxWidth);
+    // Guard the floor: re-measuring at the same scale would recurse forever.
+    if (factor < 0.995 && depth < 4) return layoutHeadline(ctx, spec, scaleType(type, factor), maxWidth, maxHeight, depth + 1);
   }
 
-  return { eyebrow, title, accent, support, chipsHeight, totalHeight: total };
+  return { eyebrow, title, accent, support, chipsHeight, totalHeight: total, statRows: rowCount, type };
 }
 
 /** Draw the measured headline block at (x, y). */
@@ -257,6 +291,69 @@ function drawHeadline(
       size: type.chips.size,
       palette,
     });
+  }
+
+  if (spec.statRows?.length) {
+    paintStatRows(ctx, spec, palette, {
+      x,
+      y: cursor + (spec.chips.length ? layout.chipsHeight : 0),
+      width,
+      direction,
+      size: type.chips.size,
+      limit: layout.statRows,
+    });
+  }
+}
+
+/** Compact leaderboard / stat block. Optional on CardSpec so the original
+ *  four templates paint byte-identically when no rows are supplied. */
+function paintStatRows(
+  ctx: CanvasRenderingContext2D,
+  spec: CardSpec,
+  palette: CardPalette,
+  options: { x: number; y: number; width: number; direction: CardDirection; size: number; limit?: number },
+) {
+  const rows = spec.statRows!.slice(0, options.limit ?? 5);
+  const { x, width, direction, size } = options;
+  let cursor = options.y;
+  const rowHeight = Math.max(34, size * 2);
+  const gap = Math.max(6, size * 0.35);
+  const rankW = rowHeight;
+  const font = cardFontStack();
+
+  for (const row of rows) {
+    const highlighted = !!row.accent;
+    ctx.save();
+    ctx.fillStyle = highlighted ? palette.chipBg : "rgba(0,0,0,0.12)";
+    ctx.strokeStyle = highlighted ? palette.chipBorder : palette.chipBorder;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    if (typeof ctx.roundRect === "function") ctx.roundRect(x, cursor, width, rowHeight, rowHeight / 2);
+    else ctx.rect(x, cursor, width, rowHeight);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textBaseline = "middle";
+    if (row.rank != null) {
+      ctx.fillStyle = highlighted ? palette.accentFrom : palette.muted;
+      ctx.font = `700 ${Math.round(size * 1.1)}px ${font}`;
+      ctx.textAlign = direction === "rtl" ? "right" : "left";
+      ctx.fillText(String(row.rank).padStart(2, "0"), direction === "rtl" ? x + width - 14 : x + 14, cursor + rowHeight / 2);
+    }
+
+    ctx.fillStyle = highlighted ? palette.ink : palette.muted;
+    ctx.font = `600 ${Math.round(size)}px ${font}`;
+    ctx.textAlign = direction === "rtl" ? "right" : "left";
+    const labelX = direction === "rtl" ? x + width - rankW - 6 : x + rankW + 6;
+    // Cap both texts so a long name can never run into the value column.
+    ctx.fillText(row.label.length > 30 ? `${row.label.slice(0, 29)}…` : row.label, labelX, cursor + rowHeight / 2, width - rankW - Math.min(width * 0.3, 180) - 24);
+
+    ctx.fillStyle = highlighted ? palette.accentFrom : palette.ink;
+    ctx.font = `700 ${Math.round(size * 1.05)}px ${font}`;
+    ctx.textAlign = direction === "rtl" ? "left" : "right";
+    ctx.fillText(row.value, direction === "rtl" ? x + 12 : x + width - 12, cursor + rowHeight / 2, Math.min(width * 0.3, 180));
+    ctx.restore();
+    cursor += rowHeight + gap;
   }
 }
 
@@ -377,7 +474,7 @@ function paintSquare(
   // The devices sit behind the copy - the type is never hidden by a frame.
   drawDevices(ctx, spec.devices, slots, palette, images, direction);
 
-  drawHeadline(ctx, spec, palette, SQUARE_TYPE, layout, {
+  drawHeadline(ctx, spec, palette, layout.type, layout, {
     x: pad.side,
     y: headlineY,
     width: headlineWidth,
@@ -433,7 +530,7 @@ function paintSlide(
 
   drawDevices(ctx, spec.devices, slots, palette, images, direction);
 
-  drawHeadline(ctx, spec, palette, SLIDE_TYPE, layout, {
+  drawHeadline(ctx, spec, palette, layout.type, layout, {
     x: copyX,
     y: headlineY,
     width: copyWidth,
@@ -485,7 +582,7 @@ function paintStory(
 
   drawDevices(ctx, spec.devices, slots, palette, images, direction);
 
-  drawHeadline(ctx, spec, palette, STORY_TYPE, layout, {
+  drawHeadline(ctx, spec, palette, layout.type, layout, {
     x: pad.side,
     y: headlineY,
     width: headlineWidth,
@@ -537,7 +634,7 @@ function paintLink(
 
   drawDevices(ctx, spec.devices, slots, palette, images, direction);
 
-  drawHeadline(ctx, spec, palette, LINK_TYPE, layout, {
+  drawHeadline(ctx, spec, palette, layout.type, layout, {
     x: copyX,
     y: headlineY,
     width: copyWidth,

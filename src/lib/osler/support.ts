@@ -12,7 +12,6 @@
 import {
   CloudApiError,
   fetchMySupportTickets,
-  fetchSupportThread,
   fetchSupportThreads,
   fetchSupportTicketsStatus,
   readCloudSession,
@@ -269,9 +268,20 @@ export async function listMyTickets(): Promise<SupportTicket[]> {
   let local = await flushPendingTickets();
   try {
     const accessTokens = Object.fromEntries(local.filter((t) => t.accessToken).map((t) => [t.threadId ?? t.id, t.accessToken as string]));
-    const normalized = await fetchSupportThreads("", accessTokens);
-    if (normalized?.threads?.length) {
-      const remote = threadSummaryToTickets(normalized);
+    // The worker paginates at 50 threads; follow the cursor so long-lived
+    // accounts can see history from every device, bounded to avoid a runaway
+    // fetch on a corrupted cursor.
+    const pages: NonNullable<Awaited<ReturnType<typeof fetchSupportThreads>>>[] = [];
+    let cursor = "";
+    for (let i = 0; i < 10; i++) {
+      const page = await fetchSupportThreads(cursor, accessTokens);
+      if (!page?.threads?.length) break;
+      pages.push(page);
+      if (!page.nextCursor || page.nextCursor === cursor) break;
+      cursor = page.nextCursor;
+    }
+    if (pages.length) {
+      const remote = pages.flatMap((page) => threadSummaryToTickets(page));
       const byId = new Map(local.map((t) => [t.id, t]));
       for (const item of remote) byId.set(item.id, { ...byId.get(item.id), ...item });
       local = [...byId.values()];

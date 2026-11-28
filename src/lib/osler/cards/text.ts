@@ -13,7 +13,11 @@ let cachedStack: string | null = null;
 export function cardFontStack(): string {
   if (cachedStack) return cachedStack;
   if (typeof window === "undefined") return CARD_FONT_STACK;
-  const value = getComputedStyle(document.documentElement).getPropertyValue("--font-cairo").trim();
+  // next/font attaches cairo.variable to <html>; body inherits it. Reading
+  // documentElement used to yield an empty string when the class lived only
+  // on body, so keep the body-first lookup for either layout.
+  const host = document.body ?? document.documentElement;
+  const value = getComputedStyle(host).getPropertyValue("--font-cairo").trim();
   cachedStack = value ? `${value}, ${CARD_FONT_STACK}` : CARD_FONT_STACK;
   return cachedStack;
 }
@@ -26,9 +30,13 @@ export function cardFontStack(): string {
 export async function ensureCardFonts(): Promise<void> {
   if (typeof document === "undefined" || !document.fonts) return;
   const family = cardFontStack();
+  // document.fonts.load defaults to a single space (Latin), so the Arabic
+  // subset would stay unloaded and the first Arabic paint would use the
+  // fallback face. Sample both scripts explicitly.
+  const sample = "مرحبا بالعالم abc XYZ 0123";
   await Promise.all(
     [400, 600, 700, 800, 900].map((weight) =>
-      document.fonts.load(`${weight} 100px ${family}`).catch(() => undefined),
+      document.fonts.load(`${weight} 100px ${family}`, sample).catch(() => undefined),
     ),
   );
   await document.fonts.ready.catch(() => undefined);

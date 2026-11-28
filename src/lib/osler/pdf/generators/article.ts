@@ -11,6 +11,7 @@ import { F, hs } from "../fonts";
 import { normalizeText, stripHtml, stripMd, tlabel } from "../text";
 import { PdfDoc } from "../doc";
 import type { ArticlePdfConfig } from "../types";
+import { applyPdfBranding } from "../branding";
 
 /** Inline formatting run parsed from article HTML. */
 interface ArticleRun {
@@ -256,6 +257,15 @@ function parseArticleBlocks(html: string): ArticleBlock[] {
         return;
       }
       case "div": {
+        // The sanitized article HTML keeps the authored `data-widget`
+        // attribute; the `osler-widget` class only exists in the Milkdown
+        // node view and never reaches the PDF path.
+        const widget = el.getAttribute("data-widget");
+        if (widget) {
+          const label = el.getAttribute("data-widget-label") ?? widget;
+          blocks.push({ type: "code", lines: [`[Widget: ${label} (${widget})]`] });
+          return;
+        }
         if (el.classList.contains("osler-mermaid")) {
           const encoded = el.getAttribute("data-diagram");
           if (encoded) {
@@ -274,6 +284,14 @@ function parseArticleBlocks(html: string): ArticleBlock[] {
         } else {
           pushParagraph(el);
         }
+        return;
+      }
+      case "iframe": {
+        // A frame cannot be rasterised in a PDF — leave a labelled link line
+        // instead of silently dropping the embed from the export.
+        const src = el.getAttribute("src") ?? "";
+        const title = el.getAttribute("title") ?? "Embed";
+        blocks.push({ type: "code", lines: [`[Embedded content: ${title}]`, src] });
         return;
       }
       case "script":
@@ -464,7 +482,7 @@ export async function generateArticlePdf(cfg: ArticlePdfConfig): Promise<jsPDF> 
 
   if (opts.includeCover) {
     doc.drawCover(
-      {
+      applyPdfBranding({
         title: cfg.title,
         subtitle: cfg.subtitle,
         eyebrow: t("pdf.tpl.libraryArticle"),
@@ -472,7 +490,7 @@ export async function generateArticlePdf(cfg: ArticlePdfConfig): Promise<jsPDF> 
         date: doc.formatToday(),
         logoDataUrl: opts.logoDataUrl,
         features: [t("pdf.tpl.feature.printedFromLibrary")],
-      },
+      }, opts.branding),
       0,
       0,
     );

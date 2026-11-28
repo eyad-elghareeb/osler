@@ -1,41 +1,27 @@
 "use client";
 
 import * as React from "react";
-import { Sparkles, Trash2, Check, Keyboard, Save, Undo2, Cloud } from "lucide-react";
+import { Sparkles, Trash2, Check, Save, Undo2, Cloud } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { type StringKey } from "@/lib/osler/i18n";
 import { cn } from "@/lib/utils";
-import { cloudEnabled, applyGeminiKeyInfo, GEMINI_CLOUD_SYNCED_FLAG } from "@/lib/osler/cloud";
+import { applyGeminiKeyInfo, GEMINI_CLOUD_SYNCED_FLAG } from "@/lib/osler/cloud";
 import { ToggleSwitch } from "./backup-native-section";
-const MODELS = [
-  ["gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite (default, fastest & cost-efficient)"],
-  ["gemini-3.8-flash", "Gemini 3.8 Flash (newest, most capable Flash)"],
-  ["gemini-3.7-flash", "Gemini 3.7 Flash (previous-gen, capable Flash)"],
-  ["gemini-3.6-flash", "Gemini 3.6 Flash (fast & efficient)"],
-  ["gemini-3.5-flash", "Gemini 3.5 Flash (stable, high-throughput)"],
-  ["gemini-3.1-flash-lite", "Gemini 3.1 Flash-Lite (fast & modern)"],
-  ["gemini-3.1-pro-preview", "Gemini 3.1 Pro Preview (most capable, premium)"],
-  ["gemini-3-flash-preview", "Gemini 3 Flash Preview (experimental)"],
-  ["gemma-4-26b-a4b-it", "Gemma 4 26B IT (open model, strong & free)"],
-  ["gemma-4-31b-it", "Gemma 4 31B IT (larger open model)"],
-  ["gemini-2.5-flash-lite", "Gemini 2.5 Flash-Lite (budget fallback)"],
-  ["gemini-2.5-flash", "Gemini 2.5 Flash (older fallback)"],
-] as const;
+import {
+  GEMINI_MODELS as MODELS,
+  GEMINI_LIVE_MODELS as OSCE_VOICE_MODELS,
+  DEFAULT_GEMINI_MODEL,
+  DEFAULT_GEMINI_LIVE_MODEL,
+} from "@/lib/osler/gemini-models";
+import { geminiApiBase } from "@/lib/osler/gemini-url";
 
 const STORAGE_KEYS = {
   apiKey: "osler_gemini_api_key",
   model: "osler_gemini_model",
   maxWait: "osler_gemini_max_wait",
 } as const;
-
-const OSCE_VOICE_MODELS = [
-  ["gemini-3.8-live", "Gemini 3.8 Live (default, recommended)"],
-  ["gemini-3.8-live-extended-thinking", "Gemini 3.8 Live Extended Thinking (high-reasoning voice)"],
-  ["gemini-3.1-flash-live-preview", "Gemini 3.1 Flash Live (legacy preview)"],
-  ["gemini-2.5-flash-native-audio-preview-12-2025", "Gemini 2.5 Flash Live — native audio"],
-] as const;
 
 const OSCE_STORAGE_KEYS = {
   liveModel: "osler_osce_live_model",
@@ -54,7 +40,7 @@ interface AiFormState {
 function loadAiForm(): AiFormState {
   return {
     apiKey: (typeof window !== "undefined" && localStorage.getItem(STORAGE_KEYS.apiKey)) || "",
-    model: (typeof window !== "undefined" && localStorage.getItem(STORAGE_KEYS.model)) || MODELS[0][0],
+    model: (typeof window !== "undefined" && localStorage.getItem(STORAGE_KEYS.model)) || DEFAULT_GEMINI_MODEL,
     maxWait: (typeof window !== "undefined" && localStorage.getItem(STORAGE_KEYS.maxWait)) || "30",
   };
 }
@@ -89,7 +75,7 @@ async function syncAiFormFromCloud(onUpdate: (next: AiFormState) => void) {
       applyGeminiKeyInfo(info);
       onUpdate({
         apiKey: info.apiKey,
-        model: info.model || MODELS[0][0],
+        model: info.model || DEFAULT_GEMINI_MODEL,
         maxWait: info.maxWait != null ? String(info.maxWait) : "30",
       });
     }
@@ -226,7 +212,7 @@ export function AiSettingsSection() {
     setTesting(true);
     setTestResult(null);
     try {
-      const res = await fetch("https://generativelanguage.googleapis.com/v1beta/models", {
+      const res = await fetch(`${geminiApiBase()}/models`, {
         headers: { "x-goog-api-key": draft.apiKey },
       });
       const data = await res.json();
@@ -337,7 +323,7 @@ export function AiSettingsSection() {
               <div className="space-y-1.5">
                 <label className="text-xs font-semibold text-muted-foreground">{t("settings.ai.liveModel")}</label>
                 <select
-                  value={typeof window !== "undefined" ? localStorage.getItem(OSCE_STORAGE_KEYS.liveModel) || OSCE_VOICE_MODELS[0][0] : OSCE_VOICE_MODELS[0][0]}
+                  value={typeof window !== "undefined" ? localStorage.getItem(OSCE_STORAGE_KEYS.liveModel) || DEFAULT_GEMINI_LIVE_MODEL : DEFAULT_GEMINI_LIVE_MODEL}
                   onChange={(e) => { localStorage.setItem(OSCE_STORAGE_KEYS.liveModel, e.target.value); }}
                   className="w-full h-9 rounded-lg border border-border bg-card px-3 text-sm outline-none focus:border-primary"
                 >

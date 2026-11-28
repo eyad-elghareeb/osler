@@ -77,6 +77,8 @@ export function buildAdminUsersListQuery(params: AdminUsersListParams): AdminUse
   return {
     where: conds.length > 0 ? `WHERE ${conds.join(" AND ")}` : "",
     binds,
-    orderBy: SORT_ORDER[sort] ?? SORT_ORDER.newest,
+    // Object.hasOwn blocks inherited keys like `constructor` from reaching
+    // the ORDER BY clause — a crafted sort param would otherwise 500 the list.
+    orderBy: Object.hasOwn(SORT_ORDER, sort) ? SORT_ORDER[sort as keyof typeof SORT_ORDER] : SORT_ORDER.newest,
   };
 }

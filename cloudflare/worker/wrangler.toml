@@ -88,6 +88,41 @@ migrations_dir = "migrations-exams"
 binding = "CONTENT"
 bucket_name = "osler-content"
 
+# ── Optional: KV read-through cache for the admin config document ──
+# The Worker reads `_osler.config.json` from R2 on many requests. With this
+# binding it caches the parsed document in KV for 60s (writes delete the key
+# immediately), turning repeat reads into a single fast KV get shared by every
+# isolate. WITHOUT the binding the Worker reads R2 exactly as before, so this
+# is free-plan safe and needs no code change to opt out — just leave it
+# commented. KV is never used for sessions, tokens or auth decisions.
+# Create with: wrangler kv namespace create OSLER_CONFIG_CACHE
+# [[kv_namespaces]]
+# binding = "CONFIG_CACHE"
+# id = "REPLACE_WITH_CONFIG_CACHE_KV_ID"
+
+# ── Optional: Analytics Engine sink for client telemetry ──
+# When bound AND `worker.telemetry.analyticsEngine` is true in the admin
+# config, accepted telemetry events are also written here as data points. D1
+# stays the source of truth for every admin panel, so this is additive and
+# costs nothing on the free plan. Leave commented to opt out entirely.
+# [[analytics_engine_datasets]]
+# binding = "TELEMETRY_AE"
+# dataset = "osler_telemetry"
+
+# ── Optional: Queue for email fan-out (exam results to a whole cohort) ──
+# With the binding AND `worker.async.emailQueue` true in the admin config,
+# sendEmailBatch enqueues instead of looping inline. The consumer below
+# retries with a dead-letter queue after 3 attempts. Leave commented to keep
+# the inline, free-safe path (one request, batched provider calls).
+# [[queues.producers]]
+# binding = "EMAIL_QUEUE"
+# queue = "osler-email"
+# [[queues.consumers]]
+# queue = "osler-email"
+# max_batch_size = 10
+# max_retries = 3
+# dead_letter_queue = "osler-email-dlq"
+
 # Durable Object that holds per-user WebSocket connections for realtime sync
 # pokes ("your other device just pushed — pull now"). SQLite-backed classes
 # are free-tier eligible; the hub hibernates between pokes, so idle sockets
@@ -99,11 +134,30 @@ bindings = [{ name = "USER_SYNC_HUB", class_name = "UserSyncHub" }]
 tag = "v1"
 new_sqlite_classes = ["UserSyncHub"]
 
-# Cron triggers — runs the cleanup job (expired sessions, OAuth states,
-# password-reset tokens, audit-log entries older than 1 year). The free tier
-# allows up to 5 cron triggers.
+# Cron triggers — hourly cleanup (expired sessions, OAuth states, reset
+# tokens, 1-year audit rows), scheduled publish/unpublish and the exam
+# deadline sweep. A second DAILY trigger (03:17 UTC) owns the qstats rollup;
+# the hourly trigger STILL refreshes qstats at 00:00/12:00 so an instance
+# deployed with only one cron expression keeps working (3 refreshes/day when
+# both expressions are active — harmless, the write is an upsert). The handler
+# branches on `event.cron` so the daily run never repeats hourly maintenance.
 [triggers]
-crons = ["0 * * * *"]
+crons = ["0 * * * *", "17 3 * * *"]
+
+# Structured logs + traces are free with limits; trace/OTLP export to external
+# systems is a paid add-on and is deliberately not configured here.
+[observability]
+enabled = true
+[observability.traces]
+enabled = true
+
+# Smart Placement is available on ALL plans (including Free) and only affects
+# fetch handlers — never Durable Object RPC or the WebSocket hub. This Worker
+# is D1/R2-heavy, so placement near the databases can cut latency, but it can
+# also move execution away from users if traffic is globally distributed.
+# Measure before enabling; verify `placement_status = SUCCESS` in analytics.
+# [placement]
+# mode = "smart"
 
 [vars]
 # Set this to the Pages/custom-domain origin hosting the Osler app.
@@ -125,14 +179,26 @@ WORKER_URL = "http://localhost:8787"
 # out for the free-safe default of 40) and fast on paid plans (~1000).
 # Paid instances handling large libraries should set:
 # BULK_OP_BUDGET = "800"
+# Or set `worker.paidPlan: true` in _osler.config.json to size the ledger at
+# 900 with NO redeploy. The explicit numeric var wins when present, clamped
+# to 900 (above ~1000 subrequests a paid invocation dies mid-loop).
 # Frontend origin used for password-reset / email-verify links and required
 # by the admin email test endpoint. Must match the Pages/custom-domain origin
 # above in practice. Uncomment and set for any instance that sends email:
 # APP_ORIGIN = "https://your-app.pages.dev"
 
 # ── Optional: transactional email delivery ──
-# Three interchangeable providers (sendEmail picks the first fully configured):
-#   0. Service binding (same-account, PREFERRED) — requests ride Cloudflare's
+# Four interchangeable providers (sendEmail picks the first fully configured):
+#   0. Native Cloudflare Email Sending (paid, transactional). No API key or
+#      relay Worker; `from` must use a domain onboarded to Email Sending:
+#        npx wrangler email sending enable yourdomain.com
+#      then uncomment the binding below (name must be EMAIL_SEND) and set
+#      EMAIL_FROM to an address on that domain, as a var or a secret:
+#        EMAIL_FROM = "no-reply@yourdomain.com"   # in [vars], or
+#        npx wrangler secret put EMAIL_FROM       # if you prefer a secret
+#        [[send_email]]
+#        name = "EMAIL_SEND"
+#   1. Service binding (same-account) — requests ride Cloudflare's
 #      private network and can only originate from a Worker on the SAME
 #      account, so the relay needs no public URL at all. Deploy both workers
 #      on one account, then uncomment:
@@ -141,12 +207,12 @@ WORKER_URL = "http://localhost:8787"
 # service = "osler-email"
 #      plus the shared-token secret (must match the relay's EMAIL_TOKEN):
 #        npx wrangler secret put EMAIL_WORKER_TOKEN
-#   1. Gmail SMTP relay worker (cloudflare/email-worker) over HTTPS —
+#   2. Gmail SMTP relay worker (cloudflare/email-worker) over HTTPS —
 #      cross-account / URL mode. Set EMAIL_WORKER_URL here and
 #      EMAIL_WORKER_TOKEN as a SECRET (must match the relay
 #      worker's EMAIL_TOKEN secret):
 #        npx wrangler secret put EMAIL_WORKER_TOKEN
-#   2. Resend — branded domain sending (RESEND_API_KEY + EMAIL_FROM secrets).
+#   3. Resend — branded domain sending (RESEND_API_KEY + EMAIL_FROM secrets).
 # With none configured, password-reset/verification endpoints report
 # "Email is disabled" instead of failing.
 

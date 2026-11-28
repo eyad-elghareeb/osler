@@ -2960,10 +2960,15 @@ export const TOOLS: ToolDef[] = [
   },
   {
     name: "curriculum_read",
-    description: "Read the instance curriculum — the admin-defined folder → lecture tree the Study Tracker imports from, with per-lecture links to Osler content and pre-seeded to-dos. Returns the full tree plus a flat lecture list and counts. (Admin or content_admin only.)",
+    description: "Read the instance curriculum — the admin-defined folder → lecture tree the Study Tracker imports from, with per-lecture links to Osler content and pre-seeded to-dos. Use view:'summary' for just counts and root folders; the default returns the full document (tree, courses mirror, tracks) plus a flat lecture list. (Admin or content_admin only.)",
     scopes: ["admin", "content_admin"],
-    inputSchema: { type: "object", properties: {} },
-    async run(ctx) {
+    inputSchema: {
+      type: "object",
+      properties: {
+        view: { type: "string", enum: ["full", "summary"], description: "Default 'full'. 'summary' returns only counts, root folders and updatedAt — cheap for orientation before a full read." },
+      },
+    },
+    async run(ctx, args) {
       if (ctx.scope === "student") throw new ToolError("curriculum_read requires an admin or content_admin API token (current scope: 'student').");
       const doc = await readCurriculumDoc(ctx.env as MinimalEnv);
       const tree = doc.tree;
@@ -2971,28 +2976,61 @@ export const TOOLS: ToolDef[] = [
       // Failure" by name; give it the path + payload without guessing dups.
       const lectures: Array<Record<string, unknown>> = [];
       let folders = 0;
-      const walk = (nodes: any[], path: string[]) => {
+      const roots: Array<Record<string, unknown>> = [];
+      const walk = (nodes: any[], path: string[], root?: Record<string, unknown>) => {
         for (const n of nodes) {
           if (!n || typeof n !== "object") continue;
           if (n.type === "folder") {
             folders++;
-            walk(Array.isArray(n.children) ? n.children : [], [...path, String(n.name ?? n.id ?? "folder")]);
+            const thisRoot = path.length === 0 && root ? root : undefined;
+            walk(Array.isArray(n.children) ? n.children : [], [...path, String(n.name ?? n.id ?? "folder")], thisRoot ?? root);
           } else {
-            lectures.push({ id: n.id ?? null, name: n.name ?? null, path: path.join(" › "), subject: n.subject ?? null, date: n.date ?? null, links: n.links ?? [], todos: n.todos ?? [] });
+            const lecture = { id: n.id ?? null, name: n.name ?? null, type: "lecture", path: path.join(" › "), subject: n.subject ?? null, date: n.date ?? null, links: n.links ?? [], todos: n.todos ?? [] };
+            lectures.push(lecture);
+            if (root) root.lectureCount = ((root.lectureCount as number) ?? 0) + 1;
           }
         }
       };
-      walk(tree, []);
-      return { tree, lectures, counts: { folders, lectures: lectures.length, links: lectures.reduce((s, l) => s + (Array.isArray(l.links) ? l.links.length : 0), 0), todos: lectures.reduce((s, l) => s + (Array.isArray(l.todos) ? l.todos.length : 0), 0) }, updatedAt: doc.updatedAt };
+      for (const n of tree) {
+        if (n?.type !== "folder") continue;
+        folders++; // root folders are iterated here, not inside walk()
+        const root = { id: n.id, name: n.name, lectureCount: 0 };
+        roots.push(root);
+        walk(Array.isArray(n.children) ? n.children : [], [String(n.name ?? n.id)], root);
+      }
+      // Loose root lectures have no folder path but still belong in the walk.
+      walk(tree.filter((n: any) => n?.type !== "folder"), []);
+      const counts = {
+        folders,
+        lectures: lectures.length,
+        links: lectures.reduce((s, l) => s + (Array.isArray(l.links) ? l.links.length : 0), 0),
+        todos: lectures.reduce((s, l) => s + (Array.isArray(l.todos) ? l.todos.length : 0), 0),
+      };
+      if (args?.view === "summary") return { counts, roots, updatedAt: doc.updatedAt };
+      // Return the whole doc shape so an agent can write it back verbatim and
+      // the legacy courses mirror / tracks are never silently dropped.
+      return {
+        schemaVersion: doc.schemaVersion,
+        tracks: doc.tracks,
+        tree,
+        courses: doc.courses,
+        lectures,
+        counts,
+        updatedAt: doc.updatedAt,
+        updatedBy: doc.updatedBy,
+      };
     },
   },
   {
     name: "curriculum_write",
-    description: "Replace the curriculum tree (folders → lectures) and store it, deriving the legacy flat courses mirror. Lecture fields: id, name, optional subject, date (YYYY-MM-DD), todos [{text, link?}], links [{kind qbank|flashcard|osce|video|library|external, uid?, url?, title?}] — link to published Osler content uids (exam packs are never public content). Read curriculum_read first. (Admin or content_admin only.)",
+    description: "Replace the curriculum tree (folders → lectures) and store it, deriving the legacy flat courses mirror. Pass `tracks` from curriculum_read to keep them; omitting it clears them. Lecture fields: id, name, optional subject, date (YYYY-MM-DD), todos [{text, link?}], links [{kind qbank|flashcard|osce|video|library|external, uid, title?}] — non-external links REQUIRE the published content uid (external links require url instead). Exam packs are never public content. Read curriculum_read first. (Admin or content_admin only.)",
     scopes: ["admin", "content_admin"],
     inputSchema: {
       type: "object",
-      properties: { tree: { type: "array", description: "Full replacement tree: nodes are {id, type:'folder', name, children} folders or {id, type:'lecture', name, subject?, date?, todos?, links?} lectures" } },
+      properties: {
+        tree: { type: "array", description: "Full replacement tree: nodes are {id, type:'folder', name, children} folders or {id, type:'lecture', name, subject?, date?, todos?, links?} lectures" },
+        tracks: { type: "array", description: "Optional curriculum tracks to preserve. curriculum_read returns them; omitting this key clears them." },
+      },
       required: ["tree"],
     },
     async run(ctx, args) {
@@ -3002,7 +3040,10 @@ export const TOOLS: ToolDef[] = [
       // Validate + write the dedicated doc (its own R2 file — the config
       // envelope is no longer touched by curriculum edits).
       try {
-        await writeCurriculumDoc(ctx.env as MinimalEnv, { tree }, ctx.userId);
+        // curriculum_read returns tracks too — preserve them on a read→write
+        // round-trip instead of silently wiping the web admin's tracks.
+        const tracks = Array.isArray(args?.tracks) ? args.tracks : [];
+        await writeCurriculumDoc(ctx.env as MinimalEnv, { tree, tracks }, ctx.userId);
       } catch (err) {
         throw new ToolError(err instanceof Error ? err.message : "Invalid curriculum tree");
       }

@@ -1,9 +1,10 @@
 "use client";
 
 import * as React from "react";
-import { motion } from "framer-motion";
-import { Stethoscope } from "lucide-react";
+import { m as Motion } from "framer-motion";
+import { Award, Brain, CheckCircle2, Dumbbell, MessageCircle, Search, ShieldCheck, Target, Zap, Stethoscope } from "lucide-react";
 import type { AnyContent, ContentTreeNode, OsceContent, OsceStation } from "@/lib/osler/types";
+import type { StringKey } from "@/lib/osler/i18n";
 import { useTypewriter } from "@/hooks/use-typewriter";
 import { AiMarkdown } from "@/components/osler/ai-markdown";
 import { MOTION_TRANSITION } from "@/lib/osler/motion";
@@ -17,24 +18,29 @@ export function nodeFromPack(item: ContentTreeNode, content: AnyContent) {
 
 /* ── Achievements Builder ──────────────────────────────────────────── */
 
-export function buildAchievements(result: ExamResult, timeUsedPct: number, turnCount: number): Achievement[] {
+export function buildAchievements(
+  result: ExamResult,
+  timeUsedPct: number,
+  turnCount: number,
+  t: (key: StringKey) => string,
+): Achievement[] {
   const b: Achievement[] = [];
-  if (result.score >= 80) b.push({ icon: "🌟", label: "Outstanding", desc: "Score ≥ 80", color: "gold" });
-  else if (result.score >= 50) b.push({ icon: "✅", label: "Passed", desc: "Station passed", color: "green" });
+  if (result.score >= 80) b.push({ icon: Award, label: t("osce.achievement.outstanding"), desc: t("osce.achievement.outstandingDesc"), color: "gold" });
+  else if (result.score >= 50) b.push({ icon: CheckCircle2, label: t("osce.achievement.passed"), desc: t("osce.achievement.passedDesc"), color: "green" });
   if (result.missed.length === 0 && result.asked.length > 0)
-    b.push({ icon: "🎯", label: "Full Coverage", desc: "All criteria covered", color: "green" });
+    b.push({ icon: Target, label: t("osce.achievement.coverage"), desc: t("osce.achievement.coverageDesc"), color: "green" });
   if ((result.domains.communication || 0) >= 22)
-    b.push({ icon: "💬", label: "Communicator", desc: "Communication ≥ 22/25", color: "blue" });
+    b.push({ icon: MessageCircle, label: t("osce.achievement.communicator"), desc: t("osce.achievement.communicatorDesc"), color: "blue" });
   if ((result.domains.professionalism || 0) >= 22)
-    b.push({ icon: "🎖", label: "Professional", desc: "Professionalism ≥ 22/25", color: "blue" });
+    b.push({ icon: ShieldCheck, label: t("osce.achievement.professional"), desc: t("osce.achievement.professionalDesc"), color: "blue" });
   if ((result.domains.clinicalReasoning || 0) >= 22)
-    b.push({ icon: "🧠", label: "Clinician", desc: "Clinical reasoning ≥ 22/25", color: "purple" });
+    b.push({ icon: Brain, label: t("osce.achievement.clinician"), desc: t("osce.achievement.clinicianDesc"), color: "purple" });
   if ((result.domains.infoGathering || 0) >= 22)
-    b.push({ icon: "🔍", label: "Thorough", desc: "Info gathering ≥ 22/25", color: "purple" });
+    b.push({ icon: Search, label: t("osce.achievement.thorough"), desc: t("osce.achievement.thoroughDesc"), color: "purple" });
   if (timeUsedPct < 65 && result.score >= 50)
-    b.push({ icon: "⚡", label: "Efficient", desc: "Completed quickly", color: "gold" });
+    b.push({ icon: Zap, label: t("osce.achievement.efficient"), desc: t("osce.achievement.efficientDesc"), color: "gold" });
   if (turnCount >= 15 && result.score >= 50)
-    b.push({ icon: "💪", label: "Persistent", desc: "15+ questions asked", color: "blue" });
+    b.push({ icon: Dumbbell, label: t("osce.achievement.persistent"), desc: t("osce.achievement.persistentDesc"), color: "blue" });
   return b;
 }
 
@@ -147,7 +153,7 @@ export function OsceStreamBubble({
     }
   }, [shown, text, onSettled]);
   return (
-    <motion.div
+    <Motion.div
       initial={{ opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
       transition={MOTION_TRANSITION.quick}
@@ -162,6 +168,6 @@ export function OsceStreamBubble({
       >
         <AiMarkdown text={shown} writing={shown.length < text.length} />
       </div>
-    </motion.div>
+    </Motion.div>
   );
 }

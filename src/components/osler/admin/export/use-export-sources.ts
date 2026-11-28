@@ -50,6 +50,8 @@ export interface ExportSource extends PartSource {
   tags: string[];
   /** Where the body comes from. */
   origin: "published" | "draft";
+  /** A published draft's live R2 key — used to dedup against its published twin. */
+  publishedR2Key?: string;
   /** The body is loaded on demand. */
   load: () => Promise<AnyContent | null>;
 }
@@ -191,8 +193,9 @@ function normalizeImages(field: unknown): Array<{ src: string; alt?: string; cap
  * category and never touches the pack bodies. The draft list comes from
  * the admin API and is only fetched when the caller can use it.
  */
-export function useExportCatalog(options?: { includeDrafts?: boolean }): ExportCatalog {
+export function useExportCatalog(options?: { includeDrafts?: boolean; enabled?: boolean }): ExportCatalog {
   const includeDrafts = options?.includeDrafts ?? true;
+  const enabled = options?.enabled ?? true;
   const [sources, setSources] = React.useState<ExportSource[]>([]);
   const [tree, setTree] = React.useState<ContentTreeNode[]>([]);
   const [loading, setLoading] = React.useState(true);
@@ -200,6 +203,7 @@ export function useExportCatalog(options?: { includeDrafts?: boolean }): ExportC
   const [nonce, setNonce] = React.useState(0);
 
   React.useEffect(() => {
+    if (!enabled) return;
     let cancelled = false;
 
     async function load() {
@@ -261,6 +265,7 @@ export function useExportCatalog(options?: { includeDrafts?: boolean }): ExportC
                 questionCount: 0,
                 tags: [],
                 origin: "draft" as const,
+                publishedR2Key: obj.published_r2_key ?? undefined,
                 load: async () => {
                   const res = await adminApi.getContent(obj.id, { slot: "draft" });
                   return draftToContent(res, res.body ?? null);
@@ -275,9 +280,15 @@ export function useExportCatalog(options?: { includeDrafts?: boolean }): ExportC
 
         if (cancelled) return;
         // A published pack and its draft twin are the same content; the
-        // published copy is the one students see, so it wins.
+        // published copy is the one students see, so it wins. A draft's object
+        // id and a manifest uid are different id spaces, so dedup on the R2
+        // key the published copy occupies (`content-files/<cat>/<path>/…`).
+        const publishedPrefixes = new Set(published.map((p) => `content-files/${p.category}/${p.path}`));
         const publishedIds = new Set(published.map((p) => p.id));
-        const visibleDrafts = drafts.filter((d) => !publishedIds.has(d.id));
+        const visibleDrafts = drafts.filter((d) =>
+          !publishedIds.has(d.id)
+          && !(d.publishedR2Key && [...publishedPrefixes].some((prefix) => d.publishedR2Key!.startsWith(prefix)))
+        );
         setSources([...published, ...visibleDrafts]);
 
         // The folder tree: the published packs keep the structure the
@@ -316,7 +327,7 @@ export function useExportCatalog(options?: { includeDrafts?: boolean }): ExportC
     return () => {
       cancelled = true;
     };
-  }, [includeDrafts, nonce]);
+  }, [includeDrafts, enabled, nonce]);
 
   const reload = React.useCallback(() => setNonce((n) => n + 1), []);
 

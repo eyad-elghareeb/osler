@@ -11,7 +11,7 @@ import { bidiReorder, fallbackArabicPres, hasArabic, shapeArabicLetters } from "
 import type { StringKey } from "@/lib/osler/i18n";
 import { C, DOC_THEMES, R, edge, type PdfDocTheme, type RGB, type SectionKey, type ThemePalette } from "./tokens";
 import { computeLayout, lh, sp, type Layout, type PdfPageConfig, type StyleMode } from "./layout";
-import { choiceLetter, clamp, makeT, normalizeText, ordinalSuffix, stripMd, tracked, tlabel, trunc, truncWords } from "./text";
+import { choiceLetter, clamp, makeT, normalizeText, ordinalSuffix, stripMd, tracked, tlabel, trunc } from "./text";
 import { imageBox } from "./images";
 import { F, hs, resolveFonts } from "./fonts";
 import { drawCheck, drawCross, drawInfo, drawPulseMark, drawWarning } from "./icons";
@@ -64,6 +64,8 @@ export class PdfDoc {
   pendingAnswerKeyLinks: Array<{ page: number; x: number; y: number; w: number; h: number; chapterIdx: number; qNum: number }> = [];
   /** Question number → page + vertical anchor of its answer block. */
   answerPages: Record<number, { page: number; top: number }> = {};
+  /** "bottom" mode: the answer that landed on each physical page. */
+  private pageAnswers = new Map<number, Array<{ num: number; letter: string }>>();
 
   constructor(cfg: PdfPageConfig, title: string, styleMode: StyleMode, fontSizeOpt?: "small" | "medium" | "large", fontTypeOpt?: "serif" | "sans", lang: PdfLang = "en", theme: PdfDocTheme = "content") {
     this.L = computeLayout(cfg, styleMode, fontSizeOpt, fontTypeOpt);
@@ -353,6 +355,7 @@ export class PdfDoc {
     const totalNumbered = Math.max(1, totalPages - contentStartPage + 1);
     for (let p = contentStartPage; p <= totalPages; p++) {
       this.doc.setPage(p);
+      this.drawPageAnswerStrip(p);
       this.drawFooterPageNumber(p - contentStartPage + 1, totalNumbered);
     }
     this.doc.setPage(totalPages);
@@ -1119,12 +1122,22 @@ export class PdfDoc {
     }
 
     // Footer note, whispered.
-    const foot = cfg.footerNote ?? this.t("pdf.tpl.preparedByOsler");
+    // These are single-line, absolutely positioned — a pasted paragraph would
+    // bleed off both page edges, so cap them like the instance-URL box.
+    const foot = trunc(cfg.footerNote ?? this.t("pdf.tpl.preparedByOsler"), 80);
     const footAr = hasArabic(foot);
     d.setFont(footAr ? F.Ar : F.Hl, hs("normal"));
     d.setFontSize(7.4 * ts);
     d.setTextColor(...C.MUTED_SOFT);
     d.text(footAr ? normalizeText(foot) : tlabel(foot), pw / 2, ph - 14, { align: "center" });
+    if (cfg.collaborationText) {
+      const collab = trunc(cfg.collaborationText, 80);
+      const collabAr = hasArabic(collab);
+      d.setFont(collabAr ? F.Ar : F.Hl, hs("normal"));
+      d.setFontSize(6.9 * ts);
+      d.setTextColor(...C.MUTED);
+      d.text(collabAr ? normalizeText(collab) : tlabel(collab), pw / 2, ph - 10, { align: "center" });
+    }
   }
 
   // ── Table of contents ──
@@ -1465,7 +1478,7 @@ export class PdfDoc {
     }
 
     // ── Inline answer + explanation ──
-    if (am === "inline" && !written) {
+    if ((am === "inline" || am === "bottom") && !written) {
       // Mirrors drawQuestion: no answer badge when an explanation follows.
       if (showExpl && !q.explanation && q.correct >= 0 && q.correct < q.choices.length) {
         h += sp(0.5, density) + sp(4.5, density) + sp(2, density);
@@ -1576,6 +1589,9 @@ export class PdfDoc {
     const isWritten = q.isWritten ?? false;
 
     this.checkPage(this.estimateQuestionH(q, opts) + 8);
+    // A stem can paginate mid-draw; the on-page key must follow the page the
+    // stem STARTED on, not wherever the last option happened to land.
+    const stemPage = this.page;
     // Derive column state AFTER checkPage — it may have switched columns
     let cw = opts.twoCol ? this.L.cw : this.L.fw;
     let x = this.colX;
@@ -1635,7 +1651,7 @@ export class PdfDoc {
 
     // ── Options ──
     if (!isWritten && q.choices.length > 0) {
-      const showInline = answersMode === "inline";
+      const showInline = answersMode === "inline" || answersMode === "bottom";
       const revealedQ = opts.revealed ?? false;
       for (let i = 0; i < q.choices.length; i++) {
         // The stem may have paginated across a column/page break — re-derive
@@ -1697,7 +1713,7 @@ export class PdfDoc {
     }
 
     // ── Inline answer + explanation ──
-    if (answersMode === "inline" && !isWritten) {
+    if ((answersMode === "inline" || answersMode === "bottom") && !isWritten) {
       // Inline mode already ticks the correct choice in green, so the badge
       // would only say it a second time whenever an explanation follows. Keep
       // it when there is no explanation — there it is the only statement of
@@ -1756,6 +1772,90 @@ export class PdfDoc {
 
     this.y = this.hRule(this.y, cw, 0.25, C.RULE, x);
     this.y += sp(0.75, density);
+
+    if (answersMode === "bottom" && !isWritten && q.correct >= 0 && q.correct < q.choices.length) {
+      // Print the NUMBER THE STUDENT SEES. linkKey is a document-wide anchor
+      // for "See Answer Key" links and does not match perSource printing.
+      const list = this.pageAnswers.get(stemPage) ?? [];
+      list.push({ num: qNum, letter: choiceLetter(q.correct, this.lang) });
+      this.pageAnswers.set(stemPage, list);
+    }
+  }
+
+  /** One slim answer row per page, just above the footer rule: "12 A  13 C …".
+   *  Unlike an end-of-book key, the answer to a question is always on the page
+   *  where its stem was printed — no page flipping while marking. */
+  private drawPageAnswerStrip(page: number): void {
+    const answers = this.pageAnswers.get(page);
+    if (!answers?.length) return;
+    const d = this.doc;
+    const { pw, ph, fh, mb, ms, fw, typeScale } = this.L;
+    const rtl = this.lang === "ar";
+    // Sit just below the content bottom margin (mb) and above the footer rule.
+    const y = ph - fh - 1.2;
+    const size = 6.6 * typeScale;
+    const gap = 3.2 * typeScale;
+
+    const label = this.t("pdf.tpl.answerKeyShort");
+    const arabic = hasArabic(label);
+    // Cairo's Arabic subset is registered, but Helvetica has no Arabic glyphs.
+    const font = arabic ? F.Ar : F.H;
+    const fontStyle = arabic ? hs("normal") : hs("bold");
+    const display = (s: string) => (arabic ? normalizeText(s) : s);
+    d.setFont(font, fontStyle);
+    d.setFontSize(size);
+    const labelW = d.getTextWidth(display(label)) + gap;
+    const avail = fw - labelW - 2;
+
+    let chips = answers.map((a) => display(`${a.num} ${a.letter}`));
+    let widths = chips.map((chip) => d.getTextWidth(chip) + gap * 1.6);
+    let total = widths.reduce((sum, w) => sum + w, 0);
+    // A dense page can hold more chips than fit on one line — show as many
+    // as fit and summarise the rest instead of running off the paper.
+    if (total > avail) {
+      let shown = 0;
+      let used = 0;
+      while (shown < chips.length) {
+        // Reserve the "+N" summary whenever accepting this chip would leave
+        // answers out — otherwise the last chip fits but the summary chip
+        // is appended past the pill's width.
+        const remainingAfter = answers.length - shown - 1;
+        const more = remainingAfter > 0
+          ? d.getTextWidth(`+${remainingAfter}`) + gap * 1.6
+          : 0;
+        if (used + widths[shown] + more > avail) break;
+        used += widths[shown];
+        shown++;
+      }
+      const rest = answers.length - shown;
+      chips = chips.slice(0, shown);
+      if (rest > 0) chips.push(`+${rest}`);
+      widths = chips.map((chip) => d.getTextWidth(chip) + gap * 1.6);
+      total = widths.reduce((sum, w) => sum + w, 0);
+    }
+
+    const boxW = Math.min(fw, labelW + total + 2);
+    const boxX = rtl ? pw - ms - boxW : ms;
+    // Keep the whole pill inside the [ph-mb, ph-fh] gap — on A5 portrait
+    // that gap is only ~3.5mm, tighter than the default pill height.
+    const h = Math.min(4.6, fh - 0.8, Math.max(2.6, mb - fh - 0.4));
+    d.setFillColor(...C.PRIMARY_SOFT);
+    d.setDrawColor(...C.RULE_SOFT);
+    d.setLineWidth(0.2);
+    d.roundedRect(boxX, y - h + 0.8, boxW, h, h / 2, h / 2, "FD");
+
+    d.setFont(font, fontStyle);
+    d.setTextColor(...C.PRIMARY);
+    d.text(display(label), rtl ? pw - ms - 1 : ms + 1, y, { align: rtl ? "right" : "left" });
+
+    let x = rtl ? pw - ms - labelW : ms + labelW;
+    for (let i = 0; i < chips.length; i++) {
+      d.setFont(font, fontStyle);
+      d.setTextColor(...C.INK);
+      const chipX = rtl ? x - widths[i] + gap * 0.8 : x + gap * 0.8;
+      d.text(chips[i], chipX, y);
+      x += rtl ? -widths[i] : widths[i];
+    }
   }
 
   // ── Answer key ──

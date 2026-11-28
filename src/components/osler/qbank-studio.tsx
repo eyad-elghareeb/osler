@@ -3,11 +3,11 @@
 import * as React from "react";
 import { AnimatePresence } from "framer-motion";
 import { useRouter } from "next/navigation";
-import { X, Home, ListChecks } from "lucide-react";
+import { ListChecks } from "lucide-react";
 import { loadContentByUid, loadNodeByUid, nodeUrls, contentVersionForUid } from "@/lib/osler/content";
 import { currentContentVersion } from "@/lib/osler/content-version";
 import { toast } from "@/hooks/use-toast";
-import { contentToQuestions as poolContentToQuestions, filterPoolByProgress, filterPoolByTags, filterPoolByChapters, filterPoolByQuestionType, filterPoolByDifficulty, pickQuestions, getChapters, type PoolQuestion, type OnlyMode } from "@/lib/osler/qbank-pool";
+import { contentToQuestions as poolContentToQuestions, filterPoolByProgress, filterPoolByChapters, filterPoolByQuestionType, filterPoolByDifficulty, pickQuestions, getChapters, type PoolQuestion, type OnlyMode } from "@/lib/osler/qbank-pool";
 import type { AnyContent, EngineType, ContentTreeNode, ProgressResolution } from "@/lib/osler/types";
 import { RetakeResolutionDialog } from "@/components/osler/qbank/retake-resolution-dialog";
 import { storage, sessions, quizSettings as quizSettingsStore, type SavedSession, type WrittenDraft, type HighlightItem } from "@/lib/osler/storage";
@@ -39,9 +39,8 @@ import { useQuestionStats } from "@/hooks/use-question-stats";
 import { loadActiveExam, saveActiveExam, clearActiveExam, examSessionFromState, examSessionToState, examAnswersFromSession, type ActiveExamState } from "@/lib/osler/exams";
 import { saveExamProgress, submitExamAttempt } from "@/lib/osler/cloud";
 import { HomeView } from "./qbank/home-view";
-import { ResultsView } from "./qbank/results-view";
-import { QuizView } from "./qbank/quiz-view";
-import { nodeFromPack, QuizMode, TestMode, HomeTab, SessionData, SessionQuestion, contentToQuestions, archiveDisplacedActive, saveSession, getLastFolderUid, remapSessionIndexMaps } from "./qbank/shared";
+import { QuizView, ResultsView } from "@/components/osler/lazy-tools";
+import { nodeFromPack, QuizMode, TestMode, HomeTab, SessionData, SessionQuestion, contentToQuestions, archiveDisplacedActive, saveSession, getLastFolderUid, remapSessionIndexMaps, questionTimeKey, readQuestionTimeMs } from "./qbank/shared";
 
 
 interface QBankStudioProps {
@@ -291,7 +290,7 @@ export function QBankStudio({
   const stampQuestionTime = (idx: number, q: SessionQuestion): number | undefined => {
     const timeMs = getQuestionTimeMs(idx);
     if (timeMs == null) return undefined;
-    setSession((s) => (s ? { ...s, questionTimes: { ...s.questionTimes, [q.id]: timeMs } } : s));
+    setSession((s) => (s ? { ...s, questionTimes: { ...s.questionTimes, [questionTimeKey(q)]: timeMs } } : s));
     return timeMs;
   };
 
@@ -307,7 +306,7 @@ export function QBankStudio({
     const timeMs = timer.freeze > 0 ? timer.freeze : undefined;
     const q = sessionRef.current?.questions[idx];
     if (q && timeMs != null) {
-      setSession((s) => (s ? { ...s, questionTimes: { ...s.questionTimes, [q.id]: timeMs } } : s));
+      setSession((s) => (s ? { ...s, questionTimes: { ...s.questionTimes, [questionTimeKey(q)]: timeMs } } : s));
     }
     return timeMs;
   };
@@ -1135,7 +1134,7 @@ export function QBankStudio({
         // Frozen committed time, else the ref-timer's live elapsed. The
         // questionTimes fallback covers a mid-exam refresh: qTimersRef dies
         // with the mount, but the commit-time stamps auto-saved before it.
-        timeMs: stampQuestionTime(i, q) ?? s.questionTimes?.[q.id],
+        timeMs: stampQuestionTime(i, q) ?? readQuestionTimeMs(s.questionTimes, q) ?? undefined,
         tags: q.tags,
         difficulty: q.difficulty,
         answeredVersion: answeredAtVersion(uid),
@@ -1348,7 +1347,12 @@ export function QBankStudio({
           .filter((q) => keyOrder.has(keyOf(q)))
           .sort((a, b) => (keyOrder.get(keyOf(a)) ?? 0) - (keyOrder.get(keyOf(b)) ?? 0));
         if (pool.length === 0) {
+          // Mirror the chapter path: an empty block must advance the run,
+          // otherwise "Next block" keeps failing on the same missing pack.
           toast({ title: t("qbank.review.noQuestions") });
+          setSession((cur) => (cur?.autoBlocks
+            ? { ...cur, autoBlocks: { ...cur.autoBlocks, index: autoBlockCount(cur.autoBlocks) } }
+            : cur));
           return;
         }
         const hasMcq = pool.some((q) => q.correct >= 0);

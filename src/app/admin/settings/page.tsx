@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import {
   Settings as SettingsIcon,
   Palette,
@@ -84,6 +84,9 @@ const LANDING_OPTIONS: [AdminLanding, string, "all" | "admin"][] = [
   ["review", "admin.nav.review", "admin"],
   ["audit", "admin.nav.audit", "admin"],
 ];
+
+/** Landings only a super-admin can actually open (see AdminHomeRedirect). */
+const SUPER_ADMIN_ONLY = new Set<string>(["dashboard", "review", "audit", "tickets", "users", "analytics", "notifications", "email"]);
 
 function renderSection(id: string) {
   switch (id) {
@@ -223,7 +226,7 @@ export default function AdminSettingsPage() {
                       className={cn(
                         "relative h-9 w-full justify-start text-start font-medium",
                         active
-                          ? "border border-primary/30 bg-primary/10 text-primary"
+                          ? "border border-primary/30 bg-primary-soft text-foreground"
                           : "text-muted-foreground hover:text-foreground hover:bg-muted/60",
                       )}
                     >
@@ -239,14 +242,14 @@ export default function AdminSettingsPage() {
                 (AnimatePresence mode="wait") blanked the pane between section
                 switches; same recipe as the main settings view. */}
             <div className="min-w-0">
-              <motion.div
+              <Motion.div
                 key={section}
                 initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={MOTION_TRANSITION.quick}
               >
                 {renderSection(section)}
-              </motion.div>
+              </Motion.div>
             </div>
           </div>
       </AdminPageFrame>
@@ -266,6 +269,12 @@ function BehaviorSettingsSection() {
   const { t } = useI18n();
   const { settings, update } = useAdminSettings();
   const identity = useAdminIdentity();
+  // Mirror AdminHomeRedirect: a content_admin cannot open the super-admin
+  // landings, so show the value that is actually in effect instead of a blank
+  // Select for the stored default ("dashboard").
+  const effectiveLanding = identity.user.role === "admin" || !SUPER_ADMIN_ONLY.has(settings.defaultLanding)
+    ? settings.defaultLanding
+    : "content";
 
   return (
     <SettingsCard icon={RotateCcw} title={t("admin.settings.section.behavior")}>
@@ -317,7 +326,7 @@ function BehaviorSettingsSection() {
               {t("admin.settings.behavior.landing")}
             </Label>
             <Select
-              value={settings.defaultLanding}
+              value={effectiveLanding}
               onValueChange={(v) => update("defaultLanding", v as AdminLanding, t("admin.settings.behavior.landing"))}
             >
               <SelectTrigger className="w-full"><SelectValue /></SelectTrigger>

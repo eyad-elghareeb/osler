@@ -35,6 +35,7 @@ import type { LucideIcon } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { choiceLetter } from "@/lib/osler/i18n";
 import { cn } from "@/lib/utils";
+import { haptic } from "@/lib/osler/native";
 import { AdminAssetImage } from "@/components/osler/admin/use-asset-url";
 import { Button } from "@/components/ui/button";
 import { resolveImageForPreview } from "@/components/osler/admin/editors/image-upload";
@@ -80,8 +81,8 @@ export function MarkdownBody({ md, r2Key, compact }: { md: string; r2Key?: strin
           img({ src, alt, ...props }) {
             const resolved = resolveImageForPreview(String(src ?? ""), { rawR2Key: r2Key });
             return (
-              <img
-                src={resolved}
+              <AdminAssetImage
+                url={resolved}
                 alt={alt ?? ""}
                 {...props}
                 onError={(e) => {
@@ -159,10 +160,10 @@ function ShowAllToggle({
   if (total <= shown) return null;
   return (
     <Button
-      size="xs"
+      size="sm"
       variant="outline"
-      onClick={onToggle}
-      className={cn("w-full justify-center", expanded && "text-muted-foreground")}
+      onClick={() => { haptic("selection"); onToggle(); }}
+      className={cn("min-h-10 w-full justify-center sm:min-h-0", expanded && "text-muted-foreground")}
     >
       <ChevronDown className={cn("size-3 transition-transform", expanded && "rotate-180")} />
       {expanded

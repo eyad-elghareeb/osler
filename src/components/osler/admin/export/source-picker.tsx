@@ -97,15 +97,15 @@ export function SourcePicker({
     [selected, byUid],
   );
 
-  const visibleIds = React.useMemo(() => collectLeafIds(filtered), [filtered]);
-  const allSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedSet.has(id));
-
-  const toggleAll = () => {
-    haptic("selection");
-    const next = allSelected
-      ? selected.filter((id) => !visibleIds.includes(id))
-      : [...selected, ...visibleIds.filter((id) => !selectedSet.has(id))];
-    onChange(next);
+  // The browser owns the drill-down stack, so it is the only place that knows
+  // which folder's packs "Select all" should cover. It hands us that folder's
+  // leaf uids; we just add or remove them from the ordered selection.
+  const toggleAllInScope = (uids: string[], select: boolean) => {
+    onChange(
+      select
+        ? [...selected, ...uids.filter((id) => !selectedSet.has(id))]
+        : selected.filter((id) => !uids.includes(id)),
+    );
   };
 
   return (
@@ -114,11 +114,6 @@ export function SourcePicker({
         <h3 className="text-sm font-semibold">
           {title ?? t("admin.export.sources.title", { n: String(sources.length) })}
         </h3>
-        {!single && visibleIds.length > 0 && (
-          <Button variant="link" size="sm" onClick={toggleAll} disabled={disabled}>
-            {allSelected ? t("admin.export.sources.clear") : t("admin.export.sources.selectAll")}
-          </Button>
-        )}
       </header>
 
       <div className="relative mb-3">
@@ -151,7 +146,7 @@ export function SourcePicker({
             if (!source) return null;
             if (source.origin === "draft") {
               return (
-                <p className="mt-0.5 text-[10px] font-medium uppercase tracking-wider text-warning">
+                <p className="mt-0.5 break-words text-xs font-medium uppercase tracking-wider text-warning">
                   {t("admin.export.sources.draft")}
                   {source.path ? ` · ${source.path.replace(/\/$/, "")}` : ""}
                 </p>
@@ -159,13 +154,15 @@ export function SourcePicker({
             }
             if (failed?.has(node.uid)) {
               return (
-                <p className="mt-0.5 text-[10px] font-medium uppercase tracking-wider text-destructive">
+                <p className="mt-0.5 text-xs font-medium uppercase tracking-wider text-destructive">
                   {t("admin.export.sources.unavailable")}
                 </p>
               );
             }
             return null;
           }}
+          onToggleAll={single ? undefined : toggleAllInScope}
+          disabled={disabled}
           labels={{
             back: t("admin.export.sources.allPacks"),
             empty: query ? t("admin.export.sources.noMatch") : t("admin.export.sources.empty"),
@@ -174,6 +171,8 @@ export function SourcePicker({
                 ? t("admin.export.sources.pack", { n })
                 : t("admin.export.sources.packs", { n }),
             questionCount: (n) => t("admin.export.sources.questions", { n }),
+            selectAll: t("admin.export.sources.selectAll"),
+            clearAll: t("admin.export.sources.clear"),
           }}
         />
       )}
@@ -193,7 +192,7 @@ export function SourcePicker({
               <li
                 key={source.id}
                 className={cn(
-                  "flex items-center gap-2 rounded-lg border px-2 py-1.5",
+                  "flex flex-wrap items-center gap-2 rounded-lg border px-2 py-1.5",
                   failed?.has(source.id)
                     ? "border-destructive/30 bg-destructive-soft"
                     : "border-border bg-muted/30",
@@ -206,11 +205,11 @@ export function SourcePicker({
                 )}
                 <span
                   className={cn(
-                    "min-w-0 flex-1 truncate text-xs font-medium",
+                    "min-w-0 flex-1 break-words text-xs font-medium",
                     failed?.has(source.id) && "text-destructive",
                   )}
                 >
-                  {source.title}
+                  <span className="block break-words" title={source.title}>{source.title}</span>
                 </span>
                 {!single && (
                   <>
@@ -269,18 +268,5 @@ function prune(nodes: ContentTreeNode[], query: string): ContentTreeNode[] {
       (node.tags ?? []).some((tag) => tag.toLowerCase().includes(q));
     if (matches || children.length > 0) out.push({ ...node, items: children });
   }
-  return out;
-}
-
-/** Every leaf uid in the tree. */
-function collectLeafIds(nodes: ContentTreeNode[]): string[] {
-  const out: string[] = [];
-  const walk = (list: ContentTreeNode[]) => {
-    for (const node of list) {
-      if (node.items.length === 0) out.push(node.uid);
-      else walk(node.items);
-    }
-  };
-  walk(nodes);
   return out;
 }

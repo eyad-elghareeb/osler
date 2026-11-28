@@ -1,29 +1,17 @@
-import * as React from "react";
 import { resolveContentAsset } from "@/lib/osler/richtext";
 import type { OsceStation, OsceDataImage, OsceExaminer } from "@/lib/osler/types";
-export const MODELS: [string, string][] = [
-  ["gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite (default, fastest & cost-efficient)"],
-  ["gemini-3.8-flash", "Gemini 3.8 Flash (newest, most capable Flash)"],
-  ["gemini-3.7-flash", "Gemini 3.7 Flash (previous-gen, capable Flash)"],
-  ["gemini-3.6-flash", "Gemini 3.6 Flash (fast & efficient)"],
-  ["gemini-3.5-flash", "Gemini 3.5 Flash (stable, high-throughput)"],
-  ["gemini-3.1-flash-lite", "Gemini 3.1 Flash-Lite (fast & modern)"],
-  ["gemini-3.1-pro-preview", "Gemini 3.1 Pro Preview (most capable, premium)"],
-  ["gemini-3-flash-preview", "Gemini 3 Flash Preview (experimental)"],
-  ["gemma-4-26b-a4b-it", "Gemma 4 26B IT (open model, strong & free)"],
-  ["gemma-4-31b-it", "Gemma 4 31B IT (larger open model)"],
-  ["gemini-2.5-flash-lite", "Gemini 2.5 Flash-Lite (budget fallback)"],
-  ["gemini-2.5-flash", "Gemini 2.5 Flash (older fallback)"],
-];
+import {
+  GEMINI_MODELS,
+  GEMINI_LIVE_MODELS,
+  DEFAULT_GEMINI_MODEL,
+  DEFAULT_GEMINI_LIVE_MODEL,
+} from "@/lib/osler/gemini-models";
+import { geminiApiBase } from "@/lib/osler/gemini-url";
 
-export const LIVE_MODELS: [string, string][] = [
-  // Live API is now the default — the user requested Gemini Live as the
-  // primary voice path, with server-side transcriptions as an opt-in.
-  ["gemini-3.8-live", "Gemini 3.8 Live (default, recommended)"],
-  ["gemini-3.8-live-extended-thinking", "Gemini 3.8 Live Extended Thinking (high-reasoning voice)"],
-  ["gemini-3.1-flash-live-preview", "Gemini 3.1 Flash Live (legacy preview)"],
-  ["gemini-2.5-flash-native-audio-preview-12-2025", "Gemini 2.5 Flash Live — native audio"],
-];
+export const MODELS: [string, string][] = GEMINI_MODELS.map(([id, label]) => [id, label]);
+
+// Live API is now the default voice path, with server-side transcription opt-in.
+export const LIVE_MODELS: [string, string][] = GEMINI_LIVE_MODELS.map(([id, label]) => [id, label]);
 
 export const MAX_TURNS = 30;
 export const WARN_TURNS = 25;
@@ -47,7 +35,9 @@ export const API_MODEL = "osler_gemini_model";
 export const API_MAX_WAIT = "osler_gemini_max_wait";
 export const LIVE_MODEL_KEY = "osler_osce_live_model";
 
-export const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta";
+// The streaming caller below resolves the base at request time so a gateway
+// configured after module load still applies (config loads from localStorage
+// asynchronously on a cold boot).
 
 export const MAP_STEPS: [string, string][] = [
   ["Opening", "Intro & consent"],
@@ -345,7 +335,9 @@ export function scoreRubric(raw: string): ExamResult | null {
     const d = obj.domains || {};
     return {
       score,
-      passed: !!obj.passed,
+      // Models occasionally emit "passed" as a string — "false" must not
+      // be coerced to true by !!.
+      passed: obj.passed === true || String(obj.passed).toLowerCase() === "true",
       domains: {
         communication: Math.max(0, Math.min(25, parseInt(d.communication, 10) || 0)),
         infoGathering: Math.max(0, Math.min(25, parseInt(d.infoGathering || d.info_gathering, 10) || 0)),
@@ -370,7 +362,9 @@ export function scoreDataInterp(raw: string): ExamResult | null {
     const d = obj.domains || {};
     return {
       score,
-      passed: !!obj.passed,
+      // Models occasionally emit "passed" as a string — "false" must not
+      // be coerced to true by !!.
+      passed: obj.passed === true || String(obj.passed).toLowerCase() === "true",
       domains: {
         knowledge: Math.max(0, Math.min(30, parseInt(d.knowledge, 10) || 0)),
         interpretation: Math.max(0, Math.min(30, parseInt(d.interpretation, 10) || 0)),
@@ -398,12 +392,12 @@ export function hasApiKey(): boolean {
 }
 
 export function getModel(): string {
-  if (typeof window === "undefined") return MODELS[0][0];
-  return localStorage.getItem(API_MODEL) || MODELS[0][0];
+  if (typeof window === "undefined") return DEFAULT_GEMINI_MODEL;
+  return localStorage.getItem(API_MODEL) || DEFAULT_GEMINI_MODEL;
 }
 
 export function getLiveModel(): string {
-  return localStorage.getItem(LIVE_MODEL_KEY) || LIVE_MODELS[0][0];
+  return localStorage.getItem(LIVE_MODEL_KEY) || DEFAULT_GEMINI_LIVE_MODEL;
 }
 
 export type GeminiInlineData = { mimeType: string; data: string };
@@ -473,7 +467,7 @@ export async function callGemini(
   if (!key) throw new Error("API key not configured");
   // streamGenerateContent + alt=sse yields token-level deltas so replies can
   // be painted as they are written instead of spawning in one block.
-  const url = `${GEMINI_BASE}/models/${model}:streamGenerateContent?alt=sse&key=${key}`;
+  const url = `${geminiApiBase()}/models/${model}:streamGenerateContent?alt=sse&key=${key}`;
   const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -536,6 +530,9 @@ export async function callGemini(
       buf = lines.pop() ?? "";
       for (const line of lines) handleDataLine(line.trim());
     }
+    // Flush any incomplete multibyte sequence (e.g. a trailing Arabic glyph)
+    // still buffered in the TextDecoder before processing the last line.
+    buf += decoder.decode();
     for (const line of buf.split("\n")) handleDataLine(line.trim());
   } finally {
     reader.releaseLock();
@@ -583,7 +580,7 @@ export async function askExaminer(
       parts: [{ text: m.text }],
     }))
   );
-  return callGemini(buildDataInterpSysPrompt(c), contents, signal);
+  return callGemini(buildDataInterpSysPrompt(c), contents, signal, onDelta);
 }
 
 export async function scoreInterview(c: OsceStation, transcript: TranscriptEntry[], signal?: AbortSignal): Promise<ExamResult> {
@@ -621,7 +618,7 @@ export interface TranscriptEntry {
 export type OscePhase = "select" | "lobby" | "conversation" | "debrief";
 
 export interface Achievement {
-  icon: string;
+  icon: import("lucide-react").LucideIcon;
   label: string;
   desc: string;
   color: "gold" | "green" | "blue" | "purple";

@@ -1,16 +1,14 @@
 "use client";
 
 import * as React from "react";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { AnimatePresence, m as Motion, useReducedMotion } from "framer-motion";
 import {
-  BookOpen,
+  Check,
   ChevronLeft,
   ChevronRight,
-  ClipboardCheck,
   Flag,
   Folder,
   History,
-  PenTool,
   X,
 } from "lucide-react";
 import type { EngineType } from "@/lib/osler/types";
@@ -22,6 +20,15 @@ import {
 import { haptic } from "@/lib/osler/native";
 import { useI18n } from "./i18n-provider";
 import { cn } from "@/lib/utils";
+
+/** A question row shown beneath a pack in the Wrong & Flagged tree. */
+export interface TrackerQuestionRow {
+  key: string;
+  title: string;
+  wrong: boolean;
+  flagged: boolean;
+  dismissed: boolean;
+}
 
 export interface TrackerTreeNode {
   uid: string;
@@ -82,7 +89,7 @@ function SessionsChip({ count }: { count: number }) {
 const Caret = React.memo(function Caret({ open, rtl }: { open: boolean; rtl: boolean }) {
   const Icon = rtl ? ChevronLeft : ChevronRight;
   return (
-    <motion.div
+    <Motion.div
       initial={false}
       animate={{ rotate: open ? (rtl ? -90 : 90) : 0 }}
       transition={MOTION_SPRING.snappy}
@@ -90,7 +97,7 @@ const Caret = React.memo(function Caret({ open, rtl }: { open: boolean; rtl: boo
       aria-hidden="true"
     >
       <Icon className="size-3.5" />
-    </motion.div>
+    </Motion.div>
   );
 });
 
@@ -106,14 +113,35 @@ interface TrackerTreeProps {
    * treats `onOpenPack` as "open the sessions list for this pack".
    */
   mode?: "records" | "sessions";
+  /** Records-mode only: question rows revealed when a pack expands. */
+  questionsByUid?: Map<string, TrackerQuestionRow[]>;
+  selectedKeys?: Set<string>;
+  onToggleQuestion?: (key: string) => void;
+  /** Records-mode: called when a pack expands, so the caller can load its
+   *  content and turn "Question n" placeholders into real stems. */
+  onExpandPack?: (uid: string) => void;
 }
 
 interface Row {
   id: string;
   depth: number;
+  question?: boolean;
 }
 
-export function TrackerTree({ nodes, label, defaultExpanded, selectedUid, onOpenPack, mode = "records" }: TrackerTreeProps) {
+const questionRowId = (key: string) => `q:${key}`;
+
+export function TrackerTree({
+  nodes,
+  label,
+  defaultExpanded,
+  selectedUid,
+  onOpenPack,
+  mode = "records",
+  questionsByUid,
+  selectedKeys,
+  onToggleQuestion,
+  onExpandPack,
+}: TrackerTreeProps) {
   const { rtl, t } = useI18n();
   const wrongLabel = t("qbank.tracker.wrongLabel");
   const flaggedLabel = t("qbank.tracker.flaggedLabel");
@@ -136,17 +164,32 @@ export function TrackerTree({ nodes, label, defaultExpanded, selectedUid, onOpen
     return map;
   }, [nodes]);
 
+  const questionById = React.useMemo(() => {
+    const map = new Map<string, TrackerQuestionRow>();
+    if (mode === "records") {
+      for (const rows of questionsByUid?.values() ?? []) {
+        for (const row of rows) map.set(questionRowId(row.key), row);
+      }
+    }
+    return map;
+  }, [questionsByUid, mode]);
+
   const visibleRows = React.useMemo(() => {
     const out: Row[] = [];
     const walk = (list: TrackerTreeNode[], depth: number) => {
       for (const n of list) {
         out.push({ id: n.uid, depth });
+        if (n.isPack && mode === "records" && openIds.has(n.uid)) {
+          for (const q of questionsByUid?.get(n.uid) ?? []) {
+            out.push({ id: questionRowId(q.key), depth: depth + 1, question: true });
+          }
+        }
         if (!n.isPack && openIds.has(n.uid)) walk(n.children, depth + 1);
       }
     };
     walk(nodes, 0);
     return out;
-  }, [nodes, openIds]);
+  }, [nodes, openIds, questionsByUid, mode]);
 
   const currentId = React.useMemo(() => {
     if (activeId && visibleRows.some((r) => r.id === activeId)) return activeId;
@@ -160,26 +203,41 @@ export function TrackerTree({ nodes, label, defaultExpanded, selectedUid, onOpen
 
   const toggleOpen = React.useCallback((id: string) => {
     haptic("selection");
+    // Compute the transition outside the state updater — React expects the
+    // updater to be pure, and a fetch inside it can fire twice under replay.
+    const willOpen = !openIds.has(id);
     setOpenIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
       else next.add(id);
       return next;
     });
-  }, []);
+    if (willOpen && mode === "records" && nodeById.get(id)?.isPack) onExpandPack?.(id);
+  }, [openIds, mode, nodeById, onExpandPack]);
 
   const handleRowClick = React.useCallback(
     (node: TrackerTreeNode) => {
-      if (node.isPack) onOpenPack?.(node);
+      // In records mode a pack row is expandable — that is the whole point of
+      // the content tree. The detail sheet stays reachable via its own button.
+      if (node.isPack && mode === "records") toggleOpen(node.uid);
+      else if (node.isPack) onOpenPack?.(node);
       else toggleOpen(node.uid);
     },
-    [onOpenPack, toggleOpen],
+    [onOpenPack, toggleOpen, mode],
   );
+
+  const toggleQuestion = React.useCallback((id: string) => {
+    const key = questionById.get(id)?.key;
+    if (!key) return;
+    haptic("selection");
+    onToggleQuestion?.(key);
+  }, [questionById, onToggleQuestion]);
 
   const handleKey = React.useCallback(
     (e: React.KeyboardEvent<HTMLDivElement>, id: string) => {
       const at = visibleRows.findIndex((r) => r.id === id);
       const node = nodeById.get(id);
+      const isQuestion = questionById.has(id);
       const moveFocus = (newId?: string) => {
         if (!newId) return;
         setActiveId(newId);
@@ -187,8 +245,10 @@ export function TrackerTree({ nodes, label, defaultExpanded, selectedUid, onOpen
       };
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
+        if (isQuestion) { toggleQuestion(id); return; }
         if (!node) return;
-        if (node.isPack) onOpenPack?.(node);
+        if (node.isPack && mode === "records") toggleOpen(id);
+        else if (node.isPack) onOpenPack?.(node);
         else toggleOpen(id);
         return;
       }
@@ -220,7 +280,7 @@ export function TrackerTree({ nodes, label, defaultExpanded, selectedUid, onOpen
           // always expands and the "back" arrow always collapses.
           const isExpandKey = rtl ? e.key === "ArrowLeft" : e.key === "ArrowRight";
           if (isExpandKey) {
-            if (node && !node.isPack) {
+            if (node && (!node.isPack || mode === "records")) {
               if (!openIds.has(id)) toggleOpen(id);
               else {
                 const next = visibleRows[at + 1];
@@ -229,7 +289,7 @@ export function TrackerTree({ nodes, label, defaultExpanded, selectedUid, onOpen
             }
             break;
           }
-          if (node && !node.isPack && openIds.has(id)) {
+          if (node && (!node.isPack || mode === "records") && openIds.has(id)) {
             toggleOpen(id);
             break;
           }
@@ -253,7 +313,8 @@ export function TrackerTree({ nodes, label, defaultExpanded, selectedUid, onOpen
             for (let step = 1; step <= visibleRows.length; step++) {
               const candidate = visibleRows[(at + step) % visibleRows.length];
               const cnode = nodeById.get(candidate.id);
-              if (cnode?.title.toLowerCase().startsWith(letter)) {
+              const cquestion = questionById.get(candidate.id);
+              if (cnode?.title.toLowerCase().startsWith(letter) || cquestion?.title.toLowerCase().startsWith(letter)) {
                 moveFocus(candidate.id);
                 break;
               }
@@ -262,7 +323,7 @@ export function TrackerTree({ nodes, label, defaultExpanded, selectedUid, onOpen
         }
       }
     },
-    [visibleRows, nodeById, openIds, toggleOpen, onOpenPack, rtl],
+    [visibleRows, nodeById, questionById, openIds, toggleOpen, onOpenPack, rtl, mode, toggleQuestion],
   );
 
   const renderNodes = (list: TrackerTreeNode[], depth: number): React.ReactNode =>
@@ -275,7 +336,7 @@ export function TrackerTree({ nodes, label, defaultExpanded, selectedUid, onOpen
       const row = (
         <div
           role="treeitem"
-          aria-expanded={isBranch ? isOpen : undefined}
+          aria-expanded={isBranch || (mode === "records" && node.isPack) ? isOpen : undefined}
           aria-level={depth + 1}
           aria-selected={isSelected}
           aria-label={node.title}
@@ -314,7 +375,7 @@ export function TrackerTree({ nodes, label, defaultExpanded, selectedUid, onOpen
             </>
           ) : (
             <>
-              <span className="w-3.5 shrink-0" aria-hidden="true" />
+              {mode === "records" ? <Caret open={isOpen} rtl={rtl} /> : <span className="w-3.5 shrink-0" aria-hidden="true" />}
               <span
                 className="size-2 shrink-0 rounded-full ring-1 ring-inset ring-black/10"
                 style={{ backgroundColor: meta.color }}
@@ -327,7 +388,17 @@ export function TrackerTree({ nodes, label, defaultExpanded, selectedUid, onOpen
                 ) : (
                   <RecordCountChips wrong={node.wrong} flagged={node.flagged} wrongLabel={wrongLabel} flaggedLabel={flaggedLabel} />
                 )}
-                {rtl ? (
+                {mode === "records" ? (
+                  <button
+                    type="button"
+                    onClick={(e) => { e.stopPropagation(); haptic("selection"); onOpenPack?.(node); }}
+                    aria-label={t("qbank.tracker.openDetails")}
+                    title={t("qbank.tracker.openDetails")}
+                    className="flex size-6 items-center justify-center rounded-md text-muted-foreground/60 outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-primary/40"
+                  >
+                    <ChevronRight className="size-3.5 rtl-flip-x" aria-hidden="true" />
+                  </button>
+                ) : rtl ? (
                   <ChevronLeft className="size-3.5 text-muted-foreground/40 rtl-flip-x" aria-hidden="true" />
                 ) : (
                   <ChevronRight className="size-3.5 text-muted-foreground/40 rtl-flip-x" aria-hidden="true" />
@@ -338,14 +409,74 @@ export function TrackerTree({ nodes, label, defaultExpanded, selectedUid, onOpen
         </div>
       );
 
-      if (!isBranch) return <div key={node.uid}>{row}</div>;
+      if (!isBranch) {
+        const questions = mode === "records" && isOpen ? (questionsByUid?.get(node.uid) ?? []) : [];
+        return (
+          <div key={node.uid}>
+            {row}
+            {questions.length > 0 && (
+              <div className="ms-[18px] border-s border-border ps-1">
+                {questions.map((q) => {
+                  const qid = questionRowId(q.key);
+                  const chosen = selectedKeys?.has(q.key) ?? false;
+                  const statuses = [
+                    q.wrong && wrongLabel,
+                    q.flagged && flaggedLabel,
+                    q.dismissed && t("qbank.tracker.dismissed"),
+                  ].filter(Boolean).join(" · ");
+                  return (
+                    <div
+                      key={q.key}
+                      role="treeitem"
+                      aria-level={depth + 2}
+                      aria-selected={chosen}
+                      aria-label={`${q.title}${statuses ? ` — ${statuses}` : ""}`}
+                      tabIndex={currentId === qid ? 0 : -1}
+                      ref={(el) => register(qid, el)}
+                      onClick={() => toggleQuestion(qid)}
+                      onKeyDown={(e) => handleKey(e, qid)}
+                      onFocus={() => setActiveId(qid)}
+                      className={cn(
+                        "flex min-h-11 cursor-pointer select-none items-center gap-2 rounded-md px-2 text-[13px] leading-tight outline-none transition-colors focus-visible:ring-2 focus-visible:ring-primary/40 active:bg-muted/60",
+                        chosen ? "bg-primary-soft text-foreground" : "text-muted-foreground hover:bg-muted/40 hover:text-foreground",
+                      )}
+                    >
+                      <span
+                        className={cn(
+                          "flex size-4 shrink-0 items-center justify-center rounded border",
+                          chosen ? "border-primary bg-primary text-primary-foreground" : "border-border-strong",
+                        )}
+                        aria-hidden="true"
+                      >
+                        {chosen && <Check className="size-3" />}
+                      </span>
+                      <span className="min-w-0 flex-1 truncate">{q.title}</span>
+                      {q.dismissed && (
+                        <span className="shrink-0 rounded bg-muted/60 px-1.5 py-0.5 text-[11px] text-muted-foreground">
+                          {t("qbank.tracker.dismissed")}
+                        </span>
+                      )}
+                      <RecordCountChips
+                        wrong={q.wrong ? 1 : 0}
+                        flagged={q.flagged ? 1 : 0}
+                        wrongLabel={wrongLabel}
+                        flaggedLabel={flaggedLabel}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        );
+      }
 
       return (
         <div key={node.uid} className="relative">
           {row}
           <AnimatePresence initial={false}>
             {isOpen && (
-              <motion.div
+              <Motion.div
                 initial={{ height: 0, opacity: 0 }}
                 animate={{ height: "auto", opacity: 1 }}
                 exit={{ height: 0, opacity: 0 }}
@@ -366,7 +497,7 @@ export function TrackerTree({ nodes, label, defaultExpanded, selectedUid, onOpen
                     {renderNodes(node.children, depth + 1)}
                   </div>
                 </div>
-              </motion.div>
+              </Motion.div>
             )}
           </AnimatePresence>
         </div>
@@ -374,7 +505,7 @@ export function TrackerTree({ nodes, label, defaultExpanded, selectedUid, onOpen
     });
 
   return (
-    <div role="tree" aria-label={label} aria-multiselectable="false" className="flex flex-col gap-0.5">
+    <div role="tree" aria-label={label} aria-multiselectable={mode === "records"} className="flex flex-col gap-0.5">
       {renderNodes(nodes, 0)}
     </div>
   );

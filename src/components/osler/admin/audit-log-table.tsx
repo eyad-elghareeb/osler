@@ -33,6 +33,7 @@ const ACTION_COLORS: Record<string, string> = {
   exam_release:     "bg-success-soft text-success border-success/30",
   exam_delete:      "bg-destructive-soft text-destructive border-destructive/30",
   exam_convert:     "bg-muted text-muted-foreground border-border",
+  exam_attempt_grade: "bg-primary-soft text-primary border-primary/30",
   exam_grading_import: "bg-success-soft text-success border-success/30",
 };
 
@@ -51,6 +52,7 @@ const ACTION_FILTERS: { value: string; labelKey: string }[] = [
   { value: "delete_content",   labelKey: "admin.audit.filter.delete_content" },
   { value: "exam_create",      labelKey: "admin.audit.filter.exam_create" },
   { value: "exam_release",     labelKey: "admin.audit.filter.exam_release" },
+  { value: "exam_convert",     labelKey: "admin.audit.filter.exam_convert" },
   { value: "exam_attempt_grade", labelKey: "admin.audit.filter.exam_attempt_grade" },
   { value: "exam_grading_import", labelKey: "admin.audit.filter.exam_grading_import" },
   { value: "exam_delete",      labelKey: "admin.audit.filter.exam_delete" },
@@ -105,7 +107,10 @@ export function AuditLogTable() {
     }
     adminApi.auditLog(page, action === "all" ? undefined : action, pageSize, filters)
       .then((r) => { setEntries(r.items); setTotal(r.total); setFailed(false); })
-      .catch(() => toast({ title: t("admin.toast.failedLoadAuditLog"), variant: "destructive" }))
+      .catch((err) => {
+        setFailed(true);
+        toast({ title: t("admin.toast.failedLoadAuditLog"), description: String(err), variant: "destructive" });
+      })
       .finally(() => setLoading(false));
   }, [page, action, appliedQuery, from, to, pageSize]);
 
@@ -142,7 +147,13 @@ export function AuditLogTable() {
         if (rows.length >= r.total || r.items.length === 0 || rows.length >= 2000) break;
         p += 1;
       }
-      const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+      const esc = (v: unknown) => {
+        // Prefix spreadsheet formula starters so a crafted actor name or
+        // detail string cannot execute when the CSV is opened in Excel/Sheets.
+        const raw = String(v ?? "");
+        const safe = /^[\s=+\-@]/.test(raw) && !/^-\d+(\.\d+)?$/.test(raw) ? `'${raw}` : raw;
+        return `"${safe.replace(/"/g, '""')}"`;
+      };
       const lines = ["when,actor,action,target,detail"];
       for (const e of rows) {
         lines.push(

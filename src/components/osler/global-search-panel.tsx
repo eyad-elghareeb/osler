@@ -12,7 +12,7 @@
  */
 
 import * as React from "react";
-import { motion } from "framer-motion";
+import { m as Motion } from "framer-motion";
 import {
   Search as SearchIcon,
   BookOpen,
@@ -33,11 +33,11 @@ import {
   groupResults,
   localiseResultTitle,
   filterByView,
-  VIEW_PLACEHOLDER_KEY,
   SEARCH_GROUP_LABEL_KEY,
   type SearchResult,
   type SearchKind,
 } from "@/lib/osler/search";
+import { VIEW_PLACEHOLDER_KEY } from "@/lib/osler/search/placeholder-keys";
 import { useI18n } from "./i18n-provider";
 import type { StringKey } from "@/lib/osler/i18n";
 import { cn } from "@/lib/utils";
@@ -84,6 +84,7 @@ export function GlobalSearchPanel({
   // entire shell (nav, bars, and the mounted view behind the panel). The
   // popover/sheet unmounts on close, so the query resets naturally.
   const [query, setQuery] = React.useState("");
+  const [kindFilter, setKindFilter] = React.useState<SearchKind | null>(null);
   const [index, setIndex] = React.useState<SearchResult[] | null>(null);
   const [loading, setLoading] = React.useState(false);
   const inputRef = React.useRef<HTMLInputElement | null>(null);
@@ -149,8 +150,14 @@ export function GlobalSearchPanel({
 
   const results = React.useMemo(() => {
     if (!index) return [];
-    return filterByView(searchAll(index, query), view);
-  }, [index, query, view]);
+    // Browse chips filter by content kind directly — typing a translated
+    // label into the query matched only the nav row, never the content.
+    const base = query.trim() ? searchAll(index, query) : kindFilter ? index : [];
+    const scoped = kindFilter ? base.filter((r) => r.kind === kindFilter) : base;
+    // A browse chip is an explicit kind choice — sub-view filters would drop
+    // that kind on pages like Library and make the chip appear broken.
+    return kindFilter ? scoped : filterByView(scoped, view);
+  }, [index, query, view, kindFilter]);
 
   const grouped = React.useMemo(() => groupResults(results), [results]);
 
@@ -170,8 +177,8 @@ export function GlobalSearchPanel({
   // Flat list of results for keyboard navigation (preserves group order).
   const flat = React.useMemo(() => visibleGroups.flatMap((g) => g.items), [visibleGroups]);
 
-  // Reset active index when the query changes.
-  React.useEffect(() => { setActiveIdx(0); }, [query]);
+  // Reset active index when the query or kind filter changes.
+  React.useEffect(() => { setActiveIdx(0); }, [query, kindFilter]);
 
   // True when the last active-index change came from the keyboard. Hovering
   // rows also moves the highlight (for mouse users) but must not yank the
@@ -180,17 +187,23 @@ export function GlobalSearchPanel({
 
   // Keyboard nav: ↑/↓ to move, Enter to select, Escape handled by parent.
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    // With an empty query the results list is empty but the Recent list is
+    // navigable, so clamp against whichever list is currently rendered.
+    const maxIdx = Math.max(
+      (flat.length > 0 ? flat.length : (!query && !kindFilter ? recent.length : 0)) - 1,
+      0,
+    );
     if (e.key === "ArrowDown") {
       e.preventDefault();
       keyNavRef.current = true;
-      setActiveIdx((i) => Math.min(i + 1, Math.max(flat.length - 1, 0)));
+      setActiveIdx((i) => Math.min(i + 1, maxIdx));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
       keyNavRef.current = true;
       setActiveIdx((i) => Math.max(i - 1, 0));
     } else if (e.key === "Enter") {
       e.preventDefault();
-      const r = flat[activeIdx] ?? (recent.length > 0 && !query ? recent[Math.min(activeIdx, recent.length - 1)] : undefined);
+      const r = flat[activeIdx] ?? (recent.length > 0 && !query && !kindFilter ? recent[Math.min(activeIdx, recent.length - 1)] : undefined);
       if (r) {
         handleSelect(r);
       }
@@ -222,7 +235,7 @@ export function GlobalSearchPanel({
           "flex items-center gap-2 rounded-lg",
           isSheet && "px-3 h-11 bg-muted/40 border border-border",
         )}>
-          <SearchIcon className={cn("text-muted-foreground shrink-0", isSheet ? "size-4" : "size-4")} />
+          <SearchIcon className="size-4 text-muted-foreground shrink-0" />
           <input
             ref={inputRef}
             value={query}
@@ -241,10 +254,10 @@ export function GlobalSearchPanel({
               isSheet ? "text-base" : "text-sm",
             )}
           />
-          {query ? (
+          {query || kindFilter ? (
             <button
               type="button"
-              onClick={() => setQuery("")}
+              onClick={() => { setQuery(""); setKindFilter(null); }}
               className="flex size-5 items-center justify-center rounded-full bg-muted text-muted-foreground hover:bg-muted-foreground/20 hover:text-foreground shrink-0 transition-colors"
               aria-label={t("search.clear")}
             >
@@ -276,7 +289,7 @@ export function GlobalSearchPanel({
               </div>
             ))}
           </div>
-        ) : !query ? (
+        ) : !query && !kindFilter ? (
           /* Empty state — quick-access category chips on every form factor
              (previously mobile-sheet only) plus recent picks, so the panel
              is useful on first open even without a query. */
@@ -350,7 +363,7 @@ export function GlobalSearchPanel({
                     <button
                       key={cat.kind}
                       type="button"
-                      onClick={() => { haptic("selection"); setQuery(cat.label); }}
+                      onClick={() => { haptic("selection"); setQuery(""); setKindFilter(cat.kind); }}
                       className="flex items-center gap-2.5 px-3 py-3 rounded-xl border border-border bg-card hover:border-primary/40 hover:bg-primary/5 transition-colors text-sm font-medium"
                     >
                       <span className="size-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
@@ -365,7 +378,7 @@ export function GlobalSearchPanel({
           </div>
         ) : flat.length === 0 ? (
           <div className="px-3 py-8 text-center text-sm text-muted-foreground">
-            {t("search.noResults", { query })}
+            {query ? t("search.noResults", { query }) : t("search.noResultsEmpty")}
           </div>
         ) : (
           // Groups are enter-only: an exit fade here flickered while typing
@@ -375,7 +388,7 @@ export function GlobalSearchPanel({
               {visibleGroups.map((group) => {
                 const Icon = KIND_ICON[group.kind];
                 return (
-                  <motion.div
+                  <Motion.div
                     key={group.kind}
                     initial={{ opacity: 0, y: 4 }}
                     animate={{ opacity: 1, y: 0 }}
@@ -439,7 +452,7 @@ export function GlobalSearchPanel({
                         </div>
                       )}
                     </div>
-                  </motion.div>
+                  </Motion.div>
                 );
               })}
           </div>

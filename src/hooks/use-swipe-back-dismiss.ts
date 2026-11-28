@@ -5,7 +5,7 @@
  *
  * Mirrors the same iOS-style "drag the overlay away to dismiss" feel that
  * `NavigationStack` (used by Settings) provides for its subpage layer, but
- * packaged as a hook so it can be spread onto any `motion.div` overlay
+ * packaged as a hook so it can be spread onto any `Motion.div` overlay
  * (sidebars, bottom sheets, full-screen modals).
  *
  * Behavior:
@@ -36,14 +36,14 @@
  *     rtl,
  *   });
  *   return (
- *     <motion.div
+ *     <Motion.div
  *       initial={{ x: 360, opacity: 0 }}
  *       animate={{ x: 0, opacity: 1 }}
  *       exit={{ x: 360, opacity: 0 }}
  *       {...dismiss}
  *     >
  *       {children}
- *     </motion.div>
+ *     </Motion.div>
  *   );
  *
  * The returned prop object is empty when `disabled` is true, so you can
@@ -116,8 +116,8 @@ const MIN_OFFSET_PX = 24;
 const AXIS_DOMINANCE = 0.6;
 
 /**
- * Returns motion.div props that add drag-to-dismiss behavior matching the
- * NavigationStack pattern. Spread the result onto any motion.div overlay.
+ * Returns Motion.div props that add drag-to-dismiss behavior matching the
+ * NavigationStack pattern. Spread the result onto any Motion.div overlay.
  *
  * The returned prop object is empty when `disabled` is true, so you can
  * safely spread it unconditionally. The hook always calls `useRef` exactly
@@ -144,7 +144,7 @@ export function useSwipeBackDismiss(
   onDismissRef.current = onDismiss;
 
   // Memoize the returned prop bag so it stays stable across renders when
-  // the inputs don't change. Avoids needless motion.div re-renders.
+  // the inputs don't change. Avoids needless Motion.div re-renders.
   return React.useMemo<SwipeBackDismissProps>(() => {
     if (disabled) return {};
 

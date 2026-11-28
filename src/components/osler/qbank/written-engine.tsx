@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { m as Motion, AnimatePresence } from "framer-motion";
 import { Check, X, ListChecks, Loader2, Sparkles, CheckCircle2, Circle, Camera, RefreshCw, Expand } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
 import { MilkdownEditor } from "@/components/osler/lazy-tools";
@@ -16,7 +16,7 @@ import { useCountUp } from "@/hooks/use-count-up";
 import { type WrittenDraft, type WrittenEvaluation, type HighlightItem } from "@/lib/osler/storage";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { gradeWithAI, transcribePhoto } from "@/lib/osler/grading";
+import { transcribePhoto } from "@/lib/osler/grading";
 import type { ContentTreeNode } from "@/lib/osler/types";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { questionAssetBase, SessionQuestion } from "./shared";
@@ -224,7 +224,7 @@ export function PhotoThumbnails({
       <Stagger className="flex gap-2 flex-wrap">
         {photos.map((src, i) => (
           <StaggerItem key={i} className="relative group">
-            <motion.button
+            <Motion.button
               type="button"
               onClick={() => {
                 haptic("selection");
@@ -239,7 +239,7 @@ export function PhotoThumbnails({
               <span className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 bg-foreground/20 transition-opacity">
                 <Expand className="size-4 text-background" />
               </span>
-            </motion.button>
+            </Motion.button>
             {onRemove && (
               <button
                 type="button"
@@ -258,7 +258,7 @@ export function PhotoThumbnails({
       </Stagger>
       <AnimatePresence>
         {viewer && (
-          <motion.div
+          <Motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
@@ -269,7 +269,7 @@ export function PhotoThumbnails({
             aria-modal="true"
             aria-label={t("qbank.written.viewPhoto")}
           >
-            <motion.div
+            <Motion.div
               initial={{ opacity: 0, scale: 0.96 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.98 }}
@@ -281,8 +281,8 @@ export function PhotoThumbnails({
               <Button variant="ghost" size="icon" onClick={() => setViewer(null)} className="absolute top-2 end-2 bg-card/80 backdrop-blur-md" aria-label={t("qbank.written.cameraClose")}>
                 <X className="size-4" />
               </Button>
-            </motion.div>
-          </motion.div>
+            </Motion.div>
+          </Motion.div>
         )}
       </AnimatePresence>
     </div>
@@ -402,7 +402,7 @@ export function CameraModal({
     const file = e.target.files?.[0];
     if (!file) return;
     if (!file.type.startsWith("image/")) {
-      toast({ title: "Please select an image file.", variant: "destructive" });
+      toast({ title: t("qbank.written.imageFileOnly"), variant: "destructive" });
       return;
     }
     const reader = new FileReader();
@@ -582,7 +582,8 @@ export function CameraModal({
       const displayEl = cropImgRef.current;
       const displayW = displayEl?.clientWidth || img.naturalWidth;
       const displayH = displayEl?.clientHeight || img.naturalHeight;
-      const b = cropBoxRef.current!;
+      const b = cropBoxRef.current;
+      if (!b) return; // crop modal closed while the image was decoding
       const sx = (b.left / displayW) * img.naturalWidth;
       const sy = (b.top / displayH) * img.naturalHeight;
       const sw = (b.width / displayW) * img.naturalWidth;
@@ -643,7 +644,7 @@ export function CameraModal({
           {phase === "crop" && cropImgSrc && (
             <>
               <div className="osler-crop-container" ref={cropContainerRef}>
-                <img ref={cropImgRef} src={cropImgSrc} alt="Crop preview" draggable={false} />
+                <img ref={cropImgRef} src={cropImgSrc} alt={t("qbank.written.cropPreview")} draggable={false} />
                 <div className="osler-crop-overlay">
                   <div
                     ref={cropBoxElRef}
@@ -705,6 +706,7 @@ export function WrittenEngineView({
   onPhotoAdd,
   onPhotoRemove,
   photos: photosProp,
+  hideAIGrading = false,
 }: {
   /** Direction of the CONTENT (from the pack's lang), not the UI. */
   contentDir?: "rtl" | "ltr" | "auto";
@@ -728,6 +730,9 @@ export function WrittenEngineView({
   onPhotoRemove?: (idx: number) => void;
   /** Ephemeral answer photos (memory-only, never persisted/synced). */
   photos?: string[];
+  /** Admin student-preview: hide AI grading so a preview cannot send draft
+   *  answers to an external model or read the admin's stored API key. */
+  hideAIGrading?: boolean;
 }) {
   const photos = photosProp ?? [];
   const hasText = !!draft.text.trim();
@@ -751,7 +756,7 @@ export function WrittenEngineView({
   if (!submitted && !hasEvaluation) {
     return (
       <div className="mt-6 space-y-4">
-        {!examMode && (
+        {!examMode && !hideAIGrading && (
           <CameraModal
             open={cameraOpen}
             onClose={() => setCameraOpen(false)}
@@ -818,7 +823,7 @@ export function WrittenEngineView({
             >
               {t("qbank.written.manualGrade")}
             </button>
-            <button
+            {!hideAIGrading && <button
               type="button"
               onClick={() => {
                 haptic("selection");
@@ -830,8 +835,8 @@ export function WrittenEngineView({
                 <Camera className="size-3.5" />
                 {t("qbank.written.photo")}
               </span>
-            </button>
-            <button
+            </button>}
+            {!hideAIGrading && <button
               type="button"
               onClick={() => {
                 haptic("light");
@@ -848,7 +853,7 @@ export function WrittenEngineView({
               ) : (
                 t("qbank.written.gradeWithAI")
               )}
-            </button>
+            </button>}
           </div>
         )}
 
@@ -874,7 +879,7 @@ export function WrittenEngineView({
             {children.map((child, ci) => {
               const childAns = draft.childAnswers?.[ci] ?? "";
               return (
-                <div key={child.id} className="space-y-2 pl-4 border-l-2 border-muted">
+                <div key={child.id} className="space-y-2 ps-4 border-s-2 border-muted">
                   <div className="text-xs font-semibold text-muted-foreground">
                     {child.label || t("qbank.written.partLabel", { n: ci + 1 })}
                   </div>
@@ -901,7 +906,7 @@ export function WrittenEngineView({
                       >
                         {t("qbank.written.manualGrade")}
                       </button>
-                      <button
+                      {!hideAIGrading && <button
                         type="button"
                         onClick={() => {
                           haptic("light");
@@ -918,7 +923,7 @@ export function WrittenEngineView({
                         ) : (
                           t("qbank.written.gradeWithAI")
                         )}
-                      </button>
+                      </button>}
                     </div>
                   )}
                   {draft.childEvaluations?.[ci] && (
@@ -996,7 +1001,7 @@ export function WrittenEngineView({
               >
                 {t("qbank.written.manualGrade")}
               </button>
-              <button
+              {!hideAIGrading && <button
                 type="button"
                 onClick={() => {
                   haptic("light");
@@ -1013,7 +1018,7 @@ export function WrittenEngineView({
                 ) : (
                   t("qbank.written.gradeWithAI")
                 )}
-              </button>
+              </button>}
             </div>
           </div>
         </div>
@@ -1129,7 +1134,7 @@ export function WrittenEvaluationPanel({
           {question.rubric.map((item, i) => {
             const checked = rubricState[i] ?? false;
             return (
-              <motion.button
+              <Motion.button
                 key={i}
                 type="button"
                 onClick={() => {
@@ -1146,7 +1151,7 @@ export function WrittenEvaluationPanel({
                     : "hover:bg-muted",
                 )}
               >
-                <motion.span
+                <Motion.span
                   key={checked ? "on" : "off"}
                   initial={{ opacity: 0, scale: 0.8 }}
                   animate={{ opacity: 1, scale: 1 }}
@@ -1158,9 +1163,9 @@ export function WrittenEvaluationPanel({
                   ) : (
                     <Circle className="size-4 text-muted-foreground" />
                   )}
-                </motion.span>
+                </Motion.span>
                 <span>{rubricLabel(item)}</span>
-              </motion.button>
+              </Motion.button>
             );
           })}
           <div className="pt-2 border-t border-border text-xs text-muted-foreground">

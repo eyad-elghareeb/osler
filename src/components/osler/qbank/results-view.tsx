@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, m as Motion } from "framer-motion";
 import { BarChart3, BookOpen, Check, ChevronRight, FileText, Flag, Home, Layers, ListChecks, RotateCcw, Target, Timer, Trophy, X } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
 import { haptic } from "@/lib/osler/native";
@@ -12,7 +12,6 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { generateResultsPdf, downloadPdf } from "@/lib/osler/pdf";
-import { WRITTEN_PASSING_PERCENT } from "@/lib/osler/grading";
 import { autoBlockCount } from "@/lib/osler/session-options";
 import { type PdfExportOptions } from "@/components/osler/pdf-export-dialog";
 import { PdfExportDialog } from "@/components/osler/lazy-tools";
@@ -20,10 +19,11 @@ import { PageHeader, SectionHeading, SegmentedControl, StatTile } from "@/compon
 import { Stagger, StaggerItem } from "@/components/osler/motion-primitives";
 import { MOTION_TRANSITION, disclosureVariants } from "@/lib/osler/motion";
 import { SparkTrend } from "@/components/osler/analytics-spark";
-import { choiceLetter, SessionData, formatTime, formatMs, sessionDurationSec } from "./shared";
+import { choiceLetter, SessionData, formatTime, formatMs, sessionDurationSec, readQuestionTimeMs } from "./shared";
 import {
   difficultyInsights,
   questionIsCorrect,
+  questionIsAnswered,
   scoreHistory,
   topicInsights,
   type InsightBucket,
@@ -138,7 +138,7 @@ function InsightRow({
       : null;
   return (
     <div className="rounded-xl border border-border bg-card">
-      <motion.button
+      <Motion.button
         type="button"
         whileTap={{ scale: 0.99 }}
         transition={MOTION_TRANSITION.fast}
@@ -181,18 +181,18 @@ function InsightRow({
             </span>
           </span>
         </span>
-        <motion.span
+        <Motion.span
           animate={{ rotate: open ? 90 : 0 }}
           transition={MOTION_TRANSITION.quick}
           className="text-muted-foreground shrink-0"
           aria-hidden
         >
           <ChevronRight className={cn("size-4", rtl && "rtl-flip-x")} />
-        </motion.span>
-      </motion.button>
+        </Motion.span>
+      </Motion.button>
       <AnimatePresence initial={false}>
         {open && (
-          <motion.div
+          <Motion.div
             key="questions"
             variants={disclosureVariants}
             initial="hidden"
@@ -202,13 +202,13 @@ function InsightRow({
           >
             <div className="border-t border-border px-1.5 py-1.5 space-y-0.5">
               {bucket.items.map((p) => {
-                const result = !p.revealed
+                const result = !p.answered
                   ? t("qbank.home.unanswered")
                   : p.correct
                     ? t("qbank.home.correct")
                     : t("qbank.home.incorrect");
                 return (
-                  <motion.button
+                  <Motion.button
                     key={p.index}
                     type="button"
                     whileTap={{ scale: 0.99 }}
@@ -224,7 +224,7 @@ function InsightRow({
                     })}
                     className="flex w-full items-center gap-2.5 min-h-[44px] px-2 py-2 rounded-lg text-start touch-manipulation select-none hover:bg-muted/60 active:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 transition-colors"
                   >
-                    {!p.revealed ? (
+                    {!p.answered ? (
                       <span className="size-5 rounded-full bg-muted-foreground/25 shrink-0" aria-hidden />
                     ) : p.correct ? (
                       <span className="flex size-5 items-center justify-center rounded-full bg-success/15 shrink-0" aria-hidden>
@@ -245,11 +245,11 @@ function InsightRow({
                       {p.ms != null ? formatMs(p.ms) : t("qbank.results.noTiming")}
                     </span>
                     <ChevronRight className={cn("size-3.5 text-muted-foreground shrink-0", rtl && "rtl-flip-x")} />
-                  </motion.button>
+                  </Motion.button>
                 );
               })}
             </div>
-          </motion.div>
+          </Motion.div>
         )}
       </AnimatePresence>
     </div>
@@ -291,31 +291,16 @@ export function ResultsView({
   }, []);
 
   const total = session.questions.length;
-  // One pass: the four separate filter/count walks below used to traverse the
-  // session once each. Conditions preserved verbatim — correctCount
-  // deliberately has no q.correct >= 0 guard (a revealed non-MCQ whose stored
-  // answer equals its correct marker counts), matching the old filters.
+  // A single outcome predicate for every engine. Written/OSCE/flashcard
+  // questions are scored via rubric/rating, never stored in `answers` — using
+  // that field alone undercounted them as "unanswered" while the score hit 100%.
   let answeredCount = 0;
-  let correctCount = 0;
-  let nonMcqCorrect = 0;
+  let totalCorrect = 0;
   session.questions.forEach((q, i) => {
-    if (session.answers[i] !== undefined) answeredCount++;
-    if (!session.revealed[i]) return;
-    if (session.answers[i] === q.correct) correctCount++;
-    if (q.correct >= 0) return;
-    if (session.engine === "flashcard" && !q.rubric?.length) {
-      if (session.ratings[q.id] === "easy") nonMcqCorrect++;
-      return;
-    }
-    // Per-question: if the question has a rubric, use rubric-based scoring
-    // (handles mixed sessions where written questions coexist with other types).
-    if (q.rubric && q.rubric.length > 0) {
-      const rubric = session.rubricState[q.id] ?? [];
-      if (rubric.filter(Boolean).length / q.rubric.length >= WRITTEN_PASSING_PERCENT / 100) nonMcqCorrect++;
-    }
+    if (questionIsAnswered(session, q, i)) answeredCount++;
+    if (questionIsCorrect(session, q, i)) totalCorrect++;
   });
-  const totalCorrect = correctCount + nonMcqCorrect;
-  const incorrectCount = answeredCount - correctCount;
+  const incorrectCount = answeredCount - totalCorrect;
   const flaggedCount = Object.values(session.flagged).filter(Boolean).length;
   const pct = total ? Math.round((totalCorrect / total) * 100) : 0;
   const totalTimeSec = sessionDurationSec(session);
@@ -361,7 +346,7 @@ export function ResultsView({
   const timedEntries = React.useMemo(
     () =>
       session.questions
-        .map((q, i) => ({ index: i, ms: session.questionTimes?.[q.id] ?? null }))
+        .map((q, i) => ({ index: i, ms: readQuestionTimeMs(session.questionTimes, q) }))
         .filter((e): e is { index: number; ms: number } => e.ms != null),
     [session],
   );
@@ -382,14 +367,14 @@ export function ResultsView({
   // is the common path after a test). Indices are preserved so a tap
   // deep-links straight into read-only review at that question.
   const missedCount = session.questions.filter(
-    (q, i) => session.revealed[i] && !questionIsCorrect(session, q, i),
+    (q, i) => questionIsAnswered(session, q, i) && !questionIsCorrect(session, q, i),
   ).length;
   const visibleQuestions = React.useMemo(
     () =>
       session.questions
         .map((q, i) => ({ q, i }))
         .filter(({ q, i }) => {
-          if (filter === "missed") return session.revealed[i] && !questionIsCorrect(session, q, i);
+          if (filter === "missed") return questionIsAnswered(session, q, i) && !questionIsCorrect(session, q, i);
           if (filter === "flagged") return !!session.flagged[i];
           return true;
         }),
@@ -437,6 +422,7 @@ export function ResultsView({
     } catch (err) {
       console.error("[osler/pdf] results export failed:", err);
       toast({ title: t("pdf.exportFailed"), description: String(err), variant: "destructive" });
+      throw err;
     }
   };
 
@@ -687,7 +673,7 @@ export function ResultsView({
                         ? t("qbank.home.correct")
                         : t("qbank.home.incorrect");
                     return (
-                      <motion.button
+                      <Motion.button
                         key={q.id}
                         type="button"
                         whileTap={{ scale: 0.99 }}
@@ -733,7 +719,7 @@ export function ResultsView({
                           {session.flagged[i] && <Flag className="size-3.5 text-warning shrink-0" />}
                           <ChevronRight className="size-4 text-muted-foreground shrink-0 rtl-flip-x" />
                         </span>
-                      </motion.button>
+                      </Motion.button>
                     );
                   })}
                 </div>

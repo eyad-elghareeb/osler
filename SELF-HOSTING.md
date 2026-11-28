@@ -4,6 +4,8 @@ Osler is fully open-source and designed to be self-hosted by anyone — a medica
 
 > **Source repository:** <https://github.com/eyad-elghareeb/osler> · **License:** MIT — see [LICENSE](./LICENSE)
 >
+> [العربية](SELF-HOSTING.ar.md) · English
+>
 > The deployment walkthrough in **§4** is the canonical step sequence — the Tauri admin app's Setup Wizard automates exactly these steps, and future automation builds on the same contract.
 
 ---
@@ -41,7 +43,7 @@ The `upstream` remote lets you pull updates from the canonical repo while keepin
 
 Every white-label decision lives in **`public/osler.config.json`** (schema: [`src/lib/osler/config.ts`](src/lib/osler/config.ts); the loader merges your file over defaults, so a partial config always boots):
 
-> **This file is public.** It is served from the web root and read by the browser, so `GET /osler.config.json` returns it to anyone — and every value in it is already visible in the shipped JS bundle. Keep it to branding and toggles. Real secrets (API tokens, `JWT_SECRET`, `GEMINI_ENCRYPTION_KEY`, `AUDIT_HMAC_KEY`, OAuth secrets, Turnstile's secret key) go in the Worker's environment via `wrangler secret put` — see [Step 4](#step-4---set-the-worker-secrets). Embedding this file at build time would only relocate the values, not hide them, and would cost you the edit-and-reload workflow. Details: [`docs/environment.md` §4.0](docs/environment.md#40-it-is-public-by-necessity--do-not-put-secrets-here).
+> **This file is public.** It is served from the web root and read by the browser, so `GET /osler.config.json` returns it to anyone — and every value in it is already visible in the shipped JS bundle. Keep it to branding and toggles. Real secrets (API tokens, `JWT_SECRET`, `GEMINI_ENCRYPTION_KEY`, `AUDIT_HMAC_KEY`, OAuth secrets, Turnstile's secret key) go in the Worker's environment via `wrangler secret put` — see [Step 4](#step-4--set-the-worker-secrets). Embedding this file at build time would only relocate the values, not hide them, and would cost you the edit-and-reload workflow. Details: [`docs/environment.md` §4.0](docs/environment.md#40-it-is-public-by-necessity--do-not-put-secrets-here).
 
 | Section | Drives |
 |---|---|
@@ -50,6 +52,7 @@ Every white-label decision lives in **`public/osler.config.json`** (schema: [`sr
 | `themes.{default,custom[]}` | Default theme + custom oklch palettes (all design tokens) |
 | `cloud.{enabled,apiUrl,turnstileSiteKey,syncQbank,syncFlashcards}` | Cloud backend + cross-device sync — `cloud.apiUrl` is your Worker URL (set it in Step 6 below) |
 | `defaults.{view,language,quiz,ai,sync}` | Defaults applied on first use |
+| `contentOrder` | Manual folder/pack ordering written by the Content Studio |
 
 **Engine plugins are admin-controlled**: the instance admin decides which of `quiz | bank | written | flashcard | osce | library | video` ship; end users see read-only badges. Disabling an engine hides it and skips its content loading — nothing is deleted.
 

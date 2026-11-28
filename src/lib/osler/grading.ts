@@ -5,24 +5,12 @@
 
 import type { WrittenEvaluation } from "./storage";
 import { rubricText } from "./qbank-pool";
+import { geminiApiBase } from "./gemini-url";
 
-const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta";
+// Resolve at CALL time: config may load after this module is evaluated.
 export const WRITTEN_PASSING_PERCENT = 50;
 
-const GRADING_MODELS = [
-  ["gemini-3.5-flash-lite", "Gemini 3.5 Flash-Lite (default, fastest & cost-efficient)"],
-  ["gemini-3.8-flash", "Gemini 3.8 Flash (newest, most capable Flash)"],
-  ["gemini-3.7-flash", "Gemini 3.7 Flash (previous-gen, capable Flash)"],
-  ["gemini-3.6-flash", "Gemini 3.6 Flash (fast & efficient)"],
-  ["gemini-3.5-flash", "Gemini 3.5 Flash (stable, high-throughput)"],
-  ["gemini-3.1-flash-lite", "Gemini 3.1 Flash-Lite (fast & modern)"],
-  ["gemini-3.1-pro-preview", "Gemini 3.1 Pro Preview (most capable, premium)"],
-  ["gemini-3-flash-preview", "Gemini 3 Flash Preview (experimental)"],
-  ["gemma-4-26b-a4b-it", "Gemma 4 26B IT (open model, strong & free)"],
-  ["gemma-4-31b-it", "Gemma 4 31B IT (larger open model)"],
-  ["gemini-2.5-flash-lite", "Gemini 2.5 Flash-Lite (budget fallback)"],
-  ["gemini-2.5-flash", "Gemini 2.5 Flash (older fallback)"],
-] as const;
+import { GEMINI_MODELS as GRADING_MODELS, DEFAULT_GEMINI_MODEL } from "./gemini-models";
 
 const SYSTEM_PROMPT = [
   "You are an expert medical education grading assistant. Your role is to evaluate student written exam answers fairly, consistently, and constructively.",
@@ -88,8 +76,8 @@ export function clearApiKey() {
 }
 
 export function getSelectedModel(): string {
-  if (typeof window === "undefined") return GRADING_MODELS[0][0];
-  return localStorage.getItem(STORAGE_KEYS.model) || GRADING_MODELS[0][0];
+  if (typeof window === "undefined") return DEFAULT_GEMINI_MODEL;
+  return localStorage.getItem(STORAGE_KEYS.model) || DEFAULT_GEMINI_MODEL;
 }
 
 export function setSelectedModel(modelId: string) {
@@ -196,9 +184,9 @@ export async function gradeWithAI(options: GradeOptions): Promise<WrittenEvaluat
     { model, jsonMode: true },
     { model, jsonMode: false },
   ];
-  if (model !== GRADING_MODELS[0][0]) {
-    attempts.push({ model: GRADING_MODELS[0][0], jsonMode: true });
-    attempts.push({ model: GRADING_MODELS[0][0], jsonMode: false });
+  if (model !== DEFAULT_GEMINI_MODEL) {
+    attempts.push({ model: DEFAULT_GEMINI_MODEL, jsonMode: true });
+    attempts.push({ model: DEFAULT_GEMINI_MODEL, jsonMode: false });
   }
 
   let lastError: Error | null = null;
@@ -255,7 +243,7 @@ async function callGemini(
 
   try {
     const response = await fetch(
-      `${GEMINI_BASE}/models/${encodeURIComponent(model)}:generateContent`,
+      `${geminiApiBase()}/models/${encodeURIComponent(model)}:generateContent`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
@@ -348,7 +336,7 @@ export async function transcribePhoto(options: TranscribeOptions): Promise<strin
   if (!apiKey) throw new Error("No Gemini API key saved.");
   const model = getSelectedModel();
 
-  const attempts = [model, GRADING_MODELS[0][0]];
+  const attempts = [model, DEFAULT_GEMINI_MODEL];
   const unique = [...new Set(attempts)];
 
   let lastError: Error | null = null;
@@ -374,7 +362,7 @@ export async function transcribePhoto(options: TranscribeOptions): Promise<strin
 
       try {
         const response = await fetch(
-          `${GEMINI_BASE}/models/${encodeURIComponent(m)}:generateContent`,
+          `${geminiApiBase()}/models/${encodeURIComponent(m)}:generateContent`,
           {
             method: "POST",
             headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },

@@ -358,6 +358,12 @@ export function resolveImageForPreview(
     if (slash >= 0) r2Key = `${opts.rawR2Key.slice(0, slash + 1)}${base}`;
   }
   if (!r2Key) return src;
+  // Staged files are private: /v1/content only reads content-files/. Route
+  // their bytes through the authenticated admin endpoint so AdminAssetImage
+  // can object-URL them instead of 404ing on a relative `images/foo.png`.
+  if (r2Key.startsWith("content-staging/") && apiUrl) {
+    return `${apiUrl}/v1/admin/content/r2-content?key=${encodeURIComponent(r2Key)}&raw=1`;
+  }
   const workerUrl = r2KeyToWorkerUrl(r2Key);
   return workerUrl ?? src;
 }

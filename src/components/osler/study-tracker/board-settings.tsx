@@ -33,7 +33,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { colorSoft, colorVar } from "./color-token";
+import { colorVar } from "./color-token";
 
 function pickNextColor(options: Array<{ color: TrackerColor }>): TrackerColor {
   const used = new Set(options.map((o) => o.color));

@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { CheckCircle2, CirclePlay, Plus, Trash2, Tags, Upload, Loader2, HardDrive } from "lucide-react";
+import { CheckCircle2, CirclePlay, Upload, Loader2, HardDrive } from "lucide-react";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { haptic } from "@/lib/osler/native";
 import { useToast } from "@/hooks/use-toast";

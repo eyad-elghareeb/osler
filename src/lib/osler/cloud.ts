@@ -7,7 +7,6 @@ import {
   type SyncKind,
   type DataSummary,
   type DataSummaryKind,
-  hasLocalData,
   setActiveAccountScope,
 } from "@/lib/osler/storage";
 import {
@@ -234,11 +233,18 @@ export function readStoredCloudSession(): CloudSession | null {
   if (typeof window === "undefined") return null;
   let fromStorage: CloudSession | null = null;
   let fromLocal: CloudSession | null = null;
+  let localReadable = true;
   try { fromStorage = parseCloudSession(sessionStorage.getItem(SESSION_STORAGE_KEY)); } catch {}
-  try { fromLocal = parseCloudSession(localStorage.getItem(SESSION_STORAGE_KEY)); } catch {}
+  try { fromLocal = parseCloudSession(localStorage.getItem(SESSION_STORAGE_KEY)); } catch { localReadable = false; }
   let session: CloudSession | null = null;
   if (fromStorage && fromLocal) {
     session = fromStorage.expiresAt >= fromLocal.expiresAt ? fromStorage : fromLocal;
+  } else if (localReadable && fromStorage && !fromLocal && !readRefreshToken()) {
+    // Another tab explicitly logged out: BOTH the shared mirror and the
+    // device's refresh token are gone. A merely missing mirror is not enough —
+    // localStorage writes can fail in private mode while sessionStorage works.
+    try { sessionStorage.removeItem(SESSION_STORAGE_KEY); } catch {}
+    return null;
   } else {
     session = fromStorage ?? fromLocal;
   }
@@ -247,6 +253,22 @@ export function readStoredCloudSession(): CloudSession | null {
   try { sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session)); } catch {}
   try { localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session)); } catch {}
   return session;
+}
+
+/** Read only the shared cross-tab mirror. When another tab logs in, its
+ *  localStorage copy is authoritative — this tab's sessionStorage may hold a
+ *  stale (or different-account) session with a later expiry. */
+export function readCloudSessionFromMirror(): CloudSession | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const mirrored = parseCloudSession(localStorage.getItem(SESSION_STORAGE_KEY));
+    if (!mirrored) return null;
+    // Adopt the mirror into this tab's fast path so subsequent reads agree.
+    try { sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(mirrored)); } catch {}
+    return mirrored;
+  } catch {
+    return null;
+  }
 }
 
 export function readCloudSession(): CloudSession | null {
@@ -923,8 +945,8 @@ export async function confirmPasswordReset(token: string, password: string, turn
   await request("/v1/auth/reset/confirm", { method: "POST", body: JSON.stringify({ token, password, turnstileToken }) });
 }
 
-export async function requestEmailVerify(email: string, turnstileToken?: string): Promise<void> {
-  await request("/v1/auth/verify/request", { method: "POST", body: JSON.stringify({ email, turnstileToken }) });
+export async function requestEmailVerify(email: string, turnstileToken?: string): Promise<{ verifySent: boolean }> {
+  return request<{ verifySent: boolean }>("/v1/auth/verify/request", { method: "POST", body: JSON.stringify({ email, turnstileToken }) });
 }
 
 export async function confirmEmailVerify(token: string): Promise<{ ok: boolean; verified: boolean }> {
@@ -956,6 +978,16 @@ export interface QuestionChoiceStats {
   /** Option count recorded when the counter was written — lets the client
    *  detect aggregates that went stale after the pack was edited. */
   oc: number;
+  /** Whole percentages precomputed by the worker's 12h cron. When absent
+   *  (older worker), clients derive the same value from c/t. */
+  p?: number[];
+}
+
+interface QuestionStatsResponse {
+  stats: Record<string, QuestionChoiceStats>;
+  percentages?: Record<string, number[]>;
+  computedAt?: number;
+  source?: "cron" | "live";
 }
 
 /** Report answered choices for a finished session. `answers` entries are
@@ -970,11 +1002,16 @@ export async function reportQuestionStats(uid: string, aid: string, answers: Arr
 /** Fetch aggregated choice stats for every question in a pack. Throws on failure. */
 export async function fetchQuestionStats(uid: string): Promise<Record<string, QuestionChoiceStats>> {
   const session = readCloudSession();
-  const result = await request<{ stats: Record<string, QuestionChoiceStats> }>(
+  const result = await request<QuestionStatsResponse>(
     `/v1/qbank/stats?uid=${encodeURIComponent(uid)}`,
     { method: "GET" },
     session?.token,
   );
+  // Fold the precomputed percentages into each stat so every consumer gets
+  // them without a second fetch or a second shape to handle.
+  for (const [qid, stat] of Object.entries(result.stats)) {
+    if (!stat.p && result.percentages?.[qid]) stat.p = result.percentages[qid];
+  }
   return result.stats;
 }
 
@@ -1868,6 +1905,12 @@ export function startCloudSync(session: CloudSession): () => void {
       void import("@/lib/osler/exams").then((m) => {
         void m.refreshExamsCache();
       }).catch(() => {});
+    },
+    onContentPoke: (version) => {
+      // A publish is a cue to drop cached hubs/manifests. The version poll
+      // would pick it up within 180s; the poke makes it immediate.
+      window.dispatchEvent(new CustomEvent("osler-content-poke", { detail: { version } }));
+      void import("@/lib/osler/content-version").then((m) => m.invalidateContentVersion()).catch(() => {});
     },
     onSyncPoke: (kinds) => {
       for (const kind of kinds) {

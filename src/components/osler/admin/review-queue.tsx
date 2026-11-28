@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ClipboardList, CheckCircle2, XCircle, UploadCloud, FolderOpen, Loader2, ArrowUpDown, Pencil } from "lucide-react";
-import { motion } from "framer-motion";
+import { ClipboardList, CheckCircle2, XCircle, UploadCloud, FolderOpen, Loader2, ArrowUpDown, Pencil, Eye } from "lucide-react";
+import { m as Motion } from "framer-motion";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Textarea } from "@/components/ui/textarea";
@@ -18,7 +18,7 @@ import {
 import { useI18n } from "@/components/osler/i18n-provider";
 import type { StringKey } from "@/lib/osler/i18n";
 import { haptic } from "@/lib/osler/native";
-import { isTextInput, describeBinding } from "@/lib/osler/shortcuts";
+import { isTextInput } from "@/lib/osler/shortcuts";
 import { useShortcutBindings } from "@/hooks/use-shortcuts";
 import { OptInBlock, useAutoPrime } from "@/components/osler/admin/opt-in-data";
 import { matchSingleChordBinding } from "@/components/osler/qbank/shared";
@@ -34,6 +34,7 @@ import {
 } from "@/components/osler/admin/review-preview";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
+import { StudentPreviewDialog } from "@/components/osler/admin/student-preview-dialog";
 
 /** Category folders surfaced in the review queue's staged-uploads section.
  *  Mirrors the Content hub's unified browser so both views agree on the
@@ -75,6 +76,7 @@ export function ReviewQueue() {
   // plus one R2 listing per category) wait for an explicit click.
   const [primed, setPrimed] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [stagedFailed, setStagedFailed] = useState(false);
   // First-paint gate for the entrance stagger below: once set, list mutations
   // render without replaying the cascade.
   const paintedRef = useRef(false);
@@ -98,6 +100,9 @@ export function ReviewQueue() {
 
   // Preview panel target.
   const [preview, setPreview] = useState<ReviewPreviewTarget | null>(null);
+  // Student-preview target — a pending submission rendered in the real
+  // QuizView before the admin decides to approve it.
+  const [studentPreview, setStudentPreview] = useState<ContentObject | null>(null);
 
   // Oldest first by default — stale submissions are the priority. Each
   // approval is an independent Worker round-trip, so batches run three at
@@ -209,6 +214,15 @@ export function ReviewQueue() {
       REVIEW_CATEGORIES.map((folder) => adminApi.listR2Keys(folder, undefined, "content-staging")),
     )
       .then((results) => {
+        const anyFailed = results.some((r) => r.status === "rejected");
+        if (anyFailed) {
+          // Even one failed category can hide staged uploads from that folder.
+          // Keep the fulfilled results visible but surface retry.
+          setStagedFailed(true);
+          toast({ title: t("admin.toast.failedLoadQueue"), variant: "destructive" });
+        } else {
+          setStagedFailed(false);
+        }
         setStaged(
           results.flatMap((r) => (r.status === "fulfilled" ? r.value.items ?? [] : [])),
         );
@@ -385,30 +399,39 @@ export function ReviewQueue() {
       let groupFailed = 0;
       if (keys.length > 0) {
         try {
-          for (let run = 0; run < 50; run++) {
-            const res = await adminApi.publishStaged(keys);
+          // The worker processes only the HEAD of the sent list per run — send
+          // just the still-pending keys each time, or already-moved keys eat
+          // the whole budget and the rest of the group never publishes.
+          let pending = [...new Set(keys)];
+          const toDst = (staged: string) => staged.startsWith("content-staging/")
+            ? `content-files/${staged.slice("content-staging/".length)}`
+            : staged;
+          for (let run = 0; run < 50 && pending.length > 0; run++) {
+            const before = pending.length;
+            const dstToStaged = new Map(pending.map((k) => [toDst(k), k]));
+            const res = await adminApi.publishStaged(pending);
             groupPublished += res.published.length;
-            groupFailed += res.failed ?? 0;
+            groupFailed += Array.isArray(res.failedKeys) ? res.failedKeys.length : (res.failed ?? 0);
             groupRemaining = res.remaining;
-            if (res.complete || res.remaining === 0) break;
-            // A refused-keys group never makes progress: complete stays false
-            // with remaining > 0 forever, so one stalled run is enough signal.
-            // Without this, a refused group fires up to 50 identical requests.
-            if (res.published.length === 0) break;
+            const finished = new Set<string>();
+            for (const dst of res.published) {
+              const staged = dstToStaged.get(dst);
+              if (staged) finished.add(staged);
+            }
+            for (const k of res.failedKeys ?? []) finished.add(k);
+            for (const k of res.skippedKeys ?? []) finished.add(k);
+            pending = pending.filter((k) => !finished.has(k));
+            if (res.complete || res.remaining === 0 || pending.length === 0) break;
+            if (res.published.length === 0 && pending.length >= before) break;
           }
           published += groupPublished;
-          // A group that ran out of passes with keys still staged is only
-          // partly published, and the manifest reflects only the completed
-          // runs. It was being added to okDirs: deselected, dropped from the
-          // preview and reported green, so the remainder looked finished.
-          // Refused keys are a different outcome from a truncated budget run:
-          // retrying will never succeed, so they must not share the
-          // "partly published" message.
-          if (groupFailed > 0 && groupPublished === 0) {
-            // Fully refused: leave selected, report via the failure toast below.
-          } else if (groupRemaining > 0) {
+          // Refused keys stay selected and surface via the failure toast below;
+          // only budget-truncated groups deselect with a "partly published"
+          // message. A group is green only when nothing failed and nothing
+          // remains staged.
+          if (groupFailed === 0 && groupRemaining > 0) {
             truncated += 1;
-          } else if (groupPublished > 0) {
+          } else if (groupFailed === 0 && groupPublished > 0) {
             okDirs.add(groups[i].dir);
           }
         } catch {}
@@ -448,10 +471,15 @@ export function ReviewQueue() {
       let groupDeleted = 0;
       if (keys.length > 0) {
         try {
-          for (let run = 0; run < 50; run++) {
-            const res = await adminApi.discardStaged(keys);
-            groupDeleted += res.deleted;
-            if (res.complete || res.remaining === 0 || res.deleted === 0) break;
+          // Deletes are head-of-list too — send only what is still pending.
+          let pending = [...new Set(keys)];
+          for (let run = 0; run < 50 && pending.length > 0; run++) {
+            const res = await adminApi.discardStaged(pending);
+            const n = Math.min(res.deleted, pending.length);
+            groupDeleted += n;
+            pending = pending.slice(n);
+            if (res.complete || res.remaining === 0 || pending.length === 0) break;
+            if (res.deleted === 0) break;
           }
           deleted += groupDeleted;
           if (groupDeleted > 0) okDirs.add(groups[i].dir);
@@ -525,7 +553,11 @@ export function ReviewQueue() {
         title={t("admin.review.title")}
         busy={loading || stagedLoading}
         failed={primed}
-        onAction={() => (primed ? load() : setPrimed(true))}
+        onAction={() => {
+          if (!primed) { setPrimed(true); return; }
+          void load();
+          loadStaged();
+        }}
       />
     );
   }
@@ -666,13 +698,13 @@ export function ReviewQueue() {
                 (progress?.kind === "approve" || progress?.kind === "reject") &&
                 (progress.currentIds?.includes(item.id) ?? progress.currentId === item.id);
               return (
-                <motion.div
+                <Motion.div
                   key={item.id}
                   initial={firstPaint ? { opacity: 0, y: 8 } : false}
                   animate={{ opacity: 1, y: 0 }}
                   transition={{ ...MOTION_TRANSITION.quick, delay: firstPaint ? Math.min(i * 0.04, 0.24) : 0 }}
                   className={cn(
-                    "rounded-xl border bg-card p-4 flex items-start gap-3 transition-colors",
+                    "rounded-xl border bg-card p-4 flex flex-col items-start gap-3 transition-colors sm:flex-row",
                     active ? "border-primary/40 ring-1 ring-primary/20" : "border-border",
                     focused && "outline outline-2 outline-offset-2 outline-primary/40",
                   )}
@@ -691,7 +723,7 @@ export function ReviewQueue() {
                     className="min-w-0 flex-1 text-start"
                     aria-label={t("admin.review.previewItem", { title: item.title ?? item.id })}
                   >
-                    <div className="font-semibold text-sm break-words">
+                    <div className="break-words text-sm font-semibold" title={item.title ?? undefined}>
                       {item.title ?? <span className="italic text-muted-foreground">{t("admin.review.untitled")}</span>}
                     </div>
                     <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
@@ -716,7 +748,7 @@ export function ReviewQueue() {
                   </button>
 
                   {/* Actions */}
-                  <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                  <div className="flex w-full basis-full flex-wrap items-center justify-start gap-1.5 sm:w-auto sm:shrink-0 sm:basis-auto sm:justify-end">
                     <Button variant="outline" size="sm" onClick={() => router.push(`/admin/content?id=${encodeURIComponent(item.id)}`)}>
                       <Pencil className="me-1.5 size-3.5" />
                       {t("admin.review.openEditor")}
@@ -724,6 +756,13 @@ export function ReviewQueue() {
                     <Button variant="outline" size="sm" onClick={() => router.push(`/admin/review?id=${encodeURIComponent(item.id)}`)}>
                       {t("admin.review.diff")}
                     </Button>
+                    {["quiz", "bank", "written", "mixed"].includes(item.content_type) && (
+                      <Button variant="outline" size="sm" onClick={() => { haptic("selection"); setStudentPreview(item); }}
+                        title={t("admin.preview.button")} aria-label={t("admin.preview.button")}>
+                        <Eye className="me-1.5 size-3.5" />
+                        {t("admin.preview.button")}
+                      </Button>
+                    )}
                     <Button
                       size="sm"
                       className="bg-success-soft text-success border border-success/30 hover:bg-success-soft/70"
@@ -752,7 +791,7 @@ export function ReviewQueue() {
                       {t("admin.review.reject")}
                     </Button>
                   </div>
-                </motion.div>
+                </Motion.div>
               );
             })}
           </section>
@@ -763,9 +802,17 @@ export function ReviewQueue() {
             an "empty" explainer on every instance that stages nothing, which
             read as work outstanding. It appears the moment a file is
             uploaded into content-staging/. */}
-        {(stagedLoading || stagedGroups.length > 0) && (
+        {(stagedLoading || stagedGroups.length > 0 || stagedFailed) && (
         <section className="space-y-3">
           <SectionHeading icon={UploadCloud}>{t("admin.review.stagedTitle")}</SectionHeading>
+          {stagedFailed && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-destructive/30 bg-destructive-soft p-3">
+              <p className="text-xs text-destructive">{t("admin.review.stagedLoadFailed")}</p>
+              <Button variant="outline" size="sm" onClick={() => { haptic("light"); loadStaged(); }}>
+                {t("common.retry")}
+              </Button>
+            </div>
+          )}
           {/* First paint gates on the page-level spinner above; afterwards the
               committed groups stay mounted under refreshes instead of flashing
               a spinner on every background reload. */}
@@ -831,13 +878,13 @@ export function ReviewQueue() {
               {stagedGroups.map((group, i) => {
                 const active = preview?.kind === "stagedGroup" && preview.group.dir === group.dir;
                 return (
-                  <motion.div
+                  <Motion.div
                     key={group.dir}
                     initial={{ opacity: 0, y: 8 }}
                     animate={{ opacity: 1, y: 0 }}
                     transition={{ ...MOTION_TRANSITION.quick, delay: Math.min(i * 0.04, 0.24) }}
                     className={cn(
-                      "rounded-xl border bg-card p-4 flex items-start gap-3 transition-colors",
+                      "rounded-xl border bg-card p-4 flex flex-col items-start gap-3 transition-colors sm:flex-row",
                       active ? "border-primary/40 ring-1 ring-primary/20" : "border-border",
                     )}
                   >
@@ -856,7 +903,7 @@ export function ReviewQueue() {
                     >
                       <div className="flex items-center gap-2">
                         <FolderOpen className="size-4 text-muted-foreground shrink-0" />
-                        <span className="font-semibold text-sm font-mono truncate">
+                        <span className="min-w-0 break-all font-mono text-sm font-semibold" title={group.dir || undefined}>
                           {group.dir || t("admin.review.stagedRoot")}
                         </span>
                       </div>
@@ -877,7 +924,7 @@ export function ReviewQueue() {
                       </div>
                     </button>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex w-full basis-full flex-wrap items-center justify-start gap-1.5 sm:w-auto sm:shrink-0 sm:basis-auto sm:justify-end">
                       <Button
                         size="sm"
                         className="bg-success-soft text-success border border-success/30 hover:bg-success-soft/70"
@@ -906,7 +953,7 @@ export function ReviewQueue() {
                         {t("admin.review.discard")}
                       </Button>
                     </div>
-                  </motion.div>
+                  </Motion.div>
                 );
               })}
             </div>
@@ -939,6 +986,17 @@ export function ReviewQueue() {
           </div>
         </SheetContent>
       </Sheet>
+
+      {/* Student view of the pending submission, before approval. */}
+      <StudentPreviewDialog
+        open={studentPreview !== null}
+        onOpenChange={(o) => { if (!o) setStudentPreview(null); }}
+        itemId={studentPreview?.id ?? null}
+        title={studentPreview?.title}
+        engine={studentPreview?.content_type}
+        lang={studentPreview?.language}
+        packPath={studentPreview?.target_path}
+      />
 
       {/* Bulk reject reason dialog */}
       <AlertDialog open={rejectTargets !== null} onOpenChange={(o) => { if (!o) setRejectTargets(null); }}>

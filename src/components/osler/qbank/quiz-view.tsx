@@ -1,13 +1,13 @@
 "use client";
 
 import * as React from "react";
-import { motion, AnimatePresence, useMotionValue, useTransform, useSpring, animate } from "framer-motion";
+import { m as Motion, AnimatePresence, useMotionValue, useTransform, useSpring, animate } from "framer-motion";
 import { ChevronLeft, ChevronRight, Flag, Check, X, Clock, Pause, Play, GraduationCap, RotateCcw, ListChecks, Timer, Sparkles, Calculator as CalcIcon, FlaskConical, BookOpen, NotebookPen, Sliders, Eye, Keyboard, Wrench, LogOut, MessageSquareWarning, PanelRightClose, PanelRightOpen } from "lucide-react";
 import { ENGINE_META } from "@/lib/osler/content";
 import { randomId } from "@/lib/osler/random";
 import { toast } from "@/hooks/use-toast";
 import type { ContentTreeNode } from "@/lib/osler/types";
-import { sessions, quizSettings as quizSettingsStore, type HighlightItem, type WrittenDraft } from "@/lib/osler/storage";
+import { type HighlightItem, type WrittenDraft } from "@/lib/osler/storage";
 import { HIGHLIGHT_COLOR_KEYS, ERASER_TOOL } from "@/lib/osler/highlight-palette";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -22,17 +22,20 @@ import { useSwipeTabs } from "@/hooks/use-swipe-tabs";
 import { useQuizSettings } from "@/hooks/use-quiz-settings";
 import { useProximitySidebar } from "@/hooks/use-proximity-sidebar";
 import { haptic } from "@/lib/osler/native";
-import { MOTION_DURATION, MOTION_EASE, MOTION_EASE_CSS, MOTION_SPRING, MOTION_TRANSITION, tabIndicator } from "@/lib/osler/motion";
+import { MOTION_DURATION, MOTION_EASE_CSS, MOTION_SPRING, tabIndicator } from "@/lib/osler/motion";
 import { gradeWithAI, createManualEvaluation } from "@/lib/osler/grading";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { useTitlebarTheme } from "@/hooks/use-native";
 import { ToolButton, SwipeableSheetContent } from "@/components/osler/ui-primitives";
 import type { StringKey } from "@/lib/osler/i18n";
 import { MarkdownContent } from "./markdown-content";
-import { choiceLetter, matchSingleChordBinding, questionAssetBase, imageListOf, ContentImageFigure, SessionData, SessionQuestion, SessionToolRow, formatTime, formatMs } from "./shared";
+import { choiceLetter, matchSingleChordBinding, questionAssetBase, imageListOf, ContentImageFigure, SessionData, SessionQuestion, SessionToolRow, formatTime, formatMs, readQuestionTimeMs } from "./shared";
 import { QuestionNavigatorSheet } from "./navigator-sheet";
+import { questionIsCorrect, questionIsAnswered } from "./results-analytics";
+import { QBankTimer } from "./qbank-timer";
 import { ExplanationCard } from "./explanation-card";
 import { dirForContent } from "@/lib/osler/i18n";
+import { hasArabic } from "@/lib/osler/arabic";
 import { PeerChoicePercent } from "./peer-choice-percent";
 import type { QuestionChoiceStats } from "@/lib/osler/question-stats";
 import { WrittenEngineView, WrittenEvaluationPanel } from "./written-engine";
@@ -115,74 +118,28 @@ import { FolderTreeNav } from "@/components/osler/folder-tree-nav";
 /** Two-column choice layout is considered from this many options on. */
 const TWO_COL_MIN_OPTIONS = 6;
 
-// Isolated, self-ticking timer. Owns its own interval so the rest of the
-// QuizView (notably the highlighter's DOM/selection) never re-renders per tick.
-// Render it with a `key` tied to the session start so a fresh session resets it.
-// Pause-aware: while the session is paused the clock is pinned to the pause
-// instant, so a paused exam never loses time — and can never expire behind the
-// pause overlay.
-function QBankTimer({ session, onExpire }: { session: SessionData; onExpire: () => void }) {
-  const { t } = useI18n();
-  const timed = session.mode === "timed" && session.timeEndsAt != null;
-  const paused = !!session.examPaused;
-  const [now, setNow] = React.useState(() => Date.now());
-  const onExpireRef = React.useRef(onExpire);
-  onExpireRef.current = onExpire;
-  const firedRef = React.useRef(false);
-
-  // The single tick source for both clocks. Pinning `now` to the pause instant
-  // freezes them; useLayoutEffect (not useEffect) so the resume frame re-syncs
-  // the wall clock BEFORE paint — otherwise the countdown would flash the
-  // un-credited remainder for one frame.
-  React.useLayoutEffect(() => {
-    if (paused) {
-      setNow(session.pauseStartedAt ?? Date.now());
-      return;
-    }
-    setNow(Date.now());
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    // Background tabs throttle timers — resync the wall clock the moment the
-    // tab is visible again so a hidden tab can't stall an exam countdown.
-    const resync = () => { if (!document.hidden) setNow(Date.now()); };
-    document.addEventListener("visibilitychange", resync);
-    return () => {
-      clearInterval(id);
-      document.removeEventListener("visibilitychange", resync);
-    };
-  }, [paused, session.pauseStartedAt]);
-
-  const remaining = session.timeEndsAt != null
-    ? Math.max(0, Math.ceil((session.timeEndsAt - now) / 1000))
-    : 0;
-
-  // Expiry is derived from the live clock and gated on "running", so the
-  // countdown can never end an exam it isn't counting down.
-  React.useEffect(() => {
-    if (paused || !timed || remaining > 0 || firedRef.current) return;
-    firedRef.current = true;
-    onExpireRef.current();
-  }, [paused, timed, remaining]);
-
-  const display = timed ? remaining : Math.floor((now - session.startedAt - (session.pausedMs ?? 0)) / 1000);
-  const warnSec = quizSettingsStore.getSync().timerWarnSec ?? 300;
-  const danger = timed && remaining < warnSec;
-
-  const label = timed ? t("qbank.session.timeRemaining") : t("qbank.session.elapsed");
-
-  return (
-    <div
-      role="timer"
-      aria-label={`${label}: ${formatTime(display)}`}
-      className={cn(
-        "flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-sm font-mono tabular-nums",
-        danger ? "bg-destructive text-destructive-foreground" : "bg-primary-foreground/15",
-        paused && "opacity-60"
-      )}
-    >
-      <Clock className="size-3.5" />
-      <span className="font-mono tabular-nums">{formatTime(display)}</span>
-    </div>
-  );
+/** True when the active question's CONTENT is right-to-left, independent of
+ *  the site's UI direction. Declared lang is authoritative; undeclared packs
+ *  fall back to detecting Arabic glyphs in the question text. */
+function contentIsRtl(
+  q: SessionQuestion | undefined,
+  declaredLang: string | null | undefined,
+  uiFallback: boolean,
+): boolean {
+  const declared = dirForContent(declaredLang);
+  if (declared === "rtl") return true;
+  if (declared === "ltr") return false;
+  if (!q) return uiFallback;
+  const texts = [
+    q.stem,
+    ...(q.choices ?? []),
+    q.modelAnswer,
+    ...(q.rubric ?? []),
+    ...(q.redFlags ?? []),
+    ...(q.differential ?? []),
+    q.explanation,
+  ];
+  return texts.some((s) => typeof s === "string" && hasArabic(s));
 }
 
 export function QuizView({
@@ -224,6 +181,7 @@ export function QuizView({
   onHighlightAdd,
   onHighlightRemove,
   onHighlightClearAll,
+  preview = false,
 }: {
   session: SessionData;
   activeItem?: ContentTreeNode;
@@ -266,6 +224,14 @@ export function QuizView({
   onHighlightAdd: (questionIdx: number, item: HighlightItem) => void;
   onHighlightRemove: (questionIdx: number, id: string) => void;
   onHighlightClearAll: () => void;
+  /**
+   * Admin student-preview mode. Keeps the exact student rendering but drops
+   * chrome whose parent-owned panels are not mounted (calculator, notes, AI,
+   * settings), suppresses the one-time session tour, report tickets and the
+   * global split-ratio write, and fills its CONTAINER instead of the viewport
+   * so it can live inside a dialog. Normal student sessions never set this.
+   */
+  preview?: boolean;
 }) {
   const q = session.questions[session.current];
   const isLast = session.current >= session.questions.length - 1;
@@ -303,6 +269,18 @@ export function QuizView({
     items: [],
   };
 
+  // The session chrome follows the CONTENT language, not the UI language: an
+  // Arabic pack must lay out RTL even when the site itself is English (and an
+  // English pack stays LTR in an Arabic UI). A declared lang wins; otherwise
+  // detect Arabic glyphs in the active question so undeclared packs still flip.
+  const contentRtl = React.useMemo(
+    () => contentIsRtl(q, activeItem.lang, rtl),
+    [q, activeItem.lang, rtl],
+  );
+  // Directional controls follow the content, not the UI language.
+  const PrevChevron = contentRtl ? ChevronRight : ChevronLeft;
+  const NextChevron = contentRtl ? ChevronLeft : ChevronRight;
+
   // Highlighter state — a single "tool": null = off, "eraser" = erase, or a color key
   const [tool, setTool] = React.useState<string | null>(null);
   const [color, setColor] = React.useState<string>(HIGHLIGHT_COLOR_KEYS[0]);
@@ -325,6 +303,7 @@ export function QuizView({
 
   // Auto-open the session tour the very first time a quiz is launched
   React.useEffect(() => {
+    if (preview) return; // a preview must never consume the admin's first-run tour
     if (!isWalkthroughCompleted("qbank-session")) {
       const timer = setTimeout(() => setWalkthroughOpen(true), 600);
       return () => clearTimeout(timer);
@@ -512,9 +491,8 @@ export function QuizView({
   //   that narrow column looks broken. The center/right options are honored
   //   only in continuous mode (single full-width scroll).
   //
-  // For Arabic (RTL) content the wrapper already has dir="rtl", so logical
-  // properties (ms-auto / me-auto) flip correctly: "right" pushes the block
-  // to the physical right in both LTR and RTL.
+  // The session wrapper carries the CONTENT direction (see contentRtl), so
+  // logical properties (ms-auto / me-auto) flip with the content, not the UI.
   const contentAlignClass = React.useMemo(() => {
     // Split (2-page) mode: always fill width — ignore user alignment choice
     if (isSplitMode) return "max-w-5xl";
@@ -525,13 +503,13 @@ export function QuizView({
         // ms-auto in LTR pushes block to the right (inline-end).
         // me-auto in RTL pushes block to the right (inline-start = right in RTL).
         // Both result in the block being physically on the right side.
-        return rtl ? "me-auto max-w-3xl" : "ms-auto max-w-3xl";
+        return contentRtl ? "me-auto max-w-3xl" : "ms-auto max-w-3xl";
       case "left":
       default:
         // Left = fill width but cap at a generous max for readability
         return "max-w-5xl";
     }
-  }, [quizSettingsState.questionAlign, rtl, isSplitMode]);
+  }, [quizSettingsState.questionAlign, contentRtl, isSplitMode]);
 
   // Written AI grading state
   const [writtenAIGrading, setWrittenAIGrading] = React.useState<string | null>(null);
@@ -543,7 +521,7 @@ export function QuizView({
 
   const handleWrittenAIGrade = React.useCallback(
     async (q: SessionQuestion, draft: WrittenDraft) => {
-      if (isExamMode) return;
+      if (isExamMode || preview) return;
       const apiKey = localStorage.getItem("osler_gemini_api_key");
       if (!apiKey) {
         toast({ title: t("qbank.written.noApiKey"), variant: "destructive" });
@@ -578,12 +556,12 @@ export function QuizView({
         writtenAbortRef.current = null;
       }
     },
-    [isExamMode, onWrittenDraftChange, photoImages],
+    [isExamMode, preview, onWrittenDraftChange, photoImages],
   );
 
   const handleWrittenChildAIGrade = React.useCallback(
     async (q: SessionQuestion, draft: WrittenDraft, childIdx: number) => {
-      if (isExamMode) return;
+      if (isExamMode || preview) return;
       const apiKey = localStorage.getItem("osler_gemini_api_key");
       if (!apiKey) return;
       const child = q.children?.[childIdx];
@@ -609,7 +587,7 @@ export function QuizView({
         setWrittenChildGrading(null);
       }
     },
-    [isExamMode, onWrittenDraftChange],
+    [isExamMode, preview, onWrittenDraftChange],
   );
 
   // Notes panel state — replaced sticky-note floating cards. Notes are
@@ -692,11 +670,12 @@ export function QuizView({
     const rect = el.getBoundingClientRect();
     if (rect.width <= 0) return null;
     // In RTL the question column is the FIRST flex child, i.e. on the right.
-    const frac = rtl ? (rect.right - clientX) / rect.width : (clientX - rect.left) / rect.width;
-    return Math.min(0.75, Math.max(0.3, frac));  }, [rtl]);
+    const frac = contentRtl ? (rect.right - clientX) / rect.width : (clientX - rect.left) / rect.width;
+    return Math.min(0.75, Math.max(0.3, frac));  }, [contentRtl]);
   const persistSplit = React.useCallback((v: number) => {
+    if (preview) return; // a throwaway preview must not change global UI prefs
     updateQuizSettings({ splitRatio: v });
-  }, [updateQuizSettings]);
+  }, [updateQuizSettings, preview]);
   // No text selection while the divider is dragged.
   const isSplitDragging = splitDrag != null;
   React.useEffect(() => {
@@ -761,7 +740,7 @@ export function QuizView({
   // as a complete drawer — off-screen at the start, whole once it is on
   // screen. The column only clips what is past the screen's edge.
   const proxSlide = proxPanelWidth;
-  const proxSlideX = rtl ? -proxSlide : proxSlide;
+  const proxSlideX = contentRtl ? -proxSlide : proxSlide;
   // The panel's own width only changes when the split is resized; it rides
   // the house slow duration so it never drifts out of the column.
   const proxMs = MOTION_DURATION.slow * 1000;
@@ -797,7 +776,7 @@ export function QuizView({
   // of the question panel (flex row flows right-to-left), so revealing
   // it is a +width shift; in LTR it is -width. Every swipeX target and
   // rubber-band bound below derives from this sign.
-  const answerSign = rtl ? 1 : -1;
+  const answerSign = contentRtl ? 1 : -1;
   const answerX = answerSign * carouselWidth;
 
   // Measure viewport width for the carousel translation target.
@@ -863,7 +842,7 @@ export function QuizView({
       }
       setMobileTutorTab(tab);
     },
-    rtl,
+    rtl: contentRtl,
     disabled: !mobileTabsActive || !canSwipeQuestion,
     onSwipeProgress: handleSwipeProgress,
     onSwipeEnd: handleSwipeEnd,
@@ -961,14 +940,14 @@ export function QuizView({
     };
     const qRating = session.ratings[question.id];
     const qRubricState = session.rubricState[question.id] ?? (question.rubric ? question.rubric.map(() => false) : []);
-    const qTimeMs = session.questionTimes?.[question.id] ?? null;
+    const qTimeMs = readQuestionTimeMs(session.questionTimes, question);
     // Peer stats are per-question — resolve once, shared across all choice rows.
     const peerStat = qSubmitted
       ? peerStats?.[`${question.sourceUid ?? activeItem?.uid}::${question.id}`]
       : undefined;
 
     return (
-      <div className="h-full overflow-y-auto osler-scroll pr-1 -mr-1 pb-4" style={{ touchAction }}>
+      <div className="h-full overflow-y-auto osler-scroll pe-1 -me-1 pb-4" style={{ touchAction }}>
         {/* Optional subtle difficulty indicator */}
         {question.difficulty && question.difficulty !== "standard" && (
           <div className="mb-2 text-[11px] font-medium text-muted-foreground uppercase tracking-wider">
@@ -1089,7 +1068,7 @@ export function QuizView({
               // choice) and read as sluggish. Selection, reveal, and
               // strikethrough feedback is state-driven and unaffected.
               return (
-                <motion.button
+                <Motion.button
                   key={idx}
                   data-choice-idx={idx}
                   initial={false}
@@ -1159,7 +1138,7 @@ export function QuizView({
                   {showResult && (
                     <PeerChoicePercent stat={peerStat} idx={idx} optionsCount={question.choices.length} />
                   )}
-                </motion.button>
+                </Motion.button>
               );
                   })}
                 </div>
@@ -1175,6 +1154,7 @@ export function QuizView({
             question={question}
             draft={qWrittenDraft}
             examMode={isExamMode}
+            hideAIGrading={preview}
             submitted={qSubmitted}
             grading={writtenAIGrading === question.id}
             onTextChange={(text) =>
@@ -1319,7 +1299,7 @@ export function QuizView({
             Spacing: mt-3 (tight, not mt-6), border-t border-border
             (soft separator), py-3 sm:py-4 (compact on mobile). */}
         {interactive && qSubmitted && !useSplitExplanation && (
-          <div className="mt-3 border-t border-border bg-muted/20 py-3 sm:py-4 px-4 sm:px-6 lg:px-8 -mr-1 rounded-lg">
+          <div className="mt-3 border-t border-border bg-muted/20 py-3 sm:py-4 px-4 sm:px-6 lg:px-8 -me-1 rounded-lg">
             <div className={contentAlignClass}>
               {qIsWritten ? (
                 <WrittenEvaluationPanel
@@ -1367,7 +1347,7 @@ export function QuizView({
         {/* Non-MCQ explanation panel — exam mode (not tutor).
             Shown inline in continuous mode for non-MCQ questions. */}
         {interactive && qSubmitted && !qIsMCQ && session.mode !== "tutor" && !useSplitExplanation && (
-          <div className="mt-3 border-t border-border bg-muted/20 py-3 sm:py-4 px-4 sm:px-6 lg:px-8 -mr-1 rounded-lg">
+          <div className="mt-3 border-t border-border bg-muted/20 py-3 sm:py-4 px-4 sm:px-6 lg:px-8 -me-1 rounded-lg">
             <div className={contentAlignClass}>
               {qIsWritten ? (
                 <WrittenEvaluationPanel
@@ -1593,6 +1573,14 @@ export function QuizView({
     const handler = (e: KeyboardEvent) => {
       if (isTextInput(e.target)) return;
       const actionId = matchSingleChordBinding(e, bindings, "qbank");
+      // In admin preview the panels these toggle are not mounted, and the
+      // help overlay is fixed to the viewport — keep those shortcuts inert
+      // rather than letting them cover the dialog or do nothing.
+      if (preview && actionId && [
+        "qbank.pause", "qbank.shortcutsHelp", "qbank.aiAssistant", "qbank.highlight",
+        "qbank.eraser", "qbank.notes", "qbank.notesNew", "qbank.quizSettings",
+        "qbank.calculator", "qbank.labValues",
+      ].includes(actionId)) return;
       // Navigation, help and flagging shortcuts in readonly (review) mode.
       if (readonly) {
         if (actionId === "qbank.prev") { e.preventDefault(); goPrev(); }
@@ -1612,6 +1600,9 @@ export function QuizView({
       // Plain Enter always submits — the standard form convention, even if the
       // configured submit binding is a modifier chord.
       if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.altKey && !submitted && !isExamMode) {
+        // A focused toolbar button (Flag, Notes, Prev/Next…) must keep its
+        // native Enter activation — don't also submit the question.
+        if ((e.target as HTMLElement)?.closest?.("button, a, [role='button'], [role='tab']")) return;
         if (isMCQ ? selected !== undefined : true) {
           e.preventDefault();
           submitWithHaptic();
@@ -1666,7 +1657,7 @@ export function QuizView({
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [q, isMCQ, submitted, selected, isExamMode, isPausedOrLocked, togglePause, flagWithHaptic, goPrev, goNext, selectWithHaptic, submitWithHaptic, onToggleAiAssistant, onToggleNotes, onNewNote, onToggleQuizSettings, onToggleCalculator, onToggleLabValues, onRetry, onFinish, onExitRequest, setTool, readonly, bindings, quizSettingsState.allowRetry]);
+  }, [q, isMCQ, submitted, selected, isExamMode, isPausedOrLocked, preview, togglePause, flagWithHaptic, goPrev, goNext, selectWithHaptic, submitWithHaptic, onToggleAiAssistant, onToggleNotes, onNewNote, onToggleQuizSettings, onToggleCalculator, onToggleLabValues, onRetry, onFinish, onExitRequest, setTool, readonly, bindings, quizSettingsState.allowRetry]);
 
   const currentHighlights = session.highlights?.[session.current] ?? [];
   const strikethroughs = session.strikethroughs[session.current] ?? [];
@@ -1717,13 +1708,15 @@ export function QuizView({
   const rubricState = session.rubricState[q.id] ?? (q.rubric ? q.rubric.map(() => false) : []);
   const rating = session.ratings[q.id];
 
-  const answeredCount = Object.keys(session.answers).filter(
-    (k) => session.answers[+k] !== undefined
-  ).length;
+  // One outcome predicate for every engine — written/OSCE/flashcard answers
+  // are scored via rubric/rating, not stored in `answers`.
+  let answeredCount = 0;
+  let correctCount = 0;
+  session.questions.forEach((qq, i) => {
+    if (questionIsAnswered(session, qq, i)) answeredCount++;
+    if (questionIsCorrect(session, qq, i)) correctCount++;
+  });
   const flaggedCount = Object.values(session.flagged).filter(Boolean).length;
-  const correctCount = session.questions.filter(
-    (qq, i) => session.revealed[i] && session.answers[i] === qq.correct
-  ).length;
   const incorrectCount = answeredCount - correctCount;
   const progressPct = session.questions.length
     ? Math.round((answeredCount / session.questions.length) * 100)
@@ -1733,7 +1726,12 @@ export function QuizView({
     // Long-press is owned by the choices (strikethrough): opt out of the
     // global content menu's synthesized touch long-press so one hold can't
     // fire both. Desktop right-click is unaffected (the choice claims it).
-    <div className="fixed inset-0 z-50 bg-background flex flex-col safe-px" data-suppress-ctx-longpress>
+    <div
+      className={cn(preview ? "absolute inset-0" : "fixed inset-0 z-50", "bg-background flex flex-col safe-px")}
+      dir={contentRtl ? "rtl" : "ltr"}
+      lang={activeItem.lang ?? (contentRtl ? "ar" : "en")}
+      data-suppress-ctx-longpress
+    >
       {/* Outer owns only the landscape insets: the header grows its own
           height by the top inset and the bottom action bar pads its own
           bottom inset, so a full safe-screen here would double-count both
@@ -1750,7 +1748,10 @@ export function QuizView({
           absorbing it would push the tools under the caption buttons. */}
       <header
         data-walkthrough="qbank-session-bar"
-        className="osler-wco-bar osler-titlebar-safe-x h-[calc(3rem+var(--osler-top-inset,0px))] flex items-center pl-3 sm:pl-4 pr-1 sm:pr-2 gap-1.5 sm:gap-2 shrink-0 border-b border-primary-foreground/10 osler-titlebar-pt"
+        className={cn(
+          !preview && "osler-wco-bar osler-titlebar-safe-x",
+          "h-[calc(3rem+var(--osler-top-inset,0px))] flex items-center ps-3 sm:ps-4 pe-1 sm:pe-2 gap-1.5 sm:gap-2 shrink-0 border-b border-primary-foreground/10 osler-titlebar-pt",
+        )}
         style={{ backgroundColor: "var(--primary)", color: "var(--primary-foreground)" }}
       >
         <button onClick={onExitRequest} className="flex items-center gap-2 hover:opacity-80 transition-opacity shrink-0" title={session.isReview && session.completedAt ? t("qbank.results.backToResults") : t("qbank.session.backToHub")}>
@@ -1806,7 +1807,7 @@ export function QuizView({
 
         {/* Quiz settings button — opens full settings panel. Hidden in exam
             mode: timer/shuffle/pacing must not change mid-attempt. */}
-        {!isExamMode && (
+        {!isExamMode && !preview && (
           <button
             data-walkthrough="qbank-settings"
             onClick={onToggleQuizSettings}
@@ -1825,7 +1826,7 @@ export function QuizView({
           </button>
         )}
 
-        {!readonly && (
+        {!readonly && !preview && (
           <div className="flex items-center gap-1">
             <QBankTimer key={session.startedAt} session={session} onExpire={onTimeUp} />
             {!session.examAttempt && (
@@ -1845,7 +1846,7 @@ export function QuizView({
         {/* Annotation tools (highlighter + notes). The highlighter rides
             along even in timed/proctored attempts — highlighting the stem is
             honest work; notes stay barred in exam mode. */}
-        {!readonly && (
+        {!readonly && !preview && (
           <div className="flex items-center gap-1.5 sm:gap-2" data-walkthrough="qbank-annotate">
             {/* Unified highlighter: colors + eraser tool */}
             <HighlighterToolbar
@@ -1908,13 +1909,12 @@ export function QuizView({
         <div className="hidden lg:flex flex-col w-12 shrink-0 border-r border-border bg-sidebar" data-walkthrough="qbank-nav-strip">
           <div className="flex-1 overflow-y-auto osler-scroll p-1 space-y-0.5">
             {session.questions.map((_, i) => {
-              const ans = session.answers[i];
               const isCurrent = i === session.current;
               const isFlagged = session.flagged[i];
               const isRevealed = session.revealed[i];
-              const isAnswered = ans !== undefined;
-              const isCorrect = ans !== undefined && session.questions[i]?.correct === ans;
-              const isIncorrect = ans !== undefined && !isCorrect;
+              const isAnswered = questionIsAnswered(session, session.questions[i], i);
+              const isCorrect = questionIsCorrect(session, session.questions[i], i);
+              const isIncorrect = isRevealed && !isCorrect;
               let bg = "bg-sidebar text-muted-foreground border-transparent";
               if (isCurrent) bg = "ring-2 ring-primary bg-sidebar-accent text-foreground";
               // A flagged question keeps the amber, but a DASHED border still
@@ -1936,8 +1936,12 @@ export function QuizView({
                 <button
                   key={i}
                   onClick={() => onJumpTo(i)}
-                  className={`w-full aspect-square rounded-md text-[11px] font-semibold border transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40 ${bg}`}
-                  title={`Q${i + 1}`}
+                  className={cn(
+                    "w-full aspect-square rounded-md text-[11px] font-semibold border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+                    bg,
+                  )}
+                  title={t("qbank.nav.jumpTo", { n: i + 1 })}
+                  aria-label={t("qbank.nav.jumpTo", { n: i + 1 })}
                 >
                   {i + 1}
                 </button>
@@ -1950,7 +1954,7 @@ export function QuizView({
         <main ref={questionBodyRef} className="flex-1 min-w-0 flex flex-col bg-background">
           <AnimatePresence>
             {isPausedOrLocked && !readonly && (
-              <motion.div
+              <Motion.div
                 initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}
                 className="absolute inset-0 z-30 bg-background/95 flex items-center justify-center"
               >
@@ -1982,7 +1986,7 @@ export function QuizView({
                     </Button>
                   </div>
                 </div>
-              </motion.div>
+              </Motion.div>
             )}
           </AnimatePresence>
 
@@ -2004,7 +2008,7 @@ export function QuizView({
               >
                 {t("qbank.session.questionTab")}
                 {mobileTutorTab === "question" && (
-                  <motion.span layoutId="qbank-tutor-tab" transition={tabIndicator} className="absolute inset-x-0 -bottom-px h-0.5 bg-primary" />
+                  <Motion.span layoutId="qbank-tutor-tab" transition={tabIndicator} className="absolute inset-x-0 -bottom-px h-0.5 bg-primary" />
                 )}
               </button>
               <button
@@ -2024,7 +2028,7 @@ export function QuizView({
               >
                 {qIsWritten ? t("qbank.session.gradingTab") : t("qbank.session.explanation")}
                 {mobileTutorTab === "answer" && (
-                  <motion.span layoutId="qbank-tutor-tab" transition={tabIndicator} className="absolute inset-x-0 -bottom-px h-0.5 bg-primary" />
+                  <Motion.span layoutId="qbank-tutor-tab" transition={tabIndicator} className="absolute inset-x-0 -bottom-px h-0.5 bg-primary" />
                 )}
               </button>
             </div>
@@ -2044,15 +2048,13 @@ export function QuizView({
               "flex-1 min-h-0 osler-qbank-split [touch-action:pan-y]",
               isSplitMode ? (isMobile ? "overflow-hidden" : "flex flex-row") : "flex flex-col"
             )}
-            dir={rtl ? "rtl" : "ltr"}
-            lang={activeItem.lang ?? "en"}
           >
             {q ? (
               <>
                 {/* Carousel wrapper — on mobile in split mode this is a
-                    horizontal motion.div driven by swipeX; on desktop it's
+                    horizontal Motion.div driven by swipeX; on desktop it's
                     contents (transparent to layout). */}
-                <motion.div
+                <Motion.div
                   style={mobileTabsActive ? { x: swipeX } : undefined}
                   className={mobileTabsActive ? "flex h-full" : "contents"}
                 >
@@ -2063,10 +2065,10 @@ export function QuizView({
                       In continuous mode: full-width, single column.
                       Always mounted with stable width — solved↔unsolved only
                       swaps panel content, never the structure. */}
-                  <motion.div
+                  <Motion.div
                     className={cn(
                       "osler-qbank-qcol",
-                      (activeItem.lang ?? "en") === "ar" && "osler-content-ar",
+                      contentRtl && "osler-content-ar",
                       isSplitMode
                         ? mobileTabsActive ? "w-full flex-none" : "border-e border-border"
                         : "flex-1",
@@ -2094,7 +2096,7 @@ export function QuizView({
                           onNavigateNext={goNext}
                           onNavigatePrev={goPrev}
                           disabled={!canSwipeQuestion}
-                          rtl={rtl}
+                          rtl={contentRtl}
                           threshold={90}
                           className="flex-1 min-h-0 w-full"
                           cardClassName="w-full h-full"
@@ -2113,7 +2115,7 @@ export function QuizView({
                         </div>
                       )}
                     </div>
-                  </motion.div>
+                  </Motion.div>
 
                   {/* Right column: explanation / evaluation (split-screen in tutor mode only).
                       In continuous mode the explanation is rendered inside each
@@ -2171,7 +2173,7 @@ export function QuizView({
                         persistSplit(0.55);
                       }}
                       onKeyDown={(e) => {
-                        const step = (e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0) * (rtl ? -1 : 1) * 0.02;
+                        const step = (e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0) * (contentRtl ? -1 : 1) * 0.02;
                         if (step !== 0) {
                           e.preventDefault();
                           haptic("selection");
@@ -2201,7 +2203,7 @@ export function QuizView({
                     <div aria-hidden className={proximityEnabled ? "w-0 shrink-0 opacity-0" : "w-2 -mx-1 shrink-0"} />
                   ))}
                   {isSplitMode && (
-                    <motion.div
+                    <Motion.div
                       ref={proximityEnabled ? proximityAcolRef : undefined}
                       className={cn(
                         "osler-qbank-acol relative",
@@ -2252,7 +2254,7 @@ export function QuizView({
                            itself; only the button grabs. It clears as the
                            panel slides over it. */
                         <AnimatePresence initial={false}>
-                          <motion.div
+                          <Motion.div
                             key="prox-rail-toggle"
                             /* Pinned to the column's START edge — the side
                                the question column is on, which is where the
@@ -2272,9 +2274,9 @@ export function QuizView({
                               title={t("qbank.session.proximityExpand")}
                               onMouseDown={(e) => { e.preventDefault(); proximity.toggle(); }}
                             >
-                              <PanelRightOpen className="size-4 rtl-flip-x" />
+                              <PanelRightOpen className={cn("size-4", contentRtl && "-scale-x-100")} />
                             </Button>
-                          </motion.div>
+                          </Motion.div>
                         </AnimatePresence>
                       )}
                       {/* The panel content — the box that SLIDES.
@@ -2288,7 +2290,7 @@ export function QuizView({
                           along the same path). Without proximity the wrapper
                           generates no box (`contents`), so the plain split
                           lays out exactly as before. */}
-                      <motion.div
+                      <Motion.div
                         className={
                           proximityEnabled && splitWidth > 0
                             ? "absolute inset-y-0 end-0 flex min-h-0 flex-col bg-muted/20"
@@ -2324,7 +2326,7 @@ export function QuizView({
                               onNavigateNext={goNext}
                               onNavigatePrev={goPrev}
                               disabled={!canSwipeQuestion}
-                              rtl={rtl}
+                              rtl={contentRtl}
                               threshold={90}
                               className="flex-1 min-h-0 w-full"
                               cardClassName="w-full h-full"
@@ -2388,10 +2390,10 @@ export function QuizView({
                           </div>
                         </div>
                       )}
-                      </motion.div>
-                    </motion.div>
+                      </Motion.div>
+                    </Motion.div>
                   )}
-                </motion.div>
+                </Motion.div>
               </>
             ) : (
               <div className="flex-1 flex items-center justify-center py-16">
@@ -2407,12 +2409,12 @@ export function QuizView({
               compact touch bar below: 40px targets + tools sheet). */}
           <footer className="hidden lg:flex border-t border-border bg-card px-4 sm:px-6 py-2.5 items-center gap-2 shrink-0">
             <Button variant="outline" size="sm" onClick={goPrev} disabled={session.current === 0} className="h-9 rounded-lg">
-              <ChevronLeft className="size-4 me-1" /> {t("common.previous")}
+              <PrevChevron className="size-4 me-1" /> {t("common.previous")}
             </Button>
 
             <div className="flex-1" />
 
-            {!readonly && (
+            {!readonly && !preview && (
               <>
                 <div className="flex items-center gap-1" data-walkthrough="qbank-tools">
                   {/* Tooltips carry the live key, so the binding is visible
@@ -2466,7 +2468,7 @@ export function QuizView({
               <span className="hidden sm:inline ms-1">{session.flagged[session.current] ? t("qbank.session.flagged") : t("qbank.session.flag")}</span>
             </Button>
 
-            <Button
+            {!preview && <Button
               variant="outline" size="sm"
               data-walkthrough="qbank-reporting"
               onClick={() => { haptic("light"); setReportOpen(true); }}
@@ -2475,7 +2477,7 @@ export function QuizView({
             >
               <MessageSquareWarning className="size-4" />
               <span className="hidden lg:inline ms-1">{t("support.reportShort")}</span>
-            </Button>
+            </Button>}
 
             {!readonly && (
               <>
@@ -2510,7 +2512,7 @@ export function QuizView({
                 title={proxExpanded ? t("qbank.session.proximityCollapse") : t("qbank.session.proximityExpand")}
                 aria-label={proxExpanded ? t("qbank.session.proximityCollapse") : t("qbank.session.proximityExpand")}
               >
-                {proxExpanded ? <PanelRightClose className="size-4 rtl-flip-x" /> : <PanelRightOpen className="size-4 rtl-flip-x" />}
+                {proxExpanded ? <PanelRightClose className={cn("size-4", contentRtl && "-scale-x-100")} /> : <PanelRightOpen className={cn("size-4", contentRtl && "-scale-x-100")} />}
               </Button>
             )}
 
@@ -2521,13 +2523,13 @@ export function QuizView({
               title={isLast && !readonly ? withKey(t("qbank.session.endTest"), "qbank.endTest") : undefined}
             >
               {readonly ? (
-                <>{isLast ? t("qbank.review.exit") : t("common.next")} <ChevronRight className="size-4 ms-1" /></>
+                <>{isLast ? t("qbank.review.exit") : t("common.next")} <NextChevron className="size-4 ms-1" /></>
               ) : isLast ? (
-                <>{t("qbank.session.endTest")} <ChevronRight className="size-4 ms-1" /></>
+                <>{t("qbank.session.endTest")} <NextChevron className="size-4 ms-1" /></>
               ) : submitted && session.mode === "tutor" ? (
-                <>{t("qbank.session.nextQuestion")} <ChevronRight className="size-4 ms-1" /></>
+                <>{t("qbank.session.nextQuestion")} <NextChevron className="size-4 ms-1" /></>
               ) : (
-                <>{t("common.next")} <ChevronRight className="size-4 ms-1" /></>
+                <>{t("common.next")} <NextChevron className="size-4 ms-1" /></>
               )}
             </Button>
           </footer>
@@ -2543,7 +2545,7 @@ export function QuizView({
               className="size-10 rounded-lg shrink-0 osler-touch-target"
               title={t("common.previous")}
             >
-              <ChevronLeft className="size-4" />
+              <PrevChevron className="size-4" />
             </Button>
 
             <Button
@@ -2556,7 +2558,7 @@ export function QuizView({
               <Flag className={`size-4 ${session.flagged[session.current] ? "fill-warning text-warning" : ""}`} />
             </Button>
 
-            <Button
+            {!preview && <Button
               variant="outline" size="icon"
               onClick={() => { haptic("light"); setReportOpen(true); }}
               data-walkthrough="qbank-reporting"
@@ -2565,9 +2567,9 @@ export function QuizView({
               aria-label={t("support.reportQuestion")}
             >
               <MessageSquareWarning className="size-4" />
-            </Button>
+            </Button>}
 
-            {!readonly && (
+            {!readonly && !preview && (
               <>
                 {/* Tools menu for mobile - bottom sheet with tool shortcuts
                     + inline article picker. A sheet (not a popover) so it
@@ -2671,7 +2673,7 @@ export function QuizView({
                 className="flex-1 h-10 rounded-lg osler-touch-target"
               >
                 {isLast ? t("qbank.review.exit") : t("common.next")}
-                <ChevronRight className="size-4 ms-1" />
+                <NextChevron className="size-4 ms-1" />
               </Button>
             ) : !isExamMode && !submitted && isMCQ && !(quizSettingsState.autoSubmit && session.mode === "tutor") ? (
               <Button
@@ -2701,7 +2703,7 @@ export function QuizView({
                   : submitted && session.mode === "tutor"
                   ? t("qbank.session.nextQuestion")
                   : t("common.next")}
-                <ChevronRight className="size-4 ms-1" />
+                <NextChevron className="size-4 ms-1" />
               </Button>
             )}
           </footer>
@@ -2711,14 +2713,14 @@ export function QuizView({
       {/* Keyboard shortcuts help */}
       <AnimatePresence>
         {showShortcuts && (
-          <motion.div
+          <Motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
             className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
             onClick={() => setShowShortcuts(false)}
           >
-            <motion.div
+            <Motion.div
               initial={{ scale: 0.95, opacity: 0 }}
               animate={{ scale: 1, opacity: 1 }}
               exit={{ scale: 0.95, opacity: 0 }}
@@ -2770,8 +2772,8 @@ export function QuizView({
                   ),
                 )}
               </div>
-            </motion.div>
-          </motion.div>
+            </Motion.div>
+          </Motion.div>
         )}
       </AnimatePresence>
 
