@@ -4501,6 +4501,16 @@ html.osler-ar body,
   font-weight: 600;
 }
 
+/* The reader is read-only, but Crepe's image and inline-math node views still
+ * mount their editing affordances: a caption/comment button above every image
+ * and a confirm button under inline LaTeX. Keep the rendered content and drop
+ * the controls so they cannot leak into the article. */
+.osler-milkdown-article .image-wrapper .operation,
+.osler-milkdown-article .milkdown-image-block .operation,
+.osler-milkdown-article .milkdown-latex-inline-edit {
+  display: none !important;
+}
+
 /* ── Collapsible sections (Notion-style) ──────────────────────────────
    h2/h3 headings toggle the collapse of every block between them and the
    next heading of the same or higher level (wired in MilkdownArticleView).
