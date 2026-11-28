@@ -1115,7 +1115,7 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
   }
 
   async function saveDraft() {
-    if (!canEdit) return;
+    if (!canEdit || savingRef.current || mutatingRef.current) return;
     haptic("light");
     if (debounceRef.current) { clearTimeout(debounceRef.current); debounceRef.current = null; }
     // Binary artifacts persist the sidecar only — there is no body in editor
@@ -1261,9 +1261,9 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
     if (!id || !canEdit || mutatingRef.current) return;
     mutatingRef.current = true;
     haptic("light");
-    flushFormBody();
     const savedRev = editRevRef.current;
     try {
+      flushFormBody();
       // Binary artifacts hold no body — persist the sidecar only.
       if (binaryArtifact) await persistArticleMeta();
       else {
@@ -1319,10 +1319,10 @@ export function ContentEditor({ id, rawR2Key, focusId, returnTicketId, capabilit
     if (!id || !canEdit || mutatingRef.current) return false;
     mutatingRef.current = true;
     haptic("light");
-    flushFormBody();
-    warnIntraPackDuplicates();
     const savedRev = editRevRef.current;
     try {
+      flushFormBody();
+      warnIntraPackDuplicates();
       // Binary artifacts hold no body — persist the sidecar only, then publish
       // the stored draft as-is.
       if (binaryArtifact) await persistArticleMeta();

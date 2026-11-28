@@ -2591,7 +2591,7 @@ async function processScheduledContent(env: Env, _log?: Logger): Promise<void> {
     // Both stamps elapsed: clear them without publishing, otherwise the
     // unpublish pass would flip a manual publish immediately afterwards.
     const elapsed = await env.DB.prepare(
-      "SELECT id FROM content_objects WHERE scheduled_publish_at IS NOT NULL AND scheduled_publish_at <= ? " +
+      "SELECT id FROM content_objects WHERE status = 'draft' AND scheduled_publish_at IS NOT NULL AND scheduled_publish_at <= ? " +
       "AND scheduled_unpublish_at IS NOT NULL AND scheduled_unpublish_at <= ?"
     ).bind(t, t).all<{ id: string }>();
     for (const row of elapsed.results || []) {

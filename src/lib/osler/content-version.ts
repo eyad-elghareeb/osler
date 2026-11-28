@@ -110,10 +110,7 @@ export async function refreshContentVersion(force = false): Promise<boolean> {
       return true;
     } catch (e) {
       // A dead/unreachable version endpoint must not spam warnings or flip
-      // already-known state — keep serving whatever we hold. Cloud-enabled
-      // instances (and dev with NEXT_PUBLIC_CLOUD_API_URL set) fall back to
-      // the local generated file so a non-running worker doesn't wedge the
-      // poll loop in an error state.
+      // already-known state — keep serving whatever we hold.
       // A bundled `content-version.json` is stale by design in cloud mode.
       // Falling back to it on a transient Worker error rolled the cache-buster
       // backwards and cleared every content cache. Keep the last known cloud

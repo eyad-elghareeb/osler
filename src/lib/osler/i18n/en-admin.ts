@@ -675,6 +675,7 @@ export const enAdmin = {
     "admin.review.pendingTitle": "Content submissions",
     "admin.review.emptyDesc": "New content submissions and staged uploads will appear here.",
     "admin.review.stagedTitle": "Staged uploads",
+    "admin.review.stagedLoadFailed": "Some staged folders could not be listed. Retry to see everything waiting for review.",
     "admin.review.stagedEmpty": "No staged uploads",
     "admin.review.stagedEmptyDesc": "Files you upload appear here until you publish them to students.",
     "admin.review.stagedRoot": "(category root)",

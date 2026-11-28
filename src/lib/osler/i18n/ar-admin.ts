@@ -675,6 +675,7 @@ export const arAdmin = {
     "admin.review.pendingTitle": "مقترحات المحتوى",
     "admin.review.emptyDesc": "ستظهر مقترحات المحتوى الجديدة والملفات المخزّنة هنا.",
     "admin.review.stagedTitle": "الملفات المخزّنة",
+    "admin.review.stagedLoadFailed": "تعذر سرد بعض المجلدات المخزّنة. أعد المحاولة لعرض كل ما ينتظر المراجعة.",
     "admin.review.stagedEmpty": "لا توجد ملفات مخزّنة",
     "admin.review.stagedEmptyDesc": "تظهر هنا الملفات التي ترفعها حتى تنشرها للطلاب.",
     "admin.review.stagedRoot": "(جذر الفئة)",

@@ -239,9 +239,10 @@ export function readStoredCloudSession(): CloudSession | null {
   let session: CloudSession | null = null;
   if (fromStorage && fromLocal) {
     session = fromStorage.expiresAt >= fromLocal.expiresAt ? fromStorage : fromLocal;
-  } else if (localReadable && fromStorage && !fromLocal) {
-    // Another tab explicitly logged out: the shared mirror is absent. Never
-    // resurrect that account from this tab's stale sessionStorage copy.
+  } else if (localReadable && fromStorage && !fromLocal && !readRefreshToken()) {
+    // Another tab explicitly logged out: BOTH the shared mirror and the
+    // device's refresh token are gone. A merely missing mirror is not enough —
+    // localStorage writes can fail in private mode while sessionStorage works.
     try { sessionStorage.removeItem(SESSION_STORAGE_KEY); } catch {}
     return null;
   } else {
