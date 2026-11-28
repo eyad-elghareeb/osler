@@ -76,6 +76,7 @@ export function ReviewQueue() {
   // plus one R2 listing per category) wait for an explicit click.
   const [primed, setPrimed] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [stagedFailed, setStagedFailed] = useState(false);
   // First-paint gate for the entrance stagger below: once set, list mutations
   // render without replaying the cascade.
   const paintedRef = useRef(false);
@@ -217,10 +218,10 @@ export function ReviewQueue() {
         if (!anyOk) {
           // A listing outage must not look like "nothing staged" — show the
           // shared retry surface instead.
-          setFailed(true);
+          setStagedFailed(true);
           toast({ title: t("admin.toast.failedLoadQueue"), variant: "destructive" });
         } else {
-          setFailed(false);
+          setStagedFailed(false);
         }
         setStaged(
           results.flatMap((r) => (r.status === "fulfilled" ? r.value.items ?? [] : [])),
@@ -545,14 +546,18 @@ export function ReviewQueue() {
   // Deferred gate — after every hook so hook order never changes between
   // the prompt and the queue renders.
   useAutoPrime(() => setPrimed(true));
-  if (!primed || failed) {
+  if (!primed || failed || stagedFailed) {
     return (
       <OptInBlock
         icon={ClipboardList}
         title={t("admin.review.title")}
         busy={loading || stagedLoading}
         failed={primed}
-        onAction={() => (primed ? load() : setPrimed(true))}
+        onAction={() => {
+          if (!primed) { setPrimed(true); return; }
+          void load();
+          loadStaged();
+        }}
       />
     );
   }

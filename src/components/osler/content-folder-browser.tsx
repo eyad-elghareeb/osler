@@ -29,7 +29,6 @@
 import * as React from "react";
 import { AnimatePresence, m as Motion, useReducedMotion } from "framer-motion";
 import { ArrowLeft, ChevronRight, Folder, ListChecks, type LucideIcon } from "lucide-react";
-import { useI18n } from "@/components/osler/i18n-provider";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { haptic } from "@/lib/osler/native";
@@ -119,7 +118,6 @@ export function ContentFolderBrowser({
   labels,
   className,
 }: ContentFolderBrowserProps) {
-  const { rtl } = useI18n();
   const reduceMotion = useReducedMotion() ?? false;
   // Shared tokens, not a local recipe: push is the critically-damped spring
   // the app already uses for calm folder drilling; reduced motion cross-fades.

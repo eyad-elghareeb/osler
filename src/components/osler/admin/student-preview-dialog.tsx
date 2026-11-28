@@ -217,75 +217,80 @@ export function StudentPreviewDialog({
 
     const load = async () => {
       setLoading(true);
-      let raw = body;
-      if (raw == null && itemId) {
-        try {
-          const obj = await adminApi.getContent(itemId);
-          raw = obj.body ?? null;
-        } catch (err) {
-          if (!cancelled) setError(err instanceof Error ? err.message : String(err));
-          return;
-        }
-      }
-      if (cancelled) return;
-      if (!raw) {
-        setError(t("admin.preview.empty"));
-        return;
-      }
-      if (raw.length > MAX_PREVIEW_CHARS) {
-        setError(t("admin.preview.tooLarge"));
-        return;
-      }
+      // One outer finally: every early return below (fetch failure, empty or
+      // oversized body, parse failure) must clear the spinner or the error
+      // message stays hidden behind it forever.
       try {
-        const parsed = JSON.parse(raw) as Record<string, unknown>;
-        // Draft skeletons have no `type`; the object's declared content type
-        // is authoritative, inferContentType is only the raw-mode fallback.
-        const candidate = (parsed.type as string) || engine || inferContentType(parsed) || "quiz";
-        const resolved: EngineType = candidate in ENGINE_META ? (candidate as EngineType) : "quiz";
-        // Draft assets are private; inline them so the UNMODIFIED student
-        // player can render exactly what the admin will publish.
-        const adapted = await adaptDraftImages(parsed, itemId ?? null, () => cancelled);
+        let raw = body;
+        if (raw == null && itemId) {
+          try {
+            const obj = await adminApi.getContent(itemId);
+            raw = obj.body ?? null;
+          } catch (err) {
+            if (!cancelled) setError(err instanceof Error ? err.message : String(err));
+            return;
+          }
+        }
         if (cancelled) return;
-        const content = { ...adapted, type: resolved } as AnyContent;
-        const sourceNode: ContentTreeNode | undefined = packPath ? {
-          uid: itemId ?? "admin-preview",
-          title: title ?? t("admin.preview.title"),
-          type: resolved,
-          // packPath is a FOLDER. An older caller passed a data-file path,
-          // which used to become ".../questions.json/" and 404 every image.
-          path: packPath.replace(/\/+$/, "").replace(/\/[^/]+\.(json|md|html|pdf|epub)$/i, "") + "/",
-          files: [],
-          items: [],
-        } : undefined;
-        const questions = contentToQuestions(content, itemId ?? "admin-preview", title ?? undefined, sourceNode);
-        if (questions.length === 0) {
-          setError(t("admin.preview.noQuestions"));
+        if (!raw) {
+          setError(t("admin.preview.empty"));
           return;
         }
-        setSession({
-          itemId: itemId ?? "admin-preview",
-          itemTitle: title || t("admin.preview.title"),
-          packLang: lang ?? undefined,
-          engine: resolved as EngineType,
-          mode: "tutor",
-          questions,
-          answers: {},
-          revealed: {},
-          flagged: {},
-          current: 0,
-          startedAt: Date.now(),
-          examTimeRemaining: 0,
-          examPaused: false,
-          sessionId: `admin-preview-${itemId ?? "draft"}-${Date.now()}`,
-          writtenDrafts: {},
-          rubricState: {},
-          ratings: {},
-          strikethroughs: {},
-          questionTimes: {},
-          highlights: {},
-        });
-      } catch {
-        setError(t("admin.preview.parseFailed"));
+        if (raw.length > MAX_PREVIEW_CHARS) {
+          setError(t("admin.preview.tooLarge"));
+          return;
+        }
+        try {
+          const parsed = JSON.parse(raw) as Record<string, unknown>;
+          // Draft skeletons have no `type`; the object's declared content type
+          // is authoritative, inferContentType is only the raw-mode fallback.
+          const candidate = (parsed.type as string) || engine || inferContentType(parsed) || "quiz";
+          const resolved: EngineType = candidate in ENGINE_META ? (candidate as EngineType) : "quiz";
+          // Draft assets are private; inline them so the UNMODIFIED student
+          // player can render exactly what the admin will publish.
+          const adapted = await adaptDraftImages(parsed, itemId ?? null, () => cancelled);
+          if (cancelled) return;
+          const content = { ...adapted, type: resolved } as AnyContent;
+          const sourceNode: ContentTreeNode | undefined = packPath ? {
+            uid: itemId ?? "admin-preview",
+            title: title ?? t("admin.preview.title"),
+            type: resolved,
+            // packPath is a FOLDER. An older caller passed a data-file path,
+            // which used to become ".../questions.json/" and 404 every image.
+            path: packPath.replace(/\/+$/, "").replace(/\/[^/]+\.(json|md|html|pdf|epub)$/i, "") + "/",
+            files: [],
+            items: [],
+          } : undefined;
+          const questions = contentToQuestions(content, itemId ?? "admin-preview", title ?? undefined, sourceNode);
+          if (questions.length === 0) {
+            setError(t("admin.preview.noQuestions"));
+            return;
+          }
+          setSession({
+            itemId: itemId ?? "admin-preview",
+            itemTitle: title || t("admin.preview.title"),
+            packLang: lang ?? undefined,
+            engine: resolved as EngineType,
+            mode: "tutor",
+            questions,
+            answers: {},
+            revealed: {},
+            flagged: {},
+            current: 0,
+            startedAt: Date.now(),
+            examTimeRemaining: 0,
+            examPaused: false,
+            sessionId: `admin-preview-${itemId ?? "draft"}-${Date.now()}`,
+            writtenDrafts: {},
+            rubricState: {},
+            ratings: {},
+            strikethroughs: {},
+            questionTimes: {},
+            highlights: {},
+          });
+        } catch {
+          setError(t("admin.preview.parseFailed"));
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }

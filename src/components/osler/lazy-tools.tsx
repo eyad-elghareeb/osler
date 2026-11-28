@@ -200,10 +200,6 @@ export function warmLazySurfaces(): void {
   const heavy: Array<() => Promise<unknown>> = [
     () => import("epubjs"),
     () => import("@/components/osler/notes-panel"),
-    // PR #17 deferred these from the QBank hub; warm them on idle so an
-    // offline "Start test" or results deep link still has its player.
-    () => import("@/components/osler/qbank/quiz-view"),
-    () => import("@/components/osler/qbank/results-view"),
   ];
   const next = (i: number) => {
     if (i >= heavy.length) return;
