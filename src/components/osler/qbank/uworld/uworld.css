@@ -1,0 +1,1273 @@
+/*
+ * UWorld-style test runner — 1:1 port of the reference clone's visual system.
+ *
+ * Every selector is scoped under .uworld-experience so the hardcoded palette
+ * cannot leak into Osler's themed surfaces. Values are intentionally verbatim:
+ * this mode is meant to look identical to the UWorld demo runner, not to
+ * follow Osler's semantic tokens.
+ */
+
+.uworld-experience,
+.uworld-experience * {
+  box-sizing: border-box;
+}
+
+.uworld-experience {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  font-family: Arial, "Liberation Sans", sans-serif;
+  font-size: 15.5px;
+  color: #000;
+  background: #fff;
+  /* Match QuizView's z-50 so the studio's later-mounted dialogs (AI assistant,
+     article, notes, settings) render above this full-screen skin. */
+  z-index: 50;
+}
+
+.uworld-experience button {
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.uworld-experience input {
+  font-family: inherit;
+}
+
+/* question list rail */
+.uworld-experience .rt-list {
+  width: 110px;
+  flex: none;
+  overflow-y: auto;
+  background: #fff;
+  border-right: 1px solid #ccc;
+}
+
+.uworld-experience .li {
+  height: 24px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  font-size: 12px;
+  background: #fff;
+}
+
+.uworld-experience .li.alt {
+  background: #e6e6e6;
+}
+
+.uworld-experience .li.cur {
+  background: #5b93d3;
+  color: #fff;
+}
+
+.uworld-experience .li-ic {
+  width: 20px;
+  text-align: center;
+  font-size: 10px;
+}
+
+.uworld-experience .li-n {
+  flex: 1;
+  text-align: center;
+  padding-right: 20px;
+}
+
+.uworld-experience .li .ok,
+.uworld-experience .li.cur .ok {
+  color: #2e9a3a;
+  font-weight: 700;
+}
+
+.uworld-experience .li .no,
+.uworld-experience .li.cur .no {
+  color: #d9232d;
+  font-weight: 700;
+}
+
+.uworld-experience .li .dot.done {
+  color: #3a50a4;
+  font-size: 16px;
+}
+
+/* main column */
+.uworld-experience .rt-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+}
+
+.uworld-experience .rt-top {
+  height: 52px;
+  flex: none;
+  background: #3a50a4;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  padding-right: 8px;
+}
+
+.uworld-experience .tb {
+  background: none;
+  border: 0;
+  color: #fff;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  height: 48px;
+  padding: 0 12px;
+  font-size: 12px;
+  gap: 1px;
+}
+
+.uworld-experience .tb:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.uworld-experience .tb.on {
+  background: #1f3585;
+  outline: 1px solid #ffffff33;
+}
+
+.uworld-experience .tb:not(:disabled):hover {
+  background: #ffffff22;
+}
+
+.uworld-experience .tb.menu {
+  height: 52px;
+  padding: 0 9px;
+  justify-content: center;
+}
+
+/* Keep the full tool cluster usable on tablet widths — drop the captions
+   before the bar can overflow, as the reference runner is desktop-only. */
+@media (max-width: 1180px) {
+  .uworld-experience .tb:not(.menu) span,
+  .uworld-experience .tb-info small {
+    display: none;
+  }
+
+  .uworld-experience .tb {
+    padding: 0 8px;
+  }
+
+  .uworld-experience .mark span {
+    display: none;
+  }
+}
+
+.uworld-experience .tb-info {
+  display: flex;
+  flex-direction: column;
+  font-size: 15px;
+  margin: 0 8px 0 4px;
+  min-width: 130px;
+}
+
+.uworld-experience .tb-info small {
+  font-size: 12px;
+  font-weight: 700;
+  margin-top: 4px;
+}
+
+.uworld-experience .mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 700;
+  font-size: 15px;
+  cursor: pointer;
+  margin-left: 40px;
+}
+
+.uworld-experience .mark input {
+  width: 13px;
+  height: 13px;
+}
+
+.uworld-experience .tb-sp {
+  flex: 1;
+}
+
+.uworld-experience .tb-sp2 {
+  width: 8px;
+}
+
+.uworld-experience .zoom .zz {
+  display: inline-flex;
+  align-items: center;
+  background: #fff;
+  color: #3a50a4;
+  border-radius: 3px;
+  padding: 0 3px;
+  height: 26px;
+  gap: 4px;
+}
+
+.uworld-experience .zz b.on {
+  background: #3a50a4;
+  color: #fff;
+  padding: 0 3px;
+}
+
+/* question body */
+.uworld-experience .rt-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  background: linear-gradient(180deg, #fafbfe 0%, #dde0ef 100%);
+}
+
+.uworld-experience .rt-q {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: 22px 28px 40px 30px;
+}
+
+.uworld-experience .stem {
+  max-width: 960px;
+  line-height: 23px;
+  user-select: text;
+}
+
+.uworld-experience .stem .hl {
+  background: #fff176;
+}
+
+.uworld-experience .choices {
+  margin-top: 12px;
+  width: auto;
+  min-width: 300px;
+  max-width: 100%;
+  border: 1px solid #5b93d3;
+  border-bottom: 0;
+  background: #eef0f7;
+  position: relative;
+  display: inline-block;
+}
+
+.uworld-experience .ch {
+  display: flex;
+  align-items: center;
+  min-height: 34.5px;
+  height: auto;
+  position: relative;
+  cursor: pointer;
+  white-space: normal;
+  padding: 6px 40px 6px 0;
+}
+
+.uworld-experience .ch-t {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.uworld-experience .ch:hover {
+  background: #e2e6f3;
+}
+
+.uworld-experience .ch-m {
+  position: absolute;
+  left: -26px;
+  width: 20px;
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.uworld-experience .ch-m.ok {
+  color: #2e9a3a;
+}
+
+.uworld-experience .ch-m.no {
+  color: #e11;
+}
+
+.uworld-experience .radio {
+  width: 22px;
+  height: 22px;
+  border: 1px solid #aaa;
+  border-radius: 50%;
+  background: #fff;
+  margin: 0 10px 0 30px;
+  flex: none;
+  box-shadow: inset 0 0 0 1px #eee;
+}
+
+.uworld-experience .radio.on {
+  background: radial-gradient(circle, #6ab2f2 55%, #cfe6fb 60%);
+  border-color: #7a9cc4;
+}
+
+.uworld-experience .ch.el .ch-x {
+  text-decoration: line-through;
+  color: #888;
+}
+
+.uworld-experience .ch-bar {
+  height: 4px;
+  background: #5b93d3;
+  margin: 0 -1px;
+}
+
+/* written / rubric questions */
+.uworld-experience .uw-written {
+  margin-top: 12px;
+  max-width: 960px;
+}
+
+.uworld-experience .uw-answer {
+  width: 100%;
+  min-height: 160px;
+  border: 1px solid #5b93d3;
+  background: #fff;
+  color: #000;
+  padding: 12px 14px;
+  font: inherit;
+  line-height: 23px;
+  resize: vertical;
+}
+
+.uworld-experience .uw-answer:disabled {
+  background: #eef0f7;
+  color: #444;
+}
+
+.uworld-experience .uw-rubric {
+  margin-top: 18px;
+  border: 1px solid #5b93d3;
+  background: #eef0f7;
+  padding: 12px 16px;
+}
+
+.uworld-experience .uw-rubric b {
+  display: block;
+  margin-bottom: 10px;
+}
+
+.uworld-experience.dark .uw-answer {
+  background: #12151b;
+  color: #e8eaed;
+  border-color: #6aa0e0;
+}
+
+.uworld-experience.dark .uw-answer:disabled {
+  background: #1b2130;
+  color: #cdd6f4;
+}
+
+.uworld-experience.dark .uw-rubric {
+  background: #1b2130;
+  border-color: #6aa0e0;
+}
+
+.uworld-experience .submit {
+  display: block;
+  margin-top: 30px;
+  background: #0a6fb0;
+  color: #fff;
+  border: 0;
+  font-weight: 700;
+  font-size: 16px;
+  width: 100px;
+  height: 30px;
+}
+
+.uworld-experience .submit:disabled {
+  background: #7ea9c6;
+  cursor: default;
+}
+
+.uworld-experience .hint {
+  margin-top: 24px;
+  font-size: 12px;
+  color: #667;
+}
+
+.uworld-experience .link {
+  margin-top: 16px;
+  background: none;
+  border: 0;
+  color: #0a6fb0;
+  text-decoration: underline;
+  padding: 0;
+}
+
+/* answer reveal */
+.uworld-experience .res {
+  margin-top: 30px;
+  max-width: 950px;
+  background: #fff;
+  box-shadow: 0 2px 6px #0003;
+  display: flex;
+  align-items: center;
+  padding: 14px 26px 14px 24px;
+  border-left: 6px solid #e11;
+  gap: 48px;
+}
+
+.uworld-experience .res.good {
+  border-left-color: #2e9a3a;
+}
+
+.uworld-experience .res.omitted {
+  border-left-color: #5b93d3;
+}
+
+.uworld-experience .res.omitted .big {
+  color: #5b93d3;
+}
+
+.uworld-experience .res-c {
+  min-width: 150px;
+}
+
+.uworld-experience .res-c .big {
+  font-size: 18px;
+  color: #e11;
+}
+
+.uworld-experience .res.good .big {
+  color: #2e9a3a;
+}
+
+.uworld-experience .res small {
+  display: block;
+  color: #777;
+  font-size: 12px;
+}
+
+.uworld-experience .res-s {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #777;
+}
+
+.uworld-experience .res-s i {
+  font-style: normal;
+  font-size: 24px;
+}
+
+.uworld-experience .res-s b {
+  font-weight: 400;
+  color: #444;
+  font-size: 15px;
+  display: block;
+}
+
+.uworld-experience .tab {
+  margin-top: 28px;
+  display: inline-block;
+  padding: 12px 25px;
+  border: 1px solid #ccc;
+  border-bottom: 0;
+  background: #e9ebf3;
+  color: #555;
+}
+
+.uworld-experience .expl {
+  max-width: 950px;
+  border-top: 1px solid #ccc;
+  padding: 18px 20px;
+  line-height: 24px;
+}
+
+.uworld-experience .expl p {
+  margin: 0 0 12px;
+}
+
+.uworld-experience .obj {
+  margin-top: 20px;
+  background: #fff;
+  border: 1px solid #5b93d3;
+  padding: 12px 16px;
+}
+
+.uworld-experience .meta {
+  margin-top: 20px;
+  color: #777;
+  font-size: 12px;
+}
+
+/* bottom bar */
+.uworld-experience .rt-bot {
+  height: 52px;
+  flex: none;
+  background: #3a50a4;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  padding: 0 10px 0 5px;
+}
+
+.uworld-experience .timer {
+  display: flex;
+  flex-direction: column;
+  font-size: 15px;
+}
+
+.uworld-experience .timer small {
+  font-size: 12px;
+  margin-top: 8px;
+  font-weight: 700;
+}
+
+.uworld-experience .bsp {
+  flex: 1;
+}
+
+.uworld-experience .tb.sm {
+  height: 52px;
+  justify-content: center;
+}
+
+.uworld-experience .tb.sm span {
+  font-size: 12px;
+}
+
+.uworld-experience .bolt {
+  position: relative;
+}
+
+.uworld-experience .bolt em {
+  position: absolute;
+  right: 4px;
+  bottom: 6px;
+  font-style: normal;
+  background: #fff;
+  color: #000;
+  border-radius: 50%;
+  width: 18px;
+  height: 18px;
+  font-size: 11px;
+  line-height: 18px;
+  text-align: center;
+  font-weight: 700;
+  border: 1px solid #555;
+}
+
+.uworld-experience .susp {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 3px solid #ffe600;
+  color: #ffe600;
+  font-size: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: #ffffff11;
+  letter-spacing: -2px;
+}
+
+.uworld-experience .x {
+  background: none;
+  border: 0;
+  color: inherit;
+  font-size: 16px;
+  padding: 0 6px;
+}
+
+/* text zoom */
+.uworld-experience.z1 .rt-q {
+  font-size: 15.5px;
+}
+
+.uworld-experience.z2 .rt-q {
+  font-size: 18px;
+}
+
+.uworld-experience.z3 .rt-q {
+  font-size: 21px;
+}
+
+.uworld-experience.z2 .stem {
+  line-height: 27px;
+}
+
+.uworld-experience.z3 .stem {
+  line-height: 32px;
+}
+
+/* reverse color */
+.uworld-experience.rev .rt-body {
+  background: #000;
+  color: #fff;
+}
+
+.uworld-experience.rev .choices {
+  background: #111;
+  border-color: #6aa0e0;
+}
+
+.uworld-experience.rev .ch:hover {
+  background: #222;
+}
+
+.uworld-experience.rev .res,
+.uworld-experience.rev .obj {
+  background: #151515;
+  color: #fff;
+}
+
+.uworld-experience.rev .res-s b {
+  color: #ddd;
+}
+
+.uworld-experience.rev .tab {
+  background: #222;
+  color: #ccc;
+  border-color: #444;
+}
+
+.uworld-experience.rev .expl {
+  border-color: #444;
+}
+
+.uworld-experience.rev .stem .hl {
+  background: #6b5d00;
+}
+
+.uworld-experience.rev .lab,
+.uworld-experience.rev .lab-body {
+  background: #111;
+  color: #fff;
+}
+
+.uworld-experience.rev .rt-list {
+  background: #fff;
+}
+
+/* lab values */
+.uworld-experience .lab {
+  width: 450px;
+  flex: none;
+  border-left: 1px solid #999;
+  display: flex;
+  flex-direction: column;
+  background: #dfe2ee;
+  font-size: 14px;
+}
+
+.uworld-experience .lab-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 8px 0 16px;
+}
+
+.uworld-experience .lab-top input[type="text"],
+.uworld-experience .lab-top > input {
+  width: 120px;
+  height: 22px;
+}
+
+.uworld-experience .lab-top label {
+  font-size: 15px;
+}
+
+.uworld-experience .lab-tabs {
+  padding: 28px 20px 0;
+  display: flex;
+  gap: 6px;
+}
+
+.uworld-experience .lab-tabs button {
+  border: 1px solid #aaa;
+  border-bottom: 0;
+  background: #f4f5fa;
+  padding: 4px 8px;
+  font-size: 12px;
+}
+
+.uworld-experience .lab-tabs button.on {
+  background: #dfe2ee;
+  border-color: #8aa;
+}
+
+.uworld-experience .lab-body {
+  flex: 1;
+  overflow-y: auto;
+  margin: 0 6px 0 0;
+  padding: 8px 14px;
+  background: #dfe2ee;
+  border-top: 1px solid #999;
+}
+
+.uworld-experience .lab-body table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.uworld-experience .lab-body th {
+  text-align: left;
+  padding: 12px 0;
+  font-size: 16px;
+}
+
+.uworld-experience .lab-body td {
+  padding: 14px 8px 14px 0;
+  border-top: 1px solid #c3c6d2;
+  vertical-align: top;
+}
+
+/* calculator */
+.uworld-experience .calc {
+  position: fixed;
+  z-index: 70;
+  width: 254px;
+  border: 2px solid #3a50a4;
+  background: #eef0fa;
+  box-shadow: 0 4px 14px #0005;
+  touch-action: none;
+  user-select: none;
+}
+
+.uworld-experience .calc-h {
+  background: #3a50a4;
+  color: #fff;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px 0 80px;
+  cursor: move;
+  text-align: center;
+  font-size: 16px;
+}
+
+.uworld-experience .calc-b {
+  padding: 12px 8px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.uworld-experience .calc-d {
+  display: flex;
+  gap: 4px;
+  height: 27px;
+}
+
+.uworld-experience .calc-d .m {
+  width: 50px;
+  border: 1px solid #aab;
+  background: #fff;
+  text-align: center;
+  line-height: 25px;
+  font-size: 12px;
+}
+
+.uworld-experience .calc-d .v {
+  flex: 1;
+  border: 1px solid #aab;
+  background: #fff;
+  text-align: right;
+  padding: 0 5px;
+  line-height: 25px;
+  overflow: hidden;
+  color: #333;
+}
+
+.uworld-experience .calc-r {
+  display: flex;
+  gap: 6px;
+}
+
+.uworld-experience .calc-r button {
+  flex: 1;
+  height: 28px;
+  border: 1px solid #889;
+  border-radius: 3px;
+  font-weight: 700;
+  font-size: 13px;
+  box-shadow: inset 0 1px 0 #fff8;
+}
+
+.uworld-experience .calc-r .kn {
+  background: linear-gradient(#f7f7f7, #cfcfd4);
+}
+
+.uworld-experience .calc-r .ko {
+  background: linear-gradient(#9bb5f6, #6f8fe8);
+}
+
+.uworld-experience .calc-r .km {
+  background: linear-gradient(#d9b8f0, #b98bdc);
+}
+
+.uworld-experience .calc-r .kc,
+.uworld-experience .calc-r .keq {
+  background: linear-gradient(#f2d98a, #e1c060);
+}
+
+.uworld-experience .calc-r .keq {
+  flex: 2;
+}
+
+/* notes */
+.uworld-experience .notes {
+  position: fixed;
+  right: 20px;
+  top: 266px;
+  width: 428px;
+  height: 400px;
+  background: #eee;
+  border: 2px solid #3a50a4;
+  z-index: 70;
+  display: flex;
+  flex-direction: column;
+  box-shadow: 0 4px 14px #0005;
+}
+
+.uworld-experience .notes-h {
+  background: #3a50a4;
+  color: #fff;
+  text-align: center;
+  font-weight: 700;
+  font-size: 13px;
+  height: 28px;
+  line-height: 28px;
+  position: relative;
+}
+
+.uworld-experience .notes-h .x {
+  position: absolute;
+  right: 2px;
+  top: 0;
+}
+
+.uworld-experience .notes textarea {
+  flex: 1;
+  margin: 8px 10px;
+  border: 2px solid #000;
+  padding: 6px;
+  font-family: inherit;
+  font-size: 14px;
+  resize: none;
+}
+
+.uworld-experience .notes-f {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 20px 14px;
+}
+
+.uworld-experience .notes-f button {
+  padding: 5px 10px;
+  border: 1px solid #888;
+  background: linear-gradient(#f4f4f4, #cfcfcf);
+  font-weight: 700;
+  font-size: 13px;
+}
+
+/* modals */
+.uworld-portal .mo {
+  position: fixed;
+  inset: 0;
+  background: #0007;
+  z-index: 80;
+  display: flex;
+  justify-content: center;
+  padding-top: 30px;
+}
+
+.uworld-portal .mo-box {
+  width: 600px;
+  height: fit-content;
+  background: #fff;
+  font-family: "Open Sans", sans-serif;
+  color: #666;
+}
+
+.uworld-portal .mo-h {
+  color: #fff;
+  font-size: 18px;
+  padding: 0 20px;
+  height: 56px;
+  line-height: 56px;
+}
+
+.uworld-portal .mo-b {
+  padding: 20px 20px 10px;
+  font-size: 14px;
+}
+
+.uworld-portal .mo-b p {
+  margin: 0 0 16px;
+}
+
+.uworld-portal .mo-b .warn {
+  color: #d9232d;
+}
+
+.uworld-portal .mo-f {
+  border-top: 1px solid #ddd;
+  padding: 14px 15px;
+  text-align: right;
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+.uworld-portal .mo-f button {
+  border: 0;
+  padding: 0 16px;
+  height: 34px;
+  border-radius: 3px;
+  color: #fff;
+  font-size: 14px;
+}
+
+.uworld-portal .mo-f .yes {
+  background: #2196f3;
+}
+
+.uworld-portal .mo-f .no {
+  background: #c8c8c8;
+}
+
+.uworld-experience .tut {
+  padding-left: 18px;
+  line-height: 1.7;
+  margin: 0 0 10px;
+}
+
+.uworld-experience .st {
+  display: block;
+  margin-bottom: 14px;
+}
+
+/* enhanced settings modal: interface switch + grouped options */
+.uworld-experience .uw-iface {
+  background: #f4f5fa;
+  border: 1px solid #c8cddd;
+  padding: 12px 14px;
+  margin-bottom: 16px;
+}
+
+.uworld-experience .uw-iface b {
+  display: block;
+  font-size: 14px;
+  color: #3a50a4;
+  margin-bottom: 10px;
+}
+
+.uworld-experience .uw-iface-row {
+  display: flex;
+  gap: 8px;
+}
+
+.uworld-experience .uw-iface-btn {
+  flex: 1;
+  border: 1px solid #889;
+  border-radius: 3px;
+  padding: 8px 10px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #333;
+  background: linear-gradient(#f7f7f7, #cfcfd4);
+}
+
+.uworld-experience .uw-iface-btn.on {
+  background: #3a50a4;
+  border-color: #3a50a4;
+  color: #fff;
+  cursor: default;
+}
+
+.uworld-experience .uw-iface-btn:not(:disabled):hover {
+  background: #1f3585;
+  color: #fff;
+}
+
+.uworld-experience .uw-iface small {
+  display: block;
+  color: #777;
+  font-size: 12px;
+  margin-top: 8px;
+}
+
+.uworld-experience .uw-settings-sep {
+  border-top: 1px solid #e0e0e0;
+  margin: 16px 0 12px;
+  padding-top: 10px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #3a50a4;
+}
+
+/* split (2-page) explanation mode — question left, explanation right */
+.uworld-experience .uw-expl {
+  position: relative;
+  flex: none;
+  overflow-y: auto;
+  background: #f7f8fc;
+  border-left: 1px solid #999;
+  padding: 20px 18px 40px;
+}
+
+.uworld-experience .uw-expl .res {
+  max-width: none;
+  margin-top: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.uworld-experience .uw-expl .expl {
+  max-width: none;
+  padding: 18px 0 0;
+}
+
+.uworld-experience.rev .uw-expl {
+  background: #0a0a0a;
+  color: #fff;
+  border-color: #444;
+}
+
+@media (max-width: 1023px) {
+  .uworld-experience .rt-body {
+    flex-wrap: wrap;
+    overflow-y: auto;
+  }
+
+  .uworld-experience .uw-expl {
+    width: 100% !important;
+    border-left: 0;
+    border-top: 1px solid #999;
+  }
+
+  .uworld-experience .lab {
+    width: 100%;
+    border-left: 0;
+    border-top: 1px solid #999;
+    max-height: 50%;
+  }
+}
+
+/* dark variant — a UWorld-styled dark palette, independent of Osler's themes */
+.uworld-experience.dark {
+  background: #0f1115;
+  color: #e8eaed;
+}
+
+.uworld-experience.dark .rt-top,
+.uworld-experience.dark .rt-bot {
+  background: #1f2540;
+}
+
+.uworld-experience.dark .rt-body {
+  background: linear-gradient(180deg, #171a21 0%, #10131a 100%);
+  color: #e8eaed;
+}
+
+.uworld-experience.dark .rt-list,
+.uworld-experience.dark .li {
+  background: #14171d;
+  color: #e8eaed;
+}
+
+.uworld-experience.dark .li.alt {
+  background: #1c2028;
+}
+
+.uworld-experience.dark .li.cur {
+  background: #3a50a4;
+  color: #fff;
+}
+
+.uworld-experience.dark .choices {
+  background: #1b2130;
+  border-color: #6aa0e0;
+}
+
+.uworld-experience.dark .ch:hover {
+  background: #242c3e;
+}
+
+.uworld-experience.dark .radio {
+  background: #0f1115;
+  border-color: #777;
+}
+
+.uworld-experience.dark .ch-t b {
+  color: #cdd6f4;
+}
+
+.uworld-experience.dark .res,
+.uworld-experience.dark .obj {
+  background: #1b1f28;
+  box-shadow: 0 2px 6px #0008;
+}
+
+.uworld-experience.dark .res small,
+.uworld-experience.dark .res-s,
+.uworld-experience.dark .meta {
+  color: #aab0bb;
+}
+
+.uworld-experience.dark .res-s b {
+  color: #dfe3ea;
+}
+
+.uworld-experience.dark .tab {
+  background: #232935;
+  color: #dfe3ea;
+  border-color: #444b5a;
+}
+
+.uworld-experience.dark .expl {
+  border-color: #444b5a;
+}
+
+.uworld-experience.dark .uw-expl {
+  background: #12151b;
+  border-color: #444b5a;
+}
+
+.uworld-experience.dark .uw-iface {
+  background: #1b2130;
+  border-color: #444b5a;
+}
+
+.uworld-experience.dark .uw-iface b,
+.uworld-experience.dark .uw-settings-sep {
+  color: #a9bfff;
+}
+
+.uworld-experience.dark .uw-iface small {
+  color: #aab0bb;
+}
+
+.uworld-experience.dark .uw-iface-btn:not(.on) {
+  background: linear-gradient(#2a303c, #1d222b);
+  color: #e8eaed;
+  border-color: #666;
+}
+
+.uworld-experience.dark .hint,
+.uworld-experience.dark .stem {
+  color: #e8eaed;
+}
+
+/* settings / confirmation modals follow the dark variant too */
+.uworld-portal.dark .mo-box {
+  background: #1b1f28;
+  color: #e8eaed;
+}
+
+.uworld-portal.dark .mo-h {
+  color: #fff;
+}
+
+.uworld-portal.dark .mo-b,
+.uworld-experience.dark .st {
+  color: #e8eaed;
+}
+
+.uworld-portal.dark .mo-f {
+  border-top-color: #444b5a;
+}
+
+.uworld-portal.dark .mo-f .no {
+  background: #4a5160;
+}
+
+.uworld-experience.dark .uw-settings-sep {
+  border-top-color: #444b5a;
+}
+
+.uworld-experience.dark input[type="checkbox"] {
+  accent-color: #5b93d3;
+}
+
+.uworld-experience.dark select {
+  background: #232935;
+  color: #e8eaed;
+  border: 1px solid #666;
+  padding: 2px 4px;
+}
+
+.uworld-experience.dark .notes,
+.uworld-experience.dark .notes textarea {
+  background: #1b1f28;
+  color: #e8eaed;
+  border-color: #444b5a;
+}
+
+.uworld-experience.dark .calc {
+  background: #232935;
+  border-color: #6aa0e0;
+}
+
+.uworld-experience.dark .calc-d .m,
+.uworld-experience.dark .calc-d .v {
+  background: #12151b;
+  color: #e8eaed;
+  border-color: #666;
+}
+
+.uworld-experience.dark .lab,
+.uworld-experience.dark .lab-body {
+  background: #171b23;
+  color: #e8eaed;
+  border-color: #444b5a;
+}
+
+.uworld-experience.dark .lab-tabs button {
+  background: #232935;
+  color: #e8eaed;
+  border-color: #666;
+}
+
+.uworld-experience.dark .lab-tabs button.on {
+  background: #171b23;
+  border-color: #6aa0e0;
+}
+
+.uworld-experience.dark .lab-body th,
+.uworld-experience.dark .lab-body td {
+  border-color: #444b5a;
+}
+
+/* Reverse color must still win when dark mode is on — the base .rev rules
+   appear earlier and would otherwise be overridden by equal-specificity .dark. */
+.uworld-experience.dark.rev .rt-body {
+  background: #000;
+  color: #fff;
+}
+
+.uworld-experience.dark.rev .choices {
+  background: #111;
+  border-color: #6aa0e0;
+}
+
+.uworld-experience.dark.rev .ch:hover {
+  background: #222;
+}
+
+.uworld-experience.dark.rev .res,
+.uworld-experience.dark.rev .obj,
+.uworld-experience.dark.rev .mo-box,
+.uworld-experience.dark.rev .uw-expl {
+  background: #151515;
+  color: #fff;
+}
+
+.uworld-experience.dark.rev .res-s b,
+.uworld-experience.dark.rev .stem,
+.uworld-experience.dark.rev .hint {
+  color: #ddd;
+}
+
+.uworld-experience.dark.rev .tab {
+  background: #222;
+  color: #ccc;
+  border-color: #444;
+}

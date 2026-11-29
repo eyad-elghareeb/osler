@@ -17,6 +17,8 @@ import {
   History,
   Sun,
   Moon,
+  GraduationCap,
+  LayoutTemplate,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -181,6 +183,32 @@ export function QuizSettingsPanel({
                 <Moon className="size-4" />
                 <span className="text-xs font-medium">{t("settings.theme.dark")}</span>
               </button>
+            </div>
+          </Section>
+        </div>
+
+        {/* Test interface: standard Osler view or the UWorld-style runner */}
+        <div data-walkthrough="quiz-settings-interface">
+          <Section
+            icon={LayoutTemplate}
+            title={t("qbank.settings.interfaceMode")}
+            description={t("qbank.settings.interfaceMode.desc")}
+          >
+            <div className="grid grid-cols-2 gap-2">
+              <LayoutOption
+                active={settings.interfaceMode === "osler"}
+                onClick={() => { haptic("selection"); update({ interfaceMode: "osler" }); }}
+                icon={BookOpenText}
+                label={t("qbank.settings.interfaceMode.osler")}
+                description={t("qbank.settings.interfaceMode.osler.desc")}
+              />
+              <LayoutOption
+                active={settings.interfaceMode === "uworld"}
+                onClick={() => { haptic("selection"); update({ interfaceMode: "uworld" }); }}
+                icon={GraduationCap}
+                label={t("qbank.settings.interfaceMode.uworld")}
+                description={t("qbank.settings.interfaceMode.uworld.desc")}
+              />
             </div>
           </Section>
         </div>

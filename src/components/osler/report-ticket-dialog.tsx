@@ -110,7 +110,7 @@ export function ReportTicketDialog({
       {/* Compact rhythm: subject sits beside the category and the context
           box stays tight so the whole dialog fits without an inner
           scrollbar. `overflow-y-auto` remains a small-viewport fallback. */}
-          <DialogContent className="sm:max-w-md max-h-[85dvh] overflow-y-auto">
+          <DialogContent className="sm:max-w-lg max-h-[85dvh] overflow-y-auto">
         <DialogHeader className="space-y-1">
           <DialogTitle className="flex items-center gap-2">
             <LifeBuoy className="size-4 text-primary" />
@@ -124,15 +124,15 @@ export function ReportTicketDialog({
             lines (nowrap, truncated) would push this column — and the dialog
             with it — wider than the viewport instead of being clipped. */}
         <div className="grid grid-cols-1 gap-3 py-1">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] sm:gap-4">
             {/* grid-cols-1 constrains the nested implicit column (auto-sized to
                 the trigger's max-content width) to the wrapper's real track, so
                 a wide select can't overflow into the neighbouring field. */}
-            <div className="grid grid-cols-1 gap-1.5">
+            <div className="grid grid-cols-1 gap-1.5 min-w-0">
               <Label htmlFor="ticket-category">{t("support.categoryLabel")}</Label>
               <Select value={category} onValueChange={(v) => { haptic("selection"); setCategory(v as TicketCategory); }}>
                 <SelectTrigger id="ticket-category" className="w-full [&_[data-slot=select-value]]:block [&_[data-slot=select-value]]:min-w-0 [&_[data-slot=select-value]]:truncate">
-                  <SelectValue />
+                  <SelectValue className="block min-w-0 truncate" />
                 </SelectTrigger>
                 <SelectContent>
                   {TICKET_CATEGORIES.map((c) => (
@@ -142,7 +142,7 @@ export function ReportTicketDialog({
               </Select>
             </div>
 
-            <div className="grid grid-cols-1 gap-1.5">
+            <div className="grid grid-cols-1 gap-1.5 min-w-0">
               <Label htmlFor="ticket-subject">{t("support.subjectLabel")}</Label>
               <Input
                 id="ticket-subject"

@@ -1,0 +1,734 @@
+"use client";
+
+/*
+ * UWorld-style QBank test runner — a 1:1 visual port of the reference clone.
+ *
+ * The palette and layout in ./uworld.css are intentionally verbatim and scoped
+ * under .uworld-experience. Unlike the rest of Osler this mode does NOT follow
+ * the app's oklch theme tokens — the whole point of the user's choice is that
+ * it looks like the UWorld exam runner. Osler's state model, i18n and content
+ * rendering are used underneath; only the skin is third-party.
+ */
+
+import * as React from "react";
+import type { QuizView } from "../quiz-view";
+import { MarkdownContent } from "../markdown-content";
+import { questionAssetBase, questionTimeKey, choiceLetter } from "../shared";
+import { questionIsAnswered, questionIsCorrect } from "../results-analytics";
+import { useI18n } from "@/components/osler/i18n-provider";
+import { ReportTicketDialog } from "@/components/osler/report-ticket-dialog";
+import { useQuizSettings } from "@/hooks/use-quiz-settings";
+import { useResizableSidebar, SidebarResizeHandle } from "@/hooks/use-resizable-sidebar";
+import { haptic } from "@/lib/osler/native";
+import type { HighlightItem } from "@/lib/osler/storage";
+import type { QuestionChoiceStats } from "@/lib/osler/question-stats";
+import { cn } from "@/lib/utils";
+import { UwCalculator, UwFlag, UwLabPanel, UwIco, UwModal } from "./uworld-ui";
+import "./uworld.css";
+
+type Props = React.ComponentProps<typeof QuizView>;
+
+const LETTERS = ["A", "B", "C", "D", "E", "F", "G", "H"];
+const UW_PREFS_KEY = "osler-uworld-prefs";
+
+interface UwPrefs {
+  dark?: boolean;
+  rev?: boolean;
+  zoom?: number;
+  listOpen?: boolean;
+  hlOn?: boolean;
+}
+
+function loadUwPrefs(): UwPrefs {
+  try {
+    const raw = window.localStorage.getItem(UW_PREFS_KEY);
+    return raw ? (JSON.parse(raw) as UwPrefs) : {};
+  } catch {
+    return {};
+  }
+}
+
+function fmtSpent(sec: number) {
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return m > 0 ? `${String(m).padStart(2, "0")} min, ${String(r).padStart(2, "0")} secs` : `${r} secs`;
+}
+
+function fmt(sec: number) {
+  const s = Math.max(0, Math.floor(sec));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+}
+
+function choicePercent(stat: QuestionChoiceStats | undefined, idx: number, count: number): number | null {
+  if (!stat || !stat.t || stat.c.length === 0) return null;
+  if (stat.oc > 0 && stat.oc !== count) return null;
+  if (idx < (stat.p?.length ?? 0)) return stat.p![idx];
+  const c = idx < stat.c.length ? stat.c[idx] : 0;
+  return Math.round((c / stat.t) * 100);
+}
+
+export function UWorldQuizView(props: Props) {
+  const {
+    session,
+    activeItem: activeItemProp,
+    peerStats,
+    onSelect,
+    onToggleStrikethrough,
+    onSubmit,
+    onToggleFlag,
+    onPrev,
+    onNext,
+    onJumpTo,
+    onGoHome,
+    onSaveAndExit,
+    onFinish,
+    onTimeUp,
+    onExitRequest,
+    onHighlightAdd,
+    onHighlightClearAll,
+    onWrittenDraftChange,
+    onRubricToggle,
+    articleTree,
+    preview = false,
+  } = props;
+
+  const { t } = useI18n();
+  const { settings: quizPrefs, update: updateQuizPrefs } = useQuizSettings();
+  const explResize = useResizableSidebar({
+    storageKey: "osler-uworld-explanation-width",
+    defaultWidth: 450,
+    minWidth: 280,
+    maxWidth: 760,
+  });
+
+  const [prefs] = React.useState(loadUwPrefs);
+  const [listOpen, setListOpen] = React.useState(prefs.listOpen ?? true);
+  const [rev, setRev] = React.useState(prefs.rev ?? false);
+  const [dark, setDark] = React.useState(prefs.dark ?? false);
+  const [zoom, setZoom] = React.useState(prefs.zoom ?? 1);
+  const [modal, setModal] = React.useState<"end1" | "end2" | "settings" | "suspend" | "timeup" | null>(null);
+  const [hlOn, setHlOn] = React.useState(prefs.hlOn ?? true);
+  const [strikeMode, setStrikeMode] = React.useState(false);
+  const [lab, setLab] = React.useState(false);
+  const [calc, setCalc] = React.useState(false);
+  const [reportOpen, setReportOpen] = React.useState(false);
+  const [now, setNow] = React.useState(() => Date.now());
+
+  const activeItem = React.useMemo(
+    () =>
+      activeItemProp ?? {
+        uid: session.itemId,
+        title: session.itemTitle,
+        type: session.engine,
+        path: "",
+        files: [],
+        items: [],
+      },
+    [activeItemProp, session.itemId, session.itemTitle, session.engine],
+  );
+
+  const idx = session.current;
+  const q = session.questions[idx];
+  const selected = session.answers[idx];
+  const flagged = !!session.flagged[idx];
+  const revealed = !!session.isReview || !!session.revealed[idx];
+  // Scheduled exam items are key-stripped (correct: -1) but still carry
+  // choices — they must render as MCQs, not as written prompts.
+  const isMCQ = !!q && (q.correct >= 0 || (!!session.examAttempt && q.choices.length > 0));
+  const correct = revealed && selected === q?.correct;
+  const isTimed = session.mode === "timed";
+  const isTutor = session.mode === "tutor";
+  const strikethroughs = session.strikethroughs[idx] ?? [];
+  const qHighlights = (session.highlights?.[idx] ?? []).filter((h) => !h.deletedAt);
+  const choiceBase = q ? questionAssetBase(q, activeItem) : { category: "", path: "" };
+  const reportContext = React.useMemo(() => {
+    if (!q) return undefined;
+    return {
+      packUid: q.sourceUid ?? session.itemId,
+      packTitle: q.sourceTitle ?? session.itemTitle,
+      qid: q.id,
+      questionExcerpt: (q.stem || "").replace(/[#*`_[\]()!>]/g, " ").replace(/\s+/g, " ").trim().slice(0, 140),
+      selectedAnswer: selected !== undefined ? q.choices[selected] : undefined,
+      question: {
+        stem: q.stem || "",
+        choices: q.choices?.length ? q.choices : undefined,
+        correct: q.correct,
+        explanation: q.explanation || undefined,
+        selected,
+        lang: session.packLang,
+      },
+    };
+  }, [q, session.itemId, session.itemTitle, session.packLang, selected]);
+
+  // Runner-local preferences persist across sessions (admin previews don't write).
+  React.useEffect(() => {
+    if (preview) return;
+    try {
+      window.localStorage.setItem(UW_PREFS_KEY, JSON.stringify({ dark, rev, zoom, listOpen, hlOn }));
+    } catch {
+      /* private mode / quota — preferences stay session-only */
+    }
+  }, [dark, rev, zoom, listOpen, hlOn, preview]);
+
+  // Live clock for the UWorld-style timer strings. Exam deadlines are absolute
+  // and pause-adjusted in SessionData, so this stays correct across refreshes.
+  React.useEffect(() => {
+    const sync = () => setNow(Date.now());
+    const id = window.setInterval(sync, 1000);
+    // A frozen tab resumes with a stale clock — resync immediately so an
+    // exam deadline can't appear to jump or fire late.
+    document.addEventListener("visibilitychange", sync);
+    window.addEventListener("focus", sync);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", sync);
+      window.removeEventListener("focus", sync);
+    };
+  }, []);
+
+  const remainingSec = React.useMemo(() => {
+    if (session.isReview) return 0;
+    if (session.timeEndsAt) return Math.max(0, Math.ceil((session.timeEndsAt - now) / 1000));
+    return Math.max(0, Math.ceil((session.examTimeRemaining - (now - session.startedAt)) / 1000));
+  }, [session.isReview, session.timeEndsAt, session.examTimeRemaining, session.startedAt, now]);
+  const elapsedSec = React.useMemo(
+    () => Math.max(0, Math.floor((now - session.startedAt - (session.pausedMs ?? 0)) / 1000)),
+    [now, session.startedAt, session.pausedMs],
+  );
+
+  React.useEffect(() => {
+    if (!session.isReview && isTimed && !preview && remainingSec <= 0 && modal !== "timeup") {
+      setModal("timeup");
+    }
+  }, [remainingSec, isTimed, session.isReview, preview, modal]);
+
+  const timerText = session.isReview
+    ? t("uworld.reviewMode")
+    : isTimed
+      ? t("uworld.blockTimeRemaining", { time: fmt(remainingSec) })
+      : t("uworld.elapsedTime", { time: fmt(elapsedSec) });
+  const timerSub = session.isReview
+    ? t("uworld.review")
+    : isTimed
+      ? t("uworld.timed")
+      : isTutor
+        ? t("uworld.tutor")
+        : t("uworld.untimed");
+
+  const statKey = q ? `${q.sourceUid ?? activeItem.uid}::${q.id}` : "";
+  const stat: QuestionChoiceStats | undefined = statKey ? peerStats?.[statKey] : undefined;
+  const questionSec = q ? Math.floor((session.questionTimes?.[questionTimeKey(q)] ?? session.questionTimes?.[q.id] ?? 0) / 1000) : 0;
+  /** The "answered correctly" figure comes from the same peer aggregate the
+   *  choice percentages use — never from this learner's own outcome. */
+  const peerCorrectPct =
+    stat && isMCQ && stat.t > 0
+      ? Math.round(((stat.c[q.correct] ?? 0) / stat.t) * 100)
+      : null;
+  const splitExplanation = revealed && quizPrefs.explanationMode === "split";
+
+  const choose = (c: number) => {
+    if (session.isReview || revealed || !q) return;
+    if (strikeMode) {
+      strike(c);
+      return;
+    }
+    haptic("selection");
+    onSelect(c);
+  };
+  const submit = () => {
+    if (session.isReview || revealed || !isTutor || !q) return;
+    if (isMCQ && selected === undefined) return;
+    if (!isMCQ && !(session.writtenDrafts[q.id]?.text ?? "").trim()) return;
+    haptic("success");
+    onSubmit();
+  };
+  const strike = (c: number, e?: React.MouseEvent) => {
+    e?.preventDefault();
+    if (revealed) return;
+    haptic("selection");
+    onToggleStrikethrough(c);
+  };
+
+  // Keyboard: A-E / 1-5 select, arrows move, Enter submits — exactly the clone.
+  React.useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (modal || reportOpen || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (/INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement)?.tagName ?? "")) return;
+      const k = e.key.toUpperCase();
+      if (e.key === "ArrowRight") { e.preventDefault(); handleNext(); }
+      else if (e.key === "ArrowLeft") { e.preventDefault(); haptic("selection"); onPrev(); }
+      else if (LETTERS.includes(k) && LETTERS.indexOf(k) < (q?.choices.length ?? 0)) { e.preventDefault(); choose(LETTERS.indexOf(k)); }
+      else if (/^[1-9]$/.test(k) && Number(k) - 1 < (q?.choices.length ?? 0)) { e.preventDefault(); choose(Number(k) - 1); }
+      else if (e.key === "Enter") { e.preventDefault(); submit(); }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }); // intentional: reads fresh render state each time, like the reference
+
+  // The studio's Next handler calls requestFinish on the last question, which
+  // would end the attempt without this runner's own confirmation. Keep the
+  // UWorld two-step End Test flow instead.
+  const handleNext = () => {
+    if (idx >= session.questions.length - 1) {
+      if (session.isReview) onExitRequest();
+      else setModal("end1");
+      return;
+    }
+    haptic("selection");
+    onNext();
+  };
+
+  const endNow = () => {
+    setModal(null);
+    if (session.isReview) {
+      onExitRequest();
+      return;
+    }
+    haptic("success");
+    onFinish();
+  };
+
+  const addHighlight = () => {
+    if (!hlOn) return;
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !sel.rangeCount) return;
+    const raw = sel.toString();
+    const text = raw.trim();
+    if (!text) return;
+
+    // Find the stem region and measure absolute text offsets against the
+    // rendered Markdown container, exactly like the standard Osler view.
+    // Without ranges the highlight painter cannot verify the selection and
+    // falls back to the first matching word.
+    let regionEl: HTMLElement | null = sel.anchorNode instanceof Element ? (sel.anchorNode as HTMLElement) : sel.anchorNode?.parentElement ?? null;
+    while (regionEl && !regionEl.hasAttribute("data-hl-region")) regionEl = regionEl.parentElement;
+    if (!regionEl) return;
+    const textEl = (regionEl.querySelector(".osler-prose") as HTMLElement | null) ?? regionEl;
+
+    const range = sel.getRangeAt(0);
+    const trailingWs = raw.length - raw.trimEnd().length;
+    const head = document.createRange();
+    head.selectNodeContents(textEl);
+    const endRange = range.cloneRange();
+    endRange.collapse(false);
+    try {
+      head.setEnd(endRange.startContainer, endRange.startOffset);
+    } catch {
+      return;
+    }
+    const absEnd = head.toString().length - trailingWs;
+    const absStart = absEnd - text.length;
+    if (absStart < 0) return;
+
+    const item: HighlightItem = {
+      id: `uw-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      color: "#fff176",
+      text,
+      target: "stem",
+      ranges: [{ start: absStart, end: absEnd }],
+      createdAt: new Date().toISOString(),
+    };
+    onHighlightAdd(idx, item);
+    sel.removeAllRanges();
+    haptic("selection");
+  };
+
+  const listItem = (_x: unknown, j: number) => {
+    const item = session.questions[j];
+    const anRevealed = !!session.isReview || !!session.revealed[j];
+    const rowIsMCQ = item.correct >= 0 || (!!session.examAttempt && item.choices.length > 0);
+    const isCorrect = anRevealed && questionIsCorrect(session, item, j);
+    const answered = questionIsAnswered(session, item, j);
+    return (
+      <div
+        key={j}
+        className={cn("li", j === idx && "cur", j % 2 ? "alt" : "")}
+        onClick={() => { haptic("selection"); onJumpTo(j); }}
+      >
+        <span className="li-ic">
+          {session.flagged[j] ? (
+            <svg width="14" height="14" viewBox="0 0 26 26">
+              <path d="M6 24V3" stroke="#555" strokeWidth="2" />
+              <path d="M6 4c4-2 7 2 12 0v10c-5 2-8-2-12 0z" fill="#c8242b" />
+            </svg>
+          ) : anRevealed && rowIsMCQ ? (
+            <span className={isCorrect ? "ok" : "no"}>{isCorrect ? "✓" : "✕"}</span>
+          ) : answered ? (
+            <span className="dot done">•</span>
+          ) : (
+            <span className="dot">•</span>
+          )}
+        </span>
+        <span className="li-n">{j + 1}</span>
+      </div>
+    );
+  };
+
+  if (!q) return null;
+
+  const resultBlock = revealed ? (
+    <div className={cn("res", correct && "good", !isMCQ || selected === undefined ? "omitted" : "")}>
+      <div className="res-c">
+        <div className="big">
+          {!isMCQ ? t("uworld.submitted") : correct ? t("uworld.correct") : selected === undefined ? t("uworld.omitted") : t("uworld.incorrect")}
+        </div>
+        <small>{t("uworld.correctAnswer")}</small>
+        <div>{isMCQ && q.correct >= 0 ? choiceLetter(q.correct, activeItem.lang ?? "en") : "—"}</div>
+      </div>
+      {isMCQ && <div className="res-s"><i>▮▮▮</i><div><b>{peerCorrectPct !== null ? `${peerCorrectPct}%` : questionIsCorrect(session, q, idx) ? "100%" : "0%"}</b><small>{t("uworld.answeredCorrectly")}</small></div></div>}
+      <div className="res-s"><i>◔</i><div><b>{fmtSpent(questionSec)}</b><small>{t("uworld.timeSpent")}</small></div></div>
+      <div className="res-s"><i>▦</i><div><b>{new Date(session.startedAt).toLocaleDateString()}</b><small>{t("uworld.lastUpdated")}</small></div></div>
+    </div>
+  ) : null;
+
+  const explanationBlock = revealed ? (
+    <>
+      <div className="tab">{t("uworld.explanation")}</div>
+      <div className="expl">
+        {q.explanation ? (
+          <MarkdownContent
+            markdown={q.explanation}
+            category={choiceBase.category}
+            packPath={choiceBase.path}
+            highlights={[]}
+            target="explanation"
+          />
+        ) : q.modelAnswer ? (
+          <MarkdownContent
+            markdown={q.modelAnswer}
+            category={choiceBase.category}
+            packPath={choiceBase.path}
+            highlights={[]}
+            target="explanation"
+          />
+        ) : null}
+      </div>
+    </>
+  ) : null;
+
+  return (
+    <div className={cn("uworld-experience", rev && "rev", dark && "dark", `z${zoom}`)} data-suppress-ctx-longpress>
+      {listOpen && <div className="rt-list">{session.questions.map(listItem)}</div>}
+      <div className="rt-main">
+        <div className="rt-top">
+          <button className="tb menu" onClick={() => setListOpen((v) => !v)} aria-label={t("uworld.showListOpt")}>
+            <UwIco n="menu" s={24} />
+          </button>
+          <div className="tb-info">
+            <b>{t("uworld.item", { n: idx + 1, total: session.questions.length })}</b>
+            <small>{t("uworld.questionId", { id: q.id })}</small>
+          </div>
+          <label className="mark">
+            <input type="checkbox" checked={flagged} onChange={() => { haptic("selection"); onToggleFlag(); }} />
+            <UwFlag on={flagged} />
+            <span>{t("uworld.mark")}</span>
+          </label>
+          <button
+            className={cn("tb", strikeMode && "on")}
+            aria-pressed={strikeMode}
+            onClick={() => { haptic("selection"); setStrikeMode((v) => !v); }}
+            title={t("uworld.crossOutHint")}
+          >
+            <UwIco n="strike" /><span>{t("uworld.crossOut")}</span>
+          </button>
+          <div className="tb-sp" />
+          <button className="tb" disabled={idx === 0} onClick={onPrev}>
+            <UwIco n="prev" /><span>{t("uworld.previous")}</span>
+          </button>
+          <button className="tb" onClick={handleNext}>
+            <UwIco n="next" /><span>{idx >= session.questions.length - 1 ? t("uworld.endBlock") : t("uworld.next")}</span>
+          </button>
+          <div className="tb-sp2" />
+          <button
+            className="tb"
+            onClick={() => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.())}
+          >
+            <UwIco n="full" /><span>{t("uworld.fullScreen")}</span>
+          </button>
+          <button className="tb" onClick={() => props.onToggleAiAssistant()}><UwIco n="chat" /><span>{t("uworld.assistant")}</span></button>
+          <button className={cn("tb", lab && "on")} aria-pressed={lab} onClick={() => { haptic("selection"); setLab((v) => !v); }}><UwIco n="flask" /><span>{t("uworld.labValues")}</span></button>
+          <button className="tb" onClick={() => { haptic("selection"); props.onToggleNotes(); }}><UwIco n="notes" /><span>{t("uworld.notes")}</span></button>
+          <button className={cn("tb", calc && "on")} aria-pressed={calc} onClick={() => { haptic("selection"); setCalc((v) => !v); }}><UwIco n="calc" /><span>{t("uworld.calculator")}</span></button>
+          <button className="tb" aria-pressed={rev} onClick={() => { haptic("selection"); setRev((v) => !v); }}><UwIco n="contrast" /><span>{t("uworld.reverseColor")}</span></button>
+          <button className="tb zoom" onClick={() => setZoom(zoom % 3 + 1)}>
+            <span className="zz">
+              <b className={zoom === 1 ? "on" : ""} style={{ fontSize: 11 }}>A</b>
+              <b className={zoom === 2 ? "on" : ""} style={{ fontSize: 15 }}>A</b>
+              <b className={zoom === 3 ? "on" : ""} style={{ fontSize: 20 }}>A</b>
+            </span>
+            <span>{t("uworld.textZoom")}</span>
+          </button>
+          <button className="tb" onClick={() => setModal("settings")}><UwIco n="gear" /><span>{t("uworld.settings")}</span></button>
+        </div>
+
+        <div className="rt-body">
+          <div className="rt-q">
+            <div className="stem" onMouseUp={addHighlight} data-hl-region="stem">
+              <MarkdownContent
+                markdown={q.stem}
+                category={choiceBase.category}
+                packPath={choiceBase.path}
+                highlights={qHighlights}
+                target="stem"
+              />
+            </div>
+
+            {isMCQ ? (
+              <div className="choices">
+                {q.choices.map((choice, c) => {
+                  const isSelected = selected === c;
+                  const mark = revealed ? (c === q.correct ? "ok" : isSelected ? "no" : "") : "";
+                  const pct = revealed ? choicePercent(stat, c, q.choices.length) : null;
+                  return (
+                    <div
+                      key={c}
+                      className={cn("ch", strikethroughs.includes(c) && "el")}
+                      onContextMenu={(e) => strike(c, e)}
+                      onClick={() => choose(c)}
+                    >
+                      <span className={cn("ch-m", mark)}>{mark === "ok" ? "✓" : mark === "no" ? "✕" : ""}</span>
+                      <span className={cn("radio", isSelected && "on")} />
+                      <span className="ch-t">
+                        <b>{choiceLetter(c, activeItem.lang ?? "en")}.</b>{" "}
+                        <span className="ch-x">
+                          <MarkdownContent
+                            markdown={choice}
+                            category={choiceBase.category}
+                            packPath={choiceBase.path}
+                            highlights={[]}
+                            target={`choice-${c}`}
+                          />
+                          {pct !== null ? ` (${pct}%)` : ""}
+                        </span>
+                      </span>
+                    </div>
+                  );
+                })}
+                <div className="ch-bar" />
+              </div>
+            ) : (
+              <div className="uw-written">
+                <div className="tab">{t("uworld.yourAnswer")}</div>
+                <textarea
+                  className="uw-answer"
+                  value={session.writtenDrafts[q.id]?.text ?? ""}
+                  disabled={revealed || session.isReview}
+                  placeholder={t("uworld.answerPlaceholder")}
+                  onChange={(e) => {
+                    const draft = session.writtenDrafts[q.id] ?? { text: "", rubricChecked: [], submitted: false };
+                    onWrittenDraftChange(q.id, { ...draft, text: e.target.value });
+                  }}
+                />
+                {q.rubric && q.rubric.length > 0 && (
+                  <div className="uw-rubric">
+                    <b>{t("uworld.rubric")}</b>
+                    {q.rubric.map((item, r) => (
+                      <label key={r} className="st">
+                        <input
+                          type="checkbox"
+                          checked={!!session.rubricState[q.id]?.[r]}
+                          disabled={revealed || session.isReview}
+                          onChange={() => { haptic("selection"); onRubricToggle(q.id, r); }}
+                        />
+                        {item}
+                      </label>
+                    ))}
+                  </div>
+                )}
+                {!revealed && !session.isReview && (
+                  <button className="submit" disabled={!(session.writtenDrafts[q.id]?.text ?? "").trim()} onClick={submit}>
+                    {t("uworld.submit")}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {!revealed && isTutor && !session.isReview && isMCQ && (
+              <button className="submit" disabled={selected === undefined} onClick={submit}>{t("uworld.submit")}</button>
+            )}
+            {!isTutor && !session.isReview && <div className="hint">{t("uworld.hint")}</div>}
+            {qHighlights.length > 0 && !revealed && (
+              <button className="link" onClick={() => { onHighlightClearAll(); haptic("selection"); }}>{t("uworld.clearHighlights")}</button>
+            )}
+
+            {/* The result banner always sits directly below the question —
+                only the explanation itself moves to the split panel. */}
+            {resultBlock}
+            {!splitExplanation && explanationBlock}
+          </div>
+          {splitExplanation && (
+            <div className="uw-expl" style={{ width: explResize.width ?? 450 }}>
+              <SidebarResizeHandle
+                onPointerDown={explResize.onHandlePointerDown}
+                active={explResize.isResizing}
+                ariaLabel={t("uworld.resizeExplanation")}
+              />
+              {explanationBlock}
+            </div>
+          )}
+          {lab && <UwLabPanel onClose={() => setLab(false)} />}
+        </div>
+
+        <div className="rt-bot">
+          <div className="timer"><b>{timerText}</b><small>{timerSub}</small></div>
+          <div className="bsp" />
+          <button
+            className="tb sm"
+            aria-label={t("uworld.library")}
+            onClick={() => { const first = articleTree.find((n) => n.items.length > 0); if (first) props.onOpenArticle(first.uid); }}
+          >
+            <UwIco n="book" s={24} /><span>{t("uworld.library")}</span>
+          </button>
+          <button className="tb sm" onClick={() => { haptic("light"); setReportOpen(true); }}><UwIco n="chat" s={24} /><span>{t("uworld.report")}</span></button>
+          <button className="tb sm" onClick={() => setModal("suspend")}><span className="susp">❚❚</span><span>{t("uworld.suspend")}</span></button>
+          <button
+            className="tb sm"
+            onClick={() => (session.isReview ? onExitRequest() : setModal("end1"))}
+          >
+            <UwIco n="stop" s={24} />
+            <span>{session.isReview ? t("uworld.exitReview") : t("uworld.endBlock")}</span>
+          </button>
+        </div>
+      </div>
+
+      {calc && <UwCalculator onClose={() => setCalc(false)} />}
+      <ReportTicketDialog open={reportOpen} onOpenChange={setReportOpen} source="qbank" context={reportContext} />
+
+      {modal === "end1" && (
+        <UwModal
+          dark={dark}
+          title={t("uworld.endTest")}
+          actions={<><button className="yes" onClick={() => setModal("end2")}>{t("uworld.yes")}</button><button className="no" onClick={() => setModal(null)}>{t("uworld.no")}</button></>}
+        >
+          <p><b>{t("uworld.endTestQ")}</b></p>
+          <p><b>{t("uworld.endTestHint")}</b></p>
+          {session.questions.some((_qq, j) => !questionIsAnswered(session, session.questions[j], j)) && (
+            <p className="warn">
+              {t("uworld.unanswered", { n: session.questions.filter((_qq, j) => !questionIsAnswered(session, session.questions[j], j)).length })}
+            </p>
+          )}
+        </UwModal>
+      )}
+      {modal === "end2" && (
+        <UwModal
+          dark={dark}
+          title={t("uworld.endTest")}
+          color="#ee5766"
+          actions={<><button className="yes" onClick={endNow}>{t("uworld.yes")}</button><button className="no" onClick={() => setModal(null)}>{t("uworld.no")}</button></>}
+        >
+          <p><b>{t("uworld.finalWarning")}</b></p>
+          <p><b>{t("uworld.finalWarningQ")}</b></p>
+        </UwModal>
+      )}
+      {modal === "timeup" && (
+        <UwModal dark={dark} title={t("uworld.timeUp")} color="#ee5766" actions={<button className="yes" onClick={() => { setModal(null); onTimeUp(); }}>{t("uworld.ok")}</button>}>
+          <p><b>{t("uworld.timeUpBody")}</b></p>
+        </UwModal>
+      )}
+      {modal === "suspend" && (
+        <UwModal
+          dark={dark}
+          title={t("uworld.suspendTest")}
+          actions={<><button className="yes" onClick={onSaveAndExit}>{t("uworld.yes")}</button><button className="no" onClick={() => setModal(null)}>{t("uworld.no")}</button></>}
+        >
+          <p><b>{t("uworld.suspendQ")}</b></p>
+          <p><b>{t("uworld.suspendHint")}</b></p>
+        </UwModal>
+      )}
+      {modal === "settings" && (
+        <UwModal
+          dark={dark}
+          title={t("uworld.settingsTitle")}
+          color="#3a50a4"
+          actions={<button className="yes" onClick={() => setModal(null)}>{t("uworld.close")}</button>}
+        >
+          {/* Interface switch — leave the UWorld runner and return to the
+              standard Osler session view. The preference is persisted, so the
+              next session opens in Osler mode too. */}
+          <div className="uw-iface">
+            <b>{t("qbank.settings.interfaceMode")}</b>
+            <div className="uw-iface-row">
+              <button
+                className="uw-iface-btn on"
+                disabled
+              >
+                {t("qbank.settings.interfaceMode.uworld")}
+              </button>
+              <button
+                className="uw-iface-btn"
+                onClick={() => {
+                  haptic("selection");
+                  updateQuizPrefs({ interfaceMode: "osler" });
+                  setModal(null);
+                }}
+              >
+                {t("uworld.switchToOsler")}
+              </button>
+            </div>
+            <small>{t("uworld.switchToOslerHint")}</small>
+          </div>
+
+          <div className="uw-settings-sep">{t("uworld.runnerOptions")}</div>
+          <label className="st"><input type="checkbox" checked={dark} onChange={(e) => { haptic("selection"); setDark(e.target.checked); }} /> {t("uworld.darkMode")}</label>
+          <label className="st"><input type="checkbox" checked={rev} onChange={(e) => setRev(e.target.checked)} /> {t("uworld.reverseColorOpt")}</label>
+          <label className="st"><input type="checkbox" checked={hlOn} onChange={(e) => setHlOn(e.target.checked)} /> {t("uworld.highlightOpt")}</label>
+          <label className="st"><input type="checkbox" checked={listOpen} onChange={(e) => setListOpen(e.target.checked)} /> {t("uworld.showListOpt")}</label>
+          <label className="st">
+            {t("uworld.textSize")}{" "}
+            <select value={zoom} onChange={(e) => setZoom(Number(e.target.value))}>
+              <option value={1}>{t("uworld.small")}</option>
+              <option value={2}>{t("uworld.medium")}</option>
+              <option value={3}>{t("uworld.large")}</option>
+            </select>
+          </label>
+
+          <div className="uw-settings-sep">{t("uworld.explanationMode")}</div>
+          <div className="uw-iface-row">
+            <button
+              className={cn("uw-iface-btn", quizPrefs.explanationMode === "continuous" && "on")}
+              onClick={() => { haptic("selection"); updateQuizPrefs({ explanationMode: "continuous" }); }}
+            >
+              {t("uworld.explanationMode.continuous")}
+            </button>
+            <button
+              className={cn("uw-iface-btn", quizPrefs.explanationMode === "split" && "on")}
+              onClick={() => { haptic("selection"); updateQuizPrefs({ explanationMode: "split" }); }}
+            >
+              {t("uworld.explanationMode.split")}
+            </button>
+          </div>
+
+          <div className="uw-settings-sep">{t("uworld.sessionOptions")}</div>
+          <label className="st">
+            <input
+              type="checkbox"
+              checked={quizPrefs.autoSubmit}
+              onChange={(e) => { haptic("selection"); updateQuizPrefs({ autoSubmit: e.target.checked }); }}
+            />
+            {t("qbank.settings.autoSubmit")}
+          </label>
+          <label className="st">
+            <input
+              type="checkbox"
+              checked={quizPrefs.autoAdvance}
+              onChange={(e) => { haptic("selection"); updateQuizPrefs({ autoAdvance: e.target.checked }); }}
+            />
+            {t("qbank.settings.autoAdvance")}
+          </label>
+          <label className="st">
+            <input
+              type="checkbox"
+              checked={quizPrefs.confirmFinish}
+              onChange={(e) => { haptic("selection"); updateQuizPrefs({ confirmFinish: e.target.checked }); }}
+            />
+            {t("qbank.settings.confirmFinish")}
+          </label>
+        </UwModal>
+      )}
+    </div>
+  );
+}
