@@ -859,7 +859,7 @@
 }
 
 /* modals */
-.uworld-experience .mo {
+.uworld-portal .mo {
   position: fixed;
   inset: 0;
   background: #0007;
@@ -869,7 +869,7 @@
   padding-top: 30px;
 }
 
-.uworld-experience .mo-box {
+.uworld-portal .mo-box {
   width: 600px;
   height: fit-content;
   background: #fff;
@@ -877,7 +877,7 @@
   color: #666;
 }
 
-.uworld-experience .mo-h {
+.uworld-portal .mo-h {
   color: #fff;
   font-size: 18px;
   padding: 0 20px;
@@ -885,20 +885,20 @@
   line-height: 56px;
 }
 
-.uworld-experience .mo-b {
+.uworld-portal .mo-b {
   padding: 20px 20px 10px;
   font-size: 14px;
 }
 
-.uworld-experience .mo-b p {
+.uworld-portal .mo-b p {
   margin: 0 0 16px;
 }
 
-.uworld-experience .mo-b .warn {
+.uworld-portal .mo-b .warn {
   color: #d9232d;
 }
 
-.uworld-experience .mo-f {
+.uworld-portal .mo-f {
   border-top: 1px solid #ddd;
   padding: 14px 15px;
   text-align: right;
@@ -907,7 +907,7 @@
   gap: 10px;
 }
 
-.uworld-experience .mo-f button {
+.uworld-portal .mo-f button {
   border: 0;
   padding: 0 16px;
   height: 34px;
@@ -916,11 +916,11 @@
   font-size: 14px;
 }
 
-.uworld-experience .mo-f .yes {
+.uworld-portal .mo-f .yes {
   background: #2196f3;
 }
 
-.uworld-experience .mo-f .no {
+.uworld-portal .mo-f .no {
   background: #c8c8c8;
 }
 
@@ -1024,10 +1024,22 @@
 }
 
 @media (max-width: 1023px) {
+  .uworld-experience .rt-body {
+    flex-wrap: wrap;
+    overflow-y: auto;
+  }
+
   .uworld-experience .uw-expl {
     width: 100% !important;
     border-left: 0;
     border-top: 1px solid #999;
+  }
+
+  .uworld-experience .lab {
+    width: 100%;
+    border-left: 0;
+    border-top: 1px solid #999;
+    max-height: 50%;
   }
 }
 
@@ -1137,25 +1149,25 @@
 }
 
 /* settings / confirmation modals follow the dark variant too */
-.uworld-experience.dark .mo-box {
+.uworld-portal.dark .mo-box {
   background: #1b1f28;
   color: #e8eaed;
 }
 
-.uworld-experience.dark .mo-h {
+.uworld-portal.dark .mo-h {
   color: #fff;
 }
 
-.uworld-experience.dark .mo-b,
+.uworld-portal.dark .mo-b,
 .uworld-experience.dark .st {
   color: #e8eaed;
 }
 
-.uworld-experience.dark .mo-f {
+.uworld-portal.dark .mo-f {
   border-top-color: #444b5a;
 }
 
-.uworld-experience.dark .mo-f .no {
+.uworld-portal.dark .mo-f .no {
   background: #4a5160;
 }
 
@@ -1214,4 +1226,40 @@
 .uworld-experience.dark .lab-body th,
 .uworld-experience.dark .lab-body td {
   border-color: #444b5a;
+}
+
+/* Reverse color must still win when dark mode is on — the base .rev rules
+   appear earlier and would otherwise be overridden by equal-specificity .dark. */
+.uworld-experience.dark.rev .rt-body {
+  background: #000;
+  color: #fff;
+}
+
+.uworld-experience.dark.rev .choices {
+  background: #111;
+  border-color: #6aa0e0;
+}
+
+.uworld-experience.dark.rev .ch:hover {
+  background: #222;
+}
+
+.uworld-experience.dark.rev .res,
+.uworld-experience.dark.rev .obj,
+.uworld-experience.dark.rev .mo-box,
+.uworld-experience.dark.rev .uw-expl {
+  background: #151515;
+  color: #fff;
+}
+
+.uworld-experience.dark.rev .res-s b,
+.uworld-experience.dark.rev .stem,
+.uworld-experience.dark.rev .hint {
+  color: #ddd;
+}
+
+.uworld-experience.dark.rev .tab {
+  background: #222;
+  color: #ccc;
+  border-color: #444;
 }

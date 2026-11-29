@@ -910,6 +910,7 @@ export const ar = {
     "uworld.yourAnswer": "إجابتك",
     "uworld.answerPlaceholder": "اكتب إجابتك هنا…",
     "uworld.rubric": "قائمة التحقق",
+    "uworld.submitted": "تم الإرسال",
     "uworld.reverseColorOpt": "عكس الألوان",
     "uworld.highlightOpt": "إبراز النص المحدد",
     "uworld.showListOpt": "إظهار قائمة الأسئلة",

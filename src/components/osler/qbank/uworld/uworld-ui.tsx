@@ -1,6 +1,8 @@
 "use client";
 
 import * as React from "react";
+import { createPortal } from "react-dom";
+import { useI18n } from "@/components/osler/i18n-provider";
 
 /** Verbatim port of the reference clone's toolbar icon set. */
 export function UwIco({ n, s = 26 }: { n: string; s?: number }) {
@@ -45,6 +47,7 @@ export function UwFlag({ on }: { on: boolean }) {
 
 /** Verbatim port of the reference clone's draggable calculator. */
 export function UwCalculator({ onClose }: { onClose: () => void }) {
+  const { t } = useI18n();
   const [pos, setPos] = React.useState({ x: 0, y: 0 });
   const [disp, setDisp] = React.useState("0");
   const [acc, setAcc] = React.useState<number | null>(null);
@@ -103,7 +106,7 @@ export function UwCalculator({ onClose }: { onClose: () => void }) {
         onPointerMove={(e) => drag.current && setPos({ x: e.clientX - drag.current.dx, y: e.clientY - drag.current.dy })}
         onPointerUp={() => { drag.current = null; }}
       >
-        Calculator
+        {t("uworld.calculator")}
         <button className="x" onClick={onClose} onPointerDown={(e) => e.stopPropagation()}>✕</button>
       </div>
       <div className="calc-b">
@@ -145,6 +148,7 @@ export const UW_LAB_TABS: Record<string, Array<[string, string]>> = {
 };
 
 export function UwLabPanel({ onClose }: { onClose: () => void }) {
+  const { t } = useI18n();
   const [tab, setTab] = React.useState("Serum");
   const [q, setQ] = React.useState("");
   const [si, setSi] = React.useState(false);
@@ -152,8 +156,8 @@ export function UwLabPanel({ onClose }: { onClose: () => void }) {
   return (
     <div className="lab">
       <div className="lab-top">
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="" aria-label="search lab values" />
-        <label><input type="checkbox" checked={si} onChange={(e) => setSi(e.target.checked)} /> SI Reference Intervals</label>
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="" aria-label={t("uworld.labValues")} />
+        <label><input type="checkbox" checked={si} onChange={(e) => setSi(e.target.checked)} /> {t("uworld.siIntervals")}</label>
         <button className="x" onClick={onClose}>✕</button>
       </div>
       <div className="lab-tabs">
@@ -163,10 +167,10 @@ export function UwLabPanel({ onClose }: { onClose: () => void }) {
       </div>
       <div className="lab-body">
         <table>
-          <thead><tr><th>{tab}</th><th>Reference Range</th></tr></thead>
+          <thead><tr><th>{tab}</th><th>{t("uworld.referenceRange")}</th></tr></thead>
           <tbody>
             {rows.map(([a, b]) => (
-              <tr key={a}><td>{a}</td><td>{si ? b + " (SI placeholder)" : b}</td></tr>
+              <tr key={a}><td>{a}</td><td>{si ? `${b} (${t("uworld.siIntervals")})` : b}</td></tr>
             ))}
           </tbody>
         </table>
@@ -178,21 +182,28 @@ export function UwLabPanel({ onClose }: { onClose: () => void }) {
 export function UwModal({
   title,
   color = "#f8a858",
+  dark = false,
   children,
   actions,
 }: {
   title: string;
   color?: string;
+  dark?: boolean;
   children: React.ReactNode;
   actions: React.ReactNode;
 }) {
-  return (
-    <div className="mo">
-      <div className="mo-box">
+  // Portal to body so the runner's full-screen stacking context cannot trap
+  // its own modals beneath studio dialogs mounted later at the same z-index.
+  return createPortal(
+    <div className={dark ? "uworld-portal dark" : "uworld-portal"}>
+      <div className="mo">
+        <div className="mo-box" role="dialog" aria-modal="true" aria-label={title}>
         <div className="mo-h" style={{ background: color }}>{title}</div>
-        <div className="mo-b">{children}</div>
-        <div className="mo-f">{actions}</div>
+          <div className="mo-b">{children}</div>
+          <div className="mo-f">{actions}</div>
+        </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

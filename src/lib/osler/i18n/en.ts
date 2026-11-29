@@ -909,6 +909,7 @@ export const en = {
     "uworld.yourAnswer": "Your answer",
     "uworld.answerPlaceholder": "Type your answer here…",
     "uworld.rubric": "Checklist",
+    "uworld.submitted": "Submitted",
     "uworld.reverseColorOpt": "Reverse color",
     "uworld.highlightOpt": "Highlight selected text",
     "uworld.showListOpt": "Show question list",

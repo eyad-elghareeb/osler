@@ -13,7 +13,7 @@
 import * as React from "react";
 import type { QuizView } from "../quiz-view";
 import { MarkdownContent } from "../markdown-content";
-import { questionAssetBase } from "../shared";
+import { questionAssetBase, questionTimeKey, choiceLetter } from "../shared";
 import { questionIsAnswered, questionIsCorrect } from "../results-analytics";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { ReportTicketDialog } from "@/components/osler/report-ticket-dialog";
@@ -129,7 +129,9 @@ export function UWorldQuizView(props: Props) {
   const selected = session.answers[idx];
   const flagged = !!session.flagged[idx];
   const revealed = !!session.isReview || !!session.revealed[idx];
-  const isMCQ = !!q && q.correct >= 0;
+  // Scheduled exam items are key-stripped (correct: -1) but still carry
+  // choices — they must render as MCQs, not as written prompts.
+  const isMCQ = !!q && (q.correct >= 0 || (!!session.examAttempt && q.choices.length > 0));
   const correct = revealed && selected === q?.correct;
   const isTimed = session.mode === "timed";
   const isTutor = session.mode === "tutor";
@@ -168,14 +170,23 @@ export function UWorldQuizView(props: Props) {
   // Live clock for the UWorld-style timer strings. Exam deadlines are absolute
   // and pause-adjusted in SessionData, so this stays correct across refreshes.
   React.useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(id);
+    const sync = () => setNow(Date.now());
+    const id = window.setInterval(sync, 1000);
+    // A frozen tab resumes with a stale clock — resync immediately so an
+    // exam deadline can't appear to jump or fire late.
+    document.addEventListener("visibilitychange", sync);
+    window.addEventListener("focus", sync);
+    return () => {
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", sync);
+      window.removeEventListener("focus", sync);
+    };
   }, []);
 
   const remainingSec = React.useMemo(() => {
     if (session.isReview) return 0;
-    if (session.timeEndsAt) return Math.max(0, Math.floor((session.timeEndsAt - now) / 1000));
-    return Math.max(0, Math.floor((session.examTimeRemaining - (now - session.startedAt)) / 1000));
+    if (session.timeEndsAt) return Math.max(0, Math.ceil((session.timeEndsAt - now) / 1000));
+    return Math.max(0, Math.ceil((session.examTimeRemaining - (now - session.startedAt)) / 1000));
   }, [session.isReview, session.timeEndsAt, session.examTimeRemaining, session.startedAt, now]);
   const elapsedSec = React.useMemo(
     () => Math.max(0, Math.floor((now - session.startedAt - (session.pausedMs ?? 0)) / 1000)),
@@ -203,7 +214,7 @@ export function UWorldQuizView(props: Props) {
 
   const statKey = q ? `${q.sourceUid ?? activeItem.uid}::${q.id}` : "";
   const stat: QuestionChoiceStats | undefined = statKey ? peerStats?.[statKey] : undefined;
-  const questionSec = q ? Math.floor((session.questionTimes?.[q.id] ?? 0) / 1000) : 0;
+  const questionSec = q ? Math.floor((session.questionTimes?.[questionTimeKey(q)] ?? session.questionTimes?.[q.id] ?? 0) / 1000) : 0;
   /** The "answered correctly" figure comes from the same peer aggregate the
    *  choice percentages use — never from this learner's own outcome. */
   const peerCorrectPct =
@@ -222,7 +233,9 @@ export function UWorldQuizView(props: Props) {
     onSelect(c);
   };
   const submit = () => {
-    if (session.isReview || revealed || !isTutor || selected === undefined) return;
+    if (session.isReview || revealed || !isTutor || !q) return;
+    if (isMCQ && selected === undefined) return;
+    if (!isMCQ && !(session.writtenDrafts[q.id]?.text ?? "").trim()) return;
     haptic("success");
     onSubmit();
   };
@@ -236,10 +249,11 @@ export function UWorldQuizView(props: Props) {
   // Keyboard: A-E / 1-5 select, arrows move, Enter submits — exactly the clone.
   React.useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (modal || /INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement)?.tagName ?? "")) return;
+      if (modal || reportOpen || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (/INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement)?.tagName ?? "")) return;
       const k = e.key.toUpperCase();
-      if (e.key === "ArrowRight") { e.preventDefault(); onNext(); }
-      else if (e.key === "ArrowLeft") { e.preventDefault(); onPrev(); }
+      if (e.key === "ArrowRight") { e.preventDefault(); handleNext(); }
+      else if (e.key === "ArrowLeft") { e.preventDefault(); haptic("selection"); onPrev(); }
       else if (LETTERS.includes(k) && LETTERS.indexOf(k) < (q?.choices.length ?? 0)) { e.preventDefault(); choose(LETTERS.indexOf(k)); }
       else if (/^[1-9]$/.test(k) && Number(k) - 1 < (q?.choices.length ?? 0)) { e.preventDefault(); choose(Number(k) - 1); }
       else if (e.key === "Enter") { e.preventDefault(); submit(); }
@@ -247,6 +261,19 @@ export function UWorldQuizView(props: Props) {
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
   }); // intentional: reads fresh render state each time, like the reference
+
+  // The studio's Next handler calls requestFinish on the last question, which
+  // would end the attempt without this runner's own confirmation. Keep the
+  // UWorld two-step End Test flow instead.
+  const handleNext = () => {
+    if (idx >= session.questions.length - 1) {
+      if (session.isReview) onExitRequest();
+      else setModal("end1");
+      return;
+    }
+    haptic("selection");
+    onNext();
+  };
 
   const endNow = () => {
     setModal(null);
@@ -305,8 +332,8 @@ export function UWorldQuizView(props: Props) {
 
   const listItem = (_x: unknown, j: number) => {
     const item = session.questions[j];
-    const ans = session.answers[j];
     const anRevealed = !!session.isReview || !!session.revealed[j];
+    const rowIsMCQ = item.correct >= 0 || (!!session.examAttempt && item.choices.length > 0);
     const isCorrect = anRevealed && questionIsCorrect(session, item, j);
     const answered = questionIsAnswered(session, item, j);
     return (
@@ -321,7 +348,7 @@ export function UWorldQuizView(props: Props) {
               <path d="M6 24V3" stroke="#555" strokeWidth="2" />
               <path d="M6 4c4-2 7 2 12 0v10c-5 2-8-2-12 0z" fill="#c8242b" />
             </svg>
-          ) : anRevealed && isMCQ ? (
+          ) : anRevealed && rowIsMCQ ? (
             <span className={isCorrect ? "ok" : "no"}>{isCorrect ? "✓" : "✕"}</span>
           ) : answered ? (
             <span className="dot done">•</span>
@@ -340,12 +367,12 @@ export function UWorldQuizView(props: Props) {
     <div className={cn("res", correct && "good")}>
       <div className="res-c">
         <div className="big">
-          {correct ? t("uworld.correct") : selected === undefined ? t("uworld.omitted") : t("uworld.incorrect")}
+          {!isMCQ ? t("uworld.submitted") : correct ? t("uworld.correct") : selected === undefined ? t("uworld.omitted") : t("uworld.incorrect")}
         </div>
         <small>{t("uworld.correctAnswer")}</small>
-        <div>{isMCQ ? LETTERS[q.correct] : "—"}</div>
+        <div>{isMCQ && q.correct >= 0 ? choiceLetter(q.correct, activeItem.lang ?? "en") : "—"}</div>
       </div>
-      <div className="res-s"><i>▮▮▮</i><div><b>{peerCorrectPct !== null ? `${peerCorrectPct}%` : questionIsCorrect(session, q, idx) ? "100%" : "0%"}</b><small>{t("uworld.answeredCorrectly")}</small></div></div>
+      {isMCQ && <div className="res-s"><i>▮▮▮</i><div><b>{peerCorrectPct !== null ? `${peerCorrectPct}%` : questionIsCorrect(session, q, idx) ? "100%" : "0%"}</b><small>{t("uworld.answeredCorrectly")}</small></div></div>}
       <div className="res-s"><i>◔</i><div><b>{questionSec} secs</b><small>{t("uworld.timeSpent")}</small></div></div>
       <div className="res-s"><i>▦</i><div><b>{new Date(session.startedAt).toLocaleDateString()}</b><small>{t("uworld.lastUpdated")}</small></div></div>
     </div>
@@ -395,6 +422,7 @@ export function UWorldQuizView(props: Props) {
           </label>
           <button
             className={cn("tb", strikeMode && "on")}
+            aria-pressed={strikeMode}
             onClick={() => { haptic("selection"); setStrikeMode((v) => !v); }}
             title={t("uworld.crossOutHint")}
           >
@@ -404,8 +432,8 @@ export function UWorldQuizView(props: Props) {
           <button className="tb" disabled={idx === 0} onClick={onPrev}>
             <UwIco n="prev" /><span>{t("uworld.previous")}</span>
           </button>
-          <button className="tb" disabled={idx >= session.questions.length - 1} onClick={onNext}>
-            <UwIco n="next" /><span>{t("uworld.next")}</span>
+          <button className="tb" onClick={handleNext}>
+            <UwIco n="next" /><span>{idx >= session.questions.length - 1 ? t("uworld.endBlock") : t("uworld.next")}</span>
           </button>
           <div className="tb-sp2" />
           <button
@@ -415,10 +443,10 @@ export function UWorldQuizView(props: Props) {
             <UwIco n="full" /><span>{t("uworld.fullScreen")}</span>
           </button>
           <button className="tb" onClick={() => props.onToggleAiAssistant()}><UwIco n="chat" /><span>{t("uworld.assistant")}</span></button>
-          <button className={cn("tb", lab && "on")} onClick={() => setLab((v) => !v)}><UwIco n="flask" /><span>{t("uworld.labValues")}</span></button>
+          <button className={cn("tb", lab && "on")} aria-pressed={lab} onClick={() => { haptic("selection"); setLab((v) => !v); }}><UwIco n="flask" /><span>{t("uworld.labValues")}</span></button>
           <button className="tb" onClick={() => { haptic("selection"); props.onToggleNotes(); }}><UwIco n="notes" /><span>{t("uworld.notes")}</span></button>
-          <button className={cn("tb", calc && "on")} onClick={() => setCalc((v) => !v)}><UwIco n="calc" /><span>{t("uworld.calculator")}</span></button>
-          <button className="tb" onClick={() => setRev((v) => !v)}><UwIco n="contrast" /><span>{t("uworld.reverseColor")}</span></button>
+          <button className={cn("tb", calc && "on")} aria-pressed={calc} onClick={() => { haptic("selection"); setCalc((v) => !v); }}><UwIco n="calc" /><span>{t("uworld.calculator")}</span></button>
+          <button className="tb" aria-pressed={rev} onClick={() => { haptic("selection"); setRev((v) => !v); }}><UwIco n="contrast" /><span>{t("uworld.reverseColor")}</span></button>
           <button className="tb zoom" onClick={() => setZoom(zoom % 3 + 1)}>
             <span className="zz">
               <b className={zoom === 1 ? "on" : ""} style={{ fontSize: 11 }}>A</b>
@@ -458,7 +486,17 @@ export function UWorldQuizView(props: Props) {
                       <span className={cn("ch-m", mark)}>{mark === "ok" ? "✓" : mark === "no" ? "✕" : ""}</span>
                       <span className={cn("radio", isSelected && "on")} />
                       <span className="ch-t">
-                        <b>{LETTERS[c]}.</b> <span className="ch-x">{choice}{pct !== null ? ` (${pct}%)` : ""}</span>
+                        <b>{choiceLetter(c, activeItem.lang ?? "en")}.</b>{" "}
+                        <span className="ch-x">
+                          <MarkdownContent
+                            markdown={choice}
+                            category={choiceBase.category}
+                            packPath={choiceBase.path}
+                            highlights={[]}
+                            target={`choice-${c}`}
+                          />
+                          {pct !== null ? ` (${pct}%)` : ""}
+                        </span>
                       </span>
                     </div>
                   );
@@ -502,7 +540,7 @@ export function UWorldQuizView(props: Props) {
               </div>
             )}
 
-            {!revealed && isTutor && !session.isReview && (
+            {!revealed && isTutor && !session.isReview && isMCQ && (
               <button className="submit" disabled={selected === undefined} onClick={submit}>{t("uworld.submit")}</button>
             )}
             {!isTutor && !session.isReview && <div className="hint">{t("uworld.hint")}</div>}
@@ -555,6 +593,7 @@ export function UWorldQuizView(props: Props) {
 
       {modal === "end1" && (
         <UwModal
+          dark={dark}
           title={t("uworld.endTest")}
           actions={<><button className="yes" onClick={() => setModal("end2")}>{t("uworld.yes")}</button><button className="no" onClick={() => setModal(null)}>{t("uworld.no")}</button></>}
         >
@@ -569,6 +608,7 @@ export function UWorldQuizView(props: Props) {
       )}
       {modal === "end2" && (
         <UwModal
+          dark={dark}
           title={t("uworld.endTest")}
           color="#ee5766"
           actions={<><button className="yes" onClick={endNow}>{t("uworld.yes")}</button><button className="no" onClick={() => setModal(null)}>{t("uworld.no")}</button></>}
@@ -578,12 +618,13 @@ export function UWorldQuizView(props: Props) {
         </UwModal>
       )}
       {modal === "timeup" && (
-        <UwModal title={t("uworld.timeUp")} color="#ee5766" actions={<button className="yes" onClick={() => { setModal(null); onTimeUp(); }}>{t("uworld.ok")}</button>}>
+        <UwModal dark={dark} title={t("uworld.timeUp")} color="#ee5766" actions={<button className="yes" onClick={() => { setModal(null); onTimeUp(); }}>{t("uworld.ok")}</button>}>
           <p><b>{t("uworld.timeUpBody")}</b></p>
         </UwModal>
       )}
       {modal === "suspend" && (
         <UwModal
+          dark={dark}
           title={t("uworld.suspendTest")}
           actions={<><button className="yes" onClick={onSaveAndExit}>{t("uworld.yes")}</button><button className="no" onClick={() => setModal(null)}>{t("uworld.no")}</button></>}
         >
@@ -593,6 +634,7 @@ export function UWorldQuizView(props: Props) {
       )}
       {modal === "settings" && (
         <UwModal
+          dark={dark}
           title={t("uworld.settingsTitle")}
           color="#3a50a4"
           actions={<button className="yes" onClick={() => setModal(null)}>{t("uworld.close")}</button>}
