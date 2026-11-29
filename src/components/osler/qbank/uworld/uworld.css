@@ -414,6 +414,14 @@
   border-left-color: #2e9a3a;
 }
 
+.uworld-experience .res.omitted {
+  border-left-color: #5b93d3;
+}
+
+.uworld-experience .res.omitted .big {
+  color: #5b93d3;
+}
+
 .uworld-experience .res-c {
   min-width: 150px;
 }

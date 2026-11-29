@@ -48,6 +48,13 @@ function loadUwPrefs(): UwPrefs {
   }
 }
 
+function fmtSpent(sec: number) {
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return m > 0 ? `${String(m).padStart(2, "0")} min, ${String(r).padStart(2, "0")} secs` : `${r} secs`;
+}
+
 function fmt(sec: number) {
   const s = Math.max(0, Math.floor(sec));
   const h = Math.floor(s / 3600);
@@ -364,7 +371,7 @@ export function UWorldQuizView(props: Props) {
   if (!q) return null;
 
   const resultBlock = revealed ? (
-    <div className={cn("res", correct && "good")}>
+    <div className={cn("res", correct && "good", !isMCQ || selected === undefined ? "omitted" : "")}>
       <div className="res-c">
         <div className="big">
           {!isMCQ ? t("uworld.submitted") : correct ? t("uworld.correct") : selected === undefined ? t("uworld.omitted") : t("uworld.incorrect")}
@@ -373,7 +380,7 @@ export function UWorldQuizView(props: Props) {
         <div>{isMCQ && q.correct >= 0 ? choiceLetter(q.correct, activeItem.lang ?? "en") : "—"}</div>
       </div>
       {isMCQ && <div className="res-s"><i>▮▮▮</i><div><b>{peerCorrectPct !== null ? `${peerCorrectPct}%` : questionIsCorrect(session, q, idx) ? "100%" : "0%"}</b><small>{t("uworld.answeredCorrectly")}</small></div></div>}
-      <div className="res-s"><i>◔</i><div><b>{questionSec} secs</b><small>{t("uworld.timeSpent")}</small></div></div>
+      <div className="res-s"><i>◔</i><div><b>{fmtSpent(questionSec)}</b><small>{t("uworld.timeSpent")}</small></div></div>
       <div className="res-s"><i>▦</i><div><b>{new Date(session.startedAt).toLocaleDateString()}</b><small>{t("uworld.lastUpdated")}</small></div></div>
     </div>
   ) : null;
