@@ -496,7 +496,7 @@ export function UWorldQuizView(props: Props) {
             aria-label={t("uworld.library")}
             onClick={() => { const first = articleTree.find((n) => n.items.length > 0); if (first) props.onOpenArticle(first.uid); }}
           >
-            <UwIco n="book" s={24} />
+            <UwIco n="book" s={24} /><span>{t("uworld.library")}</span>
           </button>
           <button className="tb sm" onClick={() => { haptic("light"); setReportOpen(true); }}><UwIco n="chat" s={24} /><span>{t("uworld.report")}</span></button>
           <button className="tb sm" onClick={() => setModal("suspend")}><span className="susp">❚❚</span><span>{t("uworld.suspend")}</span></button>
