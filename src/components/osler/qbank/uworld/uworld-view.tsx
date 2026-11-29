@@ -13,7 +13,7 @@
 import * as React from "react";
 import type { QuizView } from "../quiz-view";
 import { MarkdownContent } from "../markdown-content";
-import { questionAssetBase, questionTimeKey, choiceLetter } from "../shared";
+import { questionAssetBase, questionTimeKey, choiceLetter, imageListOf, ContentImageFigure } from "../shared";
 import { questionIsAnswered, questionIsCorrect } from "../results-analytics";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { ReportTicketDialog } from "@/components/osler/report-ticket-dialog";
@@ -112,7 +112,6 @@ export function UWorldQuizView(props: Props) {
   const [zoom, setZoom] = React.useState(prefs.zoom ?? 1);
   const [modal, setModal] = React.useState<"end1" | "end2" | "settings" | "suspend" | "timeup" | null>(null);
   const [hlOn, setHlOn] = React.useState(prefs.hlOn ?? true);
-  const [strikeMode, setStrikeMode] = React.useState(false);
   const [lab, setLab] = React.useState(false);
   const [calc, setCalc] = React.useState(false);
   const [reportOpen, setReportOpen] = React.useState(false);
@@ -232,10 +231,6 @@ export function UWorldQuizView(props: Props) {
 
   const choose = (c: number) => {
     if (session.isReview || revealed || !q) return;
-    if (strikeMode) {
-      strike(c);
-      return;
-    }
     haptic("selection");
     onSelect(c);
   };
@@ -389,6 +384,19 @@ export function UWorldQuizView(props: Props) {
     <>
       <div className="tab">{t("uworld.explanation")}</div>
       <div className="expl">
+        {imageListOf(q.explanationImages).length > 0 && (
+          <div className="uw-images">
+            {imageListOf(q.explanationImages).map((img) => (
+              <ContentImageFigure
+                key={img.src}
+                img={img}
+                category={choiceBase.category}
+                path={choiceBase.path}
+                className="uw-image"
+              />
+            ))}
+          </div>
+        )}
         {q.explanation ? (
           <MarkdownContent
             markdown={q.explanation}
@@ -427,14 +435,6 @@ export function UWorldQuizView(props: Props) {
             <UwFlag on={flagged} />
             <span>{t("uworld.mark")}</span>
           </label>
-          <button
-            className={cn("tb", strikeMode && "on")}
-            aria-pressed={strikeMode}
-            onClick={() => { haptic("selection"); setStrikeMode((v) => !v); }}
-            title={t("uworld.crossOutHint")}
-          >
-            <UwIco n="strike" /><span>{t("uworld.crossOut")}</span>
-          </button>
           <div className="tb-sp" />
           <button className="tb" disabled={idx === 0} onClick={onPrev}>
             <UwIco n="prev" /><span>{t("uworld.previous")}</span>
@@ -467,6 +467,21 @@ export function UWorldQuizView(props: Props) {
 
         <div className="rt-body">
           <div className="rt-q">
+            {/* Stem images — same resolver as the standard Osler view, so
+                bare filenames resolve against the pack's images/ folder. */}
+            {imageListOf(q.images).length > 0 && (
+              <div className="uw-images">
+                {imageListOf(q.images).map((img) => (
+                  <ContentImageFigure
+                    key={img.src}
+                    img={img}
+                    category={choiceBase.category}
+                    path={choiceBase.path}
+                    className="uw-image"
+                  />
+                ))}
+              </div>
+            )}
             <div className="stem" onMouseUp={addHighlight} data-hl-region="stem">
               <MarkdownContent
                 markdown={q.stem}
@@ -504,6 +519,19 @@ export function UWorldQuizView(props: Props) {
                           />
                           {pct !== null ? ` (${pct}%)` : ""}
                         </span>
+                        {imageListOf(q.choiceImages?.[c]).length > 0 && (
+                          <span className="uw-choice-images">
+                            {imageListOf(q.choiceImages?.[c]).map((img) => (
+                              <ContentImageFigure
+                                key={img.src}
+                                img={img}
+                                category={choiceBase.category}
+                                path={choiceBase.path}
+                                className="uw-choice-image"
+                              />
+                            ))}
+                          </span>
+                        )}
                       </span>
                     </div>
                   );

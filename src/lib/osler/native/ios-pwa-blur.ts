@@ -1,0 +1,69 @@
+/**
+ * iOS 27 installed-PWA top blur workaround — user-facing control.
+ *
+ * The strip itself is created pre-paint by IOS_PWA_BLUR_FIX_SCRIPT in the
+ * root layout. This module owns the persisted opt-out and is the only place
+ * that tears the strip down / puts it back at runtime.
+ *
+ * Everything here is a no-op unless `navigator.standalone === true`, which
+ * is Apple-only and true only for a Home Screen installed PWA. Android,
+ * desktop and iOS Safari tabs are never touched.
+ */
+
+const FIX_KEY = "osler-ios-pwa-blur-fix-enabled";
+const FIX_EVENT = "osler-ios-pwa-blur-fix-changed";
+const STRIP_CLASS = "osler-ios-pwa-blur-fix";
+const INSET = "12px";
+
+export function isIosStandalonePwa(): boolean {
+  if (typeof window === "undefined") return false;
+  return (window.navigator as Navigator & { standalone?: boolean }).standalone === true;
+}
+
+export function isIosPwaBlurFixEnabled(): boolean {
+  if (typeof window === "undefined") return true;
+  try {
+    return window.localStorage.getItem(FIX_KEY) !== "false";
+  } catch {
+    return true;
+  }
+}
+
+/** Idempotent DOM publication — mirror of the pre-paint layout script. */
+export function applyIosPwaBlurFix(enabled: boolean): void {
+  if (typeof document === "undefined" || !isIosStandalonePwa()) return;
+  const html = document.documentElement;
+  const existing = document.querySelector<HTMLElement>(`.${STRIP_CLASS}`);
+
+  if (enabled) {
+    if (!existing) {
+      const el = document.createElement("div");
+      el.className = STRIP_CLASS;
+      el.setAttribute("aria-hidden", "true");
+      (document.body ?? html).appendChild(el);
+    }
+    html.dataset.iosPwaBlurFix = "on";
+    html.style.setProperty("--osler-top-inset", INSET);
+  } else {
+    existing?.remove();
+    delete html.dataset.iosPwaBlurFix;
+    html.style.removeProperty("--osler-top-inset");
+  }
+}
+
+export function setIosPwaBlurFixEnabled(enabled: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(FIX_KEY, String(enabled));
+  } catch {
+    /* private mode / quota — preference stays session-only */
+  }
+  applyIosPwaBlurFix(enabled);
+  window.dispatchEvent(new CustomEvent(FIX_EVENT));
+}
+
+export function subscribeIosPwaBlurFix(listener: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  window.addEventListener(FIX_EVENT, listener);
+  return () => window.removeEventListener(FIX_EVENT, listener);
+}

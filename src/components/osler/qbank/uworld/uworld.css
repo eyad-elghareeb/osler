@@ -314,6 +314,33 @@
   margin: 0 -1px;
 }
 
+/* question / choice / explanation images — resolved by Osler's pack resolver */
+.uworld-experience .uw-images {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.uworld-experience .uw-image,
+.uworld-experience .uw-choice-image {
+  display: block;
+  max-width: 100%;
+  max-height: 320px;
+  width: auto;
+}
+
+.uworld-experience .uw-choice-images {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.uworld-experience .uw-choice-image {
+  max-height: 200px;
+}
+
 /* written / rubric questions */
 .uworld-experience .uw-written {
   margin-top: 12px;

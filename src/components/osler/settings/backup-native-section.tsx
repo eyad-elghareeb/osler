@@ -2,13 +2,13 @@
 
 import * as React from "react";
 
-import { Gauge, FileArchive, Vibrate, SwitchCamera, Sun, Wifi, GlassWater } from "lucide-react";
+import { Gauge, FileArchive, Vibrate, SwitchCamera, Sun, Wifi, GlassWater, Smartphone } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { FileSyncPanel } from "@/components/osler/sync/file-sync-panel";
 import { useI18n } from "@/components/osler/i18n-provider";
 import { cn } from "@/lib/utils";
-import { isHapticsEnabled, setHapticsEnabled, haptic, isViewTransitionsSupported, isWakeLockSupported, subscribeWakeLockState, isBlurEffectsEnabled, setBlurEffectsEnabled } from "@/lib/osler/native";
+import { isHapticsEnabled, setHapticsEnabled, haptic, isViewTransitionsSupported, isWakeLockSupported, subscribeWakeLockState, isBlurEffectsEnabled, setBlurEffectsEnabled, isIosStandalonePwa, isIosPwaBlurFixEnabled, setIosPwaBlurFixEnabled, subscribeIosPwaBlurFix } from "@/lib/osler/native";
 import { isAnimationsEnabled, setAnimationsEnabled } from "@/lib/osler/motion";
 export function BackupSettingsSection() {
   const { t } = useI18n();
@@ -35,6 +35,8 @@ export function NativeSettingsSection() {
   const [animationsOn, setAnimationsOn] = React.useState(true);
   const [blurOn, setBlurOn] = React.useState(false);
   const [wakeLockOn, setWakeLockOn] = React.useState(false);
+  const [iosPwa, setIosPwa] = React.useState(false);
+  const [iosBlurFixOn, setIosBlurFixOn] = React.useState(true);
 
   // Hydrate initial state from the lib helpers.
   React.useEffect(() => {
@@ -42,7 +44,11 @@ export function NativeSettingsSection() {
     setVtOn(isViewTransitionsSupported());
     setAnimationsOn(isAnimationsEnabled());
     setBlurOn(isBlurEffectsEnabled());
-    return subscribeWakeLockState(setWakeLockOn);
+    setIosPwa(isIosStandalonePwa());
+    setIosBlurFixOn(isIosPwaBlurFixEnabled());
+    const unsubFix = subscribeIosPwaBlurFix(() => setIosBlurFixOn(isIosPwaBlurFixEnabled()));
+    const unsubWake = subscribeWakeLockState(setWakeLockOn);
+    return () => { unsubFix(); unsubWake(); };
   }, []);
 
   const toggleHaptics = () => {
@@ -64,6 +70,13 @@ export function NativeSettingsSection() {
     const next = !blurOn;
     setBlurOn(next);
     setBlurEffectsEnabled(next);
+    haptic(next ? "success" : "light");
+  };
+
+  const toggleIosBlurFix = () => {
+    const next = !iosBlurFixOn;
+    setIosBlurFixOn(next);
+    setIosPwaBlurFixEnabled(next);
     haptic(next ? "success" : "light");
   };
 
@@ -196,6 +209,31 @@ export function NativeSettingsSection() {
           </div>
         </div>
       </Card>
+
+      {/* iOS installed-PWA top blur workaround — iOS standalone only */}
+      {iosPwa && (
+        <Card className="p-5">
+          <div className="flex items-start gap-3">
+            <div className="size-9 rounded-lg bg-primary/10 text-primary flex items-center justify-center shrink-0">
+              <Smartphone className="size-4" />
+            </div>
+            <div className="flex-1 min-w-0">
+              <h3 className="text-sm font-semibold">{t("native.iosBlur.title")}</h3>
+              <p className="text-xs text-muted-foreground mt-1 mb-3 leading-relaxed">
+                {t("native.iosBlur.desc")}
+              </p>
+              <ToggleSwitch
+                checked={iosBlurFixOn}
+                onChange={toggleIosBlurFix}
+                label={t("native.iosBlur.enable")}
+              />
+              <p className="text-[11px] text-muted-foreground/70 mt-2">
+                {t("native.iosBlur.onlyHint")}
+              </p>
+            </div>
+          </div>
+        </Card>
+      )}
 
       {/* Wake Lock info (read-only) */}
       <Card className="p-5">
