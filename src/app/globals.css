@@ -1408,20 +1408,34 @@ html[data-wco="on"] .osler-wco-bar :is(
     height: -webkit-fill-available;
   }
 }
-/* ── iPadOS 26 standalone-PWA top smear (documented Sep 2026, no fix) ─────
- * WHAT: the top ~1rem of fullscreen/maximized PWA windows smears fixed top
- * bars. Verified OS-side, not our rendering: reproduces with opaque bars,
- * zero filters, and trivial DOM (/login), while the identical build renders
- * sharp in Safari tabs and small windows. iOS 26.1+ ignores the
- * status-bar-style meta (WebKit bug 301994) and Liquid Glass bleeds from
- * system UI into web content (SO 79673815); env(top) reports 0px in
- * fullscreen PWA. No shared CSS fix exists as of Sep 2026.
- * VERDICT: live with it — a solid bleed spacer was proven to work (16px
- * clears it) but rejected for the wasted vertical space. Revisit if Apple
- * patches the regression or env() starts reporting.
- * Kept hardening that stays: standalone shell pinned to 100vh (bottom
- * band), single-owner safe-area insets, root 100vh for real cover
- * engagement, deterministic dvh shell height. */
+/* ── iOS 27 standalone-PWA top blur workaround ───────────────────────────
+ * WebKit suppresses the system blur only while a visible fixed/sticky
+ * element at the top edge gives it a solid colour to extend into. The strip
+ * must sit within 4px of the top, span ~90% of the width and be >10px tall.
+ * It is appended by IOS_PWA_BLUR_FIX_SCRIPT only when navigator.standalone
+ * is true — installed iOS PWAs only — and is position:fixed, so it costs no
+ * usable layout space. Safari tabs, Android and desktop never get the node.
+ * A solid 16px spacer was proven effective earlier but wasted vertical
+ * space; this strip lives inside the already-unusable status-bar band. */
+.osler-ios-pwa-blur-fix {
+  position: fixed;
+  top: 0;
+  left: 5%;
+  width: 90%;
+  height: 12px;
+  background: var(--background);
+  z-index: 99;
+  pointer-events: none;
+}
+
+/* Match the immersive headers that bleed under the status bar. */
+body:has([data-walkthrough="qbank-session-bar"]) .osler-ios-pwa-blur-fix {
+  background: var(--primary);
+}
+
+body:has(.uworld-experience) .osler-ios-pwa-blur-fix {
+  background: #3a50a4;
+}
 
 /* ── Mobile touch / scroll behavior ───────────────────────────────────────
  * Phones have their own overscroll physics (rubber-banding on iOS). For
