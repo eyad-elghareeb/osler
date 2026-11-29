@@ -143,6 +143,23 @@
   justify-content: center;
 }
 
+/* Keep the full tool cluster usable on tablet widths — drop the captions
+   before the bar can overflow, as the reference runner is desktop-only. */
+@media (max-width: 1180px) {
+  .uworld-experience .tb:not(.menu) span,
+  .uworld-experience .tb-info small {
+    display: none;
+  }
+
+  .uworld-experience .tb {
+    padding: 0 8px;
+  }
+
+  .uworld-experience .mark span {
+    display: none;
+  }
+}
+
 .uworld-experience .tb-info {
   display: flex;
   flex-direction: column;
@@ -295,6 +312,57 @@
   height: 4px;
   background: #5b93d3;
   margin: 0 -1px;
+}
+
+/* written / rubric questions */
+.uworld-experience .uw-written {
+  margin-top: 12px;
+  max-width: 960px;
+}
+
+.uworld-experience .uw-answer {
+  width: 100%;
+  min-height: 160px;
+  border: 1px solid #5b93d3;
+  background: #fff;
+  color: #000;
+  padding: 12px 14px;
+  font: inherit;
+  line-height: 23px;
+  resize: vertical;
+}
+
+.uworld-experience .uw-answer:disabled {
+  background: #eef0f7;
+  color: #444;
+}
+
+.uworld-experience .uw-rubric {
+  margin-top: 18px;
+  border: 1px solid #5b93d3;
+  background: #eef0f7;
+  padding: 12px 16px;
+}
+
+.uworld-experience .uw-rubric b {
+  display: block;
+  margin-bottom: 10px;
+}
+
+.uworld-experience.dark .uw-answer {
+  background: #12151b;
+  color: #e8eaed;
+  border-color: #6aa0e0;
+}
+
+.uworld-experience.dark .uw-answer:disabled {
+  background: #1b2130;
+  color: #cdd6f4;
+}
+
+.uworld-experience.dark .uw-rubric {
+  background: #1b2130;
+  border-color: #6aa0e0;
 }
 
 .uworld-experience .submit {

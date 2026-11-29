@@ -83,6 +83,8 @@ export function UWorldQuizView(props: Props) {
     onExitRequest,
     onHighlightAdd,
     onHighlightClearAll,
+    onWrittenDraftChange,
+    onRubricToggle,
     articleTree,
     preview = false,
   } = props;
@@ -464,14 +466,39 @@ export function UWorldQuizView(props: Props) {
                 <div className="ch-bar" />
               </div>
             ) : (
-              <div className="stem" style={{ marginTop: 12, color: "#555" }}>
-                <MarkdownContent
-                  markdown={q.stem}
-                  category={choiceBase.category}
-                  packPath={choiceBase.path}
-                  highlights={qHighlights}
-                  target="stem"
+              <div className="uw-written">
+                <div className="tab">{t("uworld.yourAnswer")}</div>
+                <textarea
+                  className="uw-answer"
+                  value={session.writtenDrafts[q.id]?.text ?? ""}
+                  disabled={revealed || session.isReview}
+                  placeholder={t("uworld.answerPlaceholder")}
+                  onChange={(e) => {
+                    const draft = session.writtenDrafts[q.id] ?? { text: "", rubricChecked: [], submitted: false };
+                    onWrittenDraftChange(q.id, { ...draft, text: e.target.value });
+                  }}
                 />
+                {q.rubric && q.rubric.length > 0 && (
+                  <div className="uw-rubric">
+                    <b>{t("uworld.rubric")}</b>
+                    {q.rubric.map((item, r) => (
+                      <label key={r} className="st">
+                        <input
+                          type="checkbox"
+                          checked={!!session.rubricState[q.id]?.[r]}
+                          disabled={revealed || session.isReview}
+                          onChange={() => { haptic("selection"); onRubricToggle(q.id, r); }}
+                        />
+                        {item}
+                      </label>
+                    ))}
+                  </div>
+                )}
+                {!revealed && !session.isReview && (
+                  <button className="submit" disabled={!(session.writtenDrafts[q.id]?.text ?? "").trim()} onClick={submit}>
+                    {t("uworld.submit")}
+                  </button>
+                )}
               </div>
             )}
 
