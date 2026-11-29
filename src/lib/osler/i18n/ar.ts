@@ -912,6 +912,8 @@ export const ar = {
     "uworld.explanationMode.split": "صفحتان (جنبًا إلى جنب)",
     "uworld.explanationMode.continuous": "صفحة واحدة (أسفل السؤال)",
     "uworld.report": "إبلاغ",
+    "uworld.crossOut": "شطب",
+    "uworld.crossOutHint": "فعّل وضع الشطب، أو انقر بالزر الأيمن على أي خيار لشطبه.",
     "uworld.reverseColorOpt": "عكس الألوان",
     "uworld.highlightOpt": "إبراز النص المحدد",
     "uworld.showListOpt": "إظهار قائمة الأسئلة",

@@ -103,6 +103,7 @@ export function UWorldQuizView(props: Props) {
   const [zoom, setZoom] = React.useState(prefs.zoom ?? 1);
   const [modal, setModal] = React.useState<"end1" | "end2" | "settings" | "suspend" | "timeup" | null>(null);
   const [hlOn, setHlOn] = React.useState(prefs.hlOn ?? true);
+  const [strikeMode, setStrikeMode] = React.useState(false);
   const [lab, setLab] = React.useState(false);
   const [calc, setCalc] = React.useState(false);
   const [reportOpen, setReportOpen] = React.useState(false);
@@ -211,6 +212,10 @@ export function UWorldQuizView(props: Props) {
 
   const choose = (c: number) => {
     if (session.isReview || revealed || !q) return;
+    if (strikeMode) {
+      strike(c);
+      return;
+    }
     haptic("selection");
     onSelect(c);
   };
@@ -219,9 +224,10 @@ export function UWorldQuizView(props: Props) {
     haptic("success");
     onSubmit();
   };
-  const strike = (c: number, e: React.MouseEvent) => {
-    e.preventDefault();
+  const strike = (c: number, e?: React.MouseEvent) => {
+    e?.preventDefault();
     if (revealed) return;
+    haptic("selection");
     onToggleStrikethrough(c);
   };
 
@@ -385,6 +391,13 @@ export function UWorldQuizView(props: Props) {
             <UwFlag on={flagged} />
             <span>{t("uworld.mark")}</span>
           </label>
+          <button
+            className={cn("tb", strikeMode && "on")}
+            onClick={() => { haptic("selection"); setStrikeMode((v) => !v); }}
+            title={t("uworld.crossOutHint")}
+          >
+            <UwIco n="strike" /><span>{t("uworld.crossOut")}</span>
+          </button>
           <div className="tb-sp" />
           <button className="tb" disabled={idx === 0} onClick={onPrev}>
             <UwIco n="prev" /><span>{t("uworld.previous")}</span>

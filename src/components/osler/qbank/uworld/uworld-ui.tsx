@@ -29,6 +29,7 @@ export function UwIco({ n, s = 26 }: { n: string; s?: number }) {
     bolt: <path d="M18 3L8 18h7l-2 11 11-16h-8z" fill="#fff" />,
     chat: <path d="M4 6h24v16H15l-7 6v-6H4z" />,
     stop: <polygon points="11,3 21,3 29,11 29,21 21,29 11,29 3,21 3,11" fill="#e0262a" stroke="#fff" />,
+    strike: <><path d="M6 16h20" /><path d="M9 11a5 5 0 0114 0M9 21a5 5 0 0014 0" /></>,
   };
   return <svg {...p} aria-hidden="true">{paths[n]}</svg>;
 }
