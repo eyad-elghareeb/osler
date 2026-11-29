@@ -678,6 +678,7 @@ export function saveSession(s: SessionData) {
     startedAt: s.startedAt,
     completedAt: s.completedAt,
     answers: s.answers,
+    multiAnswers: s.multiAnswers,
     revealed: s.revealed,
     flagged: s.flagged,
     current: s.current,
