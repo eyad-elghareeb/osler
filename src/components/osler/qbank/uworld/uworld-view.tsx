@@ -1,0 +1,560 @@
+"use client";
+
+/*
+ * UWorld-style QBank test runner — a 1:1 visual port of the reference clone.
+ *
+ * The palette and layout in ./uworld.css are intentionally verbatim and scoped
+ * under .uworld-experience. Unlike the rest of Osler this mode does NOT follow
+ * the app's oklch theme tokens — the whole point of the user's choice is that
+ * it looks like the UWorld exam runner. Osler's state model, i18n and content
+ * rendering are used underneath; only the skin is third-party.
+ */
+
+import * as React from "react";
+import type { QuizView } from "../quiz-view";
+import { MarkdownContent } from "../markdown-content";
+import { questionAssetBase } from "../shared";
+import { questionIsAnswered, questionIsCorrect } from "../results-analytics";
+import { useI18n } from "@/components/osler/i18n-provider";
+import { useQuizSettings } from "@/hooks/use-quiz-settings";
+import { haptic } from "@/lib/osler/native";
+import type { HighlightItem } from "@/lib/osler/storage";
+import type { QuestionChoiceStats } from "@/lib/osler/question-stats";
+import { cn } from "@/lib/utils";
+import { UwCalculator, UwFlag, UwLabPanel, UwIco, UwModal } from "./uworld-ui";
+import "./uworld.css";
+
+type Props = React.ComponentProps<typeof QuizView>;
+
+const LETTERS = ["A", "B", "C", "D", "E", "F", "G", "H"];
+
+function fmt(sec: number) {
+  const s = Math.max(0, Math.floor(sec));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const r = s % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+}
+
+function choicePercent(stat: QuestionChoiceStats | undefined, idx: number, count: number): number | null {
+  if (!stat || !stat.t || stat.c.length === 0) return null;
+  if (stat.oc > 0 && stat.oc !== count) return null;
+  if (idx < (stat.p?.length ?? 0)) return stat.p![idx];
+  const c = idx < stat.c.length ? stat.c[idx] : 0;
+  return Math.round((c / stat.t) * 100);
+}
+
+export function UWorldQuizView(props: Props) {
+  const {
+    session,
+    activeItem: activeItemProp,
+    peerStats,
+    onSelect,
+    onToggleStrikethrough,
+    onSubmit,
+    onToggleFlag,
+    onPrev,
+    onNext,
+    onJumpTo,
+    onGoHome,
+    onSaveAndExit,
+    onFinish,
+    onTimeUp,
+    onExitRequest,
+    onHighlightAdd,
+    onHighlightClearAll,
+    preview = false,
+  } = props;
+
+  const { t } = useI18n();
+  const { settings: quizPrefs, update: updateQuizPrefs } = useQuizSettings();
+
+  const [listOpen, setListOpen] = React.useState(true);
+  const [rev, setRev] = React.useState(false);
+  const [zoom, setZoom] = React.useState(1);
+  const [modal, setModal] = React.useState<"end1" | "end2" | "tutorial" | "settings" | "suspend" | "timeup" | null>(null);
+  const [hlOn, setHlOn] = React.useState(true);
+  const [lab, setLab] = React.useState(false);
+  const [calc, setCalc] = React.useState(false);
+  const [notes, setNotes] = React.useState(false);
+  const [noteDraft, setNoteDraft] = React.useState("");
+  const [localNotes, setLocalNotes] = React.useState<Record<number, string>>({});
+  const [now, setNow] = React.useState(() => Date.now());
+
+  const activeItem = React.useMemo(
+    () =>
+      activeItemProp ?? {
+        uid: session.itemId,
+        title: session.itemTitle,
+        type: session.engine,
+        path: "",
+        files: [],
+        items: [],
+      },
+    [activeItemProp, session.itemId, session.itemTitle, session.engine],
+  );
+
+  const idx = session.current;
+  const q = session.questions[idx];
+  const selected = session.answers[idx];
+  const flagged = !!session.flagged[idx];
+  const revealed = !!session.isReview || !!session.revealed[idx];
+  const isMCQ = !!q && q.correct >= 0;
+  const correct = revealed && selected === q?.correct;
+  const isTimed = session.mode === "timed";
+  const isTutor = session.mode === "tutor";
+  const strikethroughs = session.strikethroughs[idx] ?? [];
+  const qHighlights = (session.highlights?.[idx] ?? []).filter((h) => !h.deletedAt);
+  const choiceBase = q ? questionAssetBase(q, activeItem) : { category: "", path: "" };
+
+  // Live clock for the UWorld-style timer strings. Exam deadlines are absolute
+  // and pause-adjusted in SessionData, so this stays correct across refreshes.
+  React.useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const remainingSec = React.useMemo(() => {
+    if (session.isReview) return 0;
+    if (session.timeEndsAt) return Math.max(0, Math.floor((session.timeEndsAt - now) / 1000));
+    return Math.max(0, Math.floor((session.examTimeRemaining - (now - session.startedAt)) / 1000));
+  }, [session.isReview, session.timeEndsAt, session.examTimeRemaining, session.startedAt, now]);
+  const elapsedSec = React.useMemo(
+    () => Math.max(0, Math.floor((now - session.startedAt - (session.pausedMs ?? 0)) / 1000)),
+    [now, session.startedAt, session.pausedMs],
+  );
+
+  React.useEffect(() => {
+    if (!session.isReview && isTimed && !preview && remainingSec <= 0 && modal !== "timeup") {
+      setModal("timeup");
+    }
+  }, [remainingSec, isTimed, session.isReview, preview, modal]);
+
+  const timerText = session.isReview
+    ? t("uworld.reviewMode")
+    : isTimed
+      ? t("uworld.blockTimeRemaining", { time: fmt(remainingSec) })
+      : t("uworld.elapsedTime", { time: fmt(elapsedSec) });
+  const timerSub = session.isReview
+    ? t("uworld.review")
+    : isTimed
+      ? t("uworld.timed")
+      : isTutor
+        ? t("uworld.tutor")
+        : t("uworld.untimed");
+
+  const statKey = q ? `${q.sourceUid ?? activeItem.uid}::${q.id}` : "";
+  const stat: QuestionChoiceStats | undefined = statKey ? peerStats?.[statKey] : undefined;
+  const questionSec = q ? Math.floor((session.questionTimes?.[q.id] ?? 0) / 1000) : 0;
+  /** The "answered correctly" figure comes from the same peer aggregate the
+   *  choice percentages use — never from this learner's own outcome. */
+  const peerCorrectPct =
+    stat && isMCQ && stat.t > 0
+      ? Math.round(((stat.c[q.correct] ?? 0) / stat.t) * 100)
+      : null;
+  const splitExplanation = revealed && quizPrefs.explanationMode === "split";
+
+  // Per-question notes mirror the clone's local-note surface.
+  React.useEffect(() => {
+    setNoteDraft(localNotes[idx] ?? "");
+  }, [idx, localNotes]);
+
+  const choose = (c: number) => {
+    if (session.isReview || revealed || !q) return;
+    haptic("selection");
+    onSelect(c);
+  };
+  const submit = () => {
+    if (session.isReview || revealed || !isTutor || selected === undefined) return;
+    haptic("success");
+    onSubmit();
+  };
+  const strike = (c: number, e: React.MouseEvent) => {
+    e.preventDefault();
+    if (revealed) return;
+    onToggleStrikethrough(c);
+  };
+
+  // Keyboard: A-E / 1-5 select, arrows move, Enter submits — exactly the clone.
+  React.useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      if (modal || /INPUT|TEXTAREA|SELECT/.test((e.target as HTMLElement)?.tagName ?? "")) return;
+      const k = e.key.toUpperCase();
+      if (e.key === "ArrowRight") { e.preventDefault(); onNext(); }
+      else if (e.key === "ArrowLeft") { e.preventDefault(); onPrev(); }
+      else if (LETTERS.includes(k) && LETTERS.indexOf(k) < (q?.choices.length ?? 0)) { e.preventDefault(); choose(LETTERS.indexOf(k)); }
+      else if (/^[1-9]$/.test(k) && Number(k) - 1 < (q?.choices.length ?? 0)) { e.preventDefault(); choose(Number(k) - 1); }
+      else if (e.key === "Enter") { e.preventDefault(); submit(); }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  }); // intentional: reads fresh render state each time, like the reference
+
+  const endNow = () => {
+    setModal(null);
+    if (session.isReview) {
+      onExitRequest();
+      return;
+    }
+    haptic("success");
+    onFinish();
+  };
+
+  const addHighlight = () => {
+    const sel = window.getSelection();
+    const text = sel?.toString().trim();
+    if (!hlOn || !text || !sel || sel.isCollapsed) return;
+    const item: HighlightItem = {
+      id: `uw-${Date.now()}`,
+      color: "#fff176",
+      text,
+      target: "stem",
+      createdAt: new Date().toISOString(),
+    };
+    onHighlightAdd(idx, item);
+    sel.removeAllRanges();
+    haptic("selection");
+  };
+
+  const listItem = (_x: unknown, j: number) => {
+    const item = session.questions[j];
+    const ans = session.answers[j];
+    const anRevealed = !!session.isReview || !!session.revealed[j];
+    const isCorrect = anRevealed && questionIsCorrect(session, item, j);
+    const answered = questionIsAnswered(session, item, j);
+    return (
+      <div
+        key={j}
+        className={cn("li", j === idx && "cur", j % 2 ? "alt" : "")}
+        onClick={() => { haptic("selection"); onJumpTo(j); }}
+      >
+        <span className="li-ic">
+          {session.flagged[j] ? (
+            <svg width="14" height="14" viewBox="0 0 26 26">
+              <path d="M6 24V3" stroke="#555" strokeWidth="2" />
+              <path d="M6 4c4-2 7 2 12 0v10c-5 2-8-2-12 0z" fill="#c8242b" />
+            </svg>
+          ) : anRevealed && isMCQ ? (
+            <span className={isCorrect ? "ok" : "no"}>{isCorrect ? "✓" : "✕"}</span>
+          ) : answered ? (
+            <span className="dot done">•</span>
+          ) : (
+            <span className="dot">•</span>
+          )}
+        </span>
+        <span className="li-n">{j + 1}</span>
+      </div>
+    );
+  };
+
+  if (!q) return null;
+
+  const revealBlock = revealed ? (
+    <>
+      <div className={cn("res", correct && "good")}>
+        <div className="res-c">
+          <div className="big">
+            {correct ? t("uworld.correct") : selected === undefined ? t("uworld.omitted") : t("uworld.incorrect")}
+          </div>
+          <small>{t("uworld.correctAnswer")}</small>
+          <div>{isMCQ ? LETTERS[q.correct] : "—"}</div>
+        </div>
+        <div className="res-s"><i>▮▮▮</i><div><b>{peerCorrectPct !== null ? `${peerCorrectPct}%` : questionIsCorrect(session, q, idx) ? "100%" : "0%"}</b><small>{t("uworld.answeredCorrectly")}</small></div></div>
+        <div className="res-s"><i>◔</i><div><b>{questionSec} secs</b><small>{t("uworld.timeSpent")}</small></div></div>
+        <div className="res-s"><i>▦</i><div><b>{new Date(session.startedAt).toLocaleDateString()}</b><small>{t("uworld.lastUpdated")}</small></div></div>
+      </div>
+      <div className="tab">{t("uworld.explanation")}</div>
+      <div className="expl">
+        {q.explanation ? (
+          <MarkdownContent
+            markdown={q.explanation}
+            category={choiceBase.category}
+            packPath={choiceBase.path}
+            highlights={[]}
+            target="explanation"
+          />
+        ) : q.modelAnswer ? (
+          <MarkdownContent
+            markdown={q.modelAnswer}
+            category={choiceBase.category}
+            packPath={choiceBase.path}
+            highlights={[]}
+            target="explanation"
+          />
+        ) : null}
+      </div>
+    </>
+  ) : null;
+
+  return (
+    <div className={cn("uworld-experience", rev && "rev", `z${zoom}`)} data-suppress-ctx-longpress>
+      {listOpen && <div className="rt-list">{session.questions.map(listItem)}</div>}
+      <div className="rt-main">
+        <div className="rt-top">
+          <button className="tb menu" onClick={() => setListOpen((v) => !v)} aria-label={t("uworld.showListOpt")}>
+            <UwIco n="menu" s={24} />
+          </button>
+          <div className="tb-info">
+            <b>{t("uworld.item", { n: idx + 1, total: session.questions.length })}</b>
+            <small>{t("uworld.questionId", { id: q.id })}</small>
+          </div>
+          <label className="mark">
+            <input type="checkbox" checked={flagged} onChange={() => { haptic("selection"); onToggleFlag(); }} />
+            <UwFlag on={flagged} />
+            <span>{t("uworld.mark")}</span>
+          </label>
+          <div className="tb-sp" />
+          <button className="tb" disabled={idx === 0} onClick={onPrev}>
+            <UwIco n="prev" /><span>{t("uworld.previous")}</span>
+          </button>
+          <button className="tb" disabled={idx >= session.questions.length - 1} onClick={onNext}>
+            <UwIco n="next" /><span>{t("uworld.next")}</span>
+          </button>
+          <div className="tb-sp2" />
+          <button
+            className="tb"
+            onClick={() => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.())}
+          >
+            <UwIco n="full" /><span>{t("uworld.fullScreen")}</span>
+          </button>
+          <button className="tb" onClick={() => setModal("tutorial")}><UwIco n="help" /><span>{t("uworld.tutorial")}</span></button>
+          <button className={cn("tb", lab && "on")} onClick={() => setLab((v) => !v)}><UwIco n="flask" /><span>{t("uworld.labValues")}</span></button>
+          <button className={cn("tb", notes && "on")} onClick={() => setNotes((v) => !v)}><UwIco n="notes" /><span>{t("uworld.notes")}</span></button>
+          <button className={cn("tb", calc && "on")} onClick={() => setCalc((v) => !v)}><UwIco n="calc" /><span>{t("uworld.calculator")}</span></button>
+          <button className="tb" onClick={() => setRev((v) => !v)}><UwIco n="contrast" /><span>{t("uworld.reverseColor")}</span></button>
+          <button className="tb zoom" onClick={() => setZoom(zoom % 3 + 1)}>
+            <span className="zz">
+              <b className={zoom === 1 ? "on" : ""} style={{ fontSize: 11 }}>A</b>
+              <b className={zoom === 2 ? "on" : ""} style={{ fontSize: 15 }}>A</b>
+              <b className={zoom === 3 ? "on" : ""} style={{ fontSize: 20 }}>A</b>
+            </span>
+            <span>{t("uworld.textZoom")}</span>
+          </button>
+          <button className="tb" onClick={() => setModal("settings")}><UwIco n="gear" /><span>{t("uworld.settings")}</span></button>
+        </div>
+
+        <div className="rt-body">
+          <div className="rt-q">
+            <div className="stem" onMouseUp={addHighlight} data-hl-region="stem">
+              <MarkdownContent
+                markdown={q.stem}
+                category={choiceBase.category}
+                packPath={choiceBase.path}
+                highlights={qHighlights}
+                target="stem"
+              />
+            </div>
+
+            {isMCQ ? (
+              <div className="choices">
+                {q.choices.map((choice, c) => {
+                  const isSelected = selected === c;
+                  const mark = revealed ? (c === q.correct ? "ok" : isSelected ? "no" : "") : "";
+                  const pct = revealed ? choicePercent(stat, c, q.choices.length) : null;
+                  return (
+                    <div
+                      key={c}
+                      className={cn("ch", strikethroughs.includes(c) && "el")}
+                      onContextMenu={(e) => strike(c, e)}
+                      onClick={() => choose(c)}
+                    >
+                      <span className={cn("ch-m", mark)}>{mark === "ok" ? "✓" : mark === "no" ? "✕" : ""}</span>
+                      <span className={cn("radio", isSelected && "on")} />
+                      <span className="ch-t">
+                        <b>{LETTERS[c]}.</b> <span className="ch-x">{choice}{pct !== null ? ` (${pct}%)` : ""}</span>
+                      </span>
+                    </div>
+                  );
+                })}
+                <div className="ch-bar" />
+              </div>
+            ) : (
+              <div className="stem" style={{ marginTop: 12, color: "#555" }}>
+                <MarkdownContent
+                  markdown={q.stem}
+                  category={choiceBase.category}
+                  packPath={choiceBase.path}
+                  highlights={qHighlights}
+                  target="stem"
+                />
+              </div>
+            )}
+
+            {!revealed && isTutor && !session.isReview && (
+              <button className="submit" disabled={selected === undefined} onClick={submit}>{t("uworld.submit")}</button>
+            )}
+            {!isTutor && !session.isReview && <div className="hint">{t("uworld.hint")}</div>}
+            {qHighlights.length > 0 && !revealed && (
+              <button className="link" onClick={() => { onHighlightClearAll(); haptic("selection"); }}>{t("uworld.clearHighlights")}</button>
+            )}
+
+            {!splitExplanation && revealBlock}
+          </div>
+          {splitExplanation && <div className="uw-expl">{revealBlock}</div>}
+          {lab && <UwLabPanel onClose={() => setLab(false)} />}
+        </div>
+
+        <div className="rt-bot">
+          <div className="timer"><b>{timerText}</b><small>{timerSub}</small></div>
+          <div className="bsp" />
+          <button className="tb sm" onClick={() => props.onToggleAiAssistant()}><UwIco n="book" s={24} /></button>
+          <button className="tb sm bolt" onClick={() => props.onToggleQuizSettings()}><UwIco n="bolt" s={24} /><em>0</em></button>
+          <button className="tb sm" onClick={onExitRequest}><UwIco n="chat" s={24} /><span>{t("uworld.feedback")}</span></button>
+          <button className="tb sm" onClick={() => setModal("suspend")}><span className="susp">❚❚</span><span>{t("uworld.suspend")}</span></button>
+          <button
+            className="tb sm"
+            onClick={() => (session.isReview ? onExitRequest() : setModal("end1"))}
+          >
+            <UwIco n="stop" s={24} />
+            <span>{session.isReview ? t("uworld.exitReview") : t("uworld.endBlock")}</span>
+          </button>
+        </div>
+      </div>
+
+      {calc && <UwCalculator onClose={() => setCalc(false)} />}
+      {notes && (
+        <div className="notes">
+          <div className="notes-h">
+            {t("uworld.editItemNotes")}
+            <button className="x" onClick={() => setNotes(false)}>✕</button>
+          </div>
+          <textarea value={noteDraft} onChange={(e) => setNoteDraft(e.target.value)} />
+          <div className="notes-f">
+            <button onClick={() => { setLocalNotes((n) => ({ ...n, [idx]: noteDraft })); setNotes(false); }}>
+              {t("uworld.saveAndClose")}
+            </button>
+            <button onClick={() => { setNoteDraft(""); setLocalNotes((n) => ({ ...n, [idx]: "" })); }}>
+              {t("uworld.deleteNotes")}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {modal === "end1" && (
+        <UwModal
+          title={t("uworld.endTest")}
+          actions={<><button className="yes" onClick={() => setModal("end2")}>{t("uworld.yes")}</button><button className="no" onClick={() => setModal(null)}>{t("uworld.no")}</button></>}
+        >
+          <p><b>{t("uworld.endTestQ")}</b></p>
+          <p><b>{t("uworld.endTestHint")}</b></p>
+          {session.questions.some((_qq, j) => !questionIsAnswered(session, session.questions[j], j)) && (
+            <p className="warn">
+              {t("uworld.unanswered", { n: session.questions.filter((_qq, j) => !questionIsAnswered(session, session.questions[j], j)).length })}
+            </p>
+          )}
+        </UwModal>
+      )}
+      {modal === "end2" && (
+        <UwModal
+          title={t("uworld.endTest")}
+          color="#ee5766"
+          actions={<><button className="yes" onClick={endNow}>{t("uworld.yes")}</button><button className="no" onClick={() => setModal(null)}>{t("uworld.no")}</button></>}
+        >
+          <p><b>{t("uworld.finalWarning")}</b></p>
+          <p><b>{t("uworld.finalWarningQ")}</b></p>
+        </UwModal>
+      )}
+      {modal === "timeup" && (
+        <UwModal title={t("uworld.timeUp")} color="#ee5766" actions={<button className="yes" onClick={() => { setModal(null); onTimeUp(); }}>{t("uworld.ok")}</button>}>
+          <p><b>{t("uworld.timeUpBody")}</b></p>
+        </UwModal>
+      )}
+      {modal === "suspend" && (
+        <UwModal
+          title={t("uworld.suspendTest")}
+          actions={<><button className="yes" onClick={onSaveAndExit}>{t("uworld.yes")}</button><button className="no" onClick={() => setModal(null)}>{t("uworld.no")}</button></>}
+        >
+          <p><b>{t("uworld.suspendQ")}</b></p>
+          <p><b>{t("uworld.suspendHint")}</b></p>
+        </UwModal>
+      )}
+      {modal === "tutorial" && (
+        <UwModal
+          title={t("uworld.tutorialTitle")}
+          color="#3a50a4"
+          actions={<button className="yes" onClick={() => setModal(null)}>{t("uworld.close")}</button>}
+        >
+          <ul className="tut">
+            <li>{t("uworld.tutorial1")}</li>
+            <li>{t("uworld.tutorial2")}</li>
+            <li>{t("uworld.tutorial3")}</li>
+            <li>{t("uworld.tutorial4")}</li>
+            <li>{t("uworld.tutorial5")}</li>
+          </ul>
+        </UwModal>
+      )}
+      {modal === "settings" && (
+        <UwModal
+          title={t("uworld.settingsTitle")}
+          color="#3a50a4"
+          actions={<button className="yes" onClick={() => setModal(null)}>{t("uworld.close")}</button>}
+        >
+          {/* Interface switch — leave the UWorld runner and return to the
+              standard Osler session view. The preference is persisted, so the
+              next session opens in Osler mode too. */}
+          <div className="uw-iface">
+            <b>{t("qbank.settings.interfaceMode")}</b>
+            <div className="uw-iface-row">
+              <button
+                className="uw-iface-btn on"
+                disabled
+              >
+                {t("qbank.settings.interfaceMode.uworld")}
+              </button>
+              <button
+                className="uw-iface-btn"
+                onClick={() => {
+                  haptic("selection");
+                  updateQuizPrefs({ interfaceMode: "osler" });
+                  setModal(null);
+                }}
+              >
+                {t("uworld.switchToOsler")}
+              </button>
+            </div>
+            <small>{t("uworld.switchToOslerHint")}</small>
+          </div>
+
+          <div className="uw-settings-sep">{t("uworld.runnerOptions")}</div>
+          <label className="st"><input type="checkbox" checked={rev} onChange={(e) => setRev(e.target.checked)} /> {t("uworld.reverseColorOpt")}</label>
+          <label className="st"><input type="checkbox" checked={hlOn} onChange={(e) => setHlOn(e.target.checked)} /> {t("uworld.highlightOpt")}</label>
+          <label className="st"><input type="checkbox" checked={listOpen} onChange={(e) => setListOpen(e.target.checked)} /> {t("uworld.showListOpt")}</label>
+          <label className="st">
+            {t("uworld.textSize")}{" "}
+            <select value={zoom} onChange={(e) => setZoom(Number(e.target.value))}>
+              <option value={1}>{t("uworld.small")}</option>
+              <option value={2}>{t("uworld.medium")}</option>
+              <option value={3}>{t("uworld.large")}</option>
+            </select>
+          </label>
+
+          <div className="uw-settings-sep">{t("uworld.sessionOptions")}</div>
+          <label className="st">
+            <input
+              type="checkbox"
+              checked={quizPrefs.autoSubmit}
+              onChange={(e) => { haptic("selection"); updateQuizPrefs({ autoSubmit: e.target.checked }); }}
+            />
+            {t("qbank.settings.autoSubmit")}
+          </label>
+          <label className="st">
+            <input
+              type="checkbox"
+              checked={quizPrefs.autoAdvance}
+              onChange={(e) => { haptic("selection"); updateQuizPrefs({ autoAdvance: e.target.checked }); }}
+            />
+            {t("qbank.settings.autoAdvance")}
+          </label>
+          <label className="st">
+            <input
+              type="checkbox"
+              checked={quizPrefs.confirmFinish}
+              onChange={(e) => { haptic("selection"); updateQuizPrefs({ confirmFinish: e.target.checked }); }}
+            />
+            {t("qbank.settings.confirmFinish")}
+          </label>
+        </UwModal>
+      )}
+    </div>
+  );
+}

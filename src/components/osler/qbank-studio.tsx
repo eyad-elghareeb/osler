@@ -39,7 +39,8 @@ import { useQuestionStats } from "@/hooks/use-question-stats";
 import { loadActiveExam, saveActiveExam, clearActiveExam, examSessionFromState, examSessionToState, examAnswersFromSession, type ActiveExamState } from "@/lib/osler/exams";
 import { saveExamProgress, submitExamAttempt } from "@/lib/osler/cloud";
 import { HomeView } from "./qbank/home-view";
-import { QuizView, ResultsView } from "@/components/osler/lazy-tools";
+import { ResultsView } from "@/components/osler/lazy-tools";
+import { UWorldQuizRouter } from "@/components/osler/qbank/uworld/uworld-router";
 import { nodeFromPack, QuizMode, TestMode, HomeTab, SessionData, SessionQuestion, contentToQuestions, archiveDisplacedActive, saveSession, getLastFolderUid, remapSessionIndexMaps, questionTimeKey, readQuestionTimeMs } from "./qbank/shared";
 
 
@@ -1606,7 +1607,7 @@ export function QBankStudio({
   if ((mode === "quiz" || mode === "review") && session) {
     return (
       <>
-        <QuizView
+        <UWorldQuizRouter
           session={session}
           activeItem={activeItem ?? undefined}
           peerStats={peerStats}
