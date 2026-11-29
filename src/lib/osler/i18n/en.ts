@@ -661,6 +661,7 @@ export const en = {
     "qbank.session.langBadge.en": "English",
     "qbank.session.questionId": "Question ID: #{id}",
     "qbank.session.selectOne": "Select one answer",
+    "qbank.session.selectMany": "Select all that apply",
     "qbank.session.readOnly": "Read-only review",
     "qbank.session.emqLabel": "Extended matching",
     "qbank.session.emqInstructionDefault": "For each scenario, choose the single most likely answer. Each option may be used once, more than once, or not at all.",

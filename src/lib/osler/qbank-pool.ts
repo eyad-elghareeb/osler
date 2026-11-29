@@ -84,7 +84,13 @@ export interface PoolQuestion {
   /** Optional image(s) shown above a specific choice, keyed by 0-based index. */
   choiceImages?: (ContentImage | ContentImage[] | undefined)[];
   choices: string[];
-  correct: number; // -1 for non-MCQ
+  correct: number; // -1 for non-MCQ; for multi-select this is the first correct index
+  /** Multi-select items grade against this set instead of `correct`. */
+  multiple?: boolean;
+  correctOptions?: number[];
+  minSelect?: number;
+  maxSelect?: number;
+  scoring?: "all-or-nothing" | "partial";
   explanation: string;
   /** Optional image(s) shown below the explanation. */
   explanationImages?: ContentImage | ContentImage[];
@@ -418,7 +424,12 @@ export function contentToQuestions(
           : q.options?.map((_o: any, i: number) => (q as any).choiceImages?.[i]),
       ),
       choices: q.options ?? q.choices ?? [],
-      correct: typeof q.correct === "number" ? q.correct : 0,
+      correct: typeof q.correct === "number" ? q.correct : (Array.isArray(q.correct) ? (q.correct[0] ?? 0) : 0),
+      multiple: q.multiple === true || Array.isArray(q.correct),
+      correctOptions: Array.isArray(q.correct) ? [...q.correct] : (q.multiple && typeof q.correct === "number" ? [q.correct] : undefined),
+      minSelect: typeof q.minSelect === "number" ? q.minSelect : undefined,
+      maxSelect: typeof q.maxSelect === "number" ? q.maxSelect : undefined,
+      scoring: q.scoring === "partial" ? "partial" : q.multiple ? "all-or-nothing" : undefined,
       explanation: q.explanation ?? "",
       explanationImages: normalizeContentImages(rawExplImages),
       tags: q.tags,

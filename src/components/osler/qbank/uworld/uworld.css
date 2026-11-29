@@ -298,6 +298,10 @@
   box-shadow: inset 0 0 0 1px #eee;
 }
 
+.uworld-experience .radio.uw-check {
+  border-radius: 3px;
+}
+
 .uworld-experience .radio.on {
   background: radial-gradient(circle, #6ab2f2 55%, #cfe6fb 60%);
   border-color: #7a9cc4;

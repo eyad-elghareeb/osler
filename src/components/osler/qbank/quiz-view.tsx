@@ -30,7 +30,7 @@ import { useTitlebarTheme } from "@/hooks/use-native";
 import { ToolButton, SwipeableSheetContent } from "@/components/osler/ui-primitives";
 import type { StringKey } from "@/lib/osler/i18n";
 import { MarkdownContent } from "./markdown-content";
-import { choiceLetter, matchSingleChordBinding, questionAssetBase, imageListOf, ContentImageFigure, SessionData, SessionQuestion, SessionToolRow, formatTime, formatMs, readQuestionTimeMs } from "./shared";
+import { choiceLetter, matchSingleChordBinding, questionAssetBase, imageListOf, ContentImageFigure, SessionData, SessionQuestion, SessionToolRow, formatTime, formatMs, readQuestionTimeMs, multiSelectAnswer } from "./shared";
 import { QuestionNavigatorSheet } from "./navigator-sheet";
 import { questionIsCorrect, questionIsAnswered } from "./results-analytics";
 import { QBankTimer } from "./qbank-timer";
@@ -919,7 +919,7 @@ export function QuizView({
     const question = session.questions[qIdx];
     if (!question) return null;
     const qSubmitted = readonly || (!isExamMode && session.revealed[qIdx]) || false;
-    const qSelected = session.answers[qIdx];
+    const qSelected = multiSelectAnswer(session, qIdx);
     // Exam payloads are sanitized: `correct` is always -1 (the key never
     // reaches the client), so MCQ-ness falls back to "has choices" — written
     // exam items carry an empty choices array.
@@ -1007,12 +1007,16 @@ export function QuizView({
         {qIsMCQ ? (
           <div className="mt-6 space-y-3" data-walkthrough="qbank-options">
             <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">
-              {qSubmitted ? t("qbank.session.readOnly") : t("qbank.session.selectOne")}
+              {qSubmitted
+                ? t("qbank.session.readOnly")
+                : question.multiple
+                  ? t("qbank.session.selectMany")
+                  : t("qbank.session.selectOne")}
             </div>
             {qSubmitted && (
               <div className="mb-3 flex items-center gap-4 text-xs text-muted-foreground bg-muted/30 rounded-lg px-3 py-2 border border-border">
                 <div className="flex items-center gap-1.5">
-                  {qSelected === question.correct ? (
+                  {questionIsCorrect(session, question, qIdx) ? (
                     <><Check className="size-3.5 text-success" /><span className="text-success font-semibold">{t("qbank.session.correct")}</span></>
                   ) : (
                     <><X className="size-3.5 text-destructive" /><span className="text-destructive font-semibold">{t("qbank.session.incorrect")}</span></>
@@ -1037,8 +1041,9 @@ export function QuizView({
                   className={qTwoCol ? "grid grid-cols-2 gap-3" : "space-y-3"}
                 >
                   {question.choices.map((choice, idx) => {
-              const isSelected = qSelected === idx;
-              const isCorrect = idx === question.correct;
+              const isSelected = qSelected.includes(idx);
+              const correctSet = question.correctOptions ?? (question.multiple && question.correct >= 0 ? [question.correct] : [question.correct]);
+              const isCorrect = correctSet.includes(idx);
               const showResult = qSubmitted;
               const hasStrikethrough = qStrikethroughs.includes(idx);
               let stateClass = "border-border bg-card hover:border-primary/50 hover:bg-primary/5";
@@ -1106,7 +1111,7 @@ export function QuizView({
                     qSubmitted ? "cursor-default" : "cursor-pointer"
                   } ${hasStrikethrough ? "opacity-60" : ""} osler-touch-target`}
                 >
-                  <div className={`size-7 rounded-full border-2 flex items-center justify-center text-sm font-semibold shrink-0 ${letterBg}`}>
+                  <div className={`size-7 ${question.multiple ? "rounded-md" : "rounded-full"} border-2 flex items-center justify-center text-sm font-semibold shrink-0 ${letterBg}`}>
                     {letterContent}
                   </div>
                   <div

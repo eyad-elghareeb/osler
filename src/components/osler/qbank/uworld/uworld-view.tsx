@@ -13,7 +13,7 @@
 import * as React from "react";
 import type { QuizView } from "../quiz-view";
 import { MarkdownContent } from "../markdown-content";
-import { questionAssetBase, questionTimeKey, choiceLetter, imageListOf, ContentImageFigure } from "../shared";
+import { questionAssetBase, questionTimeKey, choiceLetter, imageListOf, ContentImageFigure, multiSelectAnswer } from "../shared";
 import { rubricLabel } from "@/lib/osler/qbank-pool";
 import { questionIsAnswered, questionIsCorrect } from "../results-analytics";
 import { useI18n } from "@/components/osler/i18n-provider";
@@ -133,13 +133,13 @@ export function UWorldQuizView(props: Props) {
 
   const idx = session.current;
   const q = session.questions[idx];
-  const selected = session.answers[idx];
+  const selected = multiSelectAnswer(session, idx);
   const flagged = !!session.flagged[idx];
   const revealed = !!session.isReview || !!session.revealed[idx];
   // Scheduled exam items are key-stripped (correct: -1) but still carry
   // choices — they must render as MCQs, not as written prompts.
   const isMCQ = !!q && (q.correct >= 0 || (!!session.examAttempt && q.choices.length > 0));
-  const correct = revealed && selected === q?.correct;
+  const correct = revealed && (q ? questionIsCorrect(session, q, idx) : false);
   const isTimed = session.mode === "timed";
   const isTutor = session.mode === "tutor";
   const strikethroughs = session.strikethroughs[idx] ?? [];
@@ -152,13 +152,13 @@ export function UWorldQuizView(props: Props) {
       packTitle: q.sourceTitle ?? session.itemTitle,
       qid: q.id,
       questionExcerpt: (q.stem || "").replace(/[#*`_[\]()!>]/g, " ").replace(/\s+/g, " ").trim().slice(0, 140),
-      selectedAnswer: selected !== undefined ? q.choices[selected] : undefined,
+      selectedAnswer: selected.length ? selected.map((n) => q.choices[n]).join(", ") : undefined,
       question: {
         stem: q.stem || "",
         choices: q.choices?.length ? q.choices : undefined,
-        correct: q.correct,
+        correct: Array.isArray(q.correct) ? q.correct[0] : q.correct,
         explanation: q.explanation || undefined,
-        selected,
+        selected: selected[0],
         lang: session.packLang,
       },
     };
@@ -237,7 +237,7 @@ export function UWorldQuizView(props: Props) {
   };
   const submit = () => {
     if (session.isReview || revealed || !isTutor || !q) return;
-    if (isMCQ && selected === undefined) return;
+    if (isMCQ && selected.length === 0) return;
     if (!isMCQ && !(session.writtenDrafts[q.id]?.text ?? "").trim()) return;
     haptic("success");
     onSubmit();
@@ -367,10 +367,10 @@ export function UWorldQuizView(props: Props) {
   if (!q) return null;
 
   const resultBlock = revealed ? (
-    <div className={cn("res", correct && "good", !isMCQ || selected === undefined ? "omitted" : "")}>
+    <div className={cn("res", correct && "good", !isMCQ || selected.length === 0 ? "omitted" : "")}>
       <div className="res-c">
         <div className="big">
-          {!isMCQ ? t("uworld.submitted") : correct ? t("uworld.correct") : selected === undefined ? t("uworld.omitted") : t("uworld.incorrect")}
+          {!isMCQ ? t("uworld.submitted") : correct ? t("uworld.correct") : selected.length === 0 ? t("uworld.omitted") : t("uworld.incorrect")}
         </div>
         <small>{t("uworld.correctAnswer")}</small>
         <div>{isMCQ && q.correct >= 0 ? choiceLetter(q.correct, activeItem.lang ?? "en") : "—"}</div>
@@ -496,8 +496,9 @@ export function UWorldQuizView(props: Props) {
             {isMCQ ? (
               <div className="choices">
                 {q.choices.map((choice, c) => {
-                  const isSelected = selected === c;
-                  const mark = revealed ? (c === q.correct ? "ok" : isSelected ? "no" : "") : "";
+                  const isSelected = selected.includes(c);
+                  const correctSet = q.correctOptions ?? (q.multiple && q.correct >= 0 ? [q.correct] : [q.correct]);
+                  const mark = revealed ? (correctSet.includes(c) ? "ok" : isSelected ? "no" : "") : "";
                   const pct = revealed ? choicePercent(stat, c, q.choices.length) : null;
                   return (
                     <div
@@ -507,7 +508,7 @@ export function UWorldQuizView(props: Props) {
                       onClick={() => choose(c)}
                     >
                       <span className={cn("ch-m", mark)}>{mark === "ok" ? "✓" : mark === "no" ? "✕" : ""}</span>
-                      <span className={cn("radio", isSelected && "on")} />
+                      <span className={cn("radio", q.multiple && "uw-check", isSelected && "on")} />
                       <span className="ch-t">
                         <b>{choiceLetter(c, activeItem.lang ?? "en")}.</b>{" "}
                         <span className="ch-x">
@@ -577,7 +578,7 @@ export function UWorldQuizView(props: Props) {
             )}
 
             {!revealed && isTutor && !session.isReview && isMCQ && (
-              <button className="submit" disabled={selected === undefined} onClick={submit}>{t("uworld.submit")}</button>
+              <button className="submit" disabled={selected.length === 0} onClick={submit}>{t("uworld.submit")}</button>
             )}
             {!isTutor && !session.isReview && <div className="hint">{t("uworld.hint")}</div>}
             {qHighlights.length > 0 && !revealed && (

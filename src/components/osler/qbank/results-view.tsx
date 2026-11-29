@@ -19,7 +19,7 @@ import { PageHeader, SectionHeading, SegmentedControl, StatTile } from "@/compon
 import { Stagger, StaggerItem } from "@/components/osler/motion-primitives";
 import { MOTION_TRANSITION, disclosureVariants } from "@/lib/osler/motion";
 import { SparkTrend } from "@/components/osler/analytics-spark";
-import { choiceLetter, SessionData, formatTime, formatMs, sessionDurationSec, readQuestionTimeMs } from "./shared";
+import { choiceLetter, SessionData, formatTime, formatMs, sessionDurationSec, readQuestionTimeMs, multiSelectAnswer } from "./shared";
 import {
   difficultyInsights,
   questionIsCorrect,
@@ -664,6 +664,9 @@ export function ResultsView({
                 <div className="space-y-1.5">
                   {visibleQuestions.map(({ q, i }) => {
                     const ans = session.answers[i];
+                    const picked = multiSelectAnswer(session, i);
+                    const correctIdx = q.correctOptions ?? (q.multiple && q.correct >= 0 ? [q.correct] : [q.correct]);
+                    const letters = (idxs: number[]) => idxs.filter((n) => n >= 0).map((n) => choiceLetter(n, item.lang)).join(", ");
                     const submittedQ = session.revealed[i];
                     const isMCQ = q.correct >= 0;
                     const isCorrect = questionIsCorrect(session, q, i);
@@ -702,15 +705,15 @@ export function ResultsView({
                             <span className="text-[11px] font-medium">
                               {isCorrect ? (
                                 <span className="text-success">
-                                  {t("qbank.explanation.correctAnswer", { letter: choiceLetter(q.correct, item.lang) })}
+                                  {t("qbank.explanation.correctAnswer", { letter: letters(correctIdx) })}
                                 </span>
                               ) : (
                                 <span className="flex flex-col sm:flex-row gap-1 sm:gap-2">
                                   <span className="text-destructive">
-                                    {t("qbank.explanation.yourAnswer", { letter: ans !== undefined ? choiceLetter(ans, item.lang) : "—" })}
+                                    {t("qbank.explanation.yourAnswer", { letter: picked.length ? letters(picked) : "—" })}
                                   </span>
                                   <span className="text-success">
-                                    ({t("qbank.explanation.correctAnswer", { letter: choiceLetter(q.correct, item.lang) })})
+                                    ({t("qbank.explanation.correctAnswer", { letter: letters(correctIdx) })})
                                   </span>
                                 </span>
                               )}

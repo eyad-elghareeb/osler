@@ -41,7 +41,7 @@ import { saveExamProgress, submitExamAttempt } from "@/lib/osler/cloud";
 import { HomeView } from "./qbank/home-view";
 import { ResultsView } from "@/components/osler/lazy-tools";
 import { UWorldQuizRouter } from "@/components/osler/qbank/uworld/uworld-router";
-import { nodeFromPack, QuizMode, TestMode, HomeTab, SessionData, SessionQuestion, contentToQuestions, archiveDisplacedActive, saveSession, getLastFolderUid, remapSessionIndexMaps, questionTimeKey, readQuestionTimeMs, rubricScoreRatio } from "./qbank/shared";
+import { nodeFromPack, QuizMode, TestMode, HomeTab, SessionData, SessionQuestion, contentToQuestions, archiveDisplacedActive, saveSession, getLastFolderUid, remapSessionIndexMaps, questionTimeKey, readQuestionTimeMs, rubricScoreRatio, multiSelectScore } from "./qbank/shared";
 
 
 interface QBankStudioProps {
@@ -1563,7 +1563,9 @@ export function QBankStudio({
     const uid = q.sourceUid ?? activeItem?.uid ?? session.itemId;
     if (!uid) return;
     const selected = session.answers[idx];
-    const correct = selected === q.correct;
+    const correct = q.multiple
+      ? multiSelectScore(session, q, idx) >= 0.5
+      : selected === q.correct;
     // P5-6: dismiss-after-correct semantics — if the session was started
     // with dismissAfterCorrect=true and the answer is correct, mark the
     // record as dismissed (Tracker will hide it from the default view).
@@ -1638,10 +1640,19 @@ export function QBankStudio({
             const isMCQ = !!q && q.correct >= 0;
             const settings = quizSettingsStore.getSync();
             const willAutoSubmit =
-              settings.autoSubmit && session.mode === "tutor" && isMCQ;
+              settings.autoSubmit && session.mode === "tutor" && isMCQ && !q?.multiple;
 
             setSession((s) => {
               if (!s) return s;
+              if (q?.multiple) {
+                const current = s.multiAnswers?.[s.current] ?? [];
+                const picked = current.includes(idx)
+                  ? current.filter((i) => i !== idx)
+                  : [...current, idx].sort((a, b) => a - b);
+                const max = q.maxSelect ?? q.choices.length;
+                if (!current.includes(idx) && picked.length > max) return s;
+                return { ...s, multiAnswers: { ...s.multiAnswers, [s.current]: picked } };
+              }
               const next = { ...s, answers: { ...s.answers, [s.current]: idx } };
               if (willAutoSubmit && !next.revealed[s.current]) {
                 next.revealed = { ...next.revealed, [s.current]: true };

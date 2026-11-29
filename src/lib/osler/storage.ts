@@ -1234,6 +1234,8 @@ export interface SavedSession {
   startedAt: number;
   completedAt?: number;
   answers: Record<number, number>;
+  /** Selected index sets for multi-select questions. */
+  multiAnswers?: Record<number, number[]>;
   revealed: Record<number, boolean>;
   flagged: Record<number, boolean>;
   current: number;

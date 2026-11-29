@@ -74,7 +74,31 @@ export function validateMcqList(qs: any, path: string, errors: string[], vid: (v
     if (!vid(q.id)) errors.push(`${p}: id required`);
     if (typeof q.question !== "string" || !q.question.trim()) errors.push(`${p}: question text required`);
     if (!Array.isArray(q.options) || q.options.length < 2) errors.push(`${p}: at least 2 options required`);
-    if (typeof q.correct !== "number" || q.correct < 0 || q.correct >= (q.options?.length ?? 0)) errors.push(`${p}: correct index out of bounds`);
+    const opts = Array.isArray(q.options) ? q.options.length : 0;
+    const isMulti = q.multiple === true || Array.isArray(q.correct);
+    if (Array.isArray(q.correct)) {
+      if (!isMulti) errors.push(`${p}: multiple must be true when correct is an array`);
+      const seen = new Set<number>();
+      q.correct.forEach((v: unknown, i: number) => {
+        if (typeof v !== "number" || !Number.isInteger(v) || v < 0 || v >= opts) {
+          errors.push(`${p}.correct[${i}]: index out of bounds`);
+        } else if (seen.has(v)) {
+          errors.push(`${p}.correct[${i}]: duplicate correct index`);
+        }
+        if (typeof v === "number" && Number.isInteger(v) && v >= 0 && v < opts) seen.add(v);
+      });
+      if (q.correct.length < 2) errors.push(`${p}: multi-select needs at least two correct indices`);
+    } else if (typeof q.correct !== "number" || q.correct < 0 || q.correct >= opts) {
+      errors.push(`${p}: correct index out of bounds`);
+    }
+    if (isMulti) {
+      const min = q.minSelect;
+      const max = q.maxSelect;
+      if (min !== undefined && (typeof min !== "number" || !Number.isInteger(min) || min < 1)) errors.push(`${p}: minSelect must be a positive integer`);
+      if (max !== undefined && (typeof max !== "number" || !Number.isInteger(max) || max < 1 || max > opts)) errors.push(`${p}: maxSelect out of bounds`);
+      if (typeof min === "number" && typeof max === "number" && min > max) errors.push(`${p}: minSelect exceeds maxSelect`);
+      if (q.scoring !== undefined && q.scoring !== "all-or-nothing" && q.scoring !== "partial") errors.push(`${p}: invalid scoring rule`);
+    }
   });
 }
 
@@ -158,10 +182,9 @@ export function validateContent(contentType: string, parsed: any): string[] {
     if (!hasMcq || ws.length === 0) {
       errors.push("mixed: needs both MCQ content (`questions`, `passages`, and/or `emqs`) and written `prompts`");
     }
-    qs.forEach((q: any, i: number) => {
-      const p = `questions[${i}]`;
-      if (!vid(q.id)) errors.push(`${p}: id required`);
-    });
+    // Legacy mixed drafts may omit `correct` entirely; validate the key only
+    // when a pack actually declares one, so old content stays loadable.
+    validateMcqList(qs.filter((q: any) => q.correct !== undefined), "questions", errors, vid);
     if (parsed.emqs !== undefined) validateEmqSets(parsed.emqs, "emqs", errors, vid);
     ws.forEach((p: any, i: number) => {
       const prefix = `prompts[${i}]`;

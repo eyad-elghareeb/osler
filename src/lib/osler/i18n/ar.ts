@@ -662,6 +662,7 @@ export const ar = {
     "qbank.session.langBadge.en": "إنجليزي",
     "qbank.session.questionId": "رقم السؤال: #{id}",
     "qbank.session.selectOne": "اختر إجابة واحدة",
+    "qbank.session.selectMany": "اختر كل ما ينطبق",
     "qbank.session.readOnly": "مراجعة بدون تعديل",
     "qbank.session.emqLabel": "مطابقة موسعة",
     "qbank.session.emqInstructionDefault": "لكل سيناريو، اختر الإجابة الأرجح. يمكن استخدام كل خيار مرة واحدة، أو أكثر من مرة، أو لا يُستخدم أبداً.",

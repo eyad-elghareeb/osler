@@ -146,7 +146,14 @@ export interface QuizQuestion {
   /** Optional image(s) shown above the stem (resolved against the pack folder or direct CDN URL). */
   images?: ContentImage | ContentImage[] | string | string[];
   options: string[];
-  correct: number;
+  /** Single-answer index, or the correct indices for a multi-select item. */
+  correct: number | number[];
+  /** Explicit multi-select marker — set by importers and the structured editor. */
+  multiple?: boolean;
+  minSelect?: number;
+  maxSelect?: number;
+  /** Scoring rule for a multi-select item. */
+  scoring?: "all-or-nothing" | "partial";
   explanation: string;
   /** Optional image(s) shown below the explanation. */
   explanationImages?: ContentImage | ContentImage[] | string | string[];
@@ -219,7 +226,11 @@ export interface BankQuestion {
   /** Optional image(s) shown above the question stem. */
   images?: ContentImage | ContentImage[] | string | string[];
   options: string[];
-  correct: number;
+  correct: number | number[];
+  multiple?: boolean;
+  minSelect?: number;
+  maxSelect?: number;
+  scoring?: "all-or-nothing" | "partial";
   explanation: string;
   /** Optional image(s) shown below the explanation. */
   explanationImages?: ContentImage | ContentImage[] | string | string[];
@@ -259,7 +270,11 @@ export interface MixedQuestion {
   prompt?: string;
   images?: ContentImage | ContentImage[] | string | string[];
   options?: string[];
-  correct?: number;
+  correct?: number | number[];
+  multiple?: boolean;
+  minSelect?: number;
+  maxSelect?: number;
+  scoring?: "all-or-nothing" | "partial";
   explanation?: string;
   explanationImages?: ContentImage | ContentImage[] | string | string[];
   modelAnswer?: string;

@@ -225,6 +225,8 @@ export interface SessionData {
   mode: TestMode;
   questions: SessionQuestion[];
   answers: Record<number, number>;
+  /** Selected index sets for multi-select questions, keyed by question index. */
+  multiAnswers?: Record<number, number[]>;
   revealed: Record<number, boolean>;
   flagged: Record<number, boolean>;
   current: number;
@@ -319,6 +321,11 @@ export interface SessionQuestion {
   choiceImages?: (ContentImage | ContentImage[] | undefined)[];
   choices: string[];
   correct: number;
+  multiple?: boolean;
+  correctOptions?: number[];
+  minSelect?: number;
+  maxSelect?: number;
+  scoring?: "all-or-nothing" | "partial";
   explanation: string;
   explanationImages?: ContentImage | ContentImage[];
   modelAnswer?: string;
@@ -360,7 +367,25 @@ export type PackEntry = { node: ContentTreeNode; content: AnyContent | null };
  * rating/rubric/draft. Using `revealed` alone misreports both an in-progress
  * timed attempt (0 answered) and a completed one with skipped MCQs (all answered).
  */
+/** Selected indices for a multi-select item (falls back to the legacy single answer). */
+export function multiSelectAnswer(session: SessionData, idx: number): number[] {
+  if (session.multiAnswers?.[idx]?.length) return session.multiAnswers[idx];
+  return session.answers[idx] !== undefined ? [session.answers[idx]] : [];
+}
+
+/** Earned fraction for a multi-select item: exact-set or partial credit. */
+export function multiSelectScore(session: SessionData, q: SessionQuestion, idx: number): number {
+  const picked = multiSelectAnswer(session, idx);
+  const correct = q.correctOptions ?? (q.multiple && q.correct >= 0 ? [q.correct] : []);
+  if (correct.length === 0 || picked.length === 0) return 0;
+  const hits = picked.filter((i) => correct.includes(i)).length;
+  if (q.scoring !== "partial") return hits === correct.length && picked.length === correct.length ? 1 : 0;
+  const wrong = picked.length - hits;
+  return Math.max(0, Math.min(1, (hits - wrong) / correct.length));
+}
+
 export function questionIsAnswered(session: SessionData, q: SessionQuestion, idx: number): boolean {
+  if (q.multiple) return multiSelectAnswer(session, idx).length > 0;
   // A stored selection is an answer in every mode — including scheduled exams,
   // whose questions are key-stripped (correct:-1) and never reveal locally.
   if (session.answers[idx] !== undefined) return true;
@@ -385,6 +410,7 @@ export function rubricScoreRatio(session: SessionData, q: SessionQuestion): numb
 /** Unified per-question outcome — MCQ, written/OSCE rubric, or flashcard rating. */
 export function questionIsCorrect(session: SessionData, q: SessionQuestion, idx: number): boolean {
   if (!session.revealed[idx]) return false;
+  if (q.multiple) return multiSelectScore(session, q, idx) >= 0.5;
   if (q.correct >= 0) return session.answers[idx] === q.correct;
   if (session.engine === "flashcard" && !q.rubric?.length) return session.ratings[q.id] === "easy";
   if (q.rubric && q.rubric.length > 0) {
@@ -552,12 +578,14 @@ export function remapSessionIndexMaps(
   pool: Pick<PoolQuestion, "id">[],
 ): {
   answers: Record<number, number>;
+  multiAnswers: Record<number, number[]> | undefined;
   revealed: Record<number, boolean>;
   flagged: Record<number, boolean>;
   highlights: Record<number, HighlightItem[]> | undefined;
 } {
   const refs = s.questionRefs ?? [];
   const answers: Record<number, number> = {};
+  const multiAnswers: Record<number, number[]> = {};
   const revealed: Record<number, boolean> = {};
   const flagged: Record<number, boolean> = {};
   let highlights: Record<number, HighlightItem[]> | undefined;
@@ -574,7 +602,11 @@ export function remapSessionIndexMaps(
       const idx = +k;
       if (Number.isInteger(idx) && idx >= 0 && idx < pool.length) flagged[idx] = v;
     }
-    return { answers, revealed, flagged, highlights: s.highlights };
+    for (const [k, v] of Object.entries(s.multiAnswers ?? {})) {
+      const idx = +k;
+      if (Number.isInteger(idx) && idx >= 0 && idx < pool.length && Array.isArray(v)) multiAnswers[idx] = v;
+    }
+    return { answers, multiAnswers: Object.keys(multiAnswers).length ? multiAnswers : undefined, revealed, flagged, highlights: s.highlights };
   }
   const newIndexById = new Map<string, number>();
   pool.forEach((q, i) => {
@@ -595,6 +627,11 @@ export function remapSessionIndexMaps(
     const next = qid != null ? newIndexById.get(qid) : undefined;
     if (next !== undefined) flagged[next] = v;
   }
+  for (const [k, v] of Object.entries(s.multiAnswers ?? {})) {
+    const qid = refs[+k]?.id;
+    const next = qid != null ? newIndexById.get(qid) : undefined;
+    if (next !== undefined && Array.isArray(v)) multiAnswers[next] = v;
+  }
   if (s.highlights) {
     highlights = {};
     for (const [k, v] of Object.entries(s.highlights)) {
@@ -603,7 +640,7 @@ export function remapSessionIndexMaps(
       if (next !== undefined) highlights[next] = v;
     }
   }
-  return { answers, revealed, flagged, highlights };
+  return { answers, multiAnswers: Object.keys(multiAnswers).length ? multiAnswers : undefined, revealed, flagged, highlights };
 }
 
 export function saveSession(s: SessionData) {
