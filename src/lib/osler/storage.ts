@@ -3237,6 +3237,8 @@ export const notes = {
 
 export type QuestionAlign = "left" | "center" | "right";
 export type ExplanationMode = "split" | "continuous"; // split = 2-page, continuous = single scroll
+/** QBank session skin — the standard Osler view or the UWorld-style runner. */
+export type QuizInterfaceMode = "osler" | "uworld";
 
 export interface QuizSettings {
   fontFamily: "system" | "serif" | "sans" | "mono";
@@ -3268,6 +3270,8 @@ export interface QuizSettings {
    * override the old wrong/flagged state, or accumulate it?
    */
   progressResolution: ProgressResolution;
+  /** Session UI skin. Defaults to Osler; switching to UWorld is a user choice. */
+  interfaceMode: QuizInterfaceMode;
 }
 
 export const DEFAULT_QUIZ_SETTINGS: QuizSettings = {
@@ -3287,6 +3291,7 @@ export const DEFAULT_QUIZ_SETTINGS: QuizSettings = {
   proximitySidebar: false,
   scrolling: true,
   progressResolution: "override",
+  interfaceMode: "osler",
 };
 
 function getDefaultQuestionAlign(): QuestionAlign {
@@ -3326,6 +3331,10 @@ async function hydrateQuizSettings(): Promise<void> {
     // Older saves predate the progress resolution — repair to override.
     if (cachedQuizSettings.progressResolution !== "accumulate") {
       cachedQuizSettings.progressResolution = "override";
+    }
+    // Older saves predate the interface skin — repair to the standard view.
+    if (cachedQuizSettings.interfaceMode !== "uworld") {
+      cachedQuizSettings.interfaceMode = "osler";
     }
   } catch (e) {
     console.warn("Failed to hydrate quiz settings:", e);
