@@ -658,6 +658,13 @@
   letter-spacing: -0.01em;
 }
 
+/* Bold display face for dashboard hero titles — Oswald for LTR (the same
+ * face as section labels and stat-tile values), Cairo for Arabic. */
+.osler-display-bold {
+  font-family: var(--font-english-display), var(--font-cairo), sans-serif;
+  letter-spacing: 0.01em;
+}
+
 /* Section heading — small uppercase label that introduces a content block. */
 .osler-section-heading {
   @apply text-sm font-semibold uppercase tracking-wider text-muted-foreground mb-3;
