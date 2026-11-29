@@ -1420,12 +1420,20 @@ html[data-wco="on"] .osler-wco-bar :is(
 .osler-ios-pwa-blur-fix {
   position: fixed;
   top: 0;
-  left: 5%;
-  width: 90%;
+  left: 0;
+  width: 100%;
   height: 12px;
   background: var(--background);
   z-index: 99;
   pointer-events: none;
+}
+
+/* The strip is only mounted in installed iOS PWAs. Shifting the single
+ * top-inset variable moves every surface that already honours it (app and
+ * admin headers, bare routes, in-session top bars) below the strip. */
+html[data-ios-pwa-blur-fix="on"] .uworld-experience .rt-top {
+  height: calc(52px + var(--osler-top-inset, 0px));
+  padding-top: var(--osler-top-inset, 0px);
 }
 
 /* Match the immersive headers that bleed under the status bar. */
